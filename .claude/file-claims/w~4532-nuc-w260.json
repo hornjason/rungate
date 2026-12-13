@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/4532-nuc-w260",
+      "paths": [
+        "lib/finding-arbiter.ts",
+        "test/finding-arbiter.test.ts"
+      ],
+      "issue": 4532,
+      "pruned": [
+        ".claude/file-claims/w~3693-nuc-w211.json (#3693): its pull request merged",
+        ".claude/file-claims/w~4397-nuc-w212.json (#4397): its pull request merged",
+        ".claude/file-claims/w~4416-nuc-w257.json (#4416): its pull request merged",
+        ".claude/file-claims/w~4455-rg-w511.json (#4455): its pull request merged",
+        ".claude/file-claims/w~4519-nuc-w253.json (#4519): its pull request merged",
+        ".claude/file-claims/w~4521-nuc-w256.json (#4521): its pull request merged"
+      ]
+    }
+  ]
+}
