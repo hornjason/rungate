@@ -413,6 +413,18 @@ describe("#1413: liveness comes from the tracker, not from the commit graph", ()
     expect(ownerState([], true, true).state).toBe("live");
   });
 
+  test("#4504: pushed with no pull request and every issue closed is LANDED; open or unread stays LIVE", () => {
+    const closed = ownerState([], true, true, "aaa", true);
+    expect(closed.state).toBe("landed");
+    expect(closed.why).toBe("branch never opened a pull request and its issue is closed");
+    expect(ownerState([], true, true, "aaa", false).state).toBe("live"); // open
+    expect(ownerState([], true, true, "aaa", null).state).toBe("live"); // not read / no issue
+    // A pull request decides first: an open one keeps a closed issue's owner live.
+    expect(ownerState([{ number: 5, state: "OPEN" }], true, true, "aaa", true).state).toBe("live");
+    // An unread tracker is still UNMEASURED, whatever the issue says.
+    expect(ownerState(null, true, true, "aaa", true).state).toBe("unmeasured");
+  });
+
   test("no pull request and no ref, refs refreshed, is LANDED", () => {
     expect(ownerState([], false, true).state).toBe("landed");
   });
@@ -987,6 +999,7 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     "repoSlug",
     "refreshRefs",
     "pullsForBranch",
+    "issueState",
     "headsIn",
     "readFromRemote",
     "readRegistry",
@@ -1010,10 +1023,10 @@ describe("#1413: no lookup in claim-files.ts may default to the safe-looking ans
     const spawns = [...SCRIPT.matchAll(/\bspawnSync\(/g)].length;
     expect(
       spawns,
-      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 7 ` +
-        "(git, gh, git show, rev-parse, gh listing, branch listing, batch read). Add the new one to the table and to LOOKUPS here, " +
+      `claim-files.ts now makes ${spawns} spawnSync calls; the audit table in its header covers 8 ` +
+        "(git, gh, git show, rev-parse, gh listing, issue read, branch listing, batch read). Add the new one to the table and to LOOKUPS here, " +
         "and say what it does when it cannot resolve.",
-    ).toBe(7);
+    ).toBe(8);
   });
 
   test("defaultBranch refuses rather than assuming main", () => {
@@ -1368,10 +1381,10 @@ process.stdout.write(JSON.stringify(rows));
           ...extra,
         },
       });
-    run({}, "--claim", "lib/a.ts", "--owner", OWNER, "--no-fetch");
+    run({}, "--claim", "lib/a.ts", "--owner", OWNER, "--issue", "7", "--no-fetch");
     const file = join(project, claimFilePath(OWNER));
     expect(existsSync(file)).toBe(true);
-    return { root, run, file };
+    return { root, run, file, project };
   };
 
   test("(a) 2190 merged pull requests: --prune deletes the merged owner's claim file and names it", () => {
@@ -1459,4 +1472,162 @@ process.stdout.write(JSON.stringify(rows));
       rmSync(root, { recursive: true, force: true });
     }
   });
+
+  // #4493: the prune says why in the diff that holds it.
+  const PRUNED_LINE = `${claimFilePath(OWNER)} (#7): its pull request merged`;
+  const readOwn = (project: string, owner: string) =>
+    JSON.parse(readFileSync(join(project, claimFilePath(owner)), "utf-8"))[FILE_CLAIMS_CONTROL_KEY][0];
+
+  test("(h) a prune writes `pruned` into the owner's claim, prints the body line, and a second --claim keeps it", () => {
+    const { root, run, file, project } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
+      expect(existsSync(file)).toBe(false);
+      expect(readOwn(project, "w/8-b").pruned).toEqual([PRUNED_LINE]);
+      expect(r.stdout).toContain(`For the pull request body: claim-files pruned 1 merged claim record(s) — ${PRUNED_LINE}.`);
+      // A later claim by the same owner prunes nothing new and keeps the list.
+      const again = run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/c.ts", "--owner", "w/8-b");
+      expect(readOwn(project, "w/8-b").pruned).toEqual([PRUNED_LINE]);
+      expect(again.stdout).not.toContain("For the pull request body");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(i) a claim with nothing merged carries no `pruned` key and prints no body line", () => {
+    const { root, run, file, project } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "0" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
+      expect(existsSync(file)).toBe(true);
+      expect("pruned" in readOwn(project, "w/8-b")).toBe(false);
+      expect(r.stdout).not.toContain("For the pull request body");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(j) --prune on its own writes no claim, so it prints no body line", () => {
+    const { root, run } = setup();
+    try {
+      const r = run({ GH_STUB_MERGED: "2190" }, "--prune");
+      expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
+      expect(r.stdout).not.toContain("For the pull request body");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#4504: a branch that never opened a pull request, whose issue is closed, reads DEAD", () => {
+  const SCRIPT = join(REPO, "scripts", "claim-files.ts");
+  const OWNER = "w/7-a";
+
+  /** `gh pr list` answers GH_STUB_PRS (default none); `gh api .../issues/N` answers GH_STUB_ISSUE or fails. */
+  const GH_STUB = `#!/usr/bin/env bun
+const a = process.argv.slice(2);
+if (a[0] === "pr") {
+  process.stdout.write(process.env.GH_STUB_PRS ?? "[]");
+} else if (a[0] === "api" && /^repos\\/acme\\/repo\\/issues\\/\\w+$/.test(a[1])) {
+  if (!process.env.GH_STUB_ISSUE) process.exit(1);
+  process.stdout.write(process.env.GH_STUB_ISSUE + "\\n");
+} else process.exit(1);
+`;
+
+  /** A repo whose trunk carries `OWNER`'s claim and whose origin/<OWNER> is on the remote. */
+  const setup = (claim: Record<string, unknown>) => {
+    const root = mkdtempSync(join(tmpdir(), "rg4504-"));
+    const project = join(root, "project");
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    mkdirSync(project);
+    gitIn(project, "init", "-q", "-b", "trunk");
+    gitIn(project, "config", "user.email", "t@t");
+    gitIn(project, "config", "user.name", "t");
+    gitIn(project, "remote", "add", "origin", "git@github.com:acme/repo.git");
+    mkdirSync(join(project, FILE_CLAIMS_DIR), { recursive: true });
+    writeFileSync(
+      join(project, claimFilePath(OWNER)),
+      `${JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [{ owner: OWNER, paths: ["lib/a.ts"], ...claim }] })}\n`,
+    );
+    gitIn(project, "add", "-A");
+    gitIn(project, "commit", "-q", "-m", "claim");
+    gitIn(project, "update-ref", `refs/remotes/origin/${OWNER}`, "HEAD");
+    writeFileSync(join(bin, "gh"), GH_STUB, { mode: 0o755 });
+    const run = (extra: Record<string, string>, ...args: string[]) =>
+      spawnSync("bun", [SCRIPT, "--project", project, "--ref", "trunk", "--no-fetch", ...args], {
+        encoding: "utf-8",
+        env: { ...process.env, PATH: `${bin}:${process.env.PATH ?? ""}`, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", ...extra },
+      });
+    return { root, run };
+  };
+
+  test("#4504 e2e (a) a closed issue frees the files: --check exits 0 and names the DEAD claim; --list reads DEAD", () => {
+    const { root, run } = setup({ issue: 7 });
+    try {
+      const r = run({ GH_STUB_ISSUE: "closed" }, "--check", "lib/a.ts");
+      expect(r.stdout).toContain("free: no live writer");
+      expect(r.stdout).toContain("DEAD  w/7-a (#7)");
+      expect(r.status).toBe(0);
+      expect(run({ GH_STUB_ISSUE: "closed" }, "--list").stdout).toContain("DEAD  w/7-a (#7)");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("#4504 e2e (b) an open issue, or an issue read that fails, keeps the owner LIVE", () => {
+    const { root, run } = setup({ issue: 7 });
+    try {
+      for (const env of [{ GH_STUB_ISSUE: "open" }, {}, { GH_STUB_ISSUE: "null" }, { GH_STUB_ISSUE: " " }] as Record<string, string>[]) {
+        const r = run(env, "--check", "lib/a.ts");
+        expect(r.stdout).toContain("lib/a.ts <- w/7-a (#7)");
+        expect(r.status).not.toBe(0);
+      }
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("#4504 e2e (c) a claim with no issue, or a branch with an open pull request, stays LIVE though an issue reads closed", () => {
+    const noIssue = setup({});
+    try {
+      const r = noIssue.run({ GH_STUB_ISSUE: "closed" }, "--check", "lib/a.ts");
+      expect(r.stdout).toContain("lib/a.ts <- w/7-a");
+      expect(r.status).not.toBe(0);
+    } finally {
+      rmSync(noIssue.root, { recursive: true, force: true });
+    }
+    const withPr = setup({ issue: 7 });
+    try {
+      const prs = JSON.stringify([{ number: 9, state: "OPEN", headRefOid: "x" }]);
+      const r = withPr.run({ GH_STUB_ISSUE: "closed", GH_STUB_PRS: prs }, "--check", "lib/a.ts");
+      expect(r.stdout).toContain("lib/a.ts <- w/7-a (#7)");
+      expect(r.status).not.toBe(0);
+    } finally {
+      rmSync(withPr.root, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#4493: FileClaim.pruned is an optional list of non-empty strings", () => {
+  const read = (pruned: unknown) =>
+    readClaimFiles([
+      {
+        path: claimFilePath("w/1-a"),
+        raw: JSON.stringify({ [FILE_CLAIMS_CONTROL_KEY]: [{ owner: "w/1-a", paths: ["lib/a.ts"], pruned }] }),
+      },
+    ]);
+
+  test("a list of non-empty strings reads; an absent key reads", () => {
+    expect(read(["x (#1): its pull request merged"]).status).toBe("read");
+    expect(read(undefined).status).toBe("read");
+  });
+
+  test.each([["a string", "x"], ["a non-string entry", [1]], ["an empty entry", [" "]], ["null", null]])(
+    "%s is refused",
+    (_name, bad) => {
+      const r = read(bad);
+      expect(r.status).toBe("unreadable");
+      expect(r.reason).toContain("pruned");
+    },
+  );
 });

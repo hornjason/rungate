@@ -53,6 +53,8 @@ async function main() {
       // --debug, so the earlier console.error was itself a silent fail-open.
       console.log(JSON.stringify({ systemMessage: decision.warning }));
     }
+    // Exit now: parseHookInput's 2 s stdin timer is never cleared, so falling off the end waits for it (#4510).
+    process.exit(0);
   } catch (e) {
     // systemMessage, not stderr: stderr from a hook that exits 0 is only
     // visible under --debug, so printing there is the same silence with extra

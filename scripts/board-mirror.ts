@@ -39,6 +39,7 @@ import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
+import { readOpenPrFiles } from "../lib/open-pr-files";
 import { attachFileComments, daOwnedAmong, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
 import {
@@ -53,6 +54,7 @@ import {
   heldReason,
   readyCap,
   readyDepth,
+  rankableReading,
   readyOccupancy,
   scopedCandidates,
   selectReady,
@@ -400,7 +402,7 @@ export function mirrorNamingLines(
  */
 export function splitReadyChanges<
   T extends {
-    item: { number: number; milestone: string | null; labels: readonly string[]; status: string };
+    item: { number: number; milestone: string | null; labels: readonly string[]; status: string; title?: string; body?: string };
     to: string;
   },
 >(
@@ -431,6 +433,8 @@ export function splitReadyChanges<
    * optional parameter is how this writer came to fill without it (#3283).
    */
   claims: ReadyFileClaims | null,
+  /** #4440: the unticked criterion ids, so the hold board-ready applies holds here too; null reads none. */
+  unticked: ReadonlySet<string> | null = null,
 ): {
   readyWritable: T[];
   heldByCap: T[];
@@ -478,6 +482,7 @@ export function splitReadyChanges<
     number: c.item.number,
     milestone: c.item.milestone,
     labels: c.item.labels,
+    servesUnticked: unticked === null ? null : rankableReading({ number: c.item.number, title: c.item.title ?? "", body: c.item.body ?? "" }, unticked).servesUnticked ?? null,
   }));
   // The `work-this-next` promotion (#1962), bounded by `cap` — the SAME
   // depth `occ` was built from, not a second reading of it. This is the
@@ -559,18 +564,10 @@ export async function readReadyFileClaims(
       if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
       if (!Array.isArray(prs.nodes)) return { unmeasured: "the open pull request read returned no nodes list" };
       for (const pr of prs.nodes) {
-        if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
-          return {
-            unmeasured: `PR #${pr?.number} came back with no readable files connection, so its files cannot be held`,
-          };
-        }
-        if (pr.files.pageInfo.hasNextPage) {
-          return {
-            unmeasured: `PR #${pr.number} changes more than 100 files and only the first 100 can be read, so the files past them could be seated onto`,
-          };
-        }
-        for (const f of pr?.files?.nodes ?? []) {
-          if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
+        const prFiles = await readOpenPrFiles(read.graphql, repo, pr);
+        if ("unmeasured" in prFiles) return { unmeasured: prFiles.unmeasured };
+        for (const path of prFiles.paths) {
+          if (!held.has(path)) held.set(path, `PR #${pr.number}`);
         }
       }
       const step = nextCursor(prs.pageInfo);
@@ -778,8 +775,12 @@ export async function readBackCells(
     for (const n of node.items.nodes) {
       out.set(n.id, { cell: n.fieldValueByName?.text ?? "", status: n.status?.name ?? "" });
     }
-    if (!node.items.pageInfo.hasNextPage) break;
-    after = node.items.pageInfo.endCursor;
+    const next = nextCursor(node.items.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      throw new Error(`the read-back of ${project} could not be paged: ${next.why}`);
+    }
+    after = next.cursor;
   }
   return out;
 }
@@ -958,8 +959,16 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
           .filter((x: any) => typeof x === "string"),
       });
     }
-    if (!node.items.pageInfo.hasNextPage) break;
-    after = node.items.pageInfo.endCursor;
+    const next = nextCursor(node.items.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      console.error(
+        `board-mirror: UNMEASURED — the items of ${values.project} could not be paged: ${next.why}. ` +
+          `Nothing written.`,
+      );
+      return REFUSAL_EXIT;
+    }
+    after = next.cursor;
   }
 
   const rows = mirrorRows(items, ids);
@@ -1103,6 +1112,11 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     for (const note of reading.notes) console.error(`board-mirror: note — ${note}`);
     fileClaims = reading.claims;
   }
+  const specSweepNow = specCriteriaIn(root);
+  const untickedNow: ReadonlySet<string> | null =
+    specSweepNow.reading === "MEASURED"
+      ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
+      : null;
   const { readyWritable, heldByCap, outOfScope, selection, occ, workNext } = splitReadyChanges(
     eligible,
     cap,
@@ -1111,6 +1125,7 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     expediteLabel,
     active,
     fileClaims,
+    untickedNow,
   );
 
   if (values.json) {

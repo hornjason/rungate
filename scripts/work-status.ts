@@ -51,9 +51,11 @@ import {
   readySection,
   gateRun,
   workStatusCandidates,
+  readyCensus,
   mergedCriterionLines,
   MERGED_AUTHOR,
   MERGED_WINDOW_HOURS,
+  withReadTimeout,
   type MergedPullRequest,
 } from "../lib/work-status";
 import {
@@ -71,6 +73,7 @@ import {
   boardStatusReading,
   emptyBoardLine,
   handPlacedInReview,
+  assignedInReviewCount,
   handPlacedInReviewLine,
   laneHealth,
   laneHealthLines,
@@ -94,9 +97,11 @@ import {
   readyCap,
   readyDepth,
   needsCriterionLine,
+  servesCriterionLine,
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
+import { specCriteriaIn } from "../lib/board-mirror";
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -280,13 +285,25 @@ const etagFile = join(
 const etagCache = loadEtagCache(etagFile);
 const listReads = { fetched: 0, notModified: 0 };
 const blockerReads = { fetched: 0, notModified: 0 };
+// #4518: a save that failed once printed nothing, and every later run read in full.
+function saveCache(): void {
+  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
+  if (listReads.fetched + blockerReads.fetched === 0) return;
+  const reason = saveEtagCache(etagFile, etagCache);
+  if (reason !== null) {
+    try {
+      writeSync(2, `ETag cache not written, so the next run reads in full: ${reason}\n`);
+    } catch {
+      // A closed pipe must not turn the Ready gate's exit code into a crash.
+    }
+  }
+}
 // The cache is written and the spend printed on every exit after the credential
 // check (which spent nothing), including the `process.exit` calls of the Ready
 // gate, so the last line of a run that made calls is the count
 // (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
 process.on("exit", () => {
-  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
-  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  saveCache();
   try {
     writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
   } catch {
@@ -340,7 +357,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // name agree today and that change would break the agreement. The loop was
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
+    const r = await fetch(target, withReadTimeout({ ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" }));
     if (countsAsCoreCall(target, r.status)) coreCalls++;
     // A 304 answers a conditional request and is not a redirect (#3447).
     if (r.status === 304 || r.status < 300 || r.status > 399) return r;
@@ -552,9 +569,15 @@ for (const line of ladderLines(ladderRead)) console.log(line);
 // `/issues` returns pull requests too, which is why `pull_request` is
 // filtered rather than assumed absent: a PR counted as an issue inflates
 // every lane it lands in.
-const allIssues = (await restAll(`repos/${REPO}/issues?state=all`)).filter(
-  (i: any) => !i.pull_request,
-);
+//
+// #4518: the list is read OLDEST first and sorted back. GitHub pages it by
+// cursor (`after=<last row of the previous page>`), so newest first a new
+// issue moves every page boundary and every page URL, and none can answer 304
+// or be found again in the cache. Oldest first, a new issue changes the last
+// page only.
+const allIssues = (await restAll(`repos/${REPO}/issues?state=all&sort=created&direction=asc`))
+  .filter((i: any) => !i.pull_request)
+  .sort((a: any, b: any) => b.number - a.number);
 const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // #3447: the per-issue blocker read has its own hourly bucket, and one
 // unconditional read per issue per run from two lanes spent it. Each page is
@@ -583,7 +606,7 @@ try {
   // message names the bucket, the endpoint and the reset time and starts with
   // UNMEASURED. An exit written here would be a new guard before the section
   // (#1983) for no gain.
-  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  saveCache();
 }
 console.log(
   `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
@@ -935,10 +958,16 @@ const pickable = open.filter((i: any) =>
 // A DA-owned file named only in a trusted marked comment counts (#3192), so the
 // comments are read first; the later attach reads only what is still unread.
 await attachFileComments([pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+// #4434: the ids whose box is not ticked, so Ready ranks an issue naming one ahead of
+// one that serves none. An unreadable spec sweep is `null`: the order is unchanged.
+const specSweep = specCriteriaIn(ROOT);
+const unticked: ReadonlySet<string> | null =
+  specSweep.reading === "MEASURED" ? new Set(specSweep.specs.flatMap(s => s.unticked).filter(id => specSweep.ids.includes(id))) : null;
 const heldCandidates = workStatusCandidates(
   pickable,
   readHoldLabels(ROOT),
   (i: any) => issueFilesReading(i.body ?? "", i.fileComments).files,
+  unticked,
 );
 const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
@@ -987,6 +1016,7 @@ const readyNow = readyLaneOrder(
   open.filter((i: any) => status.get(i.number) === "Ready"),
   enginePrefix,
   workNext.honoured,
+  unticked,
 );
 // #3192: an issue whose body names no files may name them in a marked comment
 // from a trusted author — the only way to name a criterion-successor issue's
@@ -1055,6 +1085,7 @@ const active = activeMilestone(
   enginePrefix,
 );
 const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured, pickable.length);
+console.log(servesCriterionLine(scope.drawn));
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
 for (const line of heldCandidates.daOwnedLines) console.log(line);
@@ -1193,7 +1224,8 @@ const offBoardCount = open.filter((i: any) => !i.pull_request && !status.has(i.n
 
 const laneReadings = laneHealth({
   counts: laneCounts,
-  pickable: pickable.filter((i: any) => status.has(i.number)).length,
+  // #4457: the on-board issues board-ready would move (drawn: in scope, so needs-criterion and status-view cards are in neither count); the held ones are named, not counted.
+  ...readyCensus(pickable, candidateRankables, (n: number) => status.has(n), scope.drawn),
   // **On the board, for the same reason Cancelled is.** An assigned issue
   // that was never added to the project cannot appear in the In progress
   // lane however well the writer works, so counting it reports a gap no
@@ -1203,6 +1235,8 @@ const laneReadings = laneHealth({
   openAssigned: open.filter(
     (i: any) => !i.pull_request && (i.assignees ?? []).length > 0 && status.has(i.number),
   ).length,
+  // #4475, SC-2730: of those, the ones that left In progress by its own exit (a ready pull request declares it closes them).
+  assignedInReview: assignedInReviewCount(open, status, declaredClosing),
   cancelledClosed,
   throughput,
   readyFloor: readReadyFloor(ROOT),

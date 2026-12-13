@@ -17,7 +17,7 @@ import {
   STATUS_VIEW_LABEL,
   placementOf,
   readyOccupancy,
-  rankableFromRestIssue,
+  rankableReading,
   heldByDaOwnedLines,
   withoutDaOwnedFiles,
   withoutHeldLabels,
@@ -750,6 +750,28 @@ export function scopeNamingLines(
 }
 
 /**
+ * #4457: what Ready's lane-health row reads against. `pickable` is the on-board
+ * issues `board-ready` would move (the ones `candidates` keeps); `held` is the
+ * on-board ones it never moves (a hold label or a DA-owned file), named in the
+ * row and never counted. An off-board issue is in neither.
+ */
+export function readyCensus(
+  pickable: readonly any[],
+  candidates: readonly Rankable[],
+  onBoard: (n: number) => boolean,
+  // The candidates Ready may draw from (`scopedCandidates`' inScope); a needs-criterion
+  // or status-view card is a candidate but out of scope: neither movable nor held.
+  drawn: readonly Rankable[] = candidates,
+): { pickable: number; held: number } {
+  const kept = new Set<number>(candidates.map(c => c.number));
+  const inScope = new Set<number>(drawn.map(c => c.number));
+  const board = pickable.filter(i => onBoard(i.number));
+  const movable = board.filter(i => inScope.has(i.number)).length;
+  const held = board.filter(i => !kept.has(i.number)).length;
+  return { pickable: movable, held };
+}
+
+/**
  * The candidates `work-status` ranks, filtered the way `board-ready` filters
  * its own (#4165): a configured hold label (`withoutHeldLabels`, #3759) and a
  * DA-owned file in the body's Files section (`withoutDaOwnedFiles`) each keep
@@ -762,10 +784,12 @@ export function workStatusCandidates(
   holdLabels: readonly string[],
   // The files an issue names, body or trusted marked comment (`issueFilesReading`).
   filesOf?: (issue: any) => readonly string[],
+  // #4434: the ids whose box is not ticked; `null` leaves the order as it was.
+  unticked: ReadonlySet<string> | null = null,
 ): { candidates: Rankable[]; daOwnedLines: string[] } {
   const byNumber = new Map<number, any>(pickable.map(i => [i.number as number, i]));
   const bodies = new Map<number, string>(pickable.map(i => [i.number as number, typeof i.body === "string" ? i.body : ""]));
-  const { kept } = withoutHeldLabels(pickable.map(rankableFromRestIssue), holdLabels);
+  const { kept } = withoutHeldLabels(pickable.map(i => rankableReading(i, unticked)), holdLabels);
   const { kept: candidates, held } = withoutDaOwnedFiles(
     kept,
     n => bodies.get(n),
@@ -837,8 +861,12 @@ export interface EtagEntry {
   body: unknown[];
   /** The `rel="next"` URL the 200 carried: a 304 need not repeat the Link header. */
   next?: string | null;
+  /** When a run last read this page (200 or 304), in ms. An entry with none is dropped on save. */
+  seen?: number;
 }
 export type EtagCache = Map<string, EtagEntry>;
+/** Days a page may go unread before a save drops it (#4518). Every page a run reads is re-stamped, so only pages no run reads age out. */
+export const ETAG_KEEP_DAYS = 3;
 /** What a run spent: pages fetched in full, and pages a 304 confirmed. */
 export interface ConditionalStats {
   fetched: number;
@@ -918,15 +946,26 @@ export function loadEtagCache(file: string | null): EtagCache {
   return cache;
 }
 
-/** Write the cache beside its final name and rename, so a reader never sees half a file. Best effort: a failed write costs the next run its 304s, nothing else. */
-export function saveEtagCache(file: string, cache: EtagCache): void {
+/**
+ * Write the cache beside its final name and rename, so a reader never sees half a file.
+ * Only entries read within `ETAG_KEEP_DAYS` are kept: an unstamped one (an old file's) or
+ * a page no run has read lately is dead weight, and #4518's file grew to 2.1 GB of them
+ * until one run's new pages made it too large to serialize. Returns `null` once written,
+ * or the reason it could not be: a failed write costs the next run its 304s, and the
+ * caller says so rather than swallow it.
+ */
+export function saveEtagCache(file: string, cache: EtagCache, now = Date.now()): string | null {
   try {
+    const oldest = now - ETAG_KEEP_DAYS * 86_400_000;
+    const kept: Record<string, EtagEntry> = {};
+    for (const [k, e] of cache) if (typeof e.seen === "number" && e.seen >= oldest) kept[k] = e;
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries(cache)));
+    writeFileSync(tmp, JSON.stringify(kept));
     renameSync(tmp, file);
-  } catch {
-    /* see above */
+    return null;
+  } catch (e) {
+    return (e instanceof Error && e.message) || String(e);
   }
 }
 
@@ -970,12 +1009,14 @@ export async function conditionalList(
       nextRaw = linked ?? cached.next ?? null;
       // Write a newly seen successor back, so a later 304 with no Link keeps it.
       if (linked && linked !== cached.next) cache.set(url, { ...cached, next: linked });
+      // Stamp the entry the cache holds now, so the save keeps a page a run read.
+      cache.get(url)!.seen = Date.now();
     } else if (r.ok) {
       body = (await r.json()) as unknown[];
       stats.fetched++;
       nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
       const etag = r.headers.get("etag");
-      if (etag) cache.set(url, { etag, body, next: nextRaw });
+      if (etag) cache.set(url, { etag, body, next: nextRaw, seen: Date.now() });
       else cache.delete(url);
     } else {
       const spent = rateLimitReading(r.status, r.headers);
@@ -1174,9 +1215,14 @@ export function readyLaneOrder<T>(
   issues: readonly T[],
   enginePrefix: string | null,
   honoured: ReadonlySet<number>,
+  unticked: ReadonlySet<string> | null = null,
 ): T[] {
   const cmp = readyOrderFor(enginePrefix, honoured);
-  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a), rankableFromRestIssue(b)));
+  // Read each issue once: the reading scans every unticked id, so it is not repeated per comparison.
+  return issues
+    .map(issue => ({ issue, r: rankableReading(issue, unticked) }))
+    .sort((a, b) => cmp(a.r, b.r))
+    .map(x => x.issue);
 }
 
 export function readyViewLines(view: StatusView): string[] {
@@ -1301,3 +1347,16 @@ export function mergedCriterionLines(
 /** The account whose merges the readout's `criteria-progress` row judges, and its window (#4426). */
 export const MERGED_AUTHOR = "rungate-bot";
 export const MERGED_WINDOW_HOURS = 24;
+
+/**
+ * The read deadline for one work-status request, each redirect hop its own request (#4459). A
+ * socket that outlived a laptop sleep can sit with nothing arriving; without a deadline the run
+ * never reaches UNMEASURED. The abort rejects with a TimeoutError, which the script's uncaught
+ * handler reads as `UNMEASURED: the run threw: …`.
+ */
+export const READ_TIMEOUT_MS = 60_000;
+
+/** `init` with a deadline signal added; a caller's own signal is kept. */
+export function withReadTimeout(init: RequestInit, ms: number = READ_TIMEOUT_MS): RequestInit {
+  return { ...init, signal: init.signal ?? AbortSignal.timeout(ms) };
+}

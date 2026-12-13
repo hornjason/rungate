@@ -50,8 +50,8 @@ export interface FakeComment {
 export interface FakePullRequest {
   readonly number: number;
   readonly files: readonly string[];
-  /** The files connection reports a further page (the PR changes more than 100 files). */
-  readonly truncated?: boolean;
+  /** A pull request of more than 100 files is served 100 to a page; this makes every page past the first fail. */
+  readonly unreadableLaterPage?: boolean;
 }
 
 export interface FakePlan {
@@ -260,6 +260,27 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
       }
 
       // SC-2786: the open pull requests' changed files.
+      // Files are served 100 to a page, the cursor being the offset of the next one.
+      const PAGE = 100;
+      const filesPage = (pr: FakePullRequest, offset: number) => ({
+        pageInfo: {
+          hasNextPage: offset + 100 < pr.files.length,
+          endCursor: offset + 100 < pr.files.length ? String(offset + 100) : null,
+        },
+        nodes: pr.files.slice(offset).slice(0, PAGE).map(path => ({ path })),
+      });
+      // One pull request's further page of files (`readOpenPrFiles`).
+      if (q.includes("pullRequest(number")) {
+        const pr = (plan.openPullRequests ?? []).find(p => p.number === v.p);
+        if (pr?.unreadableLaterPage === true) {
+          return Response.json({ errors: [{ message: "files page unreadable" }] });
+        }
+        return Response.json({
+          data: {
+            repository: { pullRequest: pr ? { files: filesPage(pr, Number(v.c)) } : null },
+          },
+        });
+      }
       if (q.includes("pullRequests(first:50")) {
         return Response.json({
           data: {
@@ -268,10 +289,7 @@ export function startFakeGitHub(plan: FakePlan): FakeGitHub {
                 pageInfo: { hasNextPage: false, endCursor: null },
                 nodes: (plan.openPullRequests ?? []).map(pr => ({
                   number: pr.number,
-                  files: {
-                    pageInfo: { hasNextPage: pr.truncated === true, endCursor: null },
-                    nodes: pr.files.map(path => ({ path })),
-                  },
+                  files: filesPage(pr, 0),
                 })),
               },
             },
