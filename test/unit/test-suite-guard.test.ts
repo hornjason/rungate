@@ -103,6 +103,45 @@ describe('TestSuiteGuard', () => {
 });
 
 /**
+ * #4510 — the hook exits once it has decided.
+ *
+ * `parseHookInput` starts a 2 s stdin timer it never clears, so a hook whose
+ * `main()` runs off its end stays alive until that timer fires. Claude Code
+ * waits for a PreToolUse hook to exit, so every Bash call paid the 2 s.
+ */
+describe('TestSuiteGuard — exits once it has decided (#4510)', () => {
+  const sessionId = 'test-tsg-4510';
+
+  beforeEach(() => {
+    lockDir = mkdtempSync(join(tmpdir(), 'tsg-exit-'));
+  });
+
+  afterEach(() => {
+    rmSync(lockDir, { recursive: true, force: true });
+  });
+
+  it('returns an allowed non-suite call well inside the 2 s stdin timer', async () => {
+    await runHook('ls', sessionId); // warm-up: bun's first start is not the hook's
+    const started = performance.now();
+    const out = await runHook('ls', sessionId);
+    const took = Math.round(performance.now() - started);
+    expect(out).toBe('');
+    expect(
+      took,
+      `the hook took ${took} ms: it waited for parseHookInput's 2 s stdin timer`,
+    ).toBeLessThan(1500);
+  });
+
+  it('still prints the block decision naming DIR-L29 for a refused full suite', async () => {
+    writeFileSync(counterPath(sessionId), '2');
+    const out = await runHook('bun test', sessionId);
+    const parsed = JSON.parse(out);
+    expect(parsed.decision).toBe('block');
+    expect(parsed.reason).toContain('DIR-L29');
+  });
+});
+
+/**
  * #239 — end to end through the real hook binaries, not the lib they call.
  *
  * AC-1 is about what the HOOKS pass. The lib can be perfectly keyed on a worker
