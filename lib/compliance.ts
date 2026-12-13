@@ -378,7 +378,10 @@ function installCallerGuards(): void {
  * #4467, #4487: the check is `npx` → uv → `ails`, and something below `npx`
  * starts its own session, so neither a signal to the child nor one to its
  * process group reaches it. Every process of the check is tagged through its
- * environment instead (`REPORAILS_TAG_ENV`) and the tag is swept: on the
+ * environment instead (`REPORAILS_TAG_ENV`), and, because macOS's `ps` prints no
+ * environment, the tree under the `npx` pid is walked too (#4501; `npx` leads its
+ * own group so a signal to the caller's group leaves that tree whole). The sweep
+ * runs: on the
  * timeout (TERM, then KILL after a grace); when the caller exits or is ended
  * by SIGTERM, SIGINT or SIGHUP; and, for SIGKILL, which no handler sees, by a
  * watcher shell that outlives the caller and sweeps when its pid is gone. A
