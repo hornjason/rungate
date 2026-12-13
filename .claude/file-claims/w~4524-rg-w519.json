@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4524-rg-w519",
+      "paths": [
+        "lib/finding-arbiter.ts",
+        "test/finding-arbiter.test.ts"
+      ],
+      "issue": 4524,
+      "pruned": [
+        ".claude/file-claims/w~4518-rg-w518.json (#4518): its pull request merged"
+      ]
+    }
+  ]
+}
