@@ -268,11 +268,11 @@ describe("decideWaiver (#4187, #4316)", () => {
 });
 
 /**
- * covers CRC-N9 (CODE-REVIEW-CONVERGENCE-SPEC.md, ADR-052): the decision half. The
+ * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half. The
  * script that fetches the ruling and the workflow that passes its link are the
  * other two rows, so this file does not tick the criterion by itself.
  */
-describe("CRC-N9: the ruling route lets a finding repeated on unchanged code through", () => {
+describe("the ruling route lets a finding repeated on unchanged code through", () => {
   const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
   const ruled = (extra = "") => comment(`successor #501: lib/x.ts:6\nruling: ${URL}${extra}`);
   const RULING = { issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
@@ -587,7 +587,7 @@ describe("mutants: each guard removed turns its refusal into a waiver", () => {
     expect(m.decideWaiver(input).waive).toBe(true);
   });
 
-  describe("CRC-N9: each guard of the ruling route", () => {
+  describe("each guard of the ruling route", () => {
     const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
     const input = (o: Partial<WaiverInput> = {}) =>
       base({
