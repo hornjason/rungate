@@ -15034,7 +15034,7 @@ fi
 # evicted round leaves only a count, so on the first overflow every round's remedies
 # are removed WHOLE, each such entry marked, at the SAME window, before any
 # round is evicted. With none to remove, eviction and the floor run as before.
-if [ "\${remedies_dropped}" = no ] && [ "\${body_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
+if [ "\${remedies_dropped}" = no ] && [ "\${body_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
   remedies_dropped=none
   if any=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -c 'input as \$e | [(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
     && [ "\${any}" = true ] \\
