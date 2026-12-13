@@ -400,7 +400,7 @@ describe("#4518: the ETag cache stays small and a failed save is visible", () =>
     }
     // One helper prints it; the exit handler and the blocker-read `finally` both call it.
     expect(SCRIPT.match(/saveEtagCache\(/g)?.length, "saveEtagCache is called from one place").toBe(1);
-    expect(SCRIPT.match(/\bsaveCache\(\)/g)?.length, "the exit handler and the finally both go through saveCache()").toBe(2);
+    expect(SCRIPT.match(/(?<!function )\bsaveCache\(\)/g)?.length, "the exit handler and the finally both go through saveCache()").toBe(2);
     expect(SCRIPT).toMatch(/ETag cache not written, so the next run reads in full: \$\{/);
     const exitBody = /process\.on\("exit"[\s\S]*?\n\}\);/.exec(SCRIPT)?.[0] ?? "";
     expect(exitBody.indexOf("saveCache()"), "saved in the exit handler").toBeGreaterThan(-1);
