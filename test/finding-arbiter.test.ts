@@ -250,6 +250,44 @@ describe("AR-2: extraction refuses the shapes that are not readings", () => {
     expect(qty("the ratio moved from 1,024 to 2,048")).toEqual(["qty:1024:to"]);
   });
 
+  // #4524. A card's `## How we will know` section quotes the whole-suite and
+  // whole-battery totals of the day it was drafted. Two cards drafted on one
+  // day share them without sharing a symptom (fleetglass #1150 was refused as
+  // a duplicate of #1144 on `qty:2521:rows`, `qty:60:files` and the battery path).
+  const BATTERY = "plugins/fleetglass/src/coordinator/mutation-battery.sh";
+  const PROOF = [
+    "## How we will know",
+    "",
+    "- `bun test test/coordinator/`: 2126 pass, 1 skip, 0 fail across 60 files",
+    `- \`bash ${BATTERY} --dead-only\`: 2521 rows checked, 0 dead`,
+  ].join("\n");
+  const cardA: Finding = {
+    id: "a",
+    title: "claim A",
+    body: `The first reading: 31 stale claims in \`lib/alpha.ts\`.\n\n${PROOF}`,
+  };
+  const cardB: Finding = {
+    id: "b",
+    title: "claim B",
+    body: `A second reading: 47 orphan rows in \`lib/beta.ts\`.\n\n${PROOF}`,
+  };
+
+  test("a quantity under How we will know is not a reading of the symptom", () => {
+    expect(quantityKeys(cardA)).toEqual(["qty:31:stale"]);
+    expect(duplicateOverlap(cardA, cardB).duplicate).toBe(false);
+  });
+
+  test("a body with no proof heading keeps every quantity it has", () => {
+    const body = "2521 rows checked across 60 files\n\n## Other\n\n12 dead rows";
+    expect(qty(body)).toEqual(["qty:12:dead", "qty:2521:rows", "qty:60:files"]);
+  });
+
+  test("a body that opens with the proof heading has no readings", () => {
+    // Offset 0 is a position, not an absence: a falsy check on it would read
+    // the whole body and keep the totals.
+    expect(quantityKeys({ id: "x", title: "t", body: PROOF })).toEqual([]);
+  });
+
   /**
    * ## #1385: every row above hands the guard the SAME SHAPE of input
    *
@@ -2522,4 +2560,95 @@ describe("AR-36..AR-39: a reading is evidence about a finding, not its identity"
     expect(duplicateOverlap(a, b).duplicate).toBe(true);
   });
 
+});
+
+describe("AR-40: the proof section names how a fix is checked, not what the symptom is (#4532)", () => {
+  // Two cards on different defects. Each names one file of its own above the
+  // proof heading; both close with the same test paths and the same battery
+  // symbol, because every card on this repo cites the suites that prove it.
+  const PROOF = [
+    "## How we will know",
+    "",
+    "- `bun test test/finding-arbiter.test.ts test/issue-shape.test.ts test/closing-reference-audit.test.ts` red before, green after.",
+    "- `lib/issue-shape.ts` and `lib/finding-promotion.ts` and `lib/closing-reference-audit.ts` stay as they are; `mutationBattery` runs.",
+  ].join("\n");
+  const cardA: Finding = {
+    id: "a",
+    title: "a stale ledger row survives a restart",
+    body: ["## What happens today", "", "`lib/ledger-store.ts` keeps a row after a restart.", "", PROOF].join("\n"),
+  };
+  const cardB: Finding = {
+    id: "b",
+    title: "a hook prints twice",
+    body: ["## What happens today", "", "`hooks/print-guard.ts` prints its notice twice.", "", PROOF].join("\n"),
+  };
+
+  test("two cards with different symptoms and one proof section are not duplicates", () => {
+    expect(containmentOf(cardA, cardB)).toBeLessThan(DUPLICATE_CONTAINMENT_RATIO);
+    expect(duplicateOverlap(cardA, cardB).duplicate).toBe(false);
+  });
+
+  test("readings quoted only under the proof heading are not shared readings", () => {
+    const proof = "## How we will know\n\n- `bun test x` -> 113 pass, 0 fail\n- agent-test -> 9437 pass, 0 fail";
+    const a: Finding = {
+      id: "a",
+      title: "a stale ledger row survives a restart",
+      body: ["## What happens today", "", "`lib/shared-file.ts` keeps a row.", "", proof].join("\n"),
+    };
+    const b: Finding = {
+      id: "b",
+      title: "a hook prints twice",
+      body: ["## What happens today", "", "`lib/shared-file.ts` prints twice.", "", proof].join("\n"),
+    };
+    expect(quantityKeys(a).filter(k => /113|9437/.test(k))).toEqual([]);
+    expect(duplicateOverlap(a, b).duplicate).toBe(false);
+  });
+
+  test("a path cited only under the proof heading is not an identity key", () => {
+    const keys = symptomKeys(cardA);
+    expect(keys).toContain("file:lib/ledger-store.ts");
+    expect(keys).not.toContain("file:lib/issue-shape.ts");
+    expect(keys).not.toContain("sym:mutationBattery");
+  });
+
+  test("a body with no proof heading is read whole", () => {
+    const keys = symptomKeys({ id: "x", title: "t", body: "`lib/ledger-store.ts` and `lib/issue-shape.ts`" });
+    expect(keys).toEqual(["file:lib/issue-shape.ts", "file:lib/ledger-store.ts"]);
+  });
+
+  test("a section AFTER the proof section keeps its keys: only the proof section is cut, not the rest of the body", () => {
+    const body = [
+      "`lib/ledger-store.ts` keeps a row.",
+      "",
+      PROOF,
+      "",
+      "## Why it is expedited",
+      "",
+      "`lib/after-proof.ts` and `afterProofSymbol` are the same defect.",
+      "",
+      "### A subsection",
+      "",
+      "`lib/after-sub.ts`",
+    ].join("\n");
+    const keys = symptomKeys({ id: "x", title: "t", body });
+    expect(keys).toContain("file:lib/after-proof.ts");
+    expect(keys).toContain("file:lib/after-sub.ts");
+    expect(keys).toContain("sym:afterProofSymbol");
+    expect(keys).not.toContain("file:lib/issue-shape.ts");
+  });
+
+  test("a `## ` line inside a code fence does not end the proof section", () => {
+    const body = [
+      "`lib/ledger-store.ts` keeps a row.",
+      "",
+      "## How we will know",
+      "",
+      "```",
+      "## Not a heading",
+      "```",
+      "`lib/only-in-proof.ts` stays out.",
+    ].join("\n");
+    const keys = symptomKeys({ id: "x", title: "t", body });
+    expect(keys).toEqual(["file:lib/ledger-store.ts"]);
+  });
 });

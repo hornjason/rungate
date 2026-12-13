@@ -27,8 +27,10 @@
  * it exits through `REFUSE_EXIT` like the rest rather than as a crash.
  *
  * Only `SPENT` tells the operator to cut the next version, and only a
- * recorded conclusion produces it — never an exit code from `gh run watch`,
- * which also fails on a dropped connection. `NO_RUN` and `NO_OUTCOME` are kept
+ * recorded conclusion produces it. The wait reads `gh run view --json
+ * status,conclusion` every 60 s until the run is `completed` or 45 minutes
+ * pass; a read that fails (a rate-limit 403 included) is waited past, never
+ * taken as the outcome, and `gh run watch` is not used (#4428). `NO_RUN` and `NO_OUTCOME` are kept
  * apart from `SPENT` because confusing them is the expensive mistake: a
  * version number burned for a release that may have shipped.
  *
@@ -43,6 +45,10 @@
 
 import { readFileSync } from "fs";
 import { join } from "path";
+
+/** How often the wait reads the run (one REST call each), and how long it waits for the run to finish (#4428). */
+const WAIT_INTERVAL_MS = 60_000;
+const WAIT_DEADLINE_MS = 45 * 60_000;
 
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -72,6 +78,10 @@ export interface ReleaseInputs {
   runId?: string;
   /** The run's recorded conclusion, absent or empty when it could not be read. */
   conclusion?: string | null;
+  /** The last run status the wait read (`in_progress`, `completed`…), or `unread` when every read failed. */
+  lastStatus?: string;
+  /** How many of the wait's reads failed, as prose (`1 of 4 reads failed`). */
+  reads?: string;
   /** Did the registry serve the version? Only consulted after a success. */
   served?: boolean;
   /** After a failure: what the Publish log holds. Absent reads as unread. */
@@ -115,7 +125,9 @@ export function releaseReading(input: ReleaseInputs): { reading: Reading; detail
   if (c !== "success") {
     return {
       reading: "NO_OUTCOME",
-      detail: `run ${input.runId} has no readable outcome ('${c}'). Nothing is known to be spent; run this again.`,
+      detail:
+        `run ${input.runId} has no readable outcome ('${c}'; last status read: ${input.lastStatus ?? "none"}${input.reads ? `; ${input.reads}` : ""}). ` +
+        "Nothing is known to be spent; run this again.",
     };
   }
   if (!input.served) {
@@ -180,10 +192,45 @@ function sleep(ms: number): void {
   if (ms > 0) Bun.sleepSync(ms);
 }
 
+const USAGE =
+  "usage: release-wait.ts --version X.Y.Z [--repo owner/name] [--workflow release.yml]\n" +
+  "       release-wait.ts --run <id> --wait-only [--repo owner/name]";
+
+/** The wait step 4b's guide calls: wait for a run to finish and say how it concluded, nothing more. */
+function waitOnly(argv: string[]): number {
+  const runId = arg("run", argv);
+  const interval = intArg("wait-interval-ms", argv, WAIT_INTERVAL_MS);
+  const deadline = intArg("wait-deadline-ms", argv, WAIT_DEADLINE_MS);
+  if (!runId || !/^\d+$/.test(runId) || interval === null || deadline === null) {
+    console.error(USAGE);
+    return REFUSE_EXIT;
+  }
+  const repo = arg("repo", argv);
+  let waited: ReturnType<typeof waitForRun>;
+  try {
+    waited = waitForRun(runId, repo ? ["-R", repo] : [], interval, deadline);
+  } catch (e) {
+    const why = e instanceof SpawnFailed ? e.message : `the wait threw (${(e as Error).message})`;
+    console.error(`UNMEASURED: run ${runId}: ${why}. Nothing was read.`);
+    return REFUSE_EXIT;
+  }
+  if (waited.lastStatus !== "completed") {
+    console.error(
+      `NO_OUTCOME: run ${runId} had not finished when the wait ended (last status read: ${waited.lastStatus}; ` +
+        `${waited.failedReads} of ${waited.reads} reads failed). Nothing is known: run this again.`,
+    );
+    return REFUSE_EXIT;
+  }
+  // A red run is an outcome too: step 4b's reader judges what the conclusion means.
+  console.log(`COMPLETED: run ${runId} concluded '${waited.conclusion ?? ""}'`);
+  return 0;
+}
+
 export function main(argv: string[]): number {
+  if (argv.includes("--wait-only")) return waitOnly(argv);
   const version = arg("version", argv);
   if (!version || !/^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$/.test(version)) {
-    console.error("usage: release-wait.ts --version X.Y.Z [--repo owner/name] [--workflow release.yml]");
+    console.error(USAGE);
     return REFUSE_EXIT;
   }
   const repo = arg("repo", argv);
@@ -192,8 +239,13 @@ export function main(argv: string[]): number {
   const runIntervalMs = intArg("run-interval-ms", argv, 5_000);
   const registryAttempts = intArg("registry-attempts", argv, 20);
   const registryIntervalMs = intArg("registry-interval-ms", argv, 30_000);
-  if ([runAttempts, runIntervalMs, registryAttempts, registryIntervalMs].some(n => n === null)) {
-    console.error("release-wait: --run-attempts, --run-interval-ms, --registry-attempts and --registry-interval-ms take a whole number.");
+  const waitIntervalMs = intArg("wait-interval-ms", argv, WAIT_INTERVAL_MS);
+  const waitDeadlineMs = intArg("wait-deadline-ms", argv, WAIT_DEADLINE_MS);
+  if ([runAttempts, runIntervalMs, registryAttempts, registryIntervalMs, waitIntervalMs, waitDeadlineMs].some(n => n === null)) {
+    console.error(
+      "release-wait: --run-attempts, --run-interval-ms, --registry-attempts, --registry-interval-ms, " +
+        "--wait-interval-ms and --wait-deadline-ms take a whole number.",
+    );
     return REFUSE_EXIT;
   }
 
@@ -225,7 +277,7 @@ export function main(argv: string[]): number {
   const tag = `v${version}`;
   let inputs: ReleaseInputs;
   try {
-    inputs = measure({ version, tag, pkg, repo, workflow, runAttempts: runAttempts!, runIntervalMs: runIntervalMs!, registryAttempts: registryAttempts!, registryIntervalMs: registryIntervalMs! });
+    inputs = measure({ version, tag, pkg, repo, workflow, runAttempts: runAttempts!, runIntervalMs: runIntervalMs!, registryAttempts: registryAttempts!, registryIntervalMs: registryIntervalMs!, waitIntervalMs: waitIntervalMs!, waitDeadlineMs: waitDeadlineMs! });
   } catch (e) {
     const why = e instanceof SpawnFailed ? e.message : `the measurement threw (${(e as Error).message})`;
     console.error(`UNMEASURED: ${tag}: ${why}. Nothing was read, so nothing is known about the release, and nothing is spent.`);
@@ -251,6 +303,8 @@ interface Plan {
   runIntervalMs: number;
   registryAttempts: number;
   registryIntervalMs: number;
+  waitIntervalMs: number;
+  waitDeadlineMs: number;
 }
 
 /** The I/O: find the run, read its conclusion, then ask the registry. */
@@ -267,13 +321,14 @@ function measure(p: Plan): ReleaseInputs {
   }
 
   let conclusion: string | null = null;
+  let lastStatus: string | undefined;
+  let reads: string | undefined;
   let served = false;
   if (runId) {
-    // The watch's exit code is deliberately ignored: it fails on a dropped
-    // connection as well as on a failed run. The conclusion is read after.
-    run(["gh", "run", "watch", runId, ...r], 45 * 60_000);
-    const view = run(["gh", "run", "view", runId, ...r, "--json", "conclusion", "-q", ".conclusion"], 60_000);
-    conclusion = view.ok ? view.out : null;
+    const waited = waitForRun(runId, r, p.waitIntervalMs, p.waitDeadlineMs);
+    conclusion = waited.conclusion;
+    lastStatus = waited.lastStatus;
+    reads = `${waited.failedReads} of ${waited.reads} reads failed`;
     if (conclusion === "success") {
       for (let i = 0; i < registryAttempts && !served; i++) {
         if (i > 0) sleep(registryIntervalMs);
@@ -304,7 +359,43 @@ function measure(p: Plan): ReleaseInputs {
     }
   }
 
-  return { runId, conclusion, served, logState, registry };
+  return { runId, conclusion, lastStatus, reads, served, logState, registry };
+}
+
+/**
+ * Wait for a run to finish by reading `gh run view <id> --json status,conclusion`
+ * every `intervalMs` until `status` is `completed` or `deadlineMs` has passed.
+ * `gh run watch` is not used (#4428): a rate-limit 403 killed it on a run still
+ * going, and the read after it took the empty conclusion for the outcome. A read
+ * that fails, or whose answer is not JSON, is waited past and counted, never
+ * taken as the outcome. A bare watch also polled every 3 s; this reads once per
+ * interval. `conclusion` is null unless the run completed with one recorded.
+ */
+export function waitForRun(
+  runId: string, repoArgs: string[], intervalMs: number, deadlineMs: number,
+): { conclusion: string | null; lastStatus: string; reads: number; failedReads: number } {
+  const end = Date.now() + deadlineMs;
+  let lastStatus = "unread";
+  let reads = 0;
+  let failedReads = 0;
+  for (;;) {
+    reads++;
+    const view = run(["gh", "run", "view", runId, ...repoArgs, "--json", "status,conclusion"], 60_000);
+    let parsed: { status?: unknown; conclusion?: unknown } | null = null;
+    if (view.ok) {
+      try { parsed = JSON.parse(view.out); } catch { parsed = null; }
+    }
+    if (parsed && typeof parsed.status === "string") {
+      lastStatus = parsed.status;
+      if (parsed.status === "completed") {
+        return { conclusion: typeof parsed.conclusion === "string" ? parsed.conclusion : null, lastStatus, reads, failedReads };
+      }
+    } else {
+      failedReads++;
+    }
+    if (Date.now() >= end) return { conclusion: null, lastStatus, reads, failedReads };
+    sleep(intervalMs);
+  }
 }
 
 if (import.meta.main) process.exit(main(Bun.argv.slice(2)));

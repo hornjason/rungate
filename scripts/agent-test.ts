@@ -3,7 +3,7 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [<test file>...]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [--keep-going] [<test file>...]
  *
  * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
  * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
@@ -12,7 +12,7 @@
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
  *
- * Three routers feed the line (#3996): the diff's own test files, the census
+ * Three routers feed the line (#3996; a fourth, #4453, is below): the diff's own test files, the census
  * (what the diff DID) and `scripts/text-dependents.ts` (tests that read the
  * changed text by an anchor literal, #1054), the last given the census's own
  * `--root` and `--base`. `--text-dependents <path>` names that script. One stderr
@@ -25,6 +25,9 @@
  * `bun test` and keeps it. The first line names the budget, the second (#4399) is the
  * `bun test --timeout <ms> <files>` line it spawns, and a test that failed by
  * timing out is reported as a timeout. `--print` is unchanged: the bare `bun test` line.
+ * The closing line (#4503) ends ` (bun test)`, naming the runner whose results it sums: a pull request body
+ * fences `bun scripts/agent-test.ts` plus that line, and `closing-references` (CRC-A1) looks in that block for
+ * the project's test command, which the old closing line never held. The `agent-test: N suites` prefix is unchanged.
  *
  * A run (#3663) prints the log path first, then the `bun test` line it spawns, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
@@ -33,16 +36,27 @@
  * todo tests are not counted. A failure
  * ends on the failing test titles and the log path; bun's exit code passes through.
  *
- * A fourth reading (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
+ * A fourth router (#4453) is the tests that walk the tracked tree (`treeListingTests(...).routed` in
+ * lib/affected-tests.ts: a `git ls-files` or `git grep` spawn, a `sourceFiles` census, a readdir of the checkout
+ * root): no edge reaches them, so whenever the diff changes any path they all join the run, counted as `sweeps N`
+ * on the stderr line (a sweep another router chose is counted once). One that lists only a temp folder, a fixture
+ * or one sub-folder (#4537) is left to CI, and the line counts those too.
+ *
+ * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
- * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
- * names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name.
+ * line and pattern. A finding (#4482) ends the run with exit 1 before the typecheck and any suite, since a fix needs a
+ * rerun anyway; `--keep-going` keeps the older behaviour, where the suites run and the finding changes only the exit.
+ * `--regex-backtracking <path>` names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name
+ * and does not stop the run.
  *
  * A fifth reading (#4417) is of the whole tree's types: CI's test job runs `bun run typecheck` after the suite, so a
  * run runs the project's own `typecheck` script from the git top (after the regex reading, before the suites) and
  * prints its output. A non-zero exit makes the run exit 1 even when every test passed. A package.json that cannot be
  * parsed is UNMEASURED by name (exit 2); no package.json, or none with a `typecheck` script, prints one line saying
  * the types were not checked and changes no exit code. `--print` does not run it.
+ *
+ * The suite it spawns is marked with `RUNGATE_AGENT_TEST_RUN=1` (#4497), so the stage-ladder live plan decides its
+ * live-board items by the diff the pull request will carry, committed or not, as CI's pull_request run does.
  *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the merge base is unreadable under `--base` (#4337), and
@@ -57,10 +71,12 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
+import { treeListingTests } from "../lib/affected-tests";
+import { AGENT_TEST_RUN_ENV } from "../lib/live-board-items";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 
 /** The single refusal code: one site, so a mutant of it is one edit. */
@@ -78,7 +94,7 @@ const flag = (n: string) => {
 // is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
 // refused by name, before any router runs.
 const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
-const BARE_FLAGS = new Set(["print", "real-home"]);
+const BARE_FLAGS = new Set(["print", "real-home", "keep-going"]);
 const root = flag("root") ?? process.cwd();
 const givenAbs: string[] = [];
 for (let i = 0; i < argv.length; i++) {
@@ -120,16 +136,19 @@ function git(args: string[], cwd = root): string {
 const nul = (out: string) => out.split("\0").filter(Boolean);
 
 let testFiles: string[];
+let changedAny = false; // #4453: the diff changes some tracked path, test file or not
 let top = root;
 try {
   // Diff paths are relative to the repository top, so read and check them there.
   top = git(["rev-parse", "--show-toplevel"]).trim();
   const ref = base ?? git(["merge-base", "HEAD", "origin/main"], top).trim();
-  testFiles = [
+  const changedPaths = [
     ...nul(git(["diff", "--name-only", "-z", `${ref}...HEAD`], top)),
     ...nul(git(["diff", "--name-only", "-z", "HEAD"], top)),
     ...nul(git(["ls-files", "-z", "--others", "--exclude-standard"], top)),
-  ]
+  ];
+  changedAny = changedPaths.length > 0;
+  testFiles = changedPaths
     .filter(p => /\.test\.tsx?$/.test(p) && !p.startsWith("node_modules/") && existsSync(join(top, p)));
 } catch (e) {
   console.error(`agent-test: could not read the diff — ${(e as Error).message.split("\n")[0]}`);
@@ -191,7 +210,7 @@ const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
 if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
 // #4360: the fourth reading, of the diff's added lines rather than of which tests to run: a regular
 // expression that can backtrack super-linearly is what CodeQL's js/polynomial-redos reports after the
-// push. Exit 1 is a finding (printed, and the run exits non-zero even when every test passed); exit 2
+// push. Exit 1 is a finding (printed; #4482: the run ends there, exit 1, before the suites unless `--keep-going`); exit 2
 // is UNMEASURED by name. `--regex-backtracking <path>` names the script; `--print` does not run it.
 let regexFound = false;
 let regexUnmeasured: string | undefined;
@@ -206,6 +225,15 @@ if (!argv.includes("--print")) {
   }
 }
 const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
+// #4482: a finding ends the run here, before the typecheck and any suite: a fix for it needs a rerun anyway, so the
+// suites' result is spent, and a worker learns of it in a minute rather than after a full run. `--keep-going` keeps
+// the older behaviour (the run goes on and the finding changes only the exit). An UNMEASURED reading (exit 2) never stops it.
+const REGEX_FAILED = "agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`";
+const stopOnRegex = regexFound && !argv.includes("--keep-going");
+if (stopOnRegex) {
+  console.log(REGEX_FAILED);
+  process.exit(regexExit);
+}
 // #4417: the fifth reading, of the whole tree's types: CI's test job runs `bun run typecheck` after the suite,
 // so a run that passed every test on a tree whose types fail is a green the next push turns red. The project's
 // own `typecheck` script runs from the git top, after the regex reading and before the suites, and its output
@@ -235,14 +263,22 @@ if (!argv.includes("--print")) {
   }
 }
 const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 2 : 0;
+// #4453: the fourth router, which reads no edge at all: a test that walks every tracked file (a `git ls-files`,
+// a readdir, a glob) can be reddened by a diff to any file, so it has no import, census row or anchor literal
+// to be routed by. Whenever the diff changes a path, every such test joins the run; one another router
+// already chose appears once.
+// #4537: only those that list the tracked tree or the checkout root join; one that lists a temp folder, a fixture
+// or one sub-folder is left to CI, and counted on the stderr line.
+const sweepSplit = changedAny ? treeListingTests(top) : { routed: [], leftToCi: [] };
+const sweepList = sweepSplit.routed;
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s)${givenTests.length ? `, given ${givenTests.length}` : ""}`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${sweepSplit.leftToCi.length ? ` (${sweepSplit.leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
-const tests = [...new Set([...testFiles, ...censusTests, ...textTests, ...givenTests])];
+const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
@@ -339,7 +375,8 @@ async function pump(stream: ReadableStream<Uint8Array>) {
  * #4177: a fixture HOME, so a test that reads `~/.claude/settings.json` reads the same
  * file on every machine. On a fleet laptop that file holds the user's hooks and permissions;
  * 3 of one run's 4 failures read it, not the diff. Holds an empty settings file and the real
- * `.gitconfig` (tests that commit in a temp repo need an identity). `--real-home` runs on
+ * `.gitconfig` (tests that commit in a temp repo need an identity), plus a symlink to the real
+ * `Library/Keychains` when there is one, so gh's macOS keychain login still works (#4476). `--real-home` runs on
  * the real one, to see whether a failure depends on it.
  */
 export function makeFixtureHome(real: string): string {
@@ -347,6 +384,13 @@ export function makeFixtureHome(real: string): string {
   mkdirSync(join(home, ".claude"));
   writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
   if (existsSync(join(real, ".gitconfig"))) copyFileSync(join(real, ".gitconfig"), join(home, ".gitconfig"));
+  // #4476: on a Mac gh's token sits in the login keychain, which `security` finds under $HOME/Library/Keychains.
+  // Linked, never copied: no credential is written to disk, and rmSync takes the link out, not its target.
+  const keychains = join(real, "Library", "Keychains");
+  if (existsSync(keychains)) {
+    mkdirSync(join(home, "Library"));
+    symlinkSync(keychains, join(home, "Library", "Keychains"));
+  }
   return home;
 }
 
@@ -358,7 +402,8 @@ export function makeFixtureHome(real: string): string {
  * still holds no hooks or permissions, and no credential is written to disk. `undefined` when the
  * environment already names one (it is inherited) or the real HOME holds none. Tradeoff: the suites get
  * the real, writable folder, so a test that ran `gh auth` subcommands could change the real login; a copy
- * would put a credential on disk instead. A keychain-held token (macOS) may still depend on HOME.
+ * would put a credential on disk instead. A keychain-held token (macOS) depends on HOME, so
+ * `makeFixtureHome` links the real `Library/Keychains` into the fixture (#4476).
  */
 export function ghConfigDirFor(real: string, env: Record<string, string | undefined>): string | undefined {
   if (env.GH_CONFIG_DIR) return undefined;
@@ -377,6 +422,8 @@ async function runSuites(): Promise<{ exitCode: number }> {
     else if (!env.GH_CONFIG_DIR) console.error("agent-test: UNMEASURED — no gh config folder under the real HOME, so the stage-ladder live plan cases will fail with `gh auth login`: that is this machine's missing login, not your diff (#4379)");
     env.HOME = fixtureHome;
   }
+  // #4497: marks the suite as an agent-test run, so the stage-ladder live plan decides its live-board items by the diff.
+  env[AGENT_TEST_RUN_ENV] = "1";
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   try {
     await Promise.all([pump(child.stdout), pump(child.stderr)]);
@@ -388,10 +435,11 @@ async function runSuites(): Promise<{ exitCode: number }> {
 }
 
 const run = await runSuites();
-console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
+// The runner suffix is what lets CRC-A1 read the closing line as a test run (#4503); a run that summed no suite measured nothing, so it stays off.
+console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail${suites > 0 ? " (bun test)" : ""}`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
-if (regexFound) console.log("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`");
+if (regexFound) console.log(REGEX_FAILED);
 if (typecheckUnmeasured) console.log(`agent-test: UNMEASURED — ${typecheckUnmeasured}`);
 if (typecheckFailed !== undefined) console.log(`agent-test: FAILED — \`bun run typecheck\` exited ${typecheckFailed} (output above); CI's test job runs it after the suite`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);

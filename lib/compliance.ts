@@ -278,25 +278,177 @@ function isRepoRailsFinding(x: unknown): x is RepoRailsFinding {
   );
 }
 
+/** The budget for one RepoRails check, in ms. */
+export const REPORAILS_TIMEOUT_MS = 60_000;
+
+/** How long the check's processes get between TERM and KILL on a timeout. */
+const REPORAILS_KILL_GRACE_MS = 5_000;
+
+/** How often the watcher looks for a caller that is gone, in seconds (a `sleep` operand). */
+const REPORAILS_WATCH_INTERVAL_S = "0.5";
+
+/** The environment variable that tags every process of one check; children and grandchildren inherit it. */
+const REPORAILS_TAG_ENV = "RUNGATE_REPORAILS_CHECK";
+
+/**
+ * Sends `$RG_SWEEP_SIG` to two lists of processes, except this shell, and
+ * joins them on every platform:
+ *
+ * - every process whose environment holds the needle `$RG_SWEEP_NEEDLE`. That
+ *   is read through `ps eww`, which prints each process's environment after its
+ *   command on Linux and nothing of it on macOS, so there it finds nothing. An
+ *   environment is inherited across `setsid`, a double fork and a re-parenting
+ *   to init: the things that take a process out of a group or a parent's tree.
+ * - the process tree under `$RG_SWEEP_ROOT` (the `npx` pid), read through
+ *   `ps ax -o pid=,ppid=`, root included. It is walked only while that pid
+ *   still runs `npx`, so a pid reused after the check ended is never walked. A
+ *   descendant re-parented to init after its parent exited is missed on macOS:
+ *   only Linux's tag reading reaches it (#4501).
+ *
+ * Both lists are read first and the kills come after, so the pipelines' own
+ * `ps` and `awk` are already gone when they are signalled.
+ */
+export const REPORAILS_SWEEP_SH =
+  `tagged=$(ps eww ax -o pid=,command= 2>/dev/null | ` +
+  `awk -v me="$$" 'index($0, ENVIRON["RG_SWEEP_NEEDLE"]) && $1 != me { print $1 }'); ` +
+  `tree=; if [ -n "$RG_SWEEP_ROOT" ] && ps -o command= -p "$RG_SWEEP_ROOT" 2>/dev/null | grep -q npx; then ` +
+  `tree=$(ps ax -o pid=,ppid= 2>/dev/null | awk -v root="$RG_SWEEP_ROOT" -v me="$$" ` +
+  `'{ parent[$1] = $2 } END { for (p in parent) { q = p; n = 0; ` +
+  `while (q > 1 && n < 1000) { if (q == root) { if (p != me) print p; break } q = (q in parent) ? parent[q] : 0; n++ } } }'); fi; ` +
+  `pids="$tagged $tree"; ` +
+  `[ -n "$(echo $pids)" ] && kill -s "$RG_SWEEP_SIG" $pids 2>/dev/null; true`;
+
+function sweepEnv(tag: string, sig: "TERM" | "KILL", root: number): Record<string, string | undefined> {
+  return {
+    ...process.env,
+    RG_SWEEP_NEEDLE: `${REPORAILS_TAG_ENV}=${tag}`,
+    RG_SWEEP_SIG: sig,
+    RG_SWEEP_ROOT: String(root),
+  };
+}
+
+/** Signals every process of the check tagged `tag`, and the tree under its `npx` pid `root`. */
+function sweepCheck(tag: string, sig: "TERM" | "KILL", root: number): void {
+  try {
+    Bun.spawnSync(["sh", "-c", REPORAILS_SWEEP_SH], {
+      env: sweepEnv(tag, sig, root),
+      stdout: "ignore",
+      stderr: "ignore",
+    });
+  } catch {
+    // no sh or no ps: the caller still signals the child it spawned
+  }
+}
+
+/** Ends of the checks in flight, so one set of listeners covers all of them. */
+const liveChecks = new Map<string, () => void>();
+const CALLER_SIGNALS = ["SIGTERM", "SIGINT", "SIGHUP"] as const;
+const callerSignalHandlers = new Map<(typeof CALLER_SIGNALS)[number], () => void>();
+
+function endLiveChecks(): void {
+  for (const end of liveChecks.values()) end();
+}
+
+function removeCallerGuards(): void {
+  process.removeListener("exit", endLiveChecks);
+  for (const [sig, handler] of callerSignalHandlers) process.removeListener(sig, handler);
+  callerSignalHandlers.clear();
+}
+
+function installCallerGuards(): void {
+  if (callerSignalHandlers.size > 0) return;
+  process.on("exit", endLiveChecks);
+  for (const sig of CALLER_SIGNALS) {
+    const handler = (): void => {
+      endLiveChecks();
+      removeCallerGuards();
+      // Our listener was the only thing keeping the default (die) from running: put it back.
+      if (process.listenerCount(sig) === 0) process.kill(process.pid, sig);
+    };
+    callerSignalHandlers.set(sig, handler);
+    process.on(sig, handler);
+  }
+}
+
 /**
  * RepoRails ships only as an npx package here, so every invocation pays a cold
  * `npx` resolve (~8s). Running the surface one file at a time serially put the
  * whole scan at ~257s. These run concurrently instead.
+ *
+ * #4467, #4487: the check is `npx` → uv → `ails`, and something below `npx`
+ * starts its own session, so neither a signal to the child nor one to its
+ * process group reaches it. Every process of the check is tagged through its
+ * environment instead (`REPORAILS_TAG_ENV`), and, because macOS's `ps` prints no
+ * environment, the tree under the `npx` pid is walked too (#4501; `npx` leads its
+ * own group so a signal to the caller's group leaves that tree whole). The sweep
+ * runs: on the timeout (TERM, then KILL after a grace); when the caller exits or is ended
+ * by SIGTERM, SIGINT or SIGHUP; and, for SIGKILL, which no handler sees, by a
+ * watcher shell that outlives the caller and sweeps when its pid is gone. A
+ * timed-out check is `null` (unmeasured), never a partial reading. Windows has
+ * no `ps`: there the child alone is signalled, as before #4467.
  */
-async function runRepoRailsOne(path: string): Promise<RepoRailsOutput | null> {
+export async function runRepoRailsOne(
+  path: string,
+  timeoutMs: number = REPORAILS_TIMEOUT_MS,
+): Promise<RepoRailsOutput | null> {
   try {
+    const swept = process.platform !== "win32";
+    const tag = crypto.randomUUID();
     const proc = Bun.spawn(["npx", "@reporails/cli", "check", path, "--format", "json"], {
       stdout: "pipe",
       stderr: "ignore",
-      env: { ...process.env, NODE_NO_WARNINGS: "1" },
+      env: { ...process.env, NODE_NO_WARNINGS: "1", [REPORAILS_TAG_ENV]: tag },
+      // Its own group: a signal to the caller's group leaves the tree whole for
+      // the caller's handler or the watcher to sweep (#4501).
+      detached: swept,
     });
-    const timer = setTimeout(() => proc.kill(), 60_000);
+    const signal = (sig: "TERM" | "KILL"): void => {
+      if (swept) sweepCheck(tag, sig, proc.pid);
+      try {
+        proc.kill(sig === "TERM" ? "SIGTERM" : "SIGKILL");
+      } catch {
+        // already gone
+      }
+    };
+    let watcher: ReturnType<typeof Bun.spawn> | undefined;
+    if (swept) {
+      liveChecks.set(tag, () => signal("KILL"));
+      installCallerGuards();
+      try {
+        watcher = Bun.spawn(
+          ["sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep ${REPORAILS_WATCH_INTERVAL_S}; done; ${REPORAILS_SWEEP_SH}`, "sh", String(process.pid)],
+          { env: { ...sweepEnv(tag, "KILL", proc.pid), [REPORAILS_TAG_ENV]: tag }, stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true },
+        );
+        watcher.unref();
+      } catch {
+        // no watcher: the handlers above still cover every ending but SIGKILL
+      }
+    }
+    let timedOut = false;
+    let killTimer: ReturnType<typeof setTimeout> | undefined;
+    const timer = setTimeout(() => {
+      timedOut = true;
+      signal("TERM");
+      killTimer = setTimeout(() => signal("KILL"), REPORAILS_KILL_GRACE_MS);
+    }, timeoutMs);
     try {
       const stdout = (await new Response(proc.stdout).text()).trim();
       await proc.exited;
-      return repoRailsReading(stdout);
+      return timedOut ? null : repoRailsReading(stdout);
     } finally {
       clearTimeout(timer);
+      clearTimeout(killTimer);
+      try {
+        watcher?.kill("SIGKILL");
+      } catch {
+        // already gone
+      }
+      if (swept) {
+        liveChecks.delete(tag);
+        if (liveChecks.size === 0) removeCallerGuards();
+      }
+      // Anything that ignored TERM does not outlive the call.
+      if (timedOut) signal("KILL");
     }
   } catch {
     return null;
@@ -435,7 +587,10 @@ export function probeComplianceTools(
       continue;
     }
     const [command, ...args] = COMPLIANCE_TOOL_PROBE_ARGV[tool];
-    probes[tool] = probeExternalTool(command, args, { timeoutMs: COMPLIANCE_TOOL_PROBE_TIMEOUT_MS[tool] });
+    probes[tool] = probeExternalTool(command, args, {
+      timeoutMs: COMPLIANCE_TOOL_PROBE_TIMEOUT_MS[tool],
+      killGroup: tool === "reporails",
+    });
   }
   return probes;
 }

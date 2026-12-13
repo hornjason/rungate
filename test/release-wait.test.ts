@@ -101,7 +101,15 @@ let work = "";
 let mutant = "";
 
 const VERSION = "1.2.3";
-const FAST = ["--run-attempts", "2", "--run-interval-ms", "0", "--registry-attempts", "2", "--registry-interval-ms", "0"];
+const FAST = [
+  "--run-attempts", "2", "--run-interval-ms", "0", "--registry-attempts", "2", "--registry-interval-ms", "0",
+  "--wait-interval-ms", "0", "--wait-deadline-ms", "0",
+];
+/** Flags that let the wait read several times: every 20 ms for up to `deadline` ms. */
+const waitFor = (deadline: number) => [
+  "--run-attempts", "2", "--run-interval-ms", "0", "--registry-attempts", "2", "--registry-interval-ms", "0",
+  "--wait-interval-ms", "20", "--wait-deadline-ms", String(deadline),
+];
 
 interface Plant {
   /** The tag the fake `gh run list` answers for; any other --branch gets nothing. */
@@ -109,7 +117,6 @@ interface Plant {
   runId?: string;
   conclusion?: string;
   viewFails?: boolean;
-  watchExit?: number;
   /** The `package@version` the fake `npm view` answers for. */
   npmSpec?: string;
   npmServes?: string;
@@ -117,7 +124,17 @@ interface Plant {
   failedLog?: string;
   /** The fake `npm view` answers E404 on stderr for an unserved version, not a bare exit 1. */
   npm404?: boolean;
+  /**
+   * What successive `gh run view <id> --json status,conclusion` reads answer, one
+   * token per read, the last repeating: `in_progress`, `403` (the read fails with
+   * a rate-limit error), or `completed:<conclusion>`. Wins over `conclusion`.
+   */
+  viewSeq?: string[];
+  /** A call log of this case's own, so a case can assert on exactly its calls. */
+  log?: string;
 }
+
+let planted = 0;
 
 function runScript(path: string, plant: Plant, args: string[]) {
   const env: Record<string, string> = {
@@ -127,13 +144,14 @@ function runScript(path: string, plant: Plant, args: string[]) {
     FAKE_RUN_ID: plant.runId ?? "",
     FAKE_CONCLUSION: plant.conclusion ?? "",
     FAKE_VIEW_FAIL: plant.viewFails ? "1" : "",
-    FAKE_WATCH_EXIT: String(plant.watchExit ?? 0),
     FAKE_NPM_SPEC: plant.npmSpec ?? `fakepkg@${VERSION}`,
     FAKE_NPM_SERVES: plant.npmServes ?? "",
     FAKE_LOG_TEXT: plant.failedLog ?? "",
     FAKE_LOG_FAIL: plant.failedLog === undefined ? "1" : "",
     FAKE_NPM_404: plant.npm404 ? "1" : "",
-    FAKE_LOG: join(dir, "calls.log"),
+    FAKE_LOG: plant.log ?? join(dir, "calls.log"),
+    FAKE_VIEW_SEQ: (plant.viewSeq ?? []).join(" "),
+    FAKE_VIEW_COUNT: join(dir, `view-count-${planted++}`),
   };
   const r = Bun.spawnSync(["bun", path, ...args], { cwd: work, env, stdout: "pipe", stderr: "pipe" });
   return {
@@ -176,10 +194,24 @@ case "$1 $2" in
     done
     [ "$branch" = "$FAKE_TAG" ] && [ "$wf" = "release.yml" ] && printf '%s' "$FAKE_RUN_ID"
     exit 0 ;;
-  "run watch") exit "$FAKE_WATCH_EXIT" ;;
+  "run watch") echo "the script must not call gh run watch (#4428)" >&2; exit 3 ;;
   "run view")
     case "$*" in *--log-failed*) [ -n "$FAKE_LOG_FAIL" ] && exit 1; printf '%s' "$FAKE_LOG_TEXT"; exit 0 ;; esac
-    [ -n "$FAKE_VIEW_FAIL" ] && exit 1; printf '%s' "$FAKE_CONCLUSION"; exit 0 ;;
+    [ -n "$FAKE_VIEW_FAIL" ] && exit 1
+    if [ -n "$FAKE_VIEW_SEQ" ]; then
+      n=$(cat "$FAKE_VIEW_COUNT" 2>/dev/null || echo 0); n=$((n+1)); echo "$n" > "$FAKE_VIEW_COUNT"
+      tok=$(printf '%s\\n' $FAKE_VIEW_SEQ | sed -n "\${n}p")
+      [ -z "$tok" ] && tok=$(printf '%s\\n' $FAKE_VIEW_SEQ | tail -n 1)
+      case "$tok" in
+        403) echo "HTTP 403: API rate limit exceeded" >&2; exit 1 ;;
+        completed:*) printf '{"status":"completed","conclusion":"%s"}' "\${tok#completed:}" ;;
+        *) printf '{"status":"%s","conclusion":""}' "$tok" ;;
+      esac
+      exit 0
+    fi
+    if [ -n "$FAKE_CONCLUSION" ]; then printf '{"status":"completed","conclusion":"%s"}' "$FAKE_CONCLUSION"
+    else printf '{"status":"in_progress","conclusion":""}'; fi
+    exit 0 ;;
 esac
 exit 2
 `,
@@ -224,13 +256,70 @@ describe("the script: each reading end to end", () => {
     expect(r.out).toBe(`PUBLISHED: fakepkg@${VERSION} (run 42)`);
   });
 
-  // The watch's exit code is not the outcome. A dropped connection makes it
-  // fail on a run that succeeded, and that must not read as anything but the
-  // recorded conclusion.
-  test("a failed WATCH on a successful run is still PUBLISHED", () => {
-    const r = runScript(SCRIPT, { runId: "42", conclusion: "success", watchExit: 1, npmServes: VERSION }, ["--version", VERSION, ...FAST]);
+  // #4428: the wait reads `gh run view` itself, so a rate-limit 403 mid-wait is
+  // waited past instead of ending the wait on a run that is still going.
+  test("PUBLISHED: in_progress twice, then a 403, then completed/success; `gh run watch` is never called", () => {
+    const log = join(dir, "seq-published.log");
+    const r = runScript(
+      SCRIPT,
+      { runId: "42", viewSeq: ["in_progress", "in_progress", "403", "completed:success"], npmServes: VERSION, log },
+      ["--version", VERSION, ...waitFor(30_000)],
+    );
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain("PUBLISHED");
+    expect(r.out).toBe(`PUBLISHED: fakepkg@${VERSION} (run 42)`);
+    const calls = readFileSync(log, "utf-8");
+    expect(calls).not.toContain("run watch");
+    // four reads: the two in-progress ones, the 403, and the completed one
+    expect(calls.split("\n").filter(l => l.startsWith("run view 42") && l.includes("--json status,conclusion")).length).toBe(4);
+  });
+
+  test("NO_OUTCOME: a run still in_progress at the deadline names in_progress, and is never SPENT", () => {
+    const r = bothHalves({ runId: "42", viewSeq: ["in_progress"] }, ["--version", VERSION, ...waitFor(150)]);
+    expect(r.err).toStartWith(`NO_OUTCOME: v${VERSION}:`);
+    // the new reading's own wording: the old code's raw-JSON detail also held "in_progress"
+    expect(r.err).toContain("last status read: in_progress; 0 of ");
+    expect(r.err).not.toContain("SPENT");
+  });
+
+  test("NO_OUTCOME: every read a 403 is NO_OUTCOME, never SPENT, and counts the failed reads", () => {
+    const r = bothHalves({ runId: "42", viewSeq: ["403"] }, ["--version", VERSION, ...waitFor(150)]);
+    expect(r.err).toStartWith(`NO_OUTCOME: v${VERSION}:`);
+    expect(r.err).not.toContain("SPENT");
+    expect(r.err).toMatch(/last status read: unread; [1-9]\d* of [1-9]\d* reads failed/);
+  });
+
+  test("a run that fails after a 403 is still SPENT: the recorded conclusion decides", () => {
+    const r = bothHalves({ runId: "42", viewSeq: ["403", "completed:failure"], failedLog: "" }, ["--version", VERSION, ...waitFor(30_000)]);
+    expect(r.err).toStartWith(`SPENT: v${VERSION}:`);
+  });
+
+  test("the script never shells out to `gh run watch`", () => {
+    expect(SOURCE).not.toMatch(/"watch"/);
+  });
+
+  describe("--run <id> --wait-only: the wait step 4b's guide calls", () => {
+    test("completed (even red): prints the conclusion, exits 0, reads no package.json", () => {
+      const log = join(dir, "wait-only-done.log");
+      const r = runScript(SCRIPT, { viewSeq: ["in_progress", "403", "completed:failure"], log }, ["--run", "77", "--wait-only", ...waitFor(30_000)]);
+      expect(r.code, r.err).toBe(0);
+      expect(r.out).toBe("COMPLETED: run 77 concluded 'failure'");
+      expect(readFileSync(log, "utf-8")).not.toContain("run watch");
+    });
+
+    test("an unfinished run at the deadline refuses and names the last status", () => {
+      const r = bothHalves({ viewSeq: ["in_progress"] }, ["--run", "77", "--wait-only", ...waitFor(150)]);
+      expect(r.err).toStartWith("NO_OUTCOME: run 77");
+      expect(r.err).toContain("in_progress");
+    });
+
+    test("refuses a run id that is not a number, before asking GitHub", () => {
+      const log = join(dir, "wait-only-bad.log");
+      const r = bothHalves({ log }, ["--run", "abc", "--wait-only"]);
+      expect(r.err).toContain("usage");
+      let asked = "";
+      try { asked = readFileSync(log, "utf-8"); } catch {}
+      expect(asked).toBe("");
+    });
   });
 
   test("SPENT: the run's recorded conclusion is a failure", () => {
@@ -380,7 +469,7 @@ describe("the script: each reading end to end", () => {
       cwd: work, stdout: "pipe", stderr: "pipe",
       env: {
         HOME: process.env.HOME ?? "", PATH: ghOnly, FAKE_TAG: `v${VERSION}`, FAKE_RUN_ID: "42", FAKE_CONCLUSION: "failure",
-        FAKE_WATCH_EXIT: "0", FAKE_LOG_TEXT: TLOG_LOG, FAKE_LOG: join(dir, "calls.log"),
+        FAKE_LOG_TEXT: TLOG_LOG, FAKE_LOG: join(dir, "calls.log"),
       },
     });
     const err = new TextDecoder().decode(r.stderr);

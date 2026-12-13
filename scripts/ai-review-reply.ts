@@ -3,13 +3,29 @@
  * List the finding threads that owe a reply, and post one reply to one of them
  * (#3848, CRC-B8).
  *
- * Usage:
+ * Usage (`--thread <id>` takes a thread node id, `PRRT_…`, or the numeric id of any one comment on
+ * the thread, as a `#discussion_r<id>` link shows it: #4449):
  *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
- *     --word Intentional --split <N> --reason "<text>"
+ *     --word Intentional --split <N> [--key <position|digest>] --reason "<text>"
+ *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> --again \
+ *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>"
+ *
+ * `--again` (#4455) posts one more reply, `<Word>: <reason>`, on a finding thread that is
+ * already answered and still open: the pointer a ruling asks for. The word check is the
+ * plain call's. It refuses, posting nothing, when the thread still owes (drop `--again`),
+ * is resolved, is not a finding thread or is unknown, or when it comes with `--split` or
+ * `--list`; after the post it reads the threads again and exits non-zero unless the thread
+ * holds one more person's reply with exactly that body and owes none.
+ *
+ * `--key` (#4521) is for a thread that holds several distinct findings at one
+ * line: it is the finding's 1-based position in the comment or the 12 hex digits
+ * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
+ * The gate then demotes that key alone, with no verifier, and the thread's other
+ * keys keep blocking. A key that matches nothing on the thread posts nothing.
  *
  * `--split <N>` (#4305, CRC-N4) is for a finding a Decisions ruling split into
  * its own open issue #N. It posts the reply the split gate reads
@@ -33,17 +49,25 @@
  * the call exits non-zero unless the thread no longer owes.
  *
  * Exit 0: listed, or posted and the thread cleared. Exit REPLY_REFUSED: bad
- * arguments, a thread that owes nothing, a reply that would not clear its
+ * arguments, a thread that owes nothing (without `--again`), a reply that would not clear its
  * thread, a post that failed, or a thread that still owes after the post.
  */
 
 import { spawnSync } from "node:child_process";
 
-import { findingFromThreadKey, splitDemotionFromThreads } from "../lib/ai-review-split";
+import {
+  SAME_FINDING_BALLOT_DIR_VAR,
+  type SameFindingVerifier,
+  findingFromThreadKey,
+  findingId,
+  sameFindingVerifierFromBallots,
+  splitDemotionFromThreads,
+} from "../lib/ai-review-split";
 import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
 import { replyDisposition } from "../lib/finding-reply-disposition";
+import type { AnsweredThread, CitedTextReader } from "../lib/scaffold/ai-review-findings";
 import {
   answeredStatus,
   findingThreadStates,
@@ -55,7 +79,7 @@ import { citedTextReader, readHead, readHeadReviewState, readThreads } from "./a
 
 /** What `--list` ends with after the threads, and what a refusal points at (#4305). */
 export const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>"';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
@@ -77,6 +101,10 @@ type Args =
       population: { sites: number; defective: number; search: string } | null;
       /** #4305: the open successor issue the finding was split into. */
       split: number | null;
+      /** #4455: one more reply on a thread that is answered and still open. */
+      again: boolean;
+      /** #4521: the finding a split on a shared thread names: its 1-based position, or the 12-hex digest of its key. */
+      key: string | null;
     }
   | { error: string };
 
@@ -91,10 +119,16 @@ export function parseArgs(argv: string[]): Args {
   let population: string | null = null;
   let search: string | null = null;
   let split: string | null = null;
+  let again = false;
+  let key: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") {
       list = true;
+      continue;
+    }
+    if (a === "--again") {
+      again = true;
       continue;
     }
     if (a === "--all") {
@@ -111,6 +145,7 @@ export function parseArgs(argv: string[]): Args {
     else if (a === "--population") population = v;
     else if (a === "--search") search = v;
     else if (a === "--split") split = v;
+    else if (a === "--key") key = v;
     else return { error: `unknown argument ${a}` };
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "--repo owner/name is required" };
@@ -119,7 +154,8 @@ export function parseArgs(argv: string[]): Args {
 
   if (all && !list) return { error: "--all goes with --list: it lists every finding thread, resolved ones too" };
   if (list) {
-    if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null) {
+    if (again) return { error: "--again goes with --thread, not --list: one thing per call" };
+    if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
       return { error: "--list takes no other argument: one thing per call" };
     }
     return { mode: "list", repo, pr: n, all };
@@ -148,14 +184,28 @@ export function parseArgs(argv: string[]): Args {
     }
     if (canonical !== "Intentional") return { error: "--split goes with --word Intentional: a split leaves the finding for now, and that is what Intentional says" };
     if (parsed !== null) return { error: "--split and --population do not go together" };
+    if (again) return { error: "--again does not go with --split: --split already takes an answered thread" };
   }
-  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue };
+  if (key !== null) {
+    if (split === null) return { error: "--key goes with --split: it names which finding on a shared thread the split is for" };
+    // A 12-hex digest, or a 1-based position. A twelve-digit position cannot be one: no thread holds that many findings.
+    if (!FINDING_DIGEST_ARG.test(key) && !/^[1-9]\d{0,5}$/.test(key)) {
+      return { error: `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}` };
+    }
+  }
+  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue, key, again };
 }
 
+const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
+
 /** The reply's body: `<Word>: <reason>`, then the population line when given. */
-export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string): string {
+export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, digest?: string): string {
   // The gate reads `split to #N` and, from the reply or the issue, the thread's `file:line` (#4226): write both.
-  if (a.split !== null && quoted !== undefined) return `${a.word}: split to #${a.split} (${quoted}): ${a.reason}`;
+  // #4521: on a shared thread the digest of the one finding split comes straight after the number.
+  if (a.split !== null && quoted !== undefined) {
+    const named = digest === undefined ? "" : ` (finding ${digest})`;
+    return `${a.word}: split to #${a.split}${named} (${quoted}): ${a.reason}`;
+  }
   const head = `${a.word}: ${a.reason}`;
   return a.population === null
     ? head
@@ -169,6 +219,13 @@ function gh(args: string[]) {
 function refuse(message: string): number {
   console.error(`ai-review-reply: ${message}`);
   return REPLY_REFUSED;
+}
+
+/** #4542: a thread read that failed on an uncovered head names why the threads were not read, then the uncovered line. */
+function refuseThreads(uncovered: string | null, threadReason: string): number {
+  if (uncovered === null) return refuse(threadReason);
+  console.error(`ai-review-reply: ${threadReason.startsWith("UNMEASURED: ") ? threadReason : `UNMEASURED: ${threadReason}`}`);
+  return refuse(uncovered);
 }
 
 /**
@@ -201,18 +258,17 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     // the open threads are listed before the refusal. The all-clear is never printed on this path.
     uncovered =
       covered.write && covered.state !== "success"
-        ? covered.description.startsWith("No review covered this head")
-          ? `UNMEASURED: ${covered.description.replace(/\s*re-run the review\.?$/i, "").replace(/\.+$/, "")}. ` +
-            "A push starts a new review round; the same head's review is not replayed."
-          : `UNMEASURED: ${covered.description}`
+        ? covered.description.startsWith("AI Review ledger not read")
+          ? `UNMEASURED: ${covered.description}`
+          : `NOT COVERED: ${covered.description}`
         : null;
   }
   const read = readThreads(args.repo, args.pr);
-  if (!("threads" in read)) return refuse(uncovered ?? `review threads not read: ${read.reason}`);
+  if (!("threads" in read)) return refuseThreads(uncovered, `review threads not read: ${read.reason}`);
   // #4411: --all names every finding thread by index and id, so a brief's "finding N" maps to a thread.
   if (args.all) {
     const every = findingThreadStates(read.threads, citedTextReader(args.repo, args.pr, sha));
-    if (every.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${every.reason}`);
+    if (every.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${every.reason}`);
     if (every.entries.length === 0 && uncovered === null) console.log("ai-review-reply: no finding thread on this PR.");
     for (const e of every.entries) {
       const t = e.thread;
@@ -222,7 +278,7 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     return uncovered === null ? 0 : refuse(uncovered);
   }
   const open = openFindingLines(read.threads, citedTextReader(args.repo, args.pr, sha));
-  if (open.status === "UNMEASURED") return refuse(uncovered ?? `UNMEASURED: threads not read: ${open.reason}`);
+  if (open.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${open.reason}`);
   if (open.lines.length === 0 && uncovered === null) console.log("ai-review-reply: no thread owes a reply.");
   for (const line of open.lines) console.log(line);
   if (open.lines.length > 0) console.log(SPLIT_HINT);
@@ -238,10 +294,25 @@ interface SplitReadThread {
   originalLine: number | null;
   body: string;
   replies: { body: string; login: string }[];
+  /** `databaseId` of every comment on the thread, so a numeric `--thread` finds it (#4449). */
+  commentIds: number[];
+}
+
+/**
+ * #4449: `--thread` takes a thread's node id (`PRRT_…`) or the numeric id of any one comment on it (the
+ * `#discussion_r<id>` a PR page link and a ruling show). A numeric id becomes the node id of the thread holding
+ * that comment; one no comment matches, and any other value, comes back as given, so the caller's existing
+ * `no thread <id>` refusal names what the person typed.
+ */
+export function resolveThreadId(thread: string, threads: readonly { id?: string | null; commentIds: readonly number[] }[]): string {
+  if (!/^\d+$/.test(thread)) return thread;
+  const wanted = Number(thread);
+  const hit = threads.find(t => typeof t.id === "string" && t.id !== "" && t.commentIds.includes(wanted));
+  return hit?.id ?? thread;
 }
 
 const SPLIT_THREADS_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine comments(first:50){nodes{body author{login}}}}}}}}";
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine comments(first:50){nodes{databaseId body author{login}}}}}}}}";
 
 /** The same threads `readThreads` reads (same query shape), with the fields the split gate needs. */
 function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[] } | { reason: string } {
@@ -272,6 +343,7 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
         originalLine: typeof node?.originalLine === "number" ? node.originalLine : null,
         body: typeof comments[0]?.body === "string" ? comments[0].body : "",
         replies: comments.slice(1).map(c => ({ body: typeof c.body === "string" ? c.body : "", login: String(c.author?.login ?? "") })),
+        commentIds: comments.map(c => c.databaseId).filter((n): n is number => typeof n === "number"),
       });
     }
     const next = nextCursor(conn.pageInfo);
@@ -287,7 +359,8 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
  * before the post, by the gate itself run over the thread list as it will read
  * once the reply is there, so a reply the gate would not honour is never posted.
  */
-function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): number {
+function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }): number {
+  let args = given;
   const account = readPipelineAccount(process.cwd());
   if (account === null) return refuse("board.pipelineAccount is not configured, so no reply is trusted as a split and none is posted");
   const who = gh(["api", "user", "--jq", ".login"]);
@@ -313,19 +386,36 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
 
   const read = readSplitThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
+  args = { ...args, thread: resolveThreadId(args.thread, read.threads) };
   const thread = read.threads.find(t => t.id === args.thread);
   if (thread === undefined) return refuse(`no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list`);
   const keys = threadKeysFrom(thread.body);
-  if (keys.length !== 1) {
-    return refuse(
-      keys.length === 0
-        ? `thread ${args.thread} is not a finding thread (no key), so there is no finding to split`
-        : `thread ${args.thread} holds ${keys.length} findings, and the gate cannot tell which one a reply split: nothing is posted`,
-    );
+  if (keys.length === 0) return refuse(`thread ${args.thread} is not a finding thread (no key), so there is no finding to split`);
+  // #4356: a thread shared by several keys is split as a whole; the gate then demotes each key its verifier confirms.
+  const targets: Array<{ finding: { file: string; line: number; summary: string }; lineText: string | undefined }> = [];
+  for (const k of keys) {
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    if ("reason" in asKey) return refuse(asKey.reason);
+    targets.push(asKey);
   }
-  const asFinding = findingFromThreadKey(keys[0]!, thread.path ?? "", thread.line);
-  if ("reason" in asFinding) return refuse(asFinding.reason);
-  const { finding, lineText } = asFinding;
+  // #4521: `--key` names the one finding the reply splits, and the reply writes its digest. The gate then demotes
+  // that key alone, with no verifier, so the thread is judged as the one key it names; the others keep blocking.
+  let digest: string | undefined;
+  if (args.key !== null) {
+    const at = FINDING_DIGEST_ARG.test(args.key)
+      ? keys.findIndex(k => findingId(k) === args.key!.toLowerCase())
+      : Number(args.key) - 1;
+    const chosen = keys[at];
+    if (chosen === undefined) {
+      return refuse(
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${keys.length} (${keys.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+      );
+    }
+    digest = findingId(chosen);
+    targets.splice(0, targets.length, targets[at]!);
+  }
+  const shared = targets.length > 1;
+  const { finding } = targets[0]!;
 
   // A push may have moved the line since the thread was posted, and the gate judges the finding at whichever
   // line its round cites: quote the current line and the line it was posted on (`quotesFileLine` reads either).
@@ -333,10 +423,10 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
     .filter((n, i, all): n is number => n !== null && all.indexOf(n) === i)
     .map(n => `${finding.file}:${n}`)
     .join(", ");
-  const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted);
+  const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted, digest);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 
-  const gateOver = (threads: SplitReadThread[]) => {
+  const gateOver = (threads: SplitReadThread[], target = targets[0]!, verifier?: SameFindingVerifier) => {
     const text = JSON.stringify(
       threads
         .filter(t => t.id === args.thread)
@@ -347,15 +437,27 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
           issues: { [String(args.split)]: { state: issue.state, body: issue.body ?? "", author: issue.user?.login, pullRequest: false } },
         })),
     );
-    return splitDemotionFromThreads(text, account, () => lineText)(finding);
+    return splitDemotionFromThreads(text, account, () => target.lineText, verifier)(target.finding);
   };
-  const planned = gateOver(read.threads.map(t => (t.id === args.thread ? { ...t, replies: [...t.replies, { body, login }] } : t)));
-  if (!planned.demote) return refuse(`the split gate would not demote on this reply, so nothing is posted: ${planned.reason}`);
+  const withReply = read.threads.map(t => (t.id === args.thread ? { ...t, replies: [...t.replies, { body, login }] } : t));
+  if (!shared) {
+    const planned = gateOver(withReply);
+    if (!planned.demote) return refuse(`the split gate would not demote on this reply, so nothing is posted: ${planned.reason}`);
+  } else {
+    // The ballots that confirm a key come from the review run, so a laptop run usually has none. Ask the gate what it
+    // would do if every key were confirmed: if even that demotes nothing (the successor quotes no line, the keys sit at
+    // two lines), the reply can never work and is not posted. What it does with the real verifier is printed after.
+    const best = targets.map(t => gateOver(withReply, t, () => true));
+    const first = best[0]!;
+    if (!best.some(d => d.demote)) return refuse(`the split gate would demote no key on this shared thread even if the verifier confirmed all of them, so nothing is posted: ${first.reason}`);
+  }
 
   // CI's carry step reads at most ten distinct `split to #N` issues, sorted as strings (ai-review-step.ts, `unique | .[:10]`):
   // a reply naming an issue outside those ten demotes nothing there, so the tool must not call it done.
   const named = new Set<string>([String(args.split)]);
-  for (const t of read.threads) for (const r of [...t.replies]) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
+  for (const t of read.threads) for (const r of t.replies.filter(x => x.login.toLowerCase() === account.toLowerCase())) for (const m of r.body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
+  // The reply about to be posted counts too: a reason that quotes another `split to #N` is read by CI beside the rest.
+  for (const m of body.matchAll(/split to #(\d+)/gi)) named.add(m[1]!);
   const carried = [...named].sort().slice(0, 10);
   if (!carried.includes(String(args.split))) {
     return refuse(`the CI carry step reads only ten distinct split-to issues per PR (` + carried.map(n => `#` + n).join(", ") + `), and #${args.split} is not among them, so the reply would not demote there: nothing is posted`);
@@ -366,21 +468,88 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
 
   const reread = readSplitThreads(args.repo, args.pr);
   if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
+  if (shared) {
+    const verifier = sameFindingVerifierFromBallots(process.env[SAME_FINDING_BALLOT_DIR_VAR]);
+    const verdicts = targets.map(t => ({ t, d: gateOver(reread.threads, t, verifier) }));
+    const demoted = verdicts.filter(v => v.d.demote);
+    console.log(
+      `ai-review-reply: split reply posted on shared thread ${args.thread} (${targets.length} findings); ` +
+        `split gate demote: ${demoted.length} of ${targets.length} keys with ${verifier === undefined ? "no same-finding verifier here" : "the ballots in " + SAME_FINDING_BALLOT_DIR_VAR}`,
+    );
+    for (const { t, d } of verdicts) console.log(`  ${d.demote ? "demote" : "blocks"}: ${t.finding.summary}: ${d.reason}`);
+    // The header promises a non-zero exit unless the gate demotes: a reply that demotes no key here is posted but not done.
+    if (demoted.length === 0) {
+      return refuse("reply posted, but the split gate demotes no key on this shared thread here: the review run's verifier group decides in CI, and a key it does not confirm keeps blocking");
+    }
+    return 0;
+  }
   const after = gateOver(reread.threads);
   if (!after.demote) return refuse(`reply posted, but the split gate does not demote on the re-read: ${after.reason}`);
   console.log(`ai-review-reply: split reply posted on ${args.thread}; split gate demote: true: ${after.reason}`);
+  if (digest !== undefined && keys.length > 1) {
+    console.log(`  finding ${digest} is demoted; the thread's other ${keys.length - 1} finding(s) keep blocking until a reply names them too`);
+  }
+  return 0;
+}
+
+/**
+ * `--again` (#4455): one more reply on a finding thread that is answered and still open. The word check is the
+ * plain call's; the thread must be open, must be a finding thread, and must owe nothing (the caller has found it
+ * owes none). After the post the threads are read again, and the call fails unless the thread holds one more
+ * person's reply with exactly that body.
+ */
+function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThread[], citedText: CitedTextReader | undefined): number {
+  const reading = findingThreadStates(threads, citedText);
+  if (reading.status === "UNMEASURED") return refuse(`thread states not read: ${reading.reason}`);
+  const entry = reading.entries.find(e => e.thread.id === args.thread);
+  if (entry === undefined) {
+    return refuse(
+      threads.some(t => t.id === args.thread)
+        ? `thread ${args.thread} is not a finding thread, so --again has nothing to answer and nothing is posted`
+        : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list --all`,
+    );
+  }
+  if (entry.state === "owes") return refuse(`thread ${args.thread} still owes a reply, so nothing is posted: drop --again`);
+  if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so --again posts nothing: a reply on a resolved thread is read by no one`);
+  const body = replyBody(args);
+  if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
+
+  const people = (t: AnsweredThread) => (t.replies ?? []).filter(r => !r.bot).map(r => r.body);
+  const countBefore = people(entry.thread).length;
+
+  const post = gh(["api", "graphql", "-f", `query=${POST_REPLY_MUTATION}`, "-f", `id=${args.thread}`, "-f", `body=${body}`]);
+  if (post.status !== 0) return refuse(`could not post the reply, nothing was posted: ${(post.stderr ?? "").trim()}`);
+
+  const reread = readThreads(args.repo, args.pr);
+  if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
+  const now = reread.threads.find(t => t.id === args.thread);
+  const after = now === undefined ? [] : people(now);
+  if (after.length !== countBefore + 1 || after[after.length - 1] !== body) {
+    return refuse(
+      `reply posted, but the re-read of thread ${args.thread} does not show it as one more person's reply with that body. ` +
+        "A reply from a bot account does not count: reply as a person.",
+    );
+  }
+  const owed = owedReplies(reread.threads, citedText);
+  if (owed.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${owed.reason}`);
+  if (owed.owing.some(o => reread.threads[o.index]!.id === args.thread)) {
+    return refuse(`reply posted, but thread ${args.thread} owes a reply on the re-read`);
+  }
+  console.log(`ai-review-reply: replied again on ${args.thread}; the re-read shows the reply and the thread owes none.`);
   return 0;
 }
 
 export function main(argv: string[]): number {
-  const args = parseArgs(argv);
-  if ("error" in args) return refuse(args.error);
+  const parsed = parseArgs(argv);
+  if ("error" in parsed) return refuse(parsed.error);
 
-  if (args.mode === "list") return listMode(args);
-  if (args.split !== null) return splitMode(args as Extract<Args, { mode: "reply" }> & { split: number });
+  if (parsed.mode === "list") return listMode(parsed);
+  if (parsed.split !== null) return splitMode(parsed as Extract<Args, { mode: "reply" }> & { split: number });
 
-  const read = readThreads(args.repo, args.pr);
+  const read = readThreads(parsed.repo, parsed.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
+  // #4449: a numeric comment id names the thread that holds it; every later match is on the node id.
+  const args = { ...parsed, thread: resolveThreadId(parsed.thread, read.threads) };
   // CRC-B18: the same reader the status uses, so a reply and the status read one decision.
   const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
   const citedText =
@@ -393,12 +562,20 @@ export function main(argv: string[]): number {
 
   const target = before.owing.find(o => read.threads[o.index]!.id === args.thread);
   if (target === undefined) {
+    if (args.again) return againMode(args, read.threads, citedText);
     const known = read.threads.some(t => t.id === args.thread);
     return refuse(
       known
         ? `thread ${args.thread} owes no reply, so nothing is posted. List the threads that do: rungate ai-review-reply --list. ` +
-          "A finding split into its own issue takes --split <N>, on a thread that is already answered too."
+          "One more reply on a finding thread that is answered and still open takes --again; " +
+          "a finding split into its own issue takes --split <N>, on a thread that is already answered too."
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads that owe: rungate ai-review-reply --list`,
+    );
+  }
+  if (args.again) {
+    return refuse(
+      `thread ${args.thread} still owes a ${target.form} reply, so --again does not apply and nothing is posted: drop --again, ` +
+        "and the plain call clears the thread and checks that it did.",
     );
   }
   if (target.form === "population" && args.population === null) {
