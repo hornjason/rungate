@@ -10,6 +10,15 @@
  *     [--population <N>,<M> --search "<text>"]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Intentional --split <N> [--key <position|digest>] --reason "<text>"
+ *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> --again \
+ *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>"
+ *
+ * `--again` (#4455) posts one more reply, `<Word>: <reason>`, on a finding thread that is
+ * already answered and still open: the pointer a ruling asks for. The word check is the
+ * plain call's. It refuses, posting nothing, when the thread still owes (drop `--again`),
+ * is resolved, is not a finding thread or is unknown, or when it comes with `--split` or
+ * `--list`; after the post it reads the threads again and exits non-zero unless the thread
+ * holds one more person's reply with exactly that body and owes none.
  *
  * `--key` (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
@@ -39,7 +48,7 @@
  * the call exits non-zero unless the thread no longer owes.
  *
  * Exit 0: listed, or posted and the thread cleared. Exit REPLY_REFUSED: bad
- * arguments, a thread that owes nothing, a reply that would not clear its
+ * arguments, a thread that owes nothing (without `--again`), a reply that would not clear its
  * thread, a post that failed, or a thread that still owes after the post.
  */
 
@@ -57,6 +66,7 @@ import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
 import { replyDisposition } from "../lib/finding-reply-disposition";
+import type { AnsweredThread, CitedTextReader } from "../lib/scaffold/ai-review-findings";
 import {
   answeredStatus,
   findingThreadStates,
@@ -90,6 +100,8 @@ type Args =
       population: { sites: number; defective: number; search: string } | null;
       /** #4305: the open successor issue the finding was split into. */
       split: number | null;
+      /** #4455: one more reply on a thread that is answered and still open. */
+      again: boolean;
       /** #4521: the finding a split on a shared thread names: its 1-based position, or the 12-hex digest of its key. */
       key: string | null;
     }
@@ -106,11 +118,16 @@ export function parseArgs(argv: string[]): Args {
   let population: string | null = null;
   let search: string | null = null;
   let split: string | null = null;
+  let again = false;
   let key: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") {
       list = true;
+      continue;
+    }
+    if (a === "--again") {
+      again = true;
       continue;
     }
     if (a === "--all") {
@@ -136,6 +153,7 @@ export function parseArgs(argv: string[]): Args {
 
   if (all && !list) return { error: "--all goes with --list: it lists every finding thread, resolved ones too" };
   if (list) {
+    if (again) return { error: "--again goes with --thread, not --list: one thing per call" };
     if (thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
       return { error: "--list takes no other argument: one thing per call" };
     }
@@ -165,6 +183,7 @@ export function parseArgs(argv: string[]): Args {
     }
     if (canonical !== "Intentional") return { error: "--split goes with --word Intentional: a split leaves the finding for now, and that is what Intentional says" };
     if (parsed !== null) return { error: "--split and --population do not go together" };
+    if (again) return { error: "--again does not go with --split: --split already takes an answered thread" };
   }
   if (key !== null) {
     if (split === null) return { error: "--key goes with --split: it names which finding on a shared thread the split is for" };
@@ -173,7 +192,7 @@ export function parseArgs(argv: string[]): Args {
       return { error: `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}` };
     }
   }
-  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue, key };
+  return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue, key, again };
 }
 
 const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
@@ -443,6 +462,53 @@ function splitMode(args: Extract<Args, { mode: "reply" }> & { split: number }): 
   return 0;
 }
 
+/**
+ * `--again` (#4455): one more reply on a finding thread that is answered and still open. The word check is the
+ * plain call's; the thread must be open, must be a finding thread, and must owe nothing (the caller has found it
+ * owes none). After the post the threads are read again, and the call fails unless the thread holds one more
+ * person's reply with exactly that body.
+ */
+function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThread[], citedText: CitedTextReader | undefined): number {
+  const reading = findingThreadStates(threads, citedText);
+  if (reading.status === "UNMEASURED") return refuse(`thread states not read: ${reading.reason}`);
+  const entry = reading.entries.find(e => e.thread.id === args.thread);
+  if (entry === undefined) {
+    return refuse(
+      threads.some(t => t.id === args.thread)
+        ? `thread ${args.thread} is not a finding thread, so --again has nothing to answer and nothing is posted`
+        : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list --all`,
+    );
+  }
+  if (entry.state === "owes") return refuse(`thread ${args.thread} still owes a reply, so nothing is posted: drop --again`);
+  if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so --again posts nothing: a reply on a resolved thread is read by no one`);
+  const body = replyBody(args);
+  if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
+
+  const people = (t: AnsweredThread) => (t.replies ?? []).filter(r => !r.bot).map(r => r.body);
+  const countBefore = people(entry.thread).length;
+
+  const post = gh(["api", "graphql", "-f", `query=${POST_REPLY_MUTATION}`, "-f", `id=${args.thread}`, "-f", `body=${body}`]);
+  if (post.status !== 0) return refuse(`could not post the reply, nothing was posted: ${(post.stderr ?? "").trim()}`);
+
+  const reread = readThreads(args.repo, args.pr);
+  if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
+  const now = reread.threads.find(t => t.id === args.thread);
+  const after = now === undefined ? [] : people(now);
+  if (after.length !== countBefore + 1 || after[after.length - 1] !== body) {
+    return refuse(
+      `reply posted, but the re-read of thread ${args.thread} does not show it as one more person's reply with that body. ` +
+        "A reply from a bot account does not count: reply as a person.",
+    );
+  }
+  const owed = owedReplies(reread.threads, citedText);
+  if (owed.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${owed.reason}`);
+  if (owed.owing.some(o => reread.threads[o.index]!.id === args.thread)) {
+    return refuse(`reply posted, but thread ${args.thread} owes a reply on the re-read`);
+  }
+  console.log(`ai-review-reply: replied again on ${args.thread}; the re-read shows the reply and the thread owes none.`);
+  return 0;
+}
+
 export function main(argv: string[]): number {
   const args = parseArgs(argv);
   if ("error" in args) return refuse(args.error);
@@ -464,12 +530,20 @@ export function main(argv: string[]): number {
 
   const target = before.owing.find(o => read.threads[o.index]!.id === args.thread);
   if (target === undefined) {
+    if (args.again) return againMode(args, read.threads, citedText);
     const known = read.threads.some(t => t.id === args.thread);
     return refuse(
       known
         ? `thread ${args.thread} owes no reply, so nothing is posted. List the threads that do: rungate ai-review-reply --list. ` +
-          "A finding split into its own issue takes --split <N>, on a thread that is already answered too."
+          "One more reply on a finding thread that is answered and still open takes --again; " +
+          "a finding split into its own issue takes --split <N>, on a thread that is already answered too."
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads that owe: rungate ai-review-reply --list`,
+    );
+  }
+  if (args.again) {
+    return refuse(
+      `thread ${args.thread} still owes a ${target.form} reply, so --again does not apply and nothing is posted: drop --again, ` +
+        "and the plain call clears the thread and checks that it did.",
     );
   }
   if (target.form === "population" && args.population === null) {

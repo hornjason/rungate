@@ -1048,7 +1048,7 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
   const raised = finding({ summary: "the new wording of the carrier point", line: MOVED });
   // The reply as `ai-review-reply --split` writes it: the current line and the posted one (#4305).
   const splitReply = replyBody(
-    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876, key: null },
+    { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876, key: null, again: false },
     `${FILE}:${MOVED}, ${FILE}:${LINE}`,
   );
   const open = { state: "open", author: ACCOUNT, body: `The carrier point, ${FILE}:${LINE}.` };
