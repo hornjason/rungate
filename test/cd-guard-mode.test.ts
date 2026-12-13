@@ -650,6 +650,13 @@ describe("#4562 — splitTopLevel joins backslash-newline continuations", () => 
     expect(topLevelCdRefusal("ls # note \\\ncd /tmp && make")).not.toBeNull();
   });
 
+  test("a `(`, `<<`, quote or `$'` inside a `#` comment changes no state (#4536 round 2)", () => {
+    for (const comment of ["# (", "# <<EOF", "# it's", '# "', "# $'"]) {
+      const command = `ls ${comment}\ncd /tmp && make`;
+      expect(topLevelCdRefusal(command), command).not.toBeNull();
+    }
+  });
+
   test("an escaped backslash before a newline is not a continuation", () => {
     // `\\` is a literal backslash; the newline after it is a separator.
     expect(splitTopLevel("echo \\\\\nls").separators).toEqual(["\n"]);

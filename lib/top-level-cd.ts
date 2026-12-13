@@ -258,6 +258,13 @@ export function splitTopLevel(command: string): TopLevelSplit {
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
 
+    // A `#` comment runs to the raw newline and is data: no paren, quote,
+    // heredoc opener or continuation inside it means anything (#4536 round 2).
+    if (inComment) {
+      if (ch !== '\n') { current += ch; continue; }
+      inComment = false;
+    }
+
     if (ch === '$' && command[i + 1] === '$' && !quote) {
       current += '$$'; // the PID: the second `$` never opens `$'...'`
       i++;
@@ -315,11 +322,6 @@ export function splitTopLevel(command: string): TopLevelSplit {
       continue;
     }
 
-    if (ch === '\n') inComment = false; // a comment ends at the raw newline
-    if (ch === '\\' && command[i + 1] === '\n' && !quote && inComment) {
-      current += ch; // inside a `#` comment a backslash does not continue the line
-      continue;
-    }
     if (ch === '\\' && command[i + 1] === '\n' && quote !== "'") {
       i++; // a backslash-newline continuation is removed by the shell, in double quotes too
       continue;
