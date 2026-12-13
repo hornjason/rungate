@@ -648,6 +648,8 @@ function mergeClaim(
   const keepNote = note ?? old?.note;
   if (keepIssue !== undefined) entry.issue = keepIssue;
   if (keepNote !== undefined) entry.note = keepNote;
+  // The reasons an earlier `--claim` pruned (#4493) stay in the file the same diff adds.
+  if (old?.pruned !== undefined && old.pruned.length > 0) entry.pruned = [...old.pruned];
   return { entry, kept, added: fresh.length };
 }
 
@@ -706,19 +708,28 @@ export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?:
 }
 
 /** Prune the landed owners' claim files from this tree, say which, and return how many and what went unread. */
-function prunePass(project: string, keep?: string, doFetch = true): { pruned: number; unread: string | null } {
+function prunePass(
+  project: string,
+  keep?: string,
+  doFetch = true,
+): { pruned: number; unread: string | null; lines: string[] } {
   const reading = readLocal(project);
   if (reading.status === "unreadable") {
     throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
   }
-  if (reading.status !== "read") return { pruned: 0, unread: null };
+  if (reading.status !== "read") return { pruned: 0, unread: null, lines: [] };
   const fetched = doFetch ? refreshRefs(project) : false;
   const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
   const gone = pruneClaims(project, owners, keep);
   for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
+  // One line per deleted file, with the issue its claim named (#4493): `--claim` writes them into the owner's claim.
+  const lines = gone.map(o => {
+    const issue = reading.claims.find(c => c.owner === o)?.issue;
+    return `${claimFilePath(o)}${issue !== undefined ? ` (#${issue})` : ""}: its pull request merged`;
+  });
   // Silence here read as "nothing merged" for 4 days after the cap was reached (#4392).
   if (unread !== null) console.log(`UNMEASURED: no claim file was pruned, because ${unread}.`);
-  return { pruned: gone.length, unread };
+  return { pruned: gone.length, unread, lines };
 }
 
 if (import.meta.main) {
@@ -853,7 +864,12 @@ if (import.meta.main) {
           ? `claimed ${args.claim.length} path(s) for ${args.owner}.`
           : `claimed ${added} new path(s) for ${args.owner} (${entry.paths.length} in the claim; kept ${kept.join(", ")}).`,
       );
-      const { pruned } = prunePass(args.project, args.owner, args.fetch);
+      const { pruned, lines } = prunePass(args.project, args.owner, args.fetch);
+      if (lines.length > 0) {
+        // The reason for the deletions rides in the owner's own claim, in the same diff (#4493).
+        writeStore(args.project, { ...entry, pruned: [...(entry.pruned ?? []), ...lines] });
+        console.log(`For the pull request body: claim-files pruned ${lines.length} merged claim record(s) — ${lines.join("; ")}.`);
+      }
       console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
       if (!args.owner) throw new Error("--release needs --owner <branch>");
