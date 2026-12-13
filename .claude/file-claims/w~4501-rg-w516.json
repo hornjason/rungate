@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4501-rg-w516",
+      "paths": [
+        "lib/compliance.ts",
+        "test/compliance-unmeasured.test.ts"
+      ],
+      "issue": 4501,
+      "pruned": [
+        ".claude/file-claims/w~4497-nuc-w246.json (#4497): its pull request merged",
+        ".claude/file-claims/w~4498-nuc-w247.json (#4498): its pull request merged",
+        ".claude/file-claims/w~4499-rg-w515.json (#4499): its pull request merged"
+      ]
+    }
+  ]
+}
