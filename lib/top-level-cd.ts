@@ -703,6 +703,9 @@ export function topLevelCdRewrite(command: unknown): string | null {
     const at = segments[0].length;
     if (command[at] !== ';') return null;
     const head = command.slice(0, at).trimEnd();
+    // A line continuation before the `;` (`cd d\<newline>;`) would lose its newline to the
+    // trim and leave `d\ ` escaping the joining space: refuse, as before.
+    if (head.endsWith('\\')) return null;
     const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
     // `cd d;;ls` and `cd d; # c` would become a bash syntax error: refuse, as before.
     if (rest.startsWith(';') || rest.startsWith('#')) return null;

@@ -499,6 +499,7 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
       "cd /tmp; # c", // would become `&& # c`, a syntax error
       "cd /tmp; ls || echo fallback", // would become (cd && ls) || echo: runs when cd fails (#4536 review)
       "cd /tmp; ls && x || echo y",
+      "cd /tmp\\\n; ls", // a continuation before the `;` would leave `cd /tmp\\ && ls` (#4536 review)
       "cd /tmp; sleep 1 & ls", // would background the cd
       "cd /tmp\nls", // a newline is not `;` (#4536 changes only `;`)
       "cd /tmp || ls",
