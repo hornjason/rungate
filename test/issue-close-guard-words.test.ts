@@ -232,3 +232,18 @@ describe("#4135: a comment does not hide a close beside it", () => {
     expect(parseCloseTarget(`gh issue comment 5 --body "$(${CLOSE} 23 --repo a/b)"`, env, true).kind).toBe("ambiguous");
   });
 });
+
+describe("#4560: a path-qualified expansion head and an expansion -c argument", () => {
+  const V = CLOSE.slice(9);
+  test.each([
+    ["a path whose basename is an expansion", `/usr/bin/$G issue $V 23`],
+    ["a shell -c argument that is an expansion", `CMD="${CLOSE} 23 --repo a/b"; bash -c "$CMD"`],
+    ["a bare expansion -c argument", `CMD="${CLOSE} 23 --repo a/b"; sh -c $CMD`],
+  ])("%s is refused", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test("an expansion past the command word of a -c argument, and a path head that is no gh, are not refused", () => {
+    expect(parseCloseTarget(`bash -c "echo $HOME"`, env).kind).toBe("none");
+    expect(parseCloseTarget(`ls /usr/bin/$G`, env).kind).toBe("none");
+  });
+});

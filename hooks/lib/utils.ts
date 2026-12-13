@@ -464,7 +464,9 @@ function commandMentionsClose(words: ShellWord[]): boolean {
   // stepped over, so `gh --repo a/b $V 23` is read too. A command word that is
   // an expansion and no path (`$G`) may be gh itself.
   const head = texts[0] ?? "";
-  if (head.split("/").pop() === "gh" || (words[0]?.meta && !head.includes("/"))) {
+  // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
+  const headBase = head.split("/").pop() ?? "";
+  if (headBase === "gh" || (words[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase)))) {
     let noun: string | undefined;
     for (let i = 1; i < words.length; i++) {
       const f = readGhFlag(words, i);
@@ -552,6 +554,12 @@ function collectCloses(
         if (depth >= 3) return { ...out, problem: "shells nested more than three deep — run the close on its own" };
         const inner = collectCloses(words[c + 1].text, env, depth + 1);
         if (inner.problem) return { ...out, problem: inner.problem };
+        // A `-c` argument whose command word is an expansion (`bash -c "$CMD"`)
+        // runs a command the guard cannot read: refused, not read as empty.
+        if (words[c + 1].meta && !inner.closes.length && !inner.unresolved &&
+          (tokenizeShell(words[c + 1].text) ?? []).some(cmd => cmd[0]?.meta && !ASSIGNMENT.test(cmd[0].text))) {
+          return { ...out, problem: UNQUOTED_EXPANSION };
+        }
         out.closes.push(...inner.closes);
         out.unresolved += inner.unresolved;
         continue;
