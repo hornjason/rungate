@@ -1051,7 +1051,8 @@ describe("CRC-N9: the generated workflow and the ruling route", () => {
   test("the waiver CLI is called with the token that reads an issue comment, and no flag carries a second copy of the link", () => {
     const call = committed.split("\n").find(l => l.includes("ai-review-waiver --repo"));
     expect(call).toBeDefined();
-    expect(call).toContain("GITHUB_TOKEN=");
+    expect(call).toContain('GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}"');
+    expect(committed).toContain("AI_REVIEW_WAIVER_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
     expect(call).not.toMatch(/--ruling/);
     expect(committed).toMatch(/^permissions:\n(?: {2}.*\n)*? {2}issues: read\n/m);
   });
