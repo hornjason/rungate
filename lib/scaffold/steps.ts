@@ -5893,6 +5893,35 @@ if printf '%s\\n' "$staged_diff" \\
   exit 1
 fi
 
+# The repository's own commit checks (#4513). A repo that keeps checks in a
+# TRACKED scripts/pre-commit.ts gets them run here, after the secret scan and
+# before the state update, the way pre-push runs scripts/pre-push.ts (#4381):
+# a check that refuses a commit should refuse it, not the push after it.
+#
+# Tracked, not merely present: an untracked file on disk is not something the
+# repository agreed to, and a clone without it must not be refused by one.
+# It runs in the working checkout, which is the commit's own: a commit has no
+# other checkout to run in, and the script reads the index itself. Git runs
+# hooks from the toplevel, so the path is the repository root's.
+#
+# No bun with the file tracked REFUSES. A pass because the runner was missing
+# is a check that never ran, reported as one that did.
+#
+# Every message is on STDERR, as the updater's are.
+if git ls-files --error-unmatch scripts/pre-commit.ts >/dev/null 2>&1; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "pre-commit: scripts/pre-commit.ts is tracked but bun is not on PATH — refusing to commit unchecked" >&2
+    exit 1
+  fi
+  own_out=$(bun scripts/pre-commit.ts 2>&1)
+  own_rc=$?
+  if [ "$own_rc" -ne 0 ]; then
+    echo "$own_out" >&2
+    echo "pre-commit: the repository's own scripts/pre-commit.ts exited $own_rc" >&2
+    exit 1
+  fi
+fi
+
 # Update PROJECT-STATE if it exists — but NEVER from a linked worktree (#450).
 #
 # project-state.json, PROJECT-STATE.md and SUCCESS.md are DA-owned: a single
