@@ -895,9 +895,20 @@ export interface CarriedFinding {
 export function carryForward(
   prior: readonly CarriedFinding[],
   currentLineText: (f: ReviewFinding) => string | undefined,
+  /**
+   * #4494: whether a finding's FILE has left the pull request — absent from
+   * the checkout and not named by the changed-file list. Only a `true` drops
+   * it. Absent, or answering anything else, is today's behaviour: a reading
+   * nobody took carries, so every undecidable case (no list, an unsafe path, a
+   * deletion the pull request still makes) must answer `false`.
+   */
+  leftPullRequest?: (f: ReviewFinding) => boolean,
 ): ReviewFinding[] {
   const out: ReviewFinding[] = [];
   for (const entry of prior) {
+    // Its subject is not in the change, so there is nothing for the author to
+    // change and nothing the reviewer can check.
+    if (leftPullRequest?.(entry.finding) === true) continue;
     // NOTHING WAS RECORDED, so resolution is UNDECIDABLE — carry it.
     //
     // This branch is the whole of the reading half's first defect. Without
