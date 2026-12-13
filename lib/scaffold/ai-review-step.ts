@@ -7360,27 +7360,27 @@ carry_note() {
 # this comparison cannot match.
 anchor_left_pr() {
   alp=\$1
-  case "\${alp}" in ""|-*|/*|*..*) return 1 ;; esac
-  alp_f="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
-  if [ -z "\${alp_f}" ] || [ ! -s "\${alp_f}" ]; then return 1; fi
+  case "\${alp}" in ""|-*|/*|./*|*//*|*/./*|*..*) return 1 ;; esac
+  a_f="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
+  if [ ! -s "\${a_f}" ] || [ ! -r "\${a_f}" ]; then return 1; fi
   # Walk the components: a symlinked parent makes the path's absence a fact
   # about somewhere else, not about this checkout.
-  alp_p=.
-  alp_r=\${alp}
-  while [ -n "\${alp_r}" ]; do
-    alp_n=\${alp_r%%/*}
-    case "\${alp_r}" in */*) alp_r=\${alp_r#*/} ;; *) alp_r= ;; esac
-    alp_p="\${alp_p}/\${alp_n}"
-    if [ -L "\${alp_p}" ]; then return 1; fi
+  a_p=.
+  a_r=\${alp}
+  while [ -n "\${a_r}" ]; do
+    a_n=\${a_r%%/*}
+    case "\${a_r}" in */*) a_r=\${a_r#*/} ;; *) a_r= ;; esac
+    a_p="\${a_p}/\${a_n}"
+    if [ -L "\${a_p}" ]; then return 1; fi
   done
   if [ -e "./\${alp}" ]; then return 1; fi
   # A loop and not \`tr | grep -q\`: under \`pipefail\` a \`grep -q\` that matches
   # early can leave the pipeline failed by SIGPIPE, which would read a LISTED
   # path as unlisted and drop its finding.
-  while IFS= read -r alp_l || [ -n "\${alp_l}" ]; do
-    case "\${alp_l}" in *[[:cntrl:]]*|'"'*) return 1 ;; esac
-    if [ "\${alp_l}" = "\${alp}" ]; then return 1; fi
-  done < "\${alp_f}"
+  while IFS= read -r a_l || [ -n "\${a_l}" ]; do
+    case "\${a_l}" in *[[:cntrl:]]*|'"'*) return 1 ;; esac
+    if [ "\${a_l}" = "\${alp}" ]; then return 1; fi
+  done < "\${a_f}"
   return 0
 }
 
@@ -12215,7 +12215,7 @@ fi
 # DISCARD the exit code, and under the runner's \`bash -e\` an assignment
 # whose value is a failing substitution aborts the shell on that line — which
 # is how #1110 made every refusal downstream unreachable.
-if ${AI_REVIEW_GIT_ISOLATED} -c core.quotePath=false diff --name-only "\${base}" HEAD > "\${dest}.partial" 2> "\${dest}.err"; then
+if ${AI_REVIEW_GIT_ISOLATED} -c core.quotePath=false diff --name-only --no-renames "\${base}" HEAD > "\${dest}.partial" 2> "\${dest}.err"; then
   mv "\${dest}.partial" "\${dest}"
   rm -f "\${dest}.err"
   echo "ai-review changed paths: $(wc -l < "\${dest}" | tr -d ' ') from \${base}..HEAD"

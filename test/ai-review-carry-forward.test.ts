@@ -31,7 +31,7 @@
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -158,7 +158,7 @@ interface Rig {
   /**
    * #4494. The pull request's changed-file list, one path per line, as the
    * "Record the paths this pull request changed" step writes it. Absent leaves
-   * `AI_REVIEW_CHANGED_FILES_PATH` unset; `""` writes an empty file.
+   * `AI_REVIEW_CHANGED_FILES_PATH` unset; `[]` writes an empty file.
    */
   changedFiles?: string[];
 }
@@ -467,6 +467,27 @@ describe("AC-C4 (#1601): a finding is anchored by its TEXT, not by a line number
       env: { [AI_REVIEW_CHANGED_FILES_PATH_VAR]: "/nonexistent/changed-files.txt" },
     });
     expect(unreadable.carried).toHaveLength(1);
+  });
+
+  test("AC-C4 (#4494): a list the step cannot decide on carries — unreadable, CRLF, quoted, or a path spelled another way", () => {
+    const files = { "lib/other.ts": "x\n" };
+    const unreadablePath = join(mkdtempSync(join(tmpdir(), "carry-4494-unreadable-")), "changed-files.txt");
+    writeFileSync(unreadablePath, "lib/other.ts\n");
+    chmodSync(unreadablePath, 0o000);
+    const unreadable = runCarry({ list: ledger(), files, env: { [AI_REVIEW_CHANGED_FILES_PATH_VAR]: unreadablePath } });
+    expect(unreadable.carried, "a non-empty list that cannot be read is undecidable").toHaveLength(1);
+    const crlf = runCarry({ list: ledger(), files, changedFiles: ["lib/other.ts\r", "lib/a.ts\r"] });
+    expect(crlf.carried, "a CRLF list cannot be compared by equality").toHaveLength(1);
+    const quoted = runCarry({ list: ledger(), files, changedFiles: ["lib/other.ts", '"lib/a b.ts"'] });
+    expect(quoted.carried, "a quoted line is a spelling this comparison cannot match").toHaveLength(1);
+    for (const spelled of ["./lib/a.ts", "lib//a.ts", "lib/./a.ts"]) {
+      const r = runCarry({
+        list: [botComment(5, windowBody([round(5, [recorded(spelled, 1, "odd spelling", ANCHOR)])]))],
+        files,
+        changedFiles: ["lib/other.ts", "lib/a.ts"],
+      });
+      expect(r.carried, `${spelled} names a listed file`).toHaveLength(1);
+    }
   });
 
   test("AC-C4 (#4494): a finding with no recorded anchor on a file that left is dropped too", () => {
@@ -1902,8 +1923,7 @@ describe("AC-C10 (AC-2): a zero-byte thread file carries, rather than breaking t
  *
  * `threads_fetch` has to refuse a repository string it cannot address. The
  * first spelling asked `owner = name` — splitting on `/` and comparing the
- * halves — which is the right answer only because a slashless string leaves
- * both expansions equal to the whole string. It is also true of
+ * halves — which is the right answer only because a slashless string  * both expansions equal to the whole string. It is also true of
  * `kubernetes/kubernetes`, `docker/docker`, `netty/netty` and every other
  * repository whose owner and name agree, and for those the step took the
  * UNMEASURED branch and never fetched. Thread-based suppression was dead for

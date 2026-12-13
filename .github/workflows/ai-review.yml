@@ -1,4 +1,4 @@
-# generated-sha: 4ef3c6b4bf29c8f7
+# generated-sha: c67ba2612e99ad07
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -953,7 +953,7 @@ jobs:
             exit 0
           fi
 
-          if GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' -c core.quotePath=false diff --name-only "${base}" HEAD > "${dest}.partial" 2> "${dest}.err"; then
+          if GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' -c core.quotePath=false diff --name-only --no-renames "${base}" HEAD > "${dest}.partial" 2> "${dest}.err"; then
             mv "${dest}.partial" "${dest}"
             rm -f "${dest}.err"
             echo "ai-review changed paths: $(wc -l < "${dest}" | tr -d ' ') from ${base}..HEAD"
@@ -1279,22 +1279,22 @@ jobs:
 
           anchor_left_pr() {
             alp=$1
-            case "${alp}" in ""|-*|/*|*..*) return 1 ;; esac
-            alp_f="${AI_REVIEW_CHANGED_FILES_PATH:-}"
-            if [ -z "${alp_f}" ] || [ ! -s "${alp_f}" ]; then return 1; fi
-            alp_p=.
-            alp_r=${alp}
-            while [ -n "${alp_r}" ]; do
-              alp_n=${alp_r%%/*}
-              case "${alp_r}" in */*) alp_r=${alp_r#*/} ;; *) alp_r= ;; esac
-              alp_p="${alp_p}/${alp_n}"
-              if [ -L "${alp_p}" ]; then return 1; fi
+            case "${alp}" in ""|-*|/*|./*|*//*|*/./*|*..*) return 1 ;; esac
+            a_f="${AI_REVIEW_CHANGED_FILES_PATH:-}"
+            if [ ! -s "${a_f}" ] || [ ! -r "${a_f}" ]; then return 1; fi
+            a_p=.
+            a_r=${alp}
+            while [ -n "${a_r}" ]; do
+              a_n=${a_r%%/*}
+              case "${a_r}" in */*) a_r=${a_r#*/} ;; *) a_r= ;; esac
+              a_p="${a_p}/${a_n}"
+              if [ -L "${a_p}" ]; then return 1; fi
             done
             if [ -e "./${alp}" ]; then return 1; fi
-            while IFS= read -r alp_l || [ -n "${alp_l}" ]; do
-              case "${alp_l}" in *[[:cntrl:]]*|'"'*) return 1 ;; esac
-              if [ "${alp_l}" = "${alp}" ]; then return 1; fi
-            done < "${alp_f}"
+            while IFS= read -r a_l || [ -n "${a_l}" ]; do
+              case "${a_l}" in *[[:cntrl:]]*|'"'*) return 1 ;; esac
+              if [ "${a_l}" = "${alp}" ]; then return 1; fi
+            done < "${a_f}"
             return 0
           }
 
