@@ -406,3 +406,29 @@ describe("LH: the writer leaves the decide step room", () => {
     expect(m.text).toContain(FAILED_NOTICE);
   });
 });
+
+describe("LH-7: remedies go before history inside the headroom band (#1528 order)", () => {
+  const N = 10;
+  const withRemedy = (s: number) =>
+    priorRounds(N, s).map((r: any) => ({
+      ...r,
+      findings: r.findings.map((f: any) => ({ ...f, remedy: "r".repeat(500) })),
+    }));
+  const STRIP_GUARD = `-gt ${TARGET} `;
+
+  test("LH-7: a multi-round ledger in the band loses its remedies, not its oldest round", () => {
+    const at = (s: number) => runWriter({ prior: withRemedy(s), scenario: 50 }).size;
+    const lo = at(100);
+    const slope = (at(200) - lo) / 100;
+    const s = Math.round(100 + (64_800 - lo) / slope);
+    const real = runWriter({ prior: withRemedy(s), scenario: 50 });
+    expect(real.size).toBeLessThanOrEqual(TARGET);
+    expect(real.doc.rounds, "a round was evicted before remedies were stripped").toHaveLength(N + 1);
+    expect(real.doc.rounds[0].remedies_dropped).toBe(true);
+
+    const script = buildPersistScript();
+    expect(script.split(STRIP_GUARD).length - 1, "the strip gate moved or is not unique").toBe(1);
+    const m = runWriter({ prior: withRemedy(s), scenario: 50, script: script.replace(STRIP_GUARD, `-gt ${MAX} `) });
+    expect(m.doc.rounds.length, "the mutant should evict first").toBeLessThan(N + 1);
+  });
+});
