@@ -700,7 +700,7 @@ export function topLevelCdRewrite(command: unknown): string | null {
     // separator sits at segments[0].length.
     const at = segments[0].length;
     if (command[at] !== ';') return null;
-    const head = command.slice(0, at).replace(/\s+$/, '');
+    const head = command.slice(0, at).trimEnd();
     const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
     return `(${head} && ${rest}\n)`;
   }
