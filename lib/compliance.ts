@@ -291,28 +291,47 @@ const REPORAILS_WATCH_INTERVAL_S = "0.5";
 const REPORAILS_TAG_ENV = "RUNGATE_REPORAILS_CHECK";
 
 /**
- * Sends `$RG_SWEEP_SIG` to every process whose environment holds the needle
- * `$RG_SWEEP_NEEDLE`, except this shell. `ps eww` prints each process's
- * environment after its command on Linux and macOS alike, and an environment
- * is inherited across `setsid`, a double fork and a re-parenting to init: the
- * things that take a process out of a process group or out of a parent's
- * tree. The list is read first and the kills come after, so the pipeline's own
- * `ps` and `awk` are already gone when it is signalled.
+ * Sends `$RG_SWEEP_SIG` to two lists of processes, except this shell, and
+ * joins them on every platform:
+ *
+ * - every process whose environment holds the needle `$RG_SWEEP_NEEDLE`. That
+ *   is read through `ps eww`, which prints each process's environment after its
+ *   command on Linux and nothing of it on macOS, so there it finds nothing. An
+ *   environment is inherited across `setsid`, a double fork and a re-parenting
+ *   to init: the things that take a process out of a group or a parent's tree.
+ * - the process tree under `$RG_SWEEP_ROOT` (the `npx` pid), read through
+ *   `ps ax -o pid=,ppid=`, root included. It is walked only while that pid
+ *   still runs `npx`, so a pid reused after the check ended is never walked. A
+ *   descendant re-parented to init after its parent exited is missed on macOS:
+ *   only Linux's tag reading reaches it (#4501).
+ *
+ * Both lists are read first and the kills come after, so the pipelines' own
+ * `ps` and `awk` are already gone when they are signalled.
  */
 export const REPORAILS_SWEEP_SH =
-  `pids=$(ps eww ax -o pid=,command= 2>/dev/null | ` +
+  `tagged=$(ps eww ax -o pid=,command= 2>/dev/null | ` +
   `awk -v me="$$" 'index($0, ENVIRON["RG_SWEEP_NEEDLE"]) && $1 != me { print $1 }'); ` +
-  `[ -n "$pids" ] && kill -s "$RG_SWEEP_SIG" $pids 2>/dev/null; true`;
+  `tree=; if [ -n "$RG_SWEEP_ROOT" ] && ps -o command= -p "$RG_SWEEP_ROOT" 2>/dev/null | grep -q npx; then ` +
+  `tree=$(ps ax -o pid=,ppid= 2>/dev/null | awk -v root="$RG_SWEEP_ROOT" -v me="$$" ` +
+  `'{ parent[$1] = $2 } END { for (p in parent) { q = p; n = 0; ` +
+  `while (q > 1 && n < 1000) { if (q == root) { if (p != me) print p; break } q = parent[q]; n++ } } }'); fi; ` +
+  `pids="$tagged $tree"; ` +
+  `[ -n "$(echo $pids)" ] && kill -s "$RG_SWEEP_SIG" $pids 2>/dev/null; true`;
 
-function sweepEnv(tag: string, sig: "TERM" | "KILL"): Record<string, string | undefined> {
-  return { ...process.env, RG_SWEEP_NEEDLE: `${REPORAILS_TAG_ENV}=${tag}`, RG_SWEEP_SIG: sig };
+function sweepEnv(tag: string, sig: "TERM" | "KILL", root: number): Record<string, string | undefined> {
+  return {
+    ...process.env,
+    RG_SWEEP_NEEDLE: `${REPORAILS_TAG_ENV}=${tag}`,
+    RG_SWEEP_SIG: sig,
+    RG_SWEEP_ROOT: String(root),
+  };
 }
 
-/** Signals every process of the check tagged `tag`, however deep and in whatever session or group. */
-function sweepCheck(tag: string, sig: "TERM" | "KILL"): void {
+/** Signals every process of the check tagged `tag`, and the tree under its `npx` pid `root`. */
+function sweepCheck(tag: string, sig: "TERM" | "KILL", root: number): void {
   try {
     Bun.spawnSync(["sh", "-c", REPORAILS_SWEEP_SH], {
-      env: sweepEnv(tag, sig),
+      env: sweepEnv(tag, sig, root),
       stdout: "ignore",
       stderr: "ignore",
     });
@@ -377,9 +396,12 @@ export async function runRepoRailsOne(
       stdout: "pipe",
       stderr: "ignore",
       env: { ...process.env, NODE_NO_WARNINGS: "1", [REPORAILS_TAG_ENV]: tag },
+      // Its own group: a signal to the caller's group leaves the tree whole for
+      // the caller's handler or the watcher to sweep (#4501).
+      detached: swept,
     });
     const signal = (sig: "TERM" | "KILL"): void => {
-      if (swept) sweepCheck(tag, sig);
+      if (swept) sweepCheck(tag, sig, proc.pid);
       try {
         proc.kill(sig === "TERM" ? "SIGTERM" : "SIGKILL");
       } catch {
@@ -393,7 +415,7 @@ export async function runRepoRailsOne(
       try {
         watcher = Bun.spawn(
           ["sh", "-c", `while kill -0 "$1" 2>/dev/null; do sleep ${REPORAILS_WATCH_INTERVAL_S}; done; ${REPORAILS_SWEEP_SH}`, "sh", String(process.pid)],
-          { env: { ...sweepEnv(tag, "KILL"), [REPORAILS_TAG_ENV]: tag }, stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true },
+          { env: { ...sweepEnv(tag, "KILL", proc.pid), [REPORAILS_TAG_ENV]: tag }, stdin: "ignore", stdout: "ignore", stderr: "ignore", detached: true },
         );
         watcher.unref();
       } catch {
