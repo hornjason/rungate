@@ -63,6 +63,7 @@ import {
   CD_REWRITE_ALLOW_MODE,
   cdGuardMode,
   cdRewriteOutput,
+  splitTopLevel,
   topLevelCdRefusal,
   topLevelCdRewrite,
 } from "../lib/top-level-cd";
@@ -556,5 +557,60 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     );
     expect(out).toBeUndefined();
     expect(stderr).toContain("top-level-cd");
+  });
+});
+
+/**
+ * #4562 — a backslash-newline continuation is joined before the scan, so an
+ * operator the continuation splits reads as that operator, and no segment
+ * carries the continuation text.
+ */
+describe("#4562 — splitTopLevel joins backslash-newline continuations", () => {
+  test("`|\\<newline>|` reads as `||`, not two `|`", () => {
+    const { separators, segments } = splitTopLevel("ls |\\\n| echo x");
+    expect(separators).toEqual(["||"]);
+    expect(segments).toEqual(["ls ", " echo x"]);
+  });
+
+  test("`&\\<newline>&` reads as `&&`, not two `&`", () => {
+    expect(splitTopLevel("ls &\\\n& echo x").separators).toEqual(["&&"]);
+  });
+
+  test("more than one continuation between the two characters still joins", () => {
+    expect(splitTopLevel("ls |\\\n\\\n| echo x").separators).toEqual(["||"]);
+  });
+
+  test("`;\\<newline>` is the `;` separator, and the next segment starts after the continuation", () => {
+    const { separators, segments } = splitTopLevel("cd /x;\\\nls");
+    expect(separators).toEqual([";"]);
+    expect(segments).toEqual(["cd /x", "ls"]);
+  });
+
+  test("`cd /x; \\<newline><blank line>make || echo fb` keeps its `||` and the newline separator", () => {
+    expect(splitTopLevel("cd /x; \\\n\nmake || echo fb").separators).toEqual([";", "\n", "||"]);
+  });
+
+  test("a continuation inside double quotes is dropped from the text, as bash does", () => {
+    expect(splitTopLevel('echo "a\\\nb" | cat').segments).toEqual(['echo "ab" ', " cat"]);
+  });
+
+  test("a continuation inside single quotes is data and stays", () => {
+    expect(splitTopLevel("echo 'a\\\nb' | cat").segments).toEqual(["echo 'a\\\nb' ", " cat"]);
+  });
+
+  test("an escaped backslash before a newline is not a continuation", () => {
+    // `\\` is a literal backslash; the newline after it is a separator.
+    expect(splitTopLevel("echo \\\\\nls").separators).toEqual(["\n"]);
+  });
+
+  test("a lone `|` and a lone `&` with a continuation after them stay single", () => {
+    expect(splitTopLevel("ls |\\\n echo x").separators).toEqual(["|"]);
+    expect(splitTopLevel("ls &\\\n echo x").separators).toEqual(["&"]);
+  });
+
+  test("the refusal sees a `cd` that a continuation splits mid-word", () => {
+    // Only the join makes this `cd`: without it the word is `c\<nl>d` and the refusal is null.
+    expect(splitTopLevel("c\\\nd /x").segments).toEqual(["cd /x"]);
+    expect(topLevelCdRefusal("c\\\nd /x")).not.toBeNull();
   });
 });
