@@ -3253,9 +3253,11 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 1
       proved-by: test/ai-review-threads.test.ts "CRC-N8: a repeat at a held place is a reply on its thread"
       fingerprint: 0b3110cf
-- [ ] CRC-N9: A blocking finding raised on 3 rounds running, at a cited line whose enclosing function the diff between the raising commit and the current head does not touch, is waived on that pull request only, through the `ai-review-override` route, when the waiver comment links a Decisions ruling on the pull request's issue that calls the finding out of scope and names a successor issue quoting its `file:line`; an unreadable commit, a cited line in no function, a kind outside `AI_REVIEW_WAIVABLE_KINDS`, a `critical` finding or a third waiver in 24 hours refuses the waiver, and `test` stays required (2026-12-11, ADR-052) (behavioral)
+- [x] CRC-N9: A blocking finding raised on 3 rounds running, at a cited line whose enclosing function the diff between the raising commit and the current head does not touch, is waived on that pull request only, through the `ai-review-override` route, when the waiver comment links a Decisions ruling on the pull request's issue that calls the finding out of scope and names a successor issue quoting its `file:line`; an unreadable commit, a cited line in no function, a kind outside `AI_REVIEW_WAIVABLE_KINDS`, a `critical` finding or a third waiver in 24 hours refuses the waiver, and `test` stays required (2026-12-11, ADR-052) (behavioral)
       needs: test
       placement: Phase 1
+      proved-by: test/ai-review-waiver.test.ts "CRC-N9: the generated workflow and the ruling route"
+      fingerprint: 860a94e1
 - [x] CRC-B18: `ai-review-answered` counts a finding thread as answered when the line text it cites is gone from that file at the head, and names the commit that removed it in the status description; a thread whose cited text still stands needs a reply as before, and a head whose files cannot be read leaves the thread unanswered (2026-12-06, ADR-048; amends ADR-045 Decision 2) (behavioral)
       needs: test
       placement: Phase 4
