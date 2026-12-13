@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4520-nuc-w254",
+      "paths": [
+        "test/stage-ladder.test.ts"
+      ],
+      "issue": 4520,
+      "pruned": [
+        ".claude/file-claims/w~4510-rg-w517.json (#4510): its pull request merged",
+        ".claude/file-claims/w~4511-nuc-w251.json (#4511): its pull request merged",
+        ".claude/file-claims/w~4513-nuc-w252.json (#4513): its pull request merged"
+      ]
+    }
+  ]
+}
