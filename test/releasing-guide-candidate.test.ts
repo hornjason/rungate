@@ -121,21 +121,25 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     const step5Full = GUIDE.slice(GUIDE.indexOf("# 5. Tag the SHA"), GUIDE.indexOf("# 6. Wait for the run"));
     // the block's own lines: comment-only lines are dropped so a commented-out call cannot hold a position
     const block = step5Full.slice(step5Full.indexOf("( set -euo pipefail"));
-    const code = block.split("\n").filter((l) => !/^\s*#/.test(l)).join("\n");
-    const open = code.indexOf("( set -euo pipefail");
-    const head = code.search(/\[ "\$\(git rev-parse HEAD\)" = "\$SHA" \] \|\|/);
-    const fetch = code.search(/^\s*git fetch -q origin main --tags\s*$/m);
-    const guard = code.search(/^\s*bun scripts\/release-guard\.ts --phase preflight --tag vX\.Y\.Z\s*(#.*)?$/m);
-    const tag = code.indexOf("git tag -a vX.Y.Z");
+    // each code line, its trailing `# comment` cut off; a line walk, not a pattern
+    const code = block
+      .split("\n")
+      .filter((l) => !l.trimStart().startsWith("#"))
+      .map((l) => (l.includes(" #") ? l.slice(0, l.indexOf(" #")) : l).trim());
+    const at = (line: string) => code.indexOf(line);
+    const open = at("( set -euo pipefail");
+    const head = at('[ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }');
+    const fetch = at("git fetch -q origin main --tags");
+    // the guard line must be exactly the bare command: no `||`, `&&` or `if` can ride on it, errexit decides
+    const guard = at("bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z");
+    const tag = at('git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"');
     // errexit opens the block, then HEAD is the accepted SHA (the guard reads HEAD), then fetch, guard, tag
     expect(open).toBe(0);
     expect(head).toBeGreaterThan(open);
     expect(fetch).toBeGreaterThan(head);
     expect(guard).toBeGreaterThan(fetch);
     expect(tag).toBeGreaterThan(guard);
-    // the guard is a bare command: errexit decides, so no `||`, `&&` or `if` rides on its line
-    const guardLine = code.slice(guard, code.indexOf("\n", guard + 1)).replace(/\s#.*$/, "");
-    expect(guardLine.trim()).toBe("bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z");    // the explanation paragraph says which refusal a merge cures, and that a final never merges main
+    // the explanation paragraph says which refusal a merge cures, and that a final never merges main
     expect(step5Full).toMatch(/behind origin\/main's workflows" means[\s\S]*step\s+#\s+4b again/);
     expect(step5Full).toContain("a final must never merge main");
   });
