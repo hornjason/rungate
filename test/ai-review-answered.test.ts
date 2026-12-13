@@ -590,6 +590,15 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status!.description.length).toBeLessThanOrEqual(140);
   });
 
+  test("a long cause is cut to fit the 140-character status, and the remedy survives (#4490)", () => {
+    const short = runScript({ ...unreadOpts(), runsFail: "API rate limit exceeded" });
+    expect(short.status!.description).toContain("API rate limit exceeded");
+    const long = runScript({ ...unreadOpts(), runsFail: "x".repeat(300) });
+    expect(long.status!.description.length).toBeLessThanOrEqual(140);
+    expect(long.status!.description).toContain("…");
+    expect(long.status!.description).toContain("AI Review itself needs no re-run).");
+  });
+
   test("an unread run list with no stderr says gh's exit code (#4490)", () => {
     const r = runScript({ ...unreadOpts(), runsFail: "" });
     expect(r.status).toMatchObject({ state: "error" });

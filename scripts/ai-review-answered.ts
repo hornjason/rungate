@@ -309,7 +309,7 @@ function listHeadRuns(repo: string, sha: string): { stdout: string } | { reason:
     Bun.sleepSync(LISTING_RETRY_WAIT_MS);
     runs = gh(args);
   }
-  if (runs.status !== 0) return { reason: `list failed: ${ghFailureCause(runs)}` };
+  if (runs.status !== 0) return { reason: ghFailureCause(runs) };
   return { stdout: runs.stdout };
 }
 
