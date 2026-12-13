@@ -3,7 +3,7 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [<test file>...]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [--keep-going] [<test file>...]
  *
  * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
  * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
@@ -39,8 +39,10 @@
  *
  * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
- * line and pattern. A finding makes the run exit 1 even when every test passes; `--regex-backtracking <path>`
- * names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name.
+ * line and pattern. A finding (#4482) ends the run with exit 1 before the typecheck and any suite, since a fix needs a
+ * rerun anyway; `--keep-going` keeps the older behaviour, where the suites run and the finding changes only the exit.
+ * `--regex-backtracking <path>` names the script and `--print` does not run it. Its exit 2 prints UNMEASURED by name
+ * and does not stop the run.
  *
  * A fifth reading (#4417) is of the whole tree's types: CI's test job runs `bun run typecheck` after the suite, so a
  * run runs the project's own `typecheck` script from the git top (after the regex reading, before the suites) and
@@ -83,7 +85,7 @@ const flag = (n: string) => {
 // is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
 // refused by name, before any router runs.
 const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
-const BARE_FLAGS = new Set(["print", "real-home"]);
+const BARE_FLAGS = new Set(["print", "real-home", "keep-going"]);
 const root = flag("root") ?? process.cwd();
 const givenAbs: string[] = [];
 for (let i = 0; i < argv.length; i++) {
@@ -199,7 +201,7 @@ const textTests = textUnmeasured ? [] : testLine(textRun.stdout.toString());
 if (textUnmeasured) console.error(`agent-test: UNMEASURED — ${textUnmeasured}`);
 // #4360: the fourth reading, of the diff's added lines rather than of which tests to run: a regular
 // expression that can backtrack super-linearly is what CodeQL's js/polynomial-redos reports after the
-// push. Exit 1 is a finding (printed, and the run exits non-zero even when every test passed); exit 2
+// push. Exit 1 is a finding (printed; #4482: the run ends there, exit 1, before the suites unless `--keep-going`); exit 2
 // is UNMEASURED by name. `--regex-backtracking <path>` names the script; `--print` does not run it.
 let regexFound = false;
 let regexUnmeasured: string | undefined;
@@ -214,6 +216,15 @@ if (!argv.includes("--print")) {
   }
 }
 const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;
+// #4482: a finding ends the run here, before the typecheck and any suite: a fix for it needs a rerun anyway, so the
+// suites' result is spent, and a worker learns of it in a minute rather than after a full run. `--keep-going` keeps
+// the older behaviour (the run goes on and the finding changes only the exit). An UNMEASURED reading (exit 2) never stops it.
+const REGEX_FAILED = "agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`";
+const stopOnRegex = regexFound && !argv.includes("--keep-going");
+if (stopOnRegex) {
+  console.log(REGEX_FAILED);
+  process.exit(regexExit);
+}
 // #4417: the fifth reading, of the whole tree's types: CI's test job runs `bun run typecheck` after the suite,
 // so a run that passed every test on a tree whose types fail is a green the next push turns red. The project's
 // own `typecheck` script runs from the git top, after the regex reading and before the suites, and its output
@@ -413,7 +424,7 @@ const run = await runSuites();
 console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
-if (regexFound) console.log("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly (named above); rewrite it as a character walk, or waive the line with `regex-backtracking-ok: <reason>`");
+if (regexFound) console.log(REGEX_FAILED);
 if (typecheckUnmeasured) console.log(`agent-test: UNMEASURED — ${typecheckUnmeasured}`);
 if (typecheckFailed !== undefined) console.log(`agent-test: FAILED — \`bun run typecheck\` exited ${typecheckFailed} (output above); CI's test job runs it after the suite`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);

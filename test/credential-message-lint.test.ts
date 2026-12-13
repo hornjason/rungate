@@ -605,14 +605,32 @@ function isConstBinding(decl: ts.VariableDeclaration): boolean {
 /** The right-hand sides assigned to a non-const binding after its declaration (`=`, `+=`, `??=`), so its command reads as every value it can hold. */
 function laterAssignments(decl: ts.VariableDeclaration, checker: ts.TypeChecker): ts.Expression[] {
   if (isConstBinding(decl) || !ts.isIdentifier(decl.name)) return [];
-  const name = decl.name.text;
-  const found: ts.Expression[] = [];
+  const symbol = checker.getSymbolAtLocation(decl.name);
+  if (!symbol) return [];
+  return assignmentIndex(decl.getSourceFile(), checker).get(symbol) ?? [];
+}
+
+/** Per source file, every assignment's right-hand side keyed by the symbol assigned, built by one walk (#4485): a lookup per `let` walked the file again, so a file's cost grew with its square. */
+const ASSIGNMENT_INDEX = new WeakMap<ts.SourceFile, Map<ts.Symbol, ts.Expression[]>>();
+
+function assignmentIndex(sf: ts.SourceFile, checker: ts.TypeChecker): Map<ts.Symbol, ts.Expression[]> {
+  const cached = ASSIGNMENT_INDEX.get(sf);
+  if (cached) return cached;
+  const index = new Map<ts.Symbol, ts.Expression[]>();
   const visit = (n: ts.Node): void => {
-    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.left.text === name && checker.getSymbolAtLocation(n.left) === checker.getSymbolAtLocation(decl.name) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) found.push(n.right);
+    if (ts.isBinaryExpression(n) && ts.isIdentifier(n.left) && n.operatorToken.kind >= ts.SyntaxKind.FirstAssignment && n.operatorToken.kind <= ts.SyntaxKind.LastAssignment) {
+      const assigned = checker.getSymbolAtLocation(n.left);
+      if (assigned) {
+        const rights = index.get(assigned);
+        if (rights) rights.push(n.right);
+        else index.set(assigned, [n.right]);
+      }
+    }
     ts.forEachChild(n, visit);
   };
-  visit(decl.getSourceFile());
-  return found;
+  visit(sf);
+  ASSIGNMENT_INDEX.set(sf, index);
+  return index;
 }
 
 // ---------------------------------------------------------------------------
@@ -937,6 +955,26 @@ describe("the credential-message check refuses what the regex scanner missed, an
       expect(findCredentialLeaks(source)).toEqual([]);
     });
   }
+});
+
+describe("a file with many rewritten let commands is read in time that does not grow with the square of its size (#4485)", () => {
+  const rewritten = (n: number): string =>
+    Array.from({ length: n }, (_, i) => `let cmd${i} = "echo";\ncmd${i} += " hi";\nexecSync(cmd${i});`).join("\n");
+
+  test("2,000 rewritten let commands (6,001 lines) are read in under 2 s", () => {
+    const source = rewritten(2000);
+    const started = performance.now();
+    findCredentialLeaks(source);
+    expect(performance.now() - started).toBeLessThan(2000);
+  }, 30_000);
+
+  test("200 rewritten let commands then a credential rewrite is still a leak", () => {
+    const source = `${rewritten(200)}
+let last = "gh auth status";
+last += " --show-token";
+console.log(execSync(last).toString());`;
+    expect(findCredentialLeaks(source).length).toBeGreaterThan(0);
+  });
 });
 
 function testFiles(dir: string): string[] {
