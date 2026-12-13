@@ -691,8 +691,9 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  * #4536: `cd <dir>; <rest>` is the same shape with `;` for `&&`. The first
  * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the first
  * command after it; later ones run as sent), then it runs as above. A newline
- * after the cd stays refused, as do `;;`, a comment right after the `;`, and a
- * `||` or `&` before the next `;` (`&&` would bind it to the cd).
+ * after the cd stays refused, as do `;;`, a comment or a backslash right after
+ * the `;`, a continuation inside the head, any heredoc opener, and a `||` or
+ * `&` anywhere after the cd (`&&` would bind it to the cd).
  *
  * Returns null for everything else, and the caller refuses exactly as #992
  * did: a bare `cd` (its only purpose is to move the session), `||` or a
@@ -712,13 +713,20 @@ export function topLevelCdRewrite(command: unknown): string | null {
     // separator sits at segments[0].length.
     const at = segments[0].length;
     if (command[at] !== ';') return null;
+    // splitTopLevel drops a backslash-newline, so a continuation inside the head
+    // (`cd "\<nl>x;"; pwd`) shortens segments[0] and `at` lands on a `;` inside the quotes.
+    if (command.slice(0, at) !== segments[0]) return null;
     const head = command.slice(0, at).trimEnd();
     // A line continuation before the `;` (`cd d\<newline>;`) would lose its newline to the
     // trim and leave `d\ ` escaping the joining space: refuse, as before.
     if (head.endsWith('\\')) return null;
     const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
     // `cd d;;ls` and `cd d; # c` would become a bash syntax error: refuse, as before.
-    if (rest.startsWith(';') || rest.startsWith('#')) return null;
+    // A backslash first (`cd d;\<nl># c`, `cd d; \<nl>;ls`) hides the `#` or `;` behind a continuation.
+    if (rest.startsWith(';') || rest.startsWith('#') || rest.startsWith('\\')) return null;
+    // A heredoc opener whose delimiter HEREDOC_OPENER reads short (`<<E"O"F`) leaves the scan
+    // skipping the wrong body and blind to a `||` after it: refuse any `<<` that is not `<<<`.
+    if (/(?<!<)<<(?!<)/.test(rest)) return null;
     // `cd d;\nmake || x`: the `&&` would join the next line, and the scan below would stop
     // at that newline without seeing the `||` after it. A newline right after the `;` is refused.
     if (rest.startsWith('\n') || rest.startsWith('\r')) return null;

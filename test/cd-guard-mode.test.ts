@@ -455,6 +455,7 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     // only the FIRST separator changes; later ones stay as sent
     expect(topLevelCdRewrite("cd /a; make; make test")).toBe("(cd /a && make; make test\n)");
     expect(topLevelCdRewrite("cd /a; make | tee log; x && y")).toBe("(cd /a && make | tee log; x && y\n)");
+    expect(topLevelCdRewrite("cd /a; cat <<< hi")).toBe("(cd /a && cat <<< hi\n)"); // a here-string is not a heredoc
     // a `&&` split by a continuation is still `&&`, so it rewrites
     expect(topLevelCdRewrite("cd /a; make &\\\n& x")).toBe("(cd /a && make &\\\n& x\n)");
   });
@@ -505,6 +506,11 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
       "cd /tmp; ls; x || y", // a || ANYWHERE refuses: a newline after && or | or \\ continues the command
       "cd /tmp; ls &&\nx || y",
       "cd /tmp;\\\nls || y",
+      'cd "\\\nx;"; pwd', // a continuation inside the head: the first `;` is inside the quotes (#4536 review)
+      "cd /tmp;\\\n# c", // a continuation hides the `#` that would swallow the `&&` target
+      "cd /tmp; \\\n;ls",
+      'cd /tmp; cat <<E"O"F &&\nbody\nEOF\ntrue || echo FALLBACK\nE\n', // a delimiter read short hides a `||` (#4536 review)
+      "cd /tmp; cat <<EOF\nbody\nEOF",
       "cd /tmp; ls |\\\n| echo y", // a `||` split by a continuation: the splitter joins it (#4562, #4564; #4536 round 5)
       "cd /tmp; ls |\\\n|\\\n echo y",
       "cd /tmp; ls &\\\n echo y", // a lone `&` after a continuation backgrounds the cd
