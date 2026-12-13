@@ -608,7 +608,9 @@ describe("#4562 — splitTopLevel joins backslash-newline continuations", () => 
     expect(splitTopLevel("ls &\\\n echo x").separators).toEqual(["&"]);
   });
 
-  test("the refusal still sees a `cd` behind a continuation", () => {
-    expect(topLevelCdRefusal("echo hi |\\\n| cd /tmp")).not.toBeNull();
+  test("the refusal sees a `cd` that a continuation splits mid-word", () => {
+    // Only the join makes this `cd`: without it the word is `c\<nl>d` and the refusal is null.
+    expect(splitTopLevel("c\\\nd /x").segments).toEqual(["cd /x"]);
+    expect(topLevelCdRefusal("c\\\nd /x")).not.toBeNull();
   });
 });
