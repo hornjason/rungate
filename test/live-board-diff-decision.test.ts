@@ -140,15 +140,18 @@ describe("SPEC-TO-BOARD-PIPELINE-SPEC.md: the diff decides whether the live-boar
     expect(clean.run).toBe(false);
     expect(clean.why).toContain("SKIPPED");
     expect(clean.why).toContain("the merge base to the working tree, untracked files included at b089c963, 2 file(s)");
-    expect(read(stub("", "")).run, "an empty change set skipped").toBe(true);
+    expect(read(stub("", "")).why, "an empty change set").toContain("is empty");
     // The plan is read from disk: a live verify edited only there runs the items; an untouched one does not.
     expect(read(stub("project-state.json\0", ""), editedPlan).run, "a live verify edited on disk was skipped").toBe(true);
     expect(read(stub("project-state.json\0", ""), goodPlan).run).toBe(false);
-    expect(read(stub("project-state.json\0", ""), null).run, "an unreadable plan skipped").toBe(true);
+    expect(read(stub("project-state.json\0", ""), null).why, "an unreadable plan").toContain("could not be read from the working tree");
     // A failed git call or a missing merge base also runs them.
-    expect(read(() => ({ status: 128, stdout: "" })).run).toBe(true);
-    expect(read((a) => (a[0] === "merge-base" ? { status: 1, stdout: "" } : { status: 0, stdout: "x\0" })).run).toBe(true);
-    expect(read((a) => (a[0] === "ls-files" ? { status: 128, stdout: "" } : stub("docs/a.md\0", "")(a))).run).toBe(true);
+    expect(read(() => ({ status: 128, stdout: "" })).why).toContain("no merge base");
+    expect(read((a) => (a[0] === "merge-base" ? { status: 1, stdout: "" } : { status: 0, stdout: "x\0" })).why).toContain("no merge base");
+    expect(read((a) => (a[0] === "diff" ? { status: 128, stdout: "" } : stub("docs/a.md\0", "")(a))).why, "a failed git diff").toContain("exited 128");
+    expect(read((a) => (a[0] === "ls-files" ? { status: 128, stdout: "" } : stub("docs/a.md\0", "")(a))).why, "a failed ls-files").toContain("git ls-files exited 128");
+    // A deleted plan file is listed by git diff but cannot be read from disk.
+    expect(read(stub("project-state.json\0", ""), null).run, "a deleted plan skipped").toBe(true);
     // With a pull_request event the reader is ignored: the committed range is read, and `diff <base>` is never asked for.
     const calls: string[][] = [];
     const prGit: GitRun = (a) => {

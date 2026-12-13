@@ -121,7 +121,8 @@ export function currencyCaseRuns(env: Record<string, string | undefined>): { run
   if (isReleaseRun(env)) {
     return { run: true, why: "a release tag or the release rehearsal keeps the currency check: release.yml publishes on it (ADR-042 Decision 6 moves only the pull-request gate)" };
   }
-  const event = liveBoardModeOf(env);
+  // The agent-test marker (#4497) moves the live-board items to the diff, not this comparison: a local run keeps it.
+  const event = liveBoardModeOf({ ...env, [AGENT_TEST_RUN_ENV]: undefined });
   if (event.mode === "skip" || event.mode === "diff") {
     return { run: false, why: `the currency check runs in the live-board reading, not on this path (ADR-042 Decision 6): ${event.why}` };
   }

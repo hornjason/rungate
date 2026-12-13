@@ -286,7 +286,7 @@ function readWorkingTreeDiff(git: GitRun, workingTree: WorkingTreeReader): DiffR
  * request's. ADR-042 Decision 4 limits the skip to pull requests; the push and
  * release skips are Decision 1's and another change's. Renames are listed as a
  * delete and an add, so a board file moved away still counts. The plan is read
- * from HEAD, the same commits the diff is, never from the working tree.
+ * from HEAD, the same commits the diff is, never from the working tree (except an agent-test run, which reads it from disk: `readWorkingTreeDiff`).
  */
 export function readLiveBoardDiff(
   git: GitRun,

@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { AGENT_TEST_RUN_ENV, LIVE_BOARD_ITEM_IDS, RELEASE_REHEARSAL_WORKFLOW, decideLiveBoard, isLiveBoardItem, liveBoardRunMode, mergeBaseReadApplies } from "../lib/live-board-items";
+import { AGENT_TEST_RUN_ENV, LIVE_BOARD_ITEM_IDS, currencyCaseRuns, RELEASE_REHEARSAL_WORKFLOW, decideLiveBoard, isLiveBoardItem, liveBoardRunMode, mergeBaseReadApplies } from "../lib/live-board-items";
 import { readsLiveBoard } from "../lib/stage-ladder";
 
 interface PlanItem {
@@ -165,6 +165,9 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW }).mode).toBe("skip");
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "pull_request" }).mode).toBe("diff");
     expect(mergeBaseReadApplies(m), "an agent-test run read a merge base").toBe(false);
+    // The marker moves the live items to the diff only: a local run keeps the project-state currency comparison.
+    expect(currencyCaseRuns(m).run, "the marker switched the currency comparison off").toBe(true);
+    expect(currencyCaseRuns({ ...m, GITHUB_EVENT_NAME: "pull_request" }).run).toBe(false);
     expect(mergeBaseReadApplies({ ...m, GITHUB_EVENT_NAME: "pull_request" })).toBe(true);
   });
 
