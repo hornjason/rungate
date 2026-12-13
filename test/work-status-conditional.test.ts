@@ -13,6 +13,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import {
   RateLimitSpent,
+  ETAG_KEEP_DAYS,
   conditionalList,
   coreCallsLine,
   countsAsCoreCall,
@@ -267,5 +268,144 @@ describe("#3547: a repeat run spends almost no core calls, and says so", () => {
     expect(src, "blockers are read for open issues only").toMatch(/for \(const i of allIssues\.filter\(\(x: any\) => x\.state === "open"\)\)/);
     expect(src).toMatch(/coreCallsLine\(/);
     expect(src, "the line is printed from the exit handler so every exit ends on it").toMatch(/process\.on\("exit"/);
+  });
+});
+
+// #4518: the cache keeps only pages a run reads, the every-issue list is read
+// oldest first so a new issue moves one page, and a failed save is printed.
+describe("#4518: the ETag cache stays small and a failed save is visible", () => {
+  const SCRIPT = readFileSync(join(ROOT, "scripts", "work-status.ts"), "utf-8");
+
+  /** The script's own every-issue statement, run against a fake restAll that records the path it was given. */
+  async function runAllIssuesStatement(rows: any[]): Promise<{ path: string; issues: any[] }> {
+    const stmt = /const allIssues = [\s\S]*?;\n/.exec(SCRIPT)?.[0] ?? "";
+    expect(stmt, "the every-issue statement must be found in the script").toMatch(/restAll\(/);
+    const js = new Bun.Transpiler({ loader: "ts" }).transformSync(stmt);
+    let path = "";
+    const restAll = async (p: string) => {
+      path = p;
+      return rows;
+    };
+    const AsyncFunction = Object.getPrototypeOf(async () => {}).constructor;
+    const issues = await new AsyncFunction("restAll", "REPO", `${js}\nreturn allIssues;`)(restAll, "o/r");
+    return { path, issues };
+  }
+
+  /** A tracker that pages by `after=<last row of the previous page>`, as GitHub does, with a content ETag. */
+  function cursorTracker(numbers: number[], perPage: number) {
+    const sent: { url: string; status: number }[] = [];
+    const send = async (url: string, headers: Record<string, string>): Promise<Response> => {
+      const u = new URL(url);
+      const asc = u.searchParams.get("direction") === "asc";
+      const order = [...numbers].sort((a, b) => (asc ? a - b : b - a));
+      const after = u.searchParams.get("after");
+      const start = after === null ? 0 : order.indexOf(Number(after)) + 1;
+      const page = order.slice(start, start + perPage);
+      const etag = `"${page.join(",")}"`;
+      const more = start + perPage < order.length;
+      const link = more ? `<${u.origin}${u.pathname}?${[...u.searchParams].filter(([k]) => k !== "after").map(([k, v]) => `${k}=${v}`).join("&")}&after=${page[page.length - 1]}>; rel="next"` : "";
+      const notModified = headers["if-none-match"] === etag;
+      sent.push({ url, status: notModified ? 304 : 200 });
+      if (notModified) return new Response(null, { status: 304, headers: { etag, ...(link ? { link } : {}) } });
+      return new Response(JSON.stringify(page.map(number => ({ number }))), {
+        status: 200,
+        headers: { etag, ...(link ? { link } : {}) },
+      });
+    };
+    return { send, sent, numbers };
+  }
+
+  async function readTwice(path: string) {
+    const first = Array.from({ length: 9 }, (_, i) => i + 1);
+    const tracker = cursorTracker(first, 2);
+    const cache = loadEtagCache(null);
+    const url = `https://api.github.com/${path}${path.includes("?") ? "&" : "?"}per_page=2`;
+    await conditionalList(url, tracker.send, cache, { fetched: 0, notModified: 0 });
+    const keysBefore = new Set(cache.keys());
+    tracker.numbers.push(10); // one new issue
+    tracker.sent.length = 0;
+    const stats = { fetched: 0, notModified: 0 };
+    await conditionalList(url, tracker.send, cache, stats);
+    const newKeys = [...cache.keys()].filter(k => !keysBefore.has(k));
+    return { stats, newKeys };
+  }
+
+  test("the script's every-issue path re-reads 1 page and gets 4 x 304 across one new issue, with no new cache key", async () => {
+    const { path } = await runAllIssuesStatement([]);
+    const { stats, newKeys } = await readTwice(path);
+    expect(stats).toEqual({ fetched: 1, notModified: 4 });
+    expect(newKeys).toEqual([]);
+  });
+
+  test("control: read newest first, the same new issue gives 5 fetched, 0 x 304 and 4 new keys", async () => {
+    const { stats, newKeys } = await readTwice("repos/o/r/issues?state=all");
+    expect(stats).toEqual({ fetched: 5, notModified: 0 });
+    expect(newKeys).toHaveLength(4);
+  });
+
+  test("the rows are sorted back newest first, pull requests dropped", async () => {
+    const { issues } = await runAllIssuesStatement([
+      { number: 1 },
+      { number: 2, pull_request: {} },
+      { number: 3 },
+      { number: 9 },
+    ]);
+    expect(issues.map((i: any) => i.number)).toEqual([9, 3, 1]);
+  });
+
+  test("every read stamps seen, and a save leaves out unstamped and expired entries", async () => {
+    const T = `${BASE}/1/dependencies/blocked_by`;
+    const t = stubTracker();
+    const cache = loadEtagCache(null);
+    const stats = { fetched: 0, notModified: 0 };
+    const before = Date.now();
+    await conditionalList(T, t.send, cache, stats); // a 200
+    expect(cache.get(T)!.seen).toBeGreaterThanOrEqual(before);
+    cache.get(T)!.seen = 1;
+    await conditionalList(T, t.send, cache, stats); // a 304
+    expect(stats.notModified).toBe(1);
+    expect(cache.get(T)!.seen).toBeGreaterThanOrEqual(before);
+
+    const now = Date.now();
+    const day = 86_400_000;
+    const body = [{ number: 7 }];
+    const mk = (seen?: number) => ({ etag: '"x"', body, ...(seen === undefined ? {} : { seen }) });
+    const big = loadEtagCache(null);
+    big.set("fresh", mk(now));
+    big.set("edge", mk(now - ETAG_KEEP_DAYS * day + 1000));
+    big.set("expired", mk(now - ETAG_KEEP_DAYS * day - 1000));
+    big.set("unstamped", mk());
+    const dir = mkdtempSync(join(tmpdir(), "ws-etag-seen-"));
+    try {
+      const file = join(dir, "cache.json");
+      expect(saveEtagCache(file, big, now)).toBeNull();
+      expect(Object.keys(JSON.parse(readFileSync(file, "utf-8"))).sort()).toEqual(["edge", "fresh"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("an unwritable path returns a reason, and both save sites print it", () => {
+    const dir = mkdtempSync(join(tmpdir(), "ws-etag-bad-"));
+    try {
+      const blocker = join(dir, "a-file");
+      writeFileSync(blocker, "x");
+      const cache = loadEtagCache(null);
+      cache.set("k", { etag: '"x"', body: [], seen: Date.now() });
+      const reason = saveEtagCache(join(blocker, "sub", "cache.json"), cache);
+      expect(typeof reason).toBe("string");
+      expect(reason!.length).toBeGreaterThan(0);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+    // One helper prints it; the exit handler and the blocker-read `finally` both call it.
+    expect(SCRIPT.match(/saveEtagCache\(/g)?.length, "saveEtagCache is called from one place").toBe(1);
+    expect(SCRIPT.match(/\bsaveCache\(\)/g)?.length, "the exit handler and the finally both go through saveCache()").toBe(2);
+    expect(SCRIPT).toMatch(/ETag cache not written, so the next run reads in full: \$\{/);
+    const exitBody = /process\.on\("exit"[\s\S]*?\n\}\);/.exec(SCRIPT)?.[0] ?? "";
+    expect(exitBody.indexOf("saveCache()"), "saved in the exit handler").toBeGreaterThan(-1);
+    expect(exitBody.indexOf("saveCache()"), "before the core-calls line, which stays last").toBeLessThan(exitBody.indexOf("coreCallsLine("));
+    const finallyBody = /\} finally \{[\s\S]*?\n\}\n/.exec(SCRIPT.slice(SCRIPT.indexOf("const blockersByIssue")))?.[0] ?? "";
+    expect(finallyBody).toMatch(/saveCache\(\)/);
   });
 });

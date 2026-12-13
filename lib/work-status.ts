@@ -861,8 +861,12 @@ export interface EtagEntry {
   body: unknown[];
   /** The `rel="next"` URL the 200 carried: a 304 need not repeat the Link header. */
   next?: string | null;
+  /** When a run last read this page (200 or 304), in ms. An entry with none is dropped on save. */
+  seen?: number;
 }
 export type EtagCache = Map<string, EtagEntry>;
+/** Days a page may go unread before a save drops it (#4518). Every page a run reads is re-stamped, so only pages no run reads age out. */
+export const ETAG_KEEP_DAYS = 3;
 /** What a run spent: pages fetched in full, and pages a 304 confirmed. */
 export interface ConditionalStats {
   fetched: number;
