@@ -446,8 +446,8 @@ describe("#992 AC-15 / #1578: the hook is declared in the three positions the re
  * paren and unbalances the depth counter; see `lib/top-level-cd.ts`.
  */
 describe("#992 AC-16: a known false refusal, asserted so it cannot drift unnoticed", () => {
-  test("a comment carrying a separator is refused", () => {
-    expect(refuses("make # fails; cd /x is not the fix")).toBe(true);
+  test("a comment carrying a separator is data, not refused (#4536 round 2)", () => {
+    expect(refuses("make # fails; cd /x is not the fix")).toBe(false);
   });
 
   test("the same sentence inside quotes is NOT refused — quotes are tracked, comments are not", () => {
@@ -527,7 +527,7 @@ const CORPUS: Row[] = [
   { id: "R17", why: "a pipeline element", cmd: "cd /x | cat", expect: "refuse" },
   { id: "R18", why: "backgrounded", cmd: "cd /x &", expect: "refuse" },
   { id: "R19", why: "after a subshell that was fine", cmd: "(cd /a && make) && cd /b", expect: "refuse" },
-  { id: "R20", why: "a comment carrying a separator — a known false refusal", cmd: "make # fails; cd /x is not the fix", expect: "refuse" },
+  { id: "R20", why: "a comment carrying a separator is data (#4536 round 2)", cmd: "make # fails; cd /x is not the fix", expect: "allow" },
   { id: "R21", why: "no command at all", cmd: undefined, expect: "refuse" },
   { id: "R22", why: "a null command", cmd: null, expect: "refuse" },
   { id: "R23", why: "a command that is not a string", cmd: { oops: 1 }, expect: "refuse" },
@@ -659,7 +659,7 @@ const MUTATIONS: Mutation[] = [
   return { segment: naive, message: refusalMessage(naive) };`,
     // 4 refuse-side (R5 R6 R7 R16) + 20 allow-side + 4 gaps. R21..R25 exit through
     // the unreadable branch, which this mutant no longer replaces.
-    predicted: 29,
+    predicted: 30,
     witness: "A1",
   },
   {
@@ -775,7 +775,7 @@ const MUTATIONS: Mutation[] = [
     // R1..R20. R21..R25 survive: they exit through the unreadable branch, which
     // is a DIFFERENT return — which is the point of measuring rather than
     // assuming "a constant decider reddens everything". Plus R26..R48 (#3051).
-    predicted: 45,
+    predicted: 44,
     witness: "R1",
   },
   {
@@ -799,7 +799,7 @@ const MUTATIONS: Mutation[] = [
     what: "always refuse — the decider goes constant in the refuse direction",
     find: "    if (!SHELL_MOVERS.has(name)) continue;",
     replace: "    if (false) continue;",
-    predicted: 39,
+    predicted: 40,
     witness: "A4",
   },
 ];
@@ -891,7 +891,7 @@ describe("#992 AC-17: the mutation battery — read the baseline row first", () 
       const falseRefusals = CORPUS.filter(
         r => r.expect === "allow" && verdictOf(mutant.topLevelCdRefusal, r.cmd) === "refuse",
       ).map(r => r.id);
-      expect(falseRefusals.length).toBe(25); // 21 allow-side + 4 declared gaps
+      expect(falseRefusals.length).toBe(26); // 21 allow-side + 4 declared gaps + R20 (a comment, now allowed)
       expect(falseRefusals).toContain("A1"); // a subshell
       expect(falseRefusals).toContain("A16"); // a heredoc body
       expect(falseRefusals).toContain("A3"); // a quoted string
