@@ -930,7 +930,7 @@ describe("the CLI on the ruling route", () => {
 
   interface Scene {
     waiver?: string;
-    ruling?: { status: number; issueNumber?: number; body?: string };
+    ruling?: { status: number; issueNumber?: number; body?: string; noIssueUrl?: boolean };
     seen?: string[];
   }
 
@@ -959,6 +959,7 @@ describe("the CLI on the ruling route", () => {
         if (p === `/repos/${REPO}/issues/comments/77`) {
           const r = scene.ruling ?? { status: 200, issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
           if (r.status !== 200) return json({}, r.status);
+          if (r.noIssueUrl) return json({ id: 77, body: r.body });
           return json({ id: 77, body: r.body, issue_url: `x/issues/${r.issueNumber}` });
         }
         return json({}, 404);
@@ -1005,6 +1006,12 @@ describe("the CLI on the ruling route", () => {
     const down = await runCli({ ruling: { status: 500 } });
     expect(down.code).toBe(1);
     expect(down.out).toContain("UNMEASURED");
+  });
+
+  test("a ruling comment that does not say which issue it sits on is UNMEASURED, never a guess", async () => {
+    const r = await runCli({ ruling: { status: 200, body: "ruling: out of scope\n#501", noIssueUrl: true } });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("UNMEASURED");
   });
 
   test("a link into another repository refuses without a read of this one's comments", async () => {
