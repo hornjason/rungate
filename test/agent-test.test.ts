@@ -675,6 +675,12 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     // control: the closing line as it read before names no runner, and the same block draws the warning
     expect(evidence(closing.replace(/ \(bun test\)$/, ""))).toHaveLength(1);
   }, 30_000);
+
+  test("#4503: a run that read no suite prints no runner on its closing line, so an empty run is not the artefact", async () => {
+    const [out] = await replay("", 0);
+    const closing = out.find(l => /^agent-test: \d+ suites/.test(l)) ?? "";
+    expect(closing).toBe("agent-test: 0 suites, 0 pass, 0 fail");
+  }, 30_000);
 });
 
 describe("#4177: a local run gives the suites a fixture HOME, so the laptop's own settings are not read", () => {

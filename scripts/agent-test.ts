@@ -430,7 +430,8 @@ async function runSuites(): Promise<{ exitCode: number }> {
 }
 
 const run = await runSuites();
-console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail (bun test)`);
+// The runner suffix is what lets CRC-A1 read the closing line as a test run (#4503); a run that summed no suite measured nothing, so it stays off.
+console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail${suites > 0 ? " (bun test)" : ""}`);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
 if (regexFound) console.log(REGEX_FAILED);
