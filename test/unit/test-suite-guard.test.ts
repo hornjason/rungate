@@ -134,10 +134,17 @@ describe('TestSuiteGuard — exits once it has decided (#4510)', () => {
 
   it('still prints the block decision naming DIR-L29 for a refused full suite', async () => {
     writeFileSync(counterPath(sessionId), '2');
+    await runHook('ls', sessionId); // warm-up
+    const started = performance.now();
     const out = await runHook('bun test', sessionId);
+    const took = Math.round(performance.now() - started);
     const parsed = JSON.parse(out);
     expect(parsed.decision).toBe('block');
     expect(parsed.reason).toContain('DIR-L29');
+    expect(
+      took,
+      `the refusal took ${took} ms: the block path waited for parseHookInput's 2 s stdin timer`,
+    ).toBeLessThan(1500);
   });
 });
 
