@@ -209,7 +209,7 @@ function topLevelSegments(command: string): string[] {
  * ended each segment, and whether every quote, paren and backtick closed. A
  * rewrite of text whose structure was not fully read is not attempted.
  */
-interface TopLevelSplit {
+export interface TopLevelSplit {
   segments: string[];
   separators: string[];
   balanced: boolean;
@@ -235,7 +235,7 @@ function arithmeticBuiltin(current: string): boolean {
   return /^let\s/.test(t) || /^(declare|typeset|local)\s+(-\S*\s+)*-\S*i/.test(t);
 }
 
-function splitTopLevel(command: string): TopLevelSplit {
+export function splitTopLevel(command: string): TopLevelSplit {
   const segments: string[] = [];
   const separators: string[] = [];
   let current = '';
@@ -311,6 +311,11 @@ function splitTopLevel(command: string): TopLevelSplit {
       quote = null;
       current += '$(';
       i++;
+      continue;
+    }
+
+    if (ch === '\\' && command[i + 1] === '\n' && quote !== "'") {
+      i++; // a backslash-newline continuation is removed by the shell, in double quotes too
       continue;
     }
 
@@ -393,7 +398,12 @@ function splitTopLevel(command: string): TopLevelSplit {
 
     if (depth === 0 && !backtick && (ch === '|' || ch === '&' || ch === ';' || ch === '\n')) {
       let separator = ch;
-      if ((ch === '|' || ch === '&') && command[i + 1] === ch) { i++; separator += ch; } // consume || and &&
+      if (ch === '|' || ch === '&') {
+        // consume || and &&, also when a continuation sits between the two characters
+        let j = i + 1;
+        while (command[j] === '\\' && command[j + 1] === '\n') j += 2;
+        if (command[j] === ch) { i = j; separator += ch; }
+      }
       segments.push(current);
       separators.push(separator);
       current = '';
