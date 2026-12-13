@@ -1208,14 +1208,50 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
     expect(r.out.split(/\s+/).filter(w => w === "test/ship-pipeline-retired.test.ts")).toHaveLength(1);
   });
 
+  // #4537: a test that lists only a temp folder is a sweep, but a local run leaves it to CI and says so.
+  const TEMP_LISTER = 'import { test } from "bun:test";\ntest("tmp", () => { const d = mkdtempSync(join(tmpdir(), "x-")); readdirSync(d); });\n';
+
+  test("a committed temp-folder lister plus a state-only diff names the retired-name scan, not the lister, and counts it left to CI", () => {
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lister");
+    writeFileSync(join(dir, "project-state.json"), "{\"a\":1}\n");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/ship-pipeline-retired.test.ts");
+    expect(r.out.split(/\s+/), "left to CI").not.toContain("test/temp-lister.test.ts");
+    expect(r.err).toContain("sweeps 1 (1 that list only a temp folder, a fixture or one sub-folder left to CI)");
+  });
+
+  test("a mutant copy that routes every sweep again names the temp-folder lister (the narrowing is what the case reads)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const sweepList = sweepSplit.routed;";
+    expect(src.split(site).length - 1, "the routed list is read at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const sweepList = [...sweepSplit.routed, ...sweepSplit.leftToCi];"));
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lister");
+    writeFileSync(join(dir, "project-state.json"), "{\"a\":1}\n");
+    const real = run(dir);
+    const mutant = run(dir, "HEAD", f);
+    expect(real.out.split(/\s+/), real.err).not.toContain("test/temp-lister.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+    expect(mutant.out.split(/\s+/), mutant.err).toContain("test/temp-lister.test.ts");
+  });
+
   test("a mutant copy without the fourth router does not name the scan (reverting it turns the case red)", () => {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const site = "const sweepList = changedAny ? sweepTests(top) : [];";
+    const site = "const sweepSplit = changedAny ? treeListingTests(top) : { routed: [], leftToCi: [] };";
     expect(src.split(site).length - 1, "the router is built at one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace(site, "const sweepList: string[] = [];"));
+    writeFileSync(f, src.replace(site, "const sweepSplit = { routed: [] as string[], leftToCi: [] as string[] };"));
     const dir = stateOnlyDiff();
     writeFileSync(join(dir, "test/other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
     const real = run(dir);
