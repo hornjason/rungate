@@ -455,6 +455,8 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     // only the FIRST separator changes; later ones stay as sent
     expect(topLevelCdRewrite("cd /a; make; make test")).toBe("(cd /a && make; make test\n)");
     expect(topLevelCdRewrite("cd /a; make | tee log; x && y")).toBe("(cd /a && make | tee log; x && y\n)");
+    // a `&&` split by a continuation is still `&&`, so it rewrites
+    expect(topLevelCdRewrite("cd /a; make &\\\n& x")).toBe("(cd /a && make &\\\n& x\n)");
   });
 
   test("#4536: a failed cd in the `;` form stops the command, and the outer shell does not move", () => {
@@ -503,6 +505,9 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
       "cd /tmp; ls; x || y", // a || ANYWHERE refuses: a newline after && or | or \\ continues the command
       "cd /tmp; ls &&\nx || y",
       "cd /tmp;\\\nls || y",
+      "cd /tmp; ls |\\\n| echo y", // a `||` split by a continuation: the splitter joins it (#4562, #4564; #4536 round 5)
+      "cd /tmp; ls |\\\n|\\\n echo y",
+      "cd /tmp; ls &\\\n echo y", // a lone `&` after a continuation backgrounds the cd
       "cd /tmp;\nmake clean || make all", // the && would join the next line (#4536 review, round 3)
       "cd /tmp;\nsleep 1 & ls",
       "cd /tmp\\\n; ls", // a continuation before the `;` would leave `cd /tmp\\ && ls` (#4536 review)
