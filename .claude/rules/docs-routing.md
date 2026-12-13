@@ -1,5 +1,9 @@
 ---
 description: Documentation routing and file creation conventions
+paths:
+  - "docs/**"
+  - "specs/**"
+  - "reference/**"
 generated-sha: a583ade72681b141
 ---
 

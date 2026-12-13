@@ -1,5 +1,5 @@
 /**
- * Covers SC-1540..SC-1546 (GATE-CONTRACTS-SPEC.md), issue #414. Follow-up to #218.
+ * Covers SC-1540..SC-1544, SC-1546 (GATE-CONTRACTS-SPEC.md), issue #414. Follow-up to #218.
  *
  * #218 made the ship workflow refuse a worktree whose `origin` does not match
  * the run's repo. The comparison it runs is **self-reported**: `workflows/ship.js`
@@ -35,7 +35,6 @@ import { basename, dirname, join } from "path";
 
 import { worktreeDiskIdentity, type RemoteReading } from "../lib/worktree-repo";
 import { worktreeRepoViolations } from "../gates/workflow.test";
-import { worktreeIdentityRegion } from "./helpers/ship-block";
 
 const RUN_REPO = "hornjason/pai-harness";
 /** A second slug, never this repo's. The harness must not name a consumer (#304). */
@@ -246,61 +245,14 @@ describe("SC-1544: worktreeRepoViolations is the one refusal site", () => {
   });
 });
 
-// ── SC-1545: the field is authored, not merely read ──────────
+// ── run-gate.ts threading (SC-1545 lost its producer half, #4210) ─────
 
 /**
- * A reader keyed on a field nothing writes is #315 exactly: `code-committed`
- * early-returned on `harness?.codeCommittedPaths || []`, nothing authored
- * that key, and the check whose whole job was confirming the work is
- * committed had never run. So both ends are driven here — ship.js's producer
- * is EXECUTED, and run-gate.ts's threading is run as a real subprocess.
+ * The reader half of #315: run-gate.ts threading is run as a real
+ * subprocess. The producer half read `workflows/ship.js` and went with the
+ * ship pipeline (ADR-051).
  */
-describe("SC-1545: ship.js produces the list and run-gate.ts persists it", () => {
-  const REPO_ROOT = join(import.meta.dir, "..");
-  const shipSource = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-
-  function loadWorktreeRecords(): (r: unknown) => Array<{ path: string; reportedRepo?: string }> {
-    return new Function(`${worktreeIdentityRegion(shipSource)}\nreturn worktreeRecords`)();
-  }
-
-  test("agent results become worktree records, pathless rows dropped", () => {
-    const worktreeRecords = loadWorktreeRecords();
-    expect(
-      worktreeRecords([
-        { worktreePath: " /tmp/a ", worktreeRepo: "git@github.com:o/n.git" },
-        { worktreePath: "", worktreeRepo: "git@github.com:o/n.git" },
-        { worktreePath: "/tmp/b" },
-        null,
-      ]),
-    ).toEqual([
-      { path: "/tmp/a", reportedRepo: "git@github.com:o/n.git" },
-      { path: "/tmp/b" },
-    ]);
-  });
-
-  test("a credential in the reported remote is redacted before it reaches a prompt", () => {
-    // This list is interpolated into an agent prompt. A CI checkout's origin
-    // carries a token, and a prompt is a transcript.
-    const worktreeRecords = loadWorktreeRecords();
-    const token = `ghp_${"f".repeat(36)}`;
-    const got = worktreeRecords([
-      { worktreePath: "/tmp/a", worktreeRepo: `https://x-access-token:${token}@github.com/${RUN_REPO}.git` },
-    ]);
-    expect(got[0]!.reportedRepo, "the token survived into the record").not.toContain(token);
-    // And the slug still parses, or the gate's forged-versus-mismatch
-    // distinction would be destroyed by the redaction that protects it.
-    expect(worktreeDiskIdentity(wrong, RUN_REPO, got[0]!.reportedRepo).verdict).toBe("forged");
-  });
-
-  test("ship.js threads the list into the gate command", () => {
-    // The producer and the reader are both proven; this is the wire between
-    // them, and it is the one link that cannot be executed here because the
-    // Workflow sandbox is not available to a test.
-    expect(shipSource).toContain("runWorktrees = worktreeRecords(");
-    expect(shipSource).toContain("--worktrees ${shellQuote(JSON.stringify(runWorktrees))}");
-    expect(shipSource).toContain("--tree-under-test ${shellQuote(gateCwd)}${worktreesFlag}");
-  });
-
+describe("run-gate.ts persists the worktree list (the ship.js producer half was retired, #4210)", () => {
   test("run-gate.ts persists a supplied list and clears a stale one", () => {
     const work = mkdtempSync(join(tmpdir(), "rungate-run-gate-"));
     const sf = join(work, "workflow-state.json");

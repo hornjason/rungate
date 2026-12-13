@@ -255,6 +255,13 @@ const RULES: readonly PrePrEvidenceRule[] = [
 ];
 
 /**
+ * The criteria the pre-PR check has a rule for, read from `RULES` so there is one
+ * list (#4178). The run-proof recorder (`scripts/pre-pr-evidence-reading.ts`) reads
+ * a pre-PR artefact from merged PRs, so it can record these and no other criterion.
+ */
+export const PRE_PR_RULE_CRITERIA: readonly string[] = RULES.map(rule => rule.criterion);
+
+/**
  * Every artefact the body is missing, each starting with the prefix and naming
  * its criterion. Empty for a pull request that owes no closing reference, and
  * for one whose files are all under `docs/adr/`, because an ADR shows its dry

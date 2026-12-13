@@ -7,6 +7,7 @@ import { AI_REVIEW_REQUIRED_EXIT, buildReviewPrompt } from "../lib/scaffold/ai-r
 import { stripJsComments } from "../lib/strip-js-comments";
 import { closureText, siblingClosure } from "./helpers/ai-review-scaffold-modules";
 import type { AiReviewUnmeasuredReason } from "../lib/scaffold/ai-review-findings";
+import { normaliseRepoPath as libNormaliseRepoPath } from "../lib/repo-path";
 import {
   AI_REVIEW_BLOCKING_REQUIRED_FIELDS,
   AI_REVIEW_DETAIL_MAX,
@@ -24,6 +25,8 @@ import {
   escapeAnnotation,
   findingTag,
   main,
+  normaliseRepoPath,
+  repoPathSpelling,
   readAiReviewFindings,
   readAiReviewFindingsFile,
   scopeMeasured,
@@ -1667,9 +1670,10 @@ describe("CRC-B7: the sort and the tag can fail", () => {
  * UNMEASURED, so a consumer with one awkward filename got a permanently red
  * required `ai-review` check.
  *
- * `normaliseRepoPath` ends in `/^(?:[\w.@+-]+\/)*[\w.@+-]+$/`, and `\w` is
+ * `normaliseRepoPath` ended in `/^(?:[\w.@+-]+\/)*[\w.@+-]+$/`, and `\w` is
  * `[A-Za-z0-9_]`, so a tracked path containing a space, a parenthesis, a
- * bracket, a comma, a `#`, a `~` or a `=` is `null`. `docs/my file.md` was
+ * bracket, a comma, a `#`, a `~` or a `=` was `null`. (#4302 has since made a
+ * `~` inside a segment readable; the rest of this list still holds.) `docs/my file.md` was
  * enough. #1356's `core.quotePath=false` does not reach it: git does not
  * quote a space, it emits it literally and the regex rejects it literally.
  *
@@ -1830,6 +1834,85 @@ describe("#1472: an unnormalisable changed-file entry is DROPPED and NAMED, not 
     // the drop nowhere at all.
     expect(aiReviewScopeLine(none)).toContain("entries dropped: not checked");
     expect(aiReviewScopeLine(complete)).toContain("entries dropped: 0");
+  });
+});
+
+/**
+ * #4302 — rungate names its own file claims with a `~` (`lib/file-claims.ts`
+ * turns the owner's `/` into `~`), so a pull request whose only change is its
+ * claim file read UNMEASURED (CHANGED_FILES_UNREADABLE) on every round.
+ *
+ * A `~` INSIDE a path segment is a readable path. A segment that is only `~`,
+ * or a path that opens with `~/`, reads as a home directory and stays refused.
+ * (The #1472 comment above lists `~` among the dropped characters: that was
+ * true then and is the thing this changes.)
+ */
+describe("#4302: a `~` inside a path segment is readable; a home directory is not", () => {
+  const CLAIM = ".claude/file-claims/w~4211-rg-w464.json";
+  const f = AI_REVIEW_FINDING_FIELDS;
+  const at = (file: string) => ({
+    [f.severity]: "critical",
+    [f.file]: file,
+    [f.line]: 12,
+    [f.summary]: `a defect in ${file}`,
+    [f.failureScenario]: `calling it with 0 returns 1 in ${file}`,
+  });
+
+  test("T-4302-1: a claim file's path normalises to itself", () => {
+    expect(normaliseRepoPath(CLAIM)).toBe(CLAIM);
+    expect(libNormaliseRepoPath(CLAIM)).toBe(CLAIM);
+    expect(repoPathSpelling(CLAIM)).toBe(CLAIM);
+    expect(repoPathSpelling(".claude/file-claims/W~4211-RG-w464.json")).toBe(
+      ".claude/file-claims/W~4211-RG-w464.json",
+    );
+  });
+
+  test("T-4302-2: a segment that is only `~`, or a path opening with `~/`, is refused", () => {
+    for (const bad of ["~", "~/x", "a/~/b", "a/~", "/~/x", "lib/../~/x"]) {
+      expect(normaliseRepoPath(bad), bad).toBeNull();
+      expect(libNormaliseRepoPath(bad), bad).toBeNull();
+      expect(repoPathSpelling(bad), bad).toBeNull();
+    }
+  });
+
+  test("T-4302-3: a list naming only a claim file is MEASURED, and a finding on it is adjudicated", () => {
+    const r = readAiReviewFindings(payloadOf("BLOCK", [at(CLAIM)]), scopeMeasured([CLAIM]));
+    expect(r.unmeasuredReasons).toEqual([]);
+    expect(r.scopeDropped).toEqual([]);
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("T-4302-4: a home-directory entry beside a claim file is dropped and named, the claim file is kept", () => {
+    const r = readAiReviewFindings(payloadOf("BLOCK", [at(CLAIM)]), scopeMeasured([CLAIM, "~/x"]));
+    expect(r.scopeDropped).toEqual(["~/x"]);
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("T-4302-5: the two readers accept and refuse the same inputs", () => {
+    const inputs = [
+      CLAIM,
+      "lib/a.ts",
+      "a~b",
+      "~a",
+      "a~",
+      "a~/b",
+      "~",
+      "~/x",
+      "a/~/b",
+      "a/~",
+      "~~",
+      "docs/my file.md",
+      "a/b~c/d.ts",
+      "./~/x",
+      "x:12",
+      "w~1.json:3",
+      '"lib/a~.ts"',
+      "..",
+      "",
+    ];
+    for (const i of inputs) {
+      expect(normaliseRepoPath(i), JSON.stringify(i)).toBe(libNormaliseRepoPath(i));
+    }
   });
 });
 

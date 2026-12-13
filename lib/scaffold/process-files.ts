@@ -69,7 +69,7 @@ export function reviewRerunClause(harness: boolean, agentTestCmd?: string | null
   if (!harness) return ", so the body shows the last run's output";
   if (!hasAgentTestCommand(agentTestCmd)) return `${CENSUS_AGAIN_CLAUSE}, so the body shows the last run's output`;
   const cmd = String(agentTestCmd).replace(/`/g, "");
-  return ` as \`${cmd} --base <the commit your last green run measured>\` (it routes only what changed since that run, census included, so run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers`;
+  return ` as \`${cmd} --base <the commit your last green run measured>\` (it routes the text-dependents of only what changed since that run, and keeps the branch's own census rows, read at the merge base, so a sweep an earlier commit turned red is run again; run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers`;
 }
 
 /** The same reading `testRule` makes of `dev.agentTestCmd`: set and not `prose:`. */

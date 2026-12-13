@@ -52,16 +52,20 @@ import {
 import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import {
   heldByLabelLines,
+  heldByDaOwnedLines,
   heldReason,
+  drawServesLine,
   holdsReadySlot,
   readyCap,
   readyDepth,
   readyFloorUnsetLine,
   readyOccupancy,
+  rankableReading,
   activeMilestone,
   scopedCandidates,
   selectReady,
   withoutHeldLabels,
+  withoutDaOwnedFiles,
   workNextReading,
   type ReadyFileClaims,
 } from "../lib/board-ready-rule";
@@ -71,12 +75,14 @@ import {
   markerLines,
   type IssueComment,
 } from "../lib/issue-file-overlap";
+import { specCriteriaIn } from "../lib/board-mirror";
 import { honouredWithKeptExpedited, scopeNamingLines } from "../lib/work-status";
 import { measureClosedIssues } from "../lib/board-throughput";
 // #1935: the endpoint is resolved, not hard-coded, so this script can be RUN
 // by a test rather than only read. Loopback only — it carries a PAT.
 import { API_BASE_ENV, resolveApiBase } from "../lib/github-api-base";
 import { nextCursor } from "../lib/graphql-cursor";
+import { readOpenPrFiles } from "../lib/open-pr-files";
 import { resolve } from "path";
 
 /**
@@ -688,7 +694,7 @@ async function main(): Promise<number> {
   const LABELS_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
        issues(first:100,after:$c,states:[OPEN]){
          pageInfo{hasNextPage endCursor}
-         nodes{number milestone{title} body assignees{totalCount} comments{totalCount} labels(first:20){pageInfo{hasNextPage endCursor} nodes{name}}}}}}`;
+         nodes{number title milestone{title} body assignees{totalCount} comments{totalCount} labels(first:20){pageInfo{hasNextPage endCursor} nodes{name}}}}}}`;
   const labelsOf = new Map<number, string[]>();
   // SC-2786 (#2431): every open issue's body and claim, from the SAME pass,
   // so the files an issue names and whether somebody holds it are one
@@ -698,7 +704,7 @@ async function main(): Promise<number> {
   // request; an unreadable count is `null`, which that reads as "maybe".
   const fileIssueOf = new Map<
     number,
-    { number: number; body: string; comments: number | null; fileComments?: readonly IssueComment[] }
+    { number: number; title: string; body: string; comments: number | null; fileComments?: readonly IssueComment[] }
   >();
   const claimedNumbers: number[] = [];
   // **Every open issue's milestone, from the SAME complete pass** (SC-2741).
@@ -734,6 +740,7 @@ async function main(): Promise<number> {
       openMilestones.push({ milestone: n2?.milestone?.title ?? null });
       fileIssueOf.set(n2.number, {
         number: n2.number,
+        title: typeof n2?.title === "string" ? n2.title : "",
         body: typeof n2?.body === "string" ? n2.body : "",
         comments: typeof n2?.comments?.totalCount === "number" ? (n2.comments.totalCount as number) : null,
       });
@@ -769,9 +776,10 @@ async function main(): Promise<number> {
   // A file an open pull request changes is taken: an issue naming it would
   // be started onto a file that is about to move under it. One query of its
   // own, paged; 50 × 100 is 5,000 nodes (BR-46). A pull request changing
-  // more than one page of files is WARNED about by number rather than
-  // refused: its first hundred are held, and a lane starved by one large
-  // pull request is the worse failure.
+  // more than one page of files has the rest read by cursor
+  // (`readOpenPrFiles`), so every path it changes is held; a page that
+  // cannot be read is UNMEASURED, by pull request number, and nothing is
+  // written (#4439).
   const OPEN_PRS_QUERY = `query($o:String!,$n:String!,$c:String){repository(owner:$o,name:$n){
        pullRequests(first:50,after:$c,states:[OPEN]){
          pageInfo{hasNextPage endCursor}
@@ -797,22 +805,16 @@ async function main(): Promise<number> {
       return EXIT_REFUSED;
     }
     for (const pr of prs.nodes) {
-      if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
+      const read = await readOpenPrFiles((q, v) => gql(token, apiBase, q, v), { owner, name }, pr);
+      if ("unmeasured" in read) {
         console.log(
-          `::warning::UNMEASURED — PR #${pr?.number} came back with no readable files connection, so its ` +
-            "files cannot be held and an issue could be started onto one of them. Nothing written.",
+          `::warning::UNMEASURED — ${read.unmeasured}. An issue could be started onto one of its files. ` +
+            "Nothing written.",
         );
         return EXIT_REFUSED;
       }
-      if (pr.files.pageInfo.hasNextPage) {
-        console.log(
-          `::warning::UNMEASURED — PR #${pr.number} changes more than 100 files and only the first 100 can ` +
-            "be read, so the files past them could be seated onto. Nothing written.",
-        );
-        return EXIT_REFUSED;
-      }
-      for (const f of pr.files.nodes) {
-        if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
+      for (const path of read.paths) {
+        if (!held.has(path)) held.set(path, `PR #${pr.number}`);
       }
     }
     const step = nextCursor(prs.pageInfo);
@@ -1034,6 +1036,16 @@ async function main(): Promise<number> {
   // either, and `[]` is the honest reading for it: UNPLACED, sorted behind
   // everything the plan does place.
   const labelsOfNumber = new Map(dependents.map(d => [d.number, d.labels]));
+  // #4434: the same key work-status ranks by, so the order this writer pulls in is the order
+  // the report prints. Title and body are the ones this run already read.
+  const specSweepNow = specCriteriaIn(root);
+  const untickedNow: ReadonlySet<string> | null =
+    specSweepNow.reading === "MEASURED"
+      ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
+      : null;
+  const servesUntickedOf = (n: number): boolean | null =>
+    !fileIssueOf.has(n) ? null :
+    rankableReading({ number: n, title: fileIssueOf.get(n)?.title ?? "", body: fileIssueOf.get(n)?.body ?? "" }, untickedNow).servesUnticked ?? null;
   const movers = decisions
     .filter(dec => dec.move)
     .map(dec => ({
@@ -1042,12 +1054,24 @@ async function main(): Promise<number> {
       labels: labelsOfNumber.get(dec.number) ?? [],
       dueOn: dueOfNumber.get(dec.number) ?? null,
       unblocks: unblocksOfNumber.get(dec.number) ?? null,
+      servesUnticked: servesUntickedOf(dec.number),
     }));
   // #3759: a consumer's hold labels keep an issue out of every later step,
   // the expedite lane included, and the skip is named with its label.
   const holdLabelsNow = readHoldLabels(root);
-  const { kept: eligible, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
+  const { kept: afterLabels, held: heldByLabel } = withoutHeldLabels(movers, holdLabelsNow);
   for (const line of heldByLabelLines(heldByLabel)) console.log(line);
+  // #4165: a body whose Files section names a DA-owned file (#296) is not a
+  // lane worker's to take. Read from the body this run's pass already holds.
+  // A trusted marked comment can name one too (#3192), so read those first: the
+  // hold then decides before workNextReading and scopedCandidates see the card.
+  if (!(await readFilesOf(afterLabels.map(d => d.number)))) return EXIT_REFUSED;
+  const { kept: eligible, held: heldByDaOwned } = withoutDaOwnedFiles(
+    afterLabels,
+    n => fileIssueOf.get(n)?.body,
+    filesOf,
+  );
+  for (const line of heldByDaOwnedLines(heldByDaOwned)) console.log(line);
   // #3884: the Ready cards this run demotes for a hold label free their slots
   // before the promotions are chosen, so the next eligible card is promoted in
   // the SAME run. If a demotion is then skipped (no item id, no Backlog
@@ -1108,6 +1132,7 @@ async function main(): Promise<number> {
         labels: c.labels,
         dueOn: dueOfNumber.get(c.number) ?? null,
         unblocks: unblocksOfNumber.get(c.number) ?? null,
+        servesUnticked: servesUntickedOf(c.number),
       })),
   ];
   const namingHonoured = honouredWithKeptExpedited(workNext.honoured, readyIncumbents, readExpediteLabel(root));
@@ -1117,11 +1142,14 @@ async function main(): Promise<number> {
   // SC-2786: what each in-scope issue names, read from the same body pass —
   // or, where its body names none, from its marked comment (#3250).
   if (!(await readFilesOf(scoped.inScope.map(dec => dec.number)))) return EXIT_REFUSED;
+  // #4165: the DA-owned hold above already read body and marked comment, so
+  // `scoped.inScope` holds no such card; there is one decider.
+  const inScope = scoped.inScope;
   const claims: ReadyFileClaims = {
-    filesOf: new Map(scoped.inScope.map(dec => [dec.number, filesOf(dec.number)])),
+    filesOf: new Map(inScope.map(dec => [dec.number, filesOf(dec.number)])),
     held,
   };
-  const selection = selectReady(scoped.inScope, occ, engine.prefix, workNext.honoured, claims);
+  const selection = selectReady(inScope, occ, engine.prefix, workNext.honoured, claims);
   for (const s of selection.skipped) {
     console.log(
       `  #${s.number} eligible but passed over: it names ${s.file}, which ${s.holder} holds. ` +
@@ -1129,6 +1157,13 @@ async function main(): Promise<number> {
     );
   }
   const passedOver = new Set(selection.skipped.map(s => s.number));
+  // #4440: how the draw split, and which issues serving none it left for a
+  // later fill because a serving one in their milestone took the slot.
+  console.log(drawServesLine(selection));
+  for (const n of selection.heldNoCriterion) {
+    console.log(`  #${n} eligible but held: it names no unticked criterion and a serving issue in its milestone was taken first`);
+  }
+  const heldNoCriterion = new Set(selection.heldNoCriterion);
   console.log(
     `  depth: ${cap ?? "UNMEASURED"}` +
       (throughput === null
@@ -1147,8 +1182,8 @@ async function main(): Promise<number> {
   // the queue is full is a different fact from one that was never eligible,
   // and a reader who cannot tell them apart goes looking for a bug in the
   // decider.
-  for (const dec of scoped.inScope) {
-    if (!selection.promote.includes(dec) && !passedOver.has(dec.number)) {
+  for (const dec of inScope) {
+    if (!selection.promote.includes(dec) && !passedOver.has(dec.number) && !heldNoCriterion.has(dec.number)) {
       console.log(`  #${dec.number} eligible but held: ${heldReason(occ)}`);
     }
   }

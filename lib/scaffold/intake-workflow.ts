@@ -478,7 +478,7 @@ export function buildIntakeWorkflow(opts: IntakeWorkflowOptions): string {
   return `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
-# it (#2233). Jason's #1126 decision: each intake source runs on its own
+# it (#2233). The owner's #1126 decision: each intake source runs on its own
 # trigger, never on scaffold. Advisory: a reading never fails the run, and an
 # UNMEASURED one is raised as a warning rather than read as zero. The one
 # exception is the weekly job's last step, which reds the run when its merged

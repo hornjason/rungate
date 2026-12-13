@@ -142,8 +142,10 @@ export const BOARD_PIPELINE_PREFIXES: readonly string[] = ["lib/board-", "script
 export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/stage-ladder.ts",
   "bin/rungate.ts",
+  "lib/agents-md-sections.ts",
   "lib/branch-cleanup.ts",
   "lib/cli-commands.ts",
+  "lib/closing-reference-audit.ts",
   "lib/config-loader.ts",
   "lib/config-readers.ts",
   "lib/consumer-triage.ts",
@@ -154,6 +156,7 @@ export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/finding-jury.ts",
   "lib/frontmatter.ts",
   "lib/git-isolation.ts",
+  "lib/graphql-cursor.ts",
   "lib/github.ts",
   "lib/harness-identity.ts",
   "lib/install-integrity.ts",
@@ -164,16 +167,20 @@ export const BOARD_PIPELINE_FILES: readonly string[] = [
   "lib/js-top-level-code.ts",
   "lib/live-board-items.ts",
   "lib/live-issues.ts",
+  "lib/local-work.ts",
   "lib/markdown-fence.ts",
   "lib/milestone-title.ts",
   "lib/package-boundaries.ts",
   "lib/package-closure.ts",
   "lib/package-dispatch.ts",
   "lib/path-probe.ts",
+  "lib/pre-pr-evidence.ts",
+  "lib/project-state-derivation.ts",
   "lib/rule-promotion.ts",
   "lib/rungate-schema.ts",
   "lib/sc-ids.ts",
   "lib/scaffold/ai-review-step.ts",
+  "lib/scaffold/owned-files.ts",
   "lib/spec-deps.ts",
   "lib/spec-evidence.ts",
   "lib/spec-placement.ts",
@@ -240,6 +247,37 @@ export function liveBoardDecision(d: DiffReading): LiveBoardDecision {
 /** One git invocation's result, as the reader needs it: injected so a test can plant either side. */
 export type GitRun = (args: string[]) => { status: number | null; stdout: string };
 
+/** Reads a file of the checkout from disk, or `null` when it cannot be read. */
+export type WorkingTreeReader = (path: string) => string | null;
+
+/** The range label an agent-test reading prints. */
+export const WORKING_TREE_RANGE = "the merge base to the working tree, untracked files included";
+
+/**
+ * The diff a pull request cut from this checkout will carry: the working tree against the
+ * merge base, plus untracked files git does not ignore, and the plan from disk (#4497). Every
+ * way of not reading it is `read: false`, which runs the items.
+ */
+function readWorkingTreeDiff(git: GitRun, workingTree: WorkingTreeReader): DiffReading {
+  const mb = git(["merge-base", "origin/main", "HEAD"]);
+  const base = mb.stdout.trim();
+  if (mb.status !== 0 || base === "") return { read: false, why: "no merge base with origin/main" };
+  const changed = git(["diff", "--name-only", "-z", "--no-renames", base]);
+  if (changed.status !== 0) return { read: false, why: `git diff ${base.slice(0, 8)} exited ${changed.status}` };
+  const untracked = git(["ls-files", "-z", "--others", "--exclude-standard"]);
+  if (untracked.status !== 0) return { read: false, why: `git ls-files exited ${untracked.status}` };
+  const files = [...new Set([...changed.stdout.split("\0"), ...untracked.stdout.split("\0")].filter((l) => l !== ""))];
+  if (files.length === 0) return { read: false, why: "the merge base to the working tree is empty, so there is no pull request's diff" };
+  let planVerifyChanged = false;
+  if (files.includes(PLAN_FILE)) {
+    const now = workingTree(PLAN_FILE);
+    if (now === null) return { read: false, why: `${PLAN_FILE} could not be read from the working tree` };
+    const old = git(["show", `${base}:${PLAN_FILE}`]);
+    planVerifyChanged = liveVerifyChanged(old.status === 0 ? old.stdout : null, now);
+  }
+  return { read: true, range: WORKING_TREE_RANGE, base, files, planVerifyChanged };
+}
+
 /**
  * Read the pull request's diff against main and decide. Every way of not
  * reading it is `read: false`, which {@link liveBoardDecision} runs: a
@@ -249,18 +287,22 @@ export type GitRun = (args: string[]) => { status: number | null; stdout: string
  * request's. ADR-042 Decision 4 limits the skip to pull requests; the push and
  * release skips are Decision 1's and another change's. Renames are listed as a
  * delete and an add, so a board file moved away still counts. The plan is read
- * from HEAD, the same commits the diff is, never from the working tree.
+ * from HEAD, the same commits the diff is, never from the working tree (except an agent-test run, which reads it from disk: `readWorkingTreeDiff`).
  */
 export function readLiveBoardDiff(
   git: GitRun,
   range = "origin/main...HEAD",
   event: string | undefined = process.env.GITHUB_EVENT_NAME,
+  workingTree?: WorkingTreeReader,
 ): DiffReading {
   // A CI run that is not a pull request (a release tag cut from a release branch reads a
   // non-empty diff with no board path) is not what Decision 4 lets skip: it runs the items.
   if (event !== undefined && event !== "" && event !== "pull_request") {
     return { read: false, why: `the run is a ${event} event, not a pull request` };
   }
+  // An agent-test run (#4497): no CI event and a reader of the checkout, so the diff is what the
+  // pull request will carry, committed or not.
+  if (workingTree !== undefined && (event === undefined || event === "")) return readWorkingTreeDiff(git, workingTree);
   const names = git(["diff", "--name-only", "-z", "--no-renames", range]);
   if (names.status !== 0) return { read: false, why: `git diff ${range} exited ${names.status}` };
   const mb = git(["merge-base", "origin/main", "HEAD"]);
@@ -415,16 +457,82 @@ export function mergeBaseReadingOf(
   return { read: "unread", why: `exit ${r.status} without the measured-short marker: a crash or an unmeasured board says nothing about main` };
 }
 
+/** The SHORT readings of a board-conformance stdout: reading name to the issues it names (sorted). A reading's offenders are its lines indented 15 columns or more; the count in its header is not part of it. */
+export function shortReadingsOf(stdout: string): Map<string, ShortReading> {
+  const out = new Map<string, ShortReading>();
+  let current: ShortReading | null = null;
+  for (const line of stdout.split("\n")) {
+    const header = /^(MET|SHORT|UNMEASURED)\s+(\S+)\s*(.*)$/.exec(line);
+    if (header) {
+      current = header[1] === "SHORT" ? { offenders: [], shortfall: shortfallOf(header[3]), reportOnly: false } : null;
+      if (current) out.set(header[2], current);
+    } else if (current && /^ {15,}\S/.test(line)) {
+      current.offenders.push(line.trim());
+    } else if (current && /^ {13}\S.*\[\S+\] — report only/.test(line)) {
+      current.reportOnly = true;
+    }
+  }
+  for (const r of out.values()) r.offenders.sort();
+  return out;
+}
+
+/** What one SHORT reading says: the issues it names, how short it is, and whether the item counts it. */
+export type ShortReading = { offenders: string[]; shortfall: string; reportOnly: boolean };
+
+/** How short a reading is, from its header text: "N of M" is M - N (a moved total with the same shortfall is the same short), anything else is its text whole. */
+function shortfallOf(why: string): string {
+  const m = /(\d+) of (\d+)/.exec(why);
+  return m ? `${Number(m[2]) - Number(m[1])} short` : why.trim();
+}
+
 /**
- * Whether two refusals are the same short: an exit code is not specific to one
- * cause (an unmeasured board, a crash, a file the diff added and a short board
- * all exit non-zero), so the head's and the merge base's whole stdout must read
- * identically, and neither may say UNMEASURED. A reading that names only a count
- * cannot tell one shortfall from another, so a command whose stdout is empty
- * (no `measured`) is never the same short.
+ * Why two refusals are not the same short, or null when they are. An exit code
+ * is not specific to one cause (an unmeasured board, a crash, a file the diff
+ * added and a short board all exit non-zero), so the two are compared on the
+ * SHORT readings alone: each reading's name and the issues it names. A reading
+ * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved, or any other reading's row decides
+ * nothing; a head UNMEASURED reading the merge base does not name at all is this diff's own and voids the excuse; a SHORT reading the other end does not read SHORT (UNMEASURED or
+ * absent there) is a different short. A reading that names no issue cannot tell
+ * one shortfall from another, so a command whose stdout is empty or whose short
+ * reading names no issue is never the same short.
  */
+export function shortDifference(head: string | undefined, base: string | undefined): string | null {
+  if (head === undefined || head === "") return "the head recorded no stdout, so its reading cannot be compared";
+  if (base === undefined || base === "") return "the merge base recorded no stdout, so its reading cannot be compared";
+  // A reading main measured (MET or SHORT) that the head cannot read is this diff's own breakage, whatever else matches.
+  const unmeasured = (s: string) => new Set([...s.matchAll(/^UNMEASURED\s+(\S+)/gm)].map((m) => m[1]));
+  const measured = (s: string) => new Set([...s.matchAll(/^(?:MET|SHORT)\s+(\S+)/gm)].map((m) => m[1]));
+  const baseMeasured = measured(base);
+  for (const name of unmeasured(head)) if (baseMeasured.has(name)) return `${name} is UNMEASURED at the head and was measured at the merge base: this diff broke how it is read`;
+  // A head UNMEASURED reading the merge base does not name at all is this diff's own (it added a reading it cannot measure); one main also reads UNMEASURED is inherited and decides nothing.
+  const baseNamed = new Set([...base.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
+  for (const name of unmeasured(head)) if (!baseNamed.has(name)) return `${name} is UNMEASURED at the head and the merge base does not read it: this diff added a reading it cannot measure`;
+  const headNamed = new Set([...head.matchAll(/^(?:MET|SHORT|UNMEASURED)\s+(\S+)/gm)].map((m) => m[1]));
+  for (const name of baseMeasured) if (!headNamed.has(name)) return `${name} was measured at the merge base and the head's output does not name it: this diff dropped the reading`;
+  const h = shortReadingsOf(head);
+  const b = shortReadingsOf(base);
+  if (h.size === 0) return "the head's stdout carries no SHORT reading (it is unmeasured or not a board reading)";
+  if (b.size === 0) return "the merge base's stdout carries no SHORT reading";
+  for (const [end, m] of [["head", h], ["merge base", b]] as const) {
+    for (const [name, { offenders }] of m) if (offenders.length === 0) return `${name} names no issue at the ${end}, so a count alone cannot tell this shortfall from another`;
+  }
+  // `formatReading` prints ten offenders and then "… and N more": the same ten and the same N can hide a different tail, so a cut list proves nothing.
+  for (const [end, m] of [["head", h], ["merge base", b]] as const) {
+    for (const [name, { offenders }] of m) if (offenders.some((o) => /^… and \d+ more$/.test(o))) return `${name} lists only some of its issues at the ${end} ("… and N more"), so the same short cannot be shown`;
+  }
+  for (const [name, hOff] of h) {
+    const bOff = b.get(name);
+    if (bOff === undefined) return `${name} is SHORT at the head and not SHORT at the merge base (unmeasured or met there)`;
+    if (hOff.reportOnly !== bOff.reportOnly) return `${name} is counted at one end and report-only at the other (head ${hOff.reportOnly ? "report-only" : "counted"}, merge base ${bOff.reportOnly ? "report-only" : "counted"})`;
+    if (hOff.shortfall !== bOff.shortfall) return `${name} is ${hOff.shortfall} at the head and ${bOff.shortfall} at the merge base: the shortfall moved`;
+    if (hOff.offenders.join("\n") !== bOff.offenders.join("\n")) return `${name} names different issues: head ${hOff.offenders.join("; ")} | merge base ${bOff.offenders.join("; ")}`;
+  }
+  for (const name of b.keys()) if (!h.has(name)) return `${name} is SHORT at the merge base and not SHORT at the head (unmeasured or met there)`;
+  return null;
+}
+
 export function sameShort(head: string | undefined, base: string | undefined): boolean {
-  return head !== undefined && head !== "" && head === base && !/UNMEASURED/.test(head);
+  return shortDifference(head, base) === null;
 }
 
 /**
@@ -443,8 +551,9 @@ export function splitInherited<T extends { id: string; report: string; measured?
   const inherited: { item: T; line: string }[] = [];
   for (const item of still) {
     const m = readBase(item);
-    if (m.read === "short" && !sameShort(item.measured, m.measured)) {
-      own.push({ item, note: `(the merge base ${base.slice(0, 8)} read ${item.id} short for a different reason than this head, or did not measure the board, so this diff is not excused)` });
+    const differs = m.read === "short" ? shortDifference(item.measured, m.measured) : null;
+    if (differs !== null) {
+      own.push({ item, note: `(the merge base ${base.slice(0, 8)} read ${item.id} short, but not the same short as this head: ${differs}; so this diff is not excused)` });
     } else if (m.read === "short") {
       inherited.push({
         item,

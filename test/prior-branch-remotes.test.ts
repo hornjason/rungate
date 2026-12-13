@@ -203,33 +203,3 @@ describe("prior-branch: the enumeration itself (#164)", () => {
     expect(code).toContain("refs/remotes/origin");
   });
 });
-
-describe("prior-branch: ship.js consumes the resolvable ref (#164)", () => {
-  const shipSource = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-
-  test("the merge step is handed refName, not the bare branch name", () => {
-    // The old prompt said `git merge <branch> --no-edit`, where <branch> was
-    // the remote-stripped name. For an origin-only branch that resolves to
-    // nothing.
-    // The repository is named on the command since #1056; the placeholder
-    // this case is about is the one after `merge`.
-    expect(shipSource).toContain("git -C ${shellQuote(PROJECT_ROOT)} merge <refName> --no-edit");
-    expect(shipSource).not.toContain("merge <branch> --no-edit");
-  });
-
-  test("the refusal to merge onto the default branch survives", () => {
-    expect(shipSource).toContain("SKIPPED MERGE: checkout is on $branch");
-  });
-
-  test("the push target stays the bare branch name", () => {
-    // refName is for resolving; `HEAD:refs/remotes/origin/x` is not a push
-    // target anyone wants.
-    expect(shipSource).toContain("`HEAD:${branchToReuse}`");
-  });
-
-  test("ship.js still parses as a workflow script", () => {
-    const src = shipSource.replace(/^export /gm, "");
-    const AsyncFunction = Object.getPrototypeOf(async function () {}).constructor;
-    expect(() => new AsyncFunction("args", src)).not.toThrow();
-  });
-});

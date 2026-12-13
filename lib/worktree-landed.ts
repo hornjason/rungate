@@ -23,17 +23,18 @@
  * resolves the merge base inside git, and the script never says so.
  */
 import { spawnSync } from "child_process";
-import { gitIsolatedArgs, gitIsolatedEnv } from "./git-isolation";
+import { gitIsolatedArgs, gitIsolatedEnv, withoutAmbientGitOverrides } from "./git-isolation";
 import { entryOf, treeEntries } from "./tree-entries";
 
 export type LandedReading =
   | { ok: true; landed: boolean; base: string; paths: number; differing: string[] }
   | { ok: false; why: string };
 
-function git(args: readonly string[]): { out: string; err: string; status: number | null } {
+function git(args: readonly string[], remote = false): { out: string; err: string; status: number | null } {
   const r = spawnSync("git", gitIsolatedArgs(args), {
     encoding: "utf-8",
-    env: gitIsolatedEnv(),
+    // a call that reaches the remote keeps the global and system config (its credential helper) the isolated env drops, minus ambient GIT_*; never a prompt
+    env: remote ? { ...withoutAmbientGitOverrides(), GIT_TERMINAL_PROMPT: "0" } : gitIsolatedEnv(),
     timeout: 30_000,
     maxBuffer: 64 * 1024 * 1024,
   });
@@ -125,33 +126,54 @@ export function landedOnMain(dir: string, head: string): LandedReading {
 }
 
 /**
- * Did HEAD leave the merged PR head only through clean merges of the base? (#4120)
+ * Is the first-parent chain from `top` down to `bottom` clean merges of the base only?
  *
- * True when all three hold: (1) the first-parent chain from `head` down to
- * `mergedOid` is merge commits only, two parents each; (2) the second parent
- * of every one is on `origin/<base>` (`mainRef`); (3) each merge's tree is
- * exactly the tree `git merge-tree --write-tree <first> <second>` produces, so
- * a conflict resolution, `-s ours` or `-X ours` leaves a different tree and
- * reads false. Anything else, an unreadable ref or a failed git call is false:
- * the row stays MERGED_BUT_MOVED.
- *
- * It lives here because `scripts/worktree-census.ts` may not ask an ancestry
- * question (`test/worktree-census.test.ts`), and (1) and (2) are ranges.
+ * True when all three hold: (1) every commit in `bottom..top` along the
+ * first-parent chain is a two-parent merge and the chain runs down to
+ * `bottom`; (2) the second parent of every one is on `origin/<base>`
+ * (`mainRef`); (3) each merge's tree is exactly the tree
+ * `git merge-tree --write-tree <first> <second>` produces, so a conflict
+ * resolution, `-s ours` or `-X ours` leaves a different tree and reads false.
+ * Anything else, an unreadable ref or a failed git call is false.
  */
-export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+function cleanMergeChain(dir: string, top: string, bottom: string, readRemote = false): boolean {
   const base = mainRef(dir);
   if (!base) return false;
-  const chainLog = git(["-C", dir, "log", "--first-parent", "--format=%H %P", `${mergedOid}..${head}`]);
+  // The remote main's tip, read at most once and only when a merged-in side is
+  // not on the local base (#4519). undefined: not read yet; null: unreadable.
+  let remoteMain: string | null | undefined;
+  const remoteMainOid = (): string | null => {
+    if (remoteMain !== undefined) return remoteMain;
+    remoteMain = null;
+    const ls = git(["-C", dir, "ls-remote", "origin", "HEAD"], true);
+    // the line whose ref is exactly HEAD: `ls-remote HEAD` also matches any ref ending in /HEAD
+    const line = ls.status === 0 ? ls.out.split("\n").find(l => l.split(/\s+/)[1] === "HEAD") : undefined;
+    const oid = line?.split(/\s+/)[0];
+    if (!oid || !/^[0-9a-f]{40,64}$/.test(oid)) return remoteMain;
+    if (!objectHeld(dir, oid) && !fetchObject(dir, oid)) return remoteMain;
+    remoteMain = oid;
+    return remoteMain;
+  };
+  // Is `side` on a commit the remote main reached? Objects only, no ref written.
+  const onRemoteMain = (side: string): boolean => {
+    if (!readRemote) return false;
+    // `side` is a parent of a commit already fetched, so it is held; a miss is unreadable.
+    if (!objectHeld(dir, side)) return false;
+    const tip = remoteMainOid();
+    if (!tip) return false;
+    return git(["-C", dir, "merge-base", "--is-ancestor", side, tip]).status === 0;
+  };
+  const chainLog = git(["-C", dir, "log", "--first-parent", "--format=%H %P", `${bottom}..${top}`]);
   if (chainLog.status !== 0) return false;
   const chain = chainLog.out.split("\n").filter(Boolean).map(line => line.trim().split(" "));
   if (chain.length === 0) return false;
   for (let i = 0; i < chain.length; i++) {
     const [hash, first, second, ...rest] = chain[i];
     if (!first || !second || rest.length > 0) return false; // not a two-parent merge
-    const below = i + 1 < chain.length ? chain[i + 1][0] : mergedOid;
-    if (first !== below) return false; // the chain does not run down to the PR head
+    const below = i + 1 < chain.length ? chain[i + 1][0] : bottom;
+    if (first !== below) return false; // the chain does not run down to `bottom`
     const extra = git(["-C", dir, "log", "-1", "--format=%H", `${base}..${second}`]);
-    if (extra.status !== 0 || extra.out.trim() !== "") return false;
+    if (extra.status !== 0 || (extra.out.trim() !== "" && !onRemoteMain(second))) return false;
     const merged = git(["-C", dir, "merge-tree", "--write-tree", first, second]);
     const actual = git(["-C", dir, "rev-parse", `${hash}^{tree}`]);
     if (merged.status !== 0 || actual.status !== 0) return false;
@@ -159,4 +181,49 @@ export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: str
     if (!expected || expected !== actual.out.trim()) return false;
   }
   return true;
+}
+
+/**
+ * Did HEAD leave the merged PR head only through clean merges of the base? (#4120)
+ *
+ * The chain from `head` down to `mergedOid` is clean merges of the base only
+ * (`cleanMergeChain`); anything else leaves the row MERGED_BUT_MOVED.
+ *
+ * It lives here because `scripts/worktree-census.ts` may not ask an ancestry
+ * question (`test/worktree-census.test.ts`), and the chain is a range.
+ */
+export function movedOnlyByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+  return cleanMergeChain(dir, head, mergedOid);
+}
+
+/**
+ * Did the merged PR head move past HEAD only through clean merges of the base? (#4236)
+ *
+ * The reverse of `movedOnlyByCleanMerges`: GitHub's update-branch adds a merge
+ * of main to the branch, the pull request merges at that head, and the
+ * worktree never fetched it. True when the chain from `mergedOid` down to
+ * `head` is clean merges of the base only, which also means every commit of
+ * HEAD is on the merged head, so a local commit the merged head lacks reads
+ * false. When `mergedOid` is not in the local object store that one commit is
+ * fetched (`git fetch origin <oid>`); a failed fetch is false, so nothing
+ * unreadable becomes removable.
+ */
+export function headBehindByCleanMerges(dir: string, head: string, mergedOid: string): boolean {
+  if (!objectHeld(dir, mergedOid) && !fetchObject(dir, mergedOid)) return false;
+  return cleanMergeChain(dir, mergedOid, head, true);
+}
+
+/** Is `oid` a commit in the local object store? */
+function objectHeld(dir: string, oid: string): boolean {
+  return git(["-C", dir, "cat-file", "-e", `${oid}^{commit}`]).status === 0;
+}
+
+/**
+ * Fetch one commit by oid, objects only: no ref and no FETCH_HEAD is written.
+ * True only when the commit is in the store afterwards.
+ */
+function fetchObject(dir: string, oid: string): boolean {
+  if (!/^[0-9a-f]{40,64}$/.test(oid)) return false; // never an option, never a ref name
+  const fetched = git(["-C", dir, "fetch", "-q", "--no-write-fetch-head", "origin", oid], true);
+  return fetched.status === 0 && objectHeld(dir, oid);
 }

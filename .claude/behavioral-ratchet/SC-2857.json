@@ -1,0 +1,7 @@
+{
+  "id": "SC-2857",
+  "issue": 4076,
+  "date": "2026-12-09",
+  "unmeasured": true,
+  "reason": "is ticked by test/scaffold-renovate-config.test.ts, which scaffolds a throwaway consumer per channel and evaluates the written packageRules with a model of Renovate's rule merging. It does not run Renovate: whether the hosted app honours followTag \"next\" on a real rungate pin pull request is first observed by SC-2859's run."
+}

@@ -6,6 +6,7 @@ import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 import {
   LANES,
+  assignedInReviewCount,
   boardReadInFull,
   boardStatusReading,
   emptyBoardLine,
@@ -844,5 +845,60 @@ describe("#2965: the Ready row reads UNMEASURED on a board offering no pickable 
     expect(dry(0)).toMatchObject({ count: 0, against: 0, health: "OK" });
     const offering = by(census({ counts: new Map([["In progress", 3]]), pickable: 2, throughput: { delivered: 84, days: 14 }, offBoard: 248 }), "Ready");
     expect(offering).toMatchObject({ count: 0, against: 2, health: "UNWRITTEN" });
+  });
+});
+
+/**
+ * #4475, SC-2730: the In progress denominator counted assigned issues whose
+ * cards had left by the lane's own exit (a ready pull request), so a board of
+ * 2 In progress and 12 In review read `2 of 14 SHORT` on 2026-12-12.
+ */
+describe("#4475: In progress is judged against assigned issues that are not in review with an open pull request", () => {
+  const inProgress = (c: Partial<LaneCensus>) =>
+    by(census({ counts: new Map([["In progress", 2], ["In review", 12]]), ...c }), "In progress");
+
+  test("#4475: the measured board (2 In progress, 14 assigned, 12 in review) reads OK 2 of 2 and names the 12", () => {
+    const r = inProgress({ openAssigned: 14, assignedInReview: 12 });
+    expect(r).toMatchObject({ count: 2, against: 2, health: "OK" });
+    expect(r.why).toContain("open, assigned and not in review (12 more are in In review with an open pull request)");
+  });
+
+  test("#4475: a 15th assigned issue in neither lane still reads SHORT, 3 owed", () => {
+    const r = inProgress({ openAssigned: 15, assignedInReview: 12 });
+    expect(r).toMatchObject({ count: 2, against: 3, health: "SHORT" });
+    expect(r.why).toContain("up to 1 are missing");
+  });
+
+  test("#4475: with no assignedInReview the row is what it was", () => {
+    const r = inProgress({ openAssigned: 14 });
+    expect(r).toMatchObject({ against: 14, health: "SHORT" });
+    expect(r.why).toContain("14 on this board are open and assigned, so up to 12 are missing");
+    const zero = inProgress({ openAssigned: 14, assignedInReview: 0 });
+    expect(zero.why).toBe(r.why);
+  });
+
+  test("#4475: assignedInReviewCount counts only an assigned, declared In review issue", () => {
+    const issue = (number: number, assigned = true, pull_request?: object) => ({
+      number,
+      assignees: assigned ? [{ login: "x" }] : [],
+      ...(pull_request ? { pull_request } : {}),
+    });
+    const open = [issue(1), issue(2, false), issue(3), issue(4), issue(5, true, {}), issue(6)];
+    const status = new Map<number, string>([
+      [1, "In review"],
+      [2, "In review"], // unassigned
+      [3, "In progress"], // another lane
+      [4, "In review"], // no pull request declares it
+      [5, "In review"], // a pull request, not an issue
+      // 6 is not on the board
+    ]);
+    const declared = new Set([1, 2, 3, 5, 6]);
+    expect(assignedInReviewCount(open, status, declared)).toBe(1);
+    expect(assignedInReviewCount(open, status, new Set())).toBe(0);
+  });
+
+  test("#4475: work-status hands the count to laneHealth", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "scripts/work-status.ts"), "utf-8");
+    expect(src).toContain("assignedInReview: assignedInReviewCount(open, status, declaredClosing)");
   });
 });

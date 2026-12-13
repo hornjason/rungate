@@ -39,6 +39,7 @@ import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
   answeredStatus,
+  describeWithRemedy,
   type AnsweredHeadFacts,
   type AnsweredThread,
   findingsUnanswered,
@@ -174,6 +175,50 @@ describe("ai-review-answered: the decision", () => {
     const e = answeredStatus({ trigger: "review", threads: null, threadsReason: long, head: COVERED, headSha: HEAD });
     expect(e.write && e.description.length).toBeLessThanOrEqual(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
   });
+
+  // #4499: a long reason or conclusion list is shortened, never the remedy.
+  const describe_ = (d: ReturnType<typeof answeredStatus>) => (d.write ? d.description : "");
+  test("a long unread reason is shortened and the remedy stays whole", () => {
+    const reasons = [
+      `page 2: pageInfo.hasNextPage is undefined, not a boolean, so "no more pages" cannot be read from it`,
+      "x".repeat(400),
+    ];
+    for (const threadsReason of reasons) {
+      const text = describe_(answeredStatus({ trigger: "review", threads: null, threadsReason, head: COVERED, headSha: HEAD }));
+      expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+      expect(text.endsWith("…. Re-run to clear.")).toBe(true);
+    }
+    const ledger = describe_(
+      answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["success"], roundMeasured: false, ledgerUnread: "y".repeat(300) }, headSha: HEAD }),
+    );
+    expect(ledger.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);    expect(ledger.endsWith("…. Re-run to clear.")).toBe(true);
+  });
+
+  test("three run conclusions keep the whole unchanged-diff remedy", () => {
+    const text = describe_(
+      answeredStatus({
+        trigger: "review",
+        threads: [],
+        head: { completedConclusions: ["cancelled", "failure", "startup_failure"], roundMeasured: false },
+        headSha: HEAD,
+      }),
+    );
+    expect(text.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(text.endsWith("Push an unchanged-diff commit; a re-run replays the same merge commit.")).toBe(true);
+  });
+
+  test("a description that fits is written as before; no room falls back to the cut", () => {
+    expect(describeWithRemedy("Lead: ", "short", ". Fix.")).toBe("Lead: short. Fix.");
+    const fixed = describeWithRemedy("a".repeat(100), "v", "b".repeat(100));
+    expect(fixed.length).toBe(AI_REVIEW_ANSWERED_DESCRIPTION_MAX);
+    expect(fixed.endsWith("…")).toBe(true);
+    const timedOut = describe_(
+      answeredStatus({ trigger: "review", threads: [], head: { completedConclusions: ["failure", "cancelled", "timed_out"], roundMeasured: false }, headSha: HEAD }),
+    );
+    expect(timedOut).toBe(
+      "No review covered this head: AI Review failure, cancelled, timed_out. Push an unchanged-diff commit; a re-run replays the same merge commit.",
+    );
+  });
 });
 
 // #3584: the status reads the same `populationOwed`, so it inherits "an advisory
@@ -219,6 +264,8 @@ describe("ai-review-answered: whether the review covered the head", () => {
     const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["success"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("no review ran");
+    expect(d.write && d.description).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(d.write && d.description).not.toContain("Re-run the review");
   });
 
   test("a failed run that posted nothing on this head is error naming the conclusion", () => {
@@ -226,6 +273,9 @@ describe("ai-review-answered: whether the review covered the head", () => {
     const d = answeredStatus({ trigger: "review", threads: older, head: { completedConclusions: ["failure"], roundMeasured: false }, headSha: HEAD });
     expect(d.write && d.state).toBe("error");
     expect(d.write && d.description).toContain("failure");
+    expect(d.write && d.description).toStartWith("No review covered this head");
+    expect(d.write && d.description).toContain("Push an unchanged-diff commit; a re-run replays the same merge commit.");
+    expect(d.write && d.description).not.toContain("Re-run the review");
   });
 
   test("a failed run is never success, even with an answered thread posted on this head", () => {
@@ -340,7 +390,10 @@ function runScript(opts: {
   comments: unknown;
   trigger: "reply" | "review";
   graphqlFails?: boolean;
-  runsFail?: boolean;
+  /** The run listing fails every time; a string is what gh prints on stderr (default `boom`, "" prints none). */
+  runsFail?: boolean | string;
+  /** #4490: only the first run listing fails (`HTTP 502` on stderr); the next one succeeds. */
+  runsFailOnce?: boolean;
   /** #4022: the comments read fails outright (a token or network error). */
   commentsFail?: boolean;
   /**
@@ -353,7 +406,7 @@ function runScript(opts: {
   noPr?: boolean;
   /** CRC-B18: what the contents and commit calls serve. Absent, they are unexpected calls. */
   head?: { files: Record<string, string>; prCommits: string[]; commits: Record<string, unknown> };
-}): { code: number | null; status: Record<string, string> | null; out: string } {
+}): { code: number | null; status: Record<string, string> | null; out: string; runsCalls: number } {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-answered-"));
   try {
     let headCases = "";
@@ -377,7 +430,13 @@ function runScript(opts: {
 D="${dir}"
 case "$*" in${headCases}
   *graphql*) ${opts.graphqlFails ? 'echo "boom" >&2; exit 1' : 'cat "$D/threads.json"'} ;;
-  *actions/workflows/ai-review.yml/runs*) ${opts.runsFail ? 'echo boom >&2; exit 1' : 'cat "$D/runs.json"'} ;;
+  *actions/workflows/ai-review.yml/runs*) echo runs >> "$D/runs.calls"; ${
+    opts.runsFail !== undefined && opts.runsFail !== false
+      ? `${opts.runsFail === true ? "echo boom >&2" : opts.runsFail === "" ? ":" : `echo "${opts.runsFail}" >&2`}; exit 1`
+      : opts.runsFailOnce
+        ? 'if [ "$(wc -l < "$D/runs.calls")" -le 1 ]; then echo "HTTP 502" >&2; exit 1; fi; cat "$D/runs.json"'
+        : 'cat "$D/runs.json"'
+  } ;;
   *issues/*/comments*) ${
     opts.commentsFail
       ? 'echo "HTTP 502" >&2; exit 1'
@@ -409,13 +468,19 @@ esac
     } catch {
       status = null;
     }
-    return { code: r.status, status, out: `${r.stdout}${r.stderr}` };
+    let runsCalls = 0;
+    try {
+      runsCalls = readFileSync(join(dir, "runs.calls"), "utf8").trim().split("\n").length;
+    } catch {
+      runsCalls = 0;
+    }
+    return { code: r.status, status, out: `${r.stdout}${r.stderr}`, runsCalls };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
 }
 
-const graphqlThreads = (threads: AnsweredThread[]) => ({
+const graphqlThreads = (threads: AnsweredThread[], isResolved = true) => ({
   data: {
     repository: {
       pullRequest: {
@@ -425,7 +490,7 @@ const graphqlThreads = (threads: AnsweredThread[]) => ({
             id: `T${i}`,
             path: "a.ts",
             line: 3,
-            isResolved: true,
+            isResolved,
             comments: {
               nodes: [
                 { body: t.body, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: t.commitOid } },
@@ -478,6 +543,28 @@ describe("ai-review-answered: the script sets the status", () => {
     expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
   });
 
+  // #4289 (CRC-B8): the job log prints the same lines `ai-review-reply --list` does, open-but-answered threads included.
+  test("the job log names an open thread that owes no reply as a resolve line, and the status stays success", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], false),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).toContain("T0 a.ts:3 Answered but open resolve (answered)");
+    expect(r.status).toMatchObject({ state: "success" });
+  });
+
+  test("control: the same thread, resolved, adds no line to the log", () => {
+    const r = runScript({
+      threads: graphqlThreads([finding("Answered but open", { replies: [person("ok")] })], true),
+      runs: ranOk,
+      comments: [[LEDGER(HEAD)]],
+      trigger: "review",
+    });
+    expect(r.out).not.toContain("resolve (");
+  });
+
   test("an unreadable thread list sets error, and exits 0 because the status carries the reading", () => {
     const r = runScript({ threads: {}, runs: ranOk, comments: [[LEDGER(HEAD)]], trigger: "review", graphqlFails: true });
     expect(r.status).toMatchObject({ state: "error" });
@@ -517,6 +604,51 @@ describe("ai-review-answered: the script sets the status", () => {
     });
     expect(r.status).toMatchObject({ state: "error" });
     expect(r.status!.description).toContain("not read");
+    expect(r.runsCalls).toBe(2);
+  });
+
+  const unreadOpts = () => ({
+    threads: graphqlThreads([finding("Answered", { replies: [person("ok")] })]),
+    runs: ranOk,
+    comments: [[LEDGER(HEAD)]],
+    trigger: "reply" as const,
+  });
+
+  test("a run listing that fails once is tried again and reads success (#4490)", () => {
+    const r = runScript({ ...unreadOpts(), runsFailOnce: true });
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.runsCalls).toBe(2);
+  });
+
+  test("a run listing that succeeds the first time makes exactly one call (#4490)", () => {
+    const r = runScript(unreadOpts());
+    expect(r.status).toMatchObject({ state: "success" });
+    expect(r.runsCalls).toBe(1);
+  });
+
+  test("an unread run list names gh's cause and the run to re-run (#4490)", () => {
+    const r = runScript({ ...unreadOpts(), runsFail: "HTTP 502\nsecond line" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("HTTP 502");
+    expect(r.status!.description).not.toContain("second line");
+    expect(r.status!.description).toContain("this ai-review-answered run");
+    expect(r.status!.description.length).toBeLessThanOrEqual(140);
+  });
+
+  test("a long cause is cut to fit the 140-character status, and the remedy survives (#4490)", () => {
+    const short = runScript({ ...unreadOpts(), runsFail: "API rate limit exceeded" });
+    expect(short.status!.description).toContain("API rate limit exceeded");
+    const long = runScript({ ...unreadOpts(), runsFail: "x".repeat(300) });
+    expect(long.status!.description.length).toBeLessThanOrEqual(140);
+    expect(long.status!.description).toContain("…");
+    expect(long.status!.description).toContain("AI Review itself needs no re-run).");
+  }, 20000);
+
+  test("an unread run list with no stderr says gh's exit code (#4490)", () => {
+    const r = runScript({ ...unreadOpts(), runsFail: "" });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("gh exited 1");
+    expect(r.status!.description).toContain("this ai-review-answered run");
   });
 
   test("a null reply node is an unread reply, so the thread is error and never answered", () => {
@@ -596,6 +728,59 @@ describe("ai-review-answered: a reply reads the head's measured round (#4022)", 
 
   test("control: a ledger with no round for the head, on the same gh, is still 'no measured round'", () => {
     const r = runScript({ threads: answered(), runs: ranOk, comments: [[other], [LEDGER(OLD)]], trigger: "reply", oldGh: true });
+    expect(r.status).toMatchObject({ state: "error" });
+    expect(r.status!.description).toContain("no measured round");
+  });
+
+  // #4234: the round shape fleetglass #470's ledger carries at the head the status
+  // read "no measured round" on (head 3f2359549, rungate 0.8.61): the sixteen keys its
+  // rounds carry (none named `measured`; the writer can also record `unchanged`,
+  // `remedies_dropped` and `unmeasured`), with three rounds on the one head.
+  const REAL_ROUND = (verdict: string, findings: unknown) => ({
+    at: "2026-12-09T18:40:00Z",
+    sha: HEAD,
+    merge: "",
+    run: "48355723622",
+    attempt: 1,
+    identity: "file+text+summary@v1",
+    version: "0.8.61",
+    round: 2,
+    turns: 12,
+    verdict,
+    review_scope: "full",
+    scope_reads: 3,
+    digest: "d",
+    base: OLD,
+    findings,
+    posted: 0,
+  });
+  const realLedger = (rounds: unknown[]) => ({
+    id: 1,
+    body: `<!-- rungate:ai-review-ledger:v1 -->\n\`\`\`json\n${JSON.stringify({ truncated: 0, rounds })}\n\`\`\``,
+    user: { login: "github-actions[bot]", type: "Bot" },
+  });
+
+  for (const oldGh of [false, true]) {
+    test(`rounds in the writer's own shape, verdict PASS, on a success run: covered (oldGh ${oldGh})`, () => {
+      const r = runScript({
+        threads: answered(),
+        runs: ranOk,
+        comments: [[other], [realLedger([REAL_ROUND("BLOCK", [{}]), REAL_ROUND("PASS", []), REAL_ROUND("PASS", [{}, {}])])]],
+        trigger: "reply",
+        oldGh,
+      });
+      expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+      expect(r.status!.description).not.toContain("no measured round");
+    });
+  }
+
+  test("control: a round with a null findings payload is still 'no measured round'", () => {
+    const r = runScript({
+      threads: answered(),
+      runs: ranOk,
+      comments: [[other], [realLedger([REAL_ROUND("PASS", null)])]],
+      trigger: "reply",
+    });
     expect(r.status).toMatchObject({ state: "error" });
     expect(r.status!.description).toContain("no measured round");
   });

@@ -43,38 +43,7 @@ import {
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const MODULE_PATH = join(REPO_ROOT, "lib", "reachability.ts");
-const SHIP = join(REPO_ROOT, "workflows", "ship.js");
-
 const source = readFileSync(MODULE_PATH, "utf-8");
-const shipSource = readFileSync(SHIP, "utf-8");
-const selfSource = readFileSync(join(REPO_ROOT, "test", "reachability-refusals.test.ts"), "utf-8");
-
-/**
- * The marked blocks in workflows/ship.js this file holds reachable (#266).
- *
- * ONE list, read by both groups below, because the two groups prove different
- * halves and a block in only one of them is covered by neither:
- *
- *  - POSITIVE CONTROL — the real file is accepted. Without it a helper whose
- *    body is `refuse("no")` passes every negative case in this file.
- *  - the measured regression — the `if (false)` wrapper placed outside the
- *    markers is refused, with the extracted slice asserted byte-identical so
- *    the reason the text-based suites saw nothing is visible rather than
- *    claimed.
- *
- * #266 named two hand-maintained lists and a grep that both carry the name.
- * Two lists have a failure mode one does not — a block added to the first and
- * forgotten in the second is half-covered and reads as covered — so the
- * duplication is removed and the property it was buying is asserted instead,
- * in `both groups are driven by the same list` below.
- */
-const REAL_BLOCKS = [
-  "BLOCKING-GRADES",
-  "SECURITY-DECISION",
-  "COMMIT-STATE-GUARD",
-  "CEREMONY-TIER-FLOOR",
-  "PR-UPSERT-CALL",
-];
 
 // ── Fixtures ─────────────────────────────────────────────────────────────
 //
@@ -124,7 +93,7 @@ const FIXTURES = {
   insideLoop: `const sideEffects = []\nfor (const each of []) {\n${MARKED}\n}\nexport { sideEffects }\n`,
   insideCatch: `const sideEffects = []\ntry { JSON.parse("{}") } catch (err) {\n${MARKED}\n}\nexport { sideEffects }\n`,
   insideTryBlock: `const sideEffects = []\ntry {\n${MARKED}\n} catch (err) {}\nexport { sideEffects }\n`,
-  // A CONDITIONAL return before the block is not a refusal: workflows/ship.js
+  // A CONDITIONAL return before the block is not a refusal: a real workflow
   // is full of `if (bad) return {...}` above every marked block, and a helper
   // that refused those would reject the real file. The positive-control group
   // asserts this one is accepted.
@@ -210,31 +179,6 @@ function between(src: string, name = "DEMO"): string {
 // other test in this file.
 
 describe("POSITIVE CONTROL — a correctly wired block is accepted", () => {
-  for (const name of REAL_BLOCKS) {
-    test(`the real, unmutated workflows/ship.js ${name} pair is accepted`, () => {
-      expect(
-        shipSource.includes(`${name}-START`),
-        `workflows/ship.js no longer has the ${name} marker pair — this control measures nothing`,
-      ).toBe(true);
-      expect(assertMarkedBlockReachable(shipSource, name)).toEqual(["Program"]);
-    });
-  }
-
-  test("both groups are driven by the same list, so coverage cannot be half-applied", () => {
-    // #266 AC-6's property, kept as an assertion rather than as a duplicated
-    // literal: the name has to reach BOTH groups. The needle is assembled from
-    // fragments that never appear adjacent in this file, or the assertion's own
-    // source line would be one of the matches it counts — the self-reference
-    // trap `.claude/rules/claiming-sc-coverage.md` names, met from the other
-    // side and caught three times in this repo already.
-    const loops = selfSource.match(new RegExp("for \\(const name of " + "REAL_BLOCKS\\)", "g")) || [];
-    expect(loops.length, "a group stopped reading the shared list").toBe(2);
-    expect(REAL_BLOCKS, "the PR step is in neither group").toContain("PR-UPSERT-CALL");
-    expect(new Set(REAL_BLOCKS).size, "a duplicate entry runs one group twice").toBe(
-      REAL_BLOCKS.length,
-    );
-  });
-
   test("a fixture block at module top level is accepted", () => {
     expect(assertMarkedBlockReachable(WIRED_IN, "DEMO")).toEqual(["Program"]);
   });
@@ -247,7 +191,7 @@ describe("POSITIVE CONTROL — a correctly wired block is accepted", () => {
     ]);
   });
 
-  test("a CONDITIONAL return before the block is accepted — ship.js is full of them", () => {
+  test("a CONDITIONAL return before the block is accepted", () => {
     expect(assertMarkedBlockReachable(FIXTURES.conditionalReturnBefore, "DEMO")).toEqual([
       "Program",
     ]);
@@ -259,9 +203,8 @@ describe("POSITIVE CONTROL — a correctly wired block is accepted", () => {
       assertMarkedBlockReachable(WIRED_IN, "DEMO"),
       assertMarkedBlockReachable(FIXTURES.insideTryBlock, "DEMO"),
       assertMarkedBlockReachable(FIXTURES.conditionalReturnBefore, "DEMO"),
-      assertMarkedBlockReachable(shipSource, "BLOCKING-GRADES"),
     ];
-    expect(accepted.length).toBe(4);
+    expect(accepted.length).toBe(3);
     for (const chain of accepted) expect(chain[0]).toBe("Program");
   });
 });
@@ -421,37 +364,6 @@ describe("refuses when the marker pair occurs more than once", () => {
   test("the live copy alone would have been accepted — the duplicate is what is refused", () => {
     expect(assertMarkedBlockReachable(WIRED_IN, "DEMO")).toEqual(["Program"]);
   });
-});
-
-// ── The measured regression, rerun against the real workflows/ship.js ────
-
-describe("the measured regression, rerun against the real workflows/ship.js", () => {
-  /** `if (false) { ... }` with the wrapper OUTSIDE the marker comments. */
-  function wrapOutsideMarkers(src: string, name: string): string {
-    const lines = src.split("\n");
-    const first = lines.findIndex((l) => l.includes(`${name}-START`));
-    const last = lines.findIndex((l) => l.includes(`${name}-END`));
-    if (first < 0 || last <= first) throw new Error(`fixture error: no ${name} pair in ship.js`);
-    lines.splice(last + 1, 0, "}");
-    lines.splice(first, 0, "if (false) {");
-    return lines.join("\n");
-  }
-
-  for (const name of REAL_BLOCKS) {
-    const mutated = wrapOutsideMarkers(shipSource, name);
-
-    test(`${name}: the extracted slice is byte-identical — this is why the text-based suites saw nothing`, () => {
-      expect(between(mutated, name)).toBe(between(shipSource, name));
-    });
-
-    test(`${name}: real refuses the unreachable block, mutant does not`, () => {
-      refuses(mutated, name);
-    });
-
-    test(`${name}: the real file is still accepted — the refusal is about the wrapper`, () => {
-      expect(assertMarkedBlockReachable(shipSource, name)).toEqual(["Program"]);
-    });
-  }
 });
 
 describe("enclosingChain reports the ancestors, outermost first", () => {

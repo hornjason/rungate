@@ -12,8 +12,11 @@
  *
  * ## The budget
  *
- * 400,000 bytes, the issue's proposal. The limit is 512,000, so the budget
- * leaves 112,000 bytes between a red test here and a workflow GitHub will not
+ * 408,000 bytes (406,000 until #3693, which makes the unchanged-diff step wait for an earlier round of the same
+ * pull request before it reads the ledger, about 1.6 KB; 400,000 until #4196, which adds the same-finding vote: the evidence
+ * questions, three prompt paragraphs and a collect step, about 5.5 KB; 405,000 until #4312, which adds
+ * the re-run's previous-attempt read to the unchanged-diff compare, 421 bytes). The limit is 512,000, so the budget
+ * leaves 104,000 bytes between a red test here and a workflow GitHub will not
  * run. Both the committed file and the generator's own output for this
  * repository's config are held to it: the committed one is what GitHub reads,
  * and the generator's is what the next re-scaffold writes.
@@ -76,6 +79,7 @@ import {
   buildUnchangedScript,
   buildSealInputsScript,
   buildVerifierEvidenceScript,
+  buildSameFindingCollectScript,
   buildThreadsScript,
   reviewDepthConfig,
   reviewPinConfig,
@@ -89,8 +93,19 @@ import { siblingClosure } from "./helpers/ai-review-scaffold-modules";
 /** GitHub's limit, for the failure message: 500 KiB. */
 const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
 
-/** The budget both the committed workflow and the generator's output must stay under. */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 400_000;
+/**
+ * The budget both the committed workflow and the generator's output must stay under.
+ *
+ * Moved from 408_000 to 416_000 by #4397 (CRC-B4): writing the verifiers' votes
+ * into the PR ledger put a jq merge that mirrors the jury's refusals into the
+ * persist step, 7_357 bytes over main's 405_484 at 4b2e8d12d (`git show
+ * 4b2e8d12d:.github/workflows/ai-review.yml | wc -c`). The program is the part
+ * that cannot shrink: each refusal it spells is one the jury reads, and the
+ * binding test in test/ai-review-ledger-step.test.ts holds them to each other. With
+ * main's 408_000 budget already taken, the merged file measured 414_325 bytes
+ * on 2026-12-13 (`wc -c .github/workflows/ai-review.yml`).
+ */
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 416_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
@@ -371,6 +386,7 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     })),
     { name: "buildMergeDraftsScript", script: buildMergeDraftsScript(version) },
     { name: "buildVerifierEvidenceScript", script: buildVerifierEvidenceScript() },
+    { name: "buildSameFindingCollectScript", script: buildSameFindingCollectScript() },
     { name: "buildPersistScript", script: buildPersistScript() },
     { name: "buildThreadsScript", script: buildThreadsScript(version) },
     { name: "buildExecutionStageScript", script: buildExecutionStageScript() },

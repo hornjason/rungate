@@ -3440,6 +3440,48 @@ export interface ConfigAccessScan {
    * after being read.
    */
   fallbackFiles: string[];
+  /**
+   * Repo-relative path -> the lines of the sites `counts` counted (#4173),
+   * in file order. Only `use` sites are here, never a `mention`, so the list
+   * has as many entries as the count. Optional: a scan built by hand without
+   * lines refuses exactly as before, with no list.
+   */
+  lines?: Record<string, ConfigSiteLine[]>;
+}
+
+/** One counted site: 1-based line in the original file, and that line's text. */
+export interface ConfigSiteLine {
+  line: number;
+  text: string;
+}
+
+/** Longest line text a refusal quotes before cutting it (#4173). */
+const CONFIG_LINE_TEXT_MAX = 100;
+
+/**
+ * The lines of the given offsets. `stripJsComments` preserves offsets and
+ * newlines, so an offset found in the stripped text is the same offset in
+ * the original, and the line is read from the original.
+ */
+function siteLines(source: string, offsets: number[]): ConfigSiteLine[] {
+  const rows = source.split("\n");
+  return offsets.map(at => {
+    let line = 1;
+    for (let i = source.indexOf("\n"); i !== -1 && i < at; i = source.indexOf("\n", i + 1)) line++;
+    const text = (rows[line - 1] ?? "").trim();
+    return {
+      line,
+      text: text.length > CONFIG_LINE_TEXT_MAX ? `${text.slice(0, CONFIG_LINE_TEXT_MAX)}…` : text,
+    };
+  });
+}
+
+/** The `use` sites of a TypeScript source: count and lines, from one classification. */
+function useSites(source: string): ConfigSiteLine[] {
+  return siteLines(
+    source,
+    classifyConfigSites(source).filter(site => site.kind === "use").map(site => site.index),
+  );
 }
 
 /**
@@ -3454,14 +3496,18 @@ export function scanConfigAccess(root: string): ConfigAccessScan {
   for (const d of CONFIG_SCAN_DIRS) walkSources(join(root, d), d, files);
 
   const counts: Record<string, number> = {};
+  const lines: Record<string, ConfigSiteLine[]> = {};
   let bytesScanned = 0;
   for (const f of files) {
     bytesScanned += f.text.length;
     if (f.path === CONFIG_LOADER) continue;
-    const n = classifyConfigSites(f.text).filter(site => site.kind === "use").length;
-    if (n > 0) counts[f.path] = n;
+    const sites = useSites(f.text);
+    if (sites.length > 0) {
+      counts[f.path] = sites.length;
+      lines[f.path] = sites;
+    }
   }
-  return { counts, filesScanned: files.length, bytesScanned, fallbackFiles: [] };
+  return { counts, filesScanned: files.length, bytesScanned, fallbackFiles: [], lines };
 }
 
 /**
@@ -3535,18 +3581,23 @@ export function scanConfigAccessWithReach(
   }
 
   const counts = { ...scan.counts };
+  const lines = { ...scan.lines };
   let bytesScanned = scan.bytesScanned;
   for (const f of read) {
     bytesScanned += f.text.length;
     if (f.path === CONFIG_LOADER) continue;
-    const n = classifyConfigSites(f.text).filter(site => site.kind === "use").length;
-    if (n > 0) counts[f.path] = n;
+    const sites = useSites(f.text);
+    if (sites.length > 0) {
+      counts[f.path] = sites.length;
+      lines[f.path] = sites;
+    }
   }
   return {
     counts,
     filesScanned: scan.filesScanned + read.length,
     bytesScanned,
     fallbackFiles: read.map(f => f.path),
+    lines,
   };
 }
 
@@ -3607,6 +3658,7 @@ function workflowModules(dir: string, rel: string, out: string[]): void {
 export function scanPromptConfigAccess(root: string): ConfigAccessScan {
   const dir = join(root, "workflows");
   const counts: Record<string, number> = {};
+  const lines: Record<string, ConfigSiteLine[]> = {};
   let filesScanned = 0;
   let bytesScanned = 0;
   const entries: string[] = [];
@@ -3620,10 +3672,13 @@ export function scanPromptConfigAccess(root: string): ConfigAccessScan {
     }
     filesScanned++;
     bytesScanned += text.length;
-    const n = (stripJsComments(text).match(configAccessPattern()) || []).length;
-    if (n > 0) counts[`workflows/${f}`] = n;
+    const offsets = [...stripJsComments(text).matchAll(configAccessPattern())].map(m => m.index!);
+    if (offsets.length > 0) {
+      counts[`workflows/${f}`] = offsets.length;
+      lines[`workflows/${f}`] = siteLines(text, offsets);
+    }
   }
-  return { counts, filesScanned, bytesScanned, fallbackFiles: [] };
+  return { counts, filesScanned, bytesScanned, fallbackFiles: [], lines };
 }
 
 /**
@@ -3801,12 +3856,22 @@ export function configAccessViolationRecords(
   for (const [file, n] of Object.entries(scan.counts).sort()) {
     const allowed = banked[file] ?? 0;
     if (n > allowed) {
+      const counted = scan.lines?.[file] ?? [];
+      const listed = counted.length > 0
+        ? ` Counted: ${counted.map(l => `${file}:${l.line}  ${l.text}`).join(" | ")}.`
+        : "";
       out.push({
         file,
         message:
           `${label}: ${file} has ${n} direct config access site(s), ${allowed} allowed. ` +
           `Only ${CONFIG_LOADER} may read the config (ADR-002 D1). Use ` +
-          `loadRungateConfig / tryLoadRungateConfig / resolveConfig.`,
+          `loadRungateConfig / tryLoadRungateConfig / resolveConfig.${listed}` +
+          (file.startsWith("workflows/")
+            ? ` A workflow cannot import (#69): have the prompt read the file ` +
+              `scripts/resolve-config.ts writes into the run's work directory.`
+            : ` To only NAME the config file, without reading it (a label, or a diff path ` +
+              `to compare), import RUNGATE_CONFIG_RELATIVE_PATH or ` +
+              `RUNGATE_CONFIG_IGNORE_PATHS from ${CONFIG_LOADER}.`),
       });
     } else if (n < allowed) {
       out.push({

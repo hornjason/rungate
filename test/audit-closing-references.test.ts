@@ -26,6 +26,9 @@ import { closingCriteria } from "../lib/closing-reference-audit";
 import { adrPlacement, hasDecompositionTable, parseDecompositionPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { PRE_PR_EVIDENCE_PREFIX } from "../lib/pre-pr-evidence";
 
+// A version no release cut will carry (#4363); see test/closing-reference-audit.test.ts.
+const CUT = "7.7.73";
+
 const SCRIPT = join(import.meta.dir, "..", "scripts", "audit-closing-references.ts");
 const LIB_DIR = join(import.meta.dir, "..", "lib");
 const LIB = join(LIB_DIR, "closing-reference-audit.ts");
@@ -203,6 +206,46 @@ const LINKED_PLUS_INERT = JSON.stringify({
   files: CODE,
 });
 
+// #4371, fleetglass PR #783's shape: a test log pasted into a fenced block holds
+// `Fixes #42`, and the body also carries a live `Fixes #630` GitHub did record.
+const FENCE = "```";
+const FENCED_BESIDE_LIVE = JSON.stringify({
+  number: 783,
+  body: `Fixes #630\n\n${FENCE}\n  Fixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// The same line in a code span, beside the same live link: still refused.
+const SPAN_BESIDE_LIVE = JSON.stringify({
+  number: 783,
+  body: "Fixes #630\n\n`Fixes #42`\n",
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// The same issue quoted twice, the fence first and the span later: the span still
+// refuses (review of #4371: the first-seen row must not hide the code span).
+const FENCED_THEN_SPAN = JSON.stringify({
+  number: 785,
+  body: `Fixes #630\n\n${FENCE}\nFixes #42\n${FENCE}\n\nand \`Fixes #42\` again\n`,
+  closingIssuesReferences: [closes(630)],
+  files: CODE,
+});
+// A fenced keyword where the only live link is in ANOTHER repository: nothing in
+// this repository is linked, so it refuses.
+const FENCED_BESIDE_FOREIGN_LINK = JSON.stringify({
+  number: 786,
+  body: `Fixes other/repo#9\n\n${FENCE}\nFixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [closes(9, "other/repo")],
+  files: CODE,
+});
+// A fenced keyword and nothing linked at all: still refused.
+const FENCED_NOTHING_LINKED = JSON.stringify({
+  number: 784,
+  body: `${FENCE}\nFixes #42\n${FENCE}\n`,
+  closingIssuesReferences: [],
+  files: CODE,
+});
+
 /**
  * PR #1903's shape, the one that froze the board: no closing reference and
  * no keyword anywhere. #1950 caught it only because its branch opened with
@@ -235,6 +278,10 @@ describe("the refusal is observed, against a mutant that cannot refuse", () => {
   for (const [name, payload] of [
     ["an inert closing reference", DEFECTIVE],
     ["a linked pull request carrying an inert reference to ANOTHER issue", LINKED_PLUS_INERT],
+    ["a code-span keyword beside a live link (#4371)", SPAN_BESIDE_LIVE],
+    ["a fenced keyword in a pull request that links nothing (#4371)", FENCED_NOTHING_LINKED],
+    ["a fenced then a code-span keyword for one issue beside a live link (#4371)", FENCED_THEN_SPAN],
+    ["a fenced keyword when the only link is in another repository (#4371)", FENCED_BESIDE_FOREIGN_LINK],
     // SC-2737, with the switch on.
     ["a pull request that closes no issue", DECLARES_NOTHING],
     ["a pull request closing an issue that names no criterion", CLOSES_UNNAMED],
@@ -295,6 +342,42 @@ describe("what it deliberately lets through", () => {
     );
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("links 1 issue");
+  });
+
+  test("#4371: a fenced keyword beside a live link warns, naming the keyword and the issue, and passes", () => {
+    const r = run(SCRIPT, FENCED_BESIDE_LIVE, THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("::warning title=Closing keyword in a fenced block::");
+    expect(r.out).toContain("Fixes #42");
+    expect(r.out).toContain("issue #42");
+    expect(r.out).toContain("so this warns and does not refuse");
+    expect(r.out).toContain("links 1 issue");
+  });
+
+  test("#4371: a mutant that drops the fenced-block condition refuses the fenced-beside-live case again", () => {
+    // The mutant keeps the real exit code, so a refusal is observable.
+    const mutated = readFileSync(buildMutant(), "utf-8")
+      .replace("export const REFUSE_EXIT = 0;", `export const REFUSE_EXIT = ${REFUSE_EXIT};`)
+      .replace('r.reason === "fenced-block"', "false");
+    expect(mutated).not.toContain('r.reason === "fenced-block"');
+    const path = join(scratch, "mutant-no-fenced-condition.ts");
+    writeFileSync(path, mutated);
+    const r = run(path, FENCED_BESIDE_LIVE, THIS_REPO, ON);
+    expect(r.code, "with the condition dropped, every inert keyword refuses again").toBe(REFUSE_EXIT);
+    expect(r.err).toContain("CLOSING-REFERENCE REFUSED");
+  });
+
+  test("#4371: each refusal says which case applied", () => {
+    const span = run(SCRIPT, SPAN_BESIDE_LIVE, THIS_REPO, ON);
+    expect(span.code, span.err).toBe(REFUSE_EXIT);
+    expect(span.err).toContain("Case: a closing keyword inside a code span.");
+    const fenced = run(SCRIPT, FENCED_NOTHING_LINKED, THIS_REPO, ON);
+    expect(fenced.code, fenced.err).toBe(REFUSE_EXIT);
+    expect(fenced.err).toContain("Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository");
+    const both = run(SCRIPT, FENCED_THEN_SPAN, THIS_REPO, ON);
+    expect(both.code, both.err).toBe(REFUSE_EXIT);
+    expect(both.err).toContain("inside a code-span");
+    expect(both.err).toContain("Case: a closing keyword inside a code span.");
   });
 
   test("#3227: the refusal for a linked PR names the linked issue, not an empty set", () => {
@@ -1110,6 +1193,288 @@ describe("#4134: a pull request that also closes an issue its branch does not na
       THIS_REPO,
       ON,
     );
+    expect(r.code, r.err).toBe(0);
+  });
+});
+
+/**
+ * #4242: a ruling that folds a second issue's work into this pull request lets
+ * `Fixes #<second> (folded in: <ruling URL>)` pass refusal 6. `gh` is a stub
+ * that answers `repos/<r>/issues/comments/<id>` from `$STUB_COMMENTS/<id>.json`
+ * (absent = 404; STUB_FAIL = HTTP 502) and logs every id it was asked about.
+ */
+describe("#4242: a ruled fold-in passes the stray-closing refusal", () => {
+  const stubDir = join(scratch, "stub-fold-bin");
+  const commentsDir = join(scratch, "stub-fold-comments");
+  mkdirSync(stubDir, { recursive: true });
+  mkdirSync(commentsDir, { recursive: true });
+  writeFileSync(
+    join(stubDir, "gh"),
+    [
+      "#!/bin/sh",
+      'id="${2##*/}"',
+      'echo "$id" >> "$STUB_LOG"',
+      '[ -n "$STUB_FAIL" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }',
+      'if [ -f "$STUB_COMMENTS/$id.json" ]; then cat "$STUB_COMMENTS/$id.json"; else echo "gh: Not Found (HTTP 404)" >&2; exit 1; fi',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const API = "https://api.github.com/repos/hornjason/rungate/issues";
+  const url = (issue: number, id: number) => `https://github.com/hornjason/rungate/issues/${issue}#issuecomment-${id}`;
+  let seq = 0;
+  /** Writes comment `id` (default: a trusted ruling on #4165 naming #4193) with `over` applied. */
+  function comment(id: number, over: Record<string, unknown> = {}) {
+    writeFileSync(
+      join(commentsDir, `${id}.json`),
+      JSON.stringify({
+        issue_url: `${API}/4165`,
+        body: "Decided by the Decisions agent: #4193's comment-path work goes back into PR #4174.",
+        author_association: "OWNER",
+        user: { login: "rungate-bot", type: "User" },
+        ...over,
+      }),
+    );
+  }
+  const foldPr = (foldedIn: string) =>
+    JSON.stringify({
+      number: 4174,
+      headRefName: "w/4165-rg-w444",
+      body: `Fixes #4165\nFixes #4193 (folded in: ${foldedIn})\n`,
+      closingIssuesReferences: [closes(4165), closes(4193)],
+      files: CODE,
+    });
+  function tracked(script: string, p: string, extra: Record<string, string> = {}) {
+    const log = join(scratch, `stub-fold-${seq++}.log`);
+    writeFileSync(log, "");
+    const r = run(script, p, THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_COMMENTS: commentsDir, STUB_LOG: log, ...extra });
+    return { ...r, asked: readFileSync(log, "utf-8").split("\n").filter(Boolean).map(Number) };
+  }
+
+  test("a trusted `Decided by the Decisions agent` comment naming #4193 passes, on either issue", () => {
+    comment(9001);
+    const a = tracked(SCRIPT, foldPr(url(4165, 9001)));
+    expect(a.code, a.err).toBe(0);
+    expect(a.asked).toEqual([9001]);
+    comment(9002, { issue_url: `${API}/4193`, body: "Decided by the helm: fold #4193 into #4174.", author_association: "MEMBER" });
+    const b = tracked(SCRIPT, foldPr(url(4193, 9002)));
+    expect(b.code, b.err).toBe(0);
+  });
+
+  test("an untrusted author (the bot too), a comment not naming #4193, a wrong opening, another issue's thread, or a comment on #4193 tied to nothing is refused, and the refusal-exit mutant does not refuse", () => {
+    const cases: Record<string, [Record<string, unknown>, string]> = {
+      untrusted: [{ author_association: "NONE" }, "not an owner, member or collaborator"],
+      "bot, which is no collaborator": [{ author_association: "NONE", user: { login: "github-actions[bot]", type: "Bot" } }, "not an owner, member or collaborator"],
+      "names another issue": [{ body: "Decided by the Decisions agent: fold #4200 in." }, "does not name #4193"],
+      "wrong opening": [{ body: "I think #4193 should go in here." }, "does not open with"],
+      "unrelated thread": [{ issue_url: `${API}/3000` }, "neither #4193 nor the issue the branch names"],
+      "folded issue's own thread, tied to nothing": [
+        { issue_url: `${API}/4193`, body: "Decided by the Decisions agent: #4193 is not folded in; ship it on its own." },
+        "names neither the branch's issue nor #4174",
+      ],
+    };
+    let id = 9100;
+    for (const [name, [over, reason]] of Object.entries(cases)) {
+      comment(++id, over);
+      const p = foldPr(url(Number(String(over.issue_url ?? `${API}/4165`).split("/").pop()), id));
+      const real = tracked(SCRIPT, p);
+      expect(real.code, `${name}: ${real.out}`).toBe(REFUSE_EXIT);
+      expect(real.err, name).toContain("#4193");
+      expect(real.err, `${name}: the refusal says why the fold-in was not accepted`).toContain(reason);
+      const mutant = tracked(buildMutant(), p);
+      expect(mutant.code, name).toBe(0);
+      expect(mutant.err, `${name}: the mutant reached the refusal and printed it`).toContain("CLOSING-REFERENCE REFUSED");
+    }
+  });
+
+  test("a URL on the wrong repository, one that is no comment URL, or one whose issue differs from the comment's is refused", () => {
+    comment(9201);
+    for (const u of [
+      "https://github.com/other/repo/issues/4165#issuecomment-9201",
+      "https://example.com/not-a-ruling",
+      url(4193, 9201), // the API says comment 9201 sits on #4165, not #4193
+    ]) {
+      const r = tracked(SCRIPT, foldPr(u));
+      expect(r.code, `${u}: ${r.out}`).toBe(REFUSE_EXIT);
+    }
+  });
+
+  test("an unreadable ruling is UNMEASURED and refused, and a missing one is refused", () => {
+    comment(9301);
+    const bad = tracked(SCRIPT, foldPr(url(4165, 9301)), { STUB_FAIL: "1" });
+    expect(bad.code).toBe(REFUSE_EXIT);
+    expect(bad.err).toContain("UNMEASURED");
+    const gone = tracked(SCRIPT, foldPr(url(4165, 9399)));
+    expect(gone.code).toBe(REFUSE_EXIT);
+  });
+
+  test("a stray with no fold-in is refused and the message names the fold-in form", () => {
+    const r = tracked(SCRIPT, JSON.stringify({ number: 4174, headRefName: "w/4165-x", body: "Fixes #4165\nFixes #4193\n", closingIssuesReferences: [closes(4165), closes(4193)], files: CODE }));
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("folded in:");
+  });
+
+  test("a fold-in covers only the issue it is written beside: a second stray is still refused", () => {
+    comment(9401);
+    const p = JSON.stringify({
+      number: 4174,
+      headRefName: "w/4165-x",
+      body: `Fixes #4165\nFixes #4193 (folded in: ${url(4165, 9401)})\nFixes #4050\n`,
+      closingIssuesReferences: [closes(4165), closes(4193), closes(4050)],
+      files: CODE,
+    });
+    const r = tracked(SCRIPT, p);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("#4050");
+    expect(r.err).not.toContain("#4193:");
+  });
+});
+
+/**
+ * #4180: a body that says `Refs #N` while GitHub's linked set holds #N. The
+ * merge closes #N against the body's own words: fleetglass PR #373's "merging
+ * must not close #140" linked #140 and the merge closed it. Refused whatever
+ * the switch says; the stray reading skips the branch's own issue, so this is
+ * the one place that case is caught.
+ */
+describe("#4180: a body that says Refs #N and links #N is refused", () => {
+  const MARKER = "says Refs #140";
+  const pr = (over: Record<string, unknown>) =>
+    JSON.stringify({
+      number: 373,
+      headRefName: "w/140-fg-w1",
+      body: "Refs #140\n\nSteps 2 and 3 are left open, so merging must not close #140.\n",
+      closingIssuesReferences: [closes(140)],
+      files: CODE,
+      ...over,
+    });
+
+  test("PR #373's shape is refused quoting `close #140`, switch ON or OFF, and the mutant does not refuse", () => {
+    const p = pr({});
+    for (const env of [ON, {}]) {
+      const real = run(SCRIPT, p, THIS_REPO, env);
+      expect(real.code, real.out).toBe(REFUSE_EXIT);
+      expect(real.err).toContain(MARKER);
+      expect(real.err).toContain('"close #140"');
+    }
+    const mutant = run(buildMutant(), p, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached this refusal and printed it").toContain(MARKER);
+  });
+
+  test("`Ref #140` in any letter case is read as the same statement", () => {
+    const r = run(SCRIPT, pr({ body: "REF #140\n\nthis closes #140 when merged\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain('"closes #140"');
+  });
+
+  test("Refs #140 with an empty linked set is not this refusal", () => {
+    const p = pr({ body: "Refs #140\n\nNo closing verb here.\n", closingIssuesReferences: [] });
+    const off = run(SCRIPT, p, THIS_REPO, {});
+    expect(off.err).not.toContain(MARKER);
+    expect(off.code, off.err).toBe(0);
+    const on = run(SCRIPT, p, THIS_REPO, ON);
+    expect(on.err).not.toContain(MARKER);
+    expect(on.code, on.out).toBe(REFUSE_EXIT);
+  });
+
+  test("a backticked Refs #140 beside a live Fixes #140 passes", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #140\n\nWe do not write `Refs #140` here.\n" }), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("closing references OK");
+  });
+
+  test("a Refs #140 with no closing phrase anywhere is refused, and the message names the Development panel", () => {
+    const r = run(SCRIPT, pr({ body: "Refs #140\n\nNothing else.\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain(MARKER);
+    expect(r.err).toContain("Development");
+  });
+
+  test("Refs to another repository's #140 is not this repository's #140", () => {
+    const r = run(
+      SCRIPT,
+      pr({ body: "Fixes #140\nRefs other-org/other-repo#140\n" }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.err).not.toContain(MARKER);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  test("a body with both an inert reference and this one gets the inert refusal first", () => {
+    const r = run(SCRIPT, pr({ body: "Refs #140\n\n`Fixes #200` and merging must not close #140.\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("#200");
+    expect(r.err).not.toContain(MARKER);
+  });
+
+  test("a body with both this and a stray gets this one first", () => {
+    const r = run(
+      SCRIPT,
+      pr({ body: "Refs #140\n\nmerging must not close #140; #7 closes #50\n", closingIssuesReferences: [closes(140), closes(50)] }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain(MARKER);
+  });
+});
+
+describe("#4303: a release candidate's PR refers to its version's open release issue and closes nothing", () => {
+  const stubDir = join(scratch, "stub-release");
+  mkdirSync(stubDir, { recursive: true });
+  // `gh api repos/<r>/issues/<n>`: STUB_STATE and STUB_TITLE describe the issue; STUB_FAIL is a server error.
+  writeFileSync(
+    join(stubDir, "gh"),
+    [
+      "#!/bin/sh",
+      '[ -n "$STUB_FAIL" ] && { echo "gh: Server Error (HTTP 502)" >&2; exit 1; }',
+      'echo "{\\"state\\":\\"$STUB_STATE\\",\\"title\\":\\"$STUB_TITLE\\"}"',
+      "",
+    ].join("\n"),
+    { mode: 0o755 },
+  );
+  const pr = (title: string) => JSON.stringify({ number: 4310, title, body: "Refs #4191\n", closingIssuesReferences: [], files: [{ path: "package.json" }] });
+  const tracked = (script: string, title: string, env: Record<string, string>) =>
+    run(script, pr(title), THIS_REPO, { ...ON, PATH: `${stubDir}:${process.env.PATH}`, STUB_STATE: "open", STUB_TITLE: `Release ${CUT}: ships x`, ...env });
+
+  test("a candidate referring to its open release issue exits 0; the final's title is refused", () => {
+    const ok = tracked(SCRIPT, `chore(release): ${CUT}-rc.0`, {});
+    expect(ok.code, ok.err).toBe(0);
+    expect(tracked(SCRIPT, `chore(release): ${CUT}`, {}).code).toBe(REFUSE_EXIT);
+  });
+
+  test("the final, a closed issue and another title are each refused NO_ISSUE", () => {
+    const cases: [string, Record<string, string>][] = [
+      [`chore(release): ${CUT}`, {}],
+      [`chore(release): ${CUT}-rc.0`, { STUB_STATE: "closed" }],
+      [`chore(release): ${CUT}-rc.0`, { STUB_TITLE: "Fix a thing" }],
+    ];
+    for (const [title, env] of cases) {
+      const r = tracked(SCRIPT, title, env);
+      expect(r.code, r.out).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("CLOSING-REFERENCE REFUSED");
+    }
+  });
+
+  test("a tracker that cannot be read is UNMEASURED and refused", () => {
+    const r = tracked(SCRIPT, `chore(release): ${CUT}-rc.0`, { STUB_FAIL: "1" });
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("UNMEASURED");
+  });
+
+  test("a mutant that drops the -rc.N check lets the final through, so the final case above is the -rc.N check's", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "closing-reference-audit.ts"), "utf-8");
+    const needle = String.raw`-rc\.\d+(?![\w.])/i.exec`;
+    expect(src.split(needle).length - 1).toBe(1);
+    const lib = join(scratch, "mutant-lib.ts");
+    writeFileSync(lib, src.replace(needle, String.raw`(?:-rc\.\d+)?(?![\w.])/i.exec`).replace(/from "\.\/([^"]+)"/g, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`));
+    const script = readFileSync(SCRIPT, "utf-8").replace(/from "\.\.\/lib\/closing-reference-audit"/, `from ${JSON.stringify(lib)}`).replace(/from "\.\.\/lib\/([^"]+)"/g, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`);
+    const mutant = join(scratch, "mutant-release.ts");
+    writeFileSync(mutant, script);
+    const r = tracked(mutant, `chore(release): ${CUT}`, {});
+    expect(r.err, r.out).not.toContain("UNMEASURED");
     expect(r.code, r.err).toBe(0);
   });
 });

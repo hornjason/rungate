@@ -7,4 +7,4 @@
 // and "ship" against a file containing them 196 and 264 times.
 //
 // Hand-written spec-compliance checks live in
-// test/spec-compliance-config.test.ts and test/spec-compliance.test.ts.
+// test/spec-compliance-config.test.ts.

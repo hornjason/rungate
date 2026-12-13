@@ -16,10 +16,11 @@
  *   CONTROL  a test file the diff deleted is not named.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
-import { readFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { readFileSync, realpathSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
+import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const SCRIPT = join(import.meta.dir, "..", "scripts", "agent-test.ts");
 const dirs: string[] = [];
@@ -29,7 +30,7 @@ function git(dir: string, ...args: string[]) {
   if (r.exitCode !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr.toString()}`);
 }
 
-function fixture(): string {
+function fixture(withOrigin = true): string {
   const dir = mkdtempSync(join(tmpdir(), "rg-agent-test-"));
   dirs.push(dir);
   git(dir, "init", "-q");
@@ -38,17 +39,24 @@ function fixture(): string {
   writeFileSync(join(dir, "notes.txt"), "base\n");
   git(dir, "add", ".");
   git(dir, "commit", "-qm", "base");
+  // #4337: --base reads the merge base with origin/main and refuses without one, so a fixture has one.
+  if (withOrigin) git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
   return dir;
 }
 
 const CENSUS = join(import.meta.dir, "..", "scripts", "census-routing.ts");
 
-// #4093: the one relative import (the shared local budget) is carried to the mutant as an absolute
-// path; any other relative import would kill the mutant on resolution, so it is refused here.
+// #4093: the relative imports (the shared local budget; #4453 the sweep reader) are carried to the mutant as
+// absolute paths; any other relative import would kill the mutant on resolution, so it is refused here.
 const BUDGET_IMPORT = 'from "../lib/local-test-budget"';
+const SWEEP_IMPORT = 'from "../lib/affected-tests"';
+const LIVE_IMPORT = 'from "../lib/live-board-items"';
 function carried(src: string): string {
-  expect(src.split(BUDGET_IMPORT).length - 1, "the budget import is one site").toBe(1);
-  const out = src.replace(BUDGET_IMPORT, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", "local-test-budget"))}`);
+  let out = src;
+  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"]]) {
+    expect(out.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
+    out = out.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
+  }
   expect(out, "a relative import would kill the mutant on resolution").not.toMatch(/from\s+["']\./);
   return out;
 }
@@ -57,7 +65,7 @@ function carried(src: string): string {
 function mutantScript(): string {
   const src = carried(readFileSync(SCRIPT, "utf8"));
   expect(src.match(/export const REFUSED = 2;/g)?.length, "REFUSED is defined once").toBe(1);
-  expect(src.match(/process\.exit\((?!REFUSED|0|run\.exitCode)/g), "no refusal bypasses the constant").toBeNull();
+  expect(src.match(/process\.exit\((?!REFUSED|0|run\.exitCode|regexExit\))/g), "no refusal bypasses the constant").toBeNull();
   const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
   dirs.push(d);
   const f = join(d, "agent-test.ts");
@@ -165,12 +173,12 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   function mutantNoTextStep(): string {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...textTests])];";
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests])];"));
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...givenTests])];"));
     return f;
   }
 
@@ -206,6 +214,8 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   test("a text-dependents exit of 2 prints UNMEASURED for that router, distinct from an empty selection", () => {
     const dir = textFixture();
+    // #4337: an unreadable merge base is refused under --base, so this fixture has one.
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
     const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-stub-")), "text-dependents.ts");
     dirs.push(join(stub, ".."));
     writeFileSync(stub, 'console.error("text-dependents: UNMEASURED — stub"); process.exit(2);\n');
@@ -497,6 +507,100 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
   });
 });
 
+// #4387: a positional word was dropped without a word, so a check a worker named ran by hand outside the
+// fixture HOME. Each word is now a flag, a flag's value, or a test file to add; the rest is refused by name.
+describe("#4387: agent-test adds a positional test file and refuses a word it does not read", () => {
+  function given(...args: string[]) {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "x"); // committed, so the diff itself routes no test file
+    return { dir, ...run(dir, "HEAD", SCRIPT, args) };
+  }
+
+  test("a positional test file is on the printed line and named on the router count", () => {
+    const r = given("test/x.test.ts");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.out).toContain("test/x.test.ts");
+    expect(r.err).toContain("given 1");
+  });
+
+  test("a mutant that drops the positional paths from the line turns the case red", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split("...textTests, ...givenTests]").length - 1, "the list is built at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace("...textTests, ...givenTests]", "...textTests]"));
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/x.test.ts"), PASS("given"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "x");
+    writeFileSync(join(dir, "other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
+    const real = run(dir, "HEAD", SCRIPT, ["test/x.test.ts"]);
+    const mutant = run(dir, "HEAD", f, ["test/x.test.ts"]);
+    expect(real.out.split(/\s+/)).toContain("test/x.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant lost the given path").not.toContain("test/x.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant printed a real line (the diff-routed file), not a crash").toContain("other.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+  });
+
+  test("an unknown flag and a path that is no test file exit 2 and name the word, before any router runs", () => {
+    for (const word of ["--bogus", "test/missing.test.ts", "notes.txt"]) {
+      const dir = fixture();
+      const real = run(dir, "HEAD", SCRIPT, [word]);
+      expect(real.code, `${word}: ${real.err}`).toBe(2);
+      expect(real.err).toContain(`"${word}"`);
+      expect(real.err, "refused before the census ran").not.toContain("routers added");
+      const mutant = run(dir, "HEAD", mutantScript(), [word]);
+      expect(mutant.code, `${word}: the mutant (REFUSED = 0) does not refuse`).not.toBe(2);
+    }
+  });
+
+  test("a path outside the root is refused", () => {
+    const dir = fixture();
+    const r = run(dir, "HEAD", SCRIPT, [join(import.meta.dir, "agent-test.test.ts")]);
+    expect(r.code, r.err).toBe(2);
+    expect(r.err).toContain("agent-test.test.ts");
+  });
+
+  test("a flag with no value and a nested node_modules test file are refused", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "pkg/node_modules/m"), { recursive: true });
+    writeFileSync(join(dir, "pkg/node_modules/m/z.test.ts"), PASS("z"));
+    for (const args of [["--base"], ["--root"], ["pkg/node_modules/m/z.test.ts"]]) {
+      const r = run(dir, "HEAD", SCRIPT, args);
+      expect(r.code, `${args}: ${r.err}`).toBe(2);
+      expect(r.err, `${args}`).toContain("REFUSED");
+    }
+  });
+
+  test("with --root a subdirectory, a given path is handed to bun relative to the git top", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "sub/test"), { recursive: true });
+    writeFileSync(join(dir, "sub/test/y.test.ts"), PASS("sub"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "sub");
+    const p = Bun.spawnSync([process.execPath, SCRIPT, "--root", join(dir, "sub"), "--base", "HEAD", "--census", stubCensus(), "--print", "test/y.test.ts"], { stdout: "pipe", stderr: "pipe" });
+    const out = p.stdout.toString();
+    expect(p.exitCode, p.stderr.toString()).toBe(0);
+    expect(out.split(/\s+/), out).toContain("sub/test/y.test.ts");
+    expect(out.split(/\s+/), "not the root-relative spelling").not.toContain("test/y.test.ts");
+  });
+
+  test("a flag's value is not read as a positional word", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const r = run(dir, "HEAD", SCRIPT, ["--timeout", "9000", "--log", join(dir, "l.log")]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out, "no positional: the line is what the routers alone print").toBe(run(dir).out);
+    expect(r.out.split(/\s+/)).toContain("a.test.ts");
+    expect(r.err).not.toContain("given");
+  });
+});
+
 // #4030: in a long run bun 1.3.14 prints, after the last file, `N tests failed:`
 // and each `(fail)` line again with no `path:` header. A `bun` shim on PATH
 // replays bun's output for `bun test` (every other call goes to the real bun),
@@ -537,7 +641,7 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     const suiteLines = out.filter(l => /^agent-test: suite /.test(l));
     expect(suiteLines.find(l => /b\.test\.ts/.test(l)), "failing suite").toMatch(/FAIL .*1 pass, 1 fail/);
     expect(suiteLines.find(l => /c\.test\.ts/.test(l)), "passing suite is not blamed").toMatch(/ok .*2 pass, 0 fail/);
-    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail (bun test)");
     expect(out.filter(l => /^agent-test: failed /.test(l)), "the title is listed once").toEqual(["agent-test: failed test/b.test.ts > boom title"]);
     expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
   }, 30_000);
@@ -550,7 +654,611 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
 
   test("without a recap the same output counts as before (a short run prints none)", async () => {
     const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
-    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail");
+    expect(out.find(l => /^agent-test: \d+ suites/.test(l))).toBe("agent-test: 2 suites, 3 pass, 1 fail (bun test)");
     expect(out.join("\n"), "no recap mismatch line").not.toContain("recap names");
   }, 30_000);
+
+  // #4503: a body fencing `bun scripts/agent-test.ts` and the closing line, nothing else, is the CRC-A1 artefact.
+  test("#4503: the command plus the closing line, fenced, reads as the test run; the old closing line draws the warning", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
+    const closing = out.find(l => /^agent-test: \d+ suites/.test(l)) ?? "";
+    const evidence = (line: string) =>
+      prePrEvidenceViolations({
+        body: `Fixes #1\n\n\`\`\`\nbun scripts/agent-test.ts\n${line}\n\`\`\`\n`,
+        changedPaths: ["lib/x.ts"],
+        author: null,
+        testCommand: "bun test",
+        filesTotal: 1,
+      }).filter(v => v.includes("CRC-A1"));
+    expect(closing).toEndWith(" (bun test)");
+    expect(evidence(closing)).toEqual([]);
+    // control: the closing line as it read before names no runner, and the same block draws the warning
+    expect(evidence(closing.replace(/ \(bun test\)$/, ""))).toHaveLength(1);
+  }, 30_000);
+
+  test("#4503: a run that read no suite prints no runner on its closing line, so an empty run is not the artefact", async () => {
+    const [out] = await replay("", 0);
+    const closing = out.find(l => /^agent-test: \d+ suites/.test(l)) ?? "";
+    expect(closing).toBe("agent-test: 0 suites, 0 pass, 0 fail");
+  }, 30_000);
+});
+
+describe("#4177: a local run gives the suites a fixture HOME, so the laptop's own settings are not read", () => {
+  const probe = (dir: string, realHome: string) =>
+    writeFileSync(
+      join(dir, "home.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
+        `test("home probe", () => {\n  const h = process.env.HOME!;\n  const s = join(h, ".claude", "settings.json");\n` +
+        `  console.log("PROBE home=" + h + " settings=" + (existsSync(s) ? readFileSync(s, "utf8").trim() : "absent"));\n` +
+        `  expect(h).toBe(${JSON.stringify(realHome)});\n});\n`,
+    );
+  const runIt = async (extra: string[]) => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    mkdirSync(join(realHome, ".claude"));
+    writeFileSync(join(realHome, ".claude", "settings.json"), '{"hooks":{"MACHINE":"owned"}}');
+    writeFileSync(join(realHome, ".gitconfig"), "[user]\n\tname = fixture\n");
+    probe(dir, realHome);
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, HOME: realHome },
+    });
+    const [out] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    return { out, logText: readFileSync(log, "utf8"), realHome };
+  };
+
+  test("by default the suite sees an empty settings file, not the machine's, and the fixture is removed", async () => {
+    const { logText, realHome, out } = await runIt([]);
+    const line = /PROBE home=(\S+) settings=(.*)/.exec(logText);
+    expect(line, logText).not.toBeNull();
+    expect(line![1], "the suite ran on the real HOME").not.toBe(realHome);
+    expect(line![2], "the suite read the machine's settings").toBe("{}");
+    expect(out.join("\n")).toContain("HOME is a fixture");
+    expect(existsSync(line![1]), "the fixture HOME was left behind").toBe(false);
+  }, 60_000);
+
+  test("--real-home is the same run with the real HOME, and says so (the break, observed)", async () => {
+    const { logText, realHome, out } = await runIt(["--real-home"]);
+    expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
+    expect(out.join("\n")).toContain("HOME is the real one");
+  }, 60_000);
+
+  test("#4497: the suite it spawns is marked as an agent-test run, which the live-board decision reads as the diff", async () => {
+    const dir = fixture();
+    const live = join(import.meta.dir, "..", "lib", "live-board-items");
+    writeFileSync(
+      join(dir, "marker.test.ts"),
+      `import { test } from "bun:test";\nimport { liveBoardRunMode } from ${JSON.stringify(live)};\n` +
+        `test("marker probe", () => {\n  const env = { ...process.env };\n  delete env.GITHUB_EVENT_NAME;\n  delete env.GITHUB_WORKFLOW;\n` +
+        `  console.log("PROBE marker=" + process.env.RUNGATE_AGENT_TEST_RUN + " mode=" + liveBoardRunMode(env).mode);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, RUNGATE_AGENT_TEST_RUN: "parent-value" },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(readFileSync(log, "utf8")).toContain("PROBE marker=1 mode=diff");
+  }, 60_000);
+
+  // #4379: the board reads run `gh` with GH_TOKEN deleted (lib/live-issues.ts), so they read the login in
+  // gh's config folder, which lives under HOME. The fixture HOME holds none, and the stage-ladder live plan
+  // cases died with `gh auth login` on every worker run. The config folder is passed by GH_CONFIG_DIR, not
+  // copied, and the fixture still holds no hooks or permissions.
+  test("#4379: with no gh config folder under the real HOME the run says UNMEASURED and names the failure it will cause", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    writeFileSync(join(dir, "t.test.ts"), `import { test } from "bun:test";\ntest("noop", () => {});\n`);
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    const [o, e] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect([...o, ...e].join("\n")).toContain("UNMEASURED — no gh config folder under the real HOME");
+  }, 60_000);
+
+  test("#4379: under the fixture HOME gh's config folder is still reachable, and the fixture holds no copy of it", async () => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    mkdirSync(join(realHome, ".config", "gh"), { recursive: true });
+    writeFileSync(join(realHome, ".config", "gh", "hosts.yml"), "github.com:\n    user: fixture-login\n");
+    writeFileSync(
+      join(dir, "gh.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
+        `test("gh probe", () => {\n  const c = process.env.GH_CONFIG_DIR;\n  const h = join(process.env.HOME!, ".config", "gh");\n` +
+        `  console.log("GHPROBE dir=" + c + " hosts=" + (c && existsSync(join(c, "hosts.yml")) ? readFileSync(join(c, "hosts.yml"), "utf8").includes("fixture-login") : "absent") + " copied=" + existsSync(h));\n` +
+        `  expect(true).toBe(true);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...parent, HOME: realHome },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    const line = /GHPROBE dir=(\S+) hosts=(\S+) copied=(\S+)/.exec(readFileSync(log, "utf8"));
+    expect(line, readFileSync(log, "utf8")).not.toBeNull();
+    expect(line![1], "the suite was not pointed at the real gh config folder").toBe(join(realHome, ".config", "gh"));
+    expect(line![2], "gh's hosts.yml was not readable from there").toBe("true");
+    expect(line![3], "the credential was copied into the fixture HOME").toBe("false");
+  }, 60_000);
+
+  // #4476: on a Mac gh keeps its token in the login keychain, which `security` finds under
+  // $HOME/Library/Keychains. The fixture HOME had none, so gh read "The token in default is invalid"
+  // and the stage-ladder live cases hit the anonymous rate limit. The folder is linked, never copied.
+  const keychainRun = async (withKeychains: boolean) => {
+    const dir = fixture();
+    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
+    dirs.push(realHome);
+    if (withKeychains) {
+      mkdirSync(join(realHome, "Library", "Keychains"), { recursive: true });
+      writeFileSync(join(realHome, "Library", "Keychains", "marker"), "keychain-marker");
+    }
+    writeFileSync(
+      join(dir, "kc.test.ts"),
+      `import { expect, test } from "bun:test";\nimport { existsSync, lstatSync, readFileSync, realpathSync } from "fs";\nimport { join } from "path";\n` +
+        `test("keychain probe", () => {\n  const lib = join(process.env.HOME!, "Library");\n  const k = join(lib, "Keychains");\n` +
+        `  const link = existsSync(k) && lstatSync(k).isSymbolicLink();\n` +
+        `  console.log("KCPROBE lib=" + existsSync(lib) + " link=" + link + " real=" + (existsSync(k) ? realpathSync(k) : "none") + " marker=" + (existsSync(join(k, "marker")) ? readFileSync(join(k, "marker"), "utf8") : "absent"));\n` +
+        `  expect(true).toBe(true);\n});\n`,
+    );
+    const log = join(dir, "run.log");
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, HOME: realHome },
+    });
+    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    const logText = readFileSync(log, "utf8");
+    return { realHome, logText, line: /KCPROBE lib=(\S+) link=(\S+) real=(\S+) marker=(\S+)/.exec(logText) };
+  };
+
+  test("#4476: a real HOME's Library/Keychains is linked into the fixture HOME, and removing the fixture leaves it", async () => {
+    const { realHome, logText, line } = await keychainRun(true);
+    expect(line, logText).not.toBeNull();
+    expect(line![2], "the keychain folder is not a symlink in the fixture HOME").toBe("true");
+    expect(line![3], "the link does not lead to the real keychain folder").toBe(realpathSync(join(realHome, "Library", "Keychains")));
+    expect(line![4], "the marker was not readable through the link").toBe("keychain-marker");
+    expect(readFileSync(join(realHome, "Library", "Keychains", "marker"), "utf8"), "removing the fixture removed the real keychain folder's content").toBe("keychain-marker");
+  }, 60_000);
+
+  test("#4476: a real HOME with no Library gives a fixture HOME with no Library", async () => {
+    const { logText, line } = await keychainRun(false);
+    expect(line, logText).not.toBeNull();
+    expect(line![1], "the fixture HOME gained a Library folder").toBe("false");
+  }, 60_000);
+});
+
+// #4337: after a review fix the re-run is `--base <the commit the last green run measured>`. A census
+// sweep an earlier commit turned red must stay in it, so the census is also read at the merge base.
+describe("#4337: --base keeps the branch's own census rows", () => {
+  const sha = (dir: string) => Bun.spawnSync(["git", "-C", dir, "rev-parse", "HEAD"], { stdout: "pipe" }).stdout.toString().trim();
+  // A branch off main (root): commit A adds a.txt, commit B adds b.txt. The census row fires only
+  // when it is read at the merge base, and every census call is logged with its arguments.
+  function branch() {
+    const dir = fixture();
+    const root = sha(dir);
+    git(dir, "update-ref", "refs/remotes/origin/main", root);
+    writeFileSync(join(dir, "a.txt"), "a\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "A");
+    const first = sha(dir);
+    writeFileSync(join(dir, "b.txt"), "b\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "B");
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-census-"));
+    dirs.push(d);
+    const log = join(d, "calls.log");
+    const f = join(d, "census.ts");
+    writeFileSync(
+      f,
+      `import { appendFileSync } from "fs";\nconst a = process.argv.slice(2);\nappendFileSync(${JSON.stringify(log)}, a.join(" ") + "\\n");\n` +
+        `const i = a.indexOf("--base");\nconsole.log(i >= 0 && [${JSON.stringify(root)}, "origin/main"].includes(a[i + 1]) ? "bun test sweep.test.ts" : "bun test");\n`,
+    );
+    const td = join(d, "text-dependents.ts");
+    writeFileSync(td, 'console.log("bun test");\n');
+    return { dir, root, first, census: f, td, log };
+  }
+  const go = (script: string, w: ReturnType<typeof branch>, args: string[]) =>
+    Bun.spawnSync(["bun", script, "--root", w.dir, "--census", w.census, "--text-dependents", w.td, "--print", ...args], { stdout: "pipe", stderr: "pipe" });
+
+  test("--base <first commit> still routes the row the first commit fired", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", w.first]);
+    expect(r.stdout.toString().split(/\s+/), r.stderr.toString()).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n").sort()).toEqual([`--root ${w.dir} --base ${w.first}`, `--root ${w.dir} --base ${w.root}`].sort());
+  });
+
+  test("a mutant that passes --base <ref> to the census again loses the row (the break, observed)", () => {
+    const w = branch();
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split("readCensus(mergeBase)").length - 1, "the merge-base read is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace("readCensus(mergeBase)", "readCensus(base)"));
+    const r = go(f, w, ["--base", w.first]);
+    // the mutant routes nothing at all: its census never sees the merge base
+    expect(r.stderr.toString()).toContain("ran nothing");
+    expect(r.stdout.toString().split(/\s+/)).not.toContain("sweep.test.ts");
+  });
+
+  test("with no --base the census is read once, as before", () => {
+    const w = branch();
+    writeFileSync(join(w.dir, "c.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
+    const r = go(SCRIPT, w, []);
+    expect(r.exitCode, r.stderr.toString()).toBe(0);
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir}`]);
+  });
+
+  test("--base the merge base reads the census once", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", w.root]);
+    expect(r.stdout.toString().split(/\s+/)).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base ${w.root}`]);
+  });
+
+  test("--base origin/main (a symbolic ref that is the merge base) reads the census once", () => {
+    const w = branch();
+    const r = go(SCRIPT, w, ["--base", "origin/main"]);
+    expect(r.stdout.toString().split(/\s+/)).toContain("sweep.test.ts");
+    expect(readFileSync(w.log, "utf8").trim().split("\n")).toEqual([`--root ${w.dir} --base origin/main`]);
+  });
+
+  test("an unreadable merge base under --base is refused (exit 2), not a green run", () => {
+    const dir = fixture(false);
+    writeFileSync(join(dir, "c.test.ts"), 'import { test } from "bun:test";\ntest("x", () => {});\n');
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus()], { stdout: "pipe", stderr: "pipe" });
+    expect(r.exitCode).toBe(2);
+    expect(r.stderr.toString()).toMatch(/the merge base with origin\/main is unreadable/);
+  });
+
+  test("a test both census reads route is run once", () => {
+    const w = branch();
+    writeFileSync(w.census, 'console.log("bun test sweep.test.ts");\n');
+    const r = go(SCRIPT, w, ["--base", w.first]);
+    expect(r.stdout.toString().split(/\s+/).filter(t => t === "sweep.test.ts")).toHaveLength(1);
+    expect(r.stderr.toString()).toMatch(/census 1,/);
+  });
+});
+
+// #4360: the fourth reading. A finding from scripts/regex-backtracking.ts ends the run with exit 1 before the suites (#4482), or after them with --keep-going, even
+// when every test passed; an exit it does not know is UNMEASURED by name, not a pass.
+describe("#4360: agent-test runs the regex-backtracking reading", () => {
+  /** `extra` are more agent-test words (`--keep-going`); the fixture's one test file writes `marker` when it runs (#4482). */
+  function runWith(stub: string, extra: string[] = []) {
+    const dir = fixture();
+    const marker = join(dir, "suite-ran.marker");
+    writeFileSync(
+      join(dir, "ok.test.ts"),
+      PASS("regex wiring") + `import { writeFileSync } from "node:fs";\ntest("regex wiring marker", () => writeFileSync(${JSON.stringify(marker)}, "ran"));\n`,
+    );
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-regex-"));
+    dirs.push(d);
+    const f = join(d, "regex-backtracking.ts");
+    writeFileSync(f, stub);
+    // The project's typecheck script prints TC-RAN, so a run that reached the typecheck says so (#4482: the stop comes before it).
+    const tc = join(d, "tc.ts");
+    writeFileSync(tc, 'console.log("STUB-TC-RAN");\n');
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ scripts: { typecheck: `bun ${tc}` } }));
+    const r = Bun.spawnSync(
+      ["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", f, ...extra],
+      { stdout: "pipe", stderr: "pipe", env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" } },
+    );
+    return Object.assign(r, { suiteRan: existsSync(marker), typecheckRan: r.stdout.toString().includes("STUB-TC-RAN") });
+  }
+  const finding = 'console.log("BACKTRACKS a.ts:3: /(a+)+$/ — nested");\nprocess.exit(1);\n';
+
+  // #4482 (a): a finding ends the run before the typecheck and any suite: the suites' result is spent, since any fix needs a rerun.
+  test("a finding exits 1 before any suite runs, names the line, and prints FAILED (#4482)", () => {
+    const r = runWith(finding);
+    const out = r.stdout.toString();
+    expect(out).toContain("BACKTRACKS a.ts:3:");
+    expect(out).toContain("agent-test: FAILED — a regular expression on an added line can backtrack super-linearly");
+    expect(out, "no suite ran").not.toMatch(/\d+ pass, \d+ fail/);
+    expect(out, "no bun test command line").not.toContain("agent-test: runs bun test");
+    expect(r.suiteRan, "the planted test wrote its marker").toBe(false);
+    expect(r.typecheckRan, "the stop comes before the typecheck").toBe(false);
+    expect(r.exitCode, r.stderr.toString()).toBe(1);
+  });
+
+  // #4482 (b): --keep-going is today's behaviour: the finding changes only the exit.
+  test("a finding with --keep-going runs the suites and still exits 1", () => {
+    const r = runWith(finding, ["--keep-going"]);
+    expect(r.stdout.toString()).toContain("BACKTRACKS a.ts:3:");
+    expect(r.stdout.toString()).toContain("3 pass, 0 fail");
+    expect(r.suiteRan, "the planted test wrote its marker").toBe(true);
+    expect(r.typecheckRan, "the run went on to the typecheck").toBe(true);
+    expect(r.stdout.toString()).toContain("agent-test: FAILED — a regular expression");
+    expect(r.exitCode, r.stderr.toString()).toBe(1);
+  });
+
+  test("--base is passed to the reading, so a re-run reads the lines since that base", () => {
+    const r = runWith('console.log("ARGS " + process.argv.slice(2).join(" "));\n');
+    expect(r.stdout.toString()).toMatch(/ARGS --root \S+ --base HEAD/);
+  });
+
+  test("a clean reading exits 0 and runs the suites", () => {
+    const r = runWith("process.exit(0);\n");
+    expect(r.exitCode, r.stdout.toString() + r.stderr.toString()).toBe(0);
+    expect(r.suiteRan).toBe(true);
+  });
+
+  test("an unreadable diff (exit 2) is UNMEASURED by name, not a pass, and does not stop the run (#4482)", () => {
+    const r = runWith("process.exit(2);\n");
+    expect(r.exitCode, "exit 2 is not a pass").toBe(2);
+    expect(r.stderr.toString() + r.stdout.toString()).toContain("UNMEASURED — regex-backtracking exited 2");
+    expect(r.suiteRan, "UNMEASURED runs the suites").toBe(true);
+    expect(r.stdout.toString()).toContain("3 pass, 0 fail");
+  });
+
+  /** A mutant copy of agent-test with `from` replaced by `to`, run on the finding stub: its stdout, exit and whether the suite ran. */
+  function mutantRun(from: string, to: string, extra: string[], stubSrc = finding) {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    expect(src.split(from).length - 1, `${from} is one site`).toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(from, to));
+    const dir = fixture();
+    const marker = join(dir, "suite-ran.marker");
+    writeFileSync(join(dir, "ok.test.ts"), PASS("regex wiring") + `import { writeFileSync } from "node:fs";\ntest("marker", () => writeFileSync(${JSON.stringify(marker)}, "ran"));\n`);
+    const stub = join(d, "stub.ts");
+    writeFileSync(stub, stubSrc);
+    const m = Bun.spawnSync(["bun", f, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", stub, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
+    });
+    if (stubSrc === finding) expect(m.stdout.toString(), "the mutant ran the stub").toContain("BACKTRACKS a.ts:3:");
+    return { exitCode: m.exitCode, stderr: m.stderr.toString(), ran: existsSync(marker) };
+  }
+
+  test("a mutant that drops the finding's exit goes green on the input the real script fails (the break, observed)", () => {
+    const m = mutantRun("const regexExit = regexFound ? 1 : regexUnmeasured ? 2 : 0;", "const regexExit = 0;", ["--keep-going"]);
+    expect(m.ran, "--keep-going ran the suite").toBe(true);
+    expect(m.exitCode, m.stderr).toBe(0);
+  });
+
+  test("a mutant that drops the stop runs the suite the real script never reaches (the break, observed) (#4482)", () => {
+    const m = mutantRun("const stopOnRegex = regexFound && !argv.includes(\"--keep-going\");", "const stopOnRegex = false;", []);
+    expect(m.ran, "without the stop the suite runs").toBe(true);
+  });
+
+  test("a mutant that stops on exit 2 as well fails the UNMEASURED case (the break, observed) (#4482)", () => {
+    const m = mutantRun("const stopOnRegex = regexFound && !argv.includes(\"--keep-going\");", "const stopOnRegex = (regexFound || regexUnmeasured !== undefined) && !argv.includes(\"--keep-going\");", [], "process.exit(2);\n");
+    expect(m.stderr, "the mutant loaded and read the exit 2").toContain("UNMEASURED — regex-backtracking exited 2");
+    expect(m.stderr, "the mutant did not crash").not.toMatch(/SyntaxError|ReferenceError|TypeError/);
+    expect(m.ran, "stopping on exit 2 skips the suites the real script runs").toBe(false);
+  });
+});
+
+// #4417: the fifth reading. CI's test job runs `bun run typecheck` after the suite, so a run that
+// passed every test on a tree whose types fail is a green the next push turns red. The project's own
+// `typecheck` script runs from the git top; a failure exits 1 even when every test passed.
+describe("#4417: agent-test runs the project's typecheck script", () => {
+  const CLEAN_REGEX = "process.exit(0);\n";
+  const failing = 'console.log("STUB-TS2322 type error");\nprocess.exit(1);\n';
+  const passing = 'console.log("STUB-typecheck ok");\nprocess.exit(0);\n';
+  const env = { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" };
+
+  /** A fixture whose package.json is `pkg` (undefined: none; a function gets the stub's path); the stub sits outside it. */
+  function runWith(pkg: string | ((stub: string) => string) | undefined, stubSrc: string, extra: string[] = [], script = SCRIPT) {
+    const dir = fixture();
+    writeFileSync(join(dir, "ok.test.ts"), PASS("typecheck wiring"));
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-tc-"));
+    dirs.push(d);
+    const stub = join(d, "stub.ts");
+    writeFileSync(stub, stubSrc);
+    const rx = join(d, "regex-backtracking.ts");
+    writeFileSync(rx, CLEAN_REGEX);
+    if (pkg !== undefined) writeFileSync(join(dir, "package.json"), typeof pkg === "function" ? pkg(stub) : pkg);
+    const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", rx, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env,
+    });
+    return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString(), all: r.stdout.toString() + r.stderr.toString() };
+  }
+  const withScript = (stub: string) => JSON.stringify({ scripts: { typecheck: `bun ${stub}` } });
+
+  test("a failing typecheck exits 1 with every test green, prints its output and names the failure", () => {
+    const r = runWith(withScript, failing);
+    expect(r.out).toContain("2 pass, 0 fail");
+    expect(r.all).toContain("STUB-TS2322 type error");
+    expect(r.out).toContain("agent-test: FAILED — `bun run typecheck` exited 1 (output above); CI's test job runs it after the suite");
+    expect(r.code, r.all).toBe(1);
+  });
+
+  test("a passing typecheck prints its output and exits 0", () => {
+    const r = runWith(withScript, passing);
+    expect(r.all).toContain("STUB-typecheck ok");
+    expect(r.out).not.toContain("FAILED");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("no package.json: says the types were not checked, exit unchanged", () => {
+    const r = runWith(undefined, failing);
+    expect(r.all).toContain("agent-test: no typecheck script in package.json — types were not checked");
+    expect(r.all).not.toContain("STUB-TS2322");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("a package.json without the script: says the types were not checked, exit unchanged", () => {
+    const r = runWith(JSON.stringify({ scripts: { build: "true" } }), failing);
+    expect(r.all).toContain("agent-test: no typecheck script in package.json — types were not checked");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("a package.json that is not JSON is UNMEASURED by name and exits 2", () => {
+    const r = runWith("{ not json", failing);
+    expect(r.all).toContain("agent-test: UNMEASURED — package.json could not be read");
+    expect(r.out, "the closing lines repeat it").toContain("UNMEASURED — package.json could not be read");
+    expect(r.code, r.all).toBe(2);
+  });
+
+  test("--print runs no type check (the control)", () => {
+    const r = runWith(withScript, failing, ["--print"]);
+    expect(r.all).not.toContain("STUB-TS2322");
+    expect(r.all).not.toContain("typecheck");
+    expect(r.code, r.all).toBe(0);
+  });
+
+  test("a mutant that forces the typecheck exit to 0 goes green on the stub the real script fails (the break, observed)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 2 : 0;";
+    expect(src.split(site).length - 1, "the typecheck exit is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const typecheckExit = 0;"));
+    const m = runWith(withScript, failing, [], f);
+    expect(m.all, "the mutant ran the stub").toContain("STUB-TS2322 type error");
+    expect(m.code, m.all).toBe(0);
+  });
+});
+
+// #4399: a run prints the `bun test` line it spawns, so a pull request body that fences
+// the run's output holds the project's test command, which is what `closing-references` reads.
+describe("#4399: a run prints the bun test command it spawns", () => {
+  const body = (lines: string[]) => `Fixes #1\n\n\`\`\`\n$ bun scripts/agent-test.ts\n${lines.join("\n")}\n\`\`\`\n`;
+  const testEvidence = (lines: string[]) =>
+    prePrEvidenceViolations({ body: body(lines), changedPaths: ["lib/x.ts"], author: null, testCommand: "bun test", filesTotal: 1 }).filter(v =>
+      v.includes("CRC-A1"),
+    );
+
+  test("the second stdout line is the command, and a body fencing the output reads clean", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    const p = spawnRun(dir, log);
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).toBe(0);
+    expect(out[0]).toStartWith(`agent-test: log ${log}`);
+    expect(out[1]).toMatch(/^agent-test: runs bun test --timeout \d+ a\.test\.ts$/);
+    expect(testEvidence(out)).toEqual([]);
+    // control: the same block without any line naming `bun test` (the runs line and, since #4503, the closing line) draws the warning
+    expect(testEvidence(out.filter(l => !l.includes("bun test")))).toHaveLength(1);
+    // and the command plus the closing line alone reads clean (#4503)
+    expect(testEvidence(out.filter(l => /^agent-test: \d+ suites/.test(l)))).toEqual([]);
+  }, 30_000);
+});
+
+// #4453 (Claim 6): a test that walks every tracked file has no import, census row or anchor literal for the
+// other routers to find it by, so a state-only diff that reddened one in CI read green here. The fourth
+// router adds every such test whenever the diff changes a path.
+describe("#4453: agent-test routes the tests that walk the tracked tree", () => {
+  const SCAN = 'import { test } from "bun:test";\ntest("scan", () => { Bun.spawnSync(["git", "ls-files", "-z"], { cwd: process.cwd() }); });\n';
+
+  /** A scratch repo whose committed tree holds the retired-name scan and a plain test, with only a state file changed. */
+  function stateOnlyDiff() {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/ship-pipeline-retired.test.ts"), SCAN);
+    writeFileSync(join(dir, "test/plain.test.ts"), PASS("plain"));
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "tests");
+    writeFileSync(join(dir, "project-state.json"), "{}\n"); // the only change: no module, no test
+    return dir;
+  }
+
+  test("a state-only diff names the scratch copy of the retired-name scan, and counts it as a sweep", () => {
+    const dir = stateOnlyDiff();
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/ship-pipeline-retired.test.ts");
+    expect(r.out.split(/\s+/), "a test that walks nothing is not a sweep").not.toContain("test/plain.test.ts");
+    expect(r.err).toMatch(/text-dependents \d+ test\(s\), sweeps 1(?!\d)/);
+  });
+
+  test("with no changed path there is no sweep to add", () => {
+    const dir = fixture();
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "test/ship-pipeline-retired.test.ts"), SCAN);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "scan");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD"); // the scan is on main: the diff is empty
+    const r = run(dir);
+    expect(r.code, "ran nothing: nothing changed and the scan is no reason to run it").toBe(2);
+    expect(r.err).toContain("ran nothing");
+  });
+
+  test("a sweep the diff already names appears once on the line, and counts under the diff, not sweeps", () => {
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/ship-pipeline-retired.test.ts"), `${SCAN}// edited\n`);
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/).filter(w => w === "test/ship-pipeline-retired.test.ts")).toHaveLength(1);
+    expect(r.err).toMatch(/diff 1, .*sweeps 0(?!\d)/);
+  });
+
+  test("a sweep that is also a positional test appears once on the line", () => {
+    const dir = stateOnlyDiff();
+    const r = run(dir, "HEAD", SCRIPT, ["test/ship-pipeline-retired.test.ts"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/).filter(w => w === "test/ship-pipeline-retired.test.ts")).toHaveLength(1);
+  });
+
+  // #4537: a test that lists only a temp folder is a sweep, but a local run leaves it to CI and says so.
+  const TEMP_LISTER = 'import { test } from "bun:test";\ntest("tmp", () => { const d = mkdtempSync(join(tmpdir(), "x-")); readdirSync(d); });\n';
+
+  test("a committed temp-folder lister plus a state-only diff names the retired-name scan, not the lister, and counts it left to CI", () => {
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lister");
+    writeFileSync(join(dir, "project-state.json"), "{\"a\":1}\n");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/ship-pipeline-retired.test.ts");
+    expect(r.out.split(/\s+/), "left to CI").not.toContain("test/temp-lister.test.ts");
+    expect(r.err).toContain("sweeps 1 (1 that list only a temp folder, a fixture or one sub-folder left to CI)");
+  });
+
+  test("a mutant copy that routes every sweep again names the temp-folder lister (the narrowing is what the case reads)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const sweepList = sweepSplit.routed;";
+    expect(src.split(site).length - 1, "the routed list is read at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const sweepList = [...sweepSplit.routed, ...sweepSplit.leftToCi];"));
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lister");
+    writeFileSync(join(dir, "project-state.json"), "{\"a\":1}\n");
+    const real = run(dir);
+    const mutant = run(dir, "HEAD", f);
+    expect(real.out.split(/\s+/), real.err).not.toContain("test/temp-lister.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+    expect(mutant.out.split(/\s+/), mutant.err).toContain("test/temp-lister.test.ts");
+  });
+
+  test("a mutant copy without the fourth router does not name the scan (reverting it turns the case red)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const sweepSplit = changedAny ? treeListingTests(top) : { routed: [], leftToCi: [] };";
+    expect(src.split(site).length - 1, "the router is built at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const sweepSplit = { routed: [] as string[], leftToCi: [] as string[] };"));
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/other.test.ts"), PASS("other")); // untracked: the diff routes this one, so the mutant prints a real line
+    const real = run(dir);
+    const mutant = run(dir, "HEAD", f);
+    expect(real.out.split(/\s+/), real.err).toContain("test/ship-pipeline-retired.test.ts");
+    expect(mutant.code, mutant.err).toBe(0);
+    expect(mutant.out.split(/\s+/), "the mutant printed a real line, not a crash").toContain("test/other.test.ts");
+    expect(mutant.out.split(/\s+/), "the mutant lost the sweep").not.toContain("test/ship-pipeline-retired.test.ts");
+  });
 });

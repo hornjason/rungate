@@ -605,7 +605,7 @@ function cdTarget(args: string[], dir: string): string {
  * or after an earlier argument is read as the shell reads it (#2746 review
  * round 2).
  */
-function commandArguments(tokens: string[]): string[] {
+export function commandArguments(tokens: string[]): string[] {
   const out: string[] = [];
   for (let i = 0; i < tokens.length; i++) {
     const t = tokens[i];

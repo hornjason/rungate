@@ -15,7 +15,7 @@
  * leaves nothing to notice when it comes back.
  *
  * What was broken to prove these can fail, run and counted rather than
- * asserted, over this file + test/agent-timings.test.ts (44 tests):
+ * asserted, over this file and the deleted test/agent-timings.test.ts (44 tests):
  *
  *   | Mutation                                            | Red |
  *   |-----------------------------------------------------|-----|
@@ -34,11 +34,10 @@
  */
 
 import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { structuralCutAround } from "../lib/source-slice";
 import {
   TIMING_USAGE_EXIT,
   readTimings,
@@ -47,7 +46,7 @@ import {
   summarize,
 } from "../scripts/record-agent-timings.ts";
 
-// SPEC-REF: HARNESS-STANDARD.md § Waiting is not working (#239) — SC-628, SC-629, SC-630
+// SPEC-REF: HARNESS-STANDARD.md § Waiting is not working (#239) — SC-628, SC-630
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(REPO_ROOT, "scripts", "record-agent-timings.ts");
@@ -252,58 +251,5 @@ describe("AC-4: the queued command", () => {
     const refused = run(["nonsense", "--artifact", tempArtifact()]);
     expect(refused.code).toBe(TIMING_USAGE_EXIT);
     expect(refused.stderr).toContain("queued");
-  });
-});
-
-// ── AC-4: ship.js carries the field through to the reporter ──
-
-describe("AC-4: queued time survives the trip to the run report", () => {
-  const shipSource = readFileSync(join(REPO_ROOT, "workflows", "ship.js"), "utf-8");
-
-  test("the agent is told how to record a wait", () => {
-    const from = shipSource.indexOf("// ──── AGENT-TIMING-START ────");
-    const to = shipSource.indexOf("// ──── AGENT-TIMING-END ────");
-    expect(from).toBeGreaterThan(-1);
-    const block = shipSource.slice(from, to);
-    expect(block).toContain("queued");
-    expect(block).toContain("--waited-ms");
-  });
-
-  test("the grade schema carries queuedSeconds, or the reporter drops it", () => {
-    // A field the schema does not declare is stripped at the tool boundary,
-    // so the measurement would be taken, written, read — and then vanish one
-    // step before anybody sees it.
-    const schemaFrom = shipSource.indexOf("timing: { type: 'array'");
-    expect(schemaFrom).toBeGreaterThan(-1);
-    const schemaTo = shipSource.indexOf("}}", shipSource.indexOf("required:", schemaFrom));
-    const timingSchema = shipSource.slice(schemaFrom, schemaTo);
-    expect(timingSchema).toContain("queuedSeconds");
-  });
-
-  test("the grade prompt asks for it", () => {
-    const at = shipSource.indexOf("label: 'grade'");
-    const from = shipSource.lastIndexOf("timedAgent(`", at);
-    const gradeStep = shipSource.slice(from, at);
-    expect(gradeStep).toContain("queuedSeconds");
-  });
-
-  test("the TIMING log line prints the wait when there was one", () => {
-    // #664: the before-and-after window was fragile at BOTH ends. The region
-    // is the loop that prints the line, cut from the loop header to its own
-    // closing brace — and `structuralCutAround` refuses if the region does not
-    // contain the line it is about, which a two-sided count cannot check.
-    // The subject is the line that CARRIES the wait, spelled in full. The
-    // bare `TIMING: ${t.agent}` prefix occurs three times in that loop — the
-    // orphan line, the unterminated line and this one — so it named a
-    // region by whichever the search reached first. #668 made that a
-    // refusal; before it, this cut silently answered about the orphan line.
-    const block = structuralCutAround(shipSource, "TIMING: ${t.agent} = ${t.seconds}s${queued}", {
-      startAnchor: "for (const t of gradeResult.timing)",
-      end: { balanced: "{" },
-    });
-    expect(block.length, "the cut is the whole file — it bounds nothing").toBeLessThan(
-      shipSource.length,
-    );
-    expect(block).toContain("queuedSeconds");
   });
 });

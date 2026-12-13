@@ -80,9 +80,13 @@
  * file this module could not read is not a file with no dependents, so:
  *
  *   - nothing changed, nothing scanned, or no test file found -> UNMEASURED
- *   - a changed path that is not on disk -> UNMEASURED, named. Its anchors
- *     cannot be computed at all, and a deletion is exactly when a lifter
- *     breaks.
+ *   - a changed path that is not on disk is read from the base commit the
+ *     caller names (`git show <base>:<path>`, #4238), and reported in
+ *     `readFromBase` as `read from <base7>: <path>`: a deletion is exactly
+ *     when a lifter breaks, and the deleted text is still its anchors. Every
+ *     anchor of such a file is direct, since the whole file is gone.
+ *   - a changed path that is on disk in neither place, or not on disk with no
+ *     base given -> UNMEASURED, named.
  *   - a changed path that is on disk and unreadable -> UNMEASURED, named
  *   - a changed path that is binary -> recorded in `notText` and NOT
  *     unmeasured. A text-anchor router is definitionally not about bytes,
@@ -92,6 +96,7 @@
  * and the caller is told `filesRead` of `filesSeen` either way, because
  * `36/426` and `426/426` are the same PASS when only the verdict is printed.
  */
+import { execFileSync } from "child_process";
 import { readdirSync, readFileSync, realpathSync, statSync } from "fs";
 import { dirname, join } from "path";
 
@@ -242,6 +247,9 @@ const SCANNABLE = /\.(ts|tsx|js|jsx|mts|cts)$/;
 /** A test file, by the convention this repo uses everywhere. */
 export const TEST_FILE = /\.test\.(ts|tsx)$/;
 
+/** #4177: a production reader imported by more tests than this is a hub, not a dependent of the changed text. */
+export const HUB_IMPORTING_TESTS = 12;
+
 /** One changed region of a changed file, on the NEW side, 1-based. */
 export interface Hunk {
   start: number;
@@ -317,10 +325,14 @@ export interface TextDependentsReading {
    * the reader never names the subject.
    */
   declinedCommon: { anchor: string; readers: number; dropped: number }[];
+  /** #4177: production readers imported by more than HUB_IMPORTING_TESTS tests; only the tests named for them run. */
+  hubs: { reader: string; importingTests: number }[];
   /** Coverage (#492): how many of the files it could see it actually read. */
   filesSeen: number;
   filesRead: number;
   unreadable: string[];
+  /** #4238: `read from <base7>: <path>` for each changed path that was gone from the tree and read from the base commit. */
+  readFromBase: string[];
 }
 
 /** Repo-relative, forward slashes, no leading `./`. */
@@ -693,16 +705,46 @@ function looksBinary(s: string): boolean {
   return s.slice(0, 8192).includes("\u0000");
 }
 
+/** The full commit id `base` names (a ref or a SHA), or null when it names no commit. */
+function resolveBase(root: string, base: string): string | null {
+  try {
+    return execFileSync("git", ["-C", root, "rev-parse", "--verify", "--end-of-options", `${base}^{commit}`], {
+      encoding: "utf-8",
+      stdio: ["ignore", "pipe", "ignore"],
+    }).trim();
+  } catch {
+    return null;
+  }
+}
+
+/** `git show <base>:<path>`, or null when the base does not hold the path (or git cannot say). */
+function readAtBase(root: string, base: string, path: string): string | null {
+  try {
+    return execFileSync("git", ["-C", root, "show", `${base}:${path}`], {
+      encoding: "utf-8",
+      maxBuffer: 64 * 1024 * 1024,
+      stdio: ["ignore", "pipe", "ignore"],
+    });
+  } catch {
+    return null;
+  }
+}
+
 /**
  * Which files read any of `changed` as text, and where.
  *
  * `changed` is repo-relative, with new-side hunks where the caller has them.
+ * `base` is the commit a path that is no longer on disk is read from (#4238).
  */
-export function textDependents(root: string, changed: ChangedFile[]): TextDependentsReading {
+export function textDependents(root: string, changed: ChangedFile[], base?: string): TextDependentsReading {
   const unmeasuredReasons: string[] = [];
   const notText: string[] = [];
   const notAnchorable: string[] = [];
   const unreadable: string[] = [];
+  const readFromBase: string[] = [];
+  // Resolved once, and only when a path turns out to be gone from the tree: a ref
+  // like `origin/main` must print as a 7-character commit id, not as its first 7 letters.
+  let baseSha: string | null | undefined;
 
   const empty = (reasons: string[], filesSeen = 0, filesRead = 0): TextDependentsReading => ({
     reading: "UNMEASURED",
@@ -714,9 +756,11 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     notAnchorable,
     ambiguous: [],
     declinedCommon: [],
+    hubs: [],
     filesSeen,
     filesRead,
     unreadable,
+    readFromBase,
   });
 
   if (changed.length === 0) {
@@ -744,18 +788,33 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     }
     const abs = join(root, c.path);
     let source: string;
+    let fromBase = false;
     try {
       source = readFileSync(abs, "utf-8");
     } catch (e) {
       const missing = (e as NodeJS.ErrnoException).code === "ENOENT";
-      unmeasuredReasons.push(
-        missing
-          ? `${c.path} is not on disk, so its anchors cannot be computed — and a file that ` +
-            "was deleted or renamed is precisely when the files that lift it break"
-          : `${c.path} could not be read (${(e as Error).message.split("\n")[0]}), so an empty ` +
-            "dependent list would be an artefact of not looking",
-      );
-      continue;
+      if (missing && base !== undefined && baseSha === undefined) baseSha = resolveBase(root, base);
+      const old = missing && baseSha ? readAtBase(root, baseSha, c.path) : null;
+      if (old !== null) {
+        source = old;
+        fromBase = true;
+        readFromBase.push(`read from ${baseSha!.slice(0, 7)}: ${c.path}`);
+      } else {
+        unmeasuredReasons.push(
+          missing
+            ? `${c.path} is not on disk${
+                base === undefined
+                  ? ""
+                  : baseSha
+                    ? ` or at ${baseSha.slice(0, 7)}`
+                    : ` and --base ${JSON.stringify(base)} names no commit`
+              }, so its anchors cannot be computed — and a file that ` +
+              "was deleted or renamed is precisely when the files that lift it break"
+            : `${c.path} could not be read (${(e as Error).message.split("\n")[0]}), so an empty ` +
+              "dependent list would be an artefact of not looking",
+        );
+        continue;
+      }
     }
     if (looksBinary(source)) {
       notText.push(c.path);
@@ -777,7 +836,8 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
       starts,
       inComment: commentMask(source),
       touched,
-      knowsLines: c.hunks !== undefined,
+      // A file read from the base is wholly gone: no line of it survives to narrow by.
+      knowsLines: c.hunks !== undefined && !fromBase,
     });
   }
 
@@ -969,13 +1029,40 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
   // the anchor and the line span that put it there. The second is the answer
   // an author can act on, and the first is another number to grep past.
   const readers = [...new Set(edges.filter(e => e.direct).map(e => e.reader))];
+  // #4177: the walk outward is bounded by what the reader is. A TEST HELPER (a non-test
+  // file under test/) exists to be imported by tests, so its importers are walked through
+  // other helpers up to the tests. A PRODUCTION reader (lib/, scripts/, ...) is imported by
+  // half the tree: walking its importers transitively routed 392, 175 and 181 tests on
+  // merged #4081, #4107 and #4116. It routes the tests that import it directly; the
+  // tests that reach it through another production file are the import graph's question
+  // (`lib/affected-tests.ts`), not this router's.
+  const isTestHelper = (f: string) => f.startsWith("test/") && !TEST_FILE.test(f);
+  // A production reader imported by more than HUB_IMPORTING_TESTS tests is a hub
+  // (`lib/scaffold/steps.ts`: 111): every one of those tests importing it says nothing about
+  // the changed text, so only the tests named for it run, and the hub is REPORTED.
+  const hubs: { reader: string; importingTests: number }[] = [];
   const reached = new Set<string>();
   const queue = [...readers];
+  const isReaderFile = new Set(readers);
   while (queue.length > 0) {
     const cur = queue.pop() as string;
     if (reached.has(cur)) continue;
     reached.add(cur);
-    for (const up of importers.get(cur) ?? []) if (!reached.has(up)) queue.push(up);
+    // A helper expands always; a production reader once (its direct importers); a production
+    // file reached only as an importer never.
+    if (!isTestHelper(cur) && !isReaderFile.has(cur)) continue;
+    let ups = [...(importers.get(cur) ?? [])].filter(up => !reached.has(up));
+    if (!isTestHelper(cur) && !TEST_FILE.test(cur)) {
+      // a production reader's importers count only when they are tests (or helpers of tests)
+      ups = ups.filter(up => TEST_FILE.test(up) || isTestHelper(up));
+      const tests = ups.filter(up => TEST_FILE.test(up));
+      if (tests.length > HUB_IMPORTING_TESTS) {
+        hubs.push({ reader: cur, importingTests: tests.length });
+        const stem = (cur.split("/").pop() as string).replace(/\.[cm]?[jt]sx?$/, "");
+        ups = ups.filter(up => !TEST_FILE.test(up) || (up.split("/").pop() as string).includes(stem));
+      }
+    }
+    for (const up of ups) queue.push(up);
   }
 
   edges.sort(
@@ -996,9 +1083,11 @@ export function textDependents(root: string, changed: ChangedFile[]): TextDepend
     notAnchorable,
     ambiguous: ambiguous.sort((a, b) => b.occurrences - a.occurrences),
     declinedCommon: declinedCommon.sort((a, b) => b.dropped - a.dropped),
+    hubs,
     filesSeen,
     filesRead,
     unreadable,
+    readFromBase,
   };
 }
 

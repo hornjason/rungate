@@ -47,8 +47,10 @@ import { builtinModules } from "module";
 import { join, resolve, sep } from "path";
 import ts from "typescript";
 
+import { FILE_CLAIMS_DIR } from "../lib/file-claims";
 import { LINE_CITATION } from "../lib/line-citation";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
+import { DA_OWNED_STATE } from "../lib/project-state-derivation";
 import { SC_SOURCE_DIRS, scMentionPattern, TRACKED_ID_PREFIX_SOURCE } from "../lib/sc-ids";
 import { repoRootIdents } from "../lib/scratch-roots";
 import { stripJsComments } from "../lib/strip-js-comments";
@@ -156,16 +158,9 @@ export const WORKFLOW_SUITES_THE_WALK_CANNOT_SEE = [
 const isMarkdown = (p: string) => p.endsWith(".md");
 const inDir = (p: string, dir: string) => p.startsWith(`${dir}/`);
 
-/**
- * The DA-owned session state (#296, #1515), at the repo root and nowhere
- * else.
- *
- * These are a single shared state document: `project-state.json` is the
- * source, `PROJECT-STATE.md` is rendered from it, and `SUCCESS.md`'s standing
- * table moves in the same edit. They are listed here rather than inline so
- * the row's predicate and the test's membership guard read one binding.
- */
-export const DA_OWNED_STATE = ["project-state.json", "PROJECT-STATE.md", "SUCCESS.md"];
+// `DA_OWNED_STATE` (#296, #1515) is declared in lib/project-state-derivation.ts
+// and read here by the `state-write` row (#4165): board-ready cannot import
+// this script, which the published package does not carry.
 
 /**
  * What `#541`'s ratchet counts as a line citation — asked of the ratchet's
@@ -290,13 +285,20 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // the generator scans*, and the copy would drift the first time one is
     // added. Any new file can move a generated count, so the cheap correct
     // predicate is the event this row already fires on.
+    //
+    // One exemption, #4388: a worker claim file under `FILE_CLAIMS_DIR`.
+    // The generator scans the docs directories and no routed suite reads a
+    // claim, so a claim-only commit paid for three suites that cannot move.
+    // The directory comes from `lib/file-claims.ts` rather than a copied
+    // string, so moving it moves the exemption. A new file elsewhere under
+    // `.claude/` still fires.
     event: "added or renamed a file",
     tests: [
       "test/scaffold-conformity.test.ts",
       "test/package-closure.test.ts",
       "test/harness-fixed-point.test.ts",
     ],
-    fires: c => c.isNew,
+    fires: c => c.isNew && !inDir(c.path, FILE_CLAIMS_DIR),
   },
   {
     id: "doc",
@@ -343,11 +345,17 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     // `.claude/rules/` file the scaffold generates carries a count derived
     // from a scan, so adding two documents to `reference/` made `scaffold .
     // --fix` rewrite a tracked file. Local census said green; CI did not.
+    //
+    // `commands-routed` is here because it counts the always-loaded surface
+    // (`excluded === null` entries, with a floor): scoping a rule behind
+    // `paths:` or adding one moves that count. #4273 passed its targeted tests
+    // and went red only in CI (#4323).
     event: "added or edited CLAUDE.md, AGENTS.md or a .claude/rules/ doc",
     tests: [
       "test/rule-provenance.test.ts",
       "test/instruction-surface-budget.test.ts",
       "test/harness-fixed-point.test.ts",
+      "test/commands-routed.test.ts",
     ],
     fires: c =>
       isMarkdown(c.path) &&
@@ -463,6 +471,18 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     event: `added a criterion id in ${SC_SOURCE_DIRS.map(d => `${d}/`).join(", ")}`,
     tests: ["test/sc-id-namespace.test.ts", "test/sc-fixture-namespace.test.ts"],
     fires: c => SC_SOURCE_DIRS.some(d => inDir(c.path, d)) && c.added.some(l => scMentionPattern().test(l)),
+  },
+  {
+    // #4418. sync-sc-status reads a criterion id in a test's comment, or in a
+    // describe/test/it title, as a claim, and ticked-sc-cover refuses a tick
+    // nobody banked. `source-criterion-id` stops at the two namespace suites,
+    // so a title naming two live ids passed locally and went red on CI (PR
+    // #4181 and three others). Test files only: no claim is read from lib/,
+    // scripts/ or gates/, and the #990 control for a non-specs change stays.
+    id: "test-criterion-claim",
+    event: "added a criterion id in a test file",
+    tests: ["test/ticked-sc-cover.test.ts"],
+    fires: c => /^test\/.*\.test\.tsx?$/.test(c.path) && c.added.some(l => scMentionPattern().test(l)),
   },
   {
     // #2150, second instance (#2148): an added writeFileSync in lib/scaffold

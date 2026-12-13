@@ -28,7 +28,7 @@ import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV, MEASURED_SHORT_MARKER as SCRIPT_MARKER, PENDING_PLACEMENT_MARKER } from "../scripts/board-conformance";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
-import { decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
+import { AGENT_TEST_RUN_ENV, decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
 import {
   COMMAND_NOT_FOUND,
   ITEM_SCOPES,
@@ -461,7 +461,16 @@ const gitInRoot: GitRun = (args) => {
   const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8", env: withoutAmbientGitOverrides(process.env) });
   return { status: r.status, stdout: r.stdout ?? "" };
 };
-const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot);
+/** #4497: an agent-test run (the marker, no CI event) reads the checkout, so an uncommitted change counts. */
+const checkoutReader = (p: string): string | null => {
+  try {
+    return readFileSync(join(ROOT, p), "utf-8");
+  } catch {
+    return null;
+  }
+};
+const diffReading = (): DiffReading =>
+  readLiveBoardDiff(gitInRoot, undefined, process.env.GITHUB_EVENT_NAME, process.env[AGENT_TEST_RUN_ENV] === "1" ? checkoutReader : undefined);
 
 /**
  * ADR-048: on a pull request, the reader of one live item against the merge base's
@@ -548,9 +557,22 @@ type GoalRun =
   | { kind: "MET" | "SHORT"; said: string }
   | { kind: "UNMEASURED"; why: string; said: string }
   | { kind: "NO_CREDENTIAL"; status: number | null; said: string }
+  | { kind: "TRACKER_REFUSED"; line: string; said: string }
   | { kind: "NO_VERDICT"; why: string; said: string };
 
-/** Run the goal's command within `budgetMs` and say which of five things came back. */
+/**
+ * #4520: the producer's own line for a tracker read GitHub or gh refused
+ * (`board-snapshot: UNMEASURED — could not read <repo>'s milestones|issues:
+ * <why>`), with the refusal's wording on it. The wording matched is GitHub's
+ * and gh's only (a missing login, a spent limit, a 401, 403, 429 or 5xx, an
+ * unreachable host), never rungate's own text, so a regression in the read's
+ * own code (a GraphQL field error, `has not wired this reading`) cannot pass
+ * as a refusal. A refusal is a reading not taken, as a missing credential is.
+ */
+const TRACKER_REFUSAL =
+  /^board-snapshot: UNMEASURED — could not read \S+'s (?:milestones|issues): .*(?:gh auth login|API rate limit exceeded|secondary rate limit|Bad credentials|\(?HTTP (?:401|403|429|5\d\d)\b\)?|error connecting to api\.github\.com)[^\n]*/m;
+
+/** Run the goal's command within `budgetMs` and say which of six things came back. */
 function runGoal(cmd: string, budgetMs: number = GOAL_VERDICT_BUDGET_MS): GoalRun {
   const started = performance.now();
   const r = run(cmd, budgetMs);
@@ -571,6 +593,10 @@ function runGoal(cmd: string, budgetMs: number = GOAL_VERDICT_BUDGET_MS): GoalRu
   // Exactly two outcomes count as a verdict, and the command spells both.
   if (r.status === 0 && said.includes("every reading is met")) return { kind: "MET", said };
   if (r.status !== 0 && /\d+ of \d+ reading\(s\) are not met/.test(said)) return { kind: "SHORT", said };
+  // A non-zero exit whose could-not-read line carries GitHub's or gh's refusal.
+  // On exit 0 it is no refusal: a command that exits 0 on a refused read is wrong.
+  const refused = r.status !== 0 ? TRACKER_REFUSAL.exec(said) : null;
+  if (refused) return { kind: "TRACKER_REFUSED", line: refused[0], said };
   return {
     kind: "NO_VERDICT",
     why:
@@ -752,7 +778,8 @@ describe("#3246: a board-automation lag is re-read before it is a verdict", () =
   };
   test("merge base: an item short at the head and short at the merge base is inherited — named with both readings, not failed", () => {
     const { asked, mb } = baseReads((i) => ({ read: "short", report: i.report, measured: i.measured }));
-    const r = verifyDoneItems(planted("B1", "echo head says short; exit 1"), run, noWait, undefined, mb);
+    // #4339: the two takes are compared on a SHORT reading naming an issue, so the planted take prints one.
+    const r = verifyDoneItems(planted("B1", "printf 'SHORT       criteria-field-all   1 of 2\\n             what  [B1]\\n               #7 head says short\\n'; exit 1"), run, noWait, undefined, mb);
     expect(r.failed, "main is short too and the pull request was failed for it").toEqual([]);
     expect(asked).toEqual(["B1"]);
     expect(r.inherited.length).toBe(1);
@@ -1174,6 +1201,16 @@ describe("the live plan", () => {
       return;
     }
 
+    // #4520: the tracker refused the read (no stored login, a spent limit, a
+    // 401/403/429/5xx). Nothing about the board was measured, which is not a
+    // board that fails the goal. Said, and the output must still name no short
+    // reading.
+    if (g.kind === "TRACKER_REFUSED") {
+      console.warn(`UNMEASURED: the tracker refused the goal's read, so nothing about the board was measured: ${g.line}`);
+      expect(g.said, "it reported a reading SHORT from a read the tracker refused").not.toContain("reading(s) are not met");
+      return;
+    }
+
     // Anything else — a crash, an unresolvable spec, a producer that could
     // not be started, the `UNMEASURED` the five readings used to print —
     // means it did not measure the board, which is the failure this owns.
@@ -1204,6 +1241,37 @@ describe("the live plan", () => {
       expect(runGoal("echo 'every reading is met'", 5_000).kind).toBe("MET");
       expect(runGoal("echo '2 of 5 reading(s) are not met'; exit 1", 5_000).kind).toBe("SHORT");
       expect(runGoal("echo 'every reading is met'; exit 1", 5_000).kind, "met words on a non-zero exit").toBe("NO_VERDICT");
+    });
+
+    test("#4520: a tracker refusal on the producer's could-not-read line is TRACKER_REFUSED; a broken read is still NO_VERDICT", () => {
+      const prefix = "board-snapshot: UNMEASURED — could not read hornjason/rungate's";
+      const refused = (said: string) => runGoal(`echo "${said}" >&2; exit 1`, 5_000);
+      // The producer's real ending (scripts/board-snapshot.ts), so "names its line" catches a cut-off line.
+      const four03 = `${prefix} issues: gh: API rate limit exceeded for 192.0.2.1. (HTTP 403). That is not a repository with no engine issues.`;
+      const g = refused(four03);
+      expect(g.kind, "the four worker runs' 403 read as a missing verdict").toBe("TRACKER_REFUSED");
+      expect(g.kind === "TRACKER_REFUSED" ? g.line : "", "the refusal names its line").toBe(four03);
+      for (const said of [
+        `${prefix} issues: To get started with GitHub CLI, please run:  gh auth login`,
+        `${prefix} milestones: gh: API rate limit exceeded for user ID 7. (HTTP 403)`,
+        `${prefix} issues: gh: Bad gateway (HTTP 502)`,
+        `${prefix} issues: gh: HTTP 502`,
+        `${prefix} milestones: Bad credentials - https://docs.github.com/rest`,
+      ]) {
+        expect(refused(said).kind, said).toBe("TRACKER_REFUSED");
+      }
+      // The pattern's `m` flag: the producer's line need not be the first line of output.
+      expect(runGoal(`echo "a stdout line first"; echo "${four03}" >&2; exit 1`, 5_000).kind, "not the first line").toBe("TRACKER_REFUSED");
+      // rungate's own no-credential text also names `gh auth login`; it is NO_CREDENTIAL, which is read first.
+      expect(
+        refused(`${prefix} milestones: GITHUB_TOKEN environment variable is not set, or run gh auth login`).kind,
+        "the missing-credential message stays NO_CREDENTIAL",
+      ).toBe("NO_CREDENTIAL");
+      // A reading the code could not take is not a refusal.
+      expect(refused(`${prefix} issues: GraphQL: Field 'nope' doesn't exist on type 'Issue'`).kind, "a query the code broke").toBe("NO_VERDICT");
+      expect(refused("gh: API rate limit exceeded for 192.0.2.1. (HTTP 403)").kind, "a 403 outside the producer's line").toBe("NO_VERDICT");
+      expect(refused(`${prefix} issues: rungate has not wired this reading`).kind, "rungate's own text").toBe("NO_VERDICT");
+      expect(runGoal(`echo "${four03}" >&2`, 5_000).kind, "a refusal on exit 0").toBe("NO_VERDICT");
     });
 
     test("the budget is one constant, and the goal case's own timeout leaves room for it", () => {

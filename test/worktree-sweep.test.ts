@@ -22,7 +22,7 @@
  */
 
 import { describe, test, expect, afterAll, setDefaultTimeout } from "bun:test";
-import { execFileSync, spawnSync } from "child_process";
+import { execFileSync, spawn, spawnSync } from "child_process";
 import {
   appendFileSync, chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync,
 } from "fs";
@@ -32,6 +32,7 @@ import { join } from "path";
 import { couldNotRead, liveIn, took, type CensusResult, type PullRequest } from "../scripts/worktree-census";
 import {
   MERGED_GRACE,
+  heldNow,
   originSlug,
   removeWorktrees,
   reposToSweep,
@@ -131,6 +132,99 @@ describe("#2022: the sweep acts on the census's ABANDONED verdict and nothing el
     const code = codeOnly(readFileSync(SCRIPT, "utf-8"));
     expect(code.match(/"ABANDONED"/g) ?? []).toHaveLength(1);
     expect(code).not.toContain("verdictFor(");
+  });
+});
+
+describe("#4462: a worktree is held only by a process that has it open by its own path", () => {
+  const WT = "/home/agent/Projects/rungate/.claude/worktrees/nuc-w999";
+  const OTHER = "/home/agent/Projects/rungate/.claude/worktrees/nuc-w231";
+  // The Bridge's listing, verbatim: +D walked to names under WT, but the file
+  // is a hard link another worktree's process opened.
+  const LISTING = [
+    "p3399070", "cbun",
+    `n${WT}/node_modules/@octokit/rest/dist-src/index.js`,
+    `n${WT}/node_modules/acorn/dist/acorn.mjs`,
+    `n${WT}/node_modules/unbash/dist/parser.js`,
+    `n${WT}/node_modules/zod/index.js`,
+  ].join("\n") + "\n";
+  const stub = (own: string | Error, listing: string | Error = LISTING) => (args: string[]): string => {
+    const r = args.includes("+D") ? listing : own;
+    if (r instanceof Error) throw r;
+    return r;
+  };
+  const names = (...n: string[]) => n.map(x => `n${x}`).join("\n") + "\n";
+  const lsofExit = (status: number, stdout = "") => Object.assign(new Error("lsof"), { status, stdout });
+
+  test("the Bridge's listing, whose pid's own names all sit under another worktree, reads not held", () => {
+    const out = heldNow(WT, stub(names(OTHER, `${OTHER}/node_modules/zod/index.js`, "/dev/null")));
+    expect(out.held).toBe(false);
+  });
+
+  test("a pid with a file open under this worktree reads held, and names itself", () => {
+    const out = heldNow(WT, stub(names(OTHER, `${WT}/src/a.ts`)));
+    expect(out.held).toBe(true);
+    expect(out.why).toBe("held by bun[3399070]");
+  });
+
+  test("a pid whose cwd is the worktree reads held", () => {
+    expect(heldNow(WT, stub(names(WT))).held).toBe(true);
+  });
+
+  test("a sibling path that only shares the prefix does not hold it", () => {
+    expect(heldNow(WT, stub(names(`${WT}-2/x.ts`))).held).toBe(false);
+  });
+
+  test("a confirmation read that fails reads held, naming the pid", () => {
+    const out = heldNow(WT, stub(lsofExit(1)));
+    expect(out.held).toBe(true);
+    expect(out.why).toBe("held by bun[3399070]");
+    expect(heldNow(WT, stub(new Error("spawn failed"))).held).toBe(true);
+  });
+
+  test("a confirmation killed, timed out or truncated mid-listing reads held, whatever it printed", () => {
+    const partial = names(OTHER, "/dev/null");
+    for (const extra of [{ signal: "SIGTERM" }, { code: "ENOBUFS" }, { code: "ETIMEDOUT" }]) {
+      const out = heldNow(WT, stub(Object.assign(new Error("x"), extra, { stdout: partial })));
+      expect(out.held).toBe(true);
+      expect(out.why).toBe("held by bun[3399070]");
+    }
+  });
+
+  test("a name lsof printed as unreadable is not a name, so the pid stays held", () => {
+    const out = heldNow(WT, stub(names(OTHER, "/proc/3399070/cwd (readlink: Permission denied)")));
+    expect(out.held).toBe(true);
+  });
+
+  test("a listing that names no pid still reads held", () => {
+    const out = heldNow(WT, stub(names(OTHER), `n${WT}/x\n`));
+    expect(out).toEqual({ held: true, why: "a process holds a file under it" });
+  });
+
+  test("empty stdout with exit 1 reads not held, and a killed lsof reads held", () => {
+    expect(heldNow(WT, stub("", lsofExit(1))).held).toBe(false);
+    expect(heldNow(WT, stub("", "")).held).toBe(false);
+    const killed = heldNow(WT, stub("", Object.assign(new Error("x"), { signal: "SIGTERM" })));
+    expect(killed.held).toBe(true);
+    expect(killed.why).toContain("SIGTERM");
+    expect(heldNow(WT, stub("", lsofExit(2))).why).toContain("could not be run");
+  });
+
+  test("a listing carried on a non-zero exit is still confirmed pid by pid", () => {
+    expect(heldNow(WT, stub(names(OTHER), lsofExit(1, LISTING))).held).toBe(false);
+    expect(heldNow(WT, stub(names(WT), lsofExit(1, LISTING))).held).toBe(true);
+  });
+
+  test("the refusal at removal names the real holder, and the tree survives", () => {
+    const { repo, done, head } = repoWithSiblings("held-by");
+    const child = spawn("sleep", ["30"], { cwd: done, stdio: "ignore" });
+    try {
+      const out = removeWorktrees(repo, [{ path: done, head }]);
+      expect(out.removed).toEqual([]);
+      expect(out.refused[0].why).toBe(`held at removal: held by sleep[${child.pid}]`);
+      expect(existsSync(done)).toBe(true);
+    } finally {
+      child.kill();
+    }
   });
 });
 

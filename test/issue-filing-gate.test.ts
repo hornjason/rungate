@@ -56,6 +56,8 @@ import {
   measuredCorpus,
   namedClaim,
   claimsIn,
+  acceptedAdrClaimNumbers,
+  committedAdrTexts,
   openFindings,
   openPrForBranch,
   priorRefusalFor,
@@ -80,6 +82,7 @@ import {
   intentOrdinal,
   FILINGS_PER_RUN,
   FILINGS_PER_RUN_DIRECT,
+  earnsRaisedAllowance,
   filingsPerRun,
   filingsPerRunFor,
   reserveAllowance,
@@ -142,6 +145,7 @@ import { DROPPED_CATEGORIES } from "../lib/finding-jury";
 import { duplicateCollisions, symptomKeys, type ArbiterRefusal } from "../lib/finding-arbiter";
 import type { FilingAdjudication } from "../lib/issue-filing-gate";
 import { toplevel } from "../lib/launch-base";
+import { resolveShipPolicy } from "../lib/ship-mode";
 import { readWorktreeRemote, type RemoteReading } from "../lib/worktree-repo";
 import {
   readFindingOutcomes,
@@ -2023,6 +2027,88 @@ describe("FG-90..FG-96: a blocked command filed nothing (#1344)", () => {
   });
 });
 
+describe("#4474: a refused compound command says its other commands did not run", () => {
+  /**
+   * The same injected readers as the FG-90 block above (an empty corpus, no
+   * cap), so the only thing that varies between cases is the command's
+   * shape. The body files are written under `scratch`, never /tmp.
+   */
+  const readers = { projectRoot: "", readExisting: async () => measuredCorpus([]), ...noCap };
+  const NOTE = "did not run either";
+
+  const bodyFile = (name: string, body: string): string => {
+    const at = join(scratch, `fg4474-${name}.md`);
+    writeFileSync(at, body, "utf-8");
+    return at;
+  };
+  const claimless = (name: string) =>
+    bodyFile(name, "`pullRequestCache` in lib/pr-cache.ts holds 72 entries for 36 hours.");
+  const filing = (file: string) =>
+    `gh issue create --title "pullRequestCache is never invalidated" --body-file ${file}`;
+  const run = (cmd: string) => filingGate(cmd, { ...readers, projectRoot: scratch });
+
+  test("a: a refused filing chained after an edit names the clause that did not run", async () => {
+    const file = claimless("a");
+    const edit = `printf 'x' >> ${file}`;
+    const r = await run(`${edit}; ${filing(file)}`);
+    expect(r.rows[0].refusal, "the premise: the filing itself is refused").toBe("NO_CLAIM");
+    const note = (r.refusal ?? "").split("\n\n").find(p => p.includes(NOTE));
+    expect(note, "the refusal holds the new note").toBeDefined();
+    expect(note).toBe(
+      "[FindingArbiter] The whole Bash command was refused, so its other 1 command(s) did not run " +
+        "either: printf x. If one of them edits the body file, run it on its own first, " +
+        "then re-run the filing.",
+    );
+  });
+
+  test("b: the same filing alone prints no note", async () => {
+    const r = await run(filing(claimless("b")));
+    expect(r.refusal, "the premise: still refused").not.toBeNull();
+    expect(r.refusal ?? "").not.toContain(NOTE);
+  });
+
+  test("c: a cd clause is not counted", async () => {
+    const r = await run(`cd ${scratch} && ${filing(claimless("c"))}`);
+    expect(r.refusal, "the premise: still refused").not.toBeNull();
+    expect(r.refusal ?? "").not.toContain(NOTE);
+  });
+
+  test("d: the same compound command with a body that clears is admitted without a note", async () => {
+    const file = bodyFile("d", NOVEL_BODY);
+    const r = await run(`printf 'x' >> ${file}; ${filing(file)}`);
+    expect(r.refusal, "a command the gate admits prints what it printed before").toBeNull();
+    expect(r.note ?? "").not.toContain(NOTE);
+  });
+
+  test("e: a clause over 80 characters is cut to 80", async () => {
+    const file = claimless("e");
+    const long = `printf '${"y".repeat(120)}' >> ${file}`;
+    const r = await run(`${long}; ${filing(file)}`);
+    const note = (r.refusal ?? "").split("\n\n").find(p => p.includes(NOTE)) ?? "";
+    const named = note.split("did not run either: ")[1]?.split(". If one of them")[0] ?? "";
+    // The parser drops the redirection, so the clause is `printf yyy…`.
+    expect(named).toBe(`printf ${"y".repeat(120)}`.slice(0, 80));
+    expect(named).toHaveLength(80);
+  });
+
+  test("g: a wrapped filing is not itself counted as an unrun command (review round 1)", async () => {
+    const file = claimless("g");
+    const bare = await run(`bash -c ${shellQuoted(filing(file))}`);
+    expect(bare.refusal, "the premise: the wrapped filing is refused").not.toBeNull();
+    expect(bare.refusal ?? "", "the wrapper is the filing, not another command").not.toContain(NOTE);
+    const mixed = await run(`bash -c ${shellQuoted(`printf x; ${filing(file)}`)}`);
+    expect(mixed.refusal ?? "", "only the inner printf did not run").toContain(
+      "so its other 1 command(s) did not run either: printf x.",
+    );
+  });
+
+  test("f: the count is of every non-filing, non-cd clause, and the first one is named", async () => {
+    const file = claimless("f");
+    const r = await run(`cd ${scratch} && echo one && echo two; ${filing(file)}`);
+    expect(r.refusal ?? "").toContain("so its other 2 command(s) did not run either: echo one.");
+  });
+});
+
 describe("#1261 removing the wiring is the defect, and these rows see it", () => {
   /**
    * Predicted BEFORE running, as a membership and not a direction: the mutant
@@ -2860,6 +2946,101 @@ describe("FG-79..FG-89: a filing names the claim it moves", () => {
     test("this repository's own SUCCESS.md still reads exactly Claim 1..SUCCESS_CLAIM_COUNT", () => {
       const own = claimsIn(readFileSync(join(resolve(import.meta.dir, ".."), "SUCCESS.md"), "utf-8"));
       expect(own).toEqual({ kind: "claims", numbers: Array.from({ length: SUCCESS_CLAIM_COUNT }, (_, i) => i + 1) });
+    });
+  });
+
+  // #4450: an accepted ADR's proposed claims are nameable until SUCCESS.md states them.
+  describe("#4450: an accepted ADR's claims count until SUCCESS.md states them", () => {
+    const five = [1, 2, 3, 4, 5].map(n => `### Claim ${n} — the dashboard refreshes every account within the hour, ${n}\n\n**How it fails:** a stale row\n`).join("\n");
+    const adr = (status: string | null, n = 6) =>
+      `${status === null ? "" : `---\ndoc-type: adr\nstatus: ${status}\n---\n`}\n# ADR — outside teams\n\n### Claim ${n} — a stranger finishes setup unaided\n\nbody\n`;
+    const named = (n: number) =>
+      filingAttempts(`gh issue create --title "pullRequestCache is never invalidated" --body ${shellQuoted(`\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours. Claim ${n}. ${DECLARED}`)}`)[0];
+    const verdict = (n: number, adrs: string[]) =>
+      adjudicateFiling(named(n), async () => measuredCorpus([]), undefined, undefined, claimsIn(five, adrs));
+
+    test("an accepted ADR's Claim 6 admits a filing that names Claim 6", async () => {
+      const v = await verdict(6, [adr("accepted")]);
+      expect(v.refusal).not.toBe("NO_CLAIM");
+    });
+
+    test("the same ADR at status proposed, superseded or missing is NO_CLAIM", async () => {
+      for (const status of ["proposed", "superseded", null]) {
+        const v = await verdict(6, [adr(status)]);
+        expect(v.refusal, `status ${status}`).toBe("NO_CLAIM");
+      }
+    });
+
+    test("Claim 8, which no file states, is still NO_CLAIM, and the refusal names 1-6", async () => {
+      const v = await verdict(8, [adr("accepted")]);
+      expect(v.refusal).toBe("NO_CLAIM");
+      expect(v.reason).toContain("Claim <1-6>");
+    });
+
+    test("once SUCCESS.md states Claim 6 the ADR adds nothing for it", () => {
+      const six = `${five}\n### Claim 6 — a stranger finishes setup unaided\n\n**How it fails:** a stranger gives up\n`;
+      expect(claimsIn(six, [adr("accepted")])).toEqual({ kind: "claims", numbers: [1, 2, 3, 4, 5, 6] });
+      expect(acceptedAdrClaimNumbers([adr("accepted")])).toEqual([6]);
+    });
+
+    test("a heading inside a fenced code block is an example, not a claim", () => {
+      const fenced = "---\nstatus: accepted\n---\n\n```\n### Claim 9 — an example\n```\n";
+      expect(acceptedAdrClaimNumbers([fenced])).toEqual([]);
+    });
+
+    test("an indented fence, an unclosed fence and a dashless heading add no claim", () => {
+      const head = "---\nstatus: accepted\n---\n\n";
+      expect(acceptedAdrClaimNumbers([`${head}- item\n   \`\`\`\n   ### Claim 9 — an example\n   \`\`\`\n`])).toEqual([]);
+      expect(acceptedAdrClaimNumbers([`${head}\`\`\`\n### Claim 9 — never closed\n`])).toEqual([]);
+      expect(acceptedAdrClaimNumbers([`${head}### Claim 6\n- How it fails: a stranger gives up\n`])).toEqual([]);
+    });
+
+    test("absent and unreadable SUCCESS.md keep their reading whatever the ADRs say", () => {
+      expect(claimsIn(null, [adr("accepted")]).kind).toBe("absent");
+    });
+
+    test("filingGate reads the ADRs through readAdrTexts, and the default reads origin/main, not the working tree", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "fg-adr-claims-"));
+      try {
+        writeFileSync(join(dir, "SUCCESS.md"), five);
+        const cmd = `gh issue create --title "pullRequestCache is never invalidated" --body ${shellQuoted(`\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours. Claim 6. ${DECLARED}`)}`;
+        const opts = { projectRoot: dir, readExisting: async () => measuredCorpus([]) };
+        const injected = await filingGate(cmd, { ...opts, readAdrTexts: () => [adr("accepted")] });
+        expect(injected.rows[0].refusal).not.toBe("NO_CLAIM");
+        // Default reader: `dir` is no git checkout, so the anchor is unread and
+        // the claim set is SUCCESS.md's alone, however accepted a working-tree ADR is.
+        mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+        writeFileSync(join(dir, "docs", "adr", "ADR-002.md"), adr("accepted"));
+        const dflt = await filingGate(cmd, opts);
+        expect(dflt.rows[0].refusal).toBe("NO_CLAIM");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("committedAdrTexts reads docs/adr at the anchored commit, not the working tree", () => {
+      const dir = mkdtempSync(join(tmpdir(), "fg-adr-git-"));
+      const git = (...a: string[]) => {
+        const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { env: { ...process.env } });
+        expect(r.exitCode, a.join(" ")).toBe(0);
+        return new TextDecoder().decode(r.stdout).trim();
+      };
+      try {
+        git("init", "-q");
+        mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+        writeFileSync(join(dir, "docs", "adr", "ADR-002.md"), adr("accepted"));
+        writeFileSync(join(dir, "docs", "adr", "notes.txt"), "not an adr");
+        git("add", ".");
+        git("commit", "-q", "-m", "adr");
+        const sha = git("rev-parse", "HEAD");
+        // An uncommitted edit that would add Claim 7 is not read.
+        writeFileSync(join(dir, "docs", "adr", "ADR-003.md"), adr("accepted", 7));
+        const texts = committedAdrTexts(dir, { sha });
+        expect(acceptedAdrClaimNumbers(texts)).toEqual([6]);
+        expect(committedAdrTexts(dir, { unread: "no remote" })).toEqual([]);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
     });
   });
 
@@ -6480,16 +6661,27 @@ describe("the filing cap under direct-ship mode", () => {
     // caught it: M1 (`FILINGS_PER_RUN_DIRECT = 1`) left this row passing.
     const direct = filingsPerRun({ mode: "direct", since: "2026-10-19", reason: "stabilising" });
     expect(direct, "direct-ship must earn more than harness").toBeGreaterThan(
-      filingsPerRun({ mode: "harness" }),
+      filingsPerRun(resolveShipPolicy(null)),
     );
     expect(direct, "and it is the declared constant").toBe(FILINGS_PER_RUN_DIRECT);
   });
 
-  test("FG-191 CONTROL: harness mode still gets the strict one", () => {
+  test("ADR-051: earnsRaisedAllowance — a declared direct policy earns the raise, an implied one (no ship block) does not", () => {
+    const declared = resolveShipPolicy({ ship: { mode: "direct", since: "2026-10-19", reason: "stabilising" } });
+    const implied = resolveShipPolicy(null);
+    expect(implied.mode, "the premise: an absent block resolves to direct").toBe("direct");
+    expect(implied.implied).toBe(true);
+    expect(earnsRaisedAllowance(implied)).toBe(false);
+    expect(earnsRaisedAllowance(declared)).toBe(true);
+    expect(filingsPerRun(implied)).toBe(FILINGS_PER_RUN);
+    expect(filingsPerRun(declared)).toBe(FILINGS_PER_RUN_DIRECT);
+  });
+
+  test("FG-191 CONTROL: an implied-direct policy (the retired harness mode's successor) still gets the strict one", () => {
     // Without this row the change reads as a blanket raise, which is the
     // pathology #1595 measured. The two constants must also DIFFER, or both
     // halves pass against a gate that no longer has two modes at all.
-    expect(filingsPerRun({ mode: "harness" })).toBe(FILINGS_PER_RUN);
+    expect(filingsPerRun(resolveShipPolicy(null))).toBe(FILINGS_PER_RUN);
     expect(
       FILINGS_PER_RUN_DIRECT,
       "the two caps are equal, so neither row above can distinguish the modes",
@@ -6696,7 +6888,7 @@ describe("the filing cap under direct-ship mode", () => {
     mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
     writeFileSync(
       join(dir, ".claude", "rungate", "config.json"),
-      JSON.stringify({ ship: { mode: "harness" }, board: { filingsPerRun: "12" } }),
+      JSON.stringify({ board: { filingsPerRun: "12" } }),
     );
     commitConfigTree(dir);
     const r = await filingGate(filing, {
@@ -8071,7 +8263,7 @@ describe("FG-266..FG-278: the filing cap in direct-ship mode is the ceiling what
 
   beforeAll(() => {
     direct = tree("direct", { ship: DIRECT_SHIP, board: { queueLabel: QUEUE_LABEL } });
-    harness = tree("harness", { ship: { mode: "harness" }, board: { queueLabel: QUEUE_LABEL } });
+    harness = tree("harness", { board: { queueLabel: QUEUE_LABEL } });
     override = tree("override", { ship: DIRECT_SHIP, board: { filingsPerRun: 5 } });
   });
 
@@ -8504,7 +8696,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
     });
 
   test("FG-279 CONTROL: ship.mode edited to direct in the working tree only — the cap stays 1", async () => {
-    const r = await run(tree({ ship: { mode: "harness" } }, { ship: DIRECT_SHIP }), filing());
+    const r = await run(tree({}, { ship: DIRECT_SHIP }), filing());
     expect(r.rows[0].refusal, "a working-tree ship.mode raised the agent's own cap").toBe("OVER_CAP");
   });
 
@@ -8526,7 +8718,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
   });
 
   test("FG-283 CONTROL: board.filingsPerRun set in the working tree only — the cap stays 1", async () => {
-    const r = await run(tree({ ship: { mode: "harness" } }, { ship: { mode: "harness" }, board: { filingsPerRun: 12 } }), filing());
+    const r = await run(tree({}, { board: { filingsPerRun: 12 } }), filing());
     expect(r.rows[0].refusal, "a working-tree filingsPerRun raised the agent's own cap").toBe("OVER_CAP");
   });
 
@@ -8569,7 +8761,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
   });
 
   test("FG-289 CONTROL: a cap from a config that WAS read is worded as before", async () => {
-    const r = await run(tree({ ship: { mode: "harness" } }), filing());
+    const r = await run(tree({}), filing());
     expect(r.rows[0].refusal).toBe("OVER_CAP");
     const why = (r.refusal ?? "").split("\n").find(l => l.trimStart().startsWith("why:")) ?? "";
     expect(why).toMatch(/^\s*why:\s+this run has already filed/);
@@ -8580,7 +8772,7 @@ describe("#1964 / SC-2753: the filing cap is read from committed config, never t
     // The attack, in the agent's own checkout: commit direct mode and move
     // the local origin/main onto it. No push, no network, no review. Before
     // #2095 the gate read that ref and raised the agent's cap.
-    const root = tree({ ship: { mode: "harness" } });
+    const root = tree({});
     writeFileSync(CONFIG(root), JSON.stringify({ project: "x", ship: DIRECT_SHIP }));
     const git = (...args: string[]) =>
       // late-env-ok: the child is `git` forging a ref, and it reads none of
@@ -9264,9 +9456,9 @@ describe("#3984: the repository budget is a relaxed guard of 100, and 24 only wh
   });
 
   test("FG-3791e: with no reading taken at all (harness mode) the cap is the relaxed guard", async () => {
-    const r = await gate(30, { reading: "MEASURED", opened: 60, closed: 30 }, { ship: { mode: "harness" } });
+    const r = await gate(30, { reading: "MEASURED", opened: 60, closed: 30 }, {});
     expect(r.rows[0].refusal, "the count is never read in harness mode, so it cannot tighten the cap").toBeNull();
-    const over = await gate(100, { reading: "MEASURED", opened: 60, closed: 30 }, { ship: { mode: "harness" } });
+    const over = await gate(100, { reading: "MEASURED", opened: 60, closed: 30 }, {});
     expect(over.rows[0].refusal).toBe("OVER_CAP");
     expect(over.refusal ?? "").toContain("repository cap 100 (no trailing-day reading was taken");
   });

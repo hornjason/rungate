@@ -175,7 +175,7 @@ describe("#903: the real workflow scripts", () => {
   }
 
   test("the success line names what was checked, so a green is readable", () => {
-    const r = run(join(REPO_ROOT, "workflows", "ship.js"));
+    const r = run(join(REPO_ROOT, "workflows", "prove.js"));
     expect(r.out).toMatch(/✓ Sandbox capabilities: none of the \d+ unavailable global\(s\) or \d+ unavailable capability form\(s\) referenced/);
   });
 });

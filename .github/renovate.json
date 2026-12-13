@@ -21,7 +21,11 @@
   ],
   "packageRules": [
     {
-      "description": "Patch and minor updates of every kind open once a week",
+      "description": "Patch and minor updates of every kind but the rungate pin open once a week",
+      "matchPackageNames": [
+        "*",
+        "!rungate"
+      ],
       "matchUpdateTypes": [
         "minor",
         "patch"
@@ -78,14 +82,18 @@
       "automerge": true
     },
     {
-      "description": "A release is not taken until it has stood for three days",
+      "description": "A release is not taken until it has stood for three days (the rungate pin's soak is its channel's age gate, ADR-050)",
       "matchDatasources": [
         "npm"
+      ],
+      "matchPackageNames": [
+        "*",
+        "!rungate"
       ],
       "minimumReleaseAge": "3 days"
     },
     {
-      "description": "The rungate pin moves in a pull request of its own, completed by rungate-upgrade.yml and never auto-merged",
+      "description": "The rungate pin follows the latest channel at any time, in a pull request of its own, completed by rungate-upgrade.yml and never auto-merged by Renovate",
       "matchPackageNames": [
         "rungate"
       ],

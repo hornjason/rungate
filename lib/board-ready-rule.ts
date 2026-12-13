@@ -42,8 +42,9 @@
  * before the gate can go.
  */
 
-import { NAMES_NONE, NEEDS_CRITERION_LABEL, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
+import { NAMES_NONE, NEEDS_CRITERION_LABEL, criteriaNamedBy, nearMissDeclaration, nearMissLine, openFrontier, phaseOf } from "./board-mirror";
 import { inMilestoneFamily } from "./live-issues";
+import { daOwnedAmong, daOwnedFilesNamed } from "./issue-file-overlap";
 
 /**
  * How much work was delivered, over how long.
@@ -177,6 +178,15 @@ export interface Rankable {
    * build Rankables without one, so their refusal carries no near-miss line.
    */
   readonly nearMiss?: string | null;
+  /**
+   * #4434: whether the issue's title or body names a criterion whose box is
+   * not ticked — so its merge can move a tick. `true` ranks ahead of any other
+   * reading inside one milestone and phase. `false` is "read, and names none"
+   * (it serves no criterion, or only ticked ones). Absent or `null` is unread
+   * and ranks with `false`: no caller that has not read the specs changes its
+   * order. Set only by `rankableReading` given the unticked ids.
+   */
+  readonly servesUnticked?: boolean | null;
 }
 
 /**
@@ -201,7 +211,18 @@ export function dueRank(r: Rankable): number {
  * closed dependents too. An absent field is unread (`null`), never zero.
  */
 export function rankableFromRestIssue(i: any): Rankable {
+  return rankableReading(i, null);
+}
+
+/**
+ * #4434: {@link rankableFromRestIssue} plus the ids whose box is not ticked, which
+ * sets `servesUnticked`. A separate function, not a second parameter: callers
+ * pass `rankableFromRestIssue` to `.map`, which would hand it the index.
+ */
+export function rankableReading(i: any, unticked: ReadonlySet<string> | null): Rankable {
   return {
+    // #4434: `null` when the caller did not read the specs — never `false`.
+    servesUnticked: unticked === null ? null : [...unticked].some(id => criteriaNamedBy(i, [id]).length > 0),
     number: i.number,
     milestone: i.milestone?.title ?? null,
     labels: (i.labels ?? [])
@@ -342,6 +363,23 @@ export function needsCriterionLine(
   return (
     `  ${carrying.length} open issue(s) carry ${NEEDS_CRITERION_LABEL}, oldest #${oldest.number} ` +
     `(${oldest.createdAt.slice(0, 10)}). None of them can be expedited until it names a criterion.`
+  );
+}
+
+/**
+ * #4434: how many of the issues Ready would draw name an unticked criterion,
+ * the line `scripts/work-status.ts` prints beside the order. `UNMEASURED` when
+ * no issue was read against the specs (`servesUnticked` null everywhere), never
+ * "0 of N", which would say none serves one.
+ */
+export function servesCriterionLine(drawn: readonly Rankable[]): string {
+  if (drawn.length > 0 && drawn.every(r => r.servesUnticked == null)) {
+    return "  Ready issues that name an unticked criterion: UNMEASURED (the specs were not read).";
+  }
+  const serving = drawn.filter(r => r.servesUnticked === true).length;
+  return (
+    `  ${serving} of ${drawn.length} issue(s) eligible for Ready name an unticked criterion; ` +
+    "those rank ahead of the rest inside a phase, and the others' merges tick no box."
   );
 }
 
@@ -776,6 +814,12 @@ export function readyOrderFor(
     // issue honorary engine — a category beating a declared plan.
     if (pa.family !== pb.family) return pa.family - pb.family;
     if (pa.rank !== pb.rank) return pa.rank - pb.rank;
+    // #4434: inside one phase, an issue that names an unticked criterion goes
+    // before one that serves none, so a slot goes to work whose merge can tick
+    // a box. Unread ranks with "names none"; it never crosses a phase.
+    const sa = a.servesUnticked === true ? 0 : 1;
+    const sb = b.servesUnticked === true ? 0 : 1;
+    if (sa !== sb) return sa - sb;
     // SC-2741: then how many open issues each unblocks, more first. Unread
     // ranks after every count that was read, never as zero.
     const ua = typeof a.unblocks === "number" ? a.unblocks : -1;
@@ -1254,6 +1298,27 @@ export function fileCollision(
   return null;
 }
 
+/**
+ * #4440: the line a draw prints for how many of the issues eligible for it name
+ * an unticked criterion, and which others it held back. UNMEASURED when none
+ * was read against the specs (never "0 name one"); unread issues are never held.
+ */
+export function drawServesLine(d: {
+  readonly serving: number;
+  readonly others: number;
+  readonly unread: number;
+  readonly heldNoCriterion: readonly number[];
+}): string {
+  if (d.serving + d.others === 0 && d.unread > 0) {
+    return "  Draw: UNMEASURED (the specs were not read, so no issue was split by criterion).";
+  }
+  const held =
+    d.heldNoCriterion.length === 0
+      ? ""
+      : `; held back because a serving issue in their milestone was taken: ${d.heldNoCriterion.map(n => `#${n}`).join(", ")}`;
+  return `  Draw: ${d.serving} name an unticked criterion, ${d.others} do not${held}.`;
+}
+
 export function selectReady<T extends Rankable>(
   eligible: readonly T[],
   occ: ReadyOccupancy,
@@ -1262,12 +1327,27 @@ export function selectReady<T extends Rankable>(
   // SC-2786. `null` is a caller that read no files, and fills exactly as
   // before; the writer always passes one.
   claims: ReadyFileClaims | null = null,
-): { readonly promote: readonly T[]; readonly why: string; readonly skipped: readonly ReadySkip[] } {
+): {
+  readonly promote: readonly T[];
+  readonly why: string;
+  readonly skipped: readonly ReadySkip[];
+  /** #4440: eligible issues that name an unticked criterion. */
+  readonly serving: number;
+  /** #4440: eligible issues that were read and name none (or only ticked ones). */
+  readonly others: number;
+  /** #4440: eligible issues never read against the specs. */
+  readonly unread: number;
+  /** #4440: issues held back because a serving issue in their milestone was promoted. */
+  readonly heldNoCriterion: readonly number[];
+} {
+  const serving = eligible.filter(i => i.servesUnticked === true).length;
+  const others = eligible.filter(i => i.servesUnticked === false).length;
+  const unread = eligible.length - serving - others;
   if (occ.free === 0) {
     // One branch for every reason there is no room — UNMEASURED, FULL and
     // WEDGED each carry their own sentence on the reading itself, so this
     // does not restate them and cannot disagree with them.
-    return { promote: [], why: occ.why, skipped: [] };
+    return { promote: [], why: occ.why, skipped: [], serving, others, unread, heldNoCriterion: [] };
   }
   // A copy, not a sort in place: the caller's array is its own decision
   // record and reordering it changes what its log prints.
@@ -1278,20 +1358,45 @@ export function selectReady<T extends Rankable>(
   // issue passed over keeps its rank: it is skipped, never re-ordered, so the
   // next fill meets it first again once its file is free.
   const taken = new Map(claims?.held ?? []);
+  // #4440: inside one milestone `readyOrderFor` visits every issue that names
+  // an unticked criterion before one that was read and names none, so by the
+  // time a "names none" issue comes up, every serving one of its milestone has
+  // been promoted or passed over. If any was promoted, the spare slot is not
+  // given to work whose merge ticks no box. A serving issue passed over for a
+  // file collision is not "left", so it never starves the lane. Unread (null)
+  // issues are never held, and an honoured expedite card sorts into the first tier, before any serving issue is promoted, so it is never held either.
+  const heldNoCriterion: number[] = [];
+  const servingPromoted = new Set<string>();
   for (const issue of ranked) {
     if (promote.length >= occ.free) break;
+    if (issue.servesUnticked === false && issue.milestone !== null && servingPromoted.has(issue.milestone)) {
+      heldNoCriterion.push(issue.number);
+      continue;
+    }
     const files = claims?.filesOf.get(issue.number) ?? [];
+    // #4165: a DA-owned file (#296), in the body or a trusted marked comment,
+    // is never promoted — the same reading `board-ready` holds by.
+    const daOwned = daOwnedAmong(files);
+    if (daOwned.length > 0) {
+      skipped.push({ number: issue.number, file: daOwned[0]!, holder: "DA-owned state (#296)" });
+      continue;
+    }
     const hit = fileCollision(files, taken);
     if (hit !== null) {
       skipped.push({ number: issue.number, file: hit.file, holder: hit.holder });
       continue;
     }
     promote.push(issue);
+    if (issue.servesUnticked === true && issue.milestone !== null && !honoured.has(issue.number)) servingPromoted.add(issue.milestone);
     for (const f of files) if (!taken.has(f)) taken.set(f, `#${issue.number} (picked this fill)`);
   }
   return {
     promote,
     skipped,
+    serving,
+    others,
+    unread,
+    heldNoCriterion,
     why:
       `${occ.why}; ${eligible.length} eligible, promoting ${promote.length} ` +
       (enginePrefix === null
@@ -1436,6 +1541,56 @@ export function withoutHeldLabels<T extends Rankable>(
     else held.push({ number: c.number, labels: carried });
   }
   return { kept, held };
+}
+
+/** A candidate whose Files section names DA-owned files — #4165. */
+export interface HeldByDaOwned {
+  readonly number: number;
+  readonly files: readonly string[];
+}
+
+/**
+ * Split candidates into those Ready may draw from and those whose body's
+ * "## Files this will change" names a DA-owned file (#4165). The DA writes
+ * `project-state.json`, `PROJECT-STATE.md` and `SUCCESS.md`; a lane worker
+ * never does (#296), so Ready must not hand it one. `bodyOf` returns `undefined`
+ * for a body that was not read, which keeps the card (a miss reads fewer files,
+ * never invents one). Order is preserved. Applied to candidates only: a card
+ * already in Ready is not moved.
+ */
+export function withoutDaOwnedFiles<T extends { readonly number: number }>(
+  candidates: readonly T[],
+  bodyOf: (number: number) => string | undefined,
+  filesOf?: (number: number) => readonly string[],
+): { readonly kept: T[]; readonly held: HeldByDaOwned[] } {
+  const kept: T[] = [];
+  const held: HeldByDaOwned[] = [];
+  for (const c of candidates) {
+    // The body's Files section, or the files a trusted marked comment names
+    // (`filesOf`, #3192): one decider for every reader (#4165).
+    const files = [
+      ...new Set([...daOwnedFilesNamed(bodyOf(c.number) ?? ""), ...daOwnedAmong(filesOf?.(c.number) ?? [])]),
+    ];
+    if (files.length === 0) kept.push(c);
+    else held.push({ number: c.number, files });
+  }
+  return { kept, held };
+}
+
+/**
+ * The one sentence for a card held out for naming a DA-owned file, shared by
+ * `board-ready`'s run summary and `work-status`.
+ */
+export function heldByDaOwnedLine(h: HeldByDaOwned): string {
+  return (
+    `#${h.number} held out of Ready: its Files this will change names ${h.files.join(", ")}, ` +
+    `which ${h.files.length === 1 ? "is" : "are"} DA-owned (#296); the DA writes it, not a lane worker`
+  );
+}
+
+/** One line per held card; `[]` when none, so an unaffected tree prints what it did before. */
+export function heldByDaOwnedLines(held: readonly HeldByDaOwned[]): string[] {
+  return held.map(heldByDaOwnedLine);
 }
 
 /**

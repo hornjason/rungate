@@ -25,11 +25,18 @@
  * criteria in the convergence spec among them, one of which (CRC-B4) #1591
  * records as never having run in CI at all.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRunDirectory } from "../lib/active-workflow";
+
+// Each end-to-end case spawns a real `bun` hook process. On a loaded CI shard
+// one case ran past bun's 5000 ms default and turned main red on #4335's
+// merge (run 48648637174, shard 3, "an ARCHIVED run in VERIFY does not block"
+// at 5000.29ms; its sibling cases took 18-510 ms), with nothing in the hook or
+// this file changed. The cause of the stall was not measured.
+setDefaultTimeout(60_000);
 
 const HOOK = join(import.meta.dir, "..", "hooks", "VerifyPhaseLock.hook.ts");
 const FIND_WORKFLOW = join(import.meta.dir, "..", "hooks", "lib", "findWorkflow.ts");

@@ -37,6 +37,8 @@
  * consumer, and they share `SAFE_TEST_PATH` rather than each holding a
  * copy of it.
  */
+import { execFileSync } from "child_process";
+
 import { changesFor } from "./census-routing";
 
 import { SAFE_TEST_PATH } from "../lib/affected-tests";
@@ -81,9 +83,23 @@ if (import.meta.main) {
     process.exit(2);
   }
 
-  const r = textDependents(root, changed);
+  // #4238: a deleted path is read from the base `changesFor` diffed against: --base, or the
+  // merge-base with origin/main it falls back to. No base at all leaves a deleted path UNMEASURED.
+  let base = arg(argv, "base");
+  if (base === undefined) {
+    try {
+      base = execFileSync("git", ["-C", root, "merge-base", "HEAD", "origin/main"], {
+        encoding: "utf-8",
+        stdio: ["ignore", "pipe", "ignore"],
+      }).trim();
+    } catch {
+      base = undefined;
+    }
+  }
+  const r = textDependents(root, changed, base);
 
   if (r.reading === "UNMEASURED") {
+    for (const line of r.readFromBase) console.error(`text-dependents: ${line}`);
     for (const why of r.unmeasuredReasons) console.error(`text-dependents: UNMEASURED — ${why}`);
     console.error(
       `text-dependents: read ${r.filesRead} of ${r.filesSeen} candidate readers — this is not ` +
@@ -105,6 +121,7 @@ if (import.meta.main) {
         " (prose coupling is scripts/census-routing.ts)",
     );
   }
+  for (const line of r.readFromBase) console.error(`text-dependents: ${line}`);
   if (r.notText.length > 0) {
     console.error(`text-dependents: declined as binary — ${r.notText.join(", ")}`);
   }
@@ -131,6 +148,12 @@ if (import.meta.main) {
     console.error(
       `\ntext-dependents: ${r.helpers.length} of those are not test files, so the tests that ` +
         `import them are what runs — ${r.helpers.slice(0, 5).join(", ")}`,
+    );
+  }
+  for (const h of r.hubs) {
+    console.error(
+      `\ntext-dependents: hub ${h.reader} lifts the changed text and ${h.importingTests} tests import it, ` +
+        "so only the tests named for it run; CI's `test` job runs the rest",
     );
   }
   if (r.ambiguous.length > 0) {

@@ -1442,6 +1442,12 @@ export interface SplitDemotionDecision {
   demote: boolean;
   /** One sentence, for the annotation. */
   reason: string;
+  /**
+   * #4340: true when a thread that holds this finding's key, alone or shared,
+   * carries a pipeline-account `split to #N` reply. A kept-blocking finding
+   * prints `reason` only then, so a round with no split attempt reads as before.
+   */
+  splitReplied?: boolean;
 }
 
 export type SplitDemotionGate = (finding: unknown) => SplitDemotionDecision;
@@ -2340,10 +2346,90 @@ function threadFirstLine(body: unknown): string {
  */
 export function owingLine(
   thread: { id?: string | null; path?: string | null; line?: number | null; body: unknown },
-  form: OwingThread["form"],
+  form: OwingThread["form"] | `resolve (${string})`,
 ): string {
   const where = thread.path ? `${thread.path}${thread.line ? `:${thread.line}` : ""}` : "(no path)";
   return `${thread.id ?? "(no id)"} ${where} ${threadFirstLine(thread.body)} ${form}`;
+}
+
+/**
+ * #4289 (CRC-B8): every finding thread that still blocks the merge, one line
+ * each, from the one reading `owedReplies` makes.
+ *
+ * A thread owing a reply prints its form (`reply`, `population`). A finding
+ * thread that owes none but is still open prints `resolve (...)`: main requires
+ * conversation resolution, so a thread answered by the commit that removed its
+ * cited line (CRC-B18, `removed`) or already replied to stays a blocker until it
+ * is resolved. An empty `lines` is the only reading `no thread owes a reply`
+ * may be printed from. A thread whose resolution was not read is UNMEASURED,
+ * never absent from the list. The status job's log and `ai-review-reply --list`
+ * both print these lines, so the two cannot disagree.
+ */
+export type OpenFindingLines =
+  | { status: "MEASURED"; lines: string[] }
+  | { status: "UNMEASURED"; reason: string };
+
+/**
+ * #4411 (CRC-B8): every finding thread on the PR, in posting order, with the
+ * state `openFindingLines` would give it: `owes` (a reply is still owed),
+ * `resolve` (answered, still open) or `resolved`. `index` counts finding
+ * threads only, from 1, so a worker holding "finding N" can name its thread.
+ * `openFindingLines` is this reading with the `resolved` ones dropped, so the
+ * two cannot disagree. A thread whose body or resolution was not read is
+ * UNMEASURED, never `resolved`.
+ */
+export type FindingThreadState = "owes" | "resolve" | "resolved";
+export interface FindingThreadEntry {
+  index: number;
+  thread: AnsweredThread;
+  state: FindingThreadState;
+  /** The line `openFindingLines` prints for it; empty for `resolved`. */
+  line: string;
+}
+export type FindingThreadsReading =
+  | { status: "MEASURED"; entries: FindingThreadEntry[] }
+  | { status: "UNMEASURED"; reason: string };
+
+export function findingThreadStates(threads: readonly AnsweredThread[], citedText?: CitedTextReader): FindingThreadsReading {
+  const reading = owedReplies(threads, citedText);
+  if (reading.status === "UNMEASURED") return { status: "UNMEASURED", reason: reading.reason };
+  const owing = new Map(reading.owing.map(o => [o.index, o.form] as const));
+  const removed = new Map((reading.removed ?? []).map(r => [r.index, r.commit] as const));
+  const entries: FindingThreadEntry[] = [];
+  for (const [index, t] of threads.entries()) {
+    const form = owing.get(index);
+    if (form !== undefined) {
+      entries.push({ index: entries.length + 1, thread: t, state: "owes", line: owingLine(t, form) });
+      continue;
+    }
+    // A thread whose body was not read cannot be shown not to be a finding.
+    if (typeof t.body !== "string") return { status: "UNMEASURED", reason: `thread ${t.id ?? `#${index}`} carried no body` };
+    const body = t.body;
+    const finding =
+      body.includes(`<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `) || body.includes(`<!-- ${AI_REVIEW_THREAD_UNKEYED_MARKER} -->`);
+    if (!finding) continue;
+    if (typeof t.isResolved !== "boolean") {
+      return { status: "UNMEASURED", reason: `whether thread ${t.id ?? `#${index}`} is resolved was not read` };
+    }
+    if (t.isResolved) {
+      entries.push({ index: entries.length + 1, thread: t, state: "resolved", line: "" });
+      continue;
+    }
+    const commit = removed.get(index);
+    entries.push({
+      index: entries.length + 1,
+      thread: t,
+      state: "resolve",
+      line: owingLine(t, commit === undefined ? "resolve (answered)" : `resolve (answered by ${commit.slice(0, 7)})`),
+    });
+  }
+  return { status: "MEASURED", entries };
+}
+
+export function openFindingLines(threads: readonly AnsweredThread[], citedText?: CitedTextReader): OpenFindingLines {
+  const reading = findingThreadStates(threads, citedText);
+  if (reading.status === "UNMEASURED") return reading;
+  return { status: "MEASURED", lines: reading.entries.filter(e => e.state !== "resolved").map(e => e.line) };
 }
 
 /** The annotation title an unanswered finding is warned under (CRC-B8). */
@@ -2375,6 +2461,8 @@ export interface AnsweredThread extends PopulationThread {
   id?: string | null;
   path?: string | null;
   line?: number | null;
+  /** #4289: GitHub's `isResolved`. Absent or null: the query did not say. */
+  isResolved?: boolean | null;
 }
 
 /** What was read about the head's `AI Review` runs and the ledger. */
@@ -2417,6 +2505,20 @@ function cutDescription(text: string): string {
 }
 
 /**
+ * A description whose last words are a remedy (#4499): `lead + variable + remedy`
+ * when that fits the cap, otherwise only `variable` is shortened, ending in "…",
+ * so the remedy stays whole. Only a lead and remedy with no room left fall back
+ * to the cut from the end.
+ */
+export function describeWithRemedy(lead: string, variable: string, remedy: string): string {
+  const whole = `${lead}${variable}${remedy}`;
+  if (whole.length <= AI_REVIEW_ANSWERED_DESCRIPTION_MAX) return whole;
+  const room = AI_REVIEW_ANSWERED_DESCRIPTION_MAX - lead.length - remedy.length - 1;
+  if (room < 0) return cutDescription(whole);
+  return `${lead}${variable.slice(0, room)}…${remedy}`;
+}
+
+/**
  * ADR-045 row 1 (#3574): the commit status that holds the LAST round's finding
  * threads to an answer.
  *
@@ -2446,7 +2548,7 @@ function cutDescription(text: string): string {
 export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   const err = (what: string): AnsweredDecision => ({ write: true, state: "error", description: cutDescription(what) });
   if (input.threads === null) {
-    return err(`Review threads not read: ${input.threadsReason ?? "unknown reason"}. Re-run to clear.`);
+    return { write: true, state: "error", description: describeWithRemedy("Review threads not read: ", input.threadsReason ?? "unknown reason", ". Re-run to clear.") };
   }
 
   // #3848: one decision, `owedReplies`, for the status, the job log and
@@ -2488,10 +2590,17 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
     if (completedConclusions.length === 0) return err("No AI Review run finished on this head. Push, or re-run the review.");
     // #4022: a ledger that was not read is not a ledger with no round. Say which.
     if (completedConclusions.includes("success") && input.head.ledgerUnread) {
-      return err(`AI Review ledger not read: ${input.head.ledgerUnread}. Re-run to clear.`);
+      return { write: true, state: "error", description: describeWithRemedy("AI Review ledger not read: ", input.head.ledgerUnread, ". Re-run to clear.") };
     }
-    if (completedConclusions.includes("success")) return err("AI Review ended success but no review ran (no measured round). Re-run the review.");
-    return err(`No review covered this head: AI Review ${[...new Set(completedConclusions)].join(", ")}. Re-run the review.`);
+    // #4483: a re-run replays the same merge commit, so the remedy is a fresh round
+    // from an unchanged-diff push (what the job's error and pr-watch already say).
+    const remedy = "Push an unchanged-diff commit; a re-run replays the same merge commit.";
+    if (completedConclusions.includes("success")) return err(`AI Review ended success but no review ran (no measured round). ${remedy}`);
+    return {
+      write: true,
+      state: "error",
+      description: describeWithRemedy("No review covered this head: AI Review ", [...new Set(completedConclusions)].join(", "), `. ${remedy}`),
+    };
   }
 
   // CRC-B18: say which commit answered a thread nobody replied to.
@@ -3515,6 +3624,12 @@ function readPayload(
           );
           return;
         }
+        // #4340 (CRC-N4): the gate kept the finding blocking although a split
+        // reply names its thread. Say why, in the gate's own words, so the
+        // shepherd can fix the reply or ask for a ruling.
+        if (split.splitReplied === true) {
+          detail.push(`finding ${i} was not split: ${split.reason}`);
+        }
       }
       blocking.push(item);
       // Tagged through the same binding every other render uses. By here the
@@ -3685,7 +3800,11 @@ export function repoPathSpelling(value: unknown): string | null {
   p = out.join("/");
   if (p === "") return null;
 
-  return /^(?:[\w.@+-]+\/)*[\w.@+-]+$/.test(p) ? p : null;
+  // `~` is allowed INSIDE a segment (rungate's own claim files are named
+  // `w~4211-x.json`, #4302), but a segment that is only `~`, or a path opening
+  // with `~/`, reads as a home directory and stays refused. Kept identical to
+  // the pattern in `lib/repo-path.ts`; a test pins that they agree.
+  return /^(?:(?!~\/)[\w.@+~-]+\/)*(?!~$)[\w.@+~-]+$/.test(p) ? p : null;
 }
 
 /** What a changed-file list reduced to, split by whether it could be read. */

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { execFileSync, spawnSync } from 'child_process';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
+import { cpSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from 'fs';
 import { tmpdir } from 'os';
 import { join } from 'path';
 import { preCommitHookScript } from '../../lib/scaffold/steps';
@@ -34,8 +34,19 @@ import { freshenBase, generatorTreeIsCurrent, hooksDirIsForeign, installHook } f
  */
 
 const REPO_ROOT = join(import.meta.dir, '..', '..');
-const HOOK = join(REPO_ROOT, 'hooks', 'HookCurrency.hook.ts');
-const hookSource = readFileSync(HOOK, 'utf-8');
+const HOOK_SOURCE_PATH = join(REPO_ROOT, 'hooks', 'HookCurrency.hook.ts');
+const hookSource = readFileSync(HOOK_SOURCE_PATH, 'utf-8');
+/**
+ * The hook the cases RUN: the snapshot's copy (#4348). The hook takes its
+ * generator from its own location (`defaultGeneratorRoot()`), and refuses a
+ * generator whose lib/, scripts/ or package.json has an uncommitted change
+ * (`generatorTreeIsCurrent`). Run from the checkout under test, the three
+ * #3729 reinstall cases went red on any dirty working tree, which is exactly
+ * the state agent-test runs in before a commit.
+ */
+let HOOK = HOOK_SOURCE_PATH;
+/** The clean generator the hook runs from: the working tree's bytes, committed. */
+let SNAPSHOT = '';
 const settings = JSON.parse(readFileSync(join(REPO_ROOT, '.claude', 'settings.json'), 'utf-8'));
 const registry = JSON.parse(
   readFileSync(join(REPO_ROOT, '.claude', 'rungate', 'hooks.json'), 'utf-8'),
@@ -48,7 +59,24 @@ let CURRENT = '';
 beforeAll(() => {
   FIX = mkdtempSync(join(tmpdir(), 'hook-currency-session-'));
   CURRENT = preCommitHookScript(FIX);
-});
+
+  // The generator snapshot: a committed copy of this working tree's hooks/,
+  // lib/, scripts/ and package.json, so the cases exercise the bytes under
+  // test (uncommitted edits included) from a generator that is itself clean.
+  SNAPSHOT = join(FIX, 'generator-snapshot');
+  mkdirSync(SNAPSHOT, { recursive: true });
+  for (const entry of ['hooks', 'lib', 'scripts', 'package.json']) {
+    cpSync(join(REPO_ROOT, entry), join(SNAPSHOT, entry), { recursive: true });
+  }
+  symlinkSync(join(REPO_ROOT, 'node_modules'), join(SNAPSHOT, 'node_modules'));
+  git(SNAPSHOT, ['init', '-q', '-b', 'main']);
+  git(SNAPSHOT, ['config', 'user.email', 't@example.com']);
+  git(SNAPSHOT, ['config', 'user.name', 'T']);
+  writeFileSync(join(SNAPSHOT, '.git', 'info', 'exclude'), 'node_modules\n');
+  git(SNAPSHOT, ['add', '-A']);
+  git(SNAPSHOT, ['commit', '-q', '-m', 'snapshot of the working tree']);
+  HOOK = join(SNAPSHOT, 'hooks', 'HookCurrency.hook.ts');
+}, 60_000);
 afterAll(() => {
   if (FIX) rmSync(FIX, { recursive: true, force: true });
 });
@@ -79,8 +107,15 @@ function repo(name: string, preCommit: string | null): string {
 }
 
 /** The hook, run the way a session runs it: from inside the project. */
-function runHook(cwd: string, env: Record<string, string> = {}) {
-  const r = spawnSync('bun', [HOOK], { cwd, encoding: 'utf-8', env: { ...process.env, ...env } });
+function runHook(
+  cwd: string,
+  env: Record<string, string> = {},
+  session: NodeJS.ProcessEnv = process.env,
+) {
+  // A session's opt-in to the folder sync (#3067) would run it against every
+  // fixture, which has no HEAD commit and prints a line no case asks about.
+  const { RUNGATE_FOLDER_SYNC: _optIn, ...inherited } = session;
+  const r = spawnSync('bun', [HOOK], { cwd, encoding: 'utf-8', env: { ...inherited, ...env } });
   return { code: r.status, out: r.stdout ?? '', err: r.stderr ?? '' };
 }
 
@@ -181,6 +216,31 @@ describe('#879: a stale hook produces the message and a current one does not', (
 const CURRENT_TREE = { RUNGATE_HOOK_REFRESH_BASE: 'HEAD' };
 
 describe('#3729: a stale managed hook is reinstalled at session start', () => {
+  test('#4348 precondition: the generator the hook runs from is clean, whatever state the checkout is in', () => {
+    // Named once here, so a dirty generator is one red and not three unrelated
+    // ones. Pointed at REPO_ROOT this is non-null whenever the checkout has an
+    // uncommitted edit under lib/, scripts/ or package.json.
+    expect(generatorTreeIsCurrent(SNAPSHOT, 'HEAD')).toBeNull();
+    expect(HOOK.startsWith(SNAPSHOT), 'the cases run the checkout\'s hook, not the snapshot\'s').toBe(true);
+  });
+
+  test('#4348: a session\'s RUNGATE_FOLDER_SYNC opt-in does not reach the fixtures', () => {
+    const dir = repo('folder-sync-optin', CURRENT);
+    // The control: the variable, passed straight through, DOES print the line,
+    // so its absence from runHook's output is the filter and not a quiet hook.
+    const control = spawnSync('bun', [HOOK], {
+      cwd: dir,
+      encoding: 'utf-8',
+      env: { ...process.env, ...CURRENT_TREE, RUNGATE_FOLDER_SYNC: 'true' },
+    });
+    expect(control.stdout ?? '', 'the control never ran the folder sync').toMatch(/Folder sync/);
+
+    // `session` stands for the environment of a session that opted in.
+    const r = runHook(dir, { ...CURRENT_TREE }, { ...process.env, RUNGATE_FOLDER_SYNC: 'true' });
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).not.toMatch(/Folder sync/);
+  });
+
   test('a stale pre-push and pre-commit are rewritten to the generator output, and said so', () => {
     // #3732 changed only the generator; the copy git runs stayed on its old
     // text, dated 2026-11-07, and printed the whole suite on every push. The

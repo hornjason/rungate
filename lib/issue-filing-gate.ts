@@ -97,6 +97,7 @@
 
 import { appendFileSync, existsSync, mkdirSync, readFileSync, renameSync, statSync, writeFileSync } from "fs";
 import { homedir } from "os";
+import { spawnSync } from "child_process";
 import { commandNamesHook } from "./hook-trees";
 import { dirname, join, resolve } from "path";
 
@@ -139,6 +140,7 @@ import {
   apiRestFields,
   clauses,
   filingDirectory,
+  commandArguments,
   createsIssue,
   flagValues,
   graphqlDocument,
@@ -147,12 +149,14 @@ import {
   unreadableFiling,
 } from "./issue-create-override";
 import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
+import { readFences } from "./markdown-fence";
 import { readSuccessDoc, successClaimNumbers, UNREADABLE as SUCCESS_UNREADABLE } from "./success-doc";
 import { asIssueFiles, attachFileComments, declaredFiles, type IssueComment as FileComment, markerLines, needsCommentRead, overlapNote } from "./issue-file-overlap";
 import { gitSource, plannedFiling, type PlanSource } from "./filing-plan";
 import { resolveShipPolicy, type ShipPolicy } from "./ship-mode";
 import {
   CommittedConfigUnreadable,
+  COMMITTED_READ_TIMEOUT_MS,
   committedConfig,
   gitCommittedFiles,
   readCommittedConfig,
@@ -347,12 +351,83 @@ function claimNumbers(claims: ClaimReading): number[] {
   return [];
 }
 
-/** A SUCCESS.md's text, or `null` for none, as a claim reading — #2317. */
-export function claimsIn(text: string | null): ClaimReading {
+/**
+ * The claim numbers an ACCEPTED ADR proposes under `### Claim <N> —` headings
+ * (#4450). An ADR whose front matter `status:` is anything but `accepted`
+ * (`proposed`, `superseded`, absent) adds nothing, and a heading inside a
+ * fenced code block is an example, not a claim.
+ */
+export function acceptedAdrClaimNumbers(adrTexts: readonly string[]): number[] {
+  const found = new Set<number>();
+  for (const text of adrTexts) {
+    const front = /^---\r?\n([\s\S]*?)\r?\n---/.exec(text);
+    if (front === null || !/^status:\s*["']?accepted["']?\s*$/m.test(front[1]!)) continue;
+    const lines = text.slice(front[0].length).split("\n");
+    const { roles } = readFences(lines);
+    lines.forEach((line, i) => {
+      if (roles[i] !== "prose") return;
+      const m = /^###[ \t]+Claim[ \t]+(\d+)[ \t]*[—–-]/.exec(line);
+      if (m !== null) found.add(Number(m[1]));
+    });
+  }
+  return [...found].sort((a, b) => a - b);
+}
+
+/**
+ * A SUCCESS.md's text, or `null` for none, as a claim reading — #2317.
+ *
+ * `adrTexts` are the ADRs on the committed tree (#4450). The claims an
+ * accepted one proposes that SUCCESS.md does not yet state also count, because
+ * the filing that writes them into SUCCESS.md (`create-success`) could
+ * otherwise never be filed: it moves no claim SUCCESS.md holds. Once
+ * SUCCESS.md states Claim N the ADR adds nothing for N. An absent or
+ * unreadable SUCCESS.md keeps its reading.
+ */
+export function claimsIn(text: string | null, adrTexts: readonly string[] = []): ClaimReading {
   if (text === null) return { kind: "absent" };
   if (text === SUCCESS_UNREADABLE) return { kind: "unreadable" };
-  const numbers = successClaimNumbers(text);
+  const own = successClaimNumbers(text);
+  const proposed = acceptedAdrClaimNumbers(adrTexts).filter(n => !own.includes(n));
+  const numbers = [...own, ...proposed].sort((a, b) => a - b);
   return numbers.length === 0 ? { kind: "unwritten" } : { kind: "claims", numbers };
+}
+
+/**
+ * Every `docs/adr/*.md` on the commit the remote's `main` names, as text
+ * (#4450). Read at the same anchor as the committed config, never the working
+ * tree: an agent could otherwise write itself an accepted ADR. An anchor that
+ * could not be read yields none, so the claim set stays SUCCESS.md's alone.
+ */
+export function committedAdrTexts(root: string, anchor: RemoteMain): string[] {
+  if ("unread" in anchor) return [];
+  const listed = spawnSync("git", ["-C", root, "ls-tree", "-r", "--name-only", anchor.sha, "--", "docs/adr"], {
+    encoding: "utf-8",
+    timeout: COMMITTED_READ_TIMEOUT_MS,
+  });
+  if (listed.error !== undefined || listed.status !== 0) return [];
+  const paths = String(listed.stdout ?? "").split("\n").filter(p => /^docs\/adr\/[^/]+\.md$/.test(p));
+  if (paths.length === 0) return [];
+  const r = spawnSync("git", ["-C", root, "cat-file", "--batch"], {
+    input: paths.map(p => `${anchor.sha}:${p}`).join("\n") + "\n",
+    timeout: COMMITTED_READ_TIMEOUT_MS,
+    maxBuffer: 64 * 1024 * 1024,
+  });
+  if (r.error !== undefined || r.status !== 0 || !Buffer.isBuffer(r.stdout)) return [];
+  const out = r.stdout;
+  const texts: string[] = [];
+  let at = 0;
+  for (let i = 0; i < paths.length; i++) {
+    const eol = out.indexOf(0x0a, at);
+    if (eol === -1) break;
+    const header = out.subarray(at, eol).toString("utf-8");
+    at = eol + 1;
+    if (header.endsWith(" missing") || header.endsWith(" ambiguous")) continue;
+    const size = Number(header.split(" ")[2]);
+    if (!Number.isInteger(size) || size < 0) break;
+    texts.push(out.subarray(at, at + size).toString("utf-8"));
+    at += size + 1;
+  }
+  return texts;
 }
 
 /** How a refusal spells the claims a reading accepts: `1-3` when contiguous, else a list. */
@@ -434,7 +509,8 @@ export const FILINGS_PER_RUN = 1;
  * `ship.mode: "direct"` already means *stabilising RunGate and clearing the
  * backlogs, until we get RunGate under control* — declared 2026-10-19, with
  * its own `since` and `reason`. That is the same condition Jason stated, so
- * the raise ENDS when the project goes back to `"harness"` rather than when
+ * the raise ENDS when the project deletes its `ship` block (the `"harness"`
+ * mode it once went back to is retired, ADR-051) rather than when
  * somebody remembers to lower a constant. A dated expiry would have to be
  * guessed, and an expired one is read as a bug rather than a policy.
  *
@@ -485,7 +561,18 @@ export const FILINGS_PER_RUN_DIRECT = 12;
  * agree*. Both call sites that consult the cap take the number from here.
  */
 export function filingsPerRun(policy: ShipPolicy): number {
-  return policy.mode === "direct" ? FILINGS_PER_RUN_DIRECT : FILINGS_PER_RUN;
+  return earnsRaisedAllowance(policy) ? FILINGS_PER_RUN_DIRECT : FILINGS_PER_RUN;
+}
+
+/**
+ * Whether the policy EARNS the raised allowance: a project that wrote
+ * `ship.mode: "direct"`. With the harness mode gone (ADR-051) an absent
+ * `ship` block resolves to a direct policy marked `implied`, and that one
+ * keeps the strict cap: the raise is a declaration somebody made, and a
+ * consumer that never wrote one must not receive it by a default changing.
+ */
+export function earnsRaisedAllowance(policy: ShipPolicy): boolean {
+  return policy.mode === "direct" && policy.implied !== true;
 }
 
 /**
@@ -627,7 +714,7 @@ export function filingsPerRunFor(
       return { cap: FILINGS_PER_RUN, unreadable: true, unreadableSource: FILING_CAP_OVERRIDE_SOURCE, direct: false };
     }
     const policy = resolveShipPolicy(config);
-    return { cap: filingsPerRun(policy), unreadable: false, direct: policy.mode === "direct" };
+    return { cap: filingsPerRun(policy), unreadable: false, direct: earnsRaisedAllowance(policy) };
   } catch (e) {
     // #1964: a committed config that could not be read is named, not merely
     // strict. `ref` means no revision resolved; `content` means the commit
@@ -2057,19 +2144,34 @@ export const PROVABLY_UNSENT_ERROR = new RegExp(
     String.raw`must provide \`?--title\`? and \`?--body\``,
     String.raw`accepts \d+ arg\(s\), received \d+`,
     String.raw`unknown command "`,
+    // gh resolves `--label` names before it creates the issue (#4384).
+    String.raw`could not add label: '[^'\n]*' not found`,
   ].join("|"),
 );
 
 /**
- * Whether a Bash command is one simple invocation, so its failure IS its
+ * Whether a Bash command is one simple invocation (or `(cd <dir> && <one
+ * create>)`, see `SUBSHELL_CD_CREATE`), so its failure IS its
  * `gh issue create`'s. Any chaining, pipe, redirection, substitution, newline
  * or backslash fails closed — including one inside a quoted title, which costs
  * that command its release and nothing else. Absent text is not plain.
  */
 export function isPlainCommand(command: string | null | undefined): boolean {
   if (typeof command !== "string" || command.trim() === "") return false;
-  return !/[;&|<>`\\\n\r]|\$\(/.test(command);
+  const inner = SUBSHELL_CD_CREATE.exec(command)?.[1];
+  const text = inner ?? command;
+  return !/[;&|<>`\\\n\r]|\$\(/.test(text);
 }
+
+/**
+ * `(cd <dir> && gh issue create …)`: the form the kit's filing helper prints (#4384).
+ * A subshell of exactly one `cd` to a literal directory and one create joined by
+ * `&&`: the cd's failure ends the subshell before the create runs, so a failure
+ * is still the create's or proves nothing was sent. Capture 1 is the create,
+ * which `isPlainCommand` then checks like any other command; anything around
+ * the subshell, or inside it besides these two, does not match.
+ */
+const SUBSHELL_CD_CREATE = /^\s*\(\s*cd\s+(?:"[^"$`\\\n]*"|'[^'\n]*'|[^\s;&|<>()$`\\'"]+)\s+&&\s+(gh issue create\b[^\n]*)\)\s*$/;
 
 /**
  * The intents a `tool_use_id` reserved that nothing has released yet.
@@ -2308,7 +2410,7 @@ export function releaseCommandIntents(
     failed: boolean;
     interrupted?: boolean;
     output: string | null | undefined;
-    /** The Bash command text. Released only when it is one plain `gh issue create` (see `isPlainCommand`). */
+    /** The Bash command text. Released only when it is one plain `gh issue create`, bare or as `(cd <dir> && gh issue create …)` (see `isPlainCommand`). */
     command?: string | null;
   },
   io: { readLedger: () => FilingLedgerRow[] | null; append: (row: FilingLedgerRow) => boolean },
@@ -4929,6 +5031,11 @@ export async function filingGate(
      */
     readConfigAt?: CommittedFiles;
     /**
+     * The ADR texts the claim set adds accepted ADRs' proposed claims from
+     * (#4450). Injectable; the default reads `docs/adr` at the remote's `main`.
+     */
+    readAdrTexts?: () => string[];
+    /**
      * The repository's trailing-day opened and closed issue counts, for the
      * net-growth ceiling (#2086). Injectable for the reason `readExisting`
      * is — the live one, `readNetGrowth`, talks to GitHub. Only called when
@@ -5027,7 +5134,7 @@ export async function filingGate(
   const overrideLabel = filingOverrideLabelFor(() => readFilingOverrideLabel(root));
   // #2317: the claims THIS repository states, read once per command. A
   // consumer names its own claims, not this package's seven.
-  const claims = claimsIn(readSuccessDoc(root));
+  const claims = claimsIn(readSuccessDoc(root), options.readAdrTexts?.() ?? committedAdrTexts(root, anchor()));
   // #3053: the criterion ids THIS checkout's specs state, swept once per
   // command — the same sweep the board's `criteria-named` reads. The origin
   // is read only when a clause names a `--repo`, and at most once.
@@ -5838,6 +5945,10 @@ export async function filingGate(
   const blocking = refusals.length > 0;
   const clean = rows.filter(r => r.emitted);
   if (blocking && clean.length > 0) refusals.push(cleanClauseNote(clean, rows.length));
+  if (blocking) {
+    const unrun = unrunClauseNote(cmd);
+    if (unrun !== null) refusals.push(unrun);
+  }
   const recorded = blocking ? markBlockedCommand(rows) : rows;
 
   // Whatever the verdict, say what the comparison set lost on the way in.
@@ -6025,6 +6136,34 @@ export function cleanClauseNote(clean: readonly FilingLedgerRow[], total: number
     "",
     ...clean.map(r => `  - ${r.title}`),
   ].join("\n");
+}
+
+/** How much of the first unrun clause the note quotes (#4474). */
+const UNRUN_CLAUSE_CHARS = 80;
+
+/**
+ * The command's other clauses, named inside the refusal that blocks it (#4474).
+ *
+ * A hook refuses the whole Bash command, so an edit chained before the filing
+ * (`perl -pi … <file>; gh issue create --body-file <file>`) never ran either,
+ * and the refusal never said so. A shepherd re-read the same unedited body
+ * file four times. `null` when every clause is a filing or a `cd`: a skipped
+ * `cd <dir>` changes nothing the filing reads, and `cd <dir> && gh issue
+ * create` is the form `helm-file.ts` prints.
+ */
+export function unrunClauseNote(cmd: string): string | null {
+  // A wrapper (`bash -c '…'`, `eval …`) is listed by `clauses` beside the
+  // clauses inside it, so it is skipped: its inner clauses are the ones that
+  // did not run, and the wrapper itself may be the filing.
+  const unrun = clauses(cmd).filter(
+    tokens => !createsIssue(tokens) && tokens[0] !== "cd" && commandArguments(tokens).length === 0,
+  );
+  if (unrun.length === 0) return null;
+  return (
+    `[FindingArbiter] The whole Bash command was refused, so its other ${unrun.length} command(s) ` +
+    `did not run either: ${unrun[0].join(" ").slice(0, UNRUN_CLAUSE_CHARS)}. ` +
+    "If one of them edits the body file, run it on its own first, then re-run the filing."
+  );
 }
 
 /**

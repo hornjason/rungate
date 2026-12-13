@@ -16,7 +16,11 @@
  *
  *   merged           exit 0   the pull request merged
  *   red              exit 1   a required check failed (named; any check when none is
- *                             required): fix, push, pin again
+ *                             required): fix, push, pin again. A failed
+ *                             `ai-review-answered` owes replies, not code: its line
+ *                             says reply on each thread, do not push. That status
+ *                             reads as still counting for 5 minutes after a
+ *                             person's reply newer than it (#4172)
  *   closed           exit 2   closed without merging
  *   blocked          exit 3   cannot merge until you act (a conflict), or the wait
  *                             could not be measured (draft, behind its base, timeout,
@@ -60,16 +64,39 @@ export interface Reading {
   requiredUnreadable?: boolean;
   /** Login of every reviewer whose latest review requests changes. */
   changesRequested: string[];
+  /** Each status's description and time (ms): a check run has neither. Read so a stale `ai-review-answered` failure can be told from a standing one (#4172). */
+  statusInfo?: Record<string, { description: string; at: number }>;
+  /** Time (ms) of the newest review-comment reply from a non-Bot account; null when none. Read only while `ai-review-answered` fails. */
+  latestReply?: number | null;
+  /** Why the replies could not be read; set only when the read failed. */
+  repliesUnreadable?: string;
 }
 
-/** One verdict for one reading, or null while the wait should go on. `heldBefore`: the previous reading was already held. */
-export function classify(r: Reading, heldBefore: boolean): { state: State; reason: string; held: boolean } | { state: null; held: boolean } {
+/** The status `ai-review-answered` re-counts on every review-comment reply (#4172). */
+export const ANSWERED = "ai-review-answered";
+/** How long after a person's reply an older `ai-review-answered` failure reads as the recount still running. */
+export const RECOUNT_WINDOW_MS = 5 * 60_000;
+
+/** The red reason for one failed check; `ai-review-answered` says reply, not push. */
+function failedReason(r: Reading, n: string, alone = true): string {
+  // `error` is the workflow's own failure to read the replies, which owes no reply: it keeps the plain line.
+  if (n !== ANSWERED || r.checks[n] !== "failure") return `${n} (${r.checks[n]})`;
+  const why = r.repliesUnreadable ? `the replies could not be read: ${r.repliesUnreadable}` : r.statusInfo?.[n]?.description;
+  // Beside another red check (ai-review's blocking finding included) a push may be owed: only the replies are said.
+  return `${n} (${r.checks[n]}${why ? `: ${why}` : ""}): reply on each thread${alone ? ", do not push" : ""}`;
+}
+
+/** One verdict for one reading, or null while the wait should go on. `heldBefore`: the previous reading was already held. `now`: ms, for the recount window. */
+export function classify(r: Reading, heldBefore: boolean, now: number = Date.now()): { state: State; reason: string; held: boolean } | { state: null; held: boolean } {
   if (r.pr.merged) return { state: "merged", reason: `head ${r.pr.head_sha.slice(0, 7)}`, held: false };
   if (r.pr.state === "closed") return { state: "closed", reason: "closed without merging", held: false };
   // A partial required set must not hide a failing check the unread source requires: any failing check is red then.
   const watched = r.required.length && !r.requiredUnreadable ? r.required : Object.keys(r.checks);
-  const failed = watched.filter(n => BAD.includes(r.checks[n] ?? ""));
-  if (failed.length) return { state: "red", reason: failed.map(n => `${n} (${r.checks[n]})`).join(", "), held: false };
+  // A failure older than a person's reply is the count before that reply: it is being redone, for 5 minutes (#4172).
+  const at = r.statusInfo?.[ANSWERED]?.at;
+  const recounting = r.latestReply != null && at !== undefined && at < r.latestReply && now - r.latestReply < RECOUNT_WINDOW_MS;
+  const failed = watched.filter(n => BAD.includes(r.checks[n] ?? "") && !(n === ANSWERED && recounting));
+  if (failed.length) return { state: "red", reason: failed.map(n => failedReason(r, n, failed.length === 1)).join(", "), held: false };
   if (r.pr.mergeable_state === "dirty") return { state: "blocked", reason: `merge conflict with ${r.pr.base_ref}: rebase`, held: false };
   const green = watched.length > 0 && watched.every(n => PASS.includes(r.checks[n] ?? ""));
   // A requested change holds only a merge GitHub itself reports blocked; on a clean one it is not a hold.
@@ -133,12 +160,24 @@ export function read(repo: string, pr: number, gh: Gh): Reading | { unreadable: 
   const classic = get([`repos/${repo}/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
   const rules = get(["--paginate", "--slurp", `repos/${repo}/rules/branches/${j.base.ref.split("/").map(encodeURIComponent).join("/")}`]);
   const req = reduceRequired(classic, rules);
+  const checks = reduceChecks(runs.pages, sts.pages);
+  // The replies matter only to a failing `ai-review-answered`: one more read, then, and never on a green wait (#4172).
+  let latestReply: number | null | undefined;
+  let repliesUnreadable: string | undefined;
+  if (checks[ANSWERED] === "failure") {
+    const cm = pages([`repos/${repo}/pulls/${pr}/comments?per_page=100`]);
+    if ("err" in cm) repliesUnreadable = cm.err;
+    else latestReply = reduceReplies(cm.pages);
+  }
   return {
     pr: { state: j.state, merged: j.merged, mergeable_state: j.mergeable_state, head_sha: head, base_ref: j.base.ref },
-    checks: reduceChecks(runs.pages, sts.pages),
+    checks,
     required: req.required,
     requiredUnreadable: req.unreadable,
     changesRequested: reduceReviews(rv.pages),
+    statusInfo: reduceStatusInfo(sts.pages),
+    latestReply,
+    repliesUnreadable,
   };
 }
 
@@ -154,6 +193,29 @@ export function reduceChecks(runPages: unknown[], statusPages: unknown[]): Recor
   const checks: Record<string, string> = {};
   for (const [n, vs] of per) checks[n] = vs.find(v => BAD.includes(v)) ?? (vs.some(v => !PASS.includes(v)) ? "pending" : vs[0]);
   return checks;
+}
+
+/** Each status context's description and time (ms); the newest entry per context wins. */
+export function reduceStatusInfo(statusPages: unknown[]): Record<string, { description: string; at: number }> {
+  const info: Record<string, { description: string; at: number }> = {};
+  for (const s of rowsOf(statusPages, "statuses")) {
+    const at = Date.parse(String(s.updated_at ?? s.created_at));
+    if (Number.isNaN(at)) continue;
+    const n = String(s.context);
+    if (!info[n] || at >= info[n].at) info[n] = { description: String(s.description ?? ""), at };
+  }
+  return info;
+}
+
+/** Time (ms) of the newest review-comment reply from an account that is not a `Bot` (the author test ai-review-answered uses); null when there is none. */
+export function reduceReplies(pages: unknown[]): number | null {
+  let latest: number | null = null;
+  for (const c of pages.flat() as Page[]) {
+    if (c.in_reply_to_id == null || (c.user as Page | undefined)?.type === "Bot") continue;
+    const at = Date.parse(String(c.created_at));
+    if (!Number.isNaN(at) && (latest === null || at > latest)) latest = at;
+  }
+  return latest;
 }
 
 /** Required check names from classic protection and from rulesets; either source failing leaves the set partial, so unreadable. */
@@ -207,7 +269,7 @@ export function wait(o: { repo: string; pr: number; maxMin: number }, io: Io): n
     else {
       lastErr = "";
       last = r;
-      const v = classify(r, held);
+      const v = classify(r, held, io.now());
       held = v.held;
       if (v.state) return say(v.state, v.reason);
     }

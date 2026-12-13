@@ -456,28 +456,3 @@ describe("#288 SC-876: initWorkflow persists priorWork and AC provenance", () =>
     expect(readRunMarker(d)).toBeTruthy();
   });
 });
-
-describe("#288 SC-874: ship.js's artefacts all land under the stamped directory", () => {
-  const shipSource = readFileSync(join(import.meta.dir, "..", "workflows", "ship.js"), "utf-8");
-
-  test("setup calls initWorkflow, which is what stamps the run", () => {
-    const setupAt = shipSource.indexOf("initWorkflow(sf, {");
-    expect(setupAt).toBeGreaterThan(-1);
-    expect(shipSource.indexOf("PHASE 4: IMPLEMENT")).toBeGreaterThan(setupAt);
-  });
-
-  test("priorWork reaches initWorkflow as a value the run measured", () => {
-    // ship.js always looked — discovery is upstream of setup — so `null` is
-    // the honest value here and the absent-key case belongs to callers that
-    // skip discovery. What #288 changed is that the field is now declared
-    // and persisted; it was passed and silently dropped for the whole life
-    // of this call.
-    expect(shipSource).toContain("const priorWorkArg = `priorWork: ${JSON.stringify(discovery.priorWork ?? null)}`");
-    const setup = shipSource.slice(
-      shipSource.indexOf("const priorWorkArg"),
-      shipSource.indexOf("writeACs(sf,"),
-    );
-    expect(setup, "the computed argument never reaches the initWorkflow call")
-      .toContain("${priorWorkArg},");
-  });
-});

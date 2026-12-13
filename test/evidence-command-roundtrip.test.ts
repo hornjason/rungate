@@ -1,5 +1,5 @@
 /**
- * Covers SC-2052, SC-2053, SC-2054, SC-2055, SC-2056 (HARNESS-STANDARD.md).
+ * Covers SC-2052, SC-2053, SC-2054, SC-2055 (HARNESS-STANDARD.md).
  *
  * #614 — an agent-authored evidence command loses every `$`.
  *
@@ -49,19 +49,14 @@ import {
   AC_PAYLOAD_ARGV_INDEX,
   acPayloadJson,
   acPayloadReadExpression,
-  acPayloadRecords,
   acPayloadShellArgument,
   recordEvidenceRewrite,
 } from "../lib/evidence-command-transport";
 import { autoPopulateACs } from "../gates/gate-executor";
 import { prevalidateEvidence } from "../lib/evidence-prevalidator";
 import { EvidenceMethodSchema } from "../gates/schema";
-import { structuralCut } from "../lib/source-slice";
-import { evidenceTransportBundle, workflowSecurityBundle } from "./helpers/ship-block";
 
 const REPO = join(import.meta.dir, "..");
-const SHIP = join(REPO, "workflows", "ship.js");
-const shipSource = readFileSync(SHIP, "utf-8");
 
 // ── the three forms, in one place ───────────────────────────────────────────
 
@@ -271,39 +266,6 @@ describe("#614 SC-2053: the execution boundary hands the runner the authored com
 // ── AC-3 / AC-4 ─────────────────────────────────────────────────────────────
 
 /**
- * ship.js cannot import (#69). The transport it runs is
- * `lib/evidence-command-transport.ts`'s own code, carried into
- * `workflows/ship.run.js` by the launch bundle (#2730, SC-2775 wave 6b); ship.js
- * holds no copy. The library and the bundled copy are run over one matrix, so
- * a bundling that changed what the code does is red.
- *
- * Module scope on purpose. If the bundle no longer carries the module this
- * throws and every test in the file fails to load, rather than skipping —
- * which would turn "the launch file lost its payload builder" into a quiet
- * green.
- */
-const launched = (() => {
-  const body = evidenceTransportBundle();
-  const fns = new Function(
-    `${body}\nreturn { acPayloadRecords, acPayloadJson, acPayloadShellArgument, acPayloadReadExpression, recordEvidenceRewrite, AC_PAYLOAD_ARGV_INDEX }`,
-  )();
-  for (const name of Object.keys(fns)) {
-    if (name === "AC_PAYLOAD_ARGV_INDEX") continue;
-    if (typeof fns[name] !== "function") {
-      throw new Error(`the launch bundle's transport does not define ${name} — the matrix would compare nothing`);
-    }
-  }
-  return fns as {
-    acPayloadRecords: typeof acPayloadRecords;
-    acPayloadJson: typeof acPayloadJson;
-    acPayloadShellArgument: typeof acPayloadShellArgument;
-    acPayloadReadExpression: typeof acPayloadReadExpression;
-    recordEvidenceRewrite: typeof recordEvidenceRewrite;
-    AC_PAYLOAD_ARGV_INDEX: number;
-  };
-})();
-
-/**
  * Every `$` in `word` that the shell would look at — that is, every one not
  * inside a single-quoted run.
  *
@@ -365,64 +327,6 @@ describe("#614 SC-2054: the payload builder, driven with a $1-bearing command", 
     expect(state.acs?.[0]?.statement, stdout).toBe("the run's own awk clause isn't dropped");
     expect(state.acs?.[0]?.evidenceMethod?.command, stdout).toBe(DOLLAR_FORMS["$1"]);
   });
-
-  test("the setup prompt and the fix-acs fallback both read the payload out of argv", () => {
-    // AC-4's count, over both `writeACs` call sites. The grep in the brief is
-    // the same question asked from a terminal.
-    const raw = [...shipSource.matchAll(/writeACs\([^\n]*\$\{JSON\.stringify\(discovery\.acs/g)];
-    expect(raw.map(m => m[0]), "an AC payload is still interpolated raw into shell text").toEqual([]);
-
-    const calls = [...shipSource.matchAll(/writeACs\(([^\n]*)\)/g)].map(m => m[1]);
-    expect(calls.length, "the setup prompt and its fix-acs fallback are both expected to call writeACs")
-      .toBeGreaterThanOrEqual(2);
-    for (const call of calls) {
-      expect(call, `a writeACs call does not read the payload out of argv: ${call}`)
-        .toContain("acPayloadReadExpression()");
-    }
-  });
-
-  test("every call site that reads argv also passes the payload as an argument", () => {
-    // A program reading `process.argv[1]` with nothing appended after the
-    // closing quote gets `undefined`, and `JSON.parse(undefined)` throws —
-    // loud, but only on a run. The pairing is a fact about the source, so it
-    // is read off the source.
-    // `\$\{…\}` so a function DECLARATION is never counted as a call site —
-    // a count that includes its own definition cannot be compared against
-    // anything.
-    const reads = [...shipSource.matchAll(/\$\{acPayloadReadExpression\(\)\}/g)].map(m => m.index!);
-    const args = [...shipSource.matchAll(/\$\{acPayloadShellArgument\(discovery\.acs\)\}/g)].map(m => m.index!);
-    expect(reads.length, "no call site reads the payload").toBeGreaterThanOrEqual(2);
-    expect(args.length, "no call site supplies the payload").toBe(reads.length);
-    for (let i = 0; i < reads.length; i++) {
-      expect(reads[i], "a call site supplies the payload before the program that reads it")
-        .toBeLessThan(args[i]);
-    }
-  });
-
-  test("the launch bundle's copy and the library agree on every form", () => {
-    const acs = acsWithDollarForms();
-    expect(launched.AC_PAYLOAD_ARGV_INDEX).toBe(AC_PAYLOAD_ARGV_INDEX);
-    expect(launched.acPayloadRecords(acs)).toEqual(acPayloadRecords(acs));
-    expect(launched.acPayloadJson(acs)).toBe(acPayloadJson(acs));
-    expect(launched.acPayloadShellArgument(acs)).toBe(acPayloadShellArgument(acs));
-    expect(launched.acPayloadReadExpression()).toBe(acPayloadReadExpression());
-
-    const a = { type: "COMMAND", command: "grep -c x lib | awk '{s+=$1}'" };
-    const b = { ...a };
-    expect(launched.recordEvidenceRewrite(a, "t", "echo 1")).toBe(recordEvidenceRewrite(b, "t", "echo 1"));
-    expect(a).toEqual(b);
-
-    // Repeated rewrites, so the first-form rule runs on the bundled copy too:
-    // one call on a fresh object agrees under any rule (#2730 review).
-    const c: Record<string, unknown> = { type: "COMMAND", command: "awk '{s+=$1}' a" };
-    const d: Record<string, unknown> = { ...c };
-    for (const [by, next] of [["first", "awk '{s+=$1}' b"], ["second", "awk '{s+=$1}' c"]]) {
-      launched.recordEvidenceRewrite(c as never, by, next);
-      recordEvidenceRewrite(d as never, by, next);
-    }
-    expect(c).toEqual(d);
-    expect(c.authoredCommand, "the bundled copy did not keep the first authored form").toBe("awk '{s+=$1}' a");
-  });
 });
 
 // ── AC-6 ────────────────────────────────────────────────────────────────────
@@ -471,22 +375,9 @@ describe("#614 SC-2055: rewrite provenance — both forms, at every rewriting si
     })).toThrow(/authoredCommand/);
   });
 
-  test("three rewriting sites record both forms, and each is named", () => {
-    // The count AC-6 asks for. Two are source positions in ship.js — they sit
-    // inside `runDiscovery` and cannot be called without running a discovery
-    // — and the third is EXECUTED above, at the boundary that matters most.
-    // The fourth, the pre-validator, is executed in its own case below.
-    const sites = [...shipSource.matchAll(/recordEvidenceRewrite\(ac\.evidenceMethod, '([^']+)'/g)]
-      .map(m => m[1]);
-    // discovery-path-normalize twice: once on the accepted path, and once on
-    // the rejected path before the screen records its refusal (#2733).
-    expect(sites.sort(), "a ship.js rewrite site assigns the command without recording the authored form")
-      .toEqual(["discovery-evidence-screen", "discovery-path-normalize", "discovery-path-normalize", "evidence-type-ratio"]);
-
-    // And nothing assigns or deletes the command behind the recorder's back.
-    const bare = [...shipSource.matchAll(/ac\.evidenceMethod\.command\s*=|delete\s+ac\.evidenceMethod\.command\b/g)];
-    expect(bare.map(m => m[0]), "a ship.js site still overwrites or deletes the command directly").toEqual([]);
-
+  test("the gate executor's rewrite site records both forms and assigns nothing behind the recorder", () => {
+    // The ship.js rewrite sites went with the ship workflow (#4217, ADR-051);
+    // this is the half of the old site count that never read it.
     const gateSource = readFileSync(join(REPO, "gates", "gate-executor.ts"), "utf-8");
     expect(gateSource).toContain('recordEvidenceRewrite(ac.evidenceMethod, "normalize-git-refs"');
     expect([...gateSource.matchAll(/ac\.evidenceMethod\.command\s*=/g)].map(m => m[0])).toEqual([]);
@@ -517,61 +408,6 @@ describe("#614 SC-2055: rewrite provenance — both forms, at every rewriting si
  * reason through `recordEvidenceRewrite`, the function that records a rewrite.
  */
 describe("#2733: a rejected evidence command is recorded on the AC, not deleted without a trace", () => {
-  /**
-   * ship.js's own normalisation block, run over one AC with the launch
-   * bundle's `validateEvidenceCommand` and `recordEvidenceRewrite`: what
-   * ship.run.js runs, not a copy of it.
-   */
-  function screen(ac: Record<string, any>, projectRoot = "/proj"): string[] {
-    const block = structuralCut(shipSource, "if (ac.evidenceMethod?.command) {", { balanced: "{" });
-    const logs: string[] = [];
-    new Function("ac", "PROJECT_ROOT", "log", `${workflowSecurityBundle()}\n${evidenceTransportBundle()}\n${block}`)(
-      ac, projectRoot, (m: string) => logs.push(m),
-    );
-    return logs;
-  }
-
-  /** The AC as `writeACs` receives it: through the payload the setup step persists, read back. */
-  function persisted(ac: Record<string, any>): Record<string, any> {
-    return EvidenceMethodSchema.parse(JSON.parse(acPayloadJson([ac]))[0].evidenceMethod);
-  }
-
-  test("#2733: the persisted AC carries the authored form and the reason", () => {
-    const ac: Record<string, any> = { id: "AC-1", evidenceMethod: { type: "COMMAND", command: "rm -rf tmp && ls" } };
-    const logs = screen(ac);
-    expect(logs.join("\n")).toContain("REJECTED evidence command for AC-1");
-    const em = persisted(ac);
-    expect(em.type).toBe("MANUAL");
-    expect(em.command, "a refused command must not stay runnable").toBeUndefined();
-    expect(em.authoredCommand).toBe("rm -rf tmp && ls");
-    expect(em.rewrites).toEqual([
-      { by: "discovery-evidence-screen", from: "rm -rf tmp && ls", to: null, reason: "Dangerous pattern: rm\\s+-rf" },
-    ]);
-  });
-
-  test("#2733: a command the normaliser changed first records both steps, and the screen names what it read", () => {
-    const ac: Record<string, any> = { id: "AC-2", evidenceMethod: { type: "COMMAND", command: "cd /proj && rm -rf /proj/tmp" } };
-    screen(ac);
-    const em = persisted(ac);
-    expect(em.authoredCommand).toBe("cd /proj && rm -rf /proj/tmp");
-    expect(em.rewrites).toEqual([
-      { by: "discovery-path-normalize", from: "cd /proj && rm -rf /proj/tmp", to: "rm -rf tmp" },
-      { by: "discovery-evidence-screen", from: "rm -rf tmp", to: null, reason: "Dangerous pattern: rm\\s+-rf" },
-    ]);
-  });
-
-  test("#2733: CONTROL: an accepted command is recorded only where the normaliser changed it", () => {
-    const kept: Record<string, any> = { id: "AC-3", evidenceMethod: { type: "COMMAND", command: "grep -c x lib/a.ts" } };
-    screen(kept);
-    expect(persisted(kept)).toEqual({ type: "COMMAND", command: "grep -c x lib/a.ts" });
-
-    const moved: Record<string, any> = { id: "AC-4", evidenceMethod: { type: "COMMAND", command: "grep -c x /proj/lib/a.ts" } };
-    screen(moved);
-    expect(persisted(moved).rewrites).toEqual([
-      { by: "discovery-path-normalize", from: "grep -c x /proj/lib/a.ts", to: "grep -c x lib/a.ts" },
-    ]);
-  });
-
   test("#2733: recordEvidenceRewrite records a removal: no command left, the authored form kept, the reason given", () => {
     const em: Record<string, any> = { type: "COMMAND", command: "a" };
     expect(recordEvidenceRewrite(em, "b-site", "b")).toBe(true);

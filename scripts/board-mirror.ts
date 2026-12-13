@@ -37,9 +37,10 @@
 import { existsSync, readFileSync } from "fs";
 import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
-import { createGitHubClient, listIssueCommentRows } from "../lib/github";
+import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
-import { attachFileComments, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
+import { readOpenPrFiles } from "../lib/open-pr-files";
+import { attachFileComments, daOwnedAmong, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
 import {
   ghWithoutGhToken,
@@ -53,6 +54,7 @@ import {
   heldReason,
   readyCap,
   readyDepth,
+  rankableReading,
   readyOccupancy,
   scopedCandidates,
   selectReady,
@@ -400,7 +402,7 @@ export function mirrorNamingLines(
  */
 export function splitReadyChanges<
   T extends {
-    item: { number: number; milestone: string | null; labels: readonly string[]; status: string };
+    item: { number: number; milestone: string | null; labels: readonly string[]; status: string; title?: string; body?: string };
     to: string;
   },
 >(
@@ -431,6 +433,8 @@ export function splitReadyChanges<
    * optional parameter is how this writer came to fill without it (#3283).
    */
   claims: ReadyFileClaims | null,
+  /** #4440: the unticked criterion ids, so the hold board-ready applies holds here too; null reads none. */
+  unticked: ReadonlySet<string> | null = null,
 ): {
   readyWritable: T[];
   heldByCap: T[];
@@ -478,6 +482,7 @@ export function splitReadyChanges<
     number: c.item.number,
     milestone: c.item.milestone,
     labels: c.item.labels,
+    servesUnticked: unticked === null ? null : rankableReading({ number: c.item.number, title: c.item.title ?? "", body: c.item.body ?? "" }, unticked).servesUnticked ?? null,
   }));
   // The `work-this-next` promotion (#1962), bounded by `cap` — the SAME
   // depth `occ` was built from, not a second reading of it. This is the
@@ -559,18 +564,10 @@ export async function readReadyFileClaims(
       if (!prs) return { unmeasured: "the open pull request read returned no pullRequests connection" };
       if (!Array.isArray(prs.nodes)) return { unmeasured: "the open pull request read returned no nodes list" };
       for (const pr of prs.nodes) {
-        if (!Array.isArray(pr?.files?.nodes) || typeof pr?.files?.pageInfo?.hasNextPage !== "boolean") {
-          return {
-            unmeasured: `PR #${pr?.number} came back with no readable files connection, so its files cannot be held`,
-          };
-        }
-        if (pr.files.pageInfo.hasNextPage) {
-          return {
-            unmeasured: `PR #${pr.number} changes more than 100 files and only the first 100 can be read, so the files past them could be seated onto`,
-          };
-        }
-        for (const f of pr?.files?.nodes ?? []) {
-          if (typeof f?.path === "string" && !held.has(f.path)) held.set(f.path, `PR #${pr.number}`);
+        const prFiles = await readOpenPrFiles(read.graphql, repo, pr);
+        if ("unmeasured" in prFiles) return { unmeasured: prFiles.unmeasured };
+        for (const path of prFiles.paths) {
+          if (!held.has(path)) held.set(path, `PR #${pr.number}`);
         }
       }
       const step = nextCursor(prs.pageInfo);
@@ -756,7 +753,39 @@ const ITEMS_QUERY = `query($project: ID!, $field: String!, $after: String) {
   }
 }`;
 
-export async function main(argv: string[]): Promise<number> {
+/**
+ * What the board holds after a write, by item id (#4185): the field's text and
+ * the Status name, read through `ITEMS_QUERY` — the query the run planned from.
+ * Throws when a page cannot be read, so the caller says UNMEASURED rather than
+ * counting a write nobody saw.
+ */
+export async function readBackCells(
+  client: GitHubClient,
+  project: string,
+  field: string,
+): Promise<Map<string, { cell: string; status: string }>> {
+  const out = new Map<string, { cell: string; status: string }>();
+  let after: string | null = null;
+  for (;;) {
+    const page: any = await client.graphql(ITEMS_QUERY, { project, field, after });
+    const node = page?.node;
+    if (!node?.items?.nodes || !node.items.pageInfo) {
+      throw new Error(`the read-back of ${project} returned no items`);
+    }
+    for (const n of node.items.nodes) {
+      out.set(n.id, { cell: n.fieldValueByName?.text ?? "", status: n.status?.name ?? "" });
+    }
+    const next = nextCursor(node.items.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      throw new Error(`the read-back of ${project} could not be paged: ${next.why}`);
+    }
+    after = next.cursor;
+  }
+  return out;
+}
+
+export async function main(argv: string[], injectedClient?: GitHubClient): Promise<number> {
   let parsed;
   try {
     parsed = parseArgs({
@@ -852,7 +881,7 @@ export async function main(argv: string[]): Promise<number> {
     sourceDescription = `${sweep.specs.filter(s => s.ids.length > 0).length} specs under specs/`;
   }
 
-  const client = createGitHubClient();
+  const client = injectedClient ?? createGitHubClient();
 
   // ── Read every item, and the field we are about to write ─────────────────
   const items: Item[] = [];
@@ -930,8 +959,16 @@ export async function main(argv: string[]): Promise<number> {
           .filter((x: any) => typeof x === "string"),
       });
     }
-    if (!node.items.pageInfo.hasNextPage) break;
-    after = node.items.pageInfo.endCursor;
+    const next = nextCursor(node.items.pageInfo);
+    if (next.kind === "done") break;
+    if (next.kind === "unreadable") {
+      console.error(
+        `board-mirror: UNMEASURED — the items of ${values.project} could not be paged: ${next.why}. ` +
+          `Nothing written.`,
+      );
+      return REFUSAL_EXIT;
+    }
+    after = next.cursor;
   }
 
   const rows = mirrorRows(items, ids);
@@ -1001,6 +1038,8 @@ export async function main(argv: string[]): Promise<number> {
     .filter(i => i.blockersRead !== false)
     .map(i => ({ item: i, to: isReady(i) ? READY : BACKLOG }))
     .filter(c => c.to !== c.item.status)
+    // #4165: no DA-owned (#296) cut here. One decider reads a card's claimed files, body
+    // and trusted marked comment alike: `selectReady`, handed `readReadyFileClaims`' reading.
     .filter(c => c.to !== READY || withoutHeldLabels([c.item], holdLabels).held.length === 0);
   // #2007: an incumbent outside the focus, which `isReady` alone keeps. A card
   // already changing (blocked, so leaving for Backlog) is not added twice.
@@ -1073,6 +1112,11 @@ export async function main(argv: string[]): Promise<number> {
     for (const note of reading.notes) console.error(`board-mirror: note — ${note}`);
     fileClaims = reading.claims;
   }
+  const specSweepNow = specCriteriaIn(root);
+  const untickedNow: ReadonlySet<string> | null =
+    specSweepNow.reading === "MEASURED"
+      ? new Set(specSweepNow.specs.flatMap(s => s.unticked).filter(id => specSweepNow.ids.includes(id)))
+      : null;
   const { readyWritable, heldByCap, outOfScope, selection, occ, workNext } = splitReadyChanges(
     eligible,
     cap,
@@ -1081,6 +1125,7 @@ export async function main(argv: string[]): Promise<number> {
     expediteLabel,
     active,
     fileClaims,
+    untickedNow,
   );
 
   if (values.json) {
@@ -1163,7 +1208,14 @@ export async function main(argv: string[]): Promise<number> {
       console.log(`    Focus: ${active.why}`);
       // Held cards the writer never promotes are not named as pullable (#3759); a card
       // already in Ready stays named, since it stays there.
-      const namable = writable.filter(i => i.status === READY || withoutHeldLabels([i], holdLabels).held.length === 0);
+      const namable = writable.filter(
+        i =>
+          i.status === READY ||
+          (withoutHeldLabels([i], holdLabels).held.length === 0 &&
+            daOwnedFilesNamed(i.body).length === 0 &&
+            // #4193: a DA-owned file named only in a trusted marked comment is held out too.
+            daOwnedAmong(fileClaims?.filesOf.get(i.number) ?? []).length === 0),
+      );
       for (const line of mirrorNamingLines(namable, active, enginePrefix, workNext.honoured, expediteLabel)) console.log(`  ${line}`);
       console.log(`    depth: ${cap ?? "UNMEASURED"}. ${selection.why}`);
       // Under `--ready` only (#1962, round 2): this run did attempt a Ready
@@ -1234,11 +1286,59 @@ export async function main(argv: string[]): Promise<number> {
       );
     }
   }
-  console.log(
-    `\n  wrote ${fieldChanges.length} ${values.field} cell(s)` +
-      (values.ready ? ` and ${readyWritable.length} Status value(s)` : ``),
+  // **A mutation's response is not the board.** On PR #4119 this printed
+  // `wrote 2 Criteria cell(s)` while a read of the board still held both old
+  // values (#4185). Read every written cell back through the query the run
+  // planned from, and count only those that hold the planned value.
+  const plannedCells = fieldChanges.map(c => ({ number: c.item.number, id: c.item.itemId, to: c.to }));
+  const plannedStatus = values.ready
+    ? readyWritable.map(c => ({ number: c.item.number, id: c.item.itemId, to: c.to as string }))
+    : [];
+  if (plannedCells.length === 0 && plannedStatus.length === 0) {
+    // Nothing was written, so there is nothing to read back: a transient board-read
+    // failure must not turn a no-op run red.
+    (values.json ? console.error : console.log)(`\n  wrote 0 of 0 ${values.field} cell(s)`);
+    return 0;
+  }
+  let board: Map<string, { cell: string; status: string }>;
+  try {
+    board = await readBackCells(client, values.project, values.field);
+  } catch (e) {
+    const named = [
+      ...plannedCells.map(c => `#${c.number} ${values.field}`),
+      ...plannedStatus.map(c => `#${c.number} Status`),
+    ];
+    console.error(
+      `board-mirror: UNMEASURED — the board could not be read back after writing (${(e as Error).message}), ` +
+        `so whether these cells took is unknown: ${named.join(", ") || "(none planned)"}.`,
+    );
+    return REFUSAL_EXIT;
+  }
+  let refused = false;
+  const tally = (label: string, planned: { number: number; id: string; to: string }[], pick: "cell" | "status") => {
+    let took = 0;
+    for (const c of planned) {
+      const read = board.get(c.id)?.[pick];
+      if (read === c.to) {
+        took++;
+        continue;
+      }
+      refused = true;
+      console.error(
+        `board-mirror: #${c.number} ${label}: planned "${c.to}", read "${read ?? "(item not on the board)"}" ` +
+          `(read straight after the write, with no retry)`,
+      );
+    }
+    return took;
+  };
+  const tookCells = tally(values.field, plannedCells, "cell");
+  const tookStatus = tally("Status", plannedStatus, "status");
+  // With --json, stdout holds the JSON document alone: the count goes to stderr.
+  (values.json ? console.error : console.log)(
+    `\n  wrote ${tookCells} of ${plannedCells.length} ${values.field} cell(s)` +
+      (values.ready ? ` and ${tookStatus} of ${plannedStatus.length} Status value(s)` : ``),
   );
-  return 0;
+  return refused ? REFUSAL_EXIT : 0;
 }
 
 if (import.meta.main) {

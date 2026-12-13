@@ -67,7 +67,7 @@ import {
   type SpecPlacement,
 } from "../lib/spec-placement";
 // SC-2615, SC-2616, SC-2617 — the three repository-wide populations.
-import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
+import { NOT_A_SPEC, answerableIds, criterionAnswer, criterionIdsIn, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
 import { declaredDependencies, dependencyPlan, readDeclaredPlans, unreadPlansThatMatter, type DeclaredPlan } from "../lib/spec-deps";
 import { declaredFiles } from "../lib/issue-file-overlap";
 import { ISSUE_SECTIONS, headingFor, headingOccurrencesOf } from "../lib/issue-shape";
@@ -421,6 +421,8 @@ export function readDeclaredWork(
   specs: readonly { path: string; state: SpecPlacementRow["state"]; deferred?: boolean; board?: { scope: string } }[],
   /** Criteria an ADR this change accepts plans, from {@link plannedByUnmergedAdr} — #2323. */
   planned: ReadonlyMap<string, string> = new Map(),
+  /** `path#id` of criteria origin/main ticks, from {@link criteriaTickedOnMain} — #4167. */
+  tickedOnMain: ReadonlySet<string> = new Set(),
 ): { declaredWork?: DeclaredWork[] } {
   const work: DeclaredWork[] = [];
   for (const s of specs) {
@@ -441,7 +443,15 @@ export function readDeclaredWork(
     for (const c of parseCriteria(content)) {
       if (!c.ticked) {
         const adr = planned.get(c.id);
-        work.push({ kind: "criterion", id: c.id, source: s.path, ...outsidePhases(placed.get(c.id)), ...(adr === undefined ? {} : { planned: adr }) });
+        work.push({
+          kind: "criterion",
+          id: c.id,
+          source: s.path,
+          ...outsidePhases(placed.get(c.id)),
+          ...(adr === undefined ? {} : { planned: adr }),
+          // #4167: this tree is older than main, which ticked it since.
+          ...(tickedOnMain.has(`${s.path}#${c.id}`) ? { tickedOnMain: true as const } : {}),
+        });
       }
     }
   }
@@ -481,6 +491,74 @@ export function readDeclaredWork(
 
 /** The ref an ADR's acceptance is read against: the main every reading here is about. */
 export const PLANNED_ADR_REF = "origin/main";
+
+/**
+ * The criteria origin/main ticks in the in-scope specs, as `path#id` — #4167.
+ *
+ * A tree older than main (a release final's worktree is the last candidate's
+ * tag) leaves `- [ ]` a criterion main ticked during the soak, and its carrier
+ * closed on main. The test is "ticked at origin/main", not "the carrier closed
+ * after this tree's base": it reads no closed issue, and excuses only work main
+ * shows as done.
+ *
+ * Fails closed: a spec whose copy at origin/main cannot be read contributes
+ * nothing, so every criterion of it stays counted as before.
+ */
+export function criteriaTickedOnMain(
+  specs: readonly { path: string; state: SpecPlacementRow["state"] }[],
+  git: GitRunner,
+): Set<string> {
+  const ticked = new Set<string>();
+  // A tree that REOPENED a criterion main ticked (base had it ticked) is newer than main, not older: only a criterion unticked at the merge-base is excused.
+  const mb = git(["merge-base", "HEAD", PLANNED_ADR_REF]);
+  const base = mb.ok ? mb.stdout.trim() : "";
+  if (base === "") return ticked;
+  for (const s of specs) {
+    if (s.state === "UNREADABLE" || s.state === "NO_CRITERIA") continue;
+    const text = readSpecAtMain(git, s.path);
+    const baseRead = git(["show", `${base}:${s.path}`]);
+    if (text === null || !baseRead.ok) continue;
+    const unticked = new Set(parseCriteria(baseRead.stdout).filter(c => !c.ticked).map(c => c.id));
+    for (const c of parseCriteria(text)) if (c.ticked && unticked.has(c.id)) ticked.add(`${s.path}#${c.id}`);
+  }
+  return ticked;
+}
+
+/**
+ * The criterion ids origin/main's specs state that this tree's specs do not — #4233.
+ *
+ * A release final's worktree is the last candidate's tag, older than main. An issue
+ * placed during the soak cites an id only main's specs carry, and the tree's own
+ * sweep reads that issue as naming nothing. These are the ids such an issue may
+ * name and still be counted named. On main itself the tree has every id, so the
+ * result is empty and nothing changes.
+ *
+ * Fails closed: a `specs/` listing or a spec at origin/main that cannot be read
+ * contributes nothing, so an id it would have supplied stays short as before.
+ */
+export function criteriaOnMainOnly(git: GitRunner, treeIds: readonly string[]): string[] {
+  const listed = git(["ls-tree", "-r", "--name-only", PLANNED_ADR_REF, "--", "specs/"]);
+  if (!listed.ok) return [];
+  // An id the merge-base states was REMOVED by this tree, not added on main after it: only an id absent from the base too is main's addition. No merge-base, no answer.
+  const mb = git(["merge-base", "HEAD", PLANNED_ADR_REF]);
+  const base = mb.ok ? mb.stdout.trim() : "";
+  if (base === "") return [];
+  const have = new Set(treeIds);
+  const found = new Set<string>();
+  for (const path of listed.stdout.split("\n").map(p => p.trim())) {
+    if (!path.endsWith(".md") || (NOT_A_SPEC as readonly string[]).includes(path)) continue;
+    const text = readSpecAtMain(git, path);
+    if (text === null) continue;
+    for (const id of criterionIdsIn(text)) if (!have.has(id)) found.add(id);
+  }
+  for (const path of listed.stdout.split("\n").map(p => p.trim())) {
+    if (!path.endsWith(".md") || (NOT_A_SPEC as readonly string[]).includes(path)) continue;
+    const atBase = git(["show", `${base}:${path}`]);
+    if (!atBase.ok) continue;
+    for (const id of criterionIdsIn(atBase.stdout)) found.delete(id);
+  }
+  return [...found];
+}
 
 /**
  * Criteria planned by an ADR this tree accepts, or grows — #2323, #2366.
@@ -1310,6 +1388,10 @@ export async function main(
   const sweep = specCriteriaIn(root);
   const openIssues = liveIssues.filter(i => i.state === "OPEN");
   const ids = answerableIds(sweep);
+  // #4233: ids only origin/main's specs state, read once and only when some issue names
+  // nothing the tree knows (so a board with none touches git no more than before).
+  let onMainOnly: string[] | null = null;
+  const mainOnly = () => (onMainOnly ??= criteriaOnMainOnly(git(root), ids));
   const repoIssues =
     sweep.reading === "UNMEASURED" || closingUnread !== null
       ? {}
@@ -1317,7 +1399,9 @@ export async function main(
           repoIssues: openIssues.map(i => {
             // The one decider (#2020): the `needs-criterion` label reads it too.
             const { names, servesNone } = criterionAnswer({ title: i.title, body: i.body }, ids);
-            return { number: i.number, names, servesNone };
+            if (names.length > 0 || servesNone) return { number: i.number, names, servesNone };
+            const namesOnMain = criterionAnswer({ title: i.title, body: i.body }, mainOnly()).names;
+            return namesOnMain.length === 0 ? { number: i.number, names, servesNone } : { number: i.number, names, servesNone, namesOnMain };
           }),
         };
 
@@ -1393,7 +1477,12 @@ export async function main(
   const declared =
     placements.specPlacements === undefined
       ? {}
-      : readDeclaredWork(root, placements.specPlacements, plannedByUnmergedAdr(root, git(root)));
+      : readDeclaredWork(
+          root,
+          placements.specPlacements,
+          plannedByUnmergedAdr(root, git(root)),
+          criteriaTickedOnMain(placements.specPlacements, git(root)),
+        );
 
   // #2223 / E4. Emitted only when the column was actually queried: no board,
   // a mismatched field, or a failed read all omit the key, and

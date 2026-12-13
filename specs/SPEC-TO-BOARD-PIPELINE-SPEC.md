@@ -816,9 +816,11 @@ edit or drop on that pull request.
       placement: Phase 12
       proved-by: test/rungate-upgrade-check.test.ts "SC-2856: upgrade --check reads the pin against its channel"
       fingerprint: 2abdc167
-- [ ] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
+- [x] SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
       needs: test
       placement: Phase 12
+      proved-by: test/scaffold-renovate-config.test.ts "SC-2857: the rungate pin's Renovate rule follows the consumer's channel and has no weekly window"
+      fingerprint: 3bde5488
 - [x] SC-2858: `scaffold --setup` lists `RUNGATE_UPGRADE_TOKEN` as a person step, read by name from the repository's secret list, and a consumer whose `rungate-upgrade.yml` would push nothing reads OWED, never `SETUP: nothing owed` (ADR-050) (behavioral)
       needs: test
       placement: Phase 12

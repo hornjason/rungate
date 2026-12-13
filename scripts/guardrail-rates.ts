@@ -25,8 +25,8 @@ export const EXIT_REFUSED = 2;
 export const DEFAULT_WINDOW_DAYS = 30;
 
 const USAGE =
-  "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] [--ref <ref>] [--project-root <dir>] [--json]   " +
-  "(a reading always exits 0, UNMEASURED naming why; a bad argument exits 2)";
+  "rungate guardrail-rates [--since <YYYY-MM-DD|ISO instant>] [--until <YYYY-MM-DD|ISO instant>] --ref <ref> [--project-root <dir>] [--json]   " +
+  "(a reading always exits 0, UNMEASURED naming why; a bad argument, a missing --ref included, exits 2)";
 
 const VALUED = new Set(["--since", "--until", "--ref", "--project-root"]);
 
@@ -101,6 +101,16 @@ export function main(argv: readonly string[], now: Date = new Date()): number {
     }
   }
 
+  // No default: HEAD in a pull request worktree is the PR's own branch, so a bare run would
+  // report the branch's rates as main's (#4283).
+  const ref = values["--ref"];
+  if (ref === undefined) {
+    return refuse(
+      "--ref <ref> is required (for example --ref origin/main, or the pull request's base): " +
+        "HEAD in a pull request worktree is the pull request's own branch, not main.",
+    );
+  }
+
   const notADate = (flag: string) =>
     refuse(`${flag} ${JSON.stringify(values[flag])} is not a YYYY-MM-DD date or an ISO instant with Z or an offset.`);
   const until = values["--until"] === undefined ? daysBefore(now, 0) : windowStart(values["--until"]);
@@ -113,7 +123,7 @@ export function main(argv: readonly string[], now: Date = new Date()): number {
   }
 
   const root = resolve(values["--project-root"] ?? process.cwd());
-  const reading = readGuardrail(root, { ref: values["--ref"] ?? "HEAD", since, until });
+  const reading = readGuardrail(root, { ref, since, until });
   console.log(json ? JSON.stringify(reading, null, 2) : render(reading));
   return 0;
 }

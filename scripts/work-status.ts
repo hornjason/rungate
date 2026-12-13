@@ -50,6 +50,13 @@ import {
   planSection,
   readySection,
   gateRun,
+  workStatusCandidates,
+  readyCensus,
+  mergedCriterionLines,
+  MERGED_AUTHOR,
+  MERGED_WINDOW_HOURS,
+  withReadTimeout,
+  type MergedPullRequest,
 } from "../lib/work-status";
 import {
   NET_GROWTH_CEILING,
@@ -66,6 +73,7 @@ import {
   boardStatusReading,
   emptyBoardLine,
   handPlacedInReview,
+  assignedInReviewCount,
   handPlacedInReviewLine,
   laneHealth,
   laneHealthLines,
@@ -80,6 +88,7 @@ import {
   readLocalWork,
   readPushedBranches,
   readWorktreeStates,
+  goneWorktreeLines,
 } from "../lib/local-work";
 import {
   activeMilestone,
@@ -87,14 +96,16 @@ import {
   placementOf,
   readyCap,
   readyDepth,
-  rankableFromRestIssue,
   needsCriterionLine,
+  servesCriterionLine,
   workNextReading,
   type Throughput,
 } from "../lib/board-ready-rule";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readReadyFloor } from "../lib/config-readers";
+import { specCriteriaIn } from "../lib/board-mirror";
+import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
+import { closingCriteria } from "../lib/closing-reference-audit";
 import {
   attachFileComments,
   fileOverlapGroups,
@@ -274,13 +285,25 @@ const etagFile = join(
 const etagCache = loadEtagCache(etagFile);
 const listReads = { fetched: 0, notModified: 0 };
 const blockerReads = { fetched: 0, notModified: 0 };
+// #4518: a save that failed once printed nothing, and every later run read in full.
+function saveCache(): void {
+  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
+  if (listReads.fetched + blockerReads.fetched === 0) return;
+  const reason = saveEtagCache(etagFile, etagCache);
+  if (reason !== null) {
+    try {
+      writeSync(2, `ETag cache not written, so the next run reads in full: ${reason}\n`);
+    } catch {
+      // A closed pipe must not turn the Ready gate's exit code into a crash.
+    }
+  }
+}
 // The cache is written and the spend printed on every exit after the credential
 // check (which spent nothing), including the `process.exit` calls of the Ready
 // gate, so the last line of a run that made calls is the count
 // (stderr under --json, whose stdout is one object). Synchronous: the process is leaving.
 process.on("exit", () => {
-  // A run that fetched nothing changed nothing: skip rewriting a cache that can be tens of MB.
-  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  saveCache();
   try {
     writeSync(JSON_MODE ? 2 : 1, coreCallsLine(coreCalls) + "\n");
   } catch {
@@ -334,7 +357,7 @@ async function send(url: string, init: RequestInit = {}): Promise<Response> {
   // name agree today and that change would break the agreement. The loop was
   // legible enough to be wrong about, which is this comment's reason to exist.
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
-    const r = await fetch(target, { ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" });
+    const r = await fetch(target, withReadTimeout({ ...init, headers: { ...H, ...(init.headers ?? {}) }, redirect: "manual" }));
     if (countsAsCoreCall(target, r.status)) coreCalls++;
     // A 304 answers a conditional request and is not a redirect (#3447).
     if (r.status === 304 || r.status < 300 || r.status > 399) return r;
@@ -546,9 +569,15 @@ for (const line of ladderLines(ladderRead)) console.log(line);
 // `/issues` returns pull requests too, which is why `pull_request` is
 // filtered rather than assumed absent: a PR counted as an issue inflates
 // every lane it lands in.
-const allIssues = (await restAll(`repos/${REPO}/issues?state=all`)).filter(
-  (i: any) => !i.pull_request,
-);
+//
+// #4518: the list is read OLDEST first and sorted back. GitHub pages it by
+// cursor (`after=<last row of the previous page>`), so newest first a new
+// issue moves every page boundary and every page URL, and none can answer 304
+// or be found again in the cache. Oldest first, a new issue changes the last
+// page only.
+const allIssues = (await restAll(`repos/${REPO}/issues?state=all&sort=created&direction=asc`))
+  .filter((i: any) => !i.pull_request)
+  .sort((a: any, b: any) => b.number - a.number);
 const blockersByIssue = new Map<number, { state: string; number: number }[]>();
 // #3447: the per-issue blocker read has its own hourly bucket, and one
 // unconditional read per issue per run from two lanes spent it. Each page is
@@ -577,7 +606,7 @@ try {
   // message names the bucket, the endpoint and the reset time and starts with
   // UNMEASURED. An exit written here would be a new guard before the section
   // (#1983) for no gain.
-  if (listReads.fetched + blockerReads.fetched > 0) saveEtagCache(etagFile, etagCache);
+  saveCache();
 }
 console.log(
   `Blocker reads: ${blockerReads.notModified} unchanged (304, uncounted), ${blockerReads.fetched} fetched`,
@@ -735,6 +764,46 @@ view.sections.pullRequests = {
 };
 for (const line of pullRequestViewLines(view)) console.log(line);
 
+// ── merged pull requests and the criterion each served — #4426 ─────────────
+//
+// The `criteria-progress` readout row counts ticked boxes at origin/main, so a
+// merge that did the work and left its box unticked moves nothing. This names,
+// per merged pull request, the criterion it served and whether the box is
+// ticked, so an unticked one reads as a tick task and not as done.
+bar("MERGED, CRITERION TICK — pull requests by the lane's account in the last 24h");
+try {
+  const sinceMs = Date.now() - MERGED_WINDOW_HOURS * 3_600_000;
+  const since = new Date(sinceMs).toISOString().replace(/\.\d+Z$/, "Z");
+  const merged: MergedPullRequest[] = [];
+  let mergedAfter: string | null = null;
+  do {
+    const page: any = await gql(
+      `query($q:String!,$c:String){search(query:$q,type:ISSUE,first:100,after:$c){
+         pageInfo{hasNextPage endCursor}
+         nodes{... on PullRequest{number title body
+           closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number title body repository{nameWithOwner}}}}}}}`,
+      { q: `repo:${REPO} is:pr is:merged author:${MERGED_AUTHOR} merged:>=${since}`, c: mergedAfter },
+    );
+    for (const n of page.search.nodes) {
+      if (!n?.number) continue;
+      merged.push({
+        number: n.number,
+        title: n.title,
+        body: n.body,
+        closes: (n.closingIssuesReferences?.nodes ?? []).filter((c: any) => String(c.repository?.nameWithOwner).toLowerCase() === REPO.toLowerCase()),
+        closesTruncated: n.closingIssuesReferences?.pageInfo?.hasNextPage === true,
+      });
+    }
+    const step = nextCursor(page.search.pageInfo);
+    if (step.kind === "unreadable") throw new Error(`the merged list stopped paging — ${step.why}`);
+    mergedAfter = step.kind === "more" ? step.cursor : null;
+  } while (mergedAfter);
+  // The checkout's specs, not origin/main's: run from a current checkout this is the same tree.
+  for (const line of mergedCriterionLines(merged, closingCriteria(ROOT), MERGED_WINDOW_HOURS)) console.log(line);
+} catch (e) {
+  console.log(`  UNMEASURED: the merged pull requests could not be read — ${(e as Error).message}`);
+}
+
 // ── what is actually being worked ──────────────────────────────────────────
 //
 // #1944. Every other reading on this page comes from GitHub, and GitHub
@@ -783,6 +852,11 @@ if (uncommitted === null) {
     `  UNMEASURED — ${uncommitted.unread.length} worktree(s) would not report a status, so work in them was not seen: ` +
       uncommitted.unread.join(", "),
   );
+}
+// #4372: a gone directory is a reading, with the command that clears it. Printed
+// only; nothing here runs `git worktree remove` (a lane or Ops does, under the census rule).
+if (uncommitted !== null) {
+  for (const line of goneWorktreeLines(ROOT, uncommitted.gone)) console.log(line);
 }
 
 // `allIssues` rather than `open`: this section runs before the pickable
@@ -880,7 +954,23 @@ const pickable = open.filter((i: any) =>
 // SC-2741 (#2434): the same two ranking keys the writer reads, so this list
 // is the order `board-ready` would pull in. One mapping, tested against a
 // recorded REST issue in test/work-status.test.ts.
-const candidateRankables = pickable.map(rankableFromRestIssue);
+// #4165: minus what board-ready itself would not move — a hold label, or a
+// DA-owned file in the body's Files section — so this count and list match it.
+// A DA-owned file named only in a trusted marked comment counts (#3192), so the
+// comments are read first; the later attach reads only what is still unread.
+await attachFileComments([pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+// #4434: the ids whose box is not ticked, so Ready ranks an issue naming one ahead of
+// one that serves none. An unreadable spec sweep is `null`: the order is unchanged.
+const specSweep = specCriteriaIn(ROOT);
+const unticked: ReadonlySet<string> | null =
+  specSweep.reading === "MEASURED" ? new Set(specSweep.specs.flatMap(s => s.unticked).filter(id => specSweep.ids.includes(id))) : null;
+const heldCandidates = workStatusCandidates(
+  pickable,
+  readHoldLabels(ROOT),
+  (i: any) => issueFilesReading(i.body ?? "", i.fileComments).files,
+  unticked,
+);
+const candidateRankables = heldCandidates.candidates;
 // The ENGINE milestone family, from this project's own config (#1943).
 // Without it `Convergence Phase 3` outranked `Pipeline Phase 6` and the
 // report printed the payload above the engine that ships it.
@@ -908,7 +998,8 @@ const throughput: Throughput | null = closedReadings?.throughput ?? null;
 // inside its bound. `null` throughput makes the cap `null`, which is
 // UNMEASURED rather than a bound of zero — and UNMEASURED promotes nothing,
 // which is the same direction OVER_BOUND fails in.
-// `COMPLETE`: `candidateRankables` is every pickable issue, which is the
+// `COMPLETE`: `candidateRankables` is every pickable issue not held out of
+// Ready by a hold label or a DA-owned file (#4165), which is the
 // whole of what this report orders — a denominator somebody chose, not a
 // slice handed to this invocation (#1971 round 2).
 const workNext = workNextReading(
@@ -926,6 +1017,7 @@ const readyNow = readyLaneOrder(
   open.filter((i: any) => status.get(i.number) === "Ready"),
   enginePrefix,
   workNext.honoured,
+  unticked,
 );
 // #3192: an issue whose body names no files may name them in a marked comment
 // from a trusted author — the only way to name a criterion-successor issue's
@@ -934,7 +1026,7 @@ const readyNow = readyLaneOrder(
 // comment, so an issue that names its files costs no request. Attached to the
 // issue objects, which are this script's own copies, so both readings below
 // see the same comments.
-await attachFileComments([readyNow, pickable], n => restAll(`repos/${REPO}/issues/${n}/comments`));
+await attachFileComments([readyNow], n => restAll(`repos/${REPO}/issues/${n}/comments`));
 view.ready = readyNow.map((i: any) => ({
   number: i.number as number,
   title: i.title as string,
@@ -994,8 +1086,10 @@ const active = activeMilestone(
   enginePrefix,
 );
 const scope = readyScopeLines(candidateRankables, active, enginePrefix, workNext.honoured, pickable.length);
+console.log(servesCriterionLine(scope.drawn));
 console.log(`\n  Focus: ${active.why}`);
 for (const line of scope.lines) console.log(line);
+for (const line of heldCandidates.daOwnedLines) console.log(line);
 
 // ## What places each candidate — #1853
 //
@@ -1131,7 +1225,8 @@ const offBoardCount = open.filter((i: any) => !i.pull_request && !status.has(i.n
 
 const laneReadings = laneHealth({
   counts: laneCounts,
-  pickable: pickable.filter((i: any) => status.has(i.number)).length,
+  // #4457: the on-board issues board-ready would move (drawn: in scope, so needs-criterion and status-view cards are in neither count); the held ones are named, not counted.
+  ...readyCensus(pickable, candidateRankables, (n: number) => status.has(n), scope.drawn),
   // **On the board, for the same reason Cancelled is.** An assigned issue
   // that was never added to the project cannot appear in the In progress
   // lane however well the writer works, so counting it reports a gap no
@@ -1141,6 +1236,8 @@ const laneReadings = laneHealth({
   openAssigned: open.filter(
     (i: any) => !i.pull_request && (i.assignees ?? []).length > 0 && status.has(i.number),
   ).length,
+  // #4475, SC-2730: of those, the ones that left In progress by its own exit (a ready pull request declares it closes them).
+  assignedInReview: assignedInReviewCount(open, status, declaredClosing),
   cancelledClosed,
   throughput,
   readyFloor: readReadyFloor(ROOT),

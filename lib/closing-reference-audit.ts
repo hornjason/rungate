@@ -53,7 +53,7 @@
  */
 
 import { NAMES_NONE, answerableIds, criterionAnswer, nearMissDeclaration, nearMissLine, specCriteriaIn } from "./board-mirror";
-import { UPDATE_BOT_LOGIN } from "./github";
+import { TRUSTED_ASSOCIATIONS, UPDATE_BOT_LOGIN } from "./github";
 import { idBoundedPattern } from "./sc-ids";
 import { declaredClosingIn } from "./local-work";
 import { fencedBlocks } from "./markdown-fence";
@@ -185,7 +185,7 @@ export function inertClosingReferences(body: string): InertClosingReference[] {
   if (!body) return [];
   const ranges = maskedRanges(body);
   const pattern = closingKeywordPattern();
-  const seen = new Set<number>();
+  const seen = new Map<number, number>();
   const out: InertClosingReference[] = [];
   for (const m of body.matchAll(pattern)) {
     const hit = ranges.find(r => m.index! >= r.start && m.index! < r.end);
@@ -195,8 +195,16 @@ export function inertClosingReferences(body: string): InertClosingReference[] {
     // repository's #9 is not this one's.
     if (m[2] !== undefined) continue;
     const issue = Number.parseInt(m[3]!, 10);
-    if (seen.has(issue)) continue;
-    seen.add(issue);
+    // #4371: a repeat keeps the first row, except that a code span outranks a
+    // fenced block, because only the span refuses when the PR links an issue.
+    const at = seen.get(issue);
+    if (at !== undefined) {
+      if (out[at]!.reason === "fenced-block" && hit.reason === "code-span") {
+        out[at] = { issue, keyword: m[1]!, reason: hit.reason, text: m[0] };
+      }
+      continue;
+    }
+    seen.set(issue, out.length);
     out.push({ issue, keyword: m[1]!, reason: hit.reason, text: m[0] });
   }
   return out;
@@ -282,6 +290,73 @@ export function owesNoClosingReference(paths: readonly string[], author: PullReq
   return isSessionRecordOnly(paths) || isUpdateBotBump(paths, author);
 }
 
+/** `chore(release): 7.7.73-rc.0 — x` → "7.7.73"; a final, or any other title, → null (#4303). */
+export function releaseCandidateVersion(prTitle: string | null): string | null {
+  if (prTitle === null) return null;
+  const m = /^chore\(release\)!?:\s*v?(\d+\.\d+\.\d+)-rc\.\d+(?![\w.])/i.exec(prTitle.trim());
+  return m ? m[1]! : null;
+}
+
+/**
+ * #4303: the issues a release candidate's body refers to (`Refs #N`, outside code, this
+ * repository), which the script reads off the tracker. Empty for any title that is not a candidate's.
+ */
+export function releaseCandidateRefs(prTitle: string | null, body: string, repoNameWithOwner: string): number[] {
+  if (releaseCandidateVersion(prTitle) === null || !body) return [];
+  const ranges = maskedRanges(body);
+  const refs = refsIssueNumbers(body, repoNameWithOwner, index => !ranges.some(r => index >= r.start && index < r.end));
+  return [...refs].sort((a, b) => a - b);
+}
+
+/**
+ * Every issue number a `Refs` keyword names in `body`, a list included (`Refs #1, #2 and #3`), for this
+ * repository, at an index `live` accepts. Reading only the first number let a second one through.
+ */
+export function refsIssueNumbers(body: string, repoNameWithOwner: string, live: (index: number) => boolean): Set<number> {
+  const refs = new Set<number>();
+  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b((?:[ \t]*(?:,|&|and)[ \t]*#\d+\b)*)/gi)) {
+    if (!live(m.index!)) continue;
+    if (m[1] !== undefined && m[1].toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
+    refs.add(Number.parseInt(m[2]!, 10));
+    for (const n of m[3]!.matchAll(/#(\d+)/g)) refs.add(Number.parseInt(n[1]!, 10));
+  }
+  return refs;
+}
+
+/** An issue a release candidate's PR refers to, as the tracker reads it (#4303). */
+export interface ReleaseRefIssue {
+  readonly issue: number;
+  readonly state: string;
+  readonly title: string;
+}
+
+/**
+ * #4303: a release candidate's PR (`chore(release): X.Y.Z-rc.N`) closes nothing: it says `Refs #N`
+ * for the OPEN issue titled `Release X.Y.Z…`, and the final's PR closes it. A final, a closed
+ * issue, or an issue with another title leaves the PR owing a closing reference as ever.
+ */
+/**
+ * The files a release PR changes (RELEASING.md step 3): the bump, the standing line, the workflow pins.
+ * The candidate exemption is decided from this diff as well as the title, so a change to source, tests
+ * or docs titled as a candidate still owes its closing reference (the title is author-written). The
+ * test is by path: it cannot tell a pin move from a logic edit inside package.json or a workflow, and
+ * says so rather than claim it can. A worker branch also carries its claim file (#4398), one
+ * `.claude/file-claims/*.json` directly under that directory: it rides along but is not a release
+ * file, so a diff of claim files alone is not a release.
+ */
+export function isReleaseBumpOnly(paths: readonly string[]): boolean {
+  const isClaimFile = (p: string) => /^\.claude\/file-claims\/[^/]+\.json$/.test(p);
+  const isReleaseFile = (p: string) => p === "package.json" || p === "SUCCESS.md" || p.startsWith(".github/workflows/");
+  return paths.some(isReleaseFile) && paths.every(p => isReleaseFile(p) || isClaimFile(p));
+}
+
+export function isReleaseCandidateRef(prTitle: string | null, refs: readonly ReleaseRefIssue[]): boolean {
+  const version = releaseCandidateVersion(prTitle);
+  if (version === null) return false;
+  const titled = new RegExp(`^Release\\s+v?${version.replace(/[\\.]/g, "\\$&")}(?![\\d.]*\\d)`, "i");
+  return refs.some(r => r.state === "open" && titled.test(r.title.trim()));
+}
+
 /** An issue this pull request closes, as the workflow's one query returns it. */
 export interface ClosedIssue {
   readonly title: string;
@@ -302,9 +377,19 @@ export function closingCriteria(root: string): ClosingCriteria | null {
   // never attributed (AI review of #2115): a tick could not say which spec's
   // box to tick, so it is not demanded here either.
   const unambiguous = new Set(sweep.ids);
-  const unticked = [...new Set(sweep.specs.flatMap(s => s.unticked))].filter(id => unambiguous.has(id));
+  // A criterion a spec tables as retired is owed no tick (#4296): drop, per
+  // spec, the ids that spec's own "Deliberately not adopted" table lists. Per
+  // spec on purpose: an id tabled in one spec and still unticked in another
+  // that states it stays owed there. `ids` is untouched, so naming a retired
+  // criterion still answers the criterion question.
+  // The subtraction is made where `unticked` is produced (`specCriteriaIn`), so
+  // every reader of it agrees (AI review of #4296).
+  const owed = sweep.specs.flatMap(s => s.unticked);
+  const unticked = [...new Set(owed)].filter(id => unambiguous.has(id));
   return { ids: answerableIds(sweep), unticked };
 }
+
+export { tabledIds } from "./board-mirror";
 
 /**
  * The criteria a closing check reads from the checkout (#2061, #2005): every
@@ -440,8 +525,10 @@ export function closingRequirement(
   repoNameWithOwner: string,
   rerun: string,
   prTitle: string | null = null,
+  releaseRefs: readonly ReleaseRefIssue[] = [],
 ): ClosingRequirementFailure | null {
   if (owesNoClosingReference(changedPaths, author)) return null;
+  if (linkedIssues.size === 0 && isReleaseBumpOnly(changedPaths) && isReleaseCandidateRef(prTitle, releaseRefs)) return null;
   if (linkedIssues.size === 0) {
     return { kind: "NO_ISSUE", rawReferenceCount, repoNameWithOwner, rerun };
   }
@@ -536,6 +623,88 @@ export interface CommitClosingReference {
   readonly text: string;
 }
 
+/** A `(folded in: <ruling URL>)` written beside an issue number in the body (#4242). */
+export interface FoldedInReference {
+  readonly issue: number;
+  /** The URL as written, quoted back in a refusal. */
+  readonly url: string;
+  /** The issue whose thread the URL says the ruling sits on. */
+  readonly urlIssue: number;
+  readonly commentId: number;
+}
+
+/**
+ * The `#N (folded in: <URL>)` phrases in the body, outside markup, whose URL is
+ * a comment URL in THIS repository. A phrase whose URL is anything else is not
+ * returned, so the stray it sits beside stays refused. Only the claim is read
+ * here: whether the ruling is real is `foldedInRulingProblem`'s question, and
+ * GitHub's linked set still decides what is stray (#4242).
+ */
+export function foldedInReferences(body: string, repoNameWithOwner: string): Map<number, FoldedInReference> {
+  const ranges = maskedRanges(body);
+  const found = new Map<number, FoldedInReference>();
+  for (const m of body.matchAll(/#(\d{1,6})\s*\(folded in:\s*([^\s)]+)\s*\)/gi)) {
+    if (ranges.some(r => m.index! >= r.start && m.index! < r.end)) continue;
+    const u = /^https:\/\/github\.com\/([^/]+\/[^/]+)\/issues\/(\d{1,6})#issuecomment-(\d+)$/.exec(m[2]!);
+    if (!u || u[1]!.toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
+    const issue = Number.parseInt(m[1]!, 10);
+    if (!found.has(issue)) {
+      found.set(issue, { issue, url: m[2]!, urlIssue: Number.parseInt(u[2]!, 10), commentId: Number.parseInt(u[3]!, 10) });
+    }
+  }
+  return found;
+}
+
+/** The opening words a ruling comment must carry (#4242). */
+const RULING_OPENING = /^\s*Decided by the (?:Decisions agent|helm)\b/;
+
+/**
+ * Why `comment` (the REST body of an issue comment) is not a ruling that folds
+ * `fold.issue` into this pull request, or null when it is one: a comment on the
+ * thread the URL names, which is the branch's issue or the folded one, by an
+ * author in `TRUSTED_ASSOCIATIONS` (never a drive-by
+ * commenter), opening `Decided by the Decisions agent` or `Decided by the
+ * helm`, and naming the folded issue.
+ */
+export function foldedInRulingProblem(
+  comment: unknown,
+  fold: FoldedInReference,
+  branchIssues: readonly number[],
+  prNumber: number,
+): string | null {
+  const c = (comment ?? {}) as {
+    issue_url?: unknown;
+    body?: unknown;
+    author_association?: unknown;
+    user?: { login?: unknown; type?: unknown } | null;
+  };
+  const thread = typeof c.issue_url === "string" ? /\/issues\/(\d+)$/.exec(c.issue_url) : null;
+  if (!thread) return "the comment names no issue thread";
+  const threadIssue = Number.parseInt(thread[1]!, 10);
+  if (threadIssue !== fold.urlIssue) return `the comment is on #${threadIssue}, not on #${fold.urlIssue} as the URL says`;
+  if (threadIssue !== fold.issue && !branchIssues.includes(threadIssue)) {
+    return `the comment is on #${threadIssue}, which is neither #${fold.issue} nor the issue the branch names`;
+  }
+  const trusted = TRUSTED_ASSOCIATIONS.has(typeof c.author_association === "string" ? c.author_association : "");
+  if (!trusted) return "its author is not an owner, member or collaborator";
+  const body = typeof c.body === "string" ? c.body : "";
+  if (!RULING_OPENING.test(body)) return 'it does not open with "Decided by the Decisions agent" or "Decided by the helm"';
+  if (!new RegExp(`(?<![\\w/])#${fold.issue}(?!\\d)`).test(body)) {
+    return `it does not name #${fold.issue}`;
+  }
+  // A comment on the folded issue's own thread names that issue by sitting
+  // there, so it must also name what ties it to THIS pull request: the
+  // branch's issue or the PR number. Otherwise any trusted "Decided by"
+  // comment on that issue, about anything, would clear the refusal.
+  if (threadIssue === fold.issue) {
+    const tie = [...branchIssues, prNumber].map(n => `#${n}(?!\\d)`).join("|");
+    if (!new RegExp(`(?<![\\w/])(?:${tie})`).test(body)) {
+      return `it is on #${fold.issue}'s own thread and names neither the branch's issue nor #${prNumber}`;
+    }
+  }
+  return null;
+}
+
 /** An issue GitHub linked as closed by this pull request that its branch does not name (#4134). */
 export interface StrayClosingReference {
   readonly issue: number;
@@ -571,6 +740,62 @@ export function strayClosingReferences(
     .filter(n => !own.has(n))
     .sort((a, b) => a - b)
     .map(issue => ({ issue, text: quoted.get(issue) ?? null }));
+}
+
+/** An issue the body says `Refs` and GitHub linked as closed anyway (#4180). */
+export interface RefsLinkedConflict {
+  readonly issue: number;
+  /** Every body phrase outside markup that the closing-keyword pattern reads for it; empty when none does. */
+  readonly phrases: readonly string[];
+}
+
+/**
+ * The issues the body says `Refs #N` (or `Ref #N`, any case, outside a code
+ * span or fenced block) for that GitHub's linked set holds in this repository.
+ *
+ * The linked set decides, and the body is read only to say what linked it, as
+ * with `strayClosingReferences`: fleetglass PR #373 said `Refs #140` and
+ * "merging must not close #140", and the second sentence closed #140.
+ */
+export function refsLinkedConflicts(
+  linked: ReadonlySet<number>,
+  body: string,
+  repoNameWithOwner: string,
+): RefsLinkedConflict[] {
+  if (!body || linked.size === 0) return [];
+  const ranges = maskedRanges(body);
+  const live = (index: number) => !ranges.some(r => index >= r.start && index < r.end);
+  const inThisRepo = (repo: string | undefined) => repo === undefined || repo.toLowerCase() === repoNameWithOwner.toLowerCase();
+  const refs = new Set<number>([...refsIssueNumbers(body, repoNameWithOwner, live)].filter(n => linked.has(n)));
+  const phrases = new Map<number, string[]>();
+  for (const m of body.matchAll(closingKeywordPattern())) {
+    if (!live(m.index!) || !inThisRepo(m[2])) continue;
+    const issue = Number.parseInt(m[3]!, 10);
+    if (!refs.has(issue)) continue;
+    const list = phrases.get(issue) ?? [];
+    if (!list.includes(m[0])) list.push(m[0]);
+    phrases.set(issue, list);
+  }
+  return [...refs].sort((a, b) => a - b).map(issue => ({ issue, phrases: phrases.get(issue) ?? [] }));
+}
+
+/** The refusal for a body that says `Refs #N` while the merge closes #N. */
+export function refsLinkedMessage(conflicts: readonly RefsLinkedConflict[], prNumber: number): string {
+  const rows = conflicts
+    .map(c =>
+      c.phrases.length > 0
+        ? `  #${c.issue}: linked by the body text ${c.phrases.map(p => `"${p}"`).join(", ")}.`
+        : `  #${c.issue}: linked, and no closing keyword in the body matches it. It is linked in the ` +
+          `Development panel of the pull request: unlink it there.`,
+    )
+    .join("\n");
+  return (
+    `PR #${prNumber} says Refs ${conflicts.map(c => `#${c.issue}`).join(", ")} in its body, and ` +
+    `GitHub links ${conflicts.length === 1 ? "it" : "them"} as closed by this pull request:\n${rows}\n\n` +
+    `Merging closes each of these, against the body's own words. Reword the phrase so no closing ` +
+    `verb (close, fix, resolve) sits before the number, or put it in backticks, then edit the ` +
+    `body: the check re-runs on an edit. If closing it is intended, write "Fixes #N" instead of Refs.`
+  );
 }
 
 /** The most numbers one branch name is asked about, so a pathological name costs a bounded number of calls. */
@@ -617,7 +842,10 @@ export function strayClosingMessage(
     `Merging closes each of these, and a closed issue drops out of the board's open set while the ` +
     `pull request is open. A closing keyword beside another issue's number (including a sentence ` +
     `such as "#4054 closes #4050") links it. Reword it, then edit the body: the check re-runs on ` +
-    `an edit. If closing it is intended, rename the branch so it names that issue, or open a ` +
+    `an edit. If a ruling folded that issue's work into this pull request, write ` +
+    `"Fixes #N (folded in: <ruling comment URL>)": the comment must be on the branch's issue or on #N, ` +
+    `by an owner, member or collaborator, open "Decided by the Decisions agent" or "Decided by the ` +
+    `helm", and name #N (#4242). Otherwise rename the branch so it names that issue, or open a ` +
     `separate pull request.`
   );
 }
@@ -662,6 +890,49 @@ export function commitClosingMessage(refs: readonly CommitClosingReference[], pr
 }
 
 /**
+ * #4371: which of the three cases a refusal is. A keyword in a code span refuses
+ * whatever the PR links (#1362); one in a fenced block refuses only when the PR
+ * links no issue in this repository, and warns otherwise (`fencedWarningMessage`),
+ * so a refusing fenced row is always one where nothing in this repository is linked.
+ * Every case present among the refusing rows is named, not only the first.
+ */
+function inertCaseLine(refs: InertClosingReference[]): string {
+  const lines: string[] = [];
+  if (refs.some(r => r.reason === "code-span")) {
+    lines.push("Case: a closing keyword inside a code span. This refuses whatever else the pull request links.");
+  }
+  if (refs.some(r => r.reason === "fenced-block")) {
+    lines.push(
+      "Case: a closing keyword inside a fenced block, and the pull request links no issue in this repository, so this refuses.",
+    );
+  }
+  return lines.join("\n");
+}
+
+/**
+ * #4371: the annotation for a keyword found only in a fenced block when the PR
+ * already links an issue in this repository. It names the keyword and the issue
+ * and does not refuse: a fenced block is quoted output, and the live link closes
+ * what the author meant to close (fleetglass PR #783, `Fixes #42` in a test log).
+ */
+export function fencedWarningMessage(
+  fenced: InertClosingReference[],
+  prNumber: number,
+  linkedIssues: ReadonlySet<number>,
+): string {
+  const linked = [...linkedIssues].sort((a, b) => a - b).map(n => `#${n}`).join(", ");
+  const rows = fenced.map(r => `  ${r.text}  — inside a fenced block (issue #${r.issue})`).join("\n");
+  return (
+    `PR #${prNumber} links ${linked}, and its body also quotes ` +
+    `${fenced.length === 1 ? "a closing keyword" : "closing keywords"} inside a fenced block:\n${rows}\n\n` +
+    `Case: a closing keyword inside a fenced block, and the pull request already links an issue in this repository, ` +
+    `so this warns and does not refuse. GitHub does not read a fenced block, so ` +
+    `${fenced.length === 1 ? "that issue" : "those issues"} will not close on this merge. ` +
+    `If you meant it to close, move the line out of the fence.`
+  );
+}
+
+/**
  * The refusal text. It names the issue, the markup and the remedy, because
  * `.claude/rules/self-referential-tests.md` is explicit that a check without a
  * remedy is an obstacle.
@@ -700,6 +971,7 @@ export function inertClosingMessage(
   return (
     opening +
     `${refs.length === 1 ? "an issue" : "issues"} ${closing}:\n${rows}\n\n` +
+    `${inertCaseLine(refs)}\n\n` +
     `GitHub does not read a reference inside backticks or a fenced block, so this ` +
     `pull request records no link to them and the merge will not close them. ` +
     `Something else still might — PR #1208 carried two inert references and its squash ` +

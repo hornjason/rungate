@@ -21,11 +21,11 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Six refusals, in the order the script reaches them. The first three refuse
+ * Seven refusals, in the order the script reaches them. The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
- * the string `true`, and are an annotation otherwise. The sixth, #4134, sits
- * between 2 and 3 and also refuses whatever the switch says; it is listed
- * after the five.
+ * the string `true`, and are an annotation otherwise. The sixth, #4134, and
+ * the seventh, #4180, sit between 2 and 3 (the seventh just before the sixth)
+ * and also refuse whatever the switch says; they are listed after the five.
  *
  *  1. **An inert reference:** a closing keyword beside an issue number inside
  *     markup the markdown parser does not scan, for an issue GitHub did not
@@ -62,6 +62,12 @@
  *     number is not one unless it is), and a branch naming none is not
  *     checked, which the OK line says. A tracker that cannot be read, and no
  *     `headRefName`, are UNMEASURED.
+ *  7. **`Refs #N` while GitHub links #N (#4180):** the body says `Refs #N` (or
+ *     `Ref`, any case, outside markup) and the linked set holds #N, as when
+ *     "merging must not close #140" beside `Refs #140` closed #140. Refused
+ *     whatever the switch says, after the inert reading and before the stray
+ *     one (which skips the branch's own issue). It quotes each body phrase
+ *     the closing-keyword pattern reads for #N, or names the Development panel.
  *
  * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
  * just before refusals 4 and 5 are decided: a body that does not show the
@@ -97,14 +103,21 @@ import {
   closingRequirementMessage,
   commitClosingMessage,
   commitClosingReferences,
+  fencedWarningMessage,
   inertClosingMessage,
   inertClosingReferences,
   isUpdateBotBump,
   linkedIssuesInThisRepo,
   owesNoClosingReference,
+  releaseCandidateRefs,
+  type ReleaseRefIssue,
   type PullRequestAuthor,
   strayClosingMessage,
+  foldedInReferences,
+  foldedInRulingProblem,
   strayClosingReferences,
+  refsLinkedConflicts,
+  refsLinkedMessage,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
@@ -167,6 +180,58 @@ function openIssueInTracker(repo: string, issue: number, fail: (message: string)
     return fail(`the tracker's answer for #${issue} in ${repo} carries no state string. UNMEASURED, not clean.`);
   }
   return node.state === "open" && node.pull_request === undefined;
+}
+
+/**
+ * The state and title of issue `issue` (#4303), or null when the number names no issue or names a
+ * pull request. A tracker that could not be read is UNMEASURED and refuses, as for every other input.
+ */
+function readIssueFromTracker(
+  repo: string,
+  issue: number,
+  fail: (message: string) => never,
+): { state: string; title: string } | null {
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/${issue}`], { encoding: "utf-8", timeout: 30_000 });
+  if (r.status !== 0) {
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    if (r.status !== null && /\b(404|410)\b|Not Found|Gone/.test(said)) return null;
+    return fail(
+      `the tracker could not be asked what #${issue}, the issue a release candidate's body says it refers to, is in ` +
+        `${repo}, so whether this pull request owes a closing reference was never read ` +
+        `(${said || `exit ${r.status}`}). UNMEASURED, not clean.`,
+    );
+  }
+  let node: { state?: unknown; title?: unknown; pull_request?: unknown };
+  try {
+    node = JSON.parse(String(r.stdout));
+  } catch {
+    return fail(`the tracker's answer for #${issue} in ${repo} is not JSON. UNMEASURED, not clean.`);
+  }
+  if (typeof node.state !== "string" || typeof node.title !== "string") {
+    return fail(`the tracker's answer for #${issue} in ${repo} carries no state or title string. UNMEASURED, not clean.`);
+  }
+  return node.pull_request === undefined ? { state: node.state, title: node.title } : null;
+}
+
+/**
+ * The REST body of issue comment `id` (#4242), or null for a 404/410: a ruling
+ * that is not there is no ruling. Any other failure is UNMEASURED and refuses.
+ */
+function readRulingComment(repo: string, id: number, issue: number, fail: (message: string) => never): unknown {
+  const r = spawnSync("gh", ["api", `repos/${repo}/issues/comments/${id}`], { encoding: "utf-8", timeout: 30_000 });
+  const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+  if (r.status !== 0) {
+    if (r.status !== null && /\b(404|410)\b|Not Found|Gone/.test(said)) return null;
+    return fail(
+      `the tracker could not be asked for comment ${id}, the ruling that folds #${issue} into this pull ` +
+        `request, so whether it is one was never read (${said || `exit ${r.status}`}). UNMEASURED, not clean.`,
+    );
+  }
+  try {
+    return JSON.parse(String(r.stdout));
+  } catch {
+    return fail(`the tracker's answer for comment ${id} in ${repo} is not JSON. UNMEASURED, not clean.`);
+  }
 }
 
 async function readPayload(): Promise<string> {
@@ -270,7 +335,19 @@ async function main(): Promise<void> {
   // this one asks whether a written
   // reference LANDED, so when both could speak the written one is the
   // better remedy and the other is reported by the next run if it survives.
-  if (inert.length > 0) refuse(inertClosingMessage(inert, prNumber, linkedIssues, linked.length));
+  //
+  // #4371: a keyword inside a FENCED block, in a pull request that already links
+  // an issue in this repository, is quoted output (fleetglass PR #783 pasted a
+  // test log holding `Fixes #42` beside a live `Fixes #630`). That warns. A code
+  // span still refuses, as does a fenced keyword when nothing is linked.
+  const warnOnly = linkedIssues.size > 0 ? inert.filter(r => r.reason === "fenced-block") : [];
+  const refusing = inert.filter(r => !warnOnly.includes(r));
+  if (refusing.length > 0) refuse(inertClosingMessage(refusing, prNumber, linkedIssues, linked.length));
+  if (warnOnly.length > 0) {
+    console.log(
+      `::warning title=Closing keyword in a fenced block::${fencedWarningMessage(warnOnly, prNumber, linkedIssues).replace(/\n/g, "%0A")}`,
+    );
+  }
 
   // A list GitHub cut short is not a list of every issue this closes. The
   // workflow passes the total beside the nodes; when it exceeds them, an
@@ -323,6 +400,13 @@ async function main(): Promise<void> {
   const undeclared = commitClosingReferences(commits, repoNameWithOwner).filter(r => !linkedIssues.has(r.issue));
   if (undeclared.length > 0) refuse(commitClosingMessage(undeclared, prNumber));
 
+  // #4180: the body says `Refs #N` and GitHub's linked set holds #N, so the
+  // merge closes what the body says it leaves open. After the inert reading
+  // (the more specific finding) and before the stray one, which skips the
+  // branch's own issue. Refused whatever the switch says: it closes live work.
+  const refsLinked = refsLinkedConflicts(linkedIssues, pr.body, repoNameWithOwner);
+  if (refsLinked.length > 0) refuse(refsLinkedMessage(refsLinked, prNumber));
+
   // #4134: the issue the branch names is the one this pull request may close.
   // GitHub's linked set is compared with it; the body is read only to quote
   // what linked a stray. Refused whatever the switch says: it closes live work.
@@ -350,8 +434,21 @@ async function main(): Promise<void> {
     branchIssues = branchIssueCandidates(headRefName).filter(n => openIssueInTracker(repoNameWithOwner, n, refuse));
   }
   if (branchIssues.length > 0) {
-    const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner);
-    if (strays.length > 0) refuse(strayClosingMessage(strays, prNumber, branchIssues, headRefName));
+    // #4242: a stray the body ties to a ruling that folded its work in is not
+    // refused, when the ruling is read and is one. Each stray is judged alone.
+    const folds = foldedInReferences(pr.body, repoNameWithOwner);
+    const whyNot: string[] = [];
+    const strays = strayClosingReferences(linkedIssues, branchIssues, pr.body, repoNameWithOwner).filter(s => {
+      const fold = folds.get(s.issue);
+      if (!fold) return true;
+      const comment = readRulingComment(repoNameWithOwner, fold.commentId, s.issue, refuse);
+      const problem = comment === null ? "the comment does not exist" : foldedInRulingProblem(comment, fold, branchIssues, prNumber);
+      if (problem !== null) whyNot.push(`  #${s.issue}: the fold-in ${fold.url} was not accepted: ${problem}.`);
+      return problem !== null;
+    });
+    if (strays.length > 0) {
+      refuse(`${strayClosingMessage(strays, prNumber, branchIssues, headRefName)}${whyNot.length > 0 ? `\n\n${whyNot.join("\n")}` : ""}`);
+    }
   }
 
   // SC-2820, ADR-030 decision 1: an ADR with a plan that still says
@@ -608,6 +705,15 @@ async function main(): Promise<void> {
         "Add `title` to the query (re-scaffold the workflow). UNMEASURED, not clean.",
     );
   }
+  // #4303: a release candidate's PR closes nothing and says `Refs #N`; the tracker is asked what #N is,
+  // and only when the PR closes no issue (otherwise the ordinary rule decides and nothing is read).
+  const releaseRefs: ReleaseRefIssue[] =
+    issues.size === 0 && !owesNoClosingReference(changedPaths, author)
+      ? releaseCandidateRefs(pr.title as string, pr.body, repoNameWithOwner).flatMap(n => {
+          const node = readIssueFromTracker(repoNameWithOwner, n, refuse);
+          return node === null ? [] : [{ issue: n, ...node }];
+        })
+      : [];
   const failure = closingRequirement(
     changedPaths,
     author,
@@ -618,6 +724,7 @@ async function main(): Promise<void> {
     repoNameWithOwner,
     rerun,
     pr.title as string,
+    releaseRefs,
   );
   if (failure !== null) {
     const message = closingRequirementMessage(failure, prNumber);

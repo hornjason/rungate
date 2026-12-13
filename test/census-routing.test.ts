@@ -489,6 +489,43 @@ describe("#1306: adding a spec is a third event, with its own blast radius", () 
   });
 });
 
+describe("#4388: a worker claim file does not fire the new-file row", () => {
+  const NEW_FILE_SUITES = [
+    "test/scaffold-conformity.test.ts",
+    "test/package-closure.test.ts",
+    "test/harness-fixed-point.test.ts",
+  ];
+  const claim = () =>
+    change({ path: ".claude/file-claims/w~1-x.json", isNew: true, added: ["{}"] });
+  const unrelated = () =>
+    change({ path: "lib/unrelated.ts", isNew: true, added: ["export const a = 1;"] });
+
+  test("a new claim file routes none of the three new-file suites", () => {
+    const { tests } = censusTestsFor([claim()]);
+    for (const t of NEW_FILE_SUITES) {
+      expect(tests, `a claim file routed to ${t}, which never reads it`).not.toContain(t);
+    }
+  });
+
+  test("a new file elsewhere under .claude/ still routes all three", () => {
+    const { tests } = censusTestsFor([
+      change({ path: ".claude/rules/x.md", isNew: true, added: ["# x"] }),
+    ]);
+    for (const t of NEW_FILE_SUITES) expect(tests).toContain(t);
+  });
+
+  test("a new lib/ file still routes all three", () => {
+    const { tests } = censusTestsFor([unrelated()]);
+    for (const t of NEW_FILE_SUITES) expect(tests).toContain(t);
+  });
+
+  test("a claim file beside a code file routes what the code file alone routes", () => {
+    const both = censusTestsFor([claim(), unrelated()]).tests;
+    const alone = censusTestsFor([unrelated()]).tests;
+    expect([...both].sort()).toEqual([...alone].sort());
+  });
+});
+
 describe("#990: the diff parser does not invent a tick", () => {
   test("a `--- a/path` header is not read as a removed line", () => {
     // `--- a/specs/X.md` starts with `-`. Counted as a removal, every diff
@@ -1790,7 +1827,6 @@ describe("#1547: the routed set is complete over the census of the test populati
       "test/scratch-cleanup.test.ts",
       "test/consumer-no-rebuild-delegation.test.ts",
       "test/ai-review-runner-shell-parity.test.ts",
-      "test/unit/ambiguous-anchor.test.ts",
     ]) {
       expect(
         population,
@@ -1820,19 +1856,23 @@ describe("#1547: the routed set is complete over the census of the test populati
   // the router would have run the suite, and the check that is supposed to
   // notice the suite was missing could not see it to ask.
   test("the population reaches suites in subdirectories of test/", () => {
-    const population = testPopulationCensusSuites(REPO);
-    const nested = population.filter(p => p.slice("test/".length).includes("/"));
-    expect(
-      nested,
-      "no suite below the top level of test/ is in the population. test/unit/ holds 67 " +
-        "suites and test/unit/ambiguous-anchor.test.ts scans test/ recursively for " +
-        "structuralCut call sites, so the walk in testPopulationCensusSuites has stopped " +
-        "descending and every census suite under a subdirectory is unseen",
-    ).not.toEqual([]);
-    expect(
-      nested,
-      "the live member this case was written for is no longer derived",
-    ).toContain("test/unit/ambiguous-anchor.test.ts");
+    // The live member this case was written for, test/unit/ambiguous-anchor.test.ts,
+    // lost its test/ scan when ADR-051 (#4208) retired the ship.js readers, so the
+    // walk's depth is read on a planted tree instead of the live one.
+    const root = mkdtempSync(join(tmpdir(), "rg-census-depth-"));
+    try {
+      mkdirSync(join(root, "test", "unit"), { recursive: true });
+      writeFileSync(
+        join(root, "test", "unit", "zz-planted.test.ts"),
+        'const ROOT = join(import.meta.dir, "..", "..");\nreaddirSync(join(ROOT, "test"));\n',
+      );
+      expect(
+        testPopulationCensusSuites(root),
+        "a census suite one directory below test/ is not derived: the walk has stopped descending",
+      ).toEqual(["test/unit/zz-planted.test.ts"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 
   // C3. CONTROL on the widening a recursive walk buys. `test/fixtures/` holds
@@ -2287,6 +2327,40 @@ describe("#2150: an edit that adds a criterion id or a write site routes the cen
     }
   });
 
+  // #4418: sync-sc-status reads an id in a test's comment or describe/test/it
+  // title as a claim, and ticked-sc-cover refuses a tick nobody banked. The
+  // fixtures below use ids in the Z range, never a live criterion.
+  const TICK_COVER = "test/ticked-sc-cover.test.ts";
+
+  test("a test title naming two ids routes the tick-cover suite beside both namespace suites", () => {
+    const { tests } = censusTestsFor([
+      change({ path: "test/x.test.ts", added: ['  test("SC-Z1 and SC-Z2 hold together", () => {'] }),
+    ]);
+    expect(tests, `${TICK_COVER} was not routed`).toContain(TICK_COVER);
+    for (const t of NAMESPACE) expect(tests, `${t} was not routed`).toContain(t);
+  });
+
+  test("an id in a test comment, and an id in a describe title, each route the tick-cover suite", () => {
+    for (const c of [
+      change({ path: "test/x.test.ts", added: ["  // covers SC-Z3"] }),
+      change({ path: "test/y.test.tsx", added: ['describe("SC-Z4: a group", () => {'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${c.path}: ${c.added[0]} did not route`).toContain(TICK_COVER);
+    }
+  });
+
+  test("control: no id, a removed id, a doc, lib/, or a non-test helper does not route the tick-cover suite", () => {
+    for (const c of [
+      change({ path: "test/x.test.ts", added: ['  test("a fixture", () => {'] }),
+      change({ path: "test/x.test.ts", removed: ['  test("SC-Z5: gone", () => {'] }),
+      change({ path: "docs/x.md", added: ["SC-Z6 is cited here"] }),
+      change({ path: "lib/x.ts", added: ['const s = "SC-Z7";'] }),
+      change({ path: "test/helpers/ids.ts", added: ['export const ID = "SC-Z8";'] }),
+    ]) {
+      expect(censusTestsFor([c]).tests, `${c.path} routed ${TICK_COVER}`).not.toContain(TICK_COVER);
+    }
+  });
+
   // #2148: a writeFileSync added to lib/scaffold/steps.ts reddened
   // spec-write-chokepoint on CI, and the router never named it.
   test("an added write call in a swept directory routes the chokepoint suite", () => {
@@ -2532,5 +2606,25 @@ describe("#4093: the line census-routing prints carries the local test budget", 
     const src = readFileSync(join(import.meta.dir, "..", "scripts", "census-routing.ts"), "utf8");
     expect(src).toContain('from "../lib/local-test-budget"');
     expect(src).not.toMatch(/--timeout\s+\d/);
+  });
+});
+
+describe("#4323: a rule doc diff routes the test that counts the always-loaded surface", () => {
+  // `test/commands-routed.test.ts` keeps the surface entries with `excluded === null`
+  // and requires a floor of them; a `paths:` key added to a `.claude/rules/` doc takes
+  // it out of the surface. #4273 passed its targeted tests and went red only in CI.
+  test("adding `paths:` to a .claude/rules/ doc routes test/commands-routed.test.ts", () => {
+    const { tests } = censusTestsFor([
+      change({
+        path: ".claude/rules/some-rule.md",
+        added: ["paths:", '  - "lib/**"'],
+      }),
+    ]);
+    expect(tests).toContain("test/commands-routed.test.ts");
+  });
+
+  test("editing CLAUDE.md routes it too, since the surface count reads that file", () => {
+    const { tests } = censusTestsFor([change({ path: "CLAUDE.md", added: ["- a line"] })]);
+    expect(tests).toContain("test/commands-routed.test.ts");
   });
 });

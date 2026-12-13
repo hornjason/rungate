@@ -101,7 +101,7 @@ describe("no bare catch remains around scanner.ts's config read", () => {
 
 describe("the container rebuild command never reaches an agent unguarded", () => {
   /**
-   * `workflows/ship.js` interpolates `container.rebuildCommand` into an agent
+   * `workflows/ship.js` (retired, #4219) interpolated `container.rebuildCommand` into an agent
    * prompt verbatim, as that agent's sole instruction:
    *
    *   You have ONE task: rebuild the test container. Run this EXACT command
@@ -117,51 +117,55 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
    * the spawn is gated on the key being present, and a consumer that omits the
    * key resolves to `undefined` rather than to any default.
    */
-  const SHIP = code("workflows/ship.js");
+  // The two tests that read `workflows/ship.js` for the `if (rebuildCmd)` gate
+  // and for the absence of a `${rebuildCmd}` interpolation went with that file
+  // (#4219, ADR-051): the pipeline that held the rebuild step is retired.
+  // `workflows/prove.js` hands a container command to an agent the same way, so
+  // the guard reads it (#4298).
 
-  test("the rebuild agent spawn is enclosed by an if (rebuildCmd) guard", () => {
-    const decl = SHIP.indexOf("const rebuildCmd");
-    expect(decl, "ship.js no longer declares rebuildCmd").toBeGreaterThan(-1);
-
-    const guard = SHIP.indexOf("if (rebuildCmd)", decl);
-    const prompt = SHIP.indexOf("ONE task: rebuild the test container", decl);
-
-    expect(guard, "the if (rebuildCmd) guard is gone").toBeGreaterThan(-1);
-    expect(prompt, "the rebuild prompt is gone — if it moved, move this guard with it").toBeGreaterThan(-1);
+  test("prove.js starts its container from proveUpCommand only, never rebuildCommand", () => {
+    // The config-resolution schema declares the key (main's #4325 keeps the
+    // property so the resolver does not drop it); any other mention is a use.
+    const src = code("workflows/prove.js").replace(/^\s*rebuildCommand:\s*\{\s*type:\s*'string'\s*\},?\s*$/m, "").replace("proveUpCmd === containerConfig.rebuildCommand", "");
     expect(
-      guard,
-      "the rebuild agent prompt is no longer inside the if (rebuildCmd) guard",
-    ).toBeLessThan(prompt);
+      src,
+      "prove.js uses rebuildCommand: a consumer without proveUpCommand would get its rebuild command run by an agent",
+    ).not.toMatch(/rebuildCommand/);
   });
 
-  /**
-   * This used to read "the interpolation appears only after the guard", and
-   * it asserted that at least one `${rebuildCmd}` interpolation existed.
-   *
-   * #1031 removed the interpolation, which makes the old assertion require
-   * the presence of the thing this guard worries about. The property it was
-   * reaching for is unchanged and now holds more strongly: the command's
-   * TEXT reaches no prompt at all. `rebuildCmd` survives only as the boolean
-   * the `if` above tests.
-   *
-   * Why that is stronger rather than lateral: the value ship.js holds is the
-   * setup agent's restatement of a config file it cannot read (#69), not the
-   * file. Reading the command out of `resolved-config.json` at execution
-   * time is the only version in which the command an agent runs is the
-   * command the operator wrote.
-   */
-  test("the rebuild command's text reaches no prompt — it is read from the resolved config", () => {
-    expect(
-      [...SHIP.matchAll(/\$\{rebuildCmd\}/g)].length,
-      "ship.js interpolates the restated rebuild command into a prompt again (#1031)",
-    ).toBe(0);
+  test("prove.js spawns the container agent only behind a gate on the declared proveUpCommand", () => {
+    const src = code("workflows/prove.js");
+    const decl = src.match(/const\s+(\w+)\s*=\s*containerConfig\.proveUpCommand\s*;?\s*\n/);
+    expect(decl, "proveUpCommand is no longer read into a const").not.toBeNull();
+    const name = decl![1];
 
-    const prompt = SHIP.indexOf("ONE task: rebuild the test container");
-    expect(SHIP.indexOf("c.container.rebuildCommand"), "the rebuild step no longer reads the command from a file").toBeGreaterThan(-1);
-    expect(
-      SHIP.indexOf("resolved-config.json", prompt),
-      "the rebuild prompt no longer names resolved-config.json, so where the command comes from is unstated",
-    ).toBeGreaterThan(prompt);
+    // The agent whose prompt interpolates the command.
+    const interp = "${" + name + "}";
+    const at = src.indexOf(interp);
+    expect(at, `the prompt no longer interpolates ${interp}`).toBeGreaterThan(-1);
+    expect(src.indexOf(interp, at + 1), "the command is interpolated more than once").toBe(-1);
+
+    // The nearest `if (` before the interpolation must test that const.
+    const before = src.slice(0, at);
+    const gate = before.slice(before.lastIndexOf("if ("));
+    // The condition is a plain conjunction led by the command: no `||`, negation or comparison
+    // can make the gate pass when the command is absent.
+    const cond = gate.match(/^if \(([^{]*)\)\s*\{/);
+    expect(cond, "the gate is not a plain `if (...) {` block").not.toBeNull();
+    const terms = cond![1].split("&&").map((t) => t.trim());
+    expect(terms[0], "the gate's first term is not the command itself").toBe(name);
+    for (const t of terms) {
+      expect(t, `gate term ${t} is not a plain identifier`).toMatch(/^\w+$/);
+    }
+
+    // The spawn is the first statement in that block: no closing brace or statement end
+    // between the gate's `{` and the `agent(` call, so the call is inside the gate.
+    const body = gate.slice(gate.indexOf("{") + 1);
+    const spawn = body.indexOf("agent(");
+    expect(spawn, "no agent( call between the gate and the interpolation").toBeGreaterThan(-1);
+    expect(body.slice(0, spawn), "something closes or precedes the spawn inside the gate").toMatch(
+      /^\s*(proveStartIssued\s*=\s*true\s*)?(const\s+upResult\s*=\s*)?(await\s+)?$/,
+    );
   });
 
   test("a container block without rebuildCommand resolves to undefined, not a default", () => {
@@ -191,5 +195,102 @@ describe("the container rebuild command never reaches an agent unguarded", () =>
     ).toBeUndefined();
 
     rmSync(TMP, { recursive: true, force: true });
+  });
+
+  test("a declared proveUpCommand survives resolveConfig; a rebuildCommand-only block yields none", () => {
+    const resolveWith = (container: Record<string, unknown>) => {
+      const dir = mkdtempSync(join(tmpdir(), "rungate-adr002-guard4-"));
+      mkdirSync(join(dir, ".claude"), { recursive: true });
+      writeFileSync(
+        join(dir, ".claude", "rungate.json"),
+        JSON.stringify({
+          project: "p",
+          repo: "x/y",
+          issueRepo: "x/y",
+          dev: { testCmd: "bun test", apiBase: "http://localhost:7778" },
+          pages: { dashboard: "/" },
+          container,
+        }),
+      );
+      const r = resolveConfig(dir);
+      rmSync(dir, { recursive: true, force: true });
+      if (r.status !== "resolved") throw new Error("unreachable");
+      return r.config.container;
+    };
+    expect(resolveWith({ port: 7776, proveUpCommand: "make prove-up" })?.proveUpCommand).toBe(
+      "make prove-up",
+    );
+    expect(resolveWith({ port: 7776, rebuildCommand: "make rebuild" })?.proveUpCommand).toBeUndefined();
+  });
+
+  describe("#4298: the container counts as started only from a separate health read", () => {
+    const src = readFileSync(join(ROOT, "workflows/prove.js"), "utf-8");
+    const slice = (from: string, to: string) => {
+      const a = src.indexOf(from);
+      const b = src.indexOf(to, a);
+      if (a < 0 || b < 0) throw new Error(`prove.js lost its anchor ${from}`);
+      return src.slice(a, b);
+    };
+    const containerReadsHealthy = new Function(
+      `${slice("function containerReadsHealthy", "const QUINN_SCHEMA")}\nreturn containerReadsHealthy;`,
+    )() as (r: unknown) => boolean;
+
+    test("a start that is issued but never reads healthy is not started", () => {
+      expect(containerReadsHealthy({ httpCode: "000" })).toBe(false);
+      expect(containerReadsHealthy({ httpCode: "502" })).toBe(false);
+      expect(containerReadsHealthy(undefined)).toBe(false);
+      expect(containerReadsHealthy({ httpCode: "200" })).toBe(true);
+    });
+
+    test("the start agent reports no httpCode; a second agent reads health, and a failed start skips that read", () => {
+      const up = slice("const CONTAINER_UP_SCHEMA", "// The container's own state");
+      expect(up).not.toContain("httpCode");
+      expect(src).toMatch(/const healthResult = upResult \? await agent\(/);
+      expect(src).toContain("label: 'prove-container-health'");
+    });
+
+    test("no started container records a SKIP row inside the needsQuinn block, so the verdict reads UI criteria as unmeasured", () => {
+      const block = slice("if (needsQuinn) {\n  log('UI ACs detected", "// Upload Quinn screenshots");
+      expect(block).toMatch(/if \(!proveContainerStarted\) \{\n\s+allCriteriaResults = \[\.\.\.allCriteriaResults, \{ scId: 'UI-UNMEASURED', verdict: 'SKIP'/);
+    });
+
+    test("a responder already answering before the start is not counted as started, and the start is gated on a free address", () => {
+      expect(src).toContain("label: 'prove-container-preflight'");
+      expect(src).toMatch(/if \(proveUpCmd && proveAddressFree && proveHost && provePort\) \{\n\s+proveStartIssued = true\n\s+const upResult = await agent/);
+      expect(src).toMatch(/proveAddressFree = \/\^\\d\{3\}\$\/\.test\(preCode\) && !containerReadsHealthy\(preHealth\)/);
+      expect(src).toContain("const preCode = String(preHealth?.httpCode ?? '').trim()");
+      expect(src).not.toMatch(/typeof preHealth\?\.httpCode === 'number'/);
+      expect(src).not.toMatch(/proveAddressFree = preHealth !== null/);
+    });
+
+    test("proveAddressFree starts false, so a proveUpCommand equal to the rebuild command is never started", () => {
+      expect(src).toContain("let proveAddressFree = false");
+      expect(src).not.toMatch(/let proveAddressFree = true/);
+    });
+
+    test("the free-address read: httpCode is a string, no code is not free, '000' is free, a healthy '200' is not", () => {
+      const m = src.match(/const preCode = [^\n]*\n\s+(proveAddressFree = [^\n]*)\n/);
+      expect(m).not.toBeNull();
+      const free = (httpCode: unknown) => {
+                const preHealth = httpCode === undefined ? null : { httpCode };
+        const preCode = String((preHealth as any)?.httpCode ?? "").trim();
+        let proveAddressFree = false;
+        eval(m![1]);
+        return proveAddressFree;
+      };
+      expect(free(undefined)).toBe(false);
+      expect(free("000")).toBe(true);
+      expect(free("200")).toBe(false);
+    });
+
+    test("prove-down runs only when this run issued a start, not for a responder the preflight refused", () => {
+      expect(src).toMatch(/if \(containerConfig && proveStartIssued\) \{\n\s+const proveDownCmd/);
+    });
+
+    test("proveContainerStarted is assigned from the health read only, and gates Quinn", () => {
+      const assigns = src.match(/proveContainerStarted = [^\n]+/g) ?? [];
+      expect(assigns.filter((a) => !a.startsWith("proveContainerStarted = false") && !a.includes("containerReadsHealthy(healthResult)"))).toEqual([]);
+      expect(src).toMatch(/quinnResults = !proveContainerStarted \? null : await agent\(/);
+    });
   });
 });

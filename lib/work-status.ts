@@ -12,12 +12,15 @@ import { mkdirSync, readFileSync, renameSync, writeFileSync } from "fs";
 import { dirname } from "path";
 import type { LaneReading } from "./board-lane-health";
 import type { NetGrowthBasis } from "./issue-filing-gate";
-import { NEEDS_CRITERION_LABEL, phaseOf } from "./board-mirror";
+import { NEEDS_CRITERION_LABEL, criterionAnswer, phaseOf } from "./board-mirror";
 import {
   STATUS_VIEW_LABEL,
   placementOf,
   readyOccupancy,
-  rankableFromRestIssue,
+  rankableReading,
+  heldByDaOwnedLines,
+  withoutDaOwnedFiles,
+  withoutHeldLabels,
   readyOrderFor,
   scopedCandidates,
   undispatchableRemedy,
@@ -26,6 +29,7 @@ import {
 } from "./board-ready-rule";
 import { PROJECT_STATE_KEYS, ladderViolations, nextStage, retrosOwed, unknownStateKeys, type ItemScope, type Stage } from "./stage-ladder";
 import { UNREADABLE, successThing } from "./success-doc";
+import { DOES_NOT_COMPLETE, excusesCriterion } from "./closing-reference-audit";
 
 /**
  * Is this issue something anybody may pick up right now?
@@ -747,6 +751,55 @@ export function scopeNamingLines(
 }
 
 /**
+ * #4457: what Ready's lane-health row reads against. `pickable` is the on-board
+ * issues `board-ready` would move (the ones `candidates` keeps); `held` is the
+ * on-board ones it never moves (a hold label or a DA-owned file), named in the
+ * row and never counted. An off-board issue is in neither.
+ */
+export function readyCensus(
+  pickable: readonly any[],
+  candidates: readonly Rankable[],
+  onBoard: (n: number) => boolean,
+  // The candidates Ready may draw from (`scopedCandidates`' inScope); a needs-criterion
+  // or status-view card is a candidate but out of scope: neither movable nor held.
+  drawn: readonly Rankable[] = candidates,
+): { pickable: number; held: number } {
+  const kept = new Set<number>(candidates.map(c => c.number));
+  const inScope = new Set<number>(drawn.map(c => c.number));
+  const board = pickable.filter(i => onBoard(i.number));
+  const movable = board.filter(i => inScope.has(i.number)).length;
+  const held = board.filter(i => !kept.has(i.number)).length;
+  return { pickable: movable, held };
+}
+
+/**
+ * The candidates `work-status` ranks, filtered the way `board-ready` filters
+ * its own (#4165): a configured hold label (`withoutHeldLabels`, #3759) and a
+ * DA-owned file in the body's Files section (`withoutDaOwnedFiles`) each keep
+ * an issue out, so the eligible count and list match what a run would move.
+ * `pickable` is the REST issues (body and labels attached); `daOwnedLines` is
+ * the shared sentence for each issue held for its files.
+ */
+export function workStatusCandidates(
+  pickable: readonly any[],
+  holdLabels: readonly string[],
+  // The files an issue names, body or trusted marked comment (`issueFilesReading`).
+  filesOf?: (issue: any) => readonly string[],
+  // #4434: the ids whose box is not ticked; `null` leaves the order as it was.
+  unticked: ReadonlySet<string> | null = null,
+): { candidates: Rankable[]; daOwnedLines: string[] } {
+  const byNumber = new Map<number, any>(pickable.map(i => [i.number as number, i]));
+  const bodies = new Map<number, string>(pickable.map(i => [i.number as number, typeof i.body === "string" ? i.body : ""]));
+  const { kept } = withoutHeldLabels(pickable.map(i => rankableReading(i, unticked)), holdLabels);
+  const { kept: candidates, held } = withoutDaOwnedFiles(
+    kept,
+    n => bodies.get(n),
+    filesOf === undefined ? undefined : n => filesOf(byNumber.get(n)),
+  );
+  return { candidates, daOwnedLines: heldByDaOwnedLines(held) };
+}
+
+/**
  * ADR-035 row 1b: what Ready draws from the candidates, said the way
  * the writer decides it.
  *
@@ -809,8 +862,12 @@ export interface EtagEntry {
   body: unknown[];
   /** The `rel="next"` URL the 200 carried: a 304 need not repeat the Link header. */
   next?: string | null;
+  /** When a run last read this page (200 or 304), in ms. An entry with none is dropped on save. */
+  seen?: number;
 }
 export type EtagCache = Map<string, EtagEntry>;
+/** Days a page may go unread before a save drops it (#4518). Every page a run reads is re-stamped, so only pages no run reads age out. */
+export const ETAG_KEEP_DAYS = 3;
 /** What a run spent: pages fetched in full, and pages a 304 confirmed. */
 export interface ConditionalStats {
   fetched: number;
@@ -890,15 +947,26 @@ export function loadEtagCache(file: string | null): EtagCache {
   return cache;
 }
 
-/** Write the cache beside its final name and rename, so a reader never sees half a file. Best effort: a failed write costs the next run its 304s, nothing else. */
-export function saveEtagCache(file: string, cache: EtagCache): void {
+/**
+ * Write the cache beside its final name and rename, so a reader never sees half a file.
+ * Only entries read within `ETAG_KEEP_DAYS` are kept: an unstamped one (an old file's) or
+ * a page no run has read lately is dead weight, and #4518's file grew to 2.1 GB of them
+ * until one run's new pages made it too large to serialize. Returns `null` once written,
+ * or the reason it could not be: a failed write costs the next run its 304s, and the
+ * caller says so rather than swallow it.
+ */
+export function saveEtagCache(file: string, cache: EtagCache, now = Date.now()): string | null {
   try {
+    const oldest = now - ETAG_KEEP_DAYS * 86_400_000;
+    const kept: Record<string, EtagEntry> = {};
+    for (const [k, e] of cache) if (typeof e.seen === "number" && e.seen >= oldest) kept[k] = e;
     mkdirSync(dirname(file), { recursive: true });
     const tmp = `${file}.${process.pid}.tmp`;
-    writeFileSync(tmp, JSON.stringify(Object.fromEntries(cache)));
+    writeFileSync(tmp, JSON.stringify(kept));
     renameSync(tmp, file);
-  } catch {
-    /* see above */
+    return null;
+  } catch (e) {
+    return (e instanceof Error && e.message) || String(e);
   }
 }
 
@@ -942,12 +1010,14 @@ export async function conditionalList(
       nextRaw = linked ?? cached.next ?? null;
       // Write a newly seen successor back, so a later 304 with no Link keeps it.
       if (linked && linked !== cached.next) cache.set(url, { ...cached, next: linked });
+      // Stamp the entry the cache holds now, so the save keeps a page a run read.
+      cache.get(url)!.seen = Date.now();
     } else if (r.ok) {
       body = (await r.json()) as unknown[];
       stats.fetched++;
       nextRaw = /<([^>]+)>;\s*rel="next"/.exec(r.headers.get("link") ?? "")?.[1] ?? null;
       const etag = r.headers.get("etag");
-      if (etag) cache.set(url, { etag, body, next: nextRaw });
+      if (etag) cache.set(url, { etag, body, next: nextRaw, seen: Date.now() });
       else cache.delete(url);
     } else {
       const spent = rateLimitReading(r.status, r.headers);
@@ -991,6 +1061,7 @@ export const JSON_OMITTED_BARS: Readonly<Record<string, string>> = {
   "FILING CAP": "a filing-side budget, read by the filing gate",
   "MILESTONE": "the per-issue detail of one `--milestone`; `milestones` carries its rollup row",
   "BOARD LANE HEALTH": "a human diagnosis of the lanes; its gate verdict is `readyGate`",
+  "MERGED, CRITERION TICK": "a human reading of recent merges against the specs; the `criteria-progress` readout row counts ticks at origin/main and not this",
 };
 
 export type StatusView = {
@@ -1145,9 +1216,14 @@ export function readyLaneOrder<T>(
   issues: readonly T[],
   enginePrefix: string | null,
   honoured: ReadonlySet<number>,
+  unticked: ReadonlySet<string> | null = null,
 ): T[] {
   const cmp = readyOrderFor(enginePrefix, honoured);
-  return [...issues].sort((a, b) => cmp(rankableFromRestIssue(a), rankableFromRestIssue(b)));
+  // Read each issue once: the reading scans every unticked id, so it is not repeated per comparison.
+  return issues
+    .map(issue => ({ issue, r: rankableReading(issue, unticked) }))
+    .sort((a, b) => cmp(a.r, b.r))
+    .map(x => x.issue);
 }
 
 export function readyViewLines(view: StatusView): string[] {
@@ -1187,4 +1263,108 @@ export function endedJson(view: StatusView, exit: number, reason: string): strin
 /** What `--json` prints: the object itself, nothing derived a second time. */
 export function statusJson(view: StatusView): string {
   return JSON.stringify(view, null, 2);
+}
+
+/**
+ * #4426: what each recently merged pull request did for the criterion it
+ * served. The `criteria-progress` readout row counts ticked boxes at
+ * origin/main only, so a merge that did the work and left the box unticked
+ * moves nothing and looks like any other merge. This names, per merged pull
+ * request, the criterion each closed issue carries and whether its box is
+ * ticked, so an unticked one reads as a tick task and not as done.
+ */
+export interface MergedPullRequest {
+  readonly number: number;
+  readonly title: string;
+  /** The pull request's own body, where `does not complete <id>` (#2005) excuses a criterion (#4539). Absent when not read. */
+  readonly body?: string;
+  /** The issues it closed (`closingIssuesReferences`), with the text the criterion is read from. */
+  readonly closes: readonly { readonly number: number; readonly title: string; readonly body: string }[];
+  /** The closing list did not fit one page: the reading of this pull request is short. */
+  readonly closesTruncated: boolean;
+}
+
+export type MergedCriterionReading = {
+  readonly pr: number;
+  readonly issue: number | null;
+  readonly kind: "UNTICKED" | "EXCUSED" | "NOT OWED" | "SERVES NONE" | "NAMES NONE" | "CLOSES NO ISSUE";
+  readonly criterion: string | null;
+  readonly title: string;
+};
+
+/**
+ * One reading per (pull request, closed issue, criterion). `criteria` is
+ * `closingCriteria(root)`: `null` is UNMEASURED and is handed back by the
+ * caller, never read here as "nothing is unticked".
+ */
+export function mergedCriterionReadings(
+  merged: readonly MergedPullRequest[],
+  criteria: { readonly ids: readonly string[]; readonly unticked: readonly string[] },
+): MergedCriterionReading[] {
+  const unticked = new Set(criteria.unticked);
+  const out: MergedCriterionReading[] = [];
+  for (const pr of merged) {
+    if (pr.closes.length === 0) {
+      out.push({ pr: pr.number, issue: null, kind: "CLOSES NO ISSUE", criterion: null, title: pr.title });
+      continue;
+    }
+    for (const issue of pr.closes) {
+      const answer = criterionAnswer(issue, criteria.ids);
+      if (answer.names.length > 0) {
+        for (const id of answer.names) {
+          const kind = !unticked.has(id) ? "NOT OWED" : excusesCriterion(pr.body ?? "", id) ? "EXCUSED" : "UNTICKED";
+          out.push({ pr: pr.number, issue: issue.number, kind, criterion: id, title: issue.title });
+        }
+      } else {
+        out.push({ pr: pr.number, issue: issue.number, kind: answer.servesNone ? "SERVES NONE" : "NAMES NONE", criterion: null, title: issue.title });
+      }
+    }
+  }
+  return out;
+}
+
+/** The section's lines: a verdict line, then every UNTICKED reading, then the rest counted. */
+export function mergedCriterionLines(
+  merged: readonly MergedPullRequest[],
+  criteria: { readonly ids: readonly string[]; readonly unticked: readonly string[] } | null,
+  windowHours: number,
+): string[] {
+  if (criteria === null) {
+    return [`  UNMEASURED: the criteria in specs/ could not be read, so ${merged.length} merged pull request(s) were not judged for a tick.`];
+  }
+  const rows = mergedCriterionReadings(merged, criteria);
+  const owed = rows.filter(r => r.kind === "UNTICKED");
+  const excused = rows.filter(r => r.kind === "EXCUSED");
+  const count = (k: MergedCriterionReading["kind"]) => rows.filter(r => r.kind === k).length;
+  const lines = [
+    `  ${merged.length} pull request(s) merged in ${windowHours}h; ${owed.length} reading(s) name a criterion whose box is still UNTICKED ` +
+      `(${excused.length} excused by the pull request's own "${DOES_NOT_COMPLETE} <id>", ${count("NOT OWED")} not owed a tick (ticked, retired or ambiguous id), ${count("SERVES NONE")} serve none, ${count("NAMES NONE")} name none, ${count("CLOSES NO ISSUE")} close no issue).`,
+  ];
+  for (const r of owed) {
+    lines.push(`    PR #${r.pr} -> #${r.issue} serves ${r.criterion}, UNTICKED: tick it (sync-sc-status --only ${r.criterion}) or file the tick issue`);
+  }
+  if (excused.length > 0) {
+    lines.push(`    excused, not owed a tick here: ${excused.map(r => `PR #${r.pr} ${r.criterion}`).join(", ")}`);
+  }
+  for (const pr of merged.filter(p => p.closesTruncated)) {
+    lines.push(`    PR #${pr.number}: its closing list did not fit one page, so its criteria are read short`);
+  }
+  return lines;
+}
+
+/** The account whose merges the readout's `criteria-progress` row judges, and its window (#4426). */
+export const MERGED_AUTHOR = "rungate-bot";
+export const MERGED_WINDOW_HOURS = 24;
+
+/**
+ * The read deadline for one work-status request, each redirect hop its own request (#4459). A
+ * socket that outlived a laptop sleep can sit with nothing arriving; without a deadline the run
+ * never reaches UNMEASURED. The abort rejects with a TimeoutError, which the script's uncaught
+ * handler reads as `UNMEASURED: the run threw: …`.
+ */
+export const READ_TIMEOUT_MS = 60_000;
+
+/** `init` with a deadline signal added; a caller's own signal is kept. */
+export function withReadTimeout(init: RequestInit, ms: number = READ_TIMEOUT_MS): RequestInit {
+  return { ...init, signal: init.signal ?? AbortSignal.timeout(ms) };
 }

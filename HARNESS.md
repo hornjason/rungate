@@ -11,11 +11,7 @@ Agent entry point for the PAI ship/prove/council execution engine. This repo own
 
 ## Workflow Entry Points
 
-### `workflows/ship.js`
-- **Input:** GitHub issue number, rungate.json config
-- **Output:** SHIP_PASSED or SHIP_FAILED with gate evidence chain
-- **Phases:** SCOPE → BUILD → VERIFY → CLOSE
-- **Invocation:** `Workflow({scriptPath: "<HARNESS_ROOT>/workflows/ship.run.js"})`
+The ship workflow was retired by ADR-051 (2026-12-08): work ships from an issue by the steps in `.claude/rules/ship-workflow.md`.
 
 ### `workflows/prove.js`
 - **Input:** GitHub issue number, ship evidence chain

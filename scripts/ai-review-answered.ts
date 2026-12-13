@@ -41,8 +41,7 @@ import {
   type AnsweredHeadFacts,
   type AnsweredThread,
   type CitedTextReader,
-  owedReplies,
-  owingLine,
+  openFindingLines,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 import { AI_REVIEW_WORKFLOW_NAME } from "../lib/scaffold/ai-review-unmeasured-workflow";
@@ -98,12 +97,18 @@ function gh(args: string[]) {
 }
 
 const THREADS_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine isResolved comments(first:50){nodes{body author{__typename login} originalCommit{oid}}}}}}}}";
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine isResolved comments(first:50){nodes{databaseId body author{__typename login} originalCommit{oid}}}}}}}}";
+
+/** A thread as `readThreads` reads it: the status's shape plus the numeric ids of its comments (#4449). */
+export interface ReadThread extends AnsweredThread {
+  /** `databaseId` of every comment on the thread (the opener and each reply): the id a PR page link shows. */
+  commentIds: number[];
+}
 
 /** Every thread on the pull request, or why they could not be read. */
-export function readThreads(repo: string, pr: number): { threads: AnsweredThread[] } | { reason: string } {
+export function readThreads(repo: string, pr: number): { threads: ReadThread[] } | { reason: string } {
   const [owner, name] = repo.split("/") as [string, string];
-  const threads: AnsweredThread[] = [];
+  const threads: ReadThread[] = [];
   let cursor = "";
   for (let page = 1; page <= MAX_THREAD_PAGES; page++) {
     const args = ["api", "graphql", "-f", `query=${THREADS_QUERY}`, "-f", `owner=${owner}`, "-f", `name=${name}`, "-F", `number=${pr}`];
@@ -132,12 +137,15 @@ export function readThreads(repo: string, pr: number): { threads: AnsweredThread
         // #3848: the id a reply is posted against, and where the thread sits.
         id: typeof node?.id === "string" ? node.id : null,
         path: typeof node?.path === "string" ? node.path : null,
+        // #4289: an open thread blocks the merge whether or not it owes a reply.
+        isResolved: typeof node?.isResolved === "boolean" ? node.isResolved : null,
         line: typeof node?.line === "number" ? node.line : typeof node?.originalLine === "number" ? node.originalLine : null,
         // A null thread keeps its slot with a null body, so the readers count
         // it as unread rather than skipping it.
         body: first?.body ?? null,
         commitOid: first?.originalCommit?.oid ?? null,
         replies: comments.slice(1).map(c => ({ body: c?.body, bot: c?.author?.__typename === "Bot" })),
+        commentIds: comments.map(c => c?.databaseId).filter((n): n is number => typeof n === "number"),
       });
     }
     const next = nextCursor(conn.pageInfo);
@@ -262,10 +270,67 @@ export function headCovered(
   );
 }
 
+/**
+ * #4289: whether the head's `AI Review` has finished, from the run list the
+ * status reads. `unfinished` names why: a run still queued or running, or no
+ * run at all (not started, or the list holds none for this sha). A completed run
+ * beside an unfinished one (a re-run) is unfinished: its threads may still come.
+ */
+export function headReviewState(listJson: string): { state: "finished" | "unfinished"; why: string } | { reason: string } {
+  let list: any[];
+  try {
+    list = JSON.parse(listJson).workflow_runs;
+  } catch {
+    return { reason: "run list not readable" };
+  }
+  if (!Array.isArray(list)) return { reason: "run list not readable" };
+  const runs = list.filter(r => r?.name === AI_REVIEW_WORKFLOW_NAME);
+  if (runs.length === 0) return { state: "unfinished", why: "no AI Review run exists for it yet" };
+  const open = runs.filter(r => r?.status !== "completed");
+  if (open.length > 0) return { state: "unfinished", why: `an AI Review run is ${String(open[0]?.status ?? "unknown")}` };
+  return { state: "finished", why: "" };
+}
+
+/** What to do about an unread head: this run re-reads, AI Review needs nothing (#4490). */
+const UNREAD_REMEDY = "Re-run this ai-review-answered run to clear (it re-reads; AI Review itself needs no re-run).";
+
+/** Seconds-scale wait before the one second try of a failed run listing (#4490). */
+const LISTING_RETRY_WAIT_MS = 2000;
+
+/** What a failed gh call says: the first line of its stderr (120 characters), else `gh exited <code>`. */
+export function ghFailureCause(r: { status: number | null; stderr?: string | null }): string {
+  const first = (r.stderr ?? "").split("\n").map(l => l.trim()).find(l => l !== "") ?? "";
+  if (first !== "") return first.length > 120 ? first.slice(0, 120) : first;
+  return `gh exited ${r.status ?? "without a code"}`;
+}
+
+/**
+ * The head's AI Review run listing. One failure is tried once more after a
+ * short wait; a second one is unread, and names gh's cause (#4490). A listing
+ * that succeeds the first time makes exactly one call.
+ */
+function listHeadRuns(repo: string, sha: string): { stdout: string } | { reason: string } {
+  const args = ["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`];
+  let runs = gh(args);
+  if (runs.status !== 0) {
+    Bun.sleepSync(LISTING_RETRY_WAIT_MS);
+    runs = gh(args);
+  }
+  if (runs.status !== 0) return { reason: ghFailureCause(runs) };
+  return { stdout: runs.stdout };
+}
+
+/** Read the head's run list and classify it, or say why it could not be read. */
+export function readHeadReviewState(repo: string, sha: string): ReturnType<typeof headReviewState> {
+  const runs = listHeadRuns(repo, sha);
+  if ("reason" in runs) return runs;
+  return headReviewState(runs.stdout);
+}
+
 /** What the head's `AI Review` runs and the ledger say about whether it was reviewed. */
-function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
-  const runs = gh(["api", `repos/${repo}/actions/workflows/${AI_REVIEW_WORKFLOW_FILE}/runs?head_sha=${sha}&per_page=100`]);
-  if (runs.status !== 0) return { reason: "the head's AI Review runs could not be listed" };
+export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { reason: string } {
+  const runs = listHeadRuns(repo, sha);
+  if ("reason" in runs) return runs;
   let completedConclusions: string[];
   let successRunIds: string[];
   try {
@@ -274,7 +339,7 @@ function readHead(repo: string, pr: number, sha: string): AnsweredHeadFacts | { 
     completedConclusions = finished.map(r => String(r.conclusion ?? "unknown"));
     successRunIds = finished.filter(r => r.conclusion === "success" && r.id != null).map(r => String(r.id));
   } catch {
-    return { reason: "the list of the head's AI Review runs was not readable" };
+    return { reason: "run list not readable" };
   }
 
   // The ledger is read only when a run could have written a round; the
@@ -365,9 +430,13 @@ export function main(argv: string[]): number {
   // from the same `owedReplies` reading the status was decided on.
   const citedText = citedTextReader(args.repo, args.pr, args.sha);
   if ("threads" in read) {
-    const reading = owedReplies(read.threads, citedText);
+    // #4289: every thread that still blocks the merge, `resolve (...)` ones
+    // included: the same lines `ai-review-reply --list` prints.
+    const reading = openFindingLines(read.threads, citedText);
     if (reading.status === "MEASURED") {
-      for (const o of reading.owing) console.log(owingLine(read.threads[o.index]!, o.form));
+      for (const line of reading.lines) console.log(line);
+    } else {
+      console.log(`ai-review-answered: open threads not read: ${reading.reason}`);
     }
   }
   const head = readHead(args.repo, args.pr, args.sha);
@@ -383,7 +452,11 @@ export function main(argv: string[]): number {
   // An unreadable run list is not "no review has finished": say so, and never
   // let it read as success or as a head left pending with no reason given.
   if ("reason" in head && (!decision.write || decision.state !== "failure")) {
-    decision = { write: true, state: "error", description: `AI Review not read: ${head.reason}. Re-run to clear.` };
+    // The status description holds 140 characters: shorten the reason, never the remedy.
+    const prefix = "AI Review not read: ";
+    const room = 140 - prefix.length - UNREAD_REMEDY.length - 2;
+    const reason = head.reason.length > room ? `${head.reason.slice(0, Math.max(0, room - 1))}…` : head.reason;
+    decision = { write: true, state: "error", description: `${prefix}${reason}. ${UNREAD_REMEDY}` };
   }
 
   if (!decision.write) {

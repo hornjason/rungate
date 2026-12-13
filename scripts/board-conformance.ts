@@ -382,6 +382,12 @@ export interface DeclaredWork {
    * so until then it is planned, named apart, and never unaccounted.
    */
   planned?: string;
+  /**
+   * origin/main ticks this criterion and the tree being read does not — #4167.
+   * The tree is older than main, so its carrier closing on main is expected:
+   * named apart in {@link Reading.later}, never unaccounted.
+   */
+  tickedOnMain?: true;
 }
 
 /**
@@ -400,7 +406,8 @@ export function declaredWorkUnaccounted(b: BoardSnapshot): DeclaredWork[] {
   // owed — asking for its issue asks for work the spec says cannot start.
   // #2323: a criterion an unmerged ADR plans has no issue YET, because the
   // merge is what files it — owed, but not by anybody who could have filed it.
-  return (b.declaredWork ?? []).filter(w => w.outside === undefined && w.planned === undefined).filter(w =>
+  // #4167: and one main ticked after this tree, whose carrier closed on main.
+  return (b.declaredWork ?? []).filter(w => w.outside === undefined && w.planned === undefined && w.tickedOnMain === undefined).filter(w =>
     w.kind === "criterion" ? !named.has(w.id) : !(typeof w.issue === "number" && open.has(w.issue)),
   );
 }
@@ -534,6 +541,13 @@ export interface RepoIssueCriteria {
   /** The criterion ids the issue names. Empty is a BLANK cell, not a denial. */
   names: string[];
   /**
+   * Criterion ids the issue names that this tree's specs lack and origin/main's
+   * carry — #4233. A release final's tree is the last candidate's tag, older than
+   * main, so an issue placed during the soak cites ids the tree cannot answer.
+   * Absent or empty on main itself, and for an id neither spec has.
+   */
+  namesOnMain?: string[];
+  /**
    * Set when the issue declares that it serves no criterion.
    *
    * This is the whole point of the criterion: `names: []` with this false is
@@ -618,6 +632,8 @@ export interface Reading {
    * a short. Empty off a pull request, where nothing is pending.
    */
   pending?: string[];
+  /** Criteria origin/main ticked after the tree read, named apart from the figure: a #4167 criterion is left out of the count, a #4233 one is counted as named and listed here too. */
+  later?: string[];
   /**
    * Set (to true, never false) on a report-only reading — #2951. It is
    * printed and emitted like the others and is NOT counted in any exit:
@@ -683,6 +699,8 @@ interface ReadingSpec {
   graced?: (board: BoardSnapshot) => string[];
   /** The phases counted met only because the merge will write their milestone — see {@link Reading.pending}. */
   pending?: (board: BoardSnapshot) => string[];
+  /** The criteria main ticked after this tree — see {@link Reading.later}. */
+  later?: (board: BoardSnapshot) => string[];
   /**
    * Why 0 of 0 is a PASS on this board, or null — #2645. Consulted only when
    * the measure counts nothing, so it can never change a reading that took a
@@ -721,14 +739,18 @@ const onBoard = (b: BoardSnapshot): Set<number> => new Set(b.issues.map(i => i.n
  * consumer's grace window AND naming nothing. One predicate for the measure,
  * the offenders and the named-apart list, so the three cannot disagree.
  */
+/** The tail of a `later` entry for a criterion main added after the tree — #4233; the formatter groups on it. */
+const ADDED_ON_MAIN = "added on main after this tree";
+
 /** The open issues `criteria-named` counts short: naming nothing, declaring nothing, not held back. */
 const namesNothing = (b: BoardSnapshot): RepoIssueCriteria[] => {
   const held = heldBack(b);
-  return b.repoIssues!.filter(i => i.names.length === 0 && !i.servesNone && !held(i));
+  return b.repoIssues!.filter(i => i.names.length === 0 && !i.servesNone && !held(i) && (i.namesOnMain ?? []).length === 0);
 };
 const heldBack = (b: BoardSnapshot) => {
   const young = consumerGrace(b);
-  return (i: RepoIssueCriteria): boolean => young.has(i.number) && i.names.length === 0 && !i.servesNone;
+  // #4233: an issue counted named from origin/main is not held back either, or the grace line would name it twice.
+  return (i: RepoIssueCriteria): boolean => young.has(i.number) && i.names.length === 0 && !i.servesNone && (i.namesOnMain ?? []).length === 0;
 };
 
 /**
@@ -848,6 +870,8 @@ export const READINGS: readonly ReadingSpec[] = [
     // pull request's head and its merge base, and needs the names to do it.
     offenders: b => uncoveredCriteria(b).map(c => `${c.id} names no open issue on the board`),
     declared: b => b.criteria.filter(c => c.outside !== undefined).map(c => `${c.id} — ${c.outside}`),
+    // #4182: the same line `declared-work` prints, for a criterion whose ADR is in this change.
+    planned: b => plannedCriteria(b).map(w => `${w.id} (${w.source}) — ${w.planned}`),
   },
   {
     name: "blocked-by-edges",
@@ -1038,6 +1062,12 @@ export const READINGS: readonly ReadingSpec[] = [
     offenders: b =>
       namesNothing(b).map(i => `#${i.number} — names no criterion and does not declare that it serves none`),
     graced: b => b.repoIssues!.filter(heldBack(b)).map(i => `#${i.number}`),
+    // #4233: a criterion only origin/main's specs carry counts as named, and
+    // the line says which ids were taken from main.
+    later: b =>
+      b.repoIssues!
+        .filter(i => i.names.length === 0 && !i.servesNone)
+        .flatMap(i => (i.namesOnMain ?? []).map(id => `${id} (#${i.number}) — ${ADDED_ON_MAIN}`)),
   },
   {
     name: "criteria-field-all",
@@ -1193,7 +1223,7 @@ export const READINGS: readonly ReadingSpec[] = [
             unknown.map(w => `${w.id} (${w.source}) is placed ${JSON.stringify(w.unknownPlacement)}`).join("; ");
     },
     measure: b => {
-      const total = b.declaredWork!.filter(w => w.outside === undefined && w.planned === undefined).length;
+      const total = b.declaredWork!.filter(w => w.outside === undefined && w.planned === undefined && w.tickedOnMain === undefined).length;
       return { measured: total - declaredWorkUnaccounted(b).length, target: total };
     },
     offenders: b => declaredWorkUnaccounted(b).map(w => `${w.id} (${w.source}) names no open issue`),
@@ -1201,6 +1231,7 @@ export const READINGS: readonly ReadingSpec[] = [
     // Every planned row, parked or not: an ADR about to file an issue for a
     // criterion the spec parks is worth seeing on both lines.
     planned: b => b.declaredWork!.filter(w => w.planned !== undefined).map(w => `${w.id} (${w.source}) — ${w.planned}`),
+    later: b => b.declaredWork!.filter(w => w.tickedOnMain !== undefined).map(w => `${w.id} (${w.source}) — ticked on main after this tree`),
   },
   {
     name: "consumer-intake",
@@ -1276,14 +1307,15 @@ function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Rea
   const planned = spec.planned?.(board) ?? [];
   const graced = spec.graced?.(board) ?? [];
   const pending = spec.pending?.(board) ?? [];
+  const later = spec.later?.(board) ?? [];
   if (target === 0) {
     // #2645: a reading may say why counting nothing is a pass HERE. Without a
     // reason the frame's rule stands.
     const done = spec.finished?.(board) ?? null;
-    if (done !== null) return { ...base, status: "met", measured, target, why: done, offenders: [], declared, planned, graced, pending };
-    return { ...base, status: "unmeasured", measured, target, why: "the board carries nothing for this reading to count, so 0 of 0 is not a pass", offenders: [], declared, planned, graced, pending };
+    if (done !== null) return { ...base, status: "met", measured, target, why: done, offenders: [], declared, planned, graced, pending, later };
+    return { ...base, status: "unmeasured", measured, target, why: "the board carries nothing for this reading to count, so 0 of 0 is not a pass", offenders: [], declared, planned, graced, pending, later };
   }
-  if (measured >= target) return { ...base, status: "met", measured, target, why: `${measured} of ${target}`, offenders: [], declared, planned, graced, pending };
+  if (measured >= target) return { ...base, status: "met", measured, target, why: `${measured} of ${target}`, offenders: [], declared, planned, graced, pending, later };
   // Named only here. A met reading never pays for the list, and an
   // UNMEASURED one must not print rows — it did not read the population it
   // would be naming them out of.
@@ -1298,6 +1330,7 @@ function takeReadingCounted(spec: ReadingSpec, board: BoardSnapshot | null): Rea
     planned,
     graced,
     pending,
+    later,
   };
 }
 
@@ -1326,11 +1359,25 @@ export const OFFENDERS_SHOWN = 10;
 /** The counted criteria no board issue covers and none is recorded true: one decider for `criterion-coverage`'s measure and its offenders. */
 function uncoveredCriteria(b: BoardSnapshot): BoardSnapshot["criteria"] {
   const present = onBoard(b);
+  const planned = new Set(plannedCriteria(b).map(w => w.id));
   return b.criteria.filter(
     c =>
       c.outside === undefined &&
+      // #4182: an ADR this change accepts plans its issue; the merge files it.
+      !planned.has(c.id) &&
       !((typeof c.satisfiedByIssue === "number" && present.has(c.satisfiedByIssue)) || c.recordedTrue === true),
   );
+}
+
+/**
+ * The criterion rows an accepted ADR in this change plans — #4182. Read from
+ * the same `DeclaredWork.planned` mark `declared-work` reads, which
+ * `plannedByUnmergedAdr` sets: one ADR reader, not a second. Only criteria
+ * the engine reading also counts are listed, in the board's own order.
+ */
+function plannedCriteria(b: BoardSnapshot): DeclaredWork[] {
+  const ids = new Set(b.criteria.filter(c => c.outside === undefined).map(c => c.id));
+  return (b.declaredWork ?? []).filter(w => w.kind === "criterion" && w.planned !== undefined && ids.has(w.id));
 }
 
 export function formatReading(r: Reading): string {
@@ -1348,14 +1395,26 @@ export function formatReading(r: Reading): string {
   // #4159: counted met, and named: the merge writes these milestones.
   const waiting = r.pending ?? [];
   const pending = waiting.length === 0 ? "" : `\n             pending-placement (${waiting.length}): ${waiting.join("; ")}`;
+  // #4167: criteria main ticked after this tree, not counted owed.
+  const afterAll = r.later ?? [];
+  const added = afterAll.filter(a => a.endsWith(ADDED_ON_MAIN));
+  const after = afterAll.filter(a => !a.endsWith(ADDED_ON_MAIN));
+  const later =
+    (after.length === 0 ? "" : `\n             ticked on main after this tree (${after.length}): ${after.map(a => a.split(" ")[0]).join(", ")}`) +
+    // #4233: criteria an issue names that only origin/main's specs carry.
+    (added.length === 0 ? "" : `\n             ${ADDED_ON_MAIN} (${new Set(added.map(a => a.split(" ")[0])).size}): ${[...new Set(added.map(a => a.split(" ")[0]))].join(", ")}`);
   const only = r.reportOnly === true ? " — report only, not counted in the exit" : "";
-  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}`;
+  const head = `${mark} ${r.name.padEnd(20)} ${r.why}\n             ${r.what}  [${r.item}]${only}${declared}${planned}${graced}${pending}${later}`;
   if (r.offenders.length === 0) return head;
+  // #4182: the reading counts the board field, so an issue body naming the criterion changes nothing.
+  const field = r.name === "criterion-coverage" && r.status === "short"
+    ? "\n             counts each open issue's board Criteria field (the issue body is not read); `rungate board-mirror --field Criteria --write` writes it from the specs"
+    : "";
   const shown = r.offenders.slice(0, OFFENDERS_SHOWN).map(o => `\n               ${o}`).join("");
   const rest = r.offenders.length > OFFENDERS_SHOWN
     ? `\n               … and ${r.offenders.length - OFFENDERS_SHOWN} more`
     : "";
-  return `${head}${shown}${rest}`;
+  return `${head}${field}${shown}${rest}`;
 }
 
 /**
@@ -1515,6 +1574,10 @@ const normaliseRepoIssue = (v: unknown): RepoIssueCriteria | null => {
   return {
     number: i.number,
     names: asList<string>(i.names).filter(n => typeof n === "string" && n.trim() !== ""),
+    // #4233: present-only, so a producer that never read main emits nothing and reads as before.
+    ...(Array.isArray(i.namesOnMain)
+      ? { namesOnMain: i.namesOnMain.filter((n): n is string => typeof n === "string" && n.trim() !== "") }
+      : {}),
     // `=== true`, so a producer that omits the key produces a BLANK cell
     // rather than a declaration. The omission must not be able to say
     // something the issue did not.
@@ -1818,6 +1881,7 @@ function normaliseDeclaredWork(raw: unknown): DeclaredWork | null {
       source: r.source,
       ...placementAnnotation(r),
       ...(typeof r.planned === "string" ? { planned: r.planned } : {}),
+      ...(r.tickedOnMain === true ? { tickedOnMain: true as const } : {}),
     };
   }
   if (r.kind !== "stage-item") return null;

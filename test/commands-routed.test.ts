@@ -83,7 +83,9 @@ describe("#1309: every command the CLI exposes is named where an agent loads it"
     const files = docs.map(d => d.file);
     expect(files).toContain("CLAUDE.md");
     expect(files).toContain("AGENTS.md");
-    expect(docs.length).toBeGreaterThanOrEqual(5);
+    // Three launch files since #4266 scoped the rest behind `paths:`:
+    // CLAUDE.md, AGENTS.md and agent-principles.md.
+    expect(docs.length).toBeGreaterThanOrEqual(3);
     expect(Buffer.byteLength(docs.map(d => codeSpans(d.text)).join("\n"))).toBeGreaterThan(0);
   });
 

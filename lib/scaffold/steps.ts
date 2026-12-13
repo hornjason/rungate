@@ -7,7 +7,7 @@
  * Extracted per SCAFFOLD-DECOMPOSITION-SPEC to keep scaffold-project.ts
  * as orchestrator-only (under 200 lines).
  */
-import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync, statSync } from "fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, writeFileSync, statSync } from "fs";
 import { readdirSorted } from "../readdir-sorted";
 import { fileExtensions } from "../file-extensions";
 import { join, basename, dirname, relative, resolve, sep } from "path";
@@ -81,7 +81,7 @@ import { CLAUDE_CODE_ACTION } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
 import { RUNGATE_CONFIG_RELATIVE_PATH, configuredSurfaceBudget, loadComplianceConfig, tryLoadRungateConfig } from "../config-loader";
-import { readBoardInputs } from "../config-readers";
+import { readBoardInputs, readUpgradeChannel } from "../config-readers";
 import { organizeProjectReport } from "../organize";
 import type { ProjectScan, ProjectType, SpecEntry, TestFile, RefFile, DocRoute, Category } from "../generators/types";
 import {
@@ -4179,6 +4179,10 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // double-quoted scalar with the right escaping.
   const branchList = branches.map((b: string) => `      - ${JSON.stringify(String(b))}`).join("\n");
   const runsOn = JSON.stringify(String(runner));
+  // #4547: the three board workflows write a card in seconds, so on a
+  // self-hosted `ci.runner` they queued behind every CI job. `ci.boardRunner`
+  // places them apart; unset, they keep `ci.runner` and emit byte-identically.
+  const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
   // the violation it exempts, by comparing the allowlist against the default
@@ -5015,7 +5019,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // already emits. It names no board: the published CLI reads board.id from
   // the checked-out config (#2165), so no generated workflow carries an id.
   const boardReadyYml = buildBoardReadyWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5027,7 +5031,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // means. It names no board: the published CLI reads board.id from the
   // checked-out config, which `rungate board-flow` does since 0.8.38 (#2507).
   const boardFlowYml = buildBoardFlowWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5084,7 +5088,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // names no board: the published CLI prints board.id from the default
   // branch's config (#2173), and the add uses that node id.
   const boardIntakeYml = buildBoardIntakeWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5212,7 +5216,17 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // #3115, SC-2823, ADR-031 decision 2: the Renovate config, regenerated so a
   // consumer's policy is restated by an upgrade and never drifts from rungate's.
   // Written to .github/, which the workflows directory above already made.
-  regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(), RENOVATE_CONFIG_PATH, actions, "regenerate");
+  // SC-2857: the rungate pin follows the consumer's `upgrade.channel`. A typo in
+  // it throws from the one reader; it is refused here, never read as `latest`.
+  let renovateChannel: ReturnType<typeof readUpgradeChannel> | null = null;
+  try {
+    renovateChannel = readUpgradeChannel(root);
+  } catch (e) {
+    actions.push(`REFUSED: ${RENOVATE_CONFIG_PATH}: ${(e as Error).message}`);
+  }
+  if (renovateChannel) {
+    regenerateOwned(join(root, RENOVATE_CONFIG_PATH), renovateConfigJson(renovateChannel.channel), RENOVATE_CONFIG_PATH, actions, "regenerate");
+  }
 
   // #632 AC-14. One line, every scaffold, unconditional. `writeManagedFile`
   // above already reported that the FILE was written; this reports the thing
@@ -5883,6 +5897,35 @@ if printf '%s\\n' "$staged_diff" \\
   exit 1
 fi
 
+# The repository's own commit checks (#4513). A repo that keeps checks in a
+# TRACKED scripts/pre-commit.ts gets them run here, after the secret scan and
+# before the state update, the way pre-push runs scripts/pre-push.ts (#4381):
+# a check that refuses a commit should refuse it, not the push after it.
+#
+# Tracked, not merely present: an untracked file on disk is not something the
+# repository agreed to, and a clone without it must not be refused by one.
+# It runs in the working checkout, which is the commit's own: a commit has no
+# other checkout to run in, and the script reads the index itself. Git runs
+# hooks from the toplevel, so the path is the repository root's.
+#
+# No bun with the file tracked REFUSES. A pass because the runner was missing
+# is a check that never ran, reported as one that did.
+#
+# Every message is on STDERR, as the updater's are.
+if git ls-files --error-unmatch scripts/pre-commit.ts >/dev/null 2>&1; then
+  if ! command -v bun >/dev/null 2>&1; then
+    echo "pre-commit: scripts/pre-commit.ts is tracked but bun is not on PATH — refusing to commit unchecked" >&2
+    exit 1
+  fi
+  own_out=$(bun scripts/pre-commit.ts 2>&1)
+  own_rc=$?
+  if [ "$own_rc" -ne 0 ]; then
+    printf '%s\\n' "$own_out" >&2
+    echo "pre-commit: the repository's own scripts/pre-commit.ts exited $own_rc" >&2
+    exit 1
+  fi
+fi
+
 # Update PROJECT-STATE if it exists — but NEVER from a linked worktree (#450).
 #
 # project-state.json, PROJECT-STATE.md and SUCCESS.md are DA-owned: a single
@@ -5998,9 +6041,39 @@ export const GENERATED_HOOKS: ReadonlyArray<GeneratedHook> = [
   },
 ];
 
+export const HOOKS_NOT_INSTALLED = "SKIP: hooks not installed";
+
+/**
+ * Where git really runs hooks from, or why that could not be read. `core.hooksPath`
+ * redirects git away from `.git/hooks`: a hook written there never runs, and
+ * CREATED would be a silent success (#4292, #4299).
+ */
+function liveHooksFolder(root: string): { dir: string } | { error: string } {
+  const r = Bun.spawnSync(["git", "-C", root, "rev-parse", "--path-format=absolute", "--git-path", "hooks"], { timeout: 5_000 });
+  if (r.exitCode !== 0) return { error: r.stderr.toString().trim() || `git exited ${r.exitCode}` };
+  return { dir: r.stdout.toString().trim() };
+}
+
+function sameFolder(a: string, b: string): boolean {
+  const real = (p: string) => { try { return realpathSync(p); } catch { return resolve(p); } };
+  return real(a) === real(b);
+}
+
 export function createGitHooks(root: string, actions: string[]): void {
   const hooksDir = join(root, ".git", "hooks");
   if (!existsSync(hooksDir)) return;
+
+  const live = liveHooksFolder(root);
+  // A folder that is not a git repository has no config to redirect its hooks: nothing to ask.
+  const notRepo = "error" in live && /not a git repository/i.test(live.error);
+  if ("error" in live && !notRepo) {
+    actions.push(`${HOOKS_NOT_INSTALLED}: git could not name its hooks folder for ${root} (${live.error}), so no hook was written`);
+    return;
+  }
+  if (!notRepo && "dir" in live && !sameFolder(live.dir, hooksDir)) {
+    actions.push(`${HOOKS_NOT_INSTALLED}: git runs hooks from ${live.dir} (core.hooksPath), not ${hooksDir}, so the hooks were not installed. Unset core.hooksPath or install them there by hand`);
+    return;
+  }
 
   const { chmodSync } = require("fs");
 
