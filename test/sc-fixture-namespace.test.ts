@@ -34,9 +34,9 @@
  */
 
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join } from "path";
+import { basename, dirname, join } from "path";
 import { spawnSync } from "child_process";
 
 import {
@@ -61,6 +61,25 @@ const registry = buildScRegistry(specFiles());
 
 const planted: string[] = [];
 afterAll(() => { for (const p of planted) rmSync(p, { recursive: true, force: true }); });
+
+/**
+ * A copy of this checkout's working tree, uncommitted edits included, minus
+ * `node_modules`, `.git` and `.claude/worktrees`. A case that must WRITE a
+ * spec runs against this copy: a run killed mid-case (SIGKILL, a context-limit
+ * stop) leaves a temp folder, never a probe criterion in a real spec (#4509).
+ * A plain copy, not a `git worktree` (a sibling other sessions' allocators
+ * read) and not a clone (it would test HEAD, not the working tree).
+ */
+function treeCopy(): string {
+  const dest = mkdtempSync(join(tmpdir(), "sc-fixture-tree-"));
+  planted.push(dest);
+  const skipped = [join(ROOT, ".claude", "worktrees")];
+  cpSync(ROOT, dest, {
+    recursive: true,
+    filter: (src) => basename(src) !== "node_modules" && basename(src) !== ".git" && !skipped.includes(src),
+  });
+  return dest;
+}
 
 /** A disposable tree containing exactly the files given. */
 function plantedTree(files: Record<string, string>): string {
@@ -291,14 +310,22 @@ describe("SC-1525: the CLI asks the allocator the whole question", () => {
     // agree on this tree and the case cannot tell them apart — which is
     // what the mutation battery measured: dropping the CLI's third argument
     // scored 0 red until the probe existed.
-    const spec = join(ROOT, "specs", "CONFIG-DRIVEN-TESTING-SPEC.md");
-    const before = readFileSync(spec, "utf-8");
-    // The spec is deferred, so create-sc moves the deferral bank with it; the
-    // bank is restored with the spec, or this case leaves the tree red.
-    const bankFile = join(ROOT, ".claude", "spec-deferral-ratchet.json");
-    const bankBefore = readFileSync(bankFile, "utf-8");
+    //
+    // #4509: everything below reads and writes a COPY of the tree. The CLI
+    // writes the spec and the deferral bank it moves with it, and the probe
+    // is a file in test/; run against the checkout, a killed run left all
+    // three behind and one `git add -A` committed a probe criterion into a
+    // real spec. The script under test is still the checkout's own.
+    const TREE = treeCopy();
+    const checkoutSpec = join(ROOT, "specs", "CONFIG-DRIVEN-TESTING-SPEC.md");
+    const checkoutSpecBefore = readFileSync(checkoutSpec, "utf-8");
+    const checkoutBankFile = join(ROOT, ".claude", "spec-deferral-ratchet.json");
+    const checkoutBankBefore = readFileSync(checkoutBankFile, "utf-8");
+    const spec = join(TREE, "specs", "CONFIG-DRIVEN-TESTING-SPEC.md");
+    const bankFile = join(TREE, ".claude", "spec-deferral-ratchet.json");
     const specOnly = nextSCNumber("", registry);
-    const probeFile = join(ROOT, "test", "zz-399-cli-probe.ts");
+    const probeName = "zz-399-cli-probe.ts";
+    const probeFile = join(TREE, "test", probeName);
     // Above the WHOLE namespace, not just this tree's spec registry (#503).
     // `nextSCNumber` is `max(ids) + 1`, so this case only witnesses anything
     // while the probe is the maximum: step it over, and the answer moves.
@@ -354,28 +381,27 @@ describe("SC-1525: the CLI asks the allocator the whole question", () => {
     // anything, because a block is filled from the bottom. The premise is
     // asserted rather than assumed on the next line.
     const PROBE_OWNER = "__sc-fixture-namespace-probe__";
-    const reserved = readScReservations(ROOT);
+    const reserved = readScReservations(TREE);
     expect(
       reservationsFor(reserved.blocks, PROBE_OWNER),
       "the probe owner holds a reserved block, so this case no longer measures the fixture step",
     ).toEqual([]);
 
-    const probeId = allocateScNumber(ROOT, "", registry, { owner: PROBE_OWNER }).number + 7;
+    const probeId = allocateScNumber(TREE, "", registry, { owner: PROBE_OWNER }).number + 7;
     expect(probeId, "the probe is not above the registry answer it must beat").toBeGreaterThan(specOnly);
-    try {
-      writeFileSync(probeFile, `// scratch probe written by test/sc-fixture-namespace.ts\nconst id = "SC-${probeId}";\n`);
-      const r = spawnSync("bun", [join(ROOT, "scripts", "create-sc.ts"),
-        "--spec", spec, "--pattern", "file-exists",
-        "--owner", PROBE_OWNER,
-        "--params", JSON.stringify({ file: "PROBE-ONLY.md" })],
-        { cwd: ROOT, encoding: "utf-8", timeout: 120_000 });
-      const out = `${r.stdout}${r.stderr}`;
-      expect(out, "the CLI allocated from the spec registry alone").not.toContain(`SC-${specOnly}:`);
-      expect(out, "the CLI did not step over the planted fixture").toContain(`SC-${probeId + 1}:`);
-    } finally {
-      rmSync(probeFile, { force: true });
-      writeFileSync(spec, before);
-      writeFileSync(bankFile, bankBefore);
-    }
+    writeFileSync(probeFile, `// scratch probe written by test/sc-fixture-namespace.ts\nconst id = "SC-${probeId}";\n`);
+    const r = spawnSync("bun", [join(ROOT, "scripts", "create-sc.ts"),
+      "--spec", spec, "--pattern", "file-exists",
+      "--owner", PROBE_OWNER, "--project-root", TREE,
+      "--params", JSON.stringify({ file: "PROBE-ONLY.md" })],
+      { cwd: TREE, encoding: "utf-8", timeout: 120_000 });
+    const out = `${r.stdout}${r.stderr}`;
+    expect(out, "the CLI allocated from the spec registry alone").not.toContain(`SC-${specOnly}:`);
+    expect(out, "the CLI did not step over the planted fixture").toContain(`SC-${probeId + 1}:`);
+    // The CLI wrote the copy, and only the copy.
+    expect(readFileSync(spec, "utf-8"), "the CLI did not write the copy's spec").toContain("PROBE-ONLY.md");
+    expect(existsSync(join(ROOT, "test", probeName)), "the probe was written into the checkout").toBe(false);
+    expect(readFileSync(checkoutSpec, "utf-8"), "the CLI wrote the checkout's spec").toBe(checkoutSpecBefore);
+    expect(readFileSync(checkoutBankFile, "utf-8"), "the CLI moved the checkout's deferral bank").toBe(checkoutBankBefore);
   }, 120_000);
 });
