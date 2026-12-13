@@ -1030,7 +1030,7 @@ describe("the CLI on the ruling route", () => {
 });
 
 /**
- * CRC-N9: the generated workflow passes the ruling link to the waiver script.
+ * The generated workflow (ADR-052 row 3, #4528; the criterion is ticked by #4565) passes the ruling link to the waiver script.
  *
  * The link travels in the newest waiver comment (`ruling: <comment url>`) and the
  * script reads it there, so what the workflow owes is the job that can run it: the
@@ -1038,7 +1038,7 @@ describe("the CLI on the ruling route", () => {
  * annotation that names the route. Read from the committed workflow, and from the
  * emitter that writes it, so the two cannot part.
  */
-describe("CRC-N9: the generated workflow and the ruling route", () => {
+describe("the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
   const committed = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
   const emitter = closureText();
 
