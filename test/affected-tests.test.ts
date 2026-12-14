@@ -862,6 +862,17 @@ describe("#4591: a listing written inside a string, template or regex literal is
     }
   });
 
+  test("a real call whose text a skipped literal match spans is still read (review of #4591)", () => {
+    const root = chainProject();
+    put(root, "test/span-shell.test.ts", `const usage = "spawnSync(";\nexecSync("git ls-files");\n`);
+    put(root, "test/span-array.test.ts", `const T = 'spawnSync(["git", ';\nconst r = spawnSync(["git", "ls-files"]);\n`);
+    for (const changed of [undefined, ["project-state.json"]]) {
+      const { routed } = treeListingTests(root, changed);
+      expect(routed, JSON.stringify(changed)).toContain("test/span-shell.test.ts");
+      expect(routed, JSON.stringify(changed)).toContain("test/span-array.test.ts");
+    }
+  });
+
   test("listsCheckoutRoot reads false for a readdir and a root binding inside a literal, and true for the same calls as code", () => {
     expect(listsCheckoutRoot("const s = 'readdirSync(process.cwd())';")).toBe(false);
     expect(listsCheckoutRoot("const s = `readdir(process.cwd())`;")).toBe(false);
