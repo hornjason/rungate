@@ -520,7 +520,8 @@ describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and 
   });
 
   test("the guard can fail: moving the mergeStateStatus read after the merge line is caught", () => {
-    const mutant = GUIDE.replace(/mergeStateStatus/g, "mergeStatus").replace("gh pr merge <N> -R", "mergeStateStatus gh pr merge <N> -R");
+    const at = GUIDE.search(/^# 9\./m);
+    const mutant = GUIDE.slice(0, at) + GUIDE.slice(at).replace(/mergeStateStatus/g, "mergeStatus").replace("gh pr merge <N>", "gh pr merge <N> mergeStateStatus");
     expect(mutant).not.toBe(GUIDE);
     expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
   });

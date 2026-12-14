@@ -446,7 +446,8 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    and needs a force-push), then wait for `test`. On a SUCCESS.md conflict
 #    keep the final's standing line and main's text everywhere else, then
 #    `git commit` and `git push`. Run this only when the read says DIRTY or
-#    BEHIND (a candidate's PR never needs it), so it is commented out here:
+#    BEHIND (a candidate's PR reads BEHIND the same way when main moved,
+#    and takes the same merge), so it is commented out here:
 #    ( set -euo pipefail; cd "${WT:?}"; git fetch -q origin main; git merge origin/main; git push )
 #    Threads first (#4319): `required_conversation_resolution` is on, so an
 #    answered thread left open keeps the PR BLOCKED with every check green
