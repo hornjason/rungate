@@ -2167,6 +2167,14 @@ export const AI_REVIEW_THREADS_PATH_VAR = "AI_REVIEW_THREADS_PATH";
 export const AI_REVIEW_SPLIT_REPLAY_VAR = "AI_REVIEW_SPLIT_REPLAY";
 /** The line the reader prints when it honoured `AI_REVIEW_SPLIT_REPLAY`; the unchanged-diff step requires it, so a pinned release without the mode keeps the red. */
 export const AI_REVIEW_SPLIT_REPLAY_MARKER = "ai-review findings replay: split gate only";
+/**
+ * #4567: what the split gate prints for a shared thread whose split reply it could not weigh
+ * because no same-finding verifier ran. The replay runs none, so a replay that still blocks and
+ * prints this has not weighed the reply, and the step runs the round in full instead (the
+ * full round's verifier group can). Equal to `SPLIT_NO_VERIFIER_NOTE` in
+ * `lib/scaffold/ai-review-findings.ts`; a test binds the two.
+ */
+export const AI_REVIEW_NO_VERIFIER_NOTE = "no same-finding verifier was passed";
 
 /**
  * The checkout the adjudicator reads cited lines from (#2257).
@@ -4750,6 +4758,11 @@ if [ "@{prior}" = failure ] && [ "@{blocking}" = yes ]; then
         # line: finding N is SEVERITY at FILE:LINE: SUMMARY), joined by |, or says it named none.
         case "@{replay_rc}:@{replay_out}" in
           0:*"@REPLAYMARKER@"*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
+          # #4567: a split reply on a thread shared by several findings is weighed only by the
+          # same-finding verifier group, which a full round runs and this replay does not. A replay
+          # that still blocks and says a shared thread's reply went unweighed is no answer, so the
+          # round runs in full; its verifier group votes. This only ever allows a fresh round.
+          *"@NOVERIFIERNOTE@"*) rm -rf "@{replay_dir}"; finish "the replay of round @{last_round} still reads blocked, and a split reply on a thread shared by several findings is weighed only by the same-finding verifier group, which the replay does not run, so this round runs in full (#4567)." ;;
           *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before. Counted: $(printf '%s\n' "@{replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
         esac
       fi
@@ -4792,6 +4805,7 @@ finish "@{replay_note}"
     .replaceAll("@ROOTVAR@", AI_REVIEW_CHECKOUT_ROOT_VAR)
     .replaceAll("@REPLAYVAR@", AI_REVIEW_SPLIT_REPLAY_VAR)
     .replaceAll("@REPLAYMARKER@", AI_REVIEW_SPLIT_REPLAY_MARKER)
+    .replaceAll("@NOVERIFIERNOTE@", AI_REVIEW_NO_VERIFIER_NOTE)
     .replaceAll("@FRESHCWD@", () => AI_REVIEW_FRESH_CWD)
     .replaceAll("@UNCHANGED@", AI_REVIEW_UNCHANGED_OUTPUT)
     .replaceAll("@OF@", AI_REVIEW_UNCHANGED_OF_OUTPUT)

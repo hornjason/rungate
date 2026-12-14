@@ -52,6 +52,7 @@ import { join } from "node:path";
 import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import {
+  SPLIT_NO_VERIFIER_NOTE,
   type SplitDemotionDecision,
   type SplitDemotionGate,
 } from "./scaffold/ai-review-findings";
@@ -480,7 +481,7 @@ export function splitDemotionFromThreads(
         // #4437: a thread already selected (own key, or named by digest; the digest entry is a copy sharing `keys`) kept nothing blocking, so it earns no note.
         if (mine.some(m => m.thread.keys === thread.keys)) continue;
         if (thread.named.length > 0 && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
-          notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and no same-finding verifier was passed, so none is demoted (no verifier)`);
+          notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and ${SPLIT_NO_VERIFIER_NOTE}, so none is demoted (no verifier)`);
         }
       }
     }
