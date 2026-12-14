@@ -495,6 +495,46 @@ describe("#4421: an id written only after another issue's number is not this iss
   });
 });
 
+// #4427: the strip covers the UNTICKED and NO_CRITERION reads, and four spellings.
+describe("#4427: the release issue's other-issue ids are stripped at every read, in four spellings", () => {
+  const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
+  const TITLE = "chore(release): 0.7.4 — x";
+  const run = (issue: { title: string; body: string }, prBody = "") =>
+    closingRequirement(["package.json"], null, new Map([[4346, issue]]), criteria, prBody, 1, "o/r", "r", TITLE);
+  const SPELLINGS = ["#4300 (SC-12)", "#4300: SC-12", "#4300 — SC-12", "#4300 SC-12", "#4300 (SC-12, SC-13)", "#4300: SC-12 and SC-13", "#4300 SC-12 / SC-13"];
+
+  for (const spelling of SPELLINGS) {
+    test(`\`${spelling}\` on the release issue: no carrier, no UNTICKED, an empty PR body passes`, () => {
+      const release = { title: "Release 0.7.4", body: `Serves no criterion: a release.\n- ${spelling} reads it` };
+      expect(releaseCarriers(TITLE, new Map([[4346, release]]), criteria)).toEqual([]);
+      expect(run(release)).toBeNull();
+    });
+
+    test(`\`${spelling}\` on a non-release linked issue is read whole: still refused`, () => {
+      const other = { title: "Wire the parser", body: `Serves no criterion.\n- ${spelling} reads it` };
+      expect(run(other)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    });
+  }
+
+  test("the NO_CRITERION read is stripped too: a release issue naming only another issue's id answers nothing", () => {
+    const release = { title: "Release 0.7.4", body: "- #4300 (SC-12) reads it" };
+    expect(run(release)?.kind).toBe("NO_CRITERION");
+  });
+
+  test("only the release issue is stripped when a release PR links it with another issue", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 (SC-12)" };
+    const other = { title: "Wire the parser", body: "Serves no criterion.\n- #4300 (SC-13)" };
+    const f = closingRequirement(["package.json"], null, new Map([[4346, release], [4350, other]]), criteria, "", 1, "o/r", "r", TITLE);
+    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    expect((f as { carriers: { issue: number }[] }).carriers.map(c => c.issue)).toEqual([4350]);
+  });
+
+  test("the issue's own number is not stripped", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4346: SC-12" };
+    expect(run(release)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  });
+});
+
 describe("#4296: a criterion a spec tables as retired is not owed a tick", () => {
   const roots: string[] = [];
   afterAll(() => roots.forEach(r => rmSync(r, { recursive: true, force: true })));
