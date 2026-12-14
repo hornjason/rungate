@@ -4467,7 +4467,9 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     // be cut in a few seconds.
     // Mixed 1-, 2-, 3- and 4-byte characters, so that one lands across every read buffer jq has:
     // jq 1.8.1's `-Rs` on stdin turned some of those into U+FFFD, and a length check does not see it.
-    const scenario = "aé日😀".repeat(60_000);
+    let seed = 1;
+    const glyphs = ["a", "é", "日", "😀"];
+    const scenario = Array.from({ length: 200_000 }, () => glyphs[((seed = (seed * 1103515245 + 12345) % 2147483648) >> 16) & 3]).join("");
     const rig = oneRound(scenario);
     const started = performance.now();
     const r = runPersist(rig);
