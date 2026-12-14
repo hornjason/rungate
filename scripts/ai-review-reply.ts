@@ -63,6 +63,7 @@ import {
   sameFindingVerifierFromBallots,
   splitDemotionFromThreads,
 } from "../lib/ai-review-split";
+import { anchorOnlyKey, repeatKeysFromReplies } from "../lib/ai-review-rounds";
 import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -402,13 +403,34 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
   // that key alone, with no verifier, so the thread is judged as the one key it names; the others keep blocking.
   let digest: string | undefined;
   if (args.key !== null) {
+    // #4589: a round that re-raised a thread's finding in new words has its own key, which only the pipeline account's
+    // repeat-finding reply records. The replay judges THAT key, so it is a choice too, listed after the thread's own.
+    const repeat = repeatKeysFromReplies(thread.replies.filter(r => r.login.toLowerCase() === account.toLowerCase()).map(r => r.body));
+    const choices = [...keys];
+    for (const k of repeat.all) {
+      if (choices.includes(k)) continue;
+      const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+      if ("reason" in asKey) continue;
+      choices.push(k);
+      targets.push(asKey);
+    }
     const at = FINDING_DIGEST_ARG.test(args.key)
-      ? keys.findIndex(k => findingId(k) === args.key!.toLowerCase())
+      ? choices.findIndex(k => findingId(k) === args.key!.toLowerCase())
       : Number(args.key) - 1;
-    const chosen = keys[at];
+    const chosen = choices[at];
     if (chosen === undefined) {
       return refuse(
-        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${keys.length} (${keys.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+      );
+    }
+    // The gate judges the round's finding by ITS key, so a reply on the thread's body key demotes the body key alone.
+    // Where the latest round recorded a different key at this key's place, say which digest that finding needs.
+    const place = anchorOnlyKey(chosen);
+    const needed = repeat.latest.filter(k => k !== chosen && place !== null && anchorOnlyKey(k) === place && choices.includes(k));
+    if (keys.includes(chosen) && !repeat.latest.includes(chosen) && needed.length > 0) {
+      return refuse(
+        `--key ${args.key} names a finding the thread's body holds, but round ${repeat.latestRound} re-raised it under ${needed.length === 1 ? "another key" : "other keys"}, and the replay judges that one: ` +
+          `a reply with this digest would demote ${findingId(chosen)} and leave the round's finding blocking. Reply with --key ${needed.map(findingId).join(" or --key ")} instead: nothing is posted`,
       );
     }
     digest = findingId(chosen);
