@@ -4398,6 +4398,20 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(read.status).toBe(AI_REVIEW_LEDGER_READ);
   });
 
+  test("AC-L18 (#4568): a bot comment that QUOTES the continuation marker mid-body is not taken for a part", () => {
+    const first = oneRound("x".repeat(overLimit));
+    const r1 = runPersist(first);
+    const after1 = ledgerComments(r1, first.list);
+    const quoting = botComment(3000, `the log said ${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}2/2 --> once`);
+    const r2 = runPersist({
+      ...oneRound("y".repeat(overLimit)),
+      list: [...after1.map(asBot), quoting],
+    });
+    expect(r2.status, r2.stderr).toBe(0);
+    // Taken for a part, the quoting comment makes the part lookup fail and part 2 is POSTed again.
+    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+  });
+
   test("AC-L18 (#4568): a continuation on a LATER page than the ledger is found", () => {
     const first = oneRound("x".repeat(overLimit));
     const r1 = runPersist(first);
