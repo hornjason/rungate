@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4625-nuc-w295",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4625,
+      "pruned": [
+        ".claude/file-claims/w~4617-rg-w531.json (#4617): its pull request merged",
+        ".claude/file-claims/w~4619-nuc-w292.json (#4619): its pull request merged",
+        ".claude/file-claims/w~4620-nuc-w293.json (#4620): its pull request merged"
+      ]
+    }
+  ]
+}
