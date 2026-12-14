@@ -88,7 +88,7 @@ beforeAll(() => {
         return Response.json(world.comments);
       }
       if (url.pathname === "/repos/o/r/issues/99") {
-        return Response.json({ state: "open", user: { login: ACCOUNT }, body: `Cut-list pagination, ${FILE}:${LINE}.` });
+        return Response.json({ state: "open", user: { login: ACCOUNT }, body: `Cut-list pagination, ${FILE}:${LINE} and lib/shared.ts:${LINE}.` });
       }
       return new Response("nope", { status: 404 });
     },
@@ -237,8 +237,18 @@ const NUMS_JQ = program(/nums=\$\(printf '%s' "\$\{acc\}" \| jq -r '([^']*)' 2>/
 const MARKER = "<!-- rungate:ai-review-ledger:v1 -->";
 
 describe("#4567: a split reply on a thread two findings share is weighed by ballots, never without them", () => {
-  const SIBLING = finding("round two's other finding, on the same line");
-  const SHARED_LEDGER = ledgerComment([{ round: 1, verdict: "BLOCK", findings: [LATE, SIBLING], digest: "c", run: "3" }]);
+  const SIBLING = { ...finding("round two's other finding, on the same line"), [AI_REVIEW_FINDING_FIELDS.file]: "lib/shared.ts" };
+  const SHARED_LATE = { ...LATE, [AI_REVIEW_FINDING_FIELDS.file]: "lib/shared.ts" };
+  const SHARED_LEDGER = ledgerComment([{ round: 1, verdict: "BLOCK", findings: [SHARED_LATE, SIBLING], digest: "c", run: "3" }]);
+  // a real file at the cited line: the gate keys a thread by the line text, so an absent file reads as no key
+  const SHARED_FILE = "lib/shared.ts";
+  const SHARED_TEXT = "const page = items.slice(0, 100);";
+  beforeAll(() => {
+    mkdirSync(join(work, "lib"), { recursive: true });
+    const lines = Array.from({ length: LINE + 2 }, (_, i) => (i === LINE - 1 ? SHARED_TEXT : `// filler ${i + 1}`));
+    writeFileSync(join(work, SHARED_FILE), lines.join("\n"));
+  });
+  const lineTextOf = (f: Record<string, unknown>): string | undefined => (f[AI_REVIEW_FINDING_FIELDS.file] === SHARED_FILE ? SHARED_TEXT : undefined);
   const dirs: string[] = [];
   afterAll(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
@@ -246,7 +256,7 @@ describe("#4567: a split reply on a thread two findings share is weighed by ball
 
   /** One node holding both findings' keys, with the shepherd's `split to #99` beneath it. */
   function sharedThread(): Record<string, unknown> {
-    const body = [LATE, SIBLING].map((f) => threadBody(f, carryKey(f, undefined))).join("\n\n---\n\n");
+    const body = [SHARED_LATE, SIBLING].map((f) => threadBody(f, carryKey(f, lineTextOf(f)))).join("\n\n---\n\n");
     return {
       id: "T-shared",
       isResolved: false,
@@ -261,11 +271,11 @@ describe("#4567: a split reply on a thread two findings share is weighed by ball
 
   /** A ballot directory: `voters` files, each voting `same` on every question the gate would put for this thread. */
   function ballots(voters: number, same: (voter: number) => boolean): string {
-    const keys = [LATE, SIBLING].map((f) => carryKey(f, undefined) as string);
+    const keys = [SHARED_LATE, SIBLING].map((f) => carryKey(f, lineTextOf(f)) as string);
     const threadText = JSON.stringify([
-      { id: "T-shared", isResolved: false, body: [LATE, SIBLING].map((f, i) => threadBody(f, keys[i]!)).join("\n\n---\n\n"), replies: [{ body: "split to #99", bot: false, login: ACCOUNT }], issues: {} },
+      { id: "T-shared", isResolved: false, body: [SHARED_LATE, SIBLING].map((f, i) => threadBody(f, keys[i]!)).join("\n\n---\n\n"), replies: [{ body: "split to #99", bot: false, login: ACCOUNT }], issues: {} },
     ]);
-    const questions = sameFindingQueries(threadText, ACCOUNT, [LATE, SIBLING], () => undefined);
+    const questions = sameFindingQueries(threadText, ACCOUNT, [SHARED_LATE, SIBLING], lineTextOf as never);
     expect(questions.length).toBeGreaterThan(0); // the ballots below answer something
     const dir = mkdtempSync(join(tmpdir(), "rungate-ballots-4567-"));
     dirs.push(dir);
