@@ -10,16 +10,17 @@
  * The boundary this repo does have is `scripts/record-prove-evidence.ts`, which
  * writes the artifact the verdict is read back from and may only make it
  * stricter (`settleVerdict` in prove.js). It calls this module, so the owed set
- * comes from the issue body (or, in chain mode, goal-record.json) with no model
- * between that source and the set. Nothing here runs SSH, a preflight command or
- * anything but the reading: `scripts/precompute-goal.ts` does, and is not used.
+ * comes from the issue body, and in chain mode also goal-record.json, with no
+ * model between that source and the set. Nothing here runs SSH, a preflight
+ * command or anything but the reading: `scripts/precompute-goal.ts` does, and is
+ * not used. This module is pure: the caller reads the issue body and passes it in
+ * (a gh subprocess does not belong in lib/, SC-893).
  *
  * A set that cannot be read is a shortfall, never an empty list: "could not
  * measure" must not read as "nothing owed".
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { execFileSync } from "child_process";
 
 import { GoalRecordSchema } from "../gates/schema";
 import { extractSuccessCriteria } from "./issue-extraction";
@@ -35,27 +36,42 @@ export interface OwedReading {
 
 export type OwedResult = { ok: true; owed: OwedReading } | { ok: false; reason: string };
 
-/** `gh issue view` for the body. Throws when gh cannot be run or answers non-zero. */
-export function readIssueBodyWithGh(issue: string, repo: string): string {
-  const out = execFileSync("gh", ["issue", "view", issue, "--repo", repo, "--json", "body"], {
-    encoding: "utf-8",
-    timeout: 20_000,
-  });
-  const parsed = JSON.parse(out) as { body?: unknown };
-  return typeof parsed.body === "string" ? parsed.body : "";
-}
-
 /**
- * The owed set: goal-record.json's criteria when the run is in chain mode (the
- * file exists in the work directory), else the issue body's Success Criteria
- * section through `extractSuccessCriteria`.
+ * The owed set: the issue body's Success Criteria section through
+ * `extractSuccessCriteria`, plus, when the run is in chain mode (goal-record.json
+ * exists in the work directory), that record's criteria. The union, never the
+ * record alone: WORK_DIR is shared, so a record left by another goal must not
+ * replace what this issue states.
+ *
+ * `readIssueBody` is the caller's read of the issue (it throws when it cannot).
  */
 export function readOwedCriteria(opts: {
   workDir: string;
   issue: string;
   repo: string | undefined;
-  readIssueBody?: (issue: string, repo: string) => string;
+  readIssueBody: (issue: string, repo: string) => string;
 }): OwedResult {
+  if (!/^\d+$/.test(opts.issue)) {
+    return { ok: false, reason: `the issue argument ${JSON.stringify(opts.issue.slice(0, 40))} is not a number, so the issue's criteria were not read` };
+  }
+  if (!opts.repo) return { ok: false, reason: "no --repo was given, so the issue's criteria were not read" };
+
+  let body: string;
+  try {
+    body = opts.readIssueBody(opts.issue, opts.repo);
+  } catch (e) {
+    return { ok: false, reason: `could not read issue #${opts.issue} in ${opts.repo}: ${String((e as Error).message ?? e).slice(0, 160)}` };
+  }
+  const reading = extractSuccessCriteria(body);
+  if (reading.refusal) return { ok: false, reason: `the issue's criteria were refused: ${reading.refusal.slice(0, 160)}` };
+  const ids: string[] = [];
+  const unreadable: string[] = [];
+  for (const e of reading.entries) {
+    if (e.id) ids.push(e.id);
+    else unreadable.push(e.text);
+  }
+  let source = `issue #${opts.issue} body`;
+
   const goalPath = join(opts.workDir, "goal-record.json");
   if (existsSync(goalPath)) {
     let raw: unknown;
@@ -68,31 +84,14 @@ export function readOwedCriteria(opts: {
     if (!parsed.success) {
       return { ok: false, reason: `goal-record.json at ${goalPath} does not meet GoalRecordSchema, so its criteria were not read` };
     }
-    const ids: string[] = [];
-    const unreadable: string[] = [];
     for (const sc of parsed.data.successCriteria) {
-      if (sc.id.trim()) ids.push(sc.id.trim());
+      const id = sc.id.trim();
+      if (id) ids.push(id);
       else unreadable.push(sc.assertion);
     }
-    return { ok: true, owed: { source: "goal-record.json", ids, unreadable } };
+    source = `issue #${opts.issue} body and goal-record.json`;
   }
-
-  if (!opts.repo) return { ok: false, reason: "no --repo was given, so the issue's criteria were not read" };
-  let body: string;
-  try {
-    body = (opts.readIssueBody ?? readIssueBodyWithGh)(opts.issue, opts.repo);
-  } catch (e) {
-    return { ok: false, reason: `could not read issue #${opts.issue} in ${opts.repo}: ${String((e as Error).message ?? e).slice(0, 160)}` };
-  }
-  const reading = extractSuccessCriteria(body);
-  if (reading.refusal) return { ok: false, reason: `the issue's criteria were refused: ${reading.refusal.slice(0, 160)}` };
-  const ids: string[] = [];
-  const unreadable: string[] = [];
-  for (const e of reading.entries) {
-    if (e.id) ids.push(e.id);
-    else unreadable.push(e.text);
-  }
-  return { ok: true, owed: { source: `issue #${opts.issue} body`, ids, unreadable } };
+  return { ok: true, owed: { source, ids, unreadable } };
 }
 
 /**

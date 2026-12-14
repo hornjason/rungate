@@ -19,6 +19,7 @@ import { join, resolve } from "path";
 import { z } from "zod";
 import { AFTER_OBSERVERS, validateArtifactSchema } from "../gates/gate-executor";
 import { ProveEvidenceSchema } from "../gates/schema";
+import { owedShortfall, readOwedCriteria } from "../lib/prove-owed-criteria";
 
 const ROOT = resolve(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "record-prove-evidence.ts");
@@ -857,18 +858,50 @@ describe("#4352: the criteria owed a PASS row are read by code, not from the age
     expect(r.printed.verdict).toBe("UNPROVEN");
   });
 
-  test("chain mode: goal-record.json is the owed set, read by code, and a missing criterion is INCONCLUSIVE", () => {
-    const sc = (id: string) => ({ id, assertion: `${id} holds`, evidenceType: "test", threshold: { op: "==", value: "1" } });
-    const goalRecord = { contractVersion: "1", id: "g", goalStatement: "s", successCriteria: [sc("SC-1"), sc("SC-9")] };
-    // gh fails: chain mode never asks the issue.
-    const short = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { goalRecord, ghFails: true });
+  const sc = (id: string) => ({ id, assertion: `${id} holds`, evidenceType: "test", threshold: { op: "==", value: "1" } });
+  const record = (...ids: string[]) => ({ contractVersion: "1", id: "g", goalStatement: "s", successCriteria: ids.map(sc) });
+
+  test("chain mode: the owed set is the issue's ids plus goal-record.json's, and a missing criterion is INCONCLUSIVE", () => {
+    // The issue states no criteria section: the record's ids are the whole set.
+    const bare = "Goal.\n\nNo section here.\n";
+    const short = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { goalRecord: record("SC-1", "SC-9"), issueBody: bare });
     expect(short.printed.verdict).toBe("INCONCLUSIVE");
     expect(short.printed.reason).toContain("goal-record.json: no PASS row for SC-9");
-    const whole = run(SCRIPT, report({ criteriaResults: rows("SC-1", "SC-9") }), { goalRecord, ghFails: true });
+    const whole = run(SCRIPT, report({ criteriaResults: rows("SC-1", "SC-9") }), { goalRecord: record("SC-1", "SC-9"), issueBody: bare });
     expect(whole.printed).toEqual({ written: true, verdict: "PROVEN" });
     const corrupt = run(SCRIPT, report(), { goalRecord: { successCriteria: "no" } });
     expect(corrupt.printed.verdict).toBe("INCONCLUSIVE");
     expect(corrupt.printed.reason).toContain("GoalRecordSchema");
+  });
+
+  test("chain mode: a stale goal-record.json from another goal does not replace the issue's own criteria", () => {
+    // The record owes SC-1 only; the issue owes SC-1 and SC-2; the report passes SC-1 only.
+    const r = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { goalRecord: record("SC-1"), issueBody: TWO });
+    expect(r.printed.verdict).toBe("INCONCLUSIVE");
+    expect(r.printed.reason).toContain("no PASS row for SC-2");
+  });
+
+  test("chain mode: the issue unreadable is INCONCLUSIVE even with a readable record", () => {
+    const r = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { goalRecord: record("SC-1"), ghFails: true });
+    expect(r.printed.verdict).toBe("INCONCLUSIVE");
+    expect(r.printed.reason).toContain("were not read");
+  });
+
+  test("chain mode: a record criterion with a blank id is owed and unmatched, so INCONCLUSIVE", () => {
+    const r = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { goalRecord: record("SC-1", " ") });
+    expect(r.printed.verdict).toBe("INCONCLUSIVE");
+    expect(r.printed.reason).toContain("state no single id");
+  });
+
+  test("an issue argument that is not digits is not read, and gh is never called with it", () => {
+    let called = false;
+    const result = readOwedCriteria({
+      workDir: scratch, issue: "--repo=evil", repo: "o/r",
+      readIssueBody: () => { called = true; return ISSUE_BODY; },
+    });
+    expect(result.ok).toBe(false);
+    expect(called).toBe(false);
+    expect(owedShortfall(result, [PASS_ROW])).toContain("is not a number");
   });
 
   test("prove.js hands the record step the repo, and no longer re-types criteria through an agent", () => {

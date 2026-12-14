@@ -32,11 +32,22 @@
  * `EXIT_REFUSED` and writes nothing.
  */
 import { existsSync, readFileSync } from "fs";
+import { execFileSync } from "child_process";
 import { join } from "path";
 import { AFTER_OBSERVERS, isAfterObserver, readBeforeState, recordProveEvidence } from "../gates/gate-executor";
 import { owedShortfall, readOwedCriteria } from "../lib/prove-owed-criteria";
 
 export const EXIT_REFUSED = 2;
+
+/** `gh issue view` for the body: the one read of the issue. Throws when gh cannot be run or answers non-zero. */
+function readIssueBodyWithGh(issue: string, repo: string): string {
+  const out = execFileSync("gh", ["issue", "view", issue, "--repo", repo, "--json", "body"], {
+    encoding: "utf-8",
+    timeout: 20_000,
+  });
+  const parsed = JSON.parse(out) as { body?: unknown };
+  return typeof parsed.body === "string" ? parsed.body : "";
+}
 
 const KNOWN_FLAGS = new Set(["--work-dir", "--report", "--issue", "--commit", "--source", "--after-observer", "--repo"]);
 
@@ -122,7 +133,7 @@ function main(): never {
     // The owed set is read here, by code, from the issue (or goal-record.json): the
     // report's own criteria are an agent's copy and cannot say what is owed (#4352).
     owedShortfall: owedShortfall(
-      readOwedCriteria({ workDir, issue: issueArg, repo: args["--repo"] }),
+      readOwedCriteria({ workDir, issue: issueArg, repo: args["--repo"], readIssueBody: readIssueBodyWithGh }),
       r.criteriaResults,
     ),
   });
