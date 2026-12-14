@@ -91,6 +91,7 @@ import {
   unresolvedTargetReason,
   repoIntents,
   releaseAllowance,
+  releaseStrandedIntents,
   ledgerTitle,
   MAX_LEDGER_TITLE,
   overCapReason,
@@ -143,7 +144,7 @@ import {
 import { loadRungateConfig, readCommittedConfig, type CommittedFiles } from "../lib/config-loader";
 import { DROPPED_CATEGORIES } from "../lib/finding-jury";
 import { duplicateCollisions, symptomKeys, type ArbiterRefusal } from "../lib/finding-arbiter";
-import type { FilingAdjudication } from "../lib/issue-filing-gate";
+import type { CreatedIssuesReading, FilingAdjudication } from "../lib/issue-filing-gate";
 import { toplevel } from "../lib/launch-base";
 import { resolveShipPolicy } from "../lib/ship-mode";
 import { readWorktreeRemote, type RemoteReading } from "../lib/worktree-repo";
@@ -4587,6 +4588,151 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     );
     expect(reading.outcome).toBe("UNRESOLVED");
     expect(sink, "nothing took a place in either count").toEqual([]);
+  });
+
+  describe("#4621: an intent whose issue never appeared does not hold a repository slot", () => {
+    const NOW = Date.parse(AT);
+    const stale = (n: number, minutesOld: number, over: Partial<FilingLedgerRow> = {}): FilingLedgerRow => {
+      const at = new Date(NOW - minutesOld * 60_000).toISOString();
+      return {
+        ...landed("other-run", at),
+        key: `s.${n}/${at}/0${INTENT_KEY_SUFFIX}`,
+        title: `stranded finding ${n}`,
+        origin: "hornjason/pai-harness",
+        ...over,
+      };
+    };
+    const full = (minutesOld: number): FilingLedgerRow[] =>
+      Array.from({ length: REPO_FILINGS_PER_DAY_RELAXED }, (_, n) => stale(n, minutesOld));
+    const none = async (): Promise<CreatedIssuesReading> => ({ reading: "READ", issues: [] });
+    const count = (rows: FilingLedgerRow[]) => repoIntents(rows, "hornjason/pai-harness", NOW).length;
+
+    test("a stranded row past the grace, with no issue, is released and says why", async () => {
+      const rows = [stale(1, 20)];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r).toEqual({ released: 1, unchecked: null });
+      expect(count(rows), "it no longer counts").toBe(0);
+      expect(rows[1].releasedBecause, "and the row says why").toBe(`no issue with this title after ${rows[0].at}`);
+    });
+
+    test("a row within the grace still counts, and no read is made for it", async () => {
+      const rows = [stale(1, 5)];
+      let reads = 0;
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: async () => (reads++, { reading: "READ", issues: [] }),
+      });
+      expect(r).toEqual({ released: 0, unchecked: null });
+      expect(reads).toBe(0);
+      expect(count(rows)).toBe(1);
+    });
+
+    test("a row whose issue exists still counts: same title, created after the intent", async () => {
+      const rows = [stale(1, 20), stale(2, 20)];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: async () => ({
+          reading: "READ",
+          issues: [{ title: "stranded finding 1", createdAt: NOW - 19 * 60_000 }],
+        }),
+      });
+      expect(r.released, "only the one with no issue is given back").toBe(1);
+      expect(rows.filter(x => x.releases != null).map(x => x.releases)).toEqual([rows[1].key]);
+      // The title must match EXACTLY and the issue must postdate the intent.
+      const older = [stale(3, 20)];
+      await releaseStrandedIntents(older, "hornjason/pai-harness", NOW, {
+        append: row => (older.push(row), true),
+        readCreatedSince: async () => ({
+          reading: "READ",
+          issues: [
+            { title: "stranded finding 3 (edited)", createdAt: NOW - 19 * 60_000 },
+            { title: "stranded finding 3", createdAt: NOW - 3 * 3_600_000 },
+          ],
+        }),
+      });
+      expect(count(older), "a near title and an older issue do not stand in for it").toBe(0);
+    });
+
+    test("a failed read releases nothing and says the count includes unchecked intents", async () => {
+      const rows = [stale(1, 20)];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: async () => ({ reading: "UNREAD", why: "HTTP 502" }),
+      });
+      expect(r.released).toBe(0);
+      expect(r.unchecked).toContain("could not be checked");
+      expect(r.unchecked).toContain("HTTP 502");
+      expect(count(rows), "it counts as it did").toBe(1);
+    });
+
+    test("a title built at run time ($VAR) is not matched against the tracker, so it keeps counting", async () => {
+      const rows = [stale(1, 20, { title: "fails on $HOME paths" })];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r.released).toBe(0);
+      expect(count(rows)).toBe(1);
+    });
+
+    test("a settled call (it ran) is left to the release hook, whatever the tracker says", async () => {
+      const rows = [stale(1, 20, { toolUseId: "toolu_ran" }), { ...stale(9, 1), intent: false, settles: "k", toolUseId: "toolu_ran" } as FilingLedgerRow];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r.released).toBe(0);
+    });
+
+    test("through the gate: a full budget of stranded rows no longer refuses the next filing", async () => {
+      const rows = full(30);
+      const result = await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: row => (rows.push(row), true),
+        readTarget: async () => onPr,
+        readCreatedIssues: none,
+      });
+      expect(result.rows[0].refusal).toBeNull();
+      expect(rows.filter(r => r.releasedBecause !== undefined)).toHaveLength(REPO_FILINGS_PER_DAY_RELAXED);
+    });
+
+    test("through the gate: the same ledger with an unreadable tracker still refuses, and names the unchecked intents", async () => {
+      const rows = full(30);
+      const result = await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: row => (rows.push(row), true),
+        readTarget: async () => onPr,
+        readCreatedIssues: async () => ({ reading: "UNREAD", why: "HTTP 502" }),
+      });
+      expect(result.rows[0].refusal).toBe("OVER_CAP");
+      expect(result.refusal).toContain("could not be checked");
+    });
+
+    test("through the gate: the same ledger whose issues all exist still refuses", async () => {
+      const rows = full(30);
+      const result = await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: row => (rows.push(row), true),
+        readTarget: async () => onPr,
+        readCreatedIssues: async () => ({
+          reading: "READ",
+          issues: rows.map(r => ({ title: r.title, createdAt: NOW - 25 * 60_000 })),
+        }),
+      });
+      expect(result.rows[0].refusal).toBe("OVER_CAP");
+    });
   });
 
   test("FG-322: releaseUnlessWon gives back every reading that appended, and only those (#3449)", () => {

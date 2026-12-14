@@ -2098,17 +2098,144 @@ export function releaseUnlessWon(
 export function releaseAllowance(
   intent: ReservedIntent,
   append: (row: FilingLedgerRow) => boolean,
+  because?: string,
 ): boolean {
   return append({
     ...intent,
     key: `${intent.key}${RELEASE_KEY_SUFFIX}`,
     intent: false,
     releases: intent.key,
+    ...(because === undefined ? {} : { releasedBecause: because }),
     emitted: false,
     disposition: "DROP",
     withheldBy: COMMAND_BLOCKED,
   });
 }
+
+/**
+ * How long an intent may stand with no issue under its title before the gate
+ * looks for one (#4621). Shorter than `ORPHAN_AFTER_MS`, which waits on a Post
+ * event this machine may not have installed: this one asks the tracker.
+ */
+export const STRANDED_INTENT_GRACE_MS = 10 * 60 * 1000;
+
+/** Slack toward "found": GitHub's clock and this machine's differ, and a miss here would release a real filing. */
+const STRANDED_CLOCK_SLACK_MS = 60 * 1000;
+
+/** One issue as the stranded-intent check reads it. */
+export interface CreatedIssue {
+  title: string;
+  createdAt: number;
+}
+
+/** The repository's issues created since a time: the read, or why it could not be made. */
+export type CreatedIssuesReading = { reading: "READ"; issues: CreatedIssue[] } | { reading: "UNREAD"; why: string };
+
+/**
+ * The live reader: the repository's issues (pull requests excluded) created at
+ * or after `sinceMs`, by REST, under the tracker's ceiling. A walk that does
+ * not finish is UNREAD, never a partial answer.
+ */
+export async function openIssuesCreatedSince(
+  repoSlug: string,
+  sinceMs: number,
+  connect: () => GitHubClient = createGitHubClient,
+): Promise<CreatedIssuesReading> {
+  try {
+    const { owner, repo } = parseOwnerRepo(repoSlug);
+    const client = connect();
+    const since = new Date(sinceMs).toISOString();
+    const issues: CreatedIssue[] = [];
+    for (let page = 1; page <= NET_GROWTH_MAX_PAGES; page++) {
+      const response = await withTimeout(
+        client.rest.issues.listForRepo({ owner, repo, state: "all", since, per_page: NET_GROWTH_PER_PAGE, page }),
+        OPEN_ISSUE_TIMEOUT_MS,
+      );
+      const rows: unknown = response?.data;
+      if (!Array.isArray(rows)) return { reading: "UNREAD", why: `page ${page} of ${repoSlug}'s issues was not a list` };
+      for (const row of rows) {
+        if (row === null || typeof row !== "object") return { reading: "UNREAD", why: `page ${page} of ${repoSlug}'s issues held a malformed row` };
+        const r = row as Record<string, unknown>;
+        if (r.pull_request !== undefined) continue;
+        const createdAt = typeof r.created_at === "string" ? Date.parse(r.created_at) : Number.NaN;
+        if (typeof r.title !== "string" || !Number.isFinite(createdAt)) {
+          return { reading: "UNREAD", why: `issue ${String(r.number)} on ${repoSlug} has no readable title or created_at` };
+        }
+        issues.push({ title: r.title, createdAt });
+      }
+      if (rows.length < NET_GROWTH_PER_PAGE) return { reading: "READ", issues };
+    }
+    return { reading: "UNREAD", why: `more than ${NET_GROWTH_MAX_PAGES * NET_GROWTH_PER_PAGE} issues on ${repoSlug} changed since the oldest intent` };
+  } catch (e) {
+    return { reading: "UNREAD", why: errorText(e) };
+  }
+}
+
+/** What `releaseStrandedIntents` did. `unchecked` is set when a read failed and the count still includes intents it could not check. */
+export interface StrandedReading {
+  released: number;
+  unchecked: string | null;
+}
+
+/**
+ * Give back the repository's intents whose issue never appeared (#4621).
+ *
+ * A `gh issue create` that another PreToolUse hook refused never ran, fires no
+ * Post event, and so `liveIntents` cannot tell it from one in flight on a
+ * machine without the settle hook: its intent held a repository slot for 24 h.
+ * Here a live intent older than `STRANDED_INTENT_GRACE_MS`, with no settle row
+ * (a settled call ran, and its filing is the release hook's to judge), is
+ * looked for on the tracker by its exact title, created at or after the
+ * intent. One REST read covers every candidate. Found: it keeps counting.
+ * Absent: a release row is appended carrying `releasedBecause`. The read
+ * failing releases nothing and says so (`unchecked`), so an unread tracker never
+ * reads as a free slot.
+ */
+export async function releaseStrandedIntents(
+  rows: readonly FilingLedgerRow[],
+  origin: string,
+  now: number,
+  io: {
+    append: (row: FilingLedgerRow) => boolean;
+    readCreatedSince: (repoSlug: string, sinceMs: number) => Promise<CreatedIssuesReading>;
+  },
+): Promise<StrandedReading> {
+  const settled = new Set<string>();
+  for (const row of rows) if (row.settles != null && typeof row.toolUseId === "string") settled.add(row.toolUseId);
+  const rowOf = new Map<string, FilingLedgerRow>();
+  for (const row of rows) if (row.intent === true && typeof row.key === "string") rowOf.set(row.key, row);
+  const stranded: { intent: FilingLedgerRow; at: number }[] = [];
+  for (const key of repoIntents(rows, origin, now)) {
+    const intent = key === null ? undefined : rowOf.get(key);
+    if (intent === undefined || typeof intent.title !== "string" || intent.title === "") continue;
+    // A title built at run time ($VAR, $(...), a backtick) is not what the issue will carry: leave it counting.
+    if (/[$`]/.test(intent.title)) continue;
+    if (typeof intent.toolUseId === "string" && settled.has(intent.toolUseId)) continue;
+    const at = Date.parse(intent.at);
+    if (!Number.isFinite(at) || now - at <= STRANDED_INTENT_GRACE_MS) continue;
+    stranded.push({ intent, at });
+  }
+  if (stranded.length === 0) return { released: 0, unchecked: null };
+  const oldest = Math.min(...stranded.map(s => s.at)) - STRANDED_CLOCK_SLACK_MS;
+  const read = await io.readCreatedSince(origin, oldest);
+  if (read.reading === "UNREAD") {
+    return { released: 0, unchecked: `${stranded.length} intent(s) past the ${STRANDED_INTENT_GRACE_MS / 60000}-minute grace could not be checked for an issue (${read.why})` };
+  }
+  let released = 0;
+  let failed = 0;
+  for (const { intent, at } of stranded) {
+    const found = read.issues.some(i => i.createdAt >= at - STRANDED_CLOCK_SLACK_MS && ledgerTitle(i.title) === intent.title);
+    if (found) continue;
+    const gave = releaseAllowance(intent as ReservedIntent, io.append, `no issue with this title after ${intent.at}`);
+    if (gave) released++;
+    else failed++;
+  }
+  return {
+    released,
+    unchecked: failed === 0 ? null : `${failed} intent(s) with no issue could not be released (the ledger write failed)`,
+  };
+}
+
 
 /** What a Bash command's own output says about an issue it created: the URL `gh issue create` prints. */
 export const FILED_ISSUE_URL = /https?:\/\/[^\s/]+\/[^\s/]+\/[^\s/]+\/issues\/\d+/;
@@ -2463,6 +2590,8 @@ export function overCapReason(
   repoBudget?: number,
   /** The committed config was unreadable, so the repository budget was decided strict (#3984): name the number the stage decided against. */
   repoStrict = false,
+  /** Intents the count includes that could not be checked against the tracker (#4621). */
+  uncheckedIntent?: string,
 ): string {
   // The repository's refusal names its own cap and why (#3791); the per-run
   // sentence about the ceiling would describe a different number beside it.
@@ -2482,7 +2611,8 @@ export function overCapReason(
         // different decisions; for this scope the `cap` parameter is not read.
         `across every checkout, and the budget is ${repoReading.cap}: repository cap ${repoReading.cap} (${repoReading.why}). ` +
         `The overflow is a comment. It is ONE budget ` +
-        `for the whole fleet, so a fresh worktree does not bring a fresh allowance.`
+        `for the whole fleet, so a fresh worktree does not bring a fresh allowance.` +
+        (uncheckedIntent === undefined ? "" : ` The count includes intents that were not given back: ${uncheckedIntent}.`)
       : `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
         `${cap}. The overflow is a comment.`,
     ...(basis === null ? [] : ["", `  ${basis}`]),
@@ -3463,6 +3593,8 @@ export interface FilingLedgerRow {
    * Conservative in the direction a cap must be conservative in.
    */
   releases?: string | null;
+  /** Why a release row gave its intent back, when the gate did it on its own reading (#4621). */
+  releasedBecause?: string;
   /**
    * The `key` of an intent whose Bash call a Post event confirmed ran (#3821).
    * A settle row keeps the intent's count for the whole window; an intent with
@@ -5065,6 +5197,11 @@ export async function filingGate(
      */
     connectGitHub?: () => GitHubClient;
     /**
+     * The repository's issues created since a time, for the stranded-intent check (#4621).
+     * Injectable for the reason `readGrowth` is; the default makes one REST read.
+     */
+    readCreatedIssues?: (repoSlug: string, sinceMs: number) => Promise<CreatedIssuesReading>;
+    /**
      * Where the growth and comment reads are kept between filings (#3775).
      * Absent: the live directory when the default reader is used, and **no
      * reuse at all for an injected reader**, so a test that hands in its own
@@ -5220,7 +5357,7 @@ export async function filingGate(
   // corpus is: two clauses adjudicated against two snapshots of the same
   // store are two readings nobody can compare. `null` is a failed read and
   // is said out loud rather than standing in for "no prior refusal".
-  const priorRows = (options.readLedger ?? (() => readLedgerRows()))();
+  let priorRows = (options.readLedger ?? (() => readLedgerRows()))();
   if (priorRows === null) notes.push(unreadableLedgerNote());
 
   // ── One issue per finding CLASS per run, never per instance (#1595) ──
@@ -5280,6 +5417,26 @@ export async function filingGate(
   const reading = runIdFor(root, options.readRemote);
   const run = reading.run ?? NON_CHECKOUT_RUN;
   const nowMs = Date.parse(at);
+  // **Give back the intents whose issue never appeared, before anything is counted** (#4621).
+  // One read per repository this command targets; a read that fails releases nothing and is
+  // named in the repository refusal, so an unchecked intent never reads as a free slot.
+  const uncheckedIntents = new Map<string, string>();
+  if (priorRows !== null && reading.run !== null) {
+    const readCreated =
+      options.readCreatedIssues ?? ((slug: string, since: number) => openIssuesCreatedSince(slug, since, options.connectGitHub));
+    const append = options.appendLedger ?? ((r: FilingLedgerRow) => recordAdjudication(r));
+    const targetOrigin = reading.repo ?? NON_CHECKOUT_RUN;
+    let released = 0;
+    for (const key of new Set(
+      attempts.map(a => budgetKeyFor(a.repo, targetOrigin, { opaque: a.targetOpaque === true, directGh: a.directGh })),
+    )) {
+      if (key === null) continue;
+      const result = await releaseStrandedIntents(priorRows, key, Date.parse(at), { append, readCreatedSince: readCreated });
+      released += result.released;
+      if (result.unchecked !== null) uncheckedIntents.set(key, result.unchecked);
+    }
+    if (released > 0) priorRows = (options.readLedger ?? (() => readLedgerRows()))() ?? priorRows;
+  }
   const uncountable = priorRows === null || reading.run === null;
   let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
   // The repository-wide count (#3286): every checkout's live intents against
@@ -5590,7 +5747,7 @@ export async function filingGate(
                 ? unresolvedTargetReason(attempt.repo, attempt.targetOpaque === true)
                 : runOver
                 ? overCapReason(run, spent, await targetFor(attempt.repo), clauseCap, growth.basis, allowance.committedUnmeasured)
-                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor, allowance.unreadable),
+                : overCapReason(run, repoSpent, await targetFor(attempt.repo), clauseRepo.cap, clauseRepo.basis, allowance.committedUnmeasured, "repository", clauseRepo.floor, allowance.unreadable, uncheckedIntents.get(origin)),
           }
         : read2;
     const overridden = overrideOf(verdict);
@@ -5928,7 +6085,7 @@ export async function filingGate(
             "Ask again in a new comment, or file this as a comment on the issue it belongs to."
           : reading.outcome === "LOST"
           ? reading.scope === "repository"
-            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor, allowance.unreadable)
+            ? overCapReason(run, reading.already, target, repoCapFor(budgetKeyOf(attempts[index])).cap, repoCapFor(budgetKeyOf(attempts[index])).basis, allowance.committedUnmeasured, "repository", repoCapFor(budgetKeyOf(attempts[index])).floor, allowance.unreadable, uncheckedIntents.get(budgetKeyOf(attempts[index]) ?? ""))
             : overCapReason(run, reading.already, target, rowCap, growth.basis, allowance.committedUnmeasured)
           : reading.outcome === "UNRESERVED"
             ? unreservedCapReason(run, target, rowCap)
