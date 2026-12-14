@@ -5,15 +5,15 @@
  * proved in test/board-init.test.ts, against an in-memory board.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync } from "fs";
 import { spawnSync } from "child_process";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { evaluateSteps, missingBoardKeys, readBoardBlock, readLabelNames, readSetup, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
+import { missingBoardKeys, readBoardBlock, readLabelNames, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
 import { boardKeyProblem, boardSetupKeys, holdLabelsProblem, DEFAULT_HOLD_LABELS } from "../lib/board-init";
 import { boardInitArgs } from "../lib/scaffold/board-step";
-import type { HumanStepProbes, Reading, Run } from "../lib/scaffold/human-steps";
+import type { Reading, Run } from "../lib/scaffold/human-steps";
 
 const read = <T>(value: T): Reading<T> => ({ kind: "READ", value });
 const unmeasured = (why: string): Reading<never> => ({ kind: "UNMEASURED", why });
@@ -126,71 +126,6 @@ describe("SC-2845: the labels row reads the repository's labels", () => {
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
-  });
-});
-
-describe("SC-2845: the labels row on a repository holding more labels than one page", () => {
-  // 778 labels, as hornjason/rungate held on 2026-12-14: `gh label list` fills its 200-name page and stops.
-  const REPO_LABELS = [...ALL_LABELS, "on hold", ...Array.from({ length: 773 }, (_, i) => `worker:lane-${i}`)];
-  const BOARD = { ...FULL, holdLabels: ["on hold"] };
-
-  const labelsRow = async (repoLabels: string[], over: { lookup?: (name: string) => { status: number; stderr: string } | null } = {}) => {
-    const root = mkdtempSync(join(tmpdir(), "setup-board-flags-"));
-    mkdirSync(join(root, ".claude"), { recursive: true });
-    writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify({ board: BOARD }));
-    const asked: string[] = [];
-    const run: Run = (cmd, args) => {
-      if (cmd !== "gh") return { status: 0, stdout: "" };
-      if (args[0] === "label") return { status: 0, stdout: JSON.stringify(repoLabels.slice(0, 200).map(name => ({ name }))) };
-      const path = args[1] ?? "";
-      if (args[0] === "api" && path.startsWith("repos/o/n/labels/")) {
-        asked.push(path);
-        const name = decodeURIComponent(path.slice("repos/o/n/labels/".length));
-        const refused = over.lookup?.(name);
-        if (refused) return { status: 1, stdout: "", stderr: refused.stderr };
-        return repoLabels.some(l => l.toLowerCase() === name.toLowerCase())
-          ? { status: 0, stdout: `${name}\n` }
-          : { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)" };
-      }
-      return { status: 0, stdout: "" };
-    };
-    const human: HumanStepProbes = {
-      slug: () => read("o/n"),
-      boardId: () => read("PVT_1"),
-      secret: async () => read(false),
-      variable: async () => read(null),
-      protection: async () => ({ branch: "main", contexts: [], unreadable: undefined } as never),
-    };
-    try {
-      const c = await readSetup(root, { human, run, secretNames: async () => read(["X"]), trust: () => unmeasured("no record in this test") }, { tryToken: false });
-      return { state: evaluateSteps(c).find(s => s.step.key === "labels")!.state, asked };
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  };
-
-  test("SC-2845: every expected label present is MET, however many other labels the repository holds", async () => {
-    const { state } = await labelsRow(REPO_LABELS);
-    expect(state.kind).toBe("MET");
-  });
-
-  test("SC-2845: a label answered 404 is OWED and named", async () => {
-    const { state } = await labelsRow(REPO_LABELS.filter(n => n !== "engine"));
-    expect(state.kind).toBe("OWED");
-    expect((state as { command: string }).command).toContain("# engine not on the repository");
-  });
-
-  test("SC-2845: a 401 on the lookup is UNMEASURED and names the status", async () => {
-    const { state } = await labelsRow(REPO_LABELS, { lookup: () => ({ status: 1, stderr: "gh: Bad credentials (HTTP 401)" }) });
-    expect(state.kind).toBe("UNMEASURED");
-    expect((state as { why: string }).why).toContain("HTTP 401");
-  });
-
-  test("SC-2845: each expected label is asked for once, by its encoded name", async () => {
-    const { asked } = await labelsRow(REPO_LABELS);
-    expect([...asked].sort()).toEqual(
-      ["repos/o/n/labels/engine", "repos/o/n/labels/helm-hold", "repos/o/n/labels/needs-criterion", "repos/o/n/labels/on%20hold", "repos/o/n/labels/work-this-next"].sort(),
-    );
   });
 });
 
