@@ -951,3 +951,53 @@ describe("rulePaths reads both YAML spellings", () => {
     }
   });
 });
+
+// ── #4598: the four largest rule bodies ──────────────────────────────────
+
+/**
+ * Written out, not derived: a list read back from the tree agrees with it by
+ * construction. These four loaded in nearly every worker session and were
+ * 32,674 bytes together on 2026-12-14 (agent-workbench #681, `worker-context`).
+ */
+const LARGEST_RULES = [
+  "self-referential-tests.md",
+  "checks-must-be-able-to-fail.md",
+  "harness-managed.md",
+  "parallel-sessions.md",
+];
+const LARGEST_RULES_BUDGET_BYTES = 20_000;
+
+/** Section names that code, tests and rules cite; a rename needs every citation changed with it. */
+const CITED_SECTIONS: Record<string, string[]> = {
+  "self-referential-tests.md": ["## Tier 1", "## Tier 2", "Cannot find module", "## If you are writing one of these"],
+  "checks-must-be-able-to-fail.md": [
+    "Fail-open error handling", "A detector narrower than what it detects", "Assertions that hold vacuously",
+    "Two deciders that agree", "A case that goes green under the WRONG fix",
+    "Green on the exit code, witnessing the wrong mechanism", "A battery that varies one axis",
+    "## For a script whose job is to exit non-zero", "## For a gate check, where the guard is itself a test",
+    "prove it fails", "watch it go red",
+  ],
+  "harness-managed.md": ["| File | Strategy |", "`.github/workflows/ai-review.yml`"],
+  "parallel-sessions.md": ["## Claim the issue before you write code", "## Pin the head when you merge"],
+};
+
+describe("#4598: the four largest rule bodies fit 20,000 bytes together", () => {
+  const body = (f: string) => ruleBody(readFileSync(join(REPO_ROOT, ".claude", "rules", f), "utf-8"));
+
+  test("together they measure at most LARGEST_RULES_BUDGET_BYTES", () => {
+    const sizes = LARGEST_RULES.map(f => [f, Buffer.byteLength(body(f))] as const);
+    const total = sizes.reduce((n, [, b]) => n + b, 0);
+    expect(total, `bodies are ${sizes.map(([f, b]) => `${f} ${b}`).join(", ")}; move a record to reference/ or docs/, never a rule statement`)
+      .toBeLessThanOrEqual(LARGEST_RULES_BUDGET_BYTES);
+  });
+
+  test("the cut kept the sections other files cite, so the budget is not met by emptying them", () => {
+    for (const f of LARGEST_RULES) {
+      const text = body(f);
+      expect(Buffer.byteLength(text), `${f} is implausibly small`).toBeGreaterThan(3_000);
+      for (const anchor of CITED_SECTIONS[f]) {
+        expect(text, `${f} lost the section or phrase "${anchor}", which is cited`).toContain(anchor);
+      }
+    }
+  });
+});
