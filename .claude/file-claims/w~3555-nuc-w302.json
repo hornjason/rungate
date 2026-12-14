@@ -1,0 +1,22 @@
+{
+  "claims": [
+    {
+      "owner": "w/3555-nuc-w302",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "lib/pre-pr-evidence-reading.ts",
+        "scripts/pre-pr-evidence-reading.ts",
+        "scripts/audit-closing-references.ts",
+        "test/pre-pr-evidence.test.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 3555,
+      "pruned": [
+        ".claude/file-claims/w~3745-nuc-w300.json (#3745): its pull request merged",
+        ".claude/file-claims/w~4427-nuc-w297.json (#4427): its pull request merged",
+        ".claude/file-claims/w~4631-nuc-w298.json (#4631): its pull request merged",
+        ".claude/file-claims/w~4634-rg-w533.json (#4634): its pull request merged"
+      ]
+    }
+  ]
+}
