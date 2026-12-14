@@ -1,4 +1,4 @@
-# generated-sha: 5ad9ba4d6c115881
+# generated-sha: d662011f9aca3241
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5282,7 +5282,7 @@ jobs:
             fi
 
             if ! page_mine=$(printf '%s' "${page_body}" | jq -c --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
-              || ! page_selected=$(printf '%s' "${page_mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' '[.[] | select(.body | contains($m))] | first // empty') \
+              || ! page_selected=$(printf '%s' "${page_mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select((.body | startswith($pm) | not) and (.body | contains($m)))] | first // empty') \
               || ! page_parts=$(printf '%s' "${page_mine}" | jq -c --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
               || ! part_comments=$(jq -nc --argjson a "${part_comments}" --argjson b "${page_parts}" '$a + $b'); then
               ledger_note "the pull request's comments could not be searched for the ledger on page ${ledger_page}, so this round was NOT recorded. Refusing to treat a failed search as an absent ledger."
@@ -5521,21 +5521,22 @@ jobs:
           }
 
           if [ "${split_needed}" = yes ]; then
-            if ! chunks=$(printf '%s' "${doc}" | jq -Rsc --argjson max 60000 '
+            part_dir=$(mktemp -d) || part_dir=""
+            if [ -z "${part_dir}" ]; then
+              ledger_note "no temporary directory could be created for the ledger's parts, so this round was not recorded."
+              rm -f "${body_file}"
+              exit 0
+            fi
+            printf '%s' "${doc}" > "${part_dir}/doc"
+            if ! chunks=$(jq -nc --rawfile d "${part_dir}/doc" --argjson max 60000 '
                 def w: if . < 128 then 1 elif . < 2048 then 2 elif . < 65536 then 3 else 4 end;
-                explode as $cs
+                $d | explode as $cs
                 | [foreach $cs[] as $c ({n: 0, k: 0}; ($c | w) as $w | if .n + $w > $max then {n: $w, k: (.k + 1)} else {n: (.n + $w), k: .k} end; .k)] as $ks
                 | [$cs, $ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \
               || ! part_total=$(printf '%s' "${chunks}" | jq -r 'length') \
               || [ "${part_total}" -lt 2 ]; then
               ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
-              rm -f "${body_file}"
-              exit 0
-            fi
-            part_dir=$(mktemp -d) || part_dir=""
-            if [ -z "${part_dir}" ]; then
-              ledger_note "no temporary directory could be created for the ledger's parts, so this round was not recorded."
-              rm -f "${body_file}"
+              rm -rf "${part_dir}" "${body_file}"
               exit 0
             fi
             part=1

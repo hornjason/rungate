@@ -107,7 +107,7 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  *
  * Moved from 416_000 to 424_000 by #4568: recording a round over the comment limit
  * across several comments is new behaviour in the persist step (the reassembly of a
- * split prior ledger, the cut, the writes and the stale-part cleanup), 8_616 bytes over
+ * split prior ledger, the cut, the writes and the stale-part cleanup), 8_783 bytes over
  * main's 414_461 (`git show origin/main:.github/workflows/ai-review.yml | wc -c`). The shell
  * is the part that cannot shrink: it is the writer the reader in lib/ai-review-rounds.ts
  * is bound to. 512_000 is still GitHub's limit.
