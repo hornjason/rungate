@@ -14857,8 +14857,19 @@ fi
 # single-comment ledger (marker, one json block), which is all the code below
 # looks at.
 stale_parts="\${part_comments}"
+# The total the ledger comment declares (0 when it is one comment). The write
+# below keeps every part of THIS total untouched until the ledger comment flips.
+old_total=0
 if [ "\${ledger_split}" = yes ]; then
-  if ! assembled=\$(jq -rn --arg body "\${existing_body}" --argjson parts "\${part_comments}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '
+  if ! old_total=\$(jq -rn --arg body "\${existing_body}" '(\$body | gsub("\\r"; "") | split("\\n")[1] // "" | capture("^${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber)' 2>/dev/null); then
+    old_total=0
+    ledger_note "the existing ledger declares a part count that could not be read, so this round was NOT recorded."
+    exit 0
+  fi
+  # --slurpfile, never --argjson: a split ledger's parts can total more than the
+  # 128 KiB one argv string may hold (E2BIG), and then no round could be read.
+  if ! printf '%s' "\${part_comments}" > "\${parts_acc}.json" \\
+    || ! assembled=\$(jq -rn --arg body "\${existing_body}" --slurpfile parts_file "\${parts_acc}.json" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '
       def chunk: split("\\n" + \$f + "json\\n")[1] | split("\\n" + \$f)[0];
       (\$body | gsub("\\r"; "") | split("\\n")[1] // "" | capture("^${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber) as \$n
       | [\$parts[] | . as \$p | (.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
@@ -15101,6 +15112,9 @@ case "\${body_bytes}" in
     exit 0
     ;;
 esac
+if [ "\${split_needed}" = yes ]; then
+  break
+fi
 if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
   break
 fi
@@ -15134,8 +15148,13 @@ fi
 # leave the ledger as it stood, which repeated on every round of the pull
 # request, because the next round's entry is as large as this one.
 if [ "\${keep}" -le 1 ]; then
+  # Not even the newest round alone fits. Evicting rounds cannot help, and
+  # would only lose history the split can hold whole: render the FULL window
+  # again and write it across parts (the check below ends the loop).
   split_needed=yes
-  break
+  over_body=no
+  keep=
+  continue
 fi
 over_body=yes
 keep=\$((keep - 1))
@@ -15165,10 +15184,6 @@ if [ "\${total_truncated}" = "-" ]; then
   ledger_note "this ledger was written before it counted its own evictions, and it is at the ${AI_REVIEW_LEDGER_MAX_ROUNDS}-round cap, so how many rounds it has already dropped cannot be established. It is recorded as a window of unknown depth rather than as a complete history."
 fi
 
-# #4568: the part a ledger's continuation comments hold, by index.
-part_id() {
-  printf '%s' "\${stale_parts}" | jq -r --argjson k "\$1" '[.[] | select((.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/") | .k | tonumber) == \$k) | .id] | first // empty'
-}
 # Send one comment body: \$1 file, \$2 method, \$3 url. Prints nothing; its status is the answer.
 send_comment() {
   local p
@@ -15180,18 +15195,21 @@ send_comment() {
     --data-binary "\${p}" \\
     "\$3" >/dev/null
 }
-# Delete the continuation comments past index \$1 (every one, with 1). A failure
-# here leaves a stale part the reader ignores, so it is announced and not fatal.
-drop_stale_parts() {
-  local ids id
-  ids=\$(printf '%s' "\${stale_parts}" | jq -r --argjson n "\$1" '.[] | select((.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/") | .k | tonumber) > \$n) | .id') || ids=""
+# Delete the continuation comments by their TOTAL: \$1 is the total to keep, and \$2 is
+# "not" to delete every part whose total is NOT \$1, "is" to delete those whose total is.
+# A part whose total is not the ledger's is no part of it, so the reader ignores it; a
+# failed delete is announced and returned.
+drop_parts_by_total() {
+  local ids id bad=0
+  ids=\$(printf '%s' "\${stale_parts}" | jq -r --argjson t "\$1" --arg w "\$2" '.[] | select(((.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}[0-9]+/(?<n>[0-9]+)") | .n | tonumber) == \$t) == (\$w == "is")) | .id') || return 1
   for id in \${ids}; do
     curl -sS -f -X DELETE \\
       -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" \\
       -H "Accept: application/vnd.github+json" \\
       "\${api}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/comments/\${id}" >/dev/null \\
-      || ledger_note "a stale continuation comment of the ledger (id \${id}) could not be deleted. Readers ignore it: the ledger comment names how many parts it has."
+      || { ledger_note "a continuation comment of the ledger (id \${id}) could not be deleted."; bad=1; }
   done
+  return \${bad}
 }
 
 if [ "\${split_needed}" = yes ]; then
@@ -15316,7 +15334,7 @@ if ! written=\$(curl -sS -f -X "\${method}" \\
 fi
 # #4568: this round fits one comment again, so the continuation comments of an
 # earlier split ledger are stale. The comment just written no longer names them.
-drop_stale_parts 1
+drop_parts_by_total 0 not || true
 
 # READ BACK. A write that returned success and landed nothing looks exactly
 # like a write that happened, and two runs racing on one comment lose an entry
