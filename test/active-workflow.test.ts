@@ -20,7 +20,7 @@
  *
  * **Run the battery with `(cd <root> && bun test …)`, never `bun --cwd <root>
  * test`.** The second form resolves `test` as the package SCRIPT, so
- * `posttest` fires and `sync-sc-status` ticks real checkboxes in `specs/`.
+ * `posttest` fires and `sync-sc-status` runs (it reports, #4619, and no longer writes `specs/`; it still costs minutes).
  * It did, eight times, during the battery for `lib/board-mirror.ts` — three
  * criteria in the convergence spec among them, one of which (CRC-B4) #1591
  * records as never having run in CI at all.

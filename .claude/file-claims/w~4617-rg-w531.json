@@ -1,12 +1,13 @@
 {
   "claims": [
     {
-      "owner": "w/4614-nuc-w291",
+      "owner": "w/4617-rg-w531",
       "paths": [
-        "docs/guides/RELEASING.md",
-        "test/releasing-guide.test.ts"
+        "hooks/lib/utils.ts",
+        "hooks/IssueCloseGuard.hook.ts",
+        "test/issue-close-guard-words.test.ts"
       ],
-      "issue": 4614,
+      "issue": 4617,
       "pruned": [
         ".claude/file-claims/w~4121-rg-w437.json (#4121): its pull request merged",
         ".claude/file-claims/w~4573-rg-w524.json (#4573): its pull request merged",
