@@ -155,7 +155,7 @@ describe("#2719 review round 1", () => {
     // CONTROL: a tree that declares no payload still refuses nothing.
     const none = tree({ "ENGINE.md": "---\ngoverns: THE ENGINE\n---\n" });
     expect(payloadPrefix(none)).toBeNull();
-    expect(await payloadEditRefusal("gh issue edit 2655 --body x", { root: none, milestoneOf: lookup })).toBeNull();
+    expect(await payloadEditRefusal("gh issue edit 2655 --body x", { root: none, milestoneOf: lookup, issueOf: () => ({ title: "Plain issue", body: "" }) })).toBeNull();
   });
 
   test("GH_REPO in the command's own env prefix names the repository; -R and a URL still win", async () => {
