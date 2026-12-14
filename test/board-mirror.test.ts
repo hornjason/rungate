@@ -2142,6 +2142,12 @@ describe("#4631: what the release strip keeps", () => {
     expect(criteriaNamedBy(rel("- #4300 (SC-12, SC-RG-1)"), ["SC-12", "SC-RG-1"])).toEqual([]);
   });
 
+  test("an id the caller did not ask about, in the same list, does not end the strip", () => {
+    expect(criteriaNamedBy(rel("- #4300 (SC-12, XX-9)"), ["SC-12"])).toEqual([]);
+    expect(criteriaNamedBy(rel("- #4300 XX-9, SC-12"), ["SC-12"])).toEqual([]);
+    expect(criteriaNamedBy(rel("- #4300 SC-12 and XX-9"), ["SC-12"])).toEqual([]);
+  });
+
   test("a longer id is not half-stripped: SC-1 does not strip the head of SC-12", () => {
     expect(criteriaNamedBy(rel("- #4300 SC-12"), ["SC-1", "SC-12"])).toEqual([]);
     expect(criteriaNamedBy(rel("- #4300 SC-1"), ["SC-1", "SC-12"])).toEqual([]);

@@ -229,7 +229,7 @@ export async function main(
   const owedNow = async (except?: number) => {
     const open = (await api.openIssues(repo)).filter(i => i.number !== except);
     const repoIssues = open.map(i => {
-      const { names: n, servesNone } = criterionAnswer({ title: i.title, body: i.body }, ids);
+      const { names: n, servesNone } = criterionAnswer({ title: i.title, body: i.body, number: i.number }, ids);
       return { number: i.number, names: n, servesNone };
     });
     openNamers = new Map<string, number[]>();
@@ -250,7 +250,7 @@ export async function main(
       wanted: readonly string[],
     ) => {
       return decideCloses(
-        closes.filter(isTrusted).map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body }, ids).names })),
+        closes.filter(isTrusted).map(i => ({ number: i.number, closedAt: i.closedAt, stateReason: i.stateReason, names: criterionAnswer({ title: i.title, body: i.body, number: i.number }, ids).names })),
         wanted,
       );
     };
