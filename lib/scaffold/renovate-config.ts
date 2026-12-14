@@ -84,8 +84,9 @@ export type RenovateConfig = Record<string, unknown>;
  * `readUpgradeChannel`): `next` makes the rungate pin follow that dist-tag.
  */
 export function buildRenovateConfig(channel: UpgradeChannel = "latest"): RenovateConfig {
-  const everythingButBunAndRungate = ["*", `!${RUNGATE_PACKAGE}`, ...BUN_GROUP_PACKAGES.map(n => `!${n}`)];
-  const everythingButRungate = ["*", `!${RUNGATE_PACKAGE}`];
+  // Negations alone: Renovate refuses "*" beside other patterns (#4646), and a negation-only list reads as "everything but these".
+  const everythingButBunAndRungate = [`!${RUNGATE_PACKAGE}`, ...BUN_GROUP_PACKAGES.map(n => `!${n}`)];
+  const everythingButRungate = [`!${RUNGATE_PACKAGE}`];
   const packageRules: RenovateRule[] = [
     {
       description: "Patch and minor updates of every kind but the rungate pin open once a week",
