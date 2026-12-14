@@ -25,7 +25,7 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, symlinkSyn
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
-import { affectedTests, sweepTests, SWEEP_PATTERNS, treeListingTests, listsCheckoutRoot } from "../lib/affected-tests";
+import { affectedTests, sweepTests, SWEEP_PATTERNS, treeListingTests, listsCheckoutRoot, TREE_LISTING_PATTERNS } from "../lib/affected-tests";
 
 const made: string[] = [];
 const dir = (): string => {
@@ -818,6 +818,7 @@ describe("#4591: a listing written inside a string, template or regex literal is
     "lit-census": 'const S = "export function sourceFiles() { return []; }";\n',
     "lit-readdir": "const R = 'const names = readdirSync(process.cwd());';\n",
     "lit-binding": `write('const root = process.cwd();');\nconst names = readdirSync(root);\n`,
+    "lit-regex": "const RE = /sourceFiles(\\w*)|readdirSync(process.cwd())/;\n",
   };
   const CALLS: Record<string, string> = {
     "call-interp": 'const c = `run ${Bun.spawnSync(["git", "ls-files", "-z"])}`;\n',
@@ -832,7 +833,7 @@ describe("#4591: a listing written inside a string, template or regex literal is
     return root;
   }
 
-  test("five tests whose only listing is a fixture's text are left to CI for no diff, a state-only diff and a lib/ diff", () => {
+  test("six tests whose only listing is a fixture's text are left to CI for no diff, a state-only diff and a lib/ diff", () => {
     const root = project();
     for (const changed of [undefined, [], ["project-state.json"], ["lib/a.ts"]]) {
       const { routed, leftToCi } = treeListingTests(root, changed);
@@ -851,7 +852,7 @@ describe("#4591: a listing written inside a string, template or regex literal is
     }
   });
 
-  test("the five are still sweeps, and routed plus leftToCi equals sweepTests exactly for three diffs", () => {
+  test("the six are still sweeps, and routed plus leftToCi equals sweepTests exactly for three diffs", () => {
     const root = project();
     for (const name of Object.keys(LITERAL_ONLY)) expect(sweepTests(root), name).toContain(`test/${name}.test.ts`);
     for (const changed of [undefined, ["project-state.json"], ["lib/a.ts"]]) {
@@ -865,9 +866,14 @@ describe("#4591: a listing written inside a string, template or regex literal is
     expect(listsCheckoutRoot("const s = 'readdirSync(process.cwd())';")).toBe(false);
     expect(listsCheckoutRoot("const s = `readdir(process.cwd())`;")).toBe(false);
     expect(listsCheckoutRoot("write('const root = process.cwd();');\nreaddirSync(root);")).toBe(false);
+    expect(listsCheckoutRoot("const re = /readdirSync(process.cwd())/;")).toBe(false);
     expect(listsCheckoutRoot("readdirSync(process.cwd());")).toBe(true);
     expect(listsCheckoutRoot("const root = process.cwd();\nreaddirSync(root);")).toBe(true);
     expect(listsCheckoutRoot("const s = `${readdirSync(process.cwd())}`;")).toBe(true);
+  });
+
+  test("every tree-listing pattern starts on a word character, which insideLiteral relies on", () => {
+    for (const [name, re] of TREE_LISTING_PATTERNS) expect(re.source, name).toMatch(/^\\b/);
   });
 
   test("in this repository a state-only diff leaves the three fixture-text tests to CI and keeps the #4453 and #4468 tests routed", () => {
