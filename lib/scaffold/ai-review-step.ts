@@ -14743,6 +14743,7 @@ if [ -z "\${parts_acc}" ]; then
   ledger_note "no temporary file could be created for the ledger's parts, so this round was NOT recorded."
   exit 0
 fi
+trap 'rm -f "\${parts_acc}"' EXIT
 ledger_page=1
 ledger_read_complete=no
 while [ "\${ledger_page}" -le ${AI_REVIEW_LEDGER_MAX_PAGES} ]; do
