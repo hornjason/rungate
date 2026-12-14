@@ -105,7 +105,7 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
   test("the headline names the deployed filter's reading beside the population's", () => {
     const corpus = readCorpus()!;
     const ab = runFilterAB(corpus.findings);
-    expect(renderFilterAB(ab, corpus.provenance)).toContain("MEASURED; deployed filter (deployed-demotion): UNMEASURED");
+    expect(renderFilterAB(ab, corpus.provenance)).toContain("PARTIAL; deployed filter (deployed-demotion): UNMEASURED");
   });
 
   test("a later round re-raising a finding is one finding; two at one line in one round are two", () => {
@@ -181,7 +181,8 @@ describe("CRC-B6: a filter's arm differs from no filter by more than a resample,
 
   test("stable drops split from drops a deviant draw caused", () => {
     const ab = runFilterAB(mixed(4));
-    expect(ab.verdict).toBe("MEASURED");
+    expect(ab.verdict).toBe("PARTIAL"); // no existence claim here, so the deployed arm is UNMEASURED
+    expect(runFilterAB(mixed(4, true)).verdict).toBe("MEASURED");
     const arm = (n: string) => ab.arms.find(a => a.name === n);
     // Unanimous-not-real drops exactly the four 0/3 findings, none of the 2/3.
     expect(arm("unanimous-not-real")).toMatchObject({ stable: 4, variance: 0, verdict: "EFFECT" });
@@ -237,9 +238,9 @@ describe("CRC-B6: the filters were A/B tested on real pull requests", () => {
     expect(c.findings.every(f => f.pr >= c.provenance.pullNumbers[0]!)).toBe(true);
   });
 
-  test("the reading is MEASURED, with a variance that is neither null nor zero", () => {
+  test("the reading is PARTIAL (the deployed arm is UNMEASURED), with a variance that is neither null nor zero", () => {
     const ab = runFilterAB(corpus!.findings);
-    expect(ab.verdict).toBe("MEASURED");
+    expect(ab.verdict).toBe("PARTIAL");
     expect(ab.findings).toBeGreaterThanOrEqual(MIN_FINDINGS);
     expect(ab.pulls).toBeGreaterThanOrEqual(MIN_PULLS);
     expect(ab.deviation.rate).not.toBeNull();

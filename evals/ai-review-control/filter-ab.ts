@@ -294,7 +294,8 @@ export interface ArmReading {
 }
 
 export interface FilterAB {
-  verdict: "MEASURED" | "UNMEASURED";
+  /** PARTIAL: the population was read but at least one arm (the deployed filter, when it holds no existence claim) could not be. */
+  verdict: "MEASURED" | "PARTIAL" | "UNMEASURED";
   findings: number;
   pulls: number;
   groupSize: number;
@@ -411,7 +412,8 @@ export function runFilterAB(
     };
   });
 
-  return { verdict: "MEASURED", findings: findings.length, pulls, groupSize: k, deviation, arms, detail };
+  const partial = arms.some(a => a.verdict === "UNMEASURED");
+  return { verdict: partial ? "PARTIAL" : "MEASURED", findings: findings.length, pulls, groupSize: k, deviation, arms, detail };
 }
 
 export function renderFilterAB(ab: FilterAB, corpus: Corpus["provenance"]): string {
@@ -514,8 +516,7 @@ export function main(argv: string[]): number {
   }
   const ab = runFilterAB(corpus.findings);
   process.stdout.write(renderFilterAB(ab, corpus.provenance));
-  const deployedArm = ab.arms.find(a => a.name === "deployed-demotion");
-  return ab.verdict === "MEASURED" && deployedArm?.verdict !== "UNMEASURED" ? 0 : REFUSED;
+  return ab.verdict === "MEASURED" ? 0 : REFUSED;
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)));
