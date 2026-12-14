@@ -294,7 +294,7 @@ async function apiIssueText(issue: string, repo: string | null): Promise<IssueTe
  * what the shell will hand gh, and drops its quoting, so a single-quoted literal
  * that looks like one is read as one too: a release edit may use --body-file.
  */
-const SHELL_EXPANSION = /\$[(\[{A-Za-z_0-9@*#?!]|`|[<>]\(|\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}/;
+const SHELL_EXPANSION = /\$[(\[{A-Za-z_0-9@*#?!$-]|`|[<>]\(|\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}/;
 
 /** A body file gh reads from stdin by any name: `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/<pid>/fd/N`. */
 const STDIN_PATH = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:\d+|self|thread-self)\/fd\/\d+)$/;

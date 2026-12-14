@@ -574,6 +574,8 @@ describe("#4622: a release edit whose text the hook cannot read is refused", () 
       `gh issue edit 5003 --title "$T"`, // nothing literal rules a release out
       `gh issue edit 5003 --title "Release 2.0.$(echo 1): x"`,
       `gh issue edit 5003 --title "Rel$(echo ease) 2.0.0"`,
+      `gh issue edit 5003 --title "Release 2.0.$$: x"`, // the shell's PID
+      `gh issue edit 5003 --title "Release 2.0.$-: x"`, // the shell's flags
     ]) {
       const r = await run(cmd);
       expect(r, cmd).toContain("holds a shell expansion");
