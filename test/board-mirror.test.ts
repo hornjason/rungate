@@ -2099,15 +2099,15 @@ describe("#4631: a release issue is read without other issues' ids", () => {
   ];
   const release = (body: string) => ({ title: "Release 0.8.67", body: `Serves no criterion: a release.\n${body}` });
 
-  for (const [name, line] of spellings) {
-    test(`${name}: the release issue names nothing, a non-release issue still does`, () => {
-      expect(criteriaNamedBy(release(line), IDS)).toEqual([]);
-      expect(criterionAnswer(release(line), IDS).names).toEqual([]);
+  test("each spelling: the release issue names nothing, a non-release issue still does", () => {
+      for (const [name, line] of spellings) {
+      expect(criteriaNamedBy(release(line), IDS), name).toEqual([]);
+      expect(criterionAnswer(release(line), IDS).names, name).toEqual([]);
       const other = { title: "Something else", body: line };
       expect(criteriaNamedBy(other, IDS).length).toBeGreaterThan(0);
-      expect(criterionAnswer(other, IDS).names.length).toBeGreaterThan(0);
-    });
-  }
+    expect(criterionAnswer(other, IDS).names.length).toBeGreaterThan(0);
+    }
+  });
 
   test("an id named anywhere other than after another issue's number is still read", () => {
     const r = release("- #4300 (SC-12) reads it\nThis release moves SC-13 itself");
