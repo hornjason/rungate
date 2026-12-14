@@ -197,7 +197,8 @@ const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._
  * substring test refuse `gh pr create` and `gh issue comment`, commands that
  * close nothing. Only the quoted value of `--title`/`--body` (or `-t`/`-b`) of
  * those two invocations is blanked, and only when it is one complete quoted
- * string with no `$`, backtick or backslash in it. The scan of an invocation's
+ * string (a double-quoted one has no `$`, backtick or backslash in it; a single-quoted
+ * one is literal to the shell). The scan of an invocation's
  * arguments stops at the first unquoted separator or expansion, so everything
  * after that point, and every other command, is read exactly as before.
  */
