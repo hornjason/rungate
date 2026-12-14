@@ -668,14 +668,18 @@ describe("#4619: the posttest hook reports what would flip and writes no spec", 
   }
 
   const posttest: string = JSON.parse(readFileSync(join(PKG, "package.json"), "utf-8")).scripts.posttest;
+  test("package.json declares a posttest hook", () => {
+    expect(typeof posttest, "package.json has no posttest").toBe("string");
+  });
+
 
   test("package.json's posttest reports the flip and leaves the spec byte-identical", () => {
     const consumer = fixture();
     try {
       const r = runHook(posttest, consumer);
+      expect(readFileSync(join(consumer, "specs", "ALPHA-SPEC.md"), "utf-8"), "posttest wrote the spec").toBe(SPEC_SOURCE);
       expect(r.status, r.out).toBe(0);
       expect(r.out).toContain("Would flip 1 SCs in ALPHA-SPEC.md: SC-9711");
-      expect(readFileSync(join(consumer, "specs", "ALPHA-SPEC.md"), "utf-8"), "posttest wrote the spec").toBe(SPEC_SOURCE);
     } finally {
       rmSync(consumer, { recursive: true, force: true });
     }
