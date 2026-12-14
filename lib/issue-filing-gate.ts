@@ -115,6 +115,7 @@ import {
   type OpenIssue,
   type OpenIssuePage,
 } from "./github";
+import { RELEASE_ISSUE_TITLE } from "./closing-reference-audit";
 import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "./issue-decomposition";
 import { branchOf, toplevel } from "./launch-base";
 import { readWorktreeRemote, repoSlug, type RemoteReading } from "./worktree-repo";
@@ -3995,6 +3996,22 @@ export async function adjudicateFiling(
     { title: attempt.title, body },
     criteria?.reading === "MEASURED" ? criteria.ids : [],
   );
+  // #4573: a release issue names no criterion (RELEASING.md step 0). Its final
+  // PR is refused by `closing-references` when the issue names an unticked id,
+  // and the only remedy was a body edit the payload guard refuses on a
+  // phase-milestone issue. Refused here, where it is a one-line edit to the command.
+  if (RELEASE_ISSUE_TITLE.test(attempt.title.trim()) && answer.names.length > 0) {
+    return {
+      ...base,
+      outcome: "REFUSE",
+      refusal: "MALFORMED",
+      reason:
+        `a release issue claims no criterion, and this body names ${answer.names.join(", ")}: ` +
+        `the release's final could not close it without a body edit the payload guard refuses ` +
+        `(docs/guides/RELEASING.md step 0). Drop ${answer.names.length === 1 ? "that id" : "those ids"} ` +
+        `and write the line \`This ${NAMES_NONE}: a release.\``,
+    };
+  }
   const unnamed = criteria?.reading === "MEASURED" && !answer.answered;
   /** An UNMEASURED reading, unless the criterion question already refuses. */
   const unmeasured = (reason: string): FilingAdjudication =>
