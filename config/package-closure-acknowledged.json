@@ -150,8 +150,13 @@
     },
     {
       "file": "lib/payload-edit-guard.ts",
-      "violation": "lib/payload-edit-guard.ts: payloadPrefix(opts.root ?? join(import.meta.dir, \"..\")) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "violation": "lib/payload-edit-guard.ts: payloadPrefix(opts.root ?? TREE_ROOT) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "Defaults a root to the package root and passes it to payloadPrefix, which turns it into a path prefix to compare against; it opens nothing under it."
+    },
+    {
+      "file": "lib/payload-edit-guard.ts",
+      "violation": "lib/payload-edit-guard.ts: specCriteriaIn(opts.root ?? TREE_ROOT) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "Defaults the sweep's root to the package root, as payloadPrefix does; specCriteriaIn reads the spec files under it for criterion ids and writes nothing."
     },
     {
       "file": "lib/rule-registry.ts",
