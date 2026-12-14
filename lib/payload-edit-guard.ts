@@ -322,7 +322,7 @@ function mayBecomeRelease(title: string): boolean {
 function writtenBySameCommand(path: string, command: string, edits: readonly BoardEdit[]): boolean {
   const name = basename(path);
   if (name === "") return false;
-  if (!path.startsWith("/") && /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(command)) return true;
+  if (!path.startsWith("/") && /\b(?:cd|pushd)\s|\benv\s(?:\S+\s)*?-C|--chdir/.test(command)) return true;
   // `(?<=-F)` lets the attached short form (`-Fbody.md`) count as the use it is.
   const named = new RegExp(`(?:(?<![\\w.-])|(?<=-F))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g");
   const uses = (command.match(named) ?? []).length;

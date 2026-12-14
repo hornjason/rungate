@@ -545,6 +545,8 @@ describe("#4622: a release edit whose text the hook cannot read is refused", () 
       `echo "Closes SC-9002" > body.md && gh issue edit 5001 -Fbody.md`,
       // A relative path after a cd is read from a directory this hook is not in.
       `cd ${dir} && gh issue edit 5001 --body-file body.md`,
+      `bash -c 'cd ${dir} && gh issue edit 5001 --body-file body.md'`,
+      `env -C ${dir} gh issue edit 5001 --body-file body.md`,
     ]) {
       expect(await run(cmd), cmd).toContain("named elsewhere in the same command");
     }
