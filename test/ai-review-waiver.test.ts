@@ -361,9 +361,9 @@ describe("decideWaiver (#4187, #4316)", () => {
 });
 
 /**
- * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half. The
+ * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half, covered in depth. The CRC-N9-named describe near the end of this file runs the same decision end to end and carries the tick. The
  * script that fetches the ruling and the workflow that passes its link are the
- * other two rows, so this file does not tick the criterion by itself.
+ * other two rows. These tests carry no id themselves.
  */
 describe("the ruling route lets a finding repeated on unchanged code through", () => {
   const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
@@ -1130,7 +1130,7 @@ describe("the CLI on the ruling route", () => {
  * annotation that names the route. Read from the committed workflow, and from the
  * emitter that writes it, so the two cannot part.
  */
-describe("the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
+describe("CRC-N9: the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
   const committed = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
   const emitter = closureText();
 
@@ -1149,4 +1149,20 @@ describe("the generated workflow and the ruling route (ADR-052 row 3, #4528)", (
     expect(committed).toMatch(/^permissions:\n(?: {2}.*\n)*? {2}issues: read\n/m);
   });
 
+  test("the decision the workflow runs: a linked ruling waives a repeat on unchanged code, and each guard still refuses", () => {
+    const url = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+    const ruling = { issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+    const rounds = (extra: Record<string, unknown> = {}) =>
+      ["a1", "b2", "c3"].map((sha, i) => ({ ...round(sha, 6, `wording ${i}`), findings: [finding(6, `wording ${i}`, extra)] }));
+    const run = (o: Partial<WaiverInput> = {}) =>
+      decideWaiver(base({ rounds: rounds(), prComments: [comment(`successor #501: lib/x.ts:6\nruling: ${url}`)], issue: n => (n === 501 ? quoting("lib/x.ts:6") : "missing"), ruling: () => ruling, ...o }));
+    expect(run().waive).toBe(true);
+    expect(run({ ruling: undefined })).toMatchObject({ waive: false, failed: "b" });
+    expect(run({ prComments: [comment("successor #501: lib/x.ts:6")] })).toMatchObject({ waive: false, failed: "c" });
+    expect(run({ readBlob: () => null })).toMatchObject({ waive: false, failed: "a" });
+    expect(run({ rounds: rounds({ severity: "critical" }) })).toMatchObject({ waive: false, failed: "b" });
+    expect(run({ rounds: rounds({ defectClass: "secret-exposure" }) })).toMatchObject({ waive: false, failed: "b" });
+    const m = (issueNumber: number) => ({ body: AI_REVIEW_WAIVER_MARKER, createdAt: "2026-12-09T01:00:00Z", issueNumber });
+    expect(run({ repoMarkerComments: [m(1), m(2)] })).toMatchObject({ waive: false, failed: "e" });
+  });
 });
