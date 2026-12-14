@@ -13,7 +13,7 @@ import { join } from "path";
 import { missingBoardKeys, readBoardBlock, readLabelNames, SETUP_STEPS, type SetupContext } from "../lib/scaffold/setup-steps";
 import { boardKeyProblem, boardSetupKeys, holdLabelsProblem, DEFAULT_HOLD_LABELS } from "../lib/board-init";
 import { boardInitArgs } from "../lib/scaffold/board-step";
-import type { Reading } from "../lib/scaffold/human-steps";
+import type { Reading, Run } from "../lib/scaffold/human-steps";
 
 const read = <T>(value: T): Reading<T> => ({ kind: "READ", value });
 const unmeasured = (why: string): Reading<never> => ({ kind: "UNMEASURED", why });
@@ -87,13 +87,36 @@ describe("SC-2845: the labels row reads the repository's labels", () => {
     expect((s as { command: string }).command).toContain("stop");
   });
 
-  test("SC-2845: an unread label list is UNMEASURED, and so is a full page", () => {
+  test("SC-2845: an unread label lookup is UNMEASURED; each label is asked for by name", () => {
     expect(row("labels").read(ctx({ labels: unmeasured("offline") })).kind).toBe("UNMEASURED");
-    const full = readLabelNames("o/n", () => ({ status: 0, stdout: JSON.stringify(Array.from({ length: 200 }, (_, i) => ({ name: `l${i}` }))) }) as never);
-    expect(full.kind).toBe("UNMEASURED");
-    const ok = readLabelNames("o/n", () => ({ status: 0, stdout: JSON.stringify([{ name: "a" }]) }) as never);
-    expect(ok).toEqual({ kind: "READ", value: ["a"] });
-    expect(readLabelNames("o/n", () => ({ status: 1, stdout: "" }) as never).kind).toBe("UNMEASURED");
+    const answer = (labels: Record<string, string>, repoStatus = 0): Run => (_cmd, args) => {
+      const path = args[1] ?? "";
+      if (path === "repos/o/n") return { status: repoStatus, stdout: "o/n\n", stderr: repoStatus ? "gh: Not Found (HTTP 404)" : "" };
+      const asked = decodeURIComponent(path.replace("repos/o/n/labels/", ""));
+      const code = labels[asked];
+      if (code === undefined) return { status: 1, stdout: "", stderr: "gh: Not Found (HTTP 404)\nsecond line" };
+      return /^\d+$/.test(code) ? { status: 1, stdout: "", stderr: `gh: refused (HTTP ${code})` } : { status: 0, stdout: `${code}\n` };
+    };
+    // Present, even when GitHub answers in another case.
+    expect(readLabelNames("o/n", ["a", "B"], answer({ a: "a", B: "b" }))).toEqual({ kind: "READ", value: ["a", "b"] });
+    // A 404 is absent, once the repository itself answers.
+    expect(readLabelNames("o/n", ["a", "b"], answer({ a: "a" }))).toEqual({ kind: "READ", value: ["a"] });
+    // A 404 from a repository that does not answer is not an absent label.
+    const unseen = readLabelNames("o/n", ["a"], answer({}, 1));
+    expect(unseen.kind).toBe("UNMEASURED");
+    expect((unseen as { why: string }).why).toContain("could not be read");
+    // Any other refusal is UNMEASURED, naming the path and gh's first stderr line.
+    const refused = readLabelNames("o/n", ["a"], answer({ a: "502" }));
+    expect(refused.kind).toBe("UNMEASURED");
+    expect((refused as { why: string }).why).toContain("repos/o/n/labels/a");
+    expect((refused as { why: string }).why).toContain("HTTP 502");
+    // An answer naming another label is not this label's presence.
+    expect(readLabelNames("o/n", ["a"], answer({ a: "other" })).kind).toBe("UNMEASURED");
+    // A stopped call and a gh that will not run.
+    expect(readLabelNames("o/n", ["a"], () => ({ status: null, stdout: "" })).kind).toBe("UNMEASURED");
+    expect(readLabelNames("o/n", ["a"], () => ({ status: 0, stdout: "", error: new Error("ENOENT") })).kind).toBe("UNMEASURED");
+    // Nothing asked, nothing read.
+    expect(readLabelNames("o/n", [], answer({}))).toEqual({ kind: "READ", value: [] });
   });
 
   test("SC-2845: readBoardBlock says absent, present, and unreadable apart", () => {
