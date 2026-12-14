@@ -201,7 +201,7 @@ const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._
  * arguments stops at the first unquoted separator or expansion, so everything
  * after that point, and every other command, is read exactly as before.
  */
-const PROSE_INVOCATION = /(?<=^|[;&|\n])(\s*)(gh\s+(?:pr\s+create|issue\s+comment)\b)((?:[^;&|\n"'`$\\()<>]|"[^"$`\\]*"|'[^']*')*)/g;
+const PROSE_INVOCATION = /(?<=^|[;&|\n])(\s*)(gh\s+(?:pr\s+create|issue\s+comment)\b)((?:[^;&|\n"'`$\\()<>#]|"[^"$`\\]*"|'[^']*')*)/g;
 const PROSE_FLAG_VALUE = /((?:^|\s)(?:--title|--body|-t|-b)(?:=|\s+))(?:"[^"$`\\]*"|'[^']*')/g;
 
 /** True when `prefix` ends outside any quote, read the way the shell opens and closes them. */
