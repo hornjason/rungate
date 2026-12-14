@@ -77,7 +77,7 @@
  * an agent types by reflex that this misreads is a defect; one of these is not.
  */
 import { spawnSync } from "child_process";
-import { existsSync, readdirSync, readFileSync } from "fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
 import { basename, join } from "path";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "./board-mirror";
 import { RELEASE_ISSUE_TITLE } from "./closing-reference-audit";
@@ -326,6 +326,8 @@ async function releaseIdRefusal(
   if (written !== null) {
     if (edit.bodyFile !== null) {
       try {
+        // Only a regular file: a pipe or device (`/dev/stdin`) is the hook's own stream, not what gh will read.
+        if (!statSync(edit.bodyFile).isFile()) throw new Error("it is not a regular file");
         body = readFileSync(edit.bodyFile, "utf-8");
       } catch (e) {
         return cannot(`the new body \`${edit.bodyFile}\` could not be read (${String((e as Error)?.message ?? e)})`);

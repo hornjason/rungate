@@ -491,5 +491,6 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
   test("a body it cannot read is refused for a release issue, not allowed", async () => {
     expect(await release(`gh issue edit 5001 --body-file ${join(dir, "absent.md")}`)).toContain("could not be read");
     expect(await release(`gh issue edit 5001 --body-file -`)).toContain("could not be read");
+    expect(await release(`gh issue edit 5001 --body-file /dev/stdin`)).toContain("not a regular file");
   });
 });
