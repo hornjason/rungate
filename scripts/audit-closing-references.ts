@@ -125,7 +125,7 @@ import { specFilesIn } from "../lib/board-mirror";
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
-import { testCommandDecision } from "../lib/test-command";
+import { agentTestCommand, testCommandDecision } from "../lib/test-command";
 
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -632,6 +632,7 @@ async function main(): Promise<void> {
   }
   const rawAuthor = (pr as { author?: unknown }).author;
   let author: PullRequestAuthor | null = null;
+  let agentTest: string | null = null;
   if (rawAuthor !== null) {
     const a = rawAuthor as { login?: unknown; __typename?: unknown } | undefined;
     if (typeof a !== "object" || typeof a.login !== "string" || typeof a.__typename !== "string") {
@@ -683,6 +684,8 @@ async function main(): Promise<void> {
   let testCommand: string | null = null;
   try {
     testCommand = testCommandDecision(process.cwd()).command;
+    const declared = agentTestCommand(process.cwd());
+    agentTest = declared !== null && !declared.startsWith("prose:") ? declared : null;
   } catch (e) {
     evidenceWarning(
       `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be read from ${process.cwd()} ` +
@@ -690,7 +693,7 @@ async function main(): Promise<void> {
     );
   }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
-  for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted })) {
+  for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand, agentTestCommand: agentTest, filesTotal: filesCounted })) {
     evidenceWarning(v);
   }
 

@@ -48,6 +48,17 @@ export interface PrePrEvidenceInput {
    */
   readonly testCommand: string | null;
   /**
+   * `agentTestCommand(checkout)`: the command the project tells an agent to run
+   * before it commits (`dev.agentTestCmd`), or `null`/absent when it declares
+   * none or it could not be read. A block holding it and its output shows the
+   * artefact as well as one holding `testCommand` does (#3555): the repo's own
+   * AGENTS.md says to paste that output, and `agent-test`'s lines never name
+   * the full-suite command, so reading only `testCommand` counted the block
+   * the repo asked for as missing. A `prose:` value is guidance, not a command,
+   * and the caller passes `null` for it.
+   */
+  readonly agentTestCommand?: string | null;
+  /**
    * How many files the pull request changes, as GitHub counts them, or `null`
    * when the payload did not say. GitHub sends at most 100 paths, so the
    * docs/adr/ exemption, a claim about every changed file, is granted only
@@ -203,11 +214,13 @@ function fencedContents(seen: readonly Reading[]): string[][] {
 }
 
 /** One block holding a line with the command and another non-empty line beside it. */
-function showsTestOutput(seen: readonly Reading[], command: string): boolean {
-  return fencedContents(seen).some(block => {
-    const at = block.findIndex(line => line.includes(command));
-    return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
-  });
+function showsTestOutput(seen: readonly Reading[], commands: readonly string[]): boolean {
+  return fencedContents(seen).some(block =>
+    commands.some(command => {
+      const at = block.findIndex(line => line.includes(command));
+      return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
+    }),
+  );
 }
 
 /**
@@ -236,11 +249,17 @@ function showsReview(seen: readonly Reading[]): boolean {
 const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A1",
-    missing: pr =>
-      pr.testCommand === null || showsTestOutput(pr.lines, pr.testCommand)
-        ? null
-        : `no fenced block holds the test command \`${pr.testCommand}\` and its output. Paste the command ` +
-          `you ran and what it printed into one fenced block (ADR-033 decision 3).`,
+    missing: pr => {
+      if (pr.testCommand === null) return null;
+      const agent = pr.agentTestCommand?.trim() ? pr.agentTestCommand.trim() : null;
+      const commands = agent === null || agent === pr.testCommand ? [pr.testCommand] : [pr.testCommand, agent];
+      if (showsTestOutput(pr.lines, commands)) return null;
+      const named = commands.map(c => `\`${c}\``).join(" or ");
+      return (
+        `no fenced block holds the test command ${named} and its output. Paste the command ` +
+        `you ran and what it printed into one fenced block (ADR-033 decision 3).`
+      );
+    },
   },
   {
     criterion: "CRC-A2",

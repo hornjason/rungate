@@ -73,6 +73,17 @@ describe("what the reading counts", () => {
     expect(r.rows.map(x => x.read)).toEqual(["shown", "missing", "shown", "missing", "shown"]);
   });
 
+  test("#3555: the agent test command passed in options reads as shown, and without it the same body reads missing", () => {
+    const AGENT = "bun scripts/agent-test.ts";
+    const body = `Fixes #9\n\n${FENCE}\n${AGENT}\nagent-test: 46 suites, 1785 pass, 0 fail\n${FENCE}\n`;
+    const window = [pr(1, true), pr(2, false, { body })];
+    expect(readPrePrEvidence(window, A1, CMD).missing).toEqual([2]);
+    const r = readPrePrEvidence(window, A1, CMD, { agentTestCommand: AGENT });
+    expect(r.missing).toEqual([]);
+    expect(r.shown).toBe(2);
+    expect(renderPrePrEvidenceReading(r)).toContain(AGENT);
+  });
+
   test("the command is the one passed in: output under another command reads missing", () => {
     const window = [pr(1, true), pr(2, true)];
     expect(readPrePrEvidence(window, A1, CMD).shown).toBe(2);

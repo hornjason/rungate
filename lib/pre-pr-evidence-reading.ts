@@ -74,6 +74,8 @@ export interface PullRequestReadRow {
 export interface PrePrEvidenceReading {
   readonly criterion: string;
   readonly testCommand: string;
+  /** `dev.agentTestCmd`, also accepted as the command a block shows (#3555); `null` when none was read. */
+  readonly agentTestCommand: string | null;
   readonly reading: "MEASURED" | "UNMEASURED";
   /** Why the reading is UNMEASURED; absent when MEASURED. */
   readonly reason?: string;
@@ -111,6 +113,8 @@ export interface ReadingOptions {
    * be saved again.
    */
   readonly saved?: boolean;
+  /** The project's `dev.agentTestCmd`: a block holding it and its output shows the artefact too (#3555). */
+  readonly agentTestCommand?: string | null;
   /** Elements the parser could not read; each is an unmeasured row. */
   readonly malformed?: readonly MalformedPullRequest[];
 }
@@ -120,7 +124,12 @@ function names(violations: readonly string[], criterion: string): boolean {
   return violations.some(v => v.startsWith(`${PRE_PR_EVIDENCE_PREFIX} ${criterion} not shown:`));
 }
 
-function readOne(pr: MergedPullRequest, criterion: string, testCommand: string): PullRequestReadRow {
+function readOne(
+  pr: MergedPullRequest,
+  criterion: string,
+  testCommand: string,
+  agentTestCommand: string | null,
+): PullRequestReadRow {
   const at = { number: pr.number, mergedAt: pr.mergedAt };
   if (pr.changedFiles > pr.changedPaths.length) {
     return {
@@ -129,7 +138,14 @@ function readOne(pr: MergedPullRequest, criterion: string, testCommand: string):
       detail: `GitHub counts ${pr.changedFiles} changed files and the list held ${pr.changedPaths.length}, so whether it is exempt was never read`,
     };
   }
-  const input = { body: pr.body, changedPaths: pr.changedPaths, author: pr.author, testCommand, filesTotal: pr.changedFiles };
+  const input = {
+    body: pr.body,
+    changedPaths: pr.changedPaths,
+    author: pr.author,
+    testCommand,
+    agentTestCommand,
+    filesTotal: pr.changedFiles,
+  };
   if (!names(prePrEvidenceViolations({ ...input, body: "" }), criterion)) return { ...at, read: "exempt" };
   return { ...at, read: names(prePrEvidenceViolations(input), criterion) ? "missing" : "shown" };
 }
@@ -192,7 +208,7 @@ export function readPrePrEvidence(
   };
 
   const rows: PullRequestReadRow[] = [
-    ...prs.filter(pr => inWindow(pr.mergedAt)).map(pr => readOne(pr, criterion, testCommand)),
+    ...prs.filter(pr => inWindow(pr.mergedAt)).map(pr => readOne(pr, criterion, testCommand, options.agentTestCommand ?? null)),
     ...(options.malformed ?? [])
       .filter(m => inWindow(m.mergedAt))
       .map(m => ({ number: m.number, mergedAt: m.mergedAt ?? "", read: "unmeasured" as const, detail: m.detail })),
@@ -213,7 +229,7 @@ export function readPrePrEvidence(
     streak++;
   }
 
-  const counted = { criterion, testCommand, rows, owed, shown, missing, exempt, unmeasured, streak };
+  const counted = { criterion, testCommand, agentTestCommand: options.agentTestCommand ?? null, rows, owed, shown, missing, exempt, unmeasured, streak };
   const total = prs.length + (options.malformed?.length ?? 0);
   // Without the page size nothing can tell a page cut at gh's default 30 from a whole window that starts at `since`.
   if (options.since !== undefined && options.limit === undefined) {
@@ -262,7 +278,7 @@ export function readPrePrEvidence(
 /** Print a reading: the counts, the streak, the command, then every pull request's read, oldest first. */
 export function renderPrePrEvidenceReading(r: PrePrEvidenceReading): string {
   const span = r.rows.length > 0 ? ` (${r.rows[0]!.mergedAt} .. ${r.rows[r.rows.length - 1]!.mergedAt})` : "";
-  const head = `${r.criterion}: ${r.reading} over ${r.rows.length} merged pull requests${span}, command \`${r.testCommand}\``;
+  const head = `${r.criterion}: ${r.reading} over ${r.rows.length} merged pull requests${span}, command \`${r.testCommand}\`${r.agentTestCommand === null ? "" : ` or \`${r.agentTestCommand}\``}`;
   const lines = [head];
   if (r.reading === "UNMEASURED") {
     lines.push(`  ${r.reason}`);

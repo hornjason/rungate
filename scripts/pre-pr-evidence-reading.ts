@@ -59,7 +59,7 @@ import {
   windowStartRefusal,
 } from "../lib/pre-pr-evidence-reading.ts";
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
-import { testCommandDecision } from "../lib/test-command.ts";
+import { agentTestCommand, testCommandDecision } from "../lib/test-command.ts";
 import { flipCheckboxes, withProofLine } from "./sync-sc-status.ts";
 
 /** The spec whose criteria this records a run proof for (ADR-046). */
@@ -245,7 +245,17 @@ try {
   refuse(`the test command could not be read from ${args.project}: ${(err as Error).message}`);
 }
 
+// `dev.agentTestCmd` is the command AGENTS.md tells an agent to paste (#3555); `prose:` is guidance, not a command.
+let agentTest: string | null;
+try {
+  const declared = agentTestCommand(args.project);
+  agentTest = declared !== null && !declared.startsWith("prose:") ? declared : null;
+} catch (err) {
+  refuse(`the agent test command could not be read from ${args.project}: ${(err as Error).message}`);
+}
+
 const reading = readPrePrEvidence(parsed.prs, args.criterion, testCommand, {
+  agentTestCommand: agentTest,
   since: page.since,
   until: page.until ?? undefined,
   // A saved page is checked against the -L it was fetched with, which the file carries, as a fetched page is.
