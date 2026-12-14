@@ -4,11 +4,13 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "nod
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
+import { sameFindingQueries } from "../lib/ai-review-split";
 import { ledgerBlock, ledgerRounds, parseReplayArgs, reshapeThreads, selectRound, splitIssueNumbers } from "../lib/ai-review-replay";
 import { AI_REVIEW_LEDGER_COMMENT_MARKER, carryKey } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_SEVERITIES,
+  SPLIT_NO_VERIFIER_NOTE,
   threadBody,
 } from "../lib/scaffold/ai-review-findings";
 
@@ -233,6 +235,72 @@ const ROUND_JQ = program(/--argjson at "\$\{last_round\}" '([^']*)' > "\$\{repla
 const THREADS_JQ = program(/--argjson acc "\$\{threads_acc\}" \\\n\s*'([^']*)'\)/);
 const NUMS_JQ = program(/nums=\$\(printf '%s' "\$\{acc\}" \| jq -r '([^']*)' 2>/);
 const MARKER = "<!-- rungate:ai-review-ledger:v1 -->";
+
+describe("#4567: a split reply on a thread two findings share is weighed by ballots, never without them", () => {
+  const SIBLING = finding("round two's other finding, on the same line");
+  const SHARED_LEDGER = ledgerComment([{ round: 1, verdict: "BLOCK", findings: [LATE, SIBLING], digest: "c", run: "3" }]);
+  const dirs: string[] = [];
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  /** One node holding both findings' keys, with the shepherd's `split to #99` beneath it. */
+  function sharedThread(): Record<string, unknown> {
+    const body = [LATE, SIBLING].map((f) => threadBody(f, carryKey(f, undefined))).join("\n\n---\n\n");
+    return {
+      id: "T-shared",
+      isResolved: false,
+      comments: {
+        nodes: [
+          { body, author: { __typename: "Bot", login: "github-actions[bot]" } },
+          { body: "split to #99", author: { __typename: "User", login: ACCOUNT } },
+        ],
+      },
+    };
+  }
+
+  /** A ballot directory: `voters` files, each voting `same` on every question the gate would put for this thread. */
+  function ballots(voters: number, same: (voter: number) => boolean): string {
+    const keys = [LATE, SIBLING].map((f) => carryKey(f, undefined) as string);
+    const threadText = JSON.stringify([
+      { id: "T-shared", isResolved: false, body: [LATE, SIBLING].map((f, i) => threadBody(f, keys[i]!)).join("\n\n---\n\n"), replies: [{ body: "split to #99", bot: false, login: ACCOUNT }], issues: {} },
+    ]);
+    const questions = sameFindingQueries(threadText, ACCOUNT, [LATE, SIBLING], () => undefined);
+    expect(questions.length).toBeGreaterThan(0); // the ballots below answer something
+    const dir = mkdtempSync(join(tmpdir(), "rungate-ballots-4567-"));
+    dirs.push(dir);
+    for (let v = 0; v < voters; v++) {
+      const pairs = questions.map((q) => ({ file: q.file, summary: q.summary, threadKey: q.threadKey, same: same(v) }));
+      writeFileSync(join(dir, `verifier-${v + 1}.json`), JSON.stringify({ pairs }));
+    }
+    return dir;
+  }
+
+  const BALLOT_VAR = "AI_REVIEW_SAME_FINDING_BALLOT_DIR";
+
+  test("three agreeing ballots: the replay demotes both keys and reads CLEAN", async () => {
+    world = { comments: [ledgerOnBot(SHARED_LEDGER)], threads: [sharedThread()] };
+    const r = await replay([], { [BALLOT_VAR]: ballots(3, () => true) });
+    expect(r.out).toContain("ai-review findings outcome: CLEAN");
+    expect(r.code).toBe(0);
+  });
+
+  test("no ballot directory: both keys keep blocking, and the reader says no verifier was passed", async () => {
+    world = { comments: [ledgerOnBot(SHARED_LEDGER)], threads: [sharedThread()] };
+    const r = await replay();
+    expect(r.out).toContain("ai-review findings outcome: BLOCKED");
+    expect(r.code).not.toBe(0);
+    expect(`${r.out}${r.err}`).toContain(SPLIT_NO_VERIFIER_NOTE);
+  });
+
+  test("one dissenting ballot, or only two voters: BLOCKED", async () => {
+    world = { comments: [ledgerOnBot(SHARED_LEDGER)], threads: [sharedThread()] };
+    const dissent = await replay([], { [BALLOT_VAR]: ballots(3, (v) => v !== 2) });
+    expect(dissent.out).toContain("ai-review findings outcome: BLOCKED");
+    const two = await replay([], { [BALLOT_VAR]: ballots(2, () => true) });
+    expect(two.out).toContain("ai-review findings outcome: BLOCKED");
+  });
+});
 
 describe("#4365: the module and the workflow's jq read the same inputs the same way", () => {
   const BODIES: Array<[string, string]> = [
