@@ -1,0 +1,32 @@
+{
+  "claims": [
+    {
+      "owner": "w/4600-rg-w528",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        ".github/workflows/adr-accepted.yml",
+        ".github/workflows/ai-review-answered.yml",
+        ".github/workflows/ai-review-unmeasured.yml",
+        ".github/workflows/ai-review.yml",
+        ".github/workflows/board-flow.yml",
+        ".github/workflows/board-intake.yml",
+        ".github/workflows/board-ready.yml",
+        ".github/workflows/ci-reading.yml",
+        ".github/workflows/ci.yml",
+        ".github/workflows/closing-references.yml",
+        ".github/workflows/consumer-intake.yml",
+        ".github/workflows/criterion-label.yml",
+        ".github/workflows/gates.yml",
+        ".github/workflows/intake.yml",
+        ".github/workflows/release.yml",
+        ".github/workflows/specs-placed.yml"
+      ],
+      "issue": 4600,
+      "pruned": [
+        ".claude/file-claims/w~4591-rg-w527.json (#4591): its pull request merged",
+        ".claude/file-claims/w~4596-nuc-w284.json (#4596): its pull request merged"
+      ]
+    }
+  ]
+}
