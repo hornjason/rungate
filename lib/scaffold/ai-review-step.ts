@@ -5253,13 +5253,14 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  * ## The floor, and the gap it leaves
  *
  * The loop stops at ONE round. A single round whose own findings exceed
- * this limit cannot be made to fit by evicting anything, and the step
- * REFUSES to write rather than sending a body the API will reject — the
- * ledger it could not add to is left exactly as it stood, which is the same
- * direction every other failure in this recorder takes. That refusal
- * repeats on every subsequent round of that pull request, loudly, once per
- * run. It is a known gap and an announced one; the alternative is a silent
- * wedge, and nothing here will trade a loud one for a quiet one.
+ * this limit cannot be made to fit by evicting anything. Until #4568 the step
+ * REFUSED to write rather than send a body the API would reject, which wedged
+ * every later round of that pull request (the next entry is as large as this
+ * one). It now records that round WHOLE across several comments: the ledger
+ * document is cut into chunks, one per comment, and readers join them back
+ * (`AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX`). No field is shortened. It still
+ * refuses, loudly, when a part cannot be built or written, or when a prior
+ * ledger's parts are missing, and leaves the ledger as it stood.
  *
  * ## Bytes, not characters, and that is the safe direction
  *
