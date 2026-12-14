@@ -63,7 +63,7 @@ import {
   sameFindingVerifierFromBallots,
   splitDemotionFromThreads,
 } from "../lib/ai-review-split";
-import { anchorOnlyKey, repeatKeysFromReplies } from "../lib/ai-review-rounds";
+import { anchorOnlyKey, isRepeatMarkerAuthor, repeatKeysFromReplies } from "../lib/ai-review-rounds";
 import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -405,7 +405,7 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
   if (args.key !== null) {
     // #4589: a round that re-raised a thread's finding in new words has its own key, which only the pipeline account's
     // repeat-finding reply records. The replay judges THAT key, so it is a choice too, listed after the thread's own.
-    const repeat = repeatKeysFromReplies(thread.replies.filter(r => r.login.toLowerCase() === account.toLowerCase()).map(r => r.body));
+    const repeat = repeatKeysFromReplies(thread.replies.filter(r => isRepeatMarkerAuthor(r.login, account)).map(r => r.body));
     const choices = [...keys];
     for (const k of repeat.all) {
       if (choices.includes(k)) continue;

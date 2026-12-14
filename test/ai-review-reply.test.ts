@@ -894,7 +894,7 @@ describe("ai-review-reply --split (#4305)", () => {
     describe("a round re-raised the thread's finding in new words (#4589)", () => {
       const reworded = keyFor("a reworded guard point");
       const elsewhere = `scripts/install-hooks.ts\u0000t:const other = 1;\u0000a finding at another line`;
-      const marker = (keys: string[], round = 2, login = PIPELINE) => ({
+      const marker = (keys: string[], round = 2, login = "github-actions") => ({
         body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=${round} keys=${keys.map(k => Buffer.from(k, "utf8").toString("base64")).join(",")} -->\nRaised again`,
         login,
       });
@@ -925,6 +925,13 @@ describe("ai-review-reply --split (#4305)", () => {
         expect(go(["--key", "1"], { threads: [withMarker([marker([elsewhere])])] }).code).toBe(0);
         expect(go(["--key", "1"], { threads: [withMarker([marker([reworded], 2, "someone-else")])] }).code).toBe(0);
         expect(go(["--key", "1"], { threads: [withMarker([marker([reworded], 2), marker([elsewhere], 3)])] }).code).toBe(0);
+      });
+
+      test("--key <digest of the repeat key> also works when the pipeline account or github-actions[bot] wrote the marker", () => {
+        for (const login of [PIPELINE, "github-actions[bot]"]) {
+          const r = go(["--key", findingId(reworded)], { threads: [withMarker([marker([reworded], 2, login)])] });
+          expect([login, r.code, r.posts]).toEqual([login, 0, 1]);
+        }
       });
 
       test("a body key that is also the latest round's own key posts as before", () => {

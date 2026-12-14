@@ -1111,7 +1111,7 @@ describe("#4589: a digest reply selects a key the thread's repeat-finding reply 
   const raised = finding({ summary: "round two wording of the guard point" });
   const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
   const issues = { "1125": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
-  const repeat = (keys: string[], round = 2, login = ACCOUNT) => ({
+  const repeat = (keys: string[], round = 2, login = "github-actions") => ({
     body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=${round} keys=${keys.map(k => Buffer.from(k, "utf8").toString("base64")).join(",")} -->\nRaised again`,
     login,
   });
@@ -1145,6 +1145,18 @@ describe("#4589: a digest reply selects a key the thread's repeat-finding reply 
   test("a repeat reply's key with no digest reply, or a digest reply with no repeat record, demotes nothing", () => {
     expect(outcome([repeat([keyOf(raised)]), split(null)])).toBe("BLOCKED");
     expect(outcome([split(findingId(keyOf(raised)))])).toBe("BLOCKED");
+  });
+
+  test("the marker is read from the ledger bot in either spelling and from the pipeline account, as PR #4577 holds it", () => {
+    for (const login of ["github-actions", "github-actions[bot]", ACCOUNT]) {
+      expect(outcome([repeat([keyOf(raised)], 2, login), split(findingId(keyOf(raised)))])).toBe("CLEAN");
+    }
+  });
+
+  test("the marker is read from the ledger bot in either spelling and from the pipeline account, as PR #4577 holds it", () => {
+    for (const login of ["github-actions", "github-actions[bot]", ACCOUNT]) {
+      expect(outcome([repeat([keyOf(raised)], 2, login), split(findingId(keyOf(raised)))])).toBe("CLEAN");
+    }
   });
 
   test("a repeat reply by another login records nothing, and a plain `split to #N` on a shared thread still demotes nothing with no verifier", () => {

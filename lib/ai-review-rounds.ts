@@ -2266,3 +2266,15 @@ export function lastLedgerRound(reading: LedgerReading): number | null {
   }
   return last;
 }
+
+/**
+ * #4589: whether `login` may record a repeat-finding marker the split gate reads. The pipeline account and the
+ * ledger bot (`github-actions`, with or without GraphQL's missing `[bot]`) both do: the ai-review workflow itself
+ * writes the repeat reply, so on a live thread (PR #4577) the marker is the ledger bot's, never the pipeline
+ * account's. Any other login records nothing. The demotion still rests on the pipeline account's own digest reply.
+ */
+export function isRepeatMarkerAuthor(login: string, pipelineAccount: string): boolean {
+  const l = login.trim().toLowerCase();
+  if (l === pipelineAccount.trim().toLowerCase()) return true;
+  return l.replace(/\[bot\]$/, "") === AI_REVIEW_LEDGER_BOT_LOGIN_NAME.replace(/\[bot\]$/, "");
+}
