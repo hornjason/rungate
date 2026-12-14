@@ -57,7 +57,7 @@
  * exception; a session with none of the three cannot read it and every board
  * edit in a payload tree is refused until one exists; the refusal says so.
  * The repository is the issue URL's, then the command's own
- * `-R`/`--repo`, then a `GH_REPO=` in its env prefix, then `GH_REPO`, then
+ * `-R/\$[\[({A-Za-z_?#@*!0-9]|`/`--repo`, then a `GH_REPO=` in its env prefix, then `GH_REPO`, then
  * the session's `origin`.
  *
  * ## Out of scope on purpose, and not a gap to file
@@ -290,7 +290,7 @@ async function apiIssueText(issue: string, repo: string | null): Promise<IssueTe
 /** stdin by any name: `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/<self or pid>/fd/N`. */
 const STDIN_PATH = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:self|\d+)\/fd\/\d+)$/;
 /** An expansion the shell resolves before gh sees the text; `clauses` leaves it as written. */
-const SHELL_EXPANSION = /\$[({A-Za-z_?#@*!0-9]|`/;
+const SHELL_EXPANSION = /\$[[({A-Za-z_?#@*!0-9]|`/;
 
 /**
  * #4584: the refusal for an edit that leaves a release issue's text naming a
@@ -321,6 +321,10 @@ async function releaseIdRefusal(
   } catch (e) {
     return cannot(`its title and body could not be read (${String((e as Error)?.message ?? e)})`);
   }
+  // A title the shell expands may become a release title, so it is refused before the release gate.
+  if (edit.title !== null && SHELL_EXPANSION.test(edit.title)) {
+    return cannot("the new title holds a shell expansion the guard cannot resolve");
+  }
   const title = edit.title ?? before.title;
   // A release by its title before or after the edit: a retitle must not hide the edit, and
   // an edit that makes the issue a release is read against no ids, as it names them all anew.
@@ -343,9 +347,6 @@ async function releaseIdRefusal(
   }
   // A title or body written with an expansion is read as its literal text, so an id the shell
   // expands in would go unseen: refuse what cannot be read.
-  if (edit.title !== null && SHELL_EXPANSION.test(edit.title)) {
-    return cannot("the new title holds a shell expansion the guard cannot resolve");
-  }
   if (edit.bodyFile === null && edit.body !== null && SHELL_EXPANSION.test(edit.body)) {
     return cannot("the new body holds a shell expansion the guard cannot resolve");
   }
