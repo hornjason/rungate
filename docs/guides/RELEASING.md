@@ -115,7 +115,11 @@ check). For a final, it keeps `BRANCH` as `rg/release-<XYZ>` and step 2's worker
 block cuts it in the worker's worktree at the last candidate's tag, because a
 `w/` branch is cut off `main` at some later commit than that tag, and a final
 cut on it would revert what merged between the two. Either way it sets `WT` to
-that worktree's absolute path (step 1b). The `bun` scripts read their own token, in this order:
+that worktree's absolute path (step 1b). A final also reads these
+steps from `origin/main`'s guide (`git show origin/main:docs/guides/RELEASING.md`),
+never from the copy in a worktree cut at the candidate's tag, because a step
+added since the candidate is on `main` only (step 5's preflight was missing from
+the 0.8.64 final's worktree copy). The `bun` scripts read their own token, in this order:
 `GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
 never passed on a command line (#3883). With none of the three they come back
 UNMEASURED and name the missing login: run `gh auth login`. Never put
@@ -268,7 +272,16 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 (cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test --timeout <local budget> …` line (the budget is already on it, #4093); run it as (cd "$WT" && <that line>)
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
 #    run for it in flight"). They clear once the tag's release.yml run starts
-#    (#1266). ANY OTHER red: stop and fix it before tagging.
+#    (#1266). A final's laptop census can fail a third case in
+#    test/project-state-currency.test.ts:
+#    "no PR has landed since the last recorded session"
+#    On a laptop it reads origin/main, where the soak's merges are dated
+#    after the tree's newest session; a tag push and the rehearsal read the
+#    tree's own history (`historyRef`, #3770). Read that one file as the
+#    rehearsal reads it, and it must pass (27 of 27 at v0.8.65-rc.0); if it
+#    fails there, step 4b's reader refuses the rehearsal:
+(cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
+#    ANY OTHER red: stop and fix it before tagging.
 
 # 4b. release.yml's test command, once, on release.yml's own runner: plain
 #    `bun test`, not sharded. CI runs four shards, and each one runs its files
@@ -336,13 +349,17 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
 #    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
 
-# 5. Tag the SHA step 4b accepted, not whatever HEAD is now, and push the tag.
+# 5. Tag the SHA step 4b accepted (HEAD must be it, or no tag), and push the tag.
 #    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
 #    one first, so a missing or malformed marker means 4b did not accept: run 4b.
 ( set -euo pipefail
   cd "${WT:?}"
   SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }
+  git diff --quiet HEAD || { echo "UNMEASURED: the worktree has uncommitted edits the guard would read: run 4b again, no tag"; exit 1; }
+  git fetch -q origin main --tags
+  bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z   # the guard release.yml runs after the push, read before it: a refusal exits here, no tag, no version spent
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
   git push origin vX.Y.Z
   rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
@@ -357,6 +374,15 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   gh issue comment <step-0 issue> -R hornjason/rungate \
     --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
     || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
+#    The preflight is `release.yml`'s own Preflight step, run here first (#4555):
+#    4b's rehearsal takes long enough for main to move, and a candidate whose base
+#    is behind main's workflows is refused only after its tag is pushed, which
+#    spends the version (v0.8.64-rc.0 was). No tag was made on a refusal, so nothing
+#    is spent. Read the guard's line: "behind origin/main's workflows" means bring
+#    the candidate's branch up to date with `git merge origin/main`, then run step
+#    4b again, because the accepted SHA changes. Any other line (the version is on
+#    the registry, the tag and package.json disagree, a final is not its soaked
+#    candidate's tree) is not cured by a merge: a final must never merge main.
 #    release.yml runs the full suite and a typecheck, then publishes. The comment
 #    is the release issue's only word between 4b's run URL and the PR, so a watch
 #    reading the issue sees the release going and not an hour of silence (#3894).

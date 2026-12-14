@@ -1,0 +1,7 @@
+{
+  "id": "CRC-N9",
+  "issue": 4565,
+  "date": "2026-12-14",
+  "unmeasured": true,
+  "reason": "is ticked by test/ai-review-waiver.test.ts \"CRC-N9: the generated workflow and the ruling route (ADR-052 row 3, #4528)\", which reads the committed workflow and its emitter and asserts the waived annotation names the ruling route, and which runs decideWaiver itself (a linked ruling waives; no route, no ruling link, an unreadable commit, a critical finding, an unlisted kind and a third waiver in 24 hours each refuse); the end to end against a live ai-review run on a real pull request (a thread repeated three rounds on unchanged code, a Decisions ruling linked in the waiver comment) is not run by them."
+}
