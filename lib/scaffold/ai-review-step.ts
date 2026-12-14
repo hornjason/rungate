@@ -14736,6 +14736,13 @@ fi
 selected=""
 ledger_split=no
 part_comments="[]"
+# One array per line, a page at a time: a split ledger's parts can total more than one
+# argv string may hold (E2BIG), so they are never passed with --argjson.
+parts_acc=\$(mktemp) || parts_acc=""
+if [ -z "\${parts_acc}" ]; then
+  ledger_note "no temporary file could be created for the ledger's parts, so this round was NOT recorded."
+  exit 0
+fi
 ledger_page=1
 ledger_read_complete=no
 while [ "\${ledger_page}" -le ${AI_REVIEW_LEDGER_MAX_PAGES} ]; do
@@ -14761,7 +14768,7 @@ while [ "\${ledger_page}" -le ${AI_REVIEW_LEDGER_MAX_PAGES} ]; do
   if ! page_mine=\$(printf '%s' "\${page_body}" | jq -c --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null)]') \\
     || ! page_selected=\$(printf '%s' "\${page_mine}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select((.body | startswith(\$pm) | not) and (.body | contains(\$m)))] | first // empty') \\
     || ! page_parts=\$(printf '%s' "\${page_mine}" | jq -c --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select(.body | startswith(\$pm)) | {id: .id, body: .body}]') \\
-    || ! part_comments=\$(jq -nc --argjson a "\${part_comments}" --argjson b "\${page_parts}" '\$a + \$b'); then
+    || ! printf '%s\n' "\${page_parts}" >> "\${parts_acc}"; then
     ledger_note "the pull request's comments could not be searched for the ledger on page \${ledger_page}, so this round was NOT recorded. Refusing to treat a failed search as an absent ledger."
     exit 0
   fi
@@ -14856,6 +14863,10 @@ fi
 # The chunks are joined in index order and the result is a body shaped like a
 # single-comment ledger (marker, one json block), which is all the code below
 # looks at.
+if ! part_comments=\$(jq -sc 'add // []' "\${parts_acc}"); then
+  ledger_note "the ledger's continuation comments could not be collected, so this round was NOT recorded."
+  exit 0
+fi
 stale_parts="\${part_comments}"
 # The total the ledger comment declares (0 when it is one comment). The write
 # below keeps every part of THIS total untouched until the ledger comment flips.
@@ -14868,11 +14879,10 @@ if [ "\${ledger_split}" = yes ]; then
   fi
   # --slurpfile, never --argjson: a split ledger's parts can total more than the
   # 128 KiB one argv string may hold (E2BIG), and then no round could be read.
-  if ! printf '%s' "\${part_comments}" > "\${parts_acc}.json" \\
-    || ! assembled=\$(jq -rn --arg body "\${existing_body}" --slurpfile parts_file "\${parts_acc}.json" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '
+  if ! assembled=\$(jq -rn --arg body "\${existing_body}" --slurpfile parts_file "\${parts_acc}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '
       def chunk: split("\\n" + \$f + "json\\n")[1] | split("\\n" + \$f)[0];
       (\$body | gsub("\\r"; "") | split("\\n")[1] // "" | capture("^${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber) as \$n
-      | [\$parts[] | . as \$p | (.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
+      | [(\$parts_file | add // [])[] | . as \$p | (.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
       | if \$n < 2 then error("count") else . end
       | if ([range(2; \$n + 1)] | all(. as \$k | [\$ps[] | select(.k == \$k and .n == \$n)] | length == 1)) then
           (\$body | chunk) + ([range(2; \$n + 1) | . as \$k | \$ps[] | select(.k == \$k and .n == \$n) | .chunk] | join(""))
@@ -15153,7 +15163,7 @@ if [ "\${keep}" -le 1 ]; then
   # again and write it across parts (the check below ends the loop).
   split_needed=yes
   over_body=no
-  keep=
+  keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
   continue
 fi
 over_body=yes
@@ -15236,6 +15246,16 @@ if [ "\${split_needed}" = yes ]; then
     rm -rf "\${part_dir}" "\${body_file}"
     exit 0
   fi
+  # The new total must differ from the old one (see the writes below). The first
+  # chunk is a full-size one, so it always holds two characters to split.
+  if [ "\${part_total}" -eq "\${old_total}" ]; then
+    if ! chunks=\$(printf '%s' "\${chunks}" | jq -c '(.[0] | explode) as \$c | ((\$c | length) / 2 | floor) as \$h | [(\$c[:\$h] | implode), (\$c[\$h:] | implode)] + .[1:]') \\
+      || ! part_total=\$(printf '%s' "\${chunks}" | jq -r 'length'); then
+      ledger_note "the ledger's parts could not be re-cut to a new total, so this round was NOT recorded and the existing ledger is unchanged."
+      rm -rf "\${part_dir}" "\${body_file}"
+      exit 0
+    fi
+  fi
   part=1
   while [ "\${part}" -le "\${part_total}" ]; do
     chunk=\$(printf '%s' "\${chunks}" | jq -r --argjson i "\$((part - 1))" '.[\$i]') || chunk=""
@@ -15270,21 +15290,22 @@ if [ "\${split_needed}" = yes ]; then
     fi
     part=\$((part + 1))
   done
-  # Continuations first, the ledger comment last: until the last write lands the
-  # old ledger comment still names the old parts, and a reader that finds the
-  # new ones short refuses rather than reading a shorter round.
+  # Continuations first, the ledger comment last, and the OLD ledger's parts are
+  # never touched until the ledger comment flips: every continuation is a new
+  # comment (a PATCH would turn an old part into a part of the new total while the
+  # old ledger comment still names the old one), and the new total is forced to
+  # differ from the old, so a reader never finds old part 1 beside new parts.
+  # Orphans of an earlier failed write (a total that is neither) go first.
+  if ! drop_parts_by_total "\${old_total}" not; then
+    ledger_note "a continuation comment left by an earlier failed write could not be deleted, so this round was not recorded."
+    rm -rf "\${part_dir}" "\${body_file}"
+    exit 0
+  fi
   part=2
   while [ "\${part}" -le "\${part_total}" ]; do
-    cont_id=\$(part_id "\${part}") || cont_id=""
-    if [ -n "\${cont_id}" ]; then
-      cont_method=PATCH
-      cont_url="\${api}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/comments/\${cont_id}"
-    else
-      cont_method=POST
-      cont_url="\${api}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/\${${AI_REVIEW_LEDGER_PR_VAR}}/comments"
-    fi
-    if ! send_comment "\${part_dir}/part-\${part}" "\${cont_method}" "\${cont_url}"; then
-      ledger_note "part \${part} of \${part_total} of the ledger could not be written (\${cont_method}), so this round was not recorded."
+    cont_url="\${api}/repos/\${${AI_REVIEW_LEDGER_REPO_VAR}}/issues/\${${AI_REVIEW_LEDGER_PR_VAR}}/comments"
+    if ! send_comment "\${part_dir}/part-\${part}" POST "\${cont_url}"; then
+      ledger_note "part \${part} of \${part_total} of the ledger could not be written (POST), so this round was not recorded."
       rm -rf "\${part_dir}" "\${body_file}"
       exit 0
     fi
@@ -15303,7 +15324,7 @@ if [ "\${split_needed}" = yes ]; then
     exit 0
   fi
   rm -rf "\${part_dir}" "\${body_file}"
-  drop_stale_parts "\${part_total}"
+  drop_parts_by_total "\${old_total}" is || true
   ledger_note "this round's entry alone renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, so it was recorded WHOLE across \${part_total} comments (parts), the first being the ledger comment. Nothing was shortened to make it fit: a ${AI_REVIEW_FINDING_FIELDS.failureScenario} cut down reads as a complete one, and a reader cannot tell those apart."
   exit 0
 fi

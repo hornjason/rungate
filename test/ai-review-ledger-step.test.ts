@@ -344,6 +344,8 @@ interface Rig {
   everyRunList?: unknown[];
   /** Make the write (POST/PATCH) fail. */
   writeFails?: boolean;
+  /** #4568: make only the Nth write (1-based) fail; it is still recorded, as a failed one. */
+  writeFailsAt?: number;
   /**
    * #3253: the scope reading's inputs. `carry` and `changedFiles` are written
    * into the findings directory and bound as the generated step binds them;
@@ -421,6 +423,7 @@ function runPersist(rig: Rig = {}) {
       `  printf "%s" "$body" > ${JSON.stringify(writesDir)}/$n.body`,
       "fi",
       'if [ "$mode" != "read" ]; then',
+      ...(rig.writeFailsAt === undefined ? [] : [`  n=$(ls ${JSON.stringify(writesDir)} | wc -l | tr -d ' '); if [ "$n" = "${rig.writeFailsAt}" ]; then exit 22; fi`]),
       rig.writeFails ? "  exit 22" : '  printf "%s" "${STUB_WRITE_RESPONSE}"',
       "  exit 0",
       "fi",
@@ -4298,8 +4301,8 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     const reading = readLedger((sel as any).comment.body) as any;
     expect(reading.status).toBe(AI_REVIEW_LEDGER_READ);
     const rounds = reading.rounds ?? reading.ledger?.rounds;
-    // The window is evicted to one round first (the floor is reached at keep 1), as before.
-    expect(rounds).toHaveLength(1);
+    // Earlier rounds survive: the floor splits the window whole, it never evicts to one round first.
+    expect(rounds).toHaveLength(2);
     expect(rounds[0].findings[0].failure_scenario).toBe(scenario);
   });
 
@@ -4340,12 +4343,12 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(r2.status, r2.stderr).toBe(0);
     expect(r2.stdout).not.toContain("NOT recorded");
     // The continuation already on the pull request is PATCHed by id, not duplicated.
-    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes.map((w) => w.method)).toEqual(["POST", "POST", "PATCH", "DELETE"]);
     const sel = selectLedgerComment(afterWrites(after1.map((c) => ({ id: c.id, body: c.body })), r2.writes));
     const rounds = (readLedger((sel as any).comment.body) as any);
     const rs = rounds.rounds ?? rounds.ledger?.rounds;
-    // Older rounds were evicted to one (the floor is reached at keep 1); this one is whole.
-    expect(rs.map((x: any) => x.findings[0].failure_scenario)).toEqual(["y".repeat(overLimit)]);
+    // The earlier split round survives beside this one, whole; the totals differ (2 to 3), so no old part was touched before the flip.
+    expect(rs.map((x: any) => x.findings[0].failure_scenario)).toEqual(["x".repeat(overLimit), "y".repeat(overLimit)].sort());
 
     // Round 3 fits one comment: its write names no parts, and the stale continuation is DELETEd.
     const afterPartial = afterWrites(after1.map((c) => ({ id: c.id, body: c.body })), r2.writes);
@@ -4409,7 +4412,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     });
     expect(r2.status, r2.stderr).toBe(0);
     // Taken for part 2 (it comes first in the list), the quoting comment would be PATCHed over.
-    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes.map((w) => w.method)).toEqual(["POST", "POST", "PATCH", "DELETE"]);
     const cont = after1.find((c) => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX))!;
     expect(r2.writes[0].url).toContain(`/issues/comments/${cont.id}`);
   });
@@ -4428,7 +4431,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(r2.status, r2.stderr).toBe(0);
     expect(r2.stdout, "the continuation on page 2 was not collected").not.toContain("NOT recorded");
     // Reused by id (PATCH), not POSTed a second time beside the first.
-    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes.map((w) => w.method)).toEqual(["POST", "POST", "PATCH", "DELETE"]);
     expect(r2.writes[0].url).toContain(`/issues/comments/${cont.id}`);
   });
 
@@ -4442,7 +4445,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     const r2 = runPersist({ ...oneRound("y".repeat(overLimit)), list: [...first.list, asBot(cont)] });
     expect(r2.status, r2.stderr).toBe(0);
     expect(r2.stdout).not.toContain("NOT recorded");
-    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes.map((w) => w.method)).toEqual(["DELETE", "POST", "PATCH"]);
     expect(r2.writes[0].url).toContain(`/issues/comments/${cont.id}`);
     // An orphan and a round that fits: the orphan is deleted.
     const r3 = runPersist({ ...oneRound("z"), list: [...first.list, asBot(cont)] });
@@ -4459,6 +4462,59 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     const read = readLedger(sel.comment.body) as any;
     const rs = read.rounds ?? read.ledger?.rounds;
     expect(rs.at(-1).findings[0].failure_scenario).toBe(scenario);
+  });
+
+  const scenariosOf = (r: { writes: { method: string; url: string; body: string }[] }, list: any[]) => {
+    const sel = selectLedgerComment(ledgerComments(r, list));
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    const reading = readLedger((sel as any).comment.body) as any;
+    expect(reading.status).toBe(AI_REVIEW_LEDGER_READ);
+    return (reading.rounds ?? reading.ledger?.rounds) as any[];
+  };
+
+  test("AC-L18 (#4568): earlier rounds survive a round over the limit, they are not evicted first", () => {
+    const old = [1, 2, 3].map((i) => ({ at: `2026-10-24T00:00:0${i}Z`, sha: `c${i}`, run: `old-${i}`, attempt: "1", round: i, findings: [] }));
+    const rig = { ...oneRound("x".repeat(overLimit)), list: [botComment(5, windowBody(old, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))] };
+    const r = runPersist(rig);
+    expect(r.status, r.stderr).toBe(0);
+    const rounds = scenariosOf(r, rig.list);
+    expect(rounds).toHaveLength(4);
+    expect(rounds.map((x) => x.run)).toEqual(expect.arrayContaining(["old-1", "old-2", "old-3"]));
+  });
+
+  test("AC-L18 (#4568): a 200 KB ledger across 4+ parts is read back and recorded again (no argv limit)", () => {
+    const big = "x".repeat(200_000);
+    const first = oneRound(big);
+    const r1 = runPersist(first);
+    expect(r1.status, r1.stderr).toBe(0);
+    const after1 = ledgerComments(r1, first.list);
+    expect(after1.filter((c) => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)).length).toBeGreaterThanOrEqual(3);
+    const r2 = runPersist({ ...oneRound("y".repeat(200_000)), list: after1.map(asBot) });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).not.toContain("NOT recorded");
+    const rounds = scenariosOf(r2, after1);
+    expect(rounds.map((x) => x.findings[0]?.failure_scenario?.[0]).filter(Boolean).sort()).toEqual(["x", "y"]);
+  });
+
+  test("AC-L18 (#4568): a write that fails mid-sequence leaves the old ledger readable, and the next round is recorded", () => {
+    const first = oneRound("x".repeat(overLimit));
+    const r1 = runPersist(first);
+    const after1 = ledgerComments(r1, first.list);
+    const r2 = runPersist({ ...oneRound("y".repeat(overLimit)), list: after1.map(asBot), writeFailsAt: 2 });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).toContain("NOT recorded");
+    // Only write 1 landed (a new continuation); write 2 failed. The old ledger still reads whole.
+    const landed = afterWrites(after1.map((c) => ({ id: c.id, body: c.body })), r2.writes.slice(0, 1));
+    const sel = selectLedgerComment(landed);
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    expect(landed.length).toBe(after1.length + 1);
+    // The next round deletes that orphan first, then records.
+    const r3 = runPersist({ ...oneRound("z"), list: landed.map(asBot) });
+    expect(r3.status, r3.stderr).toBe(0);
+    expect(r3.stdout).not.toContain("NOT recorded");
+    expect(r3.writes[0].method).toBe("DELETE");
+    const rounds = scenariosOf(r3, landed);
+    expect(rounds.some((x) => x.findings[0]?.failure_scenario === "z")).toBe(true);
   });
 
   test("AC-L18 (#4568): the cut is linear in the document, not quadratic", () => {
@@ -4496,7 +4552,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     const r2 = runPersist({ ...oneRound("y".repeat(overLimit)), list });
     expect(r2.status, r2.stderr).toBe(0);
     expect(r2.stdout).not.toContain("NOT recorded");
-    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes.map((w) => w.method)).toEqual(["POST", "POST", "PATCH", "DELETE"]);
     expect(r2.writes[1].url, "the ledger comment was not the one rewritten").toContain("/issues/comments/5");
     const reader = list.map((c) => ({ id: c.id, body: c.body, login: AI_REVIEW_LEDGER_BOT_LOGIN, type: "Bot" }));
     expect(selectLedgerComment(reader).status).toBe(AI_REVIEW_LEDGER_READ);

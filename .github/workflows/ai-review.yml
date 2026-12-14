@@ -1,4 +1,4 @@
-# generated-sha: 60c65c99314e5ec5
+# generated-sha: c2a0265e25bdd600
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5266,6 +5266,11 @@ jobs:
           selected=""
           ledger_split=no
           part_comments="[]"
+          parts_acc=$(mktemp) || parts_acc=""
+          if [ -z "${parts_acc}" ]; then
+            ledger_note "no temporary file could be created for the ledger's parts, so this round was NOT recorded."
+            exit 0
+          fi
           ledger_page=1
           ledger_read_complete=no
           while [ "${ledger_page}" -le 20 ]; do
@@ -5285,7 +5290,8 @@ jobs:
             if ! page_mine=$(printf '%s' "${page_body}" | jq -c --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
               || ! page_selected=$(printf '%s' "${page_mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select((.body | startswith($pm) | not) and (.body | contains($m)))] | first // empty') \
               || ! page_parts=$(printf '%s' "${page_mine}" | jq -c --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
-              || ! part_comments=$(jq -nc --argjson a "${part_comments}" --argjson b "${page_parts}" '$a + $b'); then
+              || ! printf '%s
+          ' "${page_parts}" >> "${parts_acc}"; then
               ledger_note "the pull request's comments could not be searched for the ledger on page ${ledger_page}, so this round was NOT recorded. Refusing to treat a failed search as an absent ledger."
               exit 0
             fi
@@ -5323,12 +5329,22 @@ jobs:
             existing_body=$(printf '%s' "${selected}" | jq -r '.body // empty' 2>/dev/null || true)
           fi
 
+          if ! part_comments=$(jq -sc 'add // []' "${parts_acc}"); then
+            ledger_note "the ledger's continuation comments could not be collected, so this round was NOT recorded."
+            exit 0
+          fi
           stale_parts="${part_comments}"
+          old_total=0
           if [ "${ledger_split}" = yes ]; then
-            if ! assembled=$(jq -rn --arg body "${existing_body}" --argjson parts "${part_comments}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
+            if ! old_total=$(jq -rn --arg body "${existing_body}" '($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber)' 2>/dev/null); then
+              old_total=0
+              ledger_note "the existing ledger declares a part count that could not be read, so this round was NOT recorded."
+              exit 0
+            fi
+            if ! assembled=$(jq -rn --arg body "${existing_body}" --slurpfile parts_file "${parts_acc}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
                 def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
                 ($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
-                | [$parts[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
+                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
                 | if $n < 2 then error("count") else . end
                 | if ([range(2; $n + 1)] | all(. as $k | [$ps[] | select(.k == $k and .n == $n)] | length == 1)) then
                     ($body | chunk) + ([range(2; $n + 1) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))
@@ -5452,6 +5468,9 @@ jobs:
               exit 0
               ;;
           esac
+          if [ "${split_needed}" = yes ]; then
+            break
+          fi
           if [ "${body_bytes}" -le 63488 ]; then
             break
           fi
@@ -5472,7 +5491,9 @@ jobs:
           fi
           if [ "${keep}" -le 1 ]; then
             split_needed=yes
-            break
+            over_body=no
+            keep=12
+            continue
           fi
           over_body=yes
           keep=$((keep - 1))
@@ -5496,9 +5517,6 @@ jobs:
             ledger_note "this ledger was written before it counted its own evictions, and it is at the 12-round cap, so how many rounds it has already dropped cannot be established. It is recorded as a window of unknown depth rather than as a complete history."
           fi
 
-          part_id() {
-            printf '%s' "${stale_parts}" | jq -r --argjson k "$1" '[.[] | select((.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/") | .k | tonumber) == $k) | .id] | first // empty'
-          }
           send_comment() {
             local p
             p=$(jq -nc --rawfile b "$1" '{body: $b}') || return 1
@@ -5509,16 +5527,17 @@ jobs:
               --data-binary "${p}" \
               "$3" >/dev/null
           }
-          drop_stale_parts() {
-            local ids id
-            ids=$(printf '%s' "${stale_parts}" | jq -r --argjson n "$1" '.[] | select((.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/") | .k | tonumber) > $n) | .id') || ids=""
+          drop_parts_by_total() {
+            local ids id bad=0
+            ids=$(printf '%s' "${stale_parts}" | jq -r --argjson t "$1" --arg w "$2" '.[] | select(((.body | capture("^<!-- rungate:ai-review-ledger-part:v1 [0-9]+/(?<n>[0-9]+)") | .n | tonumber) == $t) == ($w == "is")) | .id') || return 1
             for id in ${ids}; do
               curl -sS -f -X DELETE \
                 -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" \
                 -H "Accept: application/vnd.github+json" \
                 "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/comments/${id}" >/dev/null \
-                || ledger_note "a stale continuation comment of the ledger (id ${id}) could not be deleted. Readers ignore it: the ledger comment names how many parts it has."
+                || { ledger_note "a continuation comment of the ledger (id ${id}) could not be deleted."; bad=1; }
             done
+            return ${bad}
           }
 
           if [ "${split_needed}" = yes ]; then
@@ -5539,6 +5558,14 @@ jobs:
               ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
               rm -rf "${part_dir}" "${body_file}"
               exit 0
+            fi
+            if [ "${part_total}" -eq "${old_total}" ]; then
+              if ! chunks=$(printf '%s' "${chunks}" | jq -c '(.[0] | explode) as $c | (($c | length) / 2 | floor) as $h | [($c[:$h] | implode), ($c[$h:] | implode)] + .[1:]') \
+                || ! part_total=$(printf '%s' "${chunks}" | jq -r 'length'); then
+                ledger_note "the ledger's parts could not be re-cut to a new total, so this round was NOT recorded and the existing ledger is unchanged."
+                rm -rf "${part_dir}" "${body_file}"
+                exit 0
+              fi
             fi
             part=1
             while [ "${part}" -le "${part_total}" ]; do
@@ -5574,18 +5601,16 @@ jobs:
               fi
               part=$((part + 1))
             done
+            if ! drop_parts_by_total "${old_total}" not; then
+              ledger_note "a continuation comment left by an earlier failed write could not be deleted, so this round was not recorded."
+              rm -rf "${part_dir}" "${body_file}"
+              exit 0
+            fi
             part=2
             while [ "${part}" -le "${part_total}" ]; do
-              cont_id=$(part_id "${part}") || cont_id=""
-              if [ -n "${cont_id}" ]; then
-                cont_method=PATCH
-                cont_url="${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/comments/${cont_id}"
-              else
-                cont_method=POST
-                cont_url="${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/comments"
-              fi
-              if ! send_comment "${part_dir}/part-${part}" "${cont_method}" "${cont_url}"; then
-                ledger_note "part ${part} of ${part_total} of the ledger could not be written (${cont_method}), so this round was not recorded."
+              cont_url="${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/comments"
+              if ! send_comment "${part_dir}/part-${part}" POST "${cont_url}"; then
+                ledger_note "part ${part} of ${part_total} of the ledger could not be written (POST), so this round was not recorded."
                 rm -rf "${part_dir}" "${body_file}"
                 exit 0
               fi
@@ -5604,7 +5629,7 @@ jobs:
               exit 0
             fi
             rm -rf "${part_dir}" "${body_file}"
-            drop_stale_parts "${part_total}"
+            drop_parts_by_total "${old_total}" is || true
             ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, so it was recorded WHOLE across ${part_total} comments (parts), the first being the ledger comment. Nothing was shortened to make it fit: a failure_scenario cut down reads as a complete one, and a reader cannot tell those apart."
             exit 0
           fi
@@ -5633,7 +5658,7 @@ jobs:
             ledger_note "the ledger comment could not be written (${method}), so this round was not recorded. A pull request from a fork gets a read-only token whatever this workflow's permissions block says, and that is the expected cause here."
             exit 0
           fi
-          drop_stale_parts 1
+          drop_parts_by_total 0 not || true
 
           if [ -n "${GITHUB_RUN_ID:-}" ]; then
             if ! printf '%s' "${written}" | jq -e --arg r "${GITHUB_RUN_ID}" '(.body // "") | contains($r)' >/dev/null 2>&1; then
