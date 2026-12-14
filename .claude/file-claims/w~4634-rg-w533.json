@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4634-rg-w533",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "test/ai-review-split-digest-reworded.test.ts"
+      ],
+      "issue": 4634,
+      "pruned": [
+        ".claude/file-claims/w~4586-rg-w532.json (#4586): its pull request merged"
+      ]
+    }
+  ]
+}
