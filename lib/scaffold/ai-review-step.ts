@@ -15160,8 +15160,16 @@ fi
 # goes in its own comment (see the split write below). This used to refuse and
 # leave the ledger as it stood, which repeated on every round of the pull
 # request, because the next round's entry is as large as this one.
-if [ "\${keep}" -le 1 ]; then
-  # Not even the newest round alone fits. Evicting rounds cannot help, and
+#
+# #4586: a prior ledger that was ALREADY split reaches this branch at once,
+# without evicting first. The eviction loop below is sized for one comment, so
+# on a split ledger it dropped the split round and every older one on the next
+# ordinary round, and the whole-across-parts record lasted one round. A window
+# that does not fit one comment is held across parts at full size instead; only
+# the count cap (and a window that fits one comment again) ends the split.
+if [ "\${keep}" -le 1 ] || [ "\${ledger_split}" = yes ]; then
+  # Not even the newest round alone fits, or the prior ledger was split.
+  # Evicting rounds cannot help, and
   # would only lose history the split can hold whole: render the FULL window
   # again and write it across parts (the check below ends the loop).
   split_needed=yes
