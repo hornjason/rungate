@@ -7741,7 +7741,7 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
 });
 
 /**
- * FG-225..FG-231— #1743: two issues editing one file, with something saying so.
+ * FG-225..FG-231 — #1743: two issues editing one file, with something saying so.
  *
  * #1741 made every filing name its files. This is the first thing that READS
  * them. Measured over the 20 milestone-less open issues on 2026-11-03: 16
