@@ -346,8 +346,8 @@ async function releaseIdRefusal(
     }
     ids = answerableIds(sweep);
   }
-  const had = new Set(wasRelease ? criteriaNamedBy(before, ids) : []);
-  const added = criteriaNamedBy({ title, body }, ids).filter(id => !had.has(id));
+  const had = new Set(wasRelease ? criteriaNamedBy({ ...before, number: Number(issue) }, ids) : []);
+  const added = criteriaNamedBy({ title, body, number: Number(issue) }, ids).filter(id => !had.has(id));
   if (added.length === 0) return null;
   return (
     `This edit leaves release issue #${issue} naming ${added.join(", ")}. A release claims no criterion: ` +

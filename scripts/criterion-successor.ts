@@ -267,7 +267,7 @@ export async function main(
       const closed = await api.issue(repo, Number(issueArg));
       if (closed.state !== "CLOSED") return refuse(`#${closed.number} is ${closed.state.toLowerCase()}, not closed`);
       // Only a trusted author's issue is a citation, as in the sweep.
-      const names = isTrusted(closed) ? criterionAnswer({ title: closed.title, body: closed.body }, ids).names : [];
+      const names = isTrusted(closed) ? criterionAnswer({ title: closed.title, body: closed.body, number: closed.number }, ids).names : [];
       if (names.length === 0) {
         console.log(`criterion-successor: #${closed.number} names no criterion a trusted author cited, so it left none owed. Nothing to file.`);
         return 0;

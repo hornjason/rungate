@@ -424,6 +424,7 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     "5002": { title: "Release 1.2.3: ship it", body: "Closes SC-9001 for the release." },
     "5003": { title: "Fix the widget", body: "Plain issue." },
     "5004": { title: "Fix the gadget", body: "Closes SC-9001." },
+    "5005": { title: "Release 1.2.4: ship it", body: "This serves no criterion: a release." },
   };
   const issueOf = (issue: string) => {
     if (!(issue in ISSUES)) throw new Error(`no issue ${issue}`);
@@ -464,6 +465,11 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     expect(await release(`gh issue edit 5001 --body-file ${bodyFile("No ids here")}`)).toBeNull();
     // Not a body or title write: nothing to read.
     expect(await release(`gh issue edit 5001 --add-assignee @me`)).toBeNull();
+  });
+
+  test("the release issue's own `#<number> (<id>)` counts as naming the id, another issue's does not", async () => {
+    expect(await release(`gh issue edit 5005 --body "Cuts it. #5005 (SC-9002)"`)).toContain("SC-9002");
+    expect(await release(`gh issue edit 5005 --body "Cuts it. #4300 (SC-9002)"`)).toBeNull();
   });
 
   test("CONTROL: an issue whose title is not a release is read as before", async () => {
