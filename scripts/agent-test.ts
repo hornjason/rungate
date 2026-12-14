@@ -29,7 +29,7 @@
  * fences `bun scripts/agent-test.ts` plus that line, and `closing-references` (CRC-A1) looks in that block for
  * the project's test command, which the old closing line never held. The `agent-test: N suites` prefix is unchanged.
  * The run's last output (#3555) is that block ready to paste: a fence, `bun scripts/agent-test.ts`, the closing line, a fence.
- * It prints only when a suite was read and the run exits 0: a failing run ends on its failing titles and the log path, which stay last.
+ * It prints only when a suite was read, nothing printed UNMEASURED and the run exits 0: a failing run ends on its failing titles and the log path, which stay last.
  *
  * A run (#3663) prints the log path first, then the `bun test` line it spawns, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
@@ -452,7 +452,8 @@ if (regexFound) console.log(REGEX_FAILED);
 if (typecheckUnmeasured) console.log(`agent-test: UNMEASURED — ${typecheckUnmeasured}`);
 if (typecheckFailed !== undefined) console.log(`agent-test: FAILED — \`bun run typecheck\` exited ${typecheckFailed} (output above); CI's test job runs it after the suite`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);
-if (recapN !== undefined && recapN !== failedTitles.length) {
+const recapMismatch = recapN !== undefined && recapN !== failedTitles.length;
+if (recapMismatch) {
   console.log(`agent-test: UNMEASURED — bun's recap names ${recapN} failures, the suites counted ${failedTitles.length}`);
 }
 if (run.exitCode !== 0) {
@@ -463,6 +464,6 @@ if (run.exitCode !== 0) {
 }
 // #3555 (CRC-A1): the run ends on the block a pull request body carries as printed. `closing-references` looks for a fenced
 // block holding the project's test command and its result, so copying these lines is the least-effort way to show the output.
-// The command is the literal one the repo names, not this run's arguments. A run that read no suite measured nothing, and a failing one is not evidence of a pass: neither offers the block.
-if (suites > 0 && (run.exitCode || regexExit || typecheckExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
+// The command is the literal one the repo names, not this run's arguments. A run that read no suite measured nothing, a failing one is not evidence of a pass, and one that printed UNMEASURED above (a router or the recap) is partial: none of them offers the block.
+if (suites > 0 && !textUnmeasured && !recapMismatch && (run.exitCode || regexExit || typecheckExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
 process.exit(run.exitCode || regexExit || typecheckExit);
