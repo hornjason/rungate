@@ -392,8 +392,9 @@ export function getPassingSCs(): readonly PassingSC[] {
  * that the next run's test collection reads from — the suite alternated
  * between 57 and 99 tests and reported 0 fail either way.
  *
- * Routine syncing is handled by scripts/sync-sc-status.ts via the `posttest`
- * hook, which re-derives pass state independently. Call this only from an
+ * Routine syncing is scripts/sync-sc-status.ts, run on purpose; the `posttest`
+ * hook only reports what it would flip (--dry-run, #4619), because a hook that
+ * wrote ticked criteria nobody had decided. Call this only from an
  * explicitly-invoked command, never from a test lifecycle hook.
  */
 export function flipPassingCheckboxes(): number {
@@ -1489,8 +1490,8 @@ export function runScaffoldConformity(root: string, opts?: { extraSpecDirs?: str
     // Both parities reported 0 fail, so nothing ever surfaced it: the suite was
     // not hiding a failure, it was hiding whether 42 checks ran at all.
     //
-    // Checkbox syncing still happens, deliberately and separately, via the
-    // `posttest` hook in package.json -> scripts/sync-sc-status.ts. That script
+    // Checkbox syncing is deliberate and separate: scripts/sync-sc-status.ts, run on
+    // purpose (the `posttest` hook in package.json only reports, --dry-run, #4619). That script
     // re-derives pass state from the specs itself rather than riding on a test
     // run's in-memory bookkeeping, so it is not load-bearing for this suite and
     // nothing is lost by removing the hook.

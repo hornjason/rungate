@@ -633,3 +633,64 @@ describe("#2333: a generated copy restating an id does not block the source's ti
     }
   });
 });
+
+// #4619: `bun --cwd <dir> test <file>` runs package.json's `test` script, so bun
+// fires `posttest` afterwards, and a posttest that writes ticked 28 criteria in
+// 6 specs of a fresh worktree after one green run. The hook reports; a person
+// ticks, on purpose, with `sync-sc-status --only <ID>`.
+describe("#4619: the posttest hook reports what would flip and writes no spec", () => {
+  const PKG = join(import.meta.dir, "..");
+  const SPEC_SOURCE = "---\ndoc-type: spec\ntestable: true\n---\n\n# Alpha\n\n- [ ] SC-9711: the alpha works\n";
+
+  /** The hook as bun runs it: the script's words, with the fixture as its root. */
+  function runHook(hook: string, consumer: string) {
+    const words = hook.trim().split(/\s+/);
+    expect(words[0], "posttest no longer starts with bun").toBe("bun");
+    expect(words[1], "posttest no longer runs a script").toMatch(/^scripts\/sync-sc-status\.ts$/);
+    const r = spawnSync(
+      "bun",
+      [join(PKG, words[1]), ...words.slice(2), "--project-root", consumer],
+      { cwd: consumer, encoding: "utf-8", timeout: 120_000 },
+    );
+    return { out: r.stdout + r.stderr, status: r.status };
+  }
+
+  function fixture(): string {
+    const consumer = mkdtempSync(join(tmpdir(), "rg-4619-posttest-"));
+    mkdirSync(join(consumer, "specs"), { recursive: true });
+    mkdirSync(join(consumer, "test"), { recursive: true });
+    writeFileSync(join(consumer, "specs", "ALPHA-SPEC.md"), SPEC_SOURCE);
+    writeFileSync(
+      join(consumer, "test", "alpha.test.ts"),
+      'import { test, expect } from "bun:test";\n// covers SC-9711\ntest("alpha", () => expect(1).toBe(1));\n',
+    );
+    return consumer;
+  }
+
+  const posttest: string = JSON.parse(readFileSync(join(PKG, "package.json"), "utf-8")).scripts.posttest;
+
+  test("package.json's posttest reports the flip and leaves the spec byte-identical", () => {
+    const consumer = fixture();
+    try {
+      const r = runHook(posttest, consumer);
+      expect(r.status, r.out).toBe(0);
+      expect(r.out).toContain("Would flip 1 SCs in ALPHA-SPEC.md: SC-9711");
+      expect(readFileSync(join(consumer, "specs", "ALPHA-SPEC.md"), "utf-8"), "posttest wrote the spec").toBe(SPEC_SOURCE);
+    } finally {
+      rmSync(consumer, { recursive: true, force: true });
+    }
+  });
+
+  test("the same case is RED against a hook with --dry-run removed (the mutant)", () => {
+    const mutant = posttest.replace(/\s--dry-run\b/, "");
+    expect(mutant, "the hook carries no --dry-run to remove").not.toBe(posttest);
+    const consumer = fixture();
+    try {
+      const r = runHook(mutant, consumer);
+      expect(r.status, r.out).toBe(0);
+      expect(readFileSync(join(consumer, "specs", "ALPHA-SPEC.md"), "utf-8"), "the mutant hook did not tick the fixture").toContain("- [x] SC-9711");
+    } finally {
+      rmSync(consumer, { recursive: true, force: true });
+    }
+  });
+});
