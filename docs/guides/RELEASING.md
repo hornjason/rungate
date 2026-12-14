@@ -272,7 +272,16 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 (cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test --timeout <local budget> …` line (the budget is already on it, #4093); run it as (cd "$WT" && <that line>)
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
 #    run for it in flight"). They clear once the tag's release.yml run starts
-#    (#1266). ANY OTHER red: stop and fix it before tagging.
+#    (#1266). A final's laptop census can fail a third case in
+#    test/project-state-currency.test.ts:
+#    "no PR has landed since the last recorded session"
+#    On a laptop it reads origin/main, where the soak's merges are dated
+#    after the tree's newest session; a tag push and the rehearsal read the
+#    tree's own history (`historyRef`, #3770). Read that one file as the
+#    rehearsal reads it, and it must pass (27 of 27 at v0.8.65-rc.0); if it
+#    fails there, step 4b's reader refuses the rehearsal:
+(cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
+#    ANY OTHER red: stop and fix it before tagging.
 
 # 4b. release.yml's test command, once, on release.yml's own runner: plain
 #    `bun test`, not sharded. CI runs four shards, and each one runs its files

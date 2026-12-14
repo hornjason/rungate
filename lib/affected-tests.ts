@@ -170,20 +170,34 @@ const ROOT_EXPRESSION_WHOLE = new RegExp(`^${ROOT_EXPRESSION.source}\\s*(?:as\\s
 const SHOW_TOPLEVEL = /rev-parse[^;]{0,120}--show-toplevel/;
 
 /**
+ * #4591: does the comment-stripped text `code` hold, at offset `at`, the first character of something written inside a
+ * string, template or regex literal (a fixture's text), not a call? `bare` is `code` read with `blankLiterals`, which
+ * blanks every literal's contents and keeps every offset and the code of a `${…}` interpolation, so a character
+ * that differs between the two views sits inside a literal. Every pattern read here starts on a word character.
+ */
+export function insideLiteral(code: string, bare: string, at: number): boolean {
+  return code[at] !== bare[at];
+}
+
+/**
  * #4537: does comment-stripped `code` list the checkout root itself — a `readdir`/`opendir` whose argument is a
  * root expression written in place (`join(import.meta.dir, "..")`, `resolve(import.meta.dir, "..")`,
  * `dirname(import.meta.dir)`, `process.cwd()`) or a name this same file binds to one on a single line, or to a
  * `rev-parse --show-toplevel` output? A sub-folder of the root (`join(process.cwd(), "specs")`) is not the root,
  * and a root reached through a helper's parameter or an import reads as not the root.
+ * #4591: a binding or a call that starts inside a literal is a fixture's text and is skipped.
  */
 export function listsCheckoutRoot(code: string): boolean {
+  const bare = stripJsComments(code, { blankLiterals: true });
   const roots = new Set<string>();
   for (const m of code.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=[ \t]*([^;]{0,300})/g)) {
+    if (insideLiteral(code, bare, m.index)) continue;
     const firstLine = m[2].split("\n", 1)[0].trim();
     if (ROOT_EXPRESSION_WHOLE.test(firstLine) || SHOW_TOPLEVEL.test(m[2])) roots.add(m[1]);
   }
   // No capture group spans the argument: take the text after the call's `(` and read its start.
   for (const m of code.matchAll(/\b(?:readdirSync|readdir|opendirSync|opendir)\s*\(/g)) {
+    if (insideLiteral(code, bare, m.index)) continue;
     const rest = code.slice(m.index + m[0].length, m.index + m[0].length + 250).trimStart();
     const name = /^([A-Za-z_$][\w$]*)\s*[,)]/.exec(rest);
     if ((name && roots.has(name[1])) || ROOT_EXPRESSION_START.test(rest)) return true;
@@ -265,6 +279,8 @@ export function listingScope(code: string, at: number): "remote" | string[] | nu
  * #4585: each tree-listing call is read on its own (`listingScope`). A test whose every call is `ls-remote` is left to
  * CI. One whose every call names its folders is routed when `changed` is not given, or when a changed path is one
  * of those folders or sits under one, and left to CI otherwise. Any other call lists the tree and routes the test.
+ * #4591: a listing written inside a string, template or regex literal is a fixture's text and lists nothing; code inside
+ * a `${…}` interpolation is still code.
  */
 export function treeListingTests(root: string, changed?: readonly string[]): { routed: string[]; leftToCi: string[] } {
   const routed: string[] = [];
@@ -276,10 +292,17 @@ export function treeListingTests(root: string, changed?: readonly string[]): { r
     } catch {
       // sweepTests read it a moment ago; an unreadable file is left to CI, counted
     }
+    const bare = stripJsComments(code, { blankLiterals: true });
     let wholeTree = listsCheckoutRoot(code);
     const folders: string[] = [];
     for (const [, re] of TREE_LISTING_PATTERNS) {
-      for (const m of code.matchAll(new RegExp(re.source, "g"))) {
+      const scan = new RegExp(re.source, "g");
+      for (let m = scan.exec(code); m !== null; m = scan.exec(code)) {
+        if (insideLiteral(code, bare, m.index)) {
+          // #4591: a fixture's text, not a call; resume one past its start, so a real call inside its span is still found
+          scan.lastIndex = m.index + 1;
+          continue;
+        }
         const scope = listingScope(code, m.index);
         if (scope === "remote") continue;
         if (scope === null) wholeTree = true;

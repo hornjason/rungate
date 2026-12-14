@@ -586,20 +586,41 @@ export function readSecretNames(slug: string, run: Run): Reading<string[]> {
   }
 }
 
-const LABEL_LIST_LIMIT = 200;
-
-/** `gh label list` as names. A full page may be a truncated one, so it is not a reading. */
-export function readLabelNames(slug: string, run: Run): Reading<string[]> {
-  const r = run("gh", ["label", "list", "-R", slug, "--json", "name", "--limit", String(LABEL_LIST_LIMIT)]);
-  if (r.error) return { kind: "UNMEASURED", why: `gh could not run (${r.error.message})` };
-  if (r.status !== 0) return { kind: "UNMEASURED", why: `gh label list ${r.status === null ? "was stopped" : `exited ${r.status}`}` };
-  try {
-    const names = (JSON.parse(r.stdout) as { name: string }[]).map(l => l.name);
-    if (names.length >= LABEL_LIST_LIMIT) return { kind: "UNMEASURED", why: `${names.length} labels listed, which may be a truncated page` };
-    return { kind: "READ", value: names };
-  } catch {
-    return { kind: "UNMEASURED", why: "gh label list printed no JSON list of names" };
+/**
+ * Which of `names` the repository holds, asked for one by one (`gh api repos/<slug>/labels/<name>`):
+ * a listing grows with every lane's `worker:` label and a full page is no reading, but a lookup
+ * costs the same however many other labels the repository has. The value is the names GitHub
+ * answered, in the case it answered them (it compares without regard to case, as row 6 does).
+ * A 404 is absent only once the repository itself answers: an account that cannot see it gets
+ * 404 for every label. Any other refusal, a stopped call or an answer naming another label is UNMEASURED.
+ */
+export function readLabelNames(slug: string, names: readonly string[], run: Run): Reading<string[]> {
+  const present: string[] = [];
+  let notFound = false;
+  for (const name of names) {
+    const path = `repos/${slug}/labels/${encodeURIComponent(name)}`;
+    const r = run("gh", ["api", path, "--jq", ".name"]);
+    if (r.error) return { kind: "UNMEASURED", why: `gh could not run (${r.error.message})` };
+    if (r.status === null) return { kind: "UNMEASURED", why: `gh api ${path} was stopped` };
+    if (r.status !== 0) {
+      const first = (r.stderr ?? "").split("\n")[0]?.trim() ?? "";
+      if (/\bHTTP 404\b/.test(first)) {
+        notFound = true;
+        continue;
+      }
+      return { kind: "UNMEASURED", why: `gh api ${path} exited ${r.status}${first ? `: ${first}` : ""}` };
+    }
+    const answered = r.stdout.trim();
+    if (answered.toLowerCase() !== name.toLowerCase()) return { kind: "UNMEASURED", why: `gh api ${path} answered ${JSON.stringify(answered)}, not the label asked for` };
+    present.push(answered);
   }
+  if (notFound) {
+    const repo = run("gh", ["api", `repos/${slug}`, "--jq", ".full_name"]);
+    if (repo.error || repo.status !== 0) {
+      return { kind: "UNMEASURED", why: `repos/${slug} could not be read, so a label it answered 404 for may still be there` };
+    }
+  }
+  return { kind: "READ", value: present };
 }
 
 /** The committed config's `board` block. A corrupt config or a block that is not an object is UNMEASURED, never absent. */
@@ -798,6 +819,7 @@ export async function readSetup(
   bot: { login: string; board?: BotSetupReading["board"]; problem?: string } = { login: DEFAULT_BOT },
 ): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
+  const boardBlock = readBoardBlock(root);
   // One `gh secret list` per run, shared by the publishing reading and the AI-review reading.
   let listing: Promise<Reading<string[]>> | undefined;
   const listSecrets = (slug: string) => (listing ??= probes.secretNames(slug));
@@ -853,12 +875,14 @@ export async function readSetup(
     publishing,
     repoSettings: readRepoSettingsFor(human, probes.run),
     trust: probes.trust(root),
-    boardBlock: readBoardBlock(root),
+    boardBlock,
     labels: human.slug.kind === "UNMEASURED"
       ? { kind: "UNMEASURED", why: `the origin remote could not be read (${human.slug.why})` }
       : human.slug.value === null
         ? { kind: "UNMEASURED", why: "the origin remote names no GitHub repository" }
-        : readLabelNames(human.slug.value, probes.run),
+        : boardBlock.kind === "UNMEASURED"
+          ? { kind: "UNMEASURED", why: `which labels to expect could not be read (${boardBlock.why})` }
+          : readLabelNames(human.slug.value, setupLabelsFor(boardBlock.value ?? {}).map(l => l.name), probes.run),
     tokenReach,
     bot: {
       login: bot.login,

@@ -2375,3 +2375,8 @@ criterion it was discussing. That is the trap this rule exists for, and it has
 now caught itself three times: once in #330, once in #352, and once in #360's
 own first draft, where `("see SC-621")` was credited from inside a comment
 whose next clause reads "Counting citations would make…".
+
+## Trimmed from the rule (#4598)
+
+- #1268 ("a slow check is slow because of its mechanism") is falsified: do not re-file it; read the `kind`.
+- Never delete the worked instances to shorten the rule: move the rule's detail here instead.

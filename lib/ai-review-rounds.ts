@@ -770,6 +770,21 @@ function repeatMarkers(thread: HeldThread): RepeatMarker[] {
 }
 
 /**
+ * #4589: the finding keys the repeat-finding replies among `replies` record. `all` is every key any marker
+ * names; `latest` is the keys of the marker with the greatest round (a marker with no round counts as its
+ * position plus two, as `repeatReply` reads it): the round the thread was last raised in again. The caller
+ * decides whose replies to pass, so only the pipeline account's are read.
+ */
+export function repeatKeysFromReplies(replies: readonly string[]): { all: string[]; latest: string[]; latestRound: number | null } {
+  const markers = repeatMarkers({ id: "", keys: [], replies: [...replies] });
+  const rounds = markers.map((m, i) => m.round ?? i + 2);
+  const top = rounds.length === 0 ? null : Math.max(...rounds);
+  const all = [...new Set(markers.flatMap(m => m.keys))];
+  const latest = [...new Set(markers.filter((_, i) => rounds[i] === top).flatMap(m => m.keys))];
+  return { all, latest, latestRound: top };
+}
+
+/**
  * What a repeat says on its thread. The marker it writes records the head, the
  * round and the keys of the findings it names, and `pending` is decided per
  * finding key against the markers already on the thread, never per head: a
@@ -2352,4 +2367,16 @@ export function lastLedgerRound(reading: LedgerReading): number | null {
     if (entry.round > last) last = entry.round;
   }
   return last;
+}
+
+/**
+ * #4589: whether `login` may record a repeat-finding marker the split gate reads. The pipeline account and the
+ * ledger bot (`github-actions`, with or without GraphQL's missing `[bot]`) both do: the ai-review workflow itself
+ * writes the repeat reply, so on a live thread (PR #4577) the marker is the ledger bot's, never the pipeline
+ * account's. Any other login records nothing. The demotion still rests on the pipeline account's own digest reply.
+ */
+export function isRepeatMarkerAuthor(login: string, pipelineAccount: string): boolean {
+  const l = login.trim().toLowerCase();
+  if (l === pipelineAccount.trim().toLowerCase()) return true;
+  return l.replace(/\[bot\]$/, "") === AI_REVIEW_LEDGER_BOT_LOGIN_NAME.replace(/\[bot\]$/, "");
 }
