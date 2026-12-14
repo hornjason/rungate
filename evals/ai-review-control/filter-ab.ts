@@ -56,6 +56,7 @@
 import { spawnSync } from "child_process";
 import { existsSync, readFileSync, writeFileSync } from "fs";
 
+import { AI_REVIEW_LEDGER_READ, selectLedgerComment } from "../../lib/ai-review-rounds";
 import { demotionReading, VERIFIER_GROUP_SIZE } from "../../lib/finding-jury";
 
 export const REFUSED = 2;
@@ -89,6 +90,8 @@ export interface Corpus {
     repo: string;
     /** Pull requests whose ledger comment was read. */
     pullsRead: number;
+    /** Pull requests whose ledger was present but could not be read whole (ambiguous, a missing part, bad JSON): left out, counted here. */
+    pullsUnreadable?: number;
     /** The merged pull request numbers read, ascending. */
     pullNumbers: number[];
     command: string;
@@ -106,15 +109,20 @@ export interface Corpus {
  * the population. An unreadable body yields nothing, and the caller counts it.
  */
 export function votedFindingsFromLedger(pr: number, body: string): VotedFinding[] {
+  return parseLedgerVotes(pr, body) ?? [];
+}
+
+/** As `votedFindingsFromLedger`, but `null` when the body cannot be read as a ledger at all. */
+export function parseLedgerVotes(pr: number, body: string): VotedFinding[] | null {
   const m = /```json\s*\n([\s\S]*?)\n```/.exec(body);
-  if (m === null) return [];
+  if (m === null) return null;
   let ledger: { rounds?: unknown };
   try {
     ledger = JSON.parse(m[1] ?? "") as { rounds?: unknown };
   } catch {
-    return [];
+    return null;
   }
-  if (!Array.isArray(ledger.rounds)) return [];
+  if (!Array.isArray(ledger.rounds)) return null;
   const out: VotedFinding[] = [];
   for (const round of ledger.rounds as Record<string, unknown>[]) {
     if (!Array.isArray(round.findings)) continue;
@@ -407,9 +415,11 @@ export function runFilterAB(
 }
 
 export function renderFilterAB(ab: FilterAB, corpus: Corpus["provenance"]): string {
+  const deployed = ab.arms.find(a => a.name === "deployed-demotion");
+  const deployedNote = deployed === undefined ? "" : `; deployed filter (${deployed.name}): ${deployed.verdict}`;
   const lines = [
-    `CRC-B6 filter A/B: ${ab.verdict}`,
-    `source: ${corpus.repo}, ${corpus.pullsRead} merged pull request(s) read (#${corpus.pullNumbers[0]}..#${corpus.pullNumbers.at(-1)}), \`${corpus.command}\``,
+    `CRC-B6 filter A/B: ${ab.verdict}${deployedNote}`,
+    `source: ${corpus.repo}, ${corpus.pullsRead} merged pull request(s) read${corpus.pullsUnreadable ? `, ${corpus.pullsUnreadable} left out as unreadable` : ""} (#${corpus.pullNumbers[0]}..#${corpus.pullNumbers.at(-1)}), \`${corpus.command}\``,
     `population: ${ab.findings} distinct voted finding(s) over ${ab.pulls} pull request(s), groups of ${ab.groupSize}`,
     ab.deviation.rate === null
       ? "draw-to-draw rate: UNMEASURED (no verifier deviated)"
@@ -443,23 +453,29 @@ export function readLive(repo: string, limit: number): Corpus {
   const numbers = pulls.map(p => p.number).sort((a, b) => a - b);
   const findings: VotedFinding[] = [];
   let pullsRead = 0;
+  let pullsUnreadable = 0;
   for (const n of numbers) {
-    const out = gh([
-      "api",
-      "--paginate",
-      `repos/${repo}/issues/${n}/comments`,
-      "--jq",
-      `.[] | select(.body | contains("${LEDGER_MARKER}")) | .body | @json`,
-    ]);
-    const first = out.split("\n").find(l => l.trim() !== "");
-    if (first === undefined) continue;
+    const raw = gh(["api", "--paginate", `repos/${repo}/issues/${n}/comments`, "--jq", ".[] | {id, body, login: .user.login, type: .user.type} | tojson"]);
+    const comments = raw.split("\n").filter(l => l.trim() !== "").map(l => JSON.parse(l) as { id: unknown; body: unknown; login: unknown; type: unknown });
+    // The repository's own selection: bot author only, split ledgers joined, ambiguity refused.
+    const sel = selectLedgerComment(comments);
+    if (sel.status !== AI_REVIEW_LEDGER_READ) {
+      if (sel.status !== "AI_REVIEW_LEDGER_ABSENT") pullsUnreadable += 1;
+      continue;
+    }
+    const got = parseLedgerVotes(n, sel.comment.body);
+    if (got === null) {
+      pullsUnreadable += 1;
+      continue;
+    }
     pullsRead += 1;
-    findings.push(...votedFindingsFromLedger(n, JSON.parse(first) as string));
+    findings.push(...got);
   }
   return {
     provenance: {
       repo,
       pullsRead,
+      pullsUnreadable,
       pullNumbers: numbers,
       command: `bun evals/ai-review-control/filter-ab.ts --live --repo ${repo} --limit ${limit}`,
     },
@@ -498,7 +514,8 @@ export function main(argv: string[]): number {
   }
   const ab = runFilterAB(corpus.findings);
   process.stdout.write(renderFilterAB(ab, corpus.provenance));
-  return ab.verdict === "MEASURED" ? 0 : REFUSED;
+  const deployedArm = ab.arms.find(a => a.name === "deployed-demotion");
+  return ab.verdict === "MEASURED" && deployedArm?.verdict !== "UNMEASURED" ? 0 : REFUSED;
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)));

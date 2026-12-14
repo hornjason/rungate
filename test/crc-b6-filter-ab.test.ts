@@ -15,6 +15,7 @@ import {
   MIN_PULLS,
   MIN_STABLE,
   NOISE_SIGMAS,
+  parseLedgerVotes,
   readCorpus,
   renderFilterAB,
   runFilterAB,
@@ -93,6 +94,17 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
     expect(votedFindingsFromLedger(1, "```json\n{not json\n```")).toEqual([]);
     const bad = ledgerBody({ rounds: [{ findings: [{ file: "a", votes: [{ verifier: "v", real: "yes" }] }] }] });
     expect(votedFindingsFromLedger(1, bad)).toEqual([]);
+  });
+
+  test("an unreadable ledger is null, so the caller counts it unread and never as a ledger with no votes", () => {
+    expect(parseLedgerVotes(1, "no block here")).toBeNull();
+    expect(parseLedgerVotes(1, "```json\n{not json\n```")).toBeNull();
+    expect(parseLedgerVotes(1, ledgerBody({ rounds: [] }))).toEqual([]);
+  });
+
+  test("the headline names the deployed filter's reading beside the population's", () => {
+    const ab = runFilterAB(corpus!.findings);
+    expect(renderFilterAB(ab, corpus!.provenance)).toContain("MEASURED; deployed filter (deployed-demotion): UNMEASURED");
   });
 
   test("a later round re-raising a finding is one finding; two at one line in one round are two", () => {
@@ -240,7 +252,7 @@ describe("CRC-B6: the filters were A/B tested on real pull requests", () => {
   test("what it read: the deployed demotion is UNMEASURED, and no other filter has enough to read", () => {
     const ab = runFilterAB(corpus!.findings);
     const arm = (n: string) => ab.arms.find(a => a.name === n)!;
-    // Recorded 2026-12-14 over 45 findings and 16 pull requests, #4429..#4633.
+    // Recorded 2026-12-14 over 54 findings and 18 pull requests, #4433..#4635.
     // The population holds no existence claim, which is why the deployed arm cannot be read.
     expect(distinctFindings(corpus!.findings).filter(f => f.existenceClaim)).toHaveLength(0);
     expect(arm("deployed-demotion")).toMatchObject({ stable: 0, variance: 0, verdict: "UNMEASURED" });
@@ -252,7 +264,8 @@ describe("CRC-B6: the filters were A/B tested on real pull requests", () => {
   });
 
   test("the CLI reads the committed corpus and refuses a missing one", () => {
-    expect(main([])).toBe(0);
+    // The deployed filter reads UNMEASURED, so the CLI refuses: a headline MEASURED must not exit 0 over it.
+    expect(main([])).toBe(2);
     const dir = mkdtempSync(join(tmpdir(), "crc-b6-"));
     try {
       expect(main(["--corpus", join(dir, "absent.json")])).toBe(2);

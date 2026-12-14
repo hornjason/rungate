@@ -2,10 +2,8 @@
  "provenance": {
   "repo": "hornjason/rungate",
   "pullsRead": 100,
+  "pullsUnreadable": 0,
   "pullNumbers": [
-   4429,
-   4430,
-   4431,
    4433,
    4435,
    4438,
@@ -102,7 +100,10 @@
    4627,
    4628,
    4629,
-   4633
+   4630,
+   4632,
+   4633,
+   4635
   ],
   "command": "bun evals/ai-review-control/filter-ab.ts --live --repo hornjason/rungate --limit 100"
  },
@@ -879,6 +880,171 @@
    "sha": "197a70317c781d1b5d9a932480a053ea5d9de089",
    "file": "lib/payload-edit-guard.ts",
    "line": 297,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4630,
+   "run": "49385389063",
+   "round": 1,
+   "sha": "44d6c29fe2829f0acab2b80522e0be905bf24a7e",
+   "file": "lib/closing-reference-audit.ts",
+   "line": 484,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4630,
+   "run": "49385389063",
+   "round": 1,
+   "sha": "44d6c29fe2829f0acab2b80522e0be905bf24a7e",
+   "file": "lib/closing-reference-audit.ts",
+   "line": 482,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49391491393",
+   "round": 1,
+   "sha": "f8badb39cd1e806fe3cb2dd4b43d0af85557291a",
+   "file": "lib/board-mirror.ts",
+   "line": 469,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49391491393",
+   "round": 1,
+   "sha": "f8badb39cd1e806fe3cb2dd4b43d0af85557291a",
+   "file": "lib/board-mirror.ts",
+   "line": 449,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49391491393",
+   "round": 1,
+   "sha": "f8badb39cd1e806fe3cb2dd4b43d0af85557291a",
+   "file": "lib/board-mirror.ts",
+   "line": 469,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49391491393",
+   "round": 1,
+   "sha": "f8badb39cd1e806fe3cb2dd4b43d0af85557291a",
+   "file": "lib/board-mirror.ts",
+   "line": 451,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49393511206",
+   "round": 2,
+   "sha": "11777f0058832eeb7e1ec0b7f6371edd59517282",
+   "file": "lib/board-mirror.ts",
+   "line": 465,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49393511206",
+   "round": 2,
+   "sha": "11777f0058832eeb7e1ec0b7f6371edd59517282",
+   "file": "lib/board-mirror.ts",
+   "line": 465,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49394015491",
+   "round": 3,
+   "sha": "82e3af978efc02fc093f98eaa3aa04947d86820e",
+   "file": "lib/board-mirror.ts",
+   "line": 465,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49394015491",
+   "round": 3,
+   "sha": "82e3af978efc02fc093f98eaa3aa04947d86820e",
+   "file": "lib/board-mirror.ts",
+   "line": 465,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4632,
+   "run": "49394015491",
+   "round": 3,
+   "sha": "82e3af978efc02fc093f98eaa3aa04947d86820e",
+   "file": "lib/board-mirror.ts",
+   "line": 465,
    "severity": "high",
    "existenceClaim": false,
    "votes": [
