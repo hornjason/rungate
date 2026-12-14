@@ -79,6 +79,8 @@
 import { spawnSync } from "child_process";
 import { existsSync, readdirSync, readFileSync } from "fs";
 import { basename, join } from "path";
+import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "./board-mirror";
+import { RELEASE_ISSUE_TITLE } from "./closing-reference-audit";
 import { createGitHubClient, getIssue } from "./github";
 import { clauses, unreadableFiling } from "./issue-create-override";
 
@@ -174,6 +176,10 @@ interface BoardEdit {
   flags: string[];
   /** The values of `--milestone` / `-m`. */
   milestones: string[];
+  /** The last `--body` / `-b` value, `--body-file` / `-F` path and `--title` / `-t` value (#4584); null when absent. */
+  body: string | null;
+  bodyFile: string | null;
+  title: string | null;
 }
 
 /**
@@ -196,7 +202,7 @@ function boardEdits(command: string): BoardEdit[] {
     const at = w.findIndex((x, i) => x === "edit" && w[i - 1] === "issue" && basename(w[i - 2] ?? "") === "gh");
     if (at < 0) continue;
     const envRepo = w.slice(0, at - 2).map(x => /^GH_REPO=(.+)$/.exec(x)?.[1]).filter(Boolean).pop() ?? null;
-    const edit: BoardEdit = { issues: [], repo: null, envRepo, flags: [], milestones: [] };
+    const edit: BoardEdit = { issues: [], repo: null, envRepo, flags: [], milestones: [], body: null, bodyFile: null, title: null };
     for (let i = at + 1; i < w.length; i++) {
       const word = w[i];
       if (REDIRECT.test(word)) {
@@ -226,6 +232,9 @@ function boardEdits(command: string): BoardEdit[] {
       if (name === "-R" || name === "--repo") edit.repo = value;
       if (!NON_WRITE_FLAGS.has(name)) edit.flags.push(name);
       if ((name === "--milestone" || name === "-m") && value !== null) edit.milestones.push(value);
+      if ((name === "--body" || name === "-b") && value !== null) edit.body = value;
+      if ((name === "--body-file" || name === "-F") && value !== null) edit.bodyFile = value;
+      if ((name === "--title" || name === "-t") && value !== null) edit.title = value;
     }
     if (edit.flags.length > 0) edits.push(edit);
   }
@@ -259,6 +268,90 @@ export interface PayloadEditOptions {
   root?: string;
   /** The milestone title of an issue; defaults to the GitHub API. Throws when it cannot read it. */
   milestoneOf?: (issue: string, repo: string | null) => string | Promise<string>;
+  /** The title and body of an issue (#4584); defaults to the GitHub API. Throws when it cannot read it. */
+  issueOf?: (issue: string, repo: string | null) => IssueText | Promise<IssueText>;
+  /** The criterion ids a body can name (#4584); defaults to this tree's spec sweep. Throws when it cannot read them. */
+  criterionIds?: readonly string[];
+}
+
+interface IssueText {
+  title: string;
+  body: string;
+}
+
+/** The title and body of an issue, through the GitHub API (SC-893). */
+async function apiIssueText(issue: string, repo: string | null): Promise<IssueText> {
+  const slug = repo ?? defaultRepo();
+  if (slug === null) throw new Error("the command names no repository and this session has no GitHub origin to read");
+  const data = await getIssue(createGitHubClient(), slug, Number(issue));
+  return { title: (data?.title as string | undefined) ?? "", body: (data?.body as string | null | undefined) ?? "" };
+}
+
+/**
+ * #4584: the refusal for an edit that leaves a release issue's text naming a
+ * criterion id it did not name before, or null. A release claims no criterion
+ * (docs/guides/RELEASING.md step 0): its final PR is refused by
+ * `closing-references` while a named id is unticked, and the only remedy is a
+ * body edit the payload guard refuses on a phase-milestone issue. The filing
+ * gate refuses the same id at `gh issue create` (#4573); this is the edit path.
+ *
+ * Title and body are read together, as `criteriaNamedBy` reads an issue, so an
+ * id moved into the title is caught too. Only an edit that writes a body or a
+ * title is read; one that cannot be read (a body from stdin or a missing file,
+ * criteria that could not be swept) is refused for a release issue, not allowed.
+ */
+async function releaseIdRefusal(
+  edit: BoardEdit,
+  issue: string,
+  repo: string | null,
+  opts: PayloadEditOptions,
+  root: string,
+  why: string,
+): Promise<string | null> {
+  if (edit.body === null && edit.bodyFile === null && edit.title === null) return null;
+  const cannot = (reason: string) =>
+    `Cannot check this edit of #${issue} — ${reason}. ${why}`;
+  let before: IssueText;
+  try {
+    before = await (opts.issueOf ?? apiIssueText)(issue, repo);
+  } catch (e) {
+    return cannot(`its title and body could not be read (${String((e as Error)?.message ?? e)})`);
+  }
+  const title = edit.title ?? before.title;
+  if (!RELEASE_ISSUE_TITLE.test(title.trim())) return null;
+  let body = before.body;
+  const written = edit.bodyFile ?? edit.body;
+  if (written !== null) {
+    if (edit.bodyFile !== null) {
+      try {
+        if (edit.bodyFile === "-") throw new Error("it is read from stdin");
+        body = readFileSync(edit.bodyFile, "utf-8");
+      } catch (e) {
+        return cannot(`the new body \`${edit.bodyFile}\` could not be read (${String((e as Error)?.message ?? e)})`);
+      }
+    } else {
+      body = edit.body ?? "";
+    }
+  }
+  let ids: readonly string[];
+  if (opts.criterionIds !== undefined) {
+    ids = opts.criterionIds;
+  } else {
+    const sweep = specCriteriaIn(root);
+    if (sweep.reading === "UNMEASURED") {
+      return cannot(`the criterion ids could not be swept (${sweep.unmeasuredReasons.join("; ")})`);
+    }
+    ids = answerableIds(sweep);
+  }
+  const had = new Set(criteriaNamedBy(before, ids));
+  const added = criteriaNamedBy({ title, body }, ids).filter(id => !had.has(id));
+  if (added.length === 0) return null;
+  return (
+    `This edit leaves release issue #${issue} naming ${added.join(", ")}. A release claims no criterion: ` +
+    `its final PR is refused by \`closing-references\` while an id it names is unticked, and a body edit to fix that is ` +
+    `refused on a phase-milestone issue (docs/guides/RELEASING.md step 0). Drop ` +
+    `${added.length === 1 ? "that id" : "those ids"} and keep the line \`This ${NAMES_NONE}: a release.\` ${why}`
+  );
 }
 
 /** The reason to refuse the command, or null to let it run. */
@@ -320,6 +413,9 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
           `gh issue comment ${issue} --body-file <file>. ${why}`
         );
       }
+      // #4584: outside the family, a release issue still may not gain a criterion id.
+      const release = await releaseIdRefusal(edit, issue, repo, opts, opts.root ?? join(import.meta.dir, ".."), why);
+      if (release !== null) return release;
     }
   }
   return null;

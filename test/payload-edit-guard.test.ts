@@ -26,7 +26,8 @@ const lookup = (issue: string, repo: string | null): string => {
   if (!(issue in MILESTONES)) throw new Error(`no issue ${issue}`);
   return MILESTONES[issue];
 };
-const decide = (command: string) => payloadEditRefusal(command, { prefix: "Convergence", milestoneOf: lookup });
+const decide = (command: string) =>
+  payloadEditRefusal(command, { prefix: "Convergence", milestoneOf: lookup, issueOf: () => ({ title: "Plain issue", body: "" }) });
 const VALUELESS = new Set(["--remove-milestone"]);
 
 /**
@@ -407,5 +408,71 @@ describe("#2713: the hook runs the guard", () => {
   test("CONTROL: the same edit outside the family, and an assignee on a payload issue, pass", async () => {
     expect(await hook("gh issue edit 2714 -R hornjason/rungate --body-file b.md")).not.toContain('"decision":"block"');
     expect(await hook("gh issue edit 2655 -R hornjason/rungate --add-assignee @me")).not.toContain('"decision":"block"');
+  });
+});
+
+/**
+ * #4584: a release issue's body may not gain a criterion id by `gh issue edit`
+ * (split from #4573, whose filing gate closes the `gh issue create` path).
+ * The issues here sit outside the payload family, so the payload check passes
+ * them and only this refusal can read the edit.
+ */
+describe("#4584: a body edit may not add a criterion id to a release issue", () => {
+  const dir = mkdtempSync(join(tmpdir(), "peg-release-"));
+  const ISSUES: Record<string, { title: string; body: string }> = {
+    "5001": { title: "Release 1.2.3: ship it", body: "Cuts the release. This serves no criterion: a release." },
+    "5002": { title: "Release 1.2.3: ship it", body: "Closes SC-9001 for the release." },
+    "5003": { title: "Fix the widget", body: "Plain issue." },
+  };
+  const issueOf = (issue: string) => {
+    if (!(issue in ISSUES)) throw new Error(`no issue ${issue}`);
+    return ISSUES[issue];
+  };
+  const release = (command: string) =>
+    payloadEditRefusal(command, {
+      prefix: "Convergence",
+      milestoneOf: () => "",
+      issueOf,
+      criterionIds: ["SC-9001", "SC-9002"],
+    });
+  const bodyFile = (text: string): string => {
+    const path = join(dir, `body-${Math.random().toString(36).slice(2)}.md`);
+    writeFileSync(path, text);
+    return path;
+  };
+
+  test("an edit leaving the body naming an id it did not name before is refused, quoting step 0", async () => {
+    for (const cmd of [
+      `gh issue edit 5001 --body "Cuts the release. Closes SC-9002."`,
+      `gh issue edit 5001 --body-file ${bodyFile("Now names SC-9002")}`,
+      `gh issue edit 5002 -b "Closes SC-9001 and SC-9002."`,
+      `gh issue edit 5001 --title "Release 1.2.3: SC-9002" `,
+    ]) {
+      const r = await release(cmd);
+      expect(r, cmd).not.toBeNull();
+      expect(r!).toContain("This serves no criterion: a release.");
+      expect(r!).toContain("docs/guides/RELEASING.md step 0");
+      expect(r!).toContain("SC-9002");
+    }
+  });
+
+  test("CONTROL: an edit naming no new id is admitted", async () => {
+    expect(await release(`gh issue edit 5001 --body "Reworded. This serves no criterion: a release."`)).toBeNull();
+    // An id the body already named is not new.
+    expect(await release(`gh issue edit 5002 --body "Still closes SC-9001, reworded."`)).toBeNull();
+    expect(await release(`gh issue edit 5001 --body-file ${bodyFile("No ids here")}`)).toBeNull();
+    // Not a body or title write: nothing to read.
+    expect(await release(`gh issue edit 5001 --add-assignee @me`)).toBeNull();
+  });
+
+  test("CONTROL: an issue whose title is not a release is read as before", async () => {
+    expect(await release(`gh issue edit 5003 --body "Closes SC-9002."`)).toBeNull();
+    // A title edit that makes it a release is read by its new title.
+    expect(await release(`gh issue edit 5003 --title "Release 2.0.0: x" --body "Closes SC-9002."`)).not.toBeNull();
+  });
+
+  test("a body it cannot read is refused for a release issue, not allowed", async () => {
+    expect(await release(`gh issue edit 5001 --body-file ${join(dir, "absent.md")}`)).toContain("could not be read");
+    expect(await release(`gh issue edit 5001 --body-file -`)).toContain("could not be read");
   });
 });
