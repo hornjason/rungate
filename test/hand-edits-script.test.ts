@@ -638,16 +638,17 @@ describe("#4605 / SC-2625: a family milestone holding more than one page of issu
     expect([...b.asked].sort((a, c) => a - c)).toEqual([9001, 9002, 9003, 9004, 9005, 9006]);
   });
 
-  const refused: [string, (after: string | null, milestone: number) => unknown][] = [
-    ["a later page that answers no milestone", () => ({ repository: { milestone: null } })],
-    ["a later page that answers no issue list", () => ({ repository: { milestone: {} } })],
-    ["a later page with no pageInfo", () => ({ repository: { milestone: { issues: { nodes: [{ number: 9003 }] } } } })],
+  const refused: [string, (after: string | null, milestone: number) => unknown, string][] = [
+    ["a later page that answers no milestone", () => ({ repository: { milestone: null } }), "was not in the answer"],
+    ["a later page that answers no issue list", () => ({ repository: { milestone: {} } }), "carried no issue list on a later page"],
+    ["a later page with no pageInfo", () => ({ repository: { milestone: { issues: { nodes: [{ number: 9003 }] } } } }), "no pageInfo"],
     [
       "a later page that says there is more and gives no cursor",
       () => ({ repository: { milestone: { issues: { pageInfo: { hasNextPage: true, endCursor: null }, nodes: [{ number: 9003 }] } } } }),
+      "no usable endCursor",
     ],
   ];
-  for (const [name, laterPage] of refused) {
+  for (const [name, laterPage, reason] of refused) {
     test(`${name} is UNMEASURED with the refusal exit, names the milestone, and reads no issue`, async () => {
       const b = board({
         milestones: [{ title: "Convergence Phase 1", issues: [9001, 9002, 9003] }],
@@ -659,6 +660,7 @@ describe("#4605 / SC-2625: a family milestone holding more than one page of issu
       expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
       expect(out.lines[0]).toContain("UNMEASURED");
       expect(out.lines[0]).toContain("Convergence Phase 1");
+      expect(out.lines[0]).toContain(reason);
       expect(b.issuePages).toHaveLength(1);
       expect(b.asked).toEqual([]);
     });
