@@ -73,7 +73,6 @@ import type { AnsweredThread, CitedTextReader } from "../lib/scaffold/ai-review-
 import {
   answeredStatus,
   findingThreadStates,
-  openFindingLines,
   owedReplies,
   populationDeclared,
 } from "../lib/scaffold/ai-review-findings";
@@ -272,19 +271,37 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     const every = findingThreadStates(read.threads, citedTextReader(args.repo, args.pr, sha));
     if (every.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${every.reason}`);
     if (every.entries.length === 0 && uncovered === null) console.log("ai-review-reply: no finding thread on this PR.");
+    const choices = choicesReader(args);
     for (const e of every.entries) {
       const t = e.thread;
       const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "(no path)";
       console.log(`${e.index} ${t.id ?? "(no id)"} ${where} ${e.state}`);
+      for (const line of choices(t.id ?? null)) console.log(line);
     }
     return uncovered === null ? 0 : refuse(uncovered);
   }
-  const open = openFindingLines(read.threads, citedTextReader(args.repo, args.pr, sha));
-  if (open.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${open.reason}`);
-  if (open.lines.length === 0 && uncovered === null) console.log("ai-review-reply: no thread owes a reply.");
-  for (const line of open.lines) console.log(line);
-  if (open.lines.length > 0) console.log(SPLIT_HINT);
+  // `openFindingLines` is this reading with the resolved threads dropped, so the lines are the same ones.
+  const reading = findingThreadStates(read.threads, citedTextReader(args.repo, args.pr, sha));
+  if (reading.status === "UNMEASURED") return refuseThreads(uncovered, `UNMEASURED: threads not read: ${reading.reason}`);
+  const open = reading.entries.filter(e => e.state !== "resolved");
+  if (open.length === 0 && uncovered === null) console.log("ai-review-reply: no thread owes a reply.");
+  const choices = choicesReader(args);
+  for (const e of open) {
+    console.log(e.line);
+    for (const line of choices(e.thread.id ?? null)) console.log(line);
+  }
+  if (open.length > 0) console.log(SPLIT_HINT);
   return uncovered === null ? 0 : refuse(uncovered);
+}
+
+/** #4625: the `--key` choice lines for a thread id; the replies are read on the first call and only then. */
+function choicesReader(args: { repo: string; pr: number }): (threadId: string | null) => string[] {
+  let split: { threads: SplitReadThread[] } | { reason: string } | undefined;
+  const account = readPipelineAccount(process.cwd());
+  return threadId => {
+    if (account !== null) split ??= readSplitThreads(args.repo, args.pr);
+    return choiceLines(threadId, split ?? { reason: "not read" }, account);
+  };
 }
 
 /** One review thread with what the split gate reads and `readThreads` drops: reply logins and the line first cited. */
@@ -379,6 +396,64 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
   return { reason: "more than 20 pages of review threads" };
 }
 
+type SplitTarget = { finding: { file: string; line: number; summary: string }; lineText: string | undefined };
+
+/**
+ * #4625: the one place the findings a thread offers to `--key` are decided, so `--list` and the `--key` refusal
+ * cannot disagree. `keys` are the thread body's own, `choices` are those plus (#4589) the keys a pipeline-account
+ * repeat-finding reply recorded, in that order, and `targets[i]` is the finding `choices[i]` stands for. A body key
+ * that does not reproduce is a refusal; a repeat key that does not is skipped.
+ */
+export function findingChoices(
+  thread: SplitReadThread,
+  account: string,
+): { keys: string[]; choices: string[]; targets: SplitTarget[]; repeat: ReturnType<typeof repeatKeysFromReplies> } | { reason: string } {
+  const keys = threadKeysFrom(thread.body);
+  if (keys.length === 0) return { reason: `thread ${thread.id} is not a finding thread (no key), so there is no finding to split` };
+  const targets: SplitTarget[] = [];
+  for (const k of keys) {
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    if ("reason" in asKey) return { reason: asKey.reason };
+    targets.push(asKey);
+  }
+  // #4589: a round that re-raised a thread's finding in new words has its own key, which only the pipeline account's
+  // repeat-finding reply records. The replay judges THAT key, so it is a choice too, listed after the thread's own.
+  const repeat = repeatKeysFromReplies(thread.replies.filter(r => isRepeatMarkerAuthor(r.login, account)).map(r => r.body));
+  const choices = [...keys];
+  for (const k of repeat.all) {
+    if (choices.includes(k)) continue;
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    if ("reason" in asKey) continue;
+    choices.push(k);
+    targets.push(asKey);
+  }
+  return { keys, choices, targets, repeat };
+}
+
+/**
+ * #4625: under a listed thread, one indented line per `--key` choice when it offers more than one: position,
+ * digest, the summary's first words. Nothing for a thread with one choice. Where the replies a repeat-finding key
+ * needs were not read, one line says the choices are UNMEASURED, never a shorter list.
+ */
+function choiceLines(
+  threadId: string | null,
+  split: { threads: SplitReadThread[] } | { reason: string },
+  account: string | null,
+): string[] {
+  if (account === null) return ["  choices UNMEASURED: board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart"];
+  if (!("threads" in split)) return [`  choices UNMEASURED: the replies were not read (${split.reason})`];
+  const thread = split.threads.find(t => t.id === threadId);
+  if (thread === undefined) return [`  choices UNMEASURED: thread ${threadId ?? "(no id)"} was not in the replies read`];
+  const found = findingChoices(thread, account);
+  // A thread whose own key does not reproduce is refused by `--split` whatever `--key` says: it offers no choice to list.
+  if ("reason" in found) return [];
+  if (found.choices.length < 2) return [];
+  return found.choices.map((k, i) => {
+    const words = found.targets[i]!.finding.summary.split(/\s+/).filter(Boolean).slice(0, 8).join(" ");
+    return `  ${i + 1}: ${findingId(k)}${words === "" ? "" : ` ${words}`}`;
+  });
+}
+
 /**
  * `--split <N>` (#4305). Everything the gate's four rules need is checked here
  * before the post, by the gate itself run over the thread list as it will read
@@ -416,30 +491,16 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
   args = { ...args, thread: resolveThreadId(args.thread, read.threads) };
   const thread = read.threads.find(t => t.id === args.thread);
   if (thread === undefined) return refuse(`no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list`);
-  const keys = threadKeysFrom(thread.body);
-  if (keys.length === 0) return refuse(`thread ${args.thread} is not a finding thread (no key), so there is no finding to split`);
+  const found = findingChoices(thread, account);
+  if ("reason" in found) return refuse(found.reason);
+  const { keys, choices, repeat } = found;
   // #4356: a thread shared by several keys is split as a whole; the gate then demotes each key its verifier confirms.
-  const targets: Array<{ finding: { file: string; line: number; summary: string }; lineText: string | undefined }> = [];
-  for (const k of keys) {
-    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
-    if ("reason" in asKey) return refuse(asKey.reason);
-    targets.push(asKey);
-  }
   // #4521: `--key` names the one finding the reply splits, and the reply writes its digest. The gate then demotes
   // that key alone, with no verifier, so the thread is judged as the one key it names; the others keep blocking.
+  // The repeat-finding choices are part of the target list only when `--key` can name one.
+  const targets = found.targets.slice(0, args.key !== null ? undefined : keys.length);
   let digest: string | undefined;
   if (args.key !== null) {
-    // #4589: a round that re-raised a thread's finding in new words has its own key, which only the pipeline account's
-    // repeat-finding reply records. The replay judges THAT key, so it is a choice too, listed after the thread's own.
-    const repeat = repeatKeysFromReplies(thread.replies.filter(r => isRepeatMarkerAuthor(r.login, account)).map(r => r.body));
-    const choices = [...keys];
-    for (const k of repeat.all) {
-      if (choices.includes(k)) continue;
-      const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
-      if ("reason" in asKey) continue;
-      choices.push(k);
-      targets.push(asKey);
-    }
     const at = FINDING_DIGEST_ARG.test(args.key)
       ? choices.findIndex(k => findingId(k) === args.key!.toLowerCase())
       : Number(args.key) - 1;
