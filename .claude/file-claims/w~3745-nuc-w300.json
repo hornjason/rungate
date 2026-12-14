@@ -3,7 +3,8 @@
     {
       "owner": "w/3745-nuc-w300",
       "paths": [
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/review-negative-control.test.ts"
       ],
       "issue": 3745,
       "pruned": [
