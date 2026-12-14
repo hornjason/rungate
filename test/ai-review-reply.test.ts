@@ -52,6 +52,8 @@ interface Fixture {
   extraKeys?: string[];
   /** A plain comment thread: no finding marker in its first comment (#4411). */
   plain?: boolean;
+  /** GitHub says the thread has more comments than the query returned. */
+  moreComments?: boolean;
 }
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
@@ -102,6 +104,7 @@ function graphql(threads: Fixture[]) {
                 originalLine: t.originalLine,
                 isResolved: t.resolved === null ? undefined : (t.resolved ?? false),
                 comments: {
+                  pageInfo: { hasNextPage: t.moreComments === true, endCursor: null },
                   nodes: [
                     { databaseId: commentId(i, 0), body: t.plain ? t.title : `**medium** — ${t.title}\n\n${key}${pop}${sev}`, author: { __typename: "Bot", login: "github-actions" }, originalCommit: { oid: "a".repeat(40) } },
                     ...(t.replies ?? []).map((r, j) => ({
@@ -1112,6 +1115,12 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).not.toContain("matches no finding");
       expect(r.posts).toBe(1);
       expect(r.body).toContain(`(finding ${listed})`);
+    });
+
+    test("a thread with more comments than the query returned is UNMEASURED, never a shorter list", () => {
+      const r = run(["--list"], { threads: [{ ...shared(), moreComments: true }] });
+      expect(r.out).toMatch(/^ {2}choices UNMEASURED: .*more than/m);
+      expect(choiceLines(r.out)).toEqual([]);
     });
 
     test("when the replies cannot be read the thread's line says its choices are UNMEASURED, never a shorter list", () => {
