@@ -469,9 +469,11 @@ check proving it can fail against this file and not against a fixture.
       proved-by: test/issue-filing-gate.test.ts (WIRING + the DROPPED_CATEGORY rows) — 371 pass, 0 fail, 2026-10-28
       fingerprint: 44bbb6ba
       placement: Done
-- [ ] CRC-B6: The filters are **A/B tested** against real PRs before being kept, **with variance bounded**. The reviewer is a sampled instrument, so two verdicts on the same code are two draws; an A/B that does not account for that is comparing noise.
+- [x] CRC-B6: The filters are **A/B tested** against real PRs before being kept, **with variance bounded**. The reviewer is a sampled instrument, so two verdicts on the same code are two draws; an A/B that does not account for that is comparing noise.
       needs: measurement
       placement: Phase 2
+      proved-by: test/crc-b6-filter-ab.test.ts "CRC-B6: the ledger's votes are read as the population"
+      fingerprint: 078c7ee0
 - [x] CRC-B7: Surviving findings are **sorted by severity** and tagged **Important / Nit / Pre-existing**, so a pre-existing bug does not read as the author's fault. (shipped, #1587)
       needs: test
       waived-reason: #1567 records that nobody has run a finding through the live path and observed a demotion, so the tagging is NOT verified end to end
