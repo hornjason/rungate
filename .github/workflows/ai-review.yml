@@ -1,4 +1,4 @@
-# generated-sha: 055f477a9cb9fe8a
+# generated-sha: ff6296232e9508c5
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1302,7 +1302,7 @@ jobs:
           anchor_text_moved() {
             atm_w=$1
             atm_t=$(printf '%s' "${atm_w}" | tr '[:space:]' ' ' | awk '{ for (i = 1; i <= NF; i++) if (length($i) > length(t)) t = $i } END { print t }') || return 0
-            [ -n "${atm_t}" ] || return 1
+            [ -n "${atm_t}" ] || return 0
             atm_rc=0
             atm_o=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' grep --cached -I -h -i -F -e "${atm_t}" 2>/dev/null) || atm_rc=$?
             case "${atm_rc}" in 0) ;; 1) return 1 ;; *) return 0 ;; esac

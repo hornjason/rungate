@@ -7429,12 +7429,12 @@ anchor_left_pr() {
 # live in ANOTHER tracked file (a file this pull request adds, or the path a
 # base-branch rename moved it to), or when that cannot be decided: only a
 # definite "no tracked file holds it" fails, and only that drops. A blank text
-# fails too (nothing to follow). The prefilter is one word of the text; the
+# has nothing to follow, so it is undecidable and succeeds (carries). The prefilter is one word of the text; the
 # decision is the same \`norm\` line comparison \`anchor_matches\` makes.
 anchor_text_moved() {
   atm_w=\$1
   atm_t=\$(printf '%s' "\${atm_w}" | tr '[:space:]' ' ' | awk '{ for (i = 1; i <= NF; i++) if (length(\$i) > length(t)) t = \$i } END { print t }') || return 0
-  [ -n "\${atm_t}" ] || return 1
+  [ -n "\${atm_t}" ] || return 0
   atm_rc=0
   atm_o=\$(${AI_REVIEW_GIT_ISOLATED} grep --cached -I -h -i -F -e "\${atm_t}" 2>/dev/null) || atm_rc=\$?
   case "\${atm_rc}" in 0) ;; 1) return 1 ;; *) return 0 ;; esac

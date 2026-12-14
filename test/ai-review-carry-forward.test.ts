@@ -523,13 +523,13 @@ describe("AC-C4 (#1601): a finding is anchored by its TEXT, not by a line number
     expect(r.file).toMatch(/^Dropped 1 finding\(s\) .*lib\/a\.ts/m);
   });
 
-  test("AC-C4 (#4494): a finding with no recorded anchor on a file that left is dropped too", () => {
+  test("AC-C4 (#4576): a finding with no recorded text on a file that left CARRIES: nothing to follow, so undecidable", () => {
     const r = runCarry({
       list: [botComment(5, windowBody([round(5, [recorded("lib/a.ts", 1, "no anchor")])]))],
       files: { "lib/other.ts": "x\n" },
       changedFiles: ["lib/other.ts"],
     });
-    expect(r.carried).toHaveLength(0);
+    expect(r.carried).toHaveLength(1);
   });
 
   test("AC-C4 (#4494): an unsafe path carries: it is undecidable, not absent", () => {
