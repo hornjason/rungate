@@ -28,6 +28,8 @@
  * The closing line (#4503) ends ` (bun test)`, naming the runner whose results it sums: a pull request body
  * fences `bun scripts/agent-test.ts` plus that line, and `closing-references` (CRC-A1) looks in that block for
  * the project's test command, which the old closing line never held. The `agent-test: N suites` prefix is unchanged.
+ * The run's last output (#3555) is that block ready to paste: a fence, `bun scripts/agent-test.ts`, the closing line, a fence.
+ * It prints only when a suite was read and the run exits 0: a failing run ends on its failing titles and the log path, which stay last.
  *
  * A run (#3663) prints the log path first, then the `bun test` line it spawns, then one `agent-test: suite …` line as
  * each test file finishes, so silence of a minute or two means a hang. The whole
@@ -442,7 +444,8 @@ async function runSuites(): Promise<{ exitCode: number }> {
 
 const run = await runSuites();
 // The runner suffix is what lets CRC-A1 read the closing line as a test run (#4503); a run that summed no suite measured nothing, so it stays off.
-console.log(`agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail${suites > 0 ? " (bun test)" : ""}`);
+const closingLine = `agent-test: ${suites} suites, ${totalPass} pass, ${totalFail} fail${suites > 0 ? " (bun test)" : ""}`;
+console.log(closingLine);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
 if (regexFound) console.log(REGEX_FAILED);
@@ -458,4 +461,8 @@ if (run.exitCode !== 0) {
   if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
 }
+// #3555 (CRC-A1): the run ends on the block a pull request body carries as printed. `closing-references` looks for a fenced
+// block holding the project's test command and its result, so copying these lines is the least-effort way to show the output.
+// The command is the literal one the repo names, not this run's arguments. A run that read no suite measured nothing, and a failing one is not evidence of a pass: neither offers the block.
+if (suites > 0 && (run.exitCode || regexExit || typecheckExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
 process.exit(run.exitCode || regexExit || typecheckExit);
