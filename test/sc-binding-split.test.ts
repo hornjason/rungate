@@ -770,7 +770,8 @@ const UNCLAIMED_RATCHET = 150;
 // reading of recorded verifier votes over real pull requests, with the variance read from
 // the group's own deviation; no registered pattern expresses it;
 // test/crc-b6-filter-ab.test.ts names it.
-const CLAIMED_UNBINDABLE = 261;
+// 261 -> 262 (#4087): CRC-M1 ticked by `sync-sc-status --only CRC-M1`.
+const CLAIMED_UNBINDABLE = 262;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
