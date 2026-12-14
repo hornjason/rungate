@@ -3211,8 +3211,10 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
     const supported = readings.some(diffAlone);
     const spec = readFileSync(join(REPO_ROOT, "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf-8");
     const line = spec.split("\n").find(l => l.startsWith(`- [ ] ${DD_CRITERION}:`) || l.startsWith(`- [x] ${DD_CRITERION}:`));
-    expect(line, `${DD_CRITERION}'s criterion line is gone from the spec`).toBeDefined();
-    expect(!line!.startsWith("- [x]") || supported, `${DD_CRITERION} is ticked and no reading of its subject was taken without the answer key`).toBe(true);
+    // #3745: CRC-N6's line was dropped by default (P-057, no data by 2026-12-14),
+    // so no line is the expected state. A line that returns ticked needs `supported`,
+    // which the readings[1] assertion above also pins, so this clause is a second witness.
+    expect(line === undefined || !line.startsWith("- [x]") || supported,`${DD_CRITERION} is ticked and no reading of its subject was taken without the answer key`).toBe(true);
   });
 
   test("a base holding the subjects directory is refused, naming it, and the README's cut clears it", () => {
