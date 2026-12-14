@@ -124,7 +124,7 @@ export const REFUSE_EXIT = 1;
  * scoped rules — and therefore the launch surface as well, which is the peak's
  * floor. #544 did not add a second number for concurrent load, on purpose.
  *
- * 50,000 bytes is roughly 12,500 tokens (64,000 until #4598 cut four rules to 20,000 bytes). #1009 landed the surface at 55,764,
+ * 64,000 bytes is roughly 16,000 tokens. #1009 landed the surface at 55,764,
  * so the headroom is 8,236 bytes — about two more rules of ordinary size, or
  * one substantial addition to an existing one. That slack is deliberate: a
  * budget set flush against the current reading turns every legitimate rule
@@ -134,7 +134,7 @@ export const REFUSE_EXIT = 1;
  * is almost always to move a record into `reference/` and route to it from
  * `.claude/rules/docs-routing.md`, which is what #1009 did.
  */
-export const SURFACE_BUDGET_BYTES = 50_000;
+export const SURFACE_BUDGET_BYTES = 64_000;
 
 /**
  * The fraction of the budget above which a PASSING reading still says

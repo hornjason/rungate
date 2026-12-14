@@ -175,7 +175,7 @@ describe("SC-2797: the consumer's budget comes from its rungate config, defaults
       expect(configuredSurfaceBudget(root)).toBeNull();
       const actions: string[] = [];
       reportInstructionSurfaceStep(root, actions);
-      expect(surfaceLine(actions)).toContain("budget 50,000 (default), 5% used");
+      expect(surfaceLine(actions)).toContain("budget 64,000 (default), 5% used");
       expect(refusal(actions)).toBeUndefined();
     }
   });
