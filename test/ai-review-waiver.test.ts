@@ -124,6 +124,88 @@ describe("decideWaiver (#4187, #4316)", () => {
       expect(d).toMatchObject({ waive: false, failed: "a" });
       expect(reason(d)).toContain("UNMEASURED");
     });
+
+    describe("a finding on a data file is outside the one-function question (#4574)", () => {
+      const DATA = "evals/incident-cases/cases.json";
+      const JSON_SRC = ["[", '  { "id": 1 },', '  { "id": 2 },', '  { "id": 3 }', "]"].join("\n");
+      const blobs = (sha: string, file: string): string | null => (file === DATA ? JSON_SRC : file === "lib/x.ts" ? SOURCE : null);
+      const onData = (sha: string, line: number, summary: string, extra: Record<string, unknown> = {}): WaiverRound => ({
+        sha,
+        readSha: `m-${sha}`,
+        findings: [finding(line, summary, { file: DATA, ...extra })],
+      });
+      const both = (sha: string, dataLine: number, tsLine: number, summary: string): WaiverRound => ({
+        sha,
+        readSha: `m-${sha}`,
+        findings: [finding(dataLine, summary, { file: DATA }), finding(tsLine, summary)],
+      });
+      const waivable = (o: Partial<WaiverInput> = {}) =>
+        base({ readBlob: blobs, prComments: [comment(`successor #501: ${DATA}:4`)], issue: n => (n === 501 ? quoting(`${DATA}:4`) : "missing"), ...o });
+
+      test("3 rounds on the same data file reach condition b, and waive", () => {
+        const d = decideWaiver(waivable({ rounds: [onData("a1", 2, "one"), onData("b2", 3, "two"), onData("c3", 4, "three")] }));
+        expect(d.waive).toBe(true);
+        expect((d as { summary: string }).summary).toContain(`the data file ${DATA}`);
+      });
+
+      test("the same 3 rounds with a repeat on the data file refuse in b, not in a", () => {
+        const d = decideWaiver(waivable({ rounds: [onData("a1", 2, "one"), onData("b2", 2, "two"), onData("c3", 4, "three")] }));
+        expect(d).toMatchObject({ waive: false, failed: "b" });
+      });
+
+      test("PR #4124's shape: a data-file finding plus script findings in three functions refuses a naming the functions, not the data file", () => {
+        const src = SOURCE + "\n\nexport function third() {\n  return 3;\n}\n";
+        const rounds = [both("a1", 2, 2, "one"), both("b2", 2, 6, "two"), both("c3", 2, 11, "three")];
+        const d = decideWaiver(waivable({ rounds, readBlob: (s, f) => (f === DATA ? JSON_SRC : src) }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("3 functions");
+        expect(reason(d)).toContain("lib/x.ts::");
+        expect(reason(d)).not.toContain("cases.json");
+      });
+
+      test("a data-file finding beside one function's findings adds nothing to the function set", () => {
+        const rounds = [both("a1", 2, 6, "one"), both("b2", 3, 7, "two"), both("c3", 4, 8, "three")];
+        const d = decideWaiver(waivable({ rounds, readBlob: (s, f) => (f === DATA ? JSON_SRC : SOURCE), prComments: [comment(`successor #501: lib/x.ts:8\nsuccessor #502: ${DATA}:4`)], issue: n => (n === 501 ? quoting("lib/x.ts:8") : n === 502 ? quoting(`${DATA}:4`) : "missing") }));
+        expect(d.waive).toBe(true);
+        expect((d as { summary: string }).summary).toContain("lib/x.ts::buildReviewRunScript");
+      });
+
+      test("a round on a data file only, among rounds on a function, refuses: every round must block on the same such file", () => {
+        const rounds = [round("a1", 6, "one"), onData("b2", 2, "two"), round("c3", 8, "three")];
+        const d = decideWaiver(waivable({ rounds }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("every round of the last 3 blocks on the same such file");
+      });
+
+      test("3 rounds on two different data files refuse in those words", () => {
+        const other = (sha: string, line: number, summary: string): WaiverRound => ({ sha, readSha: `m-${sha}`, findings: [finding(line, summary, { file: "evals/other.yaml" })] });
+        const d = decideWaiver(waivable({ rounds: [onData("a1", 2, "one"), other("b2", 2, "two"), onData("c3", 3, "three")], readBlob: (s, f) => (f === DATA ? JSON_SRC : JSON_SRC) }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("every round of the last 3 blocks on the same such file");
+      });
+
+      test("an unreadable data-file blob and a line outside the data file still refuse as UNMEASURED", () => {
+        const rounds = [onData("a1", 2, "one"), onData("b2", 3, "two"), onData("c3", 2, "three")];
+        expect(reason(decideWaiver(waivable({ rounds, readBlob: () => null })))).toContain("UNMEASURED");
+        const far = [onData("a1", 2, "one"), onData("b2", 3, "two"), onData("c3", 99, "three")];
+        const d = decideWaiver(waivable({ rounds: far }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("UNMEASURED");
+      });
+
+      test("a finding with no file still refuses as UNMEASURED", () => {
+        const noFile = (sha: string): WaiverRound => ({ sha, readSha: `m-${sha}`, findings: [finding(2, "one", { file: "" })] });
+        const d = decideWaiver(waivable({ rounds: [noFile("a1"), noFile("b2"), noFile("c3")] }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("UNMEASURED");
+      });
+
+      test("a script the scanner cannot balance still refuses as UNMEASURED", () => {
+        const d = decideWaiver(base({ readBlob: () => "function f() {\n  const a = 1;\n  const b = 2;\n  return a;\n" }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("UNMEASURED");
+      });
+    });
   });
 
   describe("b. a waivable kind, and no repeat", () => {

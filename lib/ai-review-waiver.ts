@@ -107,6 +107,9 @@ export const AI_REVIEW_WAIVABLE_KINDS: readonly string[] = [
 /** The source files whose functions `functionAt` can read; any other extension is UNMEASURED. */
 const SCANNABLE = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 
+/** Whether `functionAt` can read `file`: a script the span scanner parses. Any other file is a data file to condition a. */
+export const isScannable = (file: string): boolean => SCANNABLE.test(file);
+
 /** The name of the single exit constant of `scripts/ai-review-waiver.ts`'s refusal. */
 export type WaiverCondition = "a" | "b" | "c" | "d" | "e" | "unmeasured";
 
@@ -788,6 +791,9 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
 
   // a. one named function, every round.
   const functions = new Set<string>();
+  const roundData: Set<string>[] = last.map(() => new Set<string>());
+  const dataOnly: number[] = [];
+  const roundScript = last.map(() => false);
   for (const [i, round] of last.entries()) {
     const blocking = round.findings.filter(BLOCKING);
     if (blocking.length === 0) {
@@ -800,13 +806,35 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       if (source === null) {
         return refuse("a", `UNMEASURED: ${at} could not be read at ${round.readSha.slice(0, 8) || "an unrecorded commit"}, so whether the rounds share one function is not known`);
       }
+      if (file !== "" && !isScannable(file)) {
+        // A data file (JSON, YAML, Markdown) has no function: it is outside the one-function question
+        // and adds nothing to the set. It must still be readable and the line must be in it (#4574).
+        const n = typeof f.line === "number" ? f.line : NaN;
+        if (!Number.isInteger(n) || n < 1 || n > source.split("\n").length) {
+          return refuse("a", `UNMEASURED: line ${f.line ?? "?"} is not inside ${file} (${at}), so whether the rounds share one function is not known`);
+        }
+        roundData[i].add(file);
+        continue;
+      }
       const reading = functionAt(file, source, typeof f.line === "number" ? f.line : NaN);
       if (reading.status === "unmeasured") return refuse("a", `UNMEASURED: ${reading.why} (${at}), so whether the rounds share one function is not known`);
       if (reading.status === "outside") return refuse("a", `${at} sits in no named function, so round ${i + 1} is not a loop on one function`);
       functions.add(`${file}::${reading.id}`);
+      roundScript[i] = true;
     }
+    if (!roundScript[i]) dataOnly.push(i + 1);
   }
-  if (functions.size !== 1) {
+  let loopOn = [...functions][0];
+  if (dataOnly.length > 0) {
+    // A round whose blocking findings are all on data files has no function to share, so it holds
+    // only when every round of the last 3 blocks on one and the same such file.
+    const shared = [...roundData[0]].filter(file => roundData.every(s => s.has(file)));
+    if (shared.length === 0) {
+      return refuse("a", `round ${dataOnly.join(", ")} of the last ${AI_REVIEW_WAIVER_ROUNDS} blocks only on a data file the span scanner does not read; that holds condition a only when every round of the last ${AI_REVIEW_WAIVER_ROUNDS} blocks on the same such file, and no one file is blocked on in every round`);
+    }
+    if (functions.size === 0) loopOn = `the data file ${shared[0]}`;
+  }
+  if (functions.size > 1) {
     return refuse("a", `the last ${AI_REVIEW_WAIVER_ROUNDS} rounds blocked on ${functions.size} functions (${[...functions].sort().join(", ")}), not one`);
   }
 
@@ -980,6 +1008,6 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
 
   return {
     waive: true,
-    summary: `waived on a ${AI_REVIEW_WAIVER_ROUNDS}-round loop on ${[...functions][0]}, label by ${by}, successors ${matched.issues.map(n => `#${n}`).join(", ")}, ${prs.size} of ${AI_REVIEW_WAIVER_DAILY_CAP} waivers today${rulingLink === null ? "" : `, repeated finding carried by the ruling ${rulingLink}`}`,
+    summary: `waived on a ${AI_REVIEW_WAIVER_ROUNDS}-round loop on ${loopOn}, label by ${by}, successors ${matched.issues.map(n => `#${n}`).join(", ")}, ${prs.size} of ${AI_REVIEW_WAIVER_DAILY_CAP} waivers today${rulingLink === null ? "" : `, repeated finding carried by the ruling ${rulingLink}`}`,
   };
 }
