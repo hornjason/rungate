@@ -103,8 +103,9 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
   });
 
   test("the headline names the deployed filter's reading beside the population's", () => {
-    const ab = runFilterAB(corpus!.findings);
-    expect(renderFilterAB(ab, corpus!.provenance)).toContain("MEASURED; deployed filter (deployed-demotion): UNMEASURED");
+    const corpus = readCorpus()!;
+    const ab = runFilterAB(corpus.findings);
+    expect(renderFilterAB(ab, corpus.provenance)).toContain("MEASURED; deployed filter (deployed-demotion): UNMEASURED");
   });
 
   test("a later round re-raising a finding is one finding; two at one line in one round are two", () => {
