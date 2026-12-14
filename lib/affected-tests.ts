@@ -242,8 +242,12 @@ export function listingScope(code: string, at: number): "remote" | string[] | nu
   const lists = words.includes("ls-files") || words.includes("grep");
   if (words.includes("ls-remote") && !lists) return "remote";
   if (!lists) return null;
+  if (words.includes("-C")) return null; // `-C <dir>` makes the paths relative to another folder
   const dashes = words.lastIndexOf("--");
   if (dashes < 0 || dashes === words.length - 1) return null;
+  // A grep's lone `--` only shields its pattern: it separates paths only when a pattern (a non-flag, or `-e`) precedes it.
+  const verb = words.indexOf("grep");
+  if (verb >= 0 && !words.slice(verb + 1, dashes).some(w => w === undefined || w === "-e" || !w.startsWith("-"))) return null;
   const paths: string[] = [];
   for (const w of words.slice(dashes + 1)) {
     if (w === undefined) return null;

@@ -1293,6 +1293,15 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
     expect(r.err).not.toContain("left to CI");
   });
 
+  test("a file moved out of docs/ still routes the `-- docs` lister (a rename lists both paths)", () => {
+    const dir = docsListerDiff();
+    mkdirSync(join(dir, "elsewhere"));
+    git(dir, "mv", "docs/a.md", "elsewhere/a.md");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/docs-lister.test.ts");
+  });
+
   test("a temp-folder lister the diff itself changes runs, and the stderr line does not count it left to CI", () => {
     const dir = stateOnlyDiff();
     writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);

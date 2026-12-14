@@ -146,8 +146,8 @@ try {
   top = git(["rev-parse", "--show-toplevel"]).trim();
   const ref = base ?? git(["merge-base", "HEAD", "origin/main"], top).trim();
   changedPaths = [
-    ...nul(git(["diff", "--name-only", "-z", `${ref}...HEAD`], top)),
-    ...nul(git(["diff", "--name-only", "-z", "HEAD"], top)),
+    ...nul(git(["diff", "--name-only", "--no-renames", "-z", `${ref}...HEAD`], top)),
+    ...nul(git(["diff", "--name-only", "--no-renames", "-z", "HEAD"], top)),
     ...nul(git(["ls-files", "-z", "--others", "--exclude-standard"], top)),
   ];
   changedAny = changedPaths.length > 0;

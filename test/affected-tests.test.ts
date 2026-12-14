@@ -753,14 +753,18 @@ describe("#4585: a git listing that names its folders, or lists a remote, is not
     put(root, "test/string-form.test.ts", 'execSync("git grep -l x -- lib");\n');
     put(root, "test/parent.test.ts", 'Bun.spawnSync(["git", "ls-files", "--", "../x"]);\n');
     put(root, "test/mixed.test.ts", `${GREP}Bun.spawnSync(["git", "ls-files", "-z"]);\n`);
+    // review of #4585: a grep's lone `--` shields its pattern, so the pattern is not a path; `-C` moves the root
+    put(root, "test/lone-dashes.test.ts", 'Bun.spawnSync(["git", "grep", "-n", "--", "readFileSync"]);\n');
+    put(root, "test/other-root.test.ts", 'Bun.spawnSync(["git", "-C", sub, "ls-files", "--", "lib"]);\n');
+    put(root, "test/pattern-then-path.test.ts", 'Bun.spawnSync(["git", "grep", "-n", "needle", "--", "lib"]);\n');
     return root;
   }
 
-  const WHOLE = ["dot", "glob-path", "spread", "no-dashes", "ls-tree", "string-form", "parent", "mixed"];
+  const WHOLE = ["dot", "glob-path", "spread", "no-dashes", "ls-tree", "string-form", "parent", "mixed", "lone-dashes", "other-root"];
 
   test("with a state-only diff the folder-naming and ls-remote listers are left to CI; every other lister stays routed", () => {
     const { routed, leftToCi } = treeListingTests(project(), ["project-state.json"]);
-    for (const f of ["scoped-grep", "scoped-ls", "remote"]) expect(leftToCi, f).toContain(`test/${f}.test.ts`);
+    for (const f of ["scoped-grep", "scoped-ls", "remote", "pattern-then-path"]) expect(leftToCi, f).toContain(`test/${f}.test.ts`);
     for (const f of WHOLE) expect(routed, f).toContain(`test/${f}.test.ts`);
   });
 
