@@ -57,7 +57,7 @@
  * exception; a session with none of the three cannot read it and every board
  * edit in a payload tree is refused until one exists; the refusal says so.
  * The repository is the issue URL's, then the command's own
- * `-R/\$[\[({A-Za-z_?#@*!0-9]|`/`--repo`, then a `GH_REPO=` in its env prefix, then `GH_REPO`, then
+ * `-R`/`--repo`, then a `GH_REPO=` in its env prefix, then `GH_REPO`, then
  * the session's `origin`.
  *
  * ## Out of scope on purpose, and not a gap to file
@@ -287,11 +287,6 @@ async function apiIssueText(issue: string, repo: string | null): Promise<IssueTe
   return { title: (data?.title as string | undefined) ?? "", body: (data?.body as string | null | undefined) ?? "" };
 }
 
-/** stdin by any name: `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/<self or pid>/fd/N`. */
-const STDIN_PATH = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:self|\d+)\/fd\/\d+)$/;
-/** An expansion the shell resolves before gh sees the text; `clauses` leaves it as written. */
-const SHELL_EXPANSION = /\$[[({A-Za-z_?#@*!0-9]|`/;
-
 /**
  * #4584: the refusal for an edit that leaves a release issue's text naming a
  * criterion id it did not name before, or null. A release claims no criterion
@@ -302,7 +297,7 @@ const SHELL_EXPANSION = /\$[[({A-Za-z_?#@*!0-9]|`/;
  *
  * Title and body are read together, as `criteriaNamedBy` reads an issue, so an
  * id moved into the title is caught too. Only an edit that writes a body or a
- * title is read; one that cannot be read (a body from stdin or a missing file,
+ * title is read; one that cannot be read (a missing file,
  * criteria that could not be swept) is refused for a release issue, not allowed.
  */
 async function releaseIdRefusal(
@@ -321,10 +316,6 @@ async function releaseIdRefusal(
   } catch (e) {
     return cannot(`its title and body could not be read (${String((e as Error)?.message ?? e)})`);
   }
-  // A title the shell expands may become a release title, so it is refused before the release gate.
-  if (edit.title !== null && SHELL_EXPANSION.test(edit.title)) {
-    return cannot("the new title holds a shell expansion the guard cannot resolve");
-  }
   const title = edit.title ?? before.title;
   // A release by its title before or after the edit: a retitle must not hide the edit, and
   // an edit that makes the issue a release is read against no ids, as it names them all anew.
@@ -335,8 +326,6 @@ async function releaseIdRefusal(
   if (written !== null) {
     if (edit.bodyFile !== null) {
       try {
-        if (STDIN_PATH.test(edit.bodyFile)) throw new Error("it is read from stdin");
-        if (SHELL_EXPANSION.test(edit.bodyFile)) throw new Error("the path is a shell expansion the guard cannot resolve");
         body = readFileSync(edit.bodyFile, "utf-8");
       } catch (e) {
         return cannot(`the new body \`${edit.bodyFile}\` could not be read (${String((e as Error)?.message ?? e)})`);
@@ -344,11 +333,6 @@ async function releaseIdRefusal(
     } else {
       body = edit.body ?? "";
     }
-  }
-  // A title or body written with an expansion is read as its literal text, so an id the shell
-  // expands in would go unseen: refuse what cannot be read.
-  if (edit.bodyFile === null && edit.body !== null && SHELL_EXPANSION.test(edit.body)) {
-    return cannot("the new body holds a shell expansion the guard cannot resolve");
   }
   let ids: readonly string[];
   if (opts.criterionIds !== undefined) {

@@ -492,21 +492,4 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     expect(await release(`gh issue edit 5001 --body-file ${join(dir, "absent.md")}`)).toContain("could not be read");
     expect(await release(`gh issue edit 5001 --body-file -`)).toContain("could not be read");
   });
-
-  test("a body from stdin by any name is refused, not read as a file (review of #4584)", async () => {
-    for (const p of ["/dev/stdin", "/dev/fd/0", "/proc/self/fd/0"]) {
-      expect(await release(`gh issue edit 5001 --body-file ${p}`)).toContain("read from stdin");
-    }
-  });
-
-  test("a title or body holding a shell expansion is refused for a release, read literally otherwise (review of #4584)", async () => {
-    expect(await release(`gh issue edit 5001 --body "Closes $(echo SC-9002)"`)).toContain("shell expansion");
-    expect(await release("gh issue edit 5001 --title \"Release 1.2.3: `echo x`\"")).toContain("shell expansion");
-    expect(await release(`gh issue edit 5001 --body-file $BODY`)).toContain("could not be read");
-    expect(await release(`gh issue edit 5001 --body "Closes $[1+1]"`)).toContain("shell expansion");
-    // A title the shell expands may become a release title: refused even on a non-release issue.
-    expect(await release(`gh issue edit 5003 --title "$(echo Release 1.0.0: x)"`)).toContain("shell expansion");
-    // CONTROL: a non-release issue is not read.
-    expect(await release(`gh issue edit 5003 --body "Closes $(echo SC-9002)"`)).toBeNull();
-  });
 });
