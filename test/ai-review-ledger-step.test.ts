@@ -4405,11 +4405,13 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     const quoting = botComment(3000, `the log said ${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}2/2 --> once`);
     const r2 = runPersist({
       ...oneRound("y".repeat(overLimit)),
-      list: [...after1.map(asBot), quoting],
+      list: [quoting, ...after1.map(asBot)],
     });
     expect(r2.status, r2.stderr).toBe(0);
-    // Taken for a part, the quoting comment makes the part lookup fail and part 2 is POSTed again.
+    // Taken for part 2 (it comes first in the list), the quoting comment would be PATCHed over.
     expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    const cont = after1.find((c) => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX))!;
+    expect(r2.writes[0].url).toContain(`/issues/comments/${cont.id}`);
   });
 
   test("AC-L18 (#4568): a continuation on a LATER page than the ledger is found", () => {
