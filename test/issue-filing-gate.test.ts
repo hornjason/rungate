@@ -7867,8 +7867,8 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
       );
     const RELEASE_TITLE = "Release 0.8.1: carries the zqxjCriterionProbe fixes since 0.8.0";
 
-    test("FG-4573a: a release body naming SC-2813 beside an issue number is REFUSED, quoting the line it wants", async () => {
-      const v = await run(RELEASE_TITLE, body("Claim 2. Carries #4080 (SC-2813) and nothing else."));
+    test("FG-4573a: a release body naming SC-2813 outside another issue's number is REFUSED, quoting the line it wants", async () => {
+      const v = await run(RELEASE_TITLE, body("Claim 2. This release ships SC-2813 and nothing else."));
 
       expect(v.outcome).toBe("REFUSE");
       expect(v.refusal).toBe("MALFORMED");
@@ -7879,6 +7879,13 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
 
     test("FG-4573b CONTROL: the same release title saying it serves no criterion, naming no id, is ALLOWED", async () => {
       const v = await run(RELEASE_TITLE, body("This serves no criterion: a release."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
+
+    test("FG-4573d (#4631): an id written only after another issue's number is that issue's, so the release is ALLOWED once it says it serves none", async () => {
+      const v = await run(RELEASE_TITLE, body("This serves no criterion: a release.\nCarries #4080 (SC-2813) and #4081: CRC-B5."));
 
       expect(v.outcome).toBe("ALLOW");
       expect(v.refusal).toBeNull();

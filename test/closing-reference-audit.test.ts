@@ -465,9 +465,11 @@ describe("#4421: an id written only after another issue's number is not this iss
     expect(carriersOf(4346, body)).toEqual([]);
     const run = (prBody: string) =>
       closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, prBody, 1, "o/r", "r", "chore(release): 0.7.4 — x");
-    // The release-carrier refusal is gone; the ordinary UNTICKED rule (unchanged, #4421) still reads the whole body.
-    expect(run("")?.kind).toBe("UNTICKED");
-    expect(run("Fixes #4346. This PR does not complete SC-12. This PR does not complete SC-13.")).toBeNull();
+    // The release-carrier refusal is gone, and the issue names no criterion to the decider (#4631), so the gate asks it for one.
+    expect(run("")?.kind).toBe("NO_CRITERION");
+    expect(run("Fixes #4346. This PR does not complete SC-12. This PR does not complete SC-13.")?.kind).toBe("NO_CRITERION");
+    const declared = "Serves no criterion: a release.\n" + body;
+    expect(closingRequirement(["package.json"], null, new Map([[4346, release(declared)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.7.4 — x")).toBeNull();
   });
 
   test("the same id also named bare still makes the issue a carrier, and the check fails", () => {

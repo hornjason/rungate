@@ -2082,3 +2082,75 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
     expect(src.slice(src.indexOf("export async function readBackCells"))).toContain("client.graphql(ITEMS_QUERY");
   });
 });
+
+// #4631: a release issue's "what this release carries" list names another
+// issue's ids; the board's decider must not read them as this issue's.
+describe("#4631: a release issue is read without other issues' ids", () => {
+  const IDS = ["SC-12", "SC-13"];
+  const spellings: [string, string][] = [
+    ["parenthesised", "- #4300 (SC-12) reads it"],
+    ["colon", "- #4300: SC-12 reads it"],
+    ["em dash", "- #4300 — SC-12 reads it"],
+    ["bare", "- #4300 SC-12 reads it"],
+    ["comma list", "- #4300 (SC-12, SC-13) reads it"],
+    ["slash list", "- #4300: SC-12 / SC-13"],
+    ["ampersand list", "- #4300 SC-12 & SC-13"],
+    ["and list", "- #4300 — SC-12 and SC-13"],
+  ];
+  const release = (body: string) => ({ title: "Release 0.8.67", body: `Serves no criterion: a release.\n${body}` });
+
+  test("each spelling: the release issue names nothing, a non-release issue still does", () => {
+      for (const [name, line] of spellings) {
+      expect(criteriaNamedBy(release(line), IDS), name).toEqual([]);
+      expect(criterionAnswer(release(line), IDS).names, name).toEqual([]);
+      const other = { title: "Something else", body: line };
+      expect(criteriaNamedBy(other, IDS).length).toBeGreaterThan(0);
+    expect(criterionAnswer(other, IDS).names.length).toBeGreaterThan(0);
+    }
+  });
+
+  test("an id named anywhere other than after another issue's number is still read", () => {
+    const r = release("- #4300 (SC-12) reads it\nThis release moves SC-13 itself");
+    expect(criteriaNamedBy(r, IDS)).toEqual(["SC-13"]);
+    expect(criterionAnswer(r, IDS).names).toEqual(["SC-13"]);
+  });
+
+  test("an id on the next line after an issue number is not stripped", () => {
+    expect(criteriaNamedBy(release("- see #4300\nSC-12 is served"), IDS)).toEqual(["SC-12"]);
+  });
+
+  test("a title that is not `Release <semver>` is read whole", () => {
+    expect(criteriaNamedBy({ title: "Releases: plan", body: "#4300 (SC-12)" }, IDS)).toEqual(["SC-12"]);
+  });
+});
+
+describe("#4631: what the release strip keeps", () => {
+  const rel = (body: string, number?: number) => ({ title: "Release v0.8.67", body, ...(number === undefined ? {} : { number }) });
+
+  test("the release issue's own `#<number> (<id>)` still counts when its number is given", () => {
+    expect(criteriaNamedBy(rel("- #4631 (SC-12)", 4631), ["SC-12"])).toEqual(["SC-12"]);
+    expect(criterionAnswer(rel("- #4631 (SC-12)", 4631), ["SC-12"]).names).toEqual(["SC-12"]);
+    expect(criteriaNamedBy(rel("- #4300 (SC-12)", 4631), ["SC-12"])).toEqual([]);
+  });
+
+  test("a hyphenated word before a joiner does not start an id list", () => {
+    expect(criteriaNamedBy(rel("Fixes #4300 follow-up and SC-12 lands here"), ["SC-12"])).toEqual(["SC-12"]);
+    expect(criteriaNamedBy(rel("#4300 re-run & SC-12 itself"), ["SC-12"])).toEqual(["SC-12"]);
+  });
+
+  test("an id with more than one hyphen is stripped whole, beside a one-hyphen id", () => {
+    expect(criteriaNamedBy(rel("- #4300 (SC-12, SC-RG-1)"), ["SC-12", "SC-RG-1"])).toEqual([]);
+  });
+
+  test("an id the caller did not ask about, in the same list, does not end the strip", () => {
+    expect(criteriaNamedBy(rel("- #4300 (SC-12, XX-9)"), ["SC-12"])).toEqual([]);
+    expect(criteriaNamedBy(rel("- #4300 XX-9, SC-12"), ["SC-12"])).toEqual([]);
+    expect(criteriaNamedBy(rel("- #4300 SC-12 and XX-9"), ["SC-12"])).toEqual([]);
+  });
+
+  test("a longer id is not half-stripped: SC-1 does not strip the head of SC-12", () => {
+    expect(criteriaNamedBy(rel("- #4300 SC-12"), ["SC-1", "SC-12"])).toEqual([]);
+    expect(criteriaNamedBy(rel("- #4300 SC-1"), ["SC-1", "SC-12"])).toEqual([]);
+    expect(criteriaNamedBy(rel("This release moves SC-12; #4300 SC-1"), ["SC-1", "SC-12"])).toEqual(["SC-12"]);
+  });
+});
