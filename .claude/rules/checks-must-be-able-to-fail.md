@@ -24,8 +24,8 @@ ratchet, a CI step: the most common defect in this tooling
 ## What makes this hard to notice
 
 A check that cannot fail looks like a satisfied one: it never flakes and never
-blocks anyone. Seven shapes, each invisible to the instrument that finds the
-one before it (`reference/check-failure-worked-instances.md`):
+blocks anyone. Seven shapes to watch for, each invisible to the instrument that
+finds the one before it (`reference/check-failure-worked-instances.md`):
 
 - **Fail-open error handling.** A `catch` that returns "no problems found", or
   a parse failure that defaults to an empty violation list. Anything that can

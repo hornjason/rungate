@@ -879,10 +879,10 @@ describe("#1069: headroom is reported, and the last 5% warns without refusing", 
   });
 
   test("the script prints the warning on stderr and still exits 0", () => {
-    // 95% of 64,000 is 60,800. A body that size is under the budget, so the
+    // 95% of 50,000 is 47,500. A body that size is under the budget, so the
     // only thing that can make this run non-zero is the warning doing more
     // than warn.
-    const root = plantedRoot({ "big.md": filler(61_000) });
+    const root = plantedRoot({ "big.md": filler(48_000) });
     const r = run(SCRIPT, ["--root", root]);
     expect(r.code, `${r.out}${r.err}`).toBe(0);
     expect(r.err).toContain("HEADROOM");
@@ -975,7 +975,7 @@ const CITED_SECTIONS: Record<string, string[]> = {
     "Two deciders that agree", "A case that goes green under the WRONG fix",
     "Green on the exit code, witnessing the wrong mechanism", "A battery that varies one axis",
     "## For a script whose job is to exit non-zero", "## For a gate check, where the guard is itself a test",
-    "prove it fails", "watch it go red",
+    "prove it fails", "watch it go red", "Seven shapes to watch for",
   ],
   "harness-managed.md": ["| File | Strategy |", "`.github/workflows/ai-review.yml`"],
   "parallel-sessions.md": ["## Claim the issue before you write code", "## Pin the head when you merge"],
