@@ -4668,6 +4668,16 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
       expect(count(rows), "it counts as it did").toBe(1);
     });
 
+    test("a title built at run time ($VAR) is not matched against the tracker, so it keeps counting", async () => {
+      const rows = [stale(1, 20, { title: "fails on $HOME paths" })];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r.released).toBe(0);
+      expect(count(rows)).toBe(1);
+    });
+
     test("a settled call (it ran) is left to the release hook, whatever the tracker says", async () => {
       const rows = [stale(1, 20, { toolUseId: "toolu_ran" }), { ...stale(9, 1), intent: false, settles: "k", toolUseId: "toolu_ran" } as FilingLedgerRow];
       const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {

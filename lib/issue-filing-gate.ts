@@ -2208,6 +2208,8 @@ export async function releaseStrandedIntents(
   for (const key of repoIntents(rows, origin, now)) {
     const intent = key === null ? undefined : rowOf.get(key);
     if (intent === undefined || typeof intent.title !== "string" || intent.title === "") continue;
+    // A title built at run time ($VAR, $(...), a backtick) is not what the issue will carry: leave it counting.
+    if (/[$`]/.test(intent.title)) continue;
     if (typeof intent.toolUseId === "string" && settled.has(intent.toolUseId)) continue;
     const at = Date.parse(intent.at);
     if (!Number.isFinite(at) || now - at <= STRANDED_INTENT_GRACE_MS) continue;
@@ -2610,7 +2612,7 @@ export function overCapReason(
         `across every checkout, and the budget is ${repoReading.cap}: repository cap ${repoReading.cap} (${repoReading.why}). ` +
         `The overflow is a comment. It is ONE budget ` +
         `for the whole fleet, so a fresh worktree does not bring a fresh allowance.` +
-        (uncheckedIntent === undefined ? "" : ` The count includes an intent that could not be checked: ${uncheckedIntent}.`)
+        (uncheckedIntent === undefined ? "" : ` The count includes intents that were not given back: ${uncheckedIntent}.`)
       : `this run has already filed ${already} issue(s) in the last ${RUN_WINDOW_MS / 3_600_000}h, and the cap is ` +
         `${cap}. The overflow is a comment.`,
     ...(basis === null ? [] : ["", `  ${basis}`]),
@@ -5193,12 +5195,12 @@ export async function filingGate(
      * The GitHub client the DEFAULT growth and comment readers use (#3775),
      * so a test can count calls on one that lives in memory.
      */
+    connectGitHub?: () => GitHubClient;
     /**
      * The repository's issues created since a time, for the stranded-intent check (#4621).
      * Injectable for the reason `readGrowth` is; the default makes one REST read.
      */
     readCreatedIssues?: (repoSlug: string, sinceMs: number) => Promise<CreatedIssuesReading>;
-    connectGitHub?: () => GitHubClient;
     /**
      * Where the growth and comment reads are kept between filings (#3775).
      * Absent: the live directory when the default reader is used, and **no
@@ -5436,7 +5438,7 @@ export async function filingGate(
     if (released > 0) priorRows = (options.readLedger ?? (() => readLedgerRows()))() ?? priorRows;
   }
   const uncountable = priorRows === null || reading.run === null;
-  let spent =uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
+  let spent = uncountable ? 0 : intentsInRun(priorRows ?? [], run, nowMs);
   // The repository-wide count (#3286): every checkout's live intents against
   // the same origin, beside the per-run one and never instead of it.
   //
