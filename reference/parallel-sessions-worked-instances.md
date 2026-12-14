@@ -218,3 +218,10 @@ contradiction and a refusal built on it fires on every merged branch.
 Every cross-session correction on 2026-10-06 was found by checking the source
 rather than trusting the report — in both directions, including reports from
 the session coordinating the work.
+
+## Detail trimmed from the rule (#4598)
+
+- `verify-merge-content.ts --accept <path>` without `--reason` is refused.
+- Pin the head (`--match-head-commit`) every time you arm a merge.
+- A DIRTY (conflicted) PR: see `reference/board-mechanics-worked-instances.md`.
+- Read a peer's baseline row before its mutation rows in a provenance block.
