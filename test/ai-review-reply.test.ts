@@ -156,7 +156,9 @@ function run(
     const after = before.map((t, i) => {
       const given = argv[argv.indexOf("--thread") + 1] ?? "";
       // A numeric --thread is a comment id (#4449): the thread it sits on is the one that gains the reply.
-      const target = /^\d+$/.test(given) ? `T${Math.floor((Number(given) - 1000) / 10)}` : given;
+      // #4607: the same id as `r<id>` or `…#discussion_r<id>`.
+      const digits = /^(?:r|.*#discussion_r)?(\d+)$/.exec(given)?.[1];
+      const target = digits !== undefined ? `T${Math.floor((Number(digits) - 1000) / 10)}` : given;
       return `T${i}` === target && !opts.afterUnchanged
         ? {
             ...t,
@@ -540,6 +542,50 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(r.code).not.toBe(0);
     expect(r.posts).toBe(0);
     expect(r.out).toContain("no thread 999999 on");
+  });
+
+  // #4607: the spellings a PR page link and a ruling write: `r<id>` and `#discussion_r<id>`, alone or ending a PR URL.
+  test("r<id> of the opener posts the same body as the node id, on the same thread (#4607)", () => {
+    const byNode = run(["--thread", "T0", "--word", "Intentional", "--reason", "the cap is meant"]);
+    const byR = run(["--thread", `r${commentId(0, 0)}`, "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(byR.out).not.toContain("unexpected gh call");
+    expect(byR.code).toBe(0);
+    expect(byR.posts).toBe(1);
+    expect(byR.id).toBe("T0");
+    expect(byR.body).toBe(byNode.body);
+  });
+
+  test("a #discussion_r<id> URL for this repo and PR posts the same body on the same thread (#4607)", () => {
+    const byNode = run(["--thread", "T0", "--word", "Intentional", "--reason", "the cap is meant"]);
+    const url = `https://github.com/o/r/pull/7#discussion_r${commentId(0, 0)}`;
+    const byUrl = run(["--thread", url, "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(byUrl.out).not.toContain("unexpected gh call");
+    expect(byUrl.code).toBe(0);
+    expect(byUrl.posts).toBe(1);
+    expect(byUrl.id).toBe("T0");
+    expect(byUrl.body).toBe(byNode.body);
+    const fragment = run(["--thread", `#discussion_r${commentId(0, 0)}`, "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(fragment.posts).toBe(1);
+    expect(fragment.id).toBe("T0");
+  });
+
+  test("a URL for another PR or repo is refused naming both, and posts nothing (#4607)", () => {
+    const otherPr = run(["--thread", `https://github.com/o/r/pull/8#discussion_r${commentId(0, 0)}`, ...fixed]);
+    expect(otherPr.code).not.toBe(0);
+    expect(otherPr.posts).toBe(0);
+    expect(otherPr.out).toContain("o/r#8");
+    expect(otherPr.out).toContain("o/r#7");
+    const otherRepo = run(["--thread", `https://github.com/x/y/pull/7#discussion_r${commentId(0, 0)}`, ...fixed]);
+    expect(otherRepo.code).not.toBe(0);
+    expect(otherRepo.posts).toBe(0);
+    expect(otherRepo.out).toContain("x/y#7");
+  });
+
+  test("an r<id> no comment holds is refused with the value as typed (#4607)", () => {
+    const r = run(["--thread", "r999999", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("no thread r999999 on");
   });
 
   test("when the re-read still lists the thread, it exits non-zero", () => {
@@ -1019,6 +1065,27 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(r.code).toBe(1);
     expect(r.posts).toBe(0);
     expect(r.out).toContain("no thread 999999 on");
+  });
+
+  // #4607
+  test("--thread r<id of the opener> posts the split reply the gate demotes, as the node id does", () => {
+    const byNode = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    const byR = run(["--thread", `r${commentId(0, 0)}`, ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(byR.out).not.toContain("unexpected gh call");
+    expect(byR.code).toBe(0);
+    expect(byR.posts).toBe(1);
+    expect(byR.id).toBe("T0");
+    expect(byR.body).toBe(byNode.body);
+    expect(gateReads([{ body: byR.body ?? "", login: PIPELINE }]).demote).toBe(true);
+  });
+
+  test("--split with a URL for another PR is refused naming both, and posts nothing (#4607)", () => {
+    const url = `https://github.com/o/r/pull/8#discussion_r${commentId(0, 0)}`;
+    const r = run(["--thread", url, ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("o/r#8");
+    expect(r.out).toContain("o/r#7");
   });
 });
 

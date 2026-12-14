@@ -41,24 +41,55 @@ function board(opts: {
   /** GitHub's REST 422 for any events page past this one (#3598). */
   limitAfter?: number;
   fail?: string;
-}): { source: (repo: string) => HandEditsSource; asked: number[]; eventPages: number[] } {
+  /** How many issues a milestone's page holds (GitHub's is 100); the default is all of them on one page. */
+  issuePage?: number;
+  /** What a milestone's later pages answer instead of the real next page; gets the cursor and the milestone's number. */
+  laterPage?: (after: string | null, milestone: number) => unknown;
+}): {
+  source: (repo: string) => HandEditsSource;
+  asked: number[];
+  eventPages: number[];
+  /** Each later page of a milestone's issues that was asked for, as `<milestone number>@<cursor>`. */
+  issuePages: string[];
+} {
   const asked: number[] = [];
   const eventPages: number[] = [];
+  const issuePages: string[] = [];
+  const size = opts.issuePage ?? Number.POSITIVE_INFINITY;
+  const pageOf = (numbers: number[], from: number) => {
+    const to = from + size;
+    return {
+      pageInfo: to < numbers.length ? { hasNextPage: true, endCursor: String(to) } : { hasNextPage: false, endCursor: null },
+      nodes: numbers.slice(from, to).map(number => ({ number })),
+    };
+  };
   const source = (): HandEditsSource => ({
     graphql: async (q, v) => {
       if (opts.fail) throw new Error(opts.fail);
       if (q.includes("milestones(")) {
+        // A milestone's `number` is its place in the list, and only when the query asks for it.
+        const asksNumber = q.includes("nodes{ number title");
         return {
           repository: {
             milestones: {
               pageInfo: { hasNextPage: false, endCursor: null },
-              nodes: opts.milestones.map(m => ({
+              nodes: opts.milestones.map((m, k) => ({
+                ...(asksNumber ? { number: k + 1 } : {}),
                 title: m.title,
-                issues: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: m.issues.map(number => ({ number })) },
+                issues: pageOf(m.issues, 0),
               })),
             },
           },
         };
+      }
+      if (q.includes("milestone(")) {
+        const ms = v.milestone as number;
+        const after = (v.after as string | null) ?? null;
+        issuePages.push(`${ms}@${after}`);
+        if (opts.laterPage) return opts.laterPage(after, ms);
+        const m = opts.milestones[ms - 1];
+        if (!m) return { repository: { milestone: null } };
+        return { repository: { milestone: { issues: pageOf(m.issues, Number(after ?? 0)) } } };
       }
       const n = v.number as number;
       asked.push(n);
@@ -83,7 +114,7 @@ function board(opts: {
       return opts.pages ? opts.pages[page - 1] ?? [] : page === 1 ? [...(opts.repoEvents ?? []), PRE_WINDOW] : [];
     },
   });
-  return { source, asked, eventPages };
+  return { source, asked, eventPages, issuePages };
 }
 
 /**
@@ -567,6 +598,95 @@ describe("#1722: the hand-edit reader", () => {
     expect(HAND_EDITS_LIMIT_EXIT).not.toBe(HAND_EDITS_REFUSAL_EXIT);
     expect(HAND_EDITS_LIMIT_EXIT).not.toBe(0);
     expect(src).not.toMatch(/process\.exit\(\s*1\s*\)/);
+  });
+});
+
+describe("#4605 / SC-2625: a family milestone holding more than one page of issues is read to its end", () => {
+  const FAMILY = ["--prefix", "Convergence", "--repo", REPO];
+  const none = (numbers: number[]): FakeIssue[] => numbers.map(number => ({ number, events: [] }));
+
+  test("206 issues on three pages: all 206 timelines are read, and a hand edit on page 3 is named", async () => {
+    const numbers = Array.from({ length: 206 }, (_, k) => 9001 + k);
+    const issues = none(numbers);
+    issues[0] = { number: 9001, events: [botMove("2026-11-18T10:00:00Z")] };
+    issues[205] = { number: 9206, events: [labeled("2026-11-18T12:00:00Z", actor("hornjason"))] };
+    const b = board({ milestones: [{ title: "Convergence Phase 1", issues: numbers }], issues, issuePage: 100 });
+    const out = await main(FAMILY, { source: b.source, identity: ID });
+    expect(out.code, out.lines.join("\n")).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines[0]).toContain("SHORT — 1 hand edit(s)");
+    expect(out.lines[1]).toBe("  #9206 labeled engine — by hornjason at 2026-11-18T12:00:00Z");
+    // The two later pages are asked for after the cursors the pages gave.
+    expect(b.issuePages).toEqual(["1@100", "1@200"]);
+    expect([...b.asked].sort((a, c) => a - c)).toEqual(numbers);
+  });
+
+  test("two family milestones at a page size of 2, one holding 5 issues: MET on 6 issues, each read once", async () => {
+    const first = [9001, 9002, 9003, 9004, 9005];
+    const b = board({
+      milestones: [
+        { title: "Convergence Phase 1", issues: first },
+        { title: "Convergence Phase 2", issues: [9006] },
+        { title: "Engine Phase 1 — not this family", issues: [9050, 9051, 9052] },
+      ],
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }, ...none([...first.slice(1), 9006])],
+      issuePage: 2,
+    });
+    const out = await main(FAMILY, { source: b.source, identity: ID });
+    expect(out.code, out.lines.join("\n")).toBe(0);
+    expect(out.lines[0]).toContain("on 6 issues in the Convergence family");
+    expect(b.issuePages).toEqual(["1@2", "1@4"]);
+    expect([...b.asked].sort((a, c) => a - c)).toEqual([9001, 9002, 9003, 9004, 9005, 9006]);
+  });
+
+  const refused: [string, (after: string | null, milestone: number) => unknown, string][] = [
+    ["a later page that answers no milestone", () => ({ repository: { milestone: null } }), "was not in the answer"],
+    ["a later page that answers no issue list", () => ({ repository: { milestone: {} } }), "carried no issue list on a later page"],
+    ["a later page with no pageInfo", () => ({ repository: { milestone: { issues: { nodes: [{ number: 9003 }] } } } }), "no pageInfo"],
+    [
+      "a later page that says there is more and gives no cursor",
+      () => ({ repository: { milestone: { issues: { pageInfo: { hasNextPage: true, endCursor: null }, nodes: [{ number: 9003 }] } } } }),
+      "no usable endCursor",
+    ],
+  ];
+  for (const [name, laterPage, reason] of refused) {
+    test(`${name} is UNMEASURED with the refusal exit, names the milestone, and reads no issue`, async () => {
+      const b = board({
+        milestones: [{ title: "Convergence Phase 1", issues: [9001, 9002, 9003] }],
+        issues: none([9001, 9002, 9003]),
+        issuePage: 2,
+        laterPage,
+      });
+      const out = await main(FAMILY, { source: b.source, identity: ID });
+      expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+      expect(out.lines[0]).toContain("UNMEASURED");
+      expect(out.lines[0]).toContain("Convergence Phase 1");
+      expect(out.lines[0]).toContain(reason);
+      expect(b.issuePages).toHaveLength(1);
+      expect(b.asked).toEqual([]);
+    });
+  }
+
+  test("a full page on a milestone node with no number is UNMEASURED, and reads no issue", async () => {
+    const b = board({
+      milestones: [{ title: "Convergence Phase 1", issues: [9001, 9002, 9003] }],
+      issues: none([9001, 9002, 9003]),
+      issuePage: 2,
+    });
+    const real = b.source(REPO);
+    const source = (): HandEditsSource => ({
+      repoEvents: page => real.repoEvents(page),
+      graphql: async (q, v) => {
+        const r = (await real.graphql(q, v)) as { repository?: { milestones?: { nodes?: Record<string, unknown>[] } } };
+        for (const m of r.repository?.milestones?.nodes ?? []) delete m.number;
+        return r;
+      },
+    });
+    const out = await main(FAMILY, { source, identity: ID });
+    expect(out.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+    expect(out.lines[0]).toContain("UNMEASURED");
+    expect(out.lines[0]).toContain("Convergence Phase 1");
+    expect(b.issuePages).toEqual([]);
+    expect(b.asked).toEqual([]);
   });
 });
 
