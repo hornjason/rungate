@@ -443,8 +443,8 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     const flat = raw.replace(/#\s+/g, " ").replace(/\s+/g, " ");
     if (!flat.includes(FILE) || !flat.includes(CASE)) return "step 4 does not name the project-state currency case";
     if (!/origin\/main/.test(flat) || !/historyRef/.test(flat)) return "step 4 does not say why: a laptop reads origin/main, a release run reads the tree's own history (historyRef)";
-    const read = new RegExp(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}" bun test ${FILE.replace(/\./g, "\\.")}`);
-    if (!read.test(raw)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
+    const read = `GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}" bun test ${FILE}`;
+    if (!raw.includes(read)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
     if (!/4b's reader refuses/.test(flat)) return "step 4 does not say that step 4b's reader refuses the rehearsal if the case fails there";
     if (!/ANY OTHER red: stop and fix it before tagging/.test(flat)) return "step 4 no longer stops on any other red";
     return "";
