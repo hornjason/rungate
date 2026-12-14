@@ -91,12 +91,10 @@ ${CLOSE} 5 --repo a/b
   });
 });
 
-describe("#4105: a quoted cat heredoc is data", () => {
-  test("none: the body only writes prose to a file", () => {
-    expect(kind(`cat > /tmp/x.md <<'EOF'\n${CLOSE} 5 --repo a/b\n$(rm -rf x) \`y\`\nEOF`)).toBe("none");
-    expect(kind(`cat <<'EOF'\n${CLOSE} 5\nEOF\n`)).toBe("none");
-  });
+describe("#4105 (heredoc pass split to #4593): a cat heredoc is not read as data", () => {
   test.each([
+    `cat > /tmp/x.md <<'EOF'\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<'EOF'\n${CLOSE} 5\nEOF\n`,
     `cat > f <<'EOF'\nx\nEOF\n${CLOSE} 5 --repo a/b`,
     `cat > f <<EOF\n${CLOSE} 5 --repo a/b\nEOF`,
     `cat <<-'EOF'\n\tx\n\tEOF\n${CLOSE} 5 --repo a/b\nEOF`,
