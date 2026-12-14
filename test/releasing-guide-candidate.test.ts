@@ -58,6 +58,12 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(s).toMatch(/a final tagged from `main`\s+differs by whatever merged since the candidate/);
   });
 
+  test("a final reads its steps from origin/main's guide, not the worktree's candidate copy (#4570)", () => {
+    const s = section("The sequence");
+    expect(s).toContain("git show origin/main:docs/guides/RELEASING.md");
+    expect(s).toMatch(/never\s+from\s+the\s+copy\s+in\s+a\s+worktree\s+cut\s+at\s+the\s+candidate's\s+tag/);
+  });
+
   test("the final differs from the candidate only where the version is written", () => {
     const s = section(TWO_CUTS);
     expect(s).toContain("SUCCESS.md");
