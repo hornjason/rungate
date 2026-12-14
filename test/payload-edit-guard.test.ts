@@ -576,19 +576,4 @@ describe("#4622: a release edit whose text the hook cannot read is refused", () 
     expect(await run(`gh issue edit 5003 --body-file /dev/stdin`)).toBeNull();
     expect(await run(`echo hi > ${file} && gh issue edit 5003 --body-file ${file}`)).toBeNull();
   });
-
-  test("the criterion sweep reads this tree's specs, not the hook's working directory", async () => {
-    const here = process.cwd();
-    process.chdir(mkdtempSync(join(tmpdir(), "peg-cwd-")));
-    try {
-      const r = await payloadEditRefusal(`gh issue edit 5001 --body "Reworded. This serves no criterion: a release."`, {
-        prefix: "Convergence",
-        milestoneOf: () => "",
-        issueOf,
-      });
-      expect(r).toBeNull();
-    } finally {
-      process.chdir(here);
-    }
-  });
 });

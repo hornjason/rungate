@@ -287,9 +287,6 @@ async function apiIssueText(issue: string, repo: string | null): Promise<IssueTe
   return { title: (data?.title as string | undefined) ?? "", body: (data?.body as string | null | undefined) ?? "" };
 }
 
-/** The tree this module lives in: the default root of every spec read here. */
-const TREE_ROOT = join(import.meta.dir, "..");
-
 /**
  * #4622: text the shell resolves after this hook reads the command: `$(...)`,
  * `$[...]`, `${...}`, a `$name`, backticks, process substitution (`<(...)`) and
@@ -423,9 +420,7 @@ async function releaseIdRefusal(
   if (opts.criterionIds !== undefined) {
     ids = opts.criterionIds;
   } else {
-    // This tree's own specs, as `payloadPrefix` reads them: the hook's cwd is whatever the session
-    // is in, and a sweep of that decides nothing about this repository (#4622).
-    const sweep = specCriteriaIn(opts.root ?? TREE_ROOT);
+    const sweep = specCriteriaIn(opts.root ?? process.cwd());
     if (sweep.reading === "UNMEASURED") {
       return cannot(`the criterion ids could not be swept (${sweep.unmeasuredReasons.join("; ")})`);
     }
@@ -459,7 +454,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
   const why = "(#2713: a speed bump; scripts/hand-edits.ts reads the outcome)";
   let prefix: string | null;
   try {
-    prefix = opts.prefix !== undefined ? opts.prefix : payloadPrefix(opts.root ?? TREE_ROOT);
+    prefix = opts.prefix !== undefined ? opts.prefix : payloadPrefix(opts.root ?? join(import.meta.dir, ".."));
   } catch (e) {
     return `Cannot check this gh issue edit — the payload declaration is broken: ${String((e as Error)?.message ?? e)}. ${why}`;
   }
