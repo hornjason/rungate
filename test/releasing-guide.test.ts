@@ -12,6 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { isReleaseRun, RELEASE_REHEARSAL_WORKFLOW } from "../lib/live-board-items";
 
 const ROOT = join(import.meta.dir, "..");
 const GUIDE = readFileSync(join(ROOT, "docs/guides/RELEASING.md"), "utf-8");
@@ -422,5 +423,57 @@ describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASI
     const guide = GUIDE.replace(/narrow three-round route/g, "route");
     expect(guide).not.toBe(GUIDE);
     expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 9's note omits the owner's three-round waiver route");
+  });
+});
+
+describe("step 4 names the third case a final's laptop census can fail: project-state currency", () => {
+  const CASE = "no PR has landed since the last recorded session";
+  const FILE = "test/project-state-currency.test.ts";
+
+  function step4Text(guide: string): string {
+    const lines = sequenceBlock(guide);
+    const start = lines.findIndex((l) => l.startsWith("# 4. Census"));
+    const end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
+    return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+  }
+
+  /** What is wrong with step 4's treatment of the currency case, or "" when it is named, explained, re-read and still a stop. */
+  function currencyViolation(guide: string): string {
+    const raw = step4Text(guide);
+    const flat = raw.replace(/#\s+/g, " ").replace(/\s+/g, " ");
+    if (!flat.includes(FILE) || !flat.includes(CASE)) return "step 4 does not name the project-state currency case";
+    if (!/origin\/main/.test(flat) || !/historyRef/.test(flat)) return "step 4 does not say why: a laptop reads origin/main, a release run reads the tree's own history (historyRef)";
+    const read = new RegExp(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}" bun test ${FILE.replace(/\./g, "\\.")}`);
+    if (!read.test(raw)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
+    if (!/4b's reader refuses/.test(flat)) return "step 4 does not say that step 4b's reader refuses the rehearsal if the case fails there";
+    if (!/ANY OTHER red: stop and fix it before tagging/.test(flat)) return "step 4 no longer stops on any other red";
+    return "";
+  }
+
+  test("step 4 names the case, says why, gives the one-file read and keeps the stop", () => {
+    expect(currencyViolation(GUIDE)).toBe("");
+  });
+
+  test("the read's workflow name is the one isReleaseRun reads as the rehearsal", () => {
+    expect(isReleaseRun({ GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW })).toBe(true);
+    expect(isReleaseRun({})).toBe(false);
+  });
+
+  test("the guard can fail: dropping the case is caught", () => {
+    const mutant = GUIDE.split(CASE).join("a case");
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 does not name the project-state currency case");
+  });
+
+  test("the guard can fail: a changed workflow name in the read is caught", () => {
+    const mutant = GUIDE.replace(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}"`, 'GITHUB_WORKFLOW="CI"');
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 does not give the one-file read under the rehearsal's workflow name");
+  });
+
+  test("the guard can fail: a softened stop is caught", () => {
+    const mutant = GUIDE.replace(/ANY OTHER red: stop and fix it before tagging/, "ANY OTHER red: note it");
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 no longer stops on any other red");
   });
 });
