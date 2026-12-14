@@ -56,7 +56,7 @@ interface Fixture {
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
 const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
@@ -134,6 +134,8 @@ function run(
     runsFail?: boolean;
     /** The call that reads the review threads fails (#4347). */
     threadsFail?: boolean;
+    /** The call that reads the replies of each thread (the split reader) fails (#4625). */
+    splitReadFails?: boolean;
     /** The call that reads the head sha fails. */
     headFails?: boolean;
     /** The ledger holds no measured round for the head. */
@@ -222,6 +224,8 @@ case "$*" in
     echo '{"data":{}}' ;;
   *graphql*)
     ${opts.threadsFail ? 'echo "HTTP 502" >&2; exit 1' : ":"}
+    # #4625: the split reader's query (no isResolved) fails while the listing's own query is served.
+    ${opts.splitReadFails ? 'case "$*" in *isResolved*) ;; *) echo "HTTP 502" >&2; exit 1 ;; esac' : ":"}
     # #4449: GitHub serves a field only when the query names it, so databaseId is stripped unless the query asked.
     case "$*" in *databaseId*) strip=cat ;; *) strip="sed s/.databaseId.:[0-9]*,//g" ;; esac
     if [ -f "$D/posts.log" ]; then { ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; } | $strip; else $strip < "$D/before.json"; fi ;;
@@ -1006,6 +1010,82 @@ describe("ai-review-reply --split (#4305)", () => {
       const r = go(["--key", "2"]);
       expect(splitTargets(r.body ?? "")).toEqual(["4299"]);
       expect(replyDisposition(r.body ?? "")).not.toBe("UNDECLARED");
+    });
+  });
+
+  // #4625: --list names each --key choice, from the function the --key refusal reads, so the two cannot disagree.
+  describe("--list names the --key choices of a shared thread (#4625)", () => {
+    const keyFor = (summary: string) => `scripts/install-hooks.ts\u0000t:${SPLIT_LINE_TEXT}\u0000${summary}`;
+    const SUMMARIES = ["fix at the consumer not the producer", "an approach assessment", "fix at the brief not the producer", "handoff without a push target"];
+    const shared = (replies: Fixture["replies"] = []): Fixture => ({
+      ...thread(replies),
+      key: keyFor(SUMMARIES[0]!),
+      extraKeys: SUMMARIES.slice(1).map(keyFor),
+    });
+    const reworded = keyFor("a reworded guard point");
+    const marker = (keys: string[], login = "github-actions") => ({
+      body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=2 keys=${keys.map(k => Buffer.from(k, "utf8").toString("base64")).join(",")} -->\nRaised again`,
+      login,
+    });
+    /** The `<position>: <digest>` pairs the --key refusal names, read by sending a --key that matches nothing. */
+    const refusalChoices = (threads: Fixture[]) => {
+      const r = run([...SPLIT, "--key", "99"], { threads, issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.posts).toBe(0);
+      const names = /which holds \d+ \(([^)]*)\)/.exec(r.out)?.[1];
+      expect(names).toBeDefined();
+      return names!.split(", ");
+    };
+    const choiceLines = (out: string) => out.split("\n").filter(l => /^ {2}\d+: [0-9a-f]{12}/.test(l));
+
+    test("each choice of a four-key thread is one indented line: position, digest, the summary's first words", () => {
+      const r = run(["--list"], { threads: [shared()] });
+      expect(r.code).toBe(0);
+      const lines = r.out.trim().split("\n");
+      expect(lines).toEqual([
+        "T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply",
+        ...SUMMARIES.map((s, i) => `  ${i + 1}: ${findingId(keyFor(s))} ${s}`),
+        SPLIT_HINT,
+      ]);
+    });
+
+    test("the listed digests and positions are exactly the ones the --key refusal names, repeat-finding keys included", () => {
+      for (const threads of [[shared()], [shared([marker([reworded])])]]) {
+        const listed = choiceLines(run(["--list"], { threads }).out).map(l => l.trim().split(" ").slice(0, 2).join(" "));
+        expect(listed.length).toBe(threads[0]!.replies?.length ? 5 : 4);
+        expect(listed).toEqual(refusalChoices(threads));
+      }
+    });
+
+    test("a repeat-finding key recorded by the pipeline account is listed after the thread's own, with its digest", () => {
+      const r = run(["--list"], { threads: [shared([marker([reworded])])] });
+      expect(choiceLines(r.out)[4]).toBe(`  5: ${findingId(reworded)} a reworded guard point`);
+      expect(run(["--list"], { threads: [shared([marker([reworded], "someone-else")])] }).out).not.toContain(findingId(reworded));
+    });
+
+    test("--list --all lists them too, under the thread's index line", () => {
+      const r = run(["--list", "--all"], { threads: [shared()] });
+      expect(r.code).toBe(0);
+      expect(choiceLines(r.out).map(l => l.trim().split(" ")[1])).toEqual(SUMMARIES.map(s => findingId(keyFor(s))));
+    });
+
+    test("a thread with one choice prints as it did before: its line, no choice lines", () => {
+      const r = run(["--list"], { threads: [thread()] });
+      expect(r.out.trim().split("\n")).toEqual(["T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply", SPLIT_HINT]);
+    });
+
+    test("--split <N> --key <listed digest> posts with no refusal first", () => {
+      const listed = choiceLines(run(["--list"], { threads: [shared()] }).out)[2]!.trim().split(" ")[1]!;
+      const r = run([...SPLIT, "--key", listed], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.out).not.toContain("matches no finding");
+      expect(r.posts).toBe(1);
+      expect(r.body).toContain(`(finding ${listed})`);
+    });
+
+    test("when the replies cannot be read the thread's line says its choices are UNMEASURED, never a shorter list", () => {
+      const r = run(["--list"], { threads: [shared()], splitReadFails: true });
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).toMatch(/^ {2}choices UNMEASURED: /m);
+      expect(choiceLines(r.out)).toEqual([]);
     });
   });
 
