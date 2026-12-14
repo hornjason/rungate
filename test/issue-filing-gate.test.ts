@@ -1510,7 +1510,8 @@ describe("a refused filing does not ride through on a clean sibling", () => {
     expect(pair.reason, "and the refusal names the cap, never the clause count").toContain("cap is 1");
     // Two `runHook` spawns share this budget (#4596). Measured on an idle
     // laptop: this whole case 0.72-0.73 s warm (3 runs), so ~0.35 s a spawn;
-    // a bare cold spawn of the hook 2.8-3.3 s. Main's CI run 49192887994 timed
+    // a bare cold spawn of the hook 2.8-3.3 s (only the first spawn of a file
+    // run is cold, but a loaded runner can make both so). Main's CI run 49192887994 timed
     // this case out at 5,015 ms on a loaded runner. 15 s is 20x the warm case
     // and 2.3x two cold spawns, the budget FG-14 holds for its 8 spawns. The
     // other cases that spawn the hook twice or more carry it too.
@@ -5163,7 +5164,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const reserved = ledgerIntents().length;
     expect(reserved, "whoever got far enough reserved").toBeGreaterThanOrEqual(1);
     expect(reserved, "and nobody reserved twice").toBeLessThanOrEqual(2);
-  });
+  }, 15_000);
 
   test("FG-166: the second racer loses on its ORDINAL, not on the pre-read", async () => {
     // FG-165 spawns two real processes and cannot force the interleave: if
