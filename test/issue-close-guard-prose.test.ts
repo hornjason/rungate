@@ -93,6 +93,7 @@ describe("#4105: a quoted cat heredoc is data", () => {
   test.each([
     `cat > f <<'EOF'\nx\nEOF\n${CLOSE} 5 --repo a/b`,
     `cat > f <<EOF\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<-'EOF'\n\tx\n\tEOF\n${CLOSE} 5 --repo a/b\nEOF`,
     `bash <<'EOF'\n${CLOSE} 5 --repo a/b\nEOF`,
     `cat <<'EOF' | bash\n${CLOSE} 5 --repo a/b\nEOF`,
   ])("not none: %s", cmd => {

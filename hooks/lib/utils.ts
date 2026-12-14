@@ -223,7 +223,7 @@ function endsOutsideQuotes(prefix: string): boolean {
  * shell never runs, so a close spelled in it is prose. Anything after the terminator
  * line, an unquoted tag or any other command is not this form and is read as before.
  */
-const QUOTED_CAT_HEREDOC = /^(\s*cat(?:\s+>>?\s*[\w.\/~-]+)?\s+<<-?\s*'([A-Za-z_][A-Za-z0-9_]*)'[ \t]*\n)([\s\S]*)$/;
+const QUOTED_CAT_HEREDOC = /^(\s*cat(?:\s+>>?\s*[\w.\/~-]+)?\s+<<\s*'([A-Za-z_][A-Za-z0-9_]*)'[ \t]*\n)([\s\S]*)$/;
 function blankQuotedCatHeredoc(command: string): string {
   const m = QUOTED_CAT_HEREDOC.exec(command);
   if (!m) return command;
