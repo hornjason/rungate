@@ -628,7 +628,7 @@ describe("#4605 / SC-2625: a family milestone holding more than one page of issu
         { title: "Convergence Phase 2", issues: [9006] },
         { title: "Engine Phase 1 — not this family", issues: [9050, 9051, 9052] },
       ],
-      issues: none([...first, 9006]),
+      issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z")] }, ...none([...first.slice(1), 9006])],
       issuePage: 2,
     });
     const out = await main(FAMILY, { source: b.source, identity: ID });
