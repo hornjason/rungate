@@ -156,7 +156,9 @@ function run(
     const after = before.map((t, i) => {
       const given = argv[argv.indexOf("--thread") + 1] ?? "";
       // A numeric --thread is a comment id (#4449): the thread it sits on is the one that gains the reply.
-      const target = /^\d+$/.test(given) ? `T${Math.floor((Number(given) - 1000) / 10)}` : given;
+      // #4607: the same id as `r<id>` or `…#discussion_r<id>`.
+      const digits = /^(?:r|.*#discussion_r)?(\d+)$/.exec(given)?.[1];
+      const target = digits !== undefined ? `T${Math.floor((Number(digits) - 1000) / 10)}` : given;
       return `T${i}` === target && !opts.afterUnchanged
         ? {
             ...t,
@@ -542,6 +544,50 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(r.out).toContain("no thread 999999 on");
   });
 
+  // #4607: the spellings a PR page link and a ruling write: `r<id>` and `#discussion_r<id>`, alone or ending a PR URL.
+  test("r<id> of the opener posts the same body as the node id, on the same thread (#4607)", () => {
+    const byNode = run(["--thread", "T0", "--word", "Intentional", "--reason", "the cap is meant"]);
+    const byR = run(["--thread", `r${commentId(0, 0)}`, "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(byR.out).not.toContain("unexpected gh call");
+    expect(byR.code).toBe(0);
+    expect(byR.posts).toBe(1);
+    expect(byR.id).toBe("T0");
+    expect(byR.body).toBe(byNode.body);
+  });
+
+  test("a #discussion_r<id> URL for this repo and PR posts the same body on the same thread (#4607)", () => {
+    const byNode = run(["--thread", "T0", "--word", "Intentional", "--reason", "the cap is meant"]);
+    const url = `https://github.com/o/r/pull/7#discussion_r${commentId(0, 0)}`;
+    const byUrl = run(["--thread", url, "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(byUrl.out).not.toContain("unexpected gh call");
+    expect(byUrl.code).toBe(0);
+    expect(byUrl.posts).toBe(1);
+    expect(byUrl.id).toBe("T0");
+    expect(byUrl.body).toBe(byNode.body);
+    const fragment = run(["--thread", `#discussion_r${commentId(0, 0)}`, "--word", "Intentional", "--reason", "the cap is meant"]);
+    expect(fragment.posts).toBe(1);
+    expect(fragment.id).toBe("T0");
+  });
+
+  test("a URL for another PR or repo is refused naming both, and posts nothing (#4607)", () => {
+    const otherPr = run(["--thread", `https://github.com/o/r/pull/8#discussion_r${commentId(0, 0)}`, ...fixed]);
+    expect(otherPr.code).not.toBe(0);
+    expect(otherPr.posts).toBe(0);
+    expect(otherPr.out).toContain("o/r#8");
+    expect(otherPr.out).toContain("o/r#7");
+    const otherRepo = run(["--thread", `https://github.com/x/y/pull/7#discussion_r${commentId(0, 0)}`, ...fixed]);
+    expect(otherRepo.code).not.toBe(0);
+    expect(otherRepo.posts).toBe(0);
+    expect(otherRepo.out).toContain("x/y#7");
+  });
+
+  test("an r<id> no comment holds is refused with the value as typed (#4607)", () => {
+    const r = run(["--thread", "r999999", ...fixed]);
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("no thread r999999 on");
+  });
+
   test("when the re-read still lists the thread, it exits non-zero", () => {
     const r = run(["--thread", "T0", ...fixed], { afterUnchanged: true });
     expect(r.posts).toBe(1);
@@ -890,6 +936,55 @@ describe("ai-review-reply --split (#4305)", () => {
       }
     });
 
+    // #4589: the round's finding is a reworded re-raise whose key only the repeat-finding reply records (PR #4577's two blockers).
+    describe("a round re-raised the thread's finding in new words (#4589)", () => {
+      const reworded = keyFor("a reworded guard point");
+      const elsewhere = `scripts/install-hooks.ts\u0000t:const other = 1;\u0000a finding at another line`;
+      const marker = (keys: string[], round = 2, login = "github-actions") => ({
+        body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=${round} keys=${keys.map(k => Buffer.from(k, "utf8").toString("base64")).join(",")} -->\nRaised again`,
+        login,
+      });
+      const withMarker = (replies: Fixture["replies"]): Fixture => ({ ...four(), replies });
+
+      test("--key <position> on the body key is refused unposted, naming the digest the round's finding needs", () => {
+        const r = go(["--key", "1"], { threads: [withMarker([marker([reworded])])] });
+        expect(r.code).toBe(1);
+        expect(r.posts).toBe(0);
+        expect(r.out).toContain(findingId(reworded));
+        expect(r.out).toContain("round 2");
+      });
+
+      test("--key <digest of the repeat key> posts a reply naming that digest, and the gate demotes it", () => {
+        const digest = findingId(reworded);
+        const r = go(["--key", digest], { threads: [withMarker([marker([reworded])])] });
+        expect(r.out).not.toContain("matches no finding");
+        expect(r.code).toBe(0);
+        expect(r.posts).toBe(1);
+        expect(r.body).toContain(`split to #4299 (finding ${digest})`);
+        expect(r.out).toContain(`the reply names this finding by its digest ${digest}`);
+      });
+
+      test("a repeat key at another line, an older round's key, or another login's marker does not refuse a body key", () => {
+        const older = [marker([reworded], 2), marker([keyFor("the third round wording")], 3)];
+        // round 3 is the latest and holds a key at this anchor: refused; the older round's key alone never is
+        expect(go(["--key", "1"], { threads: [withMarker(older)] }).posts).toBe(0);
+        expect(go(["--key", "1"], { threads: [withMarker([marker([elsewhere])])] }).code).toBe(0);
+        expect(go(["--key", "1"], { threads: [withMarker([marker([reworded], 2, "someone-else")])] }).code).toBe(0);
+        expect(go(["--key", "1"], { threads: [withMarker([marker([reworded], 2), marker([elsewhere], 3)])] }).code).toBe(0);
+      });
+
+      test("--key <digest of the repeat key> also works when the pipeline account or github-actions[bot] wrote the marker", () => {
+        for (const login of [PIPELINE, "github-actions[bot]"]) {
+          const r = go(["--key", findingId(reworded)], { threads: [withMarker([marker([reworded], 2, login)])] });
+          expect([login, r.code, r.posts]).toEqual([login, 0, 1]);
+        }
+      });
+
+      test("a body key that is also the latest round's own key posts as before", () => {
+        expect(go(["--key", "1"], { threads: [withMarker([marker([keyFor(SUMMARIES[0]!)])])] }).code).toBe(0);
+      });
+    });
+
     test("without --key the thread is handled as at #4356: posted, and with no verifier none is demoted, exit non-zero", () => {
       const r = go([]);
       expect(r.code).toBe(1);
@@ -970,6 +1065,27 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(r.code).toBe(1);
     expect(r.posts).toBe(0);
     expect(r.out).toContain("no thread 999999 on");
+  });
+
+  // #4607
+  test("--thread r<id of the opener> posts the split reply the gate demotes, as the node id does", () => {
+    const byNode = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    const byR = run(["--thread", `r${commentId(0, 0)}`, ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(byR.out).not.toContain("unexpected gh call");
+    expect(byR.code).toBe(0);
+    expect(byR.posts).toBe(1);
+    expect(byR.id).toBe("T0");
+    expect(byR.body).toBe(byNode.body);
+    expect(gateReads([{ body: byR.body ?? "", login: PIPELINE }]).demote).toBe(true);
+  });
+
+  test("--split with a URL for another PR is refused naming both, and posts nothing (#4607)", () => {
+    const url = `https://github.com/o/r/pull/8#discussion_r${commentId(0, 0)}`;
+    const r = run(["--thread", url, ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("o/r#8");
+    expect(r.out).toContain("o/r#7");
   });
 });
 

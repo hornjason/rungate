@@ -1,7 +1,7 @@
 {
   "claims": [
     {
-      "owner": "w/4582-rg-w525",
+      "owner": "w/4600-rg-w530",
       "paths": [
         "package.json",
         "SUCCESS.md",
@@ -21,10 +21,9 @@
         ".github/workflows/intake.yml",
         ".github/workflows/specs-placed.yml"
       ],
-      "issue": 4582,
+      "issue": 4600,
       "pruned": [
-        ".claude/file-claims/w~4565-nuc-w280.json (#4565): its pull request merged",
-        ".claude/file-claims/w~4567-nuc-w278.json (#4567): its pull request merged"
+        ".claude/file-claims/w~4603-rg-w529.json (#4603): its pull request merged"
       ]
     }
   ]

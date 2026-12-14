@@ -42,6 +42,7 @@ import { dirname, join } from "path";
 import {
   MAX_EXPANDED_PATTERNS,
   ORDINARY_ROW_BYTES,
+  CONSUMER_BUDGET_SLACK,
   SURFACE_BUDGET_BYTES,
   SurfaceUnmeasured,
   WARN_AT_FRACTION,
@@ -54,6 +55,7 @@ import {
   ruleBody,
   rulePaths,
 } from "../scripts/check-instruction-surface";
+import { configuredSurfaceBudget } from "../lib/config-loader";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(REPO_ROOT, "scripts", "check-instruction-surface.ts");
@@ -476,8 +478,13 @@ describe("SC-2446: this repository is inside its own budget", () => {
      * a second constant would be two deciders that agree, and the mutation of
      * either would leave the other holding the case up.
      *
-     * 1.4 (was 1.35 until #4266 scoped rules and the peak fell to 46,395 against the unchanged
-     * consumer default of 64,000) is headroom for roughly two more rules of ordinary size. Raising
+     * The budget bounded is the one this tree is held to: its configured
+     * `instructionSurface.budgetBytes` (#4598 set 52,000 in
+     * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842), else the
+     * 64,000 consumer default. The ratio is CONSUMER_BUDGET_SLACK (1.35), as SC-2447's text says
+     * ("within 35%"); #4598 trimmed four rules and left the 64,000 default 65%
+     * above the peak, so this tree configures its own budget instead of
+     * relaxing the ratio. 1.35 is headroom for roughly two more rules of ordinary size. Raising
      * the budget to accommodate real growth stays legal and stays one visible
      * line in the diff; inflating it so it stops binding does not.
      */
@@ -485,11 +492,12 @@ describe("SC-2446: this repository is inside its own budget", () => {
     // governs. Binding it to the launch floor while the comparison was
     // against the peak would be the two-deciders shape in miniature.
     const measured = measureConcurrentLoad(REPO_ROOT).peakBytes;
-    const ceiling = Math.round(measured * 1.4);
+    const ceiling = Math.round(measured * CONSUMER_BUDGET_SLACK);
+    const held = configuredSurfaceBudget(REPO_ROOT) ?? SURFACE_BUDGET_BYTES;
     expect(
-      SURFACE_BUDGET_BYTES,
-      `the budget is ${SURFACE_BUDGET_BYTES} against a measured surface of ${measured}. A budget ` +
-        `more than 40% above what it governs is a number that cannot go red. Move a record into ` +
+      held,
+      `the budget is ${held} against a measured surface of ${measured}. A budget ` +
+        `more than 35% above what it governs is a number that cannot go red. Move a record into ` +
         `reference/ instead of raising it (#1009).`,
     ).toBeLessThanOrEqual(ceiling);
   });
@@ -948,6 +956,56 @@ describe("rulePaths reads both YAML spellings", () => {
         rulePaths(readFileSync(join(REPO_ROOT, e.file), "utf-8")).length,
         `${e.file} is excluded from the launch surface but declares no parseable globs`,
       ).toBeGreaterThan(0);
+    }
+  });
+});
+
+// ── #4598: the four largest rule bodies ──────────────────────────────────
+
+/**
+ * Written out, not derived: a list read back from the tree agrees with it by
+ * construction. These four loaded in nearly every worker session and were
+ * 32,674 bytes together on 2026-12-14 (agent-workbench #681, `worker-context`).
+ */
+const LARGEST_RULES = [
+  "self-referential-tests.md",
+  "checks-must-be-able-to-fail.md",
+  "harness-managed.md",
+  "parallel-sessions.md",
+];
+const LARGEST_RULES_BUDGET_BYTES = 20_000;
+
+/** Section names that code, tests and rules cite; a rename needs every citation changed with it. */
+const CITED_SECTIONS: Record<string, string[]> = {
+  "self-referential-tests.md": ["## Tier 1", "## Tier 2", "Cannot find module", "## If you are writing one of these"],
+  "checks-must-be-able-to-fail.md": [
+    "Fail-open error handling", "A detector narrower than what it detects", "Assertions that hold vacuously",
+    "Two deciders that agree", "A case that goes green under the WRONG fix",
+    "Green on the exit code, witnessing the wrong mechanism", "A battery that varies one axis",
+    "## For a script whose job is to exit non-zero", "## For a gate check, where the guard is itself a test",
+    "prove it fails", "watch it go red", "Seven shapes to watch for",
+  ],
+  "harness-managed.md": ["| File | Strategy |", "`.github/workflows/ai-review.yml`"],
+  "parallel-sessions.md": ["## Claim the issue before you write code", "## Pin the head when you merge"],
+};
+
+describe("#4598: the four largest rule bodies fit 20,000 bytes together", () => {
+  const body = (f: string) => ruleBody(readFileSync(join(REPO_ROOT, ".claude", "rules", f), "utf-8"));
+
+  test("together they measure at most LARGEST_RULES_BUDGET_BYTES", () => {
+    const sizes = LARGEST_RULES.map(f => [f, Buffer.byteLength(body(f))] as const);
+    const total = sizes.reduce((n, [, b]) => n + b, 0);
+    expect(total, `bodies are ${sizes.map(([f, b]) => `${f} ${b}`).join(", ")}; move a record to reference/ or docs/, never a rule statement`)
+      .toBeLessThanOrEqual(LARGEST_RULES_BUDGET_BYTES);
+  });
+
+  test("the cut kept the sections other files cite, so the budget is not met by emptying them", () => {
+    for (const f of LARGEST_RULES) {
+      const text = body(f);
+      expect(Buffer.byteLength(text), `${f} is implausibly small`).toBeGreaterThan(3_000);
+      for (const anchor of CITED_SECTIONS[f]) {
+        expect(text, `${f} lost the section or phrase "${anchor}", which is cited`).toContain(anchor);
+      }
     }
   });
 });

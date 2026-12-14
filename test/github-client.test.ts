@@ -65,6 +65,12 @@ class MockOctokit {
   }
 }
 
+// The real class, taken before the mock below replaces it. bun keeps a module
+// mock for the rest of the process, so the file's afterAll puts this back
+// (#4603): test/board-snapshot.test.ts builds a real Octokit, and in one
+// process after this file it got MockOctokit.
+const { Octokit: RealOctokit } = await import("@octokit/rest");
+
 // We need to mock the module
 mock.module("@octokit/rest", () => ({
   Octokit: MockOctokit,
@@ -97,6 +103,8 @@ describe("lib/github.ts", () => {
     else process.env.GITHUB_TOKEN = originalToken;
     process.env.PATH = originalPath;
     rmSync(noGhDir, { recursive: true, force: true });
+    // #4603: the module mock outlives the file; put the real class back.
+    mock.module("@octokit/rest", () => ({ Octokit: RealOctokit }));
   });
 
   // #3817: with both variables unset the client asks `gh auth token`. The
