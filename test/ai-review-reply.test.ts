@@ -890,6 +890,55 @@ describe("ai-review-reply --split (#4305)", () => {
       }
     });
 
+    // #4589: the round's finding is a reworded re-raise whose key only the repeat-finding reply records (PR #4577's two blockers).
+    describe("a round re-raised the thread's finding in new words (#4589)", () => {
+      const reworded = keyFor("a reworded guard point");
+      const elsewhere = `scripts/install-hooks.ts\u0000t:const other = 1;\u0000a finding at another line`;
+      const marker = (keys: string[], round = 2, login = "github-actions") => ({
+        body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=${round} keys=${keys.map(k => Buffer.from(k, "utf8").toString("base64")).join(",")} -->\nRaised again`,
+        login,
+      });
+      const withMarker = (replies: Fixture["replies"]): Fixture => ({ ...four(), replies });
+
+      test("--key <position> on the body key is refused unposted, naming the digest the round's finding needs", () => {
+        const r = go(["--key", "1"], { threads: [withMarker([marker([reworded])])] });
+        expect(r.code).toBe(1);
+        expect(r.posts).toBe(0);
+        expect(r.out).toContain(findingId(reworded));
+        expect(r.out).toContain("round 2");
+      });
+
+      test("--key <digest of the repeat key> posts a reply naming that digest, and the gate demotes it", () => {
+        const digest = findingId(reworded);
+        const r = go(["--key", digest], { threads: [withMarker([marker([reworded])])] });
+        expect(r.out).not.toContain("matches no finding");
+        expect(r.code).toBe(0);
+        expect(r.posts).toBe(1);
+        expect(r.body).toContain(`split to #4299 (finding ${digest})`);
+        expect(r.out).toContain(`the reply names this finding by its digest ${digest}`);
+      });
+
+      test("a repeat key at another line, an older round's key, or another login's marker does not refuse a body key", () => {
+        const older = [marker([reworded], 2), marker([keyFor("the third round wording")], 3)];
+        // round 3 is the latest and holds a key at this anchor: refused; the older round's key alone never is
+        expect(go(["--key", "1"], { threads: [withMarker(older)] }).posts).toBe(0);
+        expect(go(["--key", "1"], { threads: [withMarker([marker([elsewhere])])] }).code).toBe(0);
+        expect(go(["--key", "1"], { threads: [withMarker([marker([reworded], 2, "someone-else")])] }).code).toBe(0);
+        expect(go(["--key", "1"], { threads: [withMarker([marker([reworded], 2), marker([elsewhere], 3)])] }).code).toBe(0);
+      });
+
+      test("--key <digest of the repeat key> also works when the pipeline account or github-actions[bot] wrote the marker", () => {
+        for (const login of [PIPELINE, "github-actions[bot]"]) {
+          const r = go(["--key", findingId(reworded)], { threads: [withMarker([marker([reworded], 2, login)])] });
+          expect([login, r.code, r.posts]).toEqual([login, 0, 1]);
+        }
+      });
+
+      test("a body key that is also the latest round's own key posts as before", () => {
+        expect(go(["--key", "1"], { threads: [withMarker([marker([keyFor(SUMMARIES[0]!)])])] }).code).toBe(0);
+      });
+    });
+
     test("without --key the thread is handled as at #4356: posted, and with no verifier none is demoted, exit non-zero", () => {
       const r = go([]);
       expect(r.code).toBe(1);

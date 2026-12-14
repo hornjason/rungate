@@ -49,7 +49,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey, isRepeatMarkerAuthor, repeatKeysFromReplies } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import {
   SPLIT_NO_VERIFIER_NOTE,
@@ -75,6 +75,8 @@ interface SplitScope {
 interface SplitThread {
   id: string | null;
   keys: string[];
+  /** #4589: the keys the pipeline account's repeat-finding replies record, which are the round findings' own keys (a round re-raised the thread's finding in new words). */
+  repeatKeys: string[];
   /** Issue numbers named by a pipeline-account reply that names no digest. */
   named: string[];
   /** #4226: the pipeline-account reply texts that name each issue, so a reply's own `file:line` can be read. */
@@ -333,13 +335,15 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
     const replyTexts: Record<string, string[]> = {};
     const digested: Record<string, SplitScope> = {};
     let anyNamed = false;
+    const markerBodies: string[] = [];
     if (Array.isArray(node.replies)) {
       for (const r of node.replies) {
         if (r === null || typeof r !== "object") continue;
         const reply = r as { body?: unknown; login?: unknown };
+        if (typeof reply.login === "string" && typeof reply.body === "string" && isRepeatMarkerAuthor(reply.login, pipelineAccount)) markerBodies.push(reply.body);
         if (typeof reply.login !== "string" || !sameLogin(reply.login, pipelineAccount)) continue;
         if (typeof reply.body !== "string") continue;
-        // Each `split to #N` owns the text up to the next one, so a reply that
+                // Each `split to #N` owns the text up to the next one, so a reply that
         // names two issues does not hand each the other's quote.
         const marks = [...reply.body.matchAll(SPLIT_TO)];
         marks.forEach((m, i) => {
@@ -361,7 +365,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
       node.issues !== null && typeof node.issues === "object" && !Array.isArray(node.issues)
         ? (node.issues as SplitThread["issues"])
         : {};
-    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, replyTexts, digested, anyNamed, issues });
+    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, repeatKeys: repeatKeysFromReplies(markerBodies).all, named, replyTexts, digested, anyNamed, issues });
   }
   return threads;
 }
@@ -403,7 +407,8 @@ export function splitDemotionFromThreads(
     const ownDigest = findingId(key);
     for (const thread of threads) {
       const scope = thread.digested[ownDigest];
-      if (scope === undefined || !thread.keys.includes(key)) continue;
+      // #4589: or the key a repeat-finding reply recorded for a round that re-raised the thread's finding in new words.
+      if (scope === undefined || !(thread.keys.includes(key) || thread.repeatKeys.includes(key))) continue;
       mine.push({ thread: { ...thread, named: scope.named, replyTexts: scope.replyTexts }, byId: null, byDigest: ownDigest });
     }
     // #4089: an earlier round's thread at this finding's file and line text
@@ -511,7 +516,7 @@ export function splitDemotionFromThreads(
     // on a thread selected above is a split ATTEMPT; the caller prints the
     // reason of a refused one.
     const splitReplied =
-      threads.some(t => t.anyNamed && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
+      threads.some(t => t.anyNamed && (t.keys.includes(key) || t.repeatKeys.includes(key))) || mine.some(m => m.thread.named.length > 0);
     // #4437: one text for both refusals, so a single-key thread that misses never hides a shared thread that kept the key blocking.
     const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
     if (mine.length === 0) {
