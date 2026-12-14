@@ -4366,6 +4366,38 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(r3.writes[0].body).not.toContain(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX);
   });
 
+  test("AC-L18 (#4586): a split prior plus a small ordinary round keeps the whole window, written across parts again", () => {
+    // Rounds 1-4 small, round 5 over the limit (recorded across parts), round 6 small.
+    // The eviction loop used to fit every round to ONE comment, so round 6 collapsed the
+    // ledger to itself and DELETEd the parts: the whole-across-parts record lasted one round.
+    const smalls = ["a", "b", "c", "d"];
+    let list: { id: number; body: string }[] = [
+      { id: 5, body: windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }) },
+    ];
+    const run = (scenario: string) => {
+      const rig = oneRound(scenario);
+      const r = runPersist({ ...rig, list: list.map(asBot) });
+      expect(r.status, r.stderr).toBe(0);
+      list = afterWrites(list, r.writes).map((c) => ({ id: c.id, body: c.body }));
+      return r;
+    };
+    for (const s of smalls) run(s);
+    const big = "x".repeat(overLimit);
+    run(big);
+    const r6 = run("six");
+    expect(r6.stdout, "the round was refused").not.toContain("NOT recorded");
+    const sel = selectLedgerComment(list.map((c) => ({ ...c, login: AI_REVIEW_LEDGER_BOT_LOGIN, type: "Bot" })));
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    const reading = readLedger((sel as any).comment.body) as any;
+    const rounds = reading.rounds ?? reading.ledger?.rounds;
+    const scenarios = rounds.map((x: any) => x.findings[0]?.failure_scenario).filter(Boolean);
+    expect(scenarios, "the split round and every older round must still be held").toEqual([...smalls, big, "six"]);
+    expect(rounds, "the seeded round is held too").toHaveLength(smalls.length + 3);
+    // Still written across parts: the ledger comment names its parts and no part was deleted.
+    expect(r6.writes.some((w) => w.method === "DELETE"), "a part holding the window was deleted").toBe(false);
+    expect(r6.writes.some((w) => w.body.includes(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX))).toBe(true);
+  });
+
   test("AC-L18 (#4568): a prior ledger missing a part is NOT recorded over", () => {
     const first = oneRound("x".repeat(overLimit));
     const r1 = runPersist(first);
