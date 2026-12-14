@@ -682,7 +682,7 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     expect(closing).toBe("agent-test: 0 suites, 0 pass, 0 fail");
   }, 30_000);
 
-  // #3555 / CRC-A1: the run ends on a fenced block (the command on its first line, the closing line under it) that a
+  // #3555: for the criterion the pre-PR check reads, the run ends on a fenced block (the command on its first line, the closing line under it) that a
   // pull request body can carry as it prints, so pasting it is the least-effort way to show the output.
   const lastBlock = (out: string[]) => {
     const fences = out.map((l, i) => (l === "```" ? i : -1)).filter(i => i >= 0);
@@ -697,7 +697,7 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
       filesTotal: 1,
     }).filter(v => v.includes("CRC-A1"));
 
-  test("#3555: the run ends on a fenced block the CRC-A1 judge accepts as printed; a hand-typed summary with no command line does not", async () => {
+  test("#3555: the run ends on a fenced block the pre-PR evidence judge accepts as printed; a hand-typed summary with no command line does not", async () => {
     const [out] = await replay(["test/c.test.ts:", "(pass) c one [0.10ms]", "(pass) c two [0.10ms]", "", " 2 pass", " 0 fail", ""].join("\n"), 0);
     const block = lastBlock(out);
     expect(block, "the run ends on the block").toEqual(["```", "bun scripts/agent-test.ts", "agent-test: 1 suites, 2 pass, 0 fail (bun test)", "```"]);
