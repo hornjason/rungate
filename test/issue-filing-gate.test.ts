@@ -7700,6 +7700,51 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     expect(answered.outcome).toBe("UNMEASURED");
     expect(answered.reason).toBe(why);
   });
+
+  /**
+   * #4573: a release issue (RELEASING.md step 0) serves no criterion, and its
+   * final PR may not close an issue whose body names an unticked one
+   * (`releaseCarriers`). Its only remedy was a body edit the payload guard
+   * refuses on a phase-milestone issue, so the filing gate refuses the id up
+   * front. #4534 was a "Release X.Y.Z: …" naming an id beside another issue's number.
+   */
+  describe("FG-4573: a release issue names no criterion id", () => {
+    const RELEASE_IDS: CriterionReading = { reading: "MEASURED", ids: ["SC-2813", "CRC-B5"] };
+    const run = (title: string, b: string) =>
+      adjudicateFiling(
+        filingAttempts(`gh issue create --title ${JSON.stringify(title)} --body ${shellQuoted(b)}`)[0],
+        async () => measuredCorpus([]),
+        readBodyFile,
+        async () => UNRESOLVED_COMMENT_TARGET,
+        claimsIn(null),
+        RELEASE_IDS,
+      );
+    const RELEASE_TITLE = "Release 0.8.1: carries the zqxjCriterionProbe fixes since 0.8.0";
+
+    test("FG-4573a: a release body naming SC-2813 beside an issue number is REFUSED, quoting the line it wants", async () => {
+      const v = await run(RELEASE_TITLE, body("Claim 2. Carries #4080 (SC-2813) and nothing else."));
+
+      expect(v.outcome).toBe("REFUSE");
+      expect(v.refusal).toBe("MALFORMED");
+      expect(v.reason).toContain("SC-2813");
+      expect(v.reason).toContain("This serves no criterion: a release.");
+      expect(v.reason).toContain("RELEASING.md step 0");
+    });
+
+    test("FG-4573b CONTROL: the same release title saying it serves no criterion, naming no id, is ALLOWED", async () => {
+      const v = await run(RELEASE_TITLE, body("This serves no criterion: a release."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
+
+    test("FG-4573c CONTROL: a title that is not a release naming SC-2813 is read as before", async () => {
+      const v = await run(TITLE, body("It serves SC-2813: the routes."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
+  });
 });
 
 /**

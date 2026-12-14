@@ -61,7 +61,12 @@ export interface HandEditsSource {
 const MILESTONES_QUERY = `query($owner:String!,$name:String!,$after:String){
   repository(owner:$owner,name:$name){ milestones(first:100, after:$after, states:[OPEN,CLOSED]){
     pageInfo{ hasNextPage endCursor }
-    nodes{ title issues(first:100, states:[OPEN,CLOSED]){ pageInfo{ hasNextPage endCursor } nodes{ number } } } } } }`;
+    nodes{ number title issues(first:100, states:[OPEN,CLOSED]){ pageInfo{ hasNextPage endCursor } nodes{ number } } } } } }`;
+
+/** A family milestone's issues past its first page (#4605): GitHub caps `first` at 100, so the list is paged by cursor. */
+const MILESTONE_ISSUES_QUERY = `query($owner:String!,$name:String!,$milestone:Int!,$after:String){
+  repository(owner:$owner,name:$name){ milestone(number:$milestone){
+    issues(first:100, after:$after, states:[OPEN,CLOSED]){ pageInfo{ hasNextPage endCursor } nodes{ number } } } } }`;
 
 const ACTOR = "actor{ __typename login }";
 
@@ -113,12 +118,26 @@ async function readFamily(
       titles.add(title);
       const list = m.issues as { nodes?: Node[]; pageInfo?: unknown } | undefined;
       if (!Array.isArray(list?.nodes)) return { why: `milestone "${title}" carried no issue list` };
-      // A family milestone holding more than one page is refused, not cut:
-      // the issues past the page would be read as absent.
-      if (nextCursor(list.pageInfo).kind !== "done") {
-        return { why: `milestone "${title}" holds more issues than one page, so its list was not read to the end` };
-      }
       for (const i of list.nodes) if (typeof i.number === "number") issues.add(i.number);
+      // A list past its first page is read to its end, never cut: an issue
+      // past the page would be read as absent (#4605). Any page that cannot
+      // be read refuses the whole reading.
+      let more = nextCursor(list.pageInfo);
+      if (more.kind === "unreadable") return { why: `milestone "${title}": ${more.why}` };
+      if (more.kind === "more" && typeof m.number !== "number") {
+        return { why: `milestone "${title}" holds more than one page of issues and carried no number to ask for the rest` };
+      }
+      while (more.kind === "more") {
+        const later = (await src.graphql(MILESTONE_ISSUES_QUERY, { owner, name, milestone: m.number, after: more.cursor })) as {
+          repository?: { milestone?: { issues?: { nodes?: Node[]; pageInfo?: unknown } } | null };
+        };
+        const rest = later.repository?.milestone;
+        if (!rest) return { why: `milestone "${title}" was not in the answer for a later page of its issues` };
+        if (!Array.isArray(rest.issues?.nodes)) return { why: `milestone "${title}" carried no issue list on a later page` };
+        for (const i of rest.issues.nodes) if (typeof i.number === "number") issues.add(i.number);
+        more = nextCursor(rest.issues.pageInfo);
+        if (more.kind === "unreadable") return { why: `milestone "${title}": ${more.why}` };
+      }
     }
     const next = nextCursor(conn.pageInfo);
     if (next.kind === "done") break;
