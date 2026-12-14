@@ -1,4 +1,4 @@
-# generated-sha: 42470e8aa9471da1
+# generated-sha: f3d6b93a5caf9242
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1476,6 +1476,11 @@ jobs:
           api="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
 
           selected=""
+          carry_split=no
+          if ! carry_parts_acc=$(mktemp); then
+            carry_unmeasured "no temporary file could be created for the ledger's parts."
+          fi
+          trap 'rm -f "${carry_parts_acc}"' EXIT
           carry_page=1
           carry_read_complete=no
           while [ "${carry_page}" -le 20 ]; do
@@ -1490,14 +1495,21 @@ jobs:
               carry_unmeasured "the pull request's comments came back as something other than a JSON array on page ${carry_page}."
             fi
 
-            if ! page_selected=$(printf '%s' "${page_body}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then
+            if ! page_mine=$(printf '%s' "${page_body}" | jq -c --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
+              || ! page_selected=$(printf '%s' "${page_mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select((.body | startswith($pm) | not) and (.body | contains($m)))] | first // empty') \
+              || ! page_parts=$(printf '%s' "${page_mine}" | jq -c --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
+              || ! printf '%s\n' "${page_parts}" >> "${carry_parts_acc}"; then
               carry_unmeasured "the pull request's comments could not be searched for the ledger on page ${carry_page}."
             fi
 
-            if [ -n "${page_selected}" ]; then
+            if [ -n "${page_selected}" ] && [ -z "${selected}" ]; then
               selected="${page_selected}"
-              carry_read_complete=yes
-              break
+              if printf '%s' "${selected}" | jq -e --arg p '<!-- rungate:ai-review-ledger-parts:v1 ' '(.body | gsub("\r"; "") | split("\n")[1] // "") | startswith($p)' >/dev/null 2>&1; then
+                carry_split=yes
+              else
+                carry_read_complete=yes
+                break
+              fi
             fi
 
             if ! page_count=$(printf '%s' "${page_body}" | jq -r 'length'); then
@@ -1511,7 +1523,27 @@ jobs:
           done
 
           if [ "${carry_read_complete}" != yes ]; then
+            if [ "${carry_split}" = yes ]; then
+              carry_unmeasured "the ledger is split across comments and this pull request has more than 20 pages of comments, so its parts may lie past the bound this step stops at and the ledger is not whole."
+            fi
             carry_unmeasured "this pull request has more than 20 pages of comments and no ledger was found in them, so the history may be past the bound this step stops at."
+          fi
+
+          if [ "${carry_split}" = yes ]; then
+            if ! selected_body=$(printf '%s' "${selected}" | jq -r '.body') \
+              || ! assembled=$(jq -rn --arg body "${selected_body}" --slurpfile parts_file "${carry_parts_acc}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
+                def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+                ($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
+                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
+                | if $n < 2 then error("count") else . end
+                | if ([range(2; $n + 1)] | all(. as $k | [$ps[] | select(.k == $k and .n == $n)] | length == 1)) then
+                    ($body | chunk) + ([range(2; $n + 1) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))
+                    | $m + "\n" + $f + "json\n" + . + "\n" + $f + "\n"
+                  else error("parts") end
+              ' 2>/dev/null) \
+              || ! selected=$(printf '%s' "${assembled}" | jq -Rsc '{body: .}'); then
+              carry_unmeasured "the ledger is split across comments and one of its parts is missing, repeated or of another total, so the ledger is not whole. It is not being read as a shorter history."
+            fi
           fi
 
           if [ -z "${selected}" ]; then
