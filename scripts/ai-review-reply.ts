@@ -299,8 +299,8 @@ function choicesReader(args: { repo: string; pr: number }): (threadId: string | 
   let split: { threads: SplitReadThread[] } | { reason: string } | undefined;
   const account = readPipelineAccount(process.cwd());
   return threadId => {
-    if (account !== null) split ??= readSplitThreads(args.repo, args.pr);
-    return choiceLines(threadId, split ?? { reason: "not read" }, account);
+    split ??= readSplitThreads(args.repo, args.pr);
+    return choiceLines(threadId, split, account);
   };
 }
 
@@ -440,11 +440,15 @@ function choiceLines(
   split: { threads: SplitReadThread[] } | { reason: string },
   account: string | null,
 ): string[] {
-  if (account === null) return ["  choices UNMEASURED: board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart"];
   if (!("threads" in split)) return [`  choices UNMEASURED: the replies were not read (${split.reason})`];
   const thread = split.threads.find(t => t.id === threadId);
   if (thread === undefined) return [`  choices UNMEASURED: thread ${threadId ?? "(no id)"} was not in the replies read`];
-  const found = findingChoices(thread, account);
+  // Without the pipeline account no reply can be told from a repeat-finding marker, so only a thread with no
+  // reply at all has choices that are known: its body's keys.
+  if (account === null && thread.replies.length > 0) {
+    return ["  choices UNMEASURED: board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart"];
+  }
+  const found = findingChoices(thread, account ?? "");
   // A thread whose own key does not reproduce is refused by `--split` whatever `--key` says: it offers no choice to list.
   if ("reason" in found) return [];
   if (found.choices.length < 2) return [];

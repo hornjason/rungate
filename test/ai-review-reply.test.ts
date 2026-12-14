@@ -12,7 +12,7 @@
  * exercised and not assumed.
  */
 
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -134,6 +134,8 @@ function run(
     runsFail?: boolean;
     /** The call that reads the review threads fails (#4347). */
     threadsFail?: boolean;
+    /** Where the script runs; a folder with no config has no pipeline account (#4625). */
+    cwd?: string;
     /** The call that reads the replies of each thread (the split reader) fails (#4625). */
     splitReadFails?: boolean;
     /** The call that reads the head sha fails. */
@@ -245,8 +247,8 @@ esac
 `;
     writeFileSync(join(dir, "gh"), stub);
     chmodSync(join(dir, "gh"), 0o755);
-    const r = spawnSync("bun", ["scripts/ai-review-reply.ts", "--repo", "o/r", "--pr", "7", ...argv], {
-      cwd: ROOT,
+    const r = spawnSync("bun", [join(ROOT, "scripts/ai-review-reply.ts"), "--repo", "o/r", "--pr", "7", ...argv], {
+      cwd: opts.cwd ?? ROOT,
       encoding: "utf8",
       env: { ...process.env, ...opts.env, PATH: `${dir}:${process.env.PATH}` },
     });
@@ -1071,6 +1073,37 @@ describe("ai-review-reply --split (#4305)", () => {
     test("a thread with one choice prints as it did before: its line, no choice lines", () => {
       const r = run(["--list"], { threads: [thread()] });
       expect(r.out.trim().split("\n")).toEqual(["T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply", SPLIT_HINT]);
+    });
+
+    test("--list --all with a repeat key lists five choices; a one-key thread under --all prints no choice lines", () => {
+      const five = run(["--list", "--all"], { threads: [shared([marker([reworded])])] });
+      expect(choiceLines(five.out).length).toBe(5);
+      const one = run(["--list", "--all"], { threads: [thread()] });
+      expect(one.out.trim()).toBe("1 T0 scripts/install-hooks.ts:70 owes");
+    });
+
+    test("a key with no summary is listed by position and digest alone", () => {
+      const bare = `scripts/install-hooks.ts\u0000t:${SPLIT_LINE_TEXT}\u0000`;
+      const r = run(["--list"], { threads: [{ ...thread(), key: keyFor("one"), extraKeys: [bare] }] });
+      expect(choiceLines(r.out)).toEqual([`  1: ${findingId(keyFor("one"))} one`, `  2: ${findingId(bare)}`]);
+    });
+
+    describe("with no board.pipelineAccount configured", () => {
+      const empty = mkdtempSync(join(tmpdir(), "ai-review-reply-nocfg-"));
+      const ONE_LINE = "T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply";
+      test("a one-key thread with no reply prints as before; no UNMEASURED line", () => {
+        const r = run(["--list"], { threads: [thread()], cwd: empty });
+        expect(r.out.trim().split("\n")).toEqual([ONE_LINE, SPLIT_HINT]);
+      });
+      test("a thread that holds replies says its choices are UNMEASURED, since a repeat-finding reply cannot be told", () => {
+        const r = run(["--list"], { threads: [thread([{ body: "Raised again", login: "github-actions" }])], cwd: empty });
+        expect(r.out).toMatch(/^ {2}choices UNMEASURED: board\.pipelineAccount is not configured/m);
+      });
+      test("a shared thread with no reply still lists its body's keys", () => {
+        const r = run(["--list"], { threads: [shared()], cwd: empty });
+        expect(choiceLines(r.out).length).toBe(4);
+      });
+      afterAll(() => rmSync(empty, { recursive: true, force: true }));
     });
 
     test("--split <N> --key <listed digest> posts with no refusal first", () => {
