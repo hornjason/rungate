@@ -177,7 +177,7 @@ export interface FilterArm {
 }
 
 const asVotes = (real: number, k: number) =>
-  Array.from({ length: k }, (_, i) => ({ verifier: `verifier-${i + 1}`, real: i < real }));
+  Array.from({ length: k }, (_, i) => ({ verifier: `verifier-${i + 1}`, real: i < real, reason: "" }));
 
 export const FILTERS: readonly FilterArm[] = [
   {
