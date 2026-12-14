@@ -78,7 +78,7 @@
  */
 import { spawnSync } from "child_process";
 import { existsSync, readdirSync, readFileSync, statSync } from "fs";
-import { basename, join } from "path";
+import { basename, join, posix } from "path";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "./board-mirror";
 import { RELEASE_ISSUE_TITLE } from "./closing-reference-audit";
 import { createGitHubClient, getIssue } from "./github";
@@ -288,6 +288,51 @@ async function apiIssueText(issue: string, repo: string | null): Promise<IssueTe
 }
 
 /**
+ * #4622: text the shell resolves after this hook reads the command: `$(...)`,
+ * `$[...]`, `${...}`, a `$name`, backticks, process substitution (`<(...)`) and
+ * brace expansion (`{a,b}`, `{1..3}`). The grammar keeps the word's text, not
+ * what the shell will hand gh, and drops its quoting, so a single-quoted literal
+ * that looks like one is read as one too: a release edit may use --body-file.
+ */
+const SHELL_EXPANSION = /\$[(\[{A-Za-z_0-9@*#?!$-]|`|[<>]\(|\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}/;
+
+/** A body file gh reads from stdin by any name: `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/<pid>/fd/N`. */
+const STDIN_PATH = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:\d+|self|thread-self)\/fd\/\d+)$/;
+
+/** Every prefix of `Release X.Y.Z` that `RELEASE_ISSUE_TITLE` would still accept more text after. */
+const RELEASE_TITLE_HEAD = /^r(?:e(?:l(?:e(?:a(?:s(?:e(?:\s+(?:v?(?:\d+(?:\.(?:\d+(?:\.\d*)?)?)?)?)?)?)?)?)?)?)?)?$/i;
+
+/**
+ * Whether a title holding a shell expansion may become a release title: the
+ * text before its first expansion is empty, or begins a release title.
+ */
+function mayBecomeRelease(title: string): boolean {
+  const at = title.search(SHELL_EXPANSION);
+  const head = (at < 0 ? title : title.slice(0, at)).trimStart();
+  return head === "" || RELEASE_ISSUE_TITLE.test(head) || RELEASE_TITLE_HEAD.test(head);
+}
+
+/**
+ * Whether `path` is named in the command more often than the `gh issue edit`
+ * words that read it, so something else may write it. Best effort, as the
+ * module says: a name the shell assembles from pieces is not found. A relative
+ * path in a command that changes directory is read from a directory this hook
+ * is not in, so that is counted as written too.
+ */
+function writtenBySameCommand(path: string, command: string, edits: readonly BoardEdit[]): boolean {
+  const name = basename(path);
+  if (name === "") return false;
+  // Quotes and backslashes are dropped first: `c"d"`, `\cd` and `'cd'` run the same builtin.
+  const unquoted = command.replace(/["'\\]/g, "");
+  if (!path.startsWith("/") && /\b(?:cd|pushd)\s|\benv\s(?:\S+\s)*?-C|--chdir/.test(unquoted)) return true;
+  // `(?<=-F)` lets the attached short form (`-Fbody.md`) count as the use it is.
+  const named = new RegExp(`(?:(?<![\\w.-])|(?<=-F))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g");
+  const uses = (command.match(named) ?? []).length;
+  const reads = edits.filter(e => e.bodyFile !== null && basename(e.bodyFile) === name).length;
+  return uses > reads;
+}
+
+/**
  * #4584: the refusal for an edit that leaves a release issue's text naming a
  * criterion id it did not name before, or null. A release claims no criterion
  * (docs/guides/RELEASING.md step 0): its final PR is refused by
@@ -306,6 +351,8 @@ async function releaseIdRefusal(
   repo: string | null,
   opts: PayloadEditOptions,
   why: string,
+  command: string,
+  edits: readonly BoardEdit[],
 ): Promise<string | null> {
   if (edit.body === null && edit.bodyFile === null && edit.title === null) return null;
   const cannot = (reason: string) =>
@@ -316,11 +363,54 @@ async function releaseIdRefusal(
   } catch (e) {
     return cannot(`its title and body could not be read (${String((e as Error)?.message ?? e)})`);
   }
-  const title = edit.title ?? before.title;
   // A release by its title before or after the edit: a retitle must not hide the edit, and
   // an edit that makes the issue a release is read against no ids, as it names them all anew.
   const wasRelease = RELEASE_ISSUE_TITLE.test(before.title.trim());
+  // #4622: this hook reads the command before the shell runs it, so a title the shell expands
+  // is not the title gh receives. Where it is, or may become, a release, that is unreadable.
+  if (edit.title !== null && SHELL_EXPANSION.test(edit.title) && (wasRelease || mayBecomeRelease(edit.title))) {
+    return cannot(
+      `the new title \`${edit.title}\` holds a shell expansion, so the title gh receives could not be read ` +
+        `before the shell runs the command, and this issue is, or may become, a release`,
+    );
+  }
+  const title = edit.title ?? before.title;
   if (!wasRelease && !RELEASE_ISSUE_TITLE.test(title.trim())) return null;
+  if (edit.body !== null && SHELL_EXPANSION.test(edit.body)) {
+    return cannot(
+      "the new body holds a shell expansion (a substitution, a variable or a brace expansion), so the body gh " +
+        "receives could not be read before the shell runs the command; write it to a file first and pass --body-file",
+    );
+  }
+  if (edit.bodyFile !== null) {
+    const path = edit.bodyFile;
+    if (STDIN_PATH.test(posix.normalize(path))) {
+      return cannot(
+        `the new body \`${path}\` could not be read: it is stdin, which this hook cannot see before gh reads it; ` +
+          "write the body to a file first and pass --body-file <file>",
+      );
+    }
+    if (SHELL_EXPANSION.test(path)) {
+      return cannot(
+        `the new body file \`${path}\` holds a shell expansion, so the path gh opens could not be read ` +
+          "before the shell runs the command",
+      );
+    }
+    // The shell's directory is not known here, however the command spells a cd, so a relative path is
+    // read from a directory that may not be the one gh opens it in: refuse it rather than guess.
+    if (!path.startsWith("/")) {
+      return cannot(
+        `the new body file \`${path}\` is a relative path, which this hook cannot place before the shell runs ` +
+          "the command; pass an absolute --body-file path",
+      );
+    }
+    if (writtenBySameCommand(path, command, edits)) {
+      return cannot(
+        `the new body file \`${path}\` is named elsewhere in the same command, which may write it before gh ` +
+          "reads it, so its text could not be read; write it in an earlier command",
+      );
+    }
+  }
   let body = before.body;
   const written = edit.bodyFile ?? edit.body;
   if (written !== null) {
@@ -417,7 +507,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
         );
       }
       // #4584: outside the family, a release issue still may not gain a criterion id.
-      const release = await releaseIdRefusal(edit, issue, repo, opts, why);
+      const release = await releaseIdRefusal(edit, issue, repo, opts, why, command, edits);
       if (release !== null) return release;
     }
   }
