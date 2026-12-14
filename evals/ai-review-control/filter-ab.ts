@@ -123,6 +123,8 @@ export function parseLedgerVotes(pr: number, body: string): VotedFinding[] | nul
     return null;
   }
   if (typeof ledger !== "object" || ledger === null || !Array.isArray(ledger.rounds)) return null;
+  // A ledger that dropped earlier rounds is an incomplete population: unreadable, so the caller counts it.
+  if ((ledger as { truncated?: unknown }).truncated !== undefined && (ledger as { truncated?: unknown }).truncated !== 0) return null;
   const out: VotedFinding[] = [];
   for (const round of ledger.rounds as Record<string, unknown>[]) {
     if (typeof round !== "object" || round === null || !Array.isArray(round.findings)) continue;

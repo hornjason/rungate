@@ -102,6 +102,7 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
     expect(parseLedgerVotes(1, "```json\nnull\n```")).toBeNull();
     expect(parseLedgerVotes(1, ledgerBody({ rounds: [{ findings: [{ file: "a", votes: [null] }] }] }))).toEqual([]);
     expect(parseLedgerVotes(1, ledgerBody({ rounds: [] }))).toEqual([]);
+    expect(parseLedgerVotes(1, ledgerBody({ truncated: 2, rounds: [] }))).toBeNull();
   });
 
   test("the headline names the deployed filter's reading beside the population's", () => {
