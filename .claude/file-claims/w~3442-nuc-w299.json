@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/3442-nuc-w299",
+      "paths": [
+        "evals/ai-review-control/filter-ab.ts",
+        "evals/ai-review-control/filter-ab-corpus.json",
+        "test/crc-b6-filter-ab.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 3442,
+      "pruned": [
+        ".claude/file-claims/w~4586-rg-w532.json (#4586): its pull request merged",
+        ".claude/file-claims/w~4622-nuc-w296.json (#4622): its pull request merged"
+      ]
+    }
+  ]
+}
