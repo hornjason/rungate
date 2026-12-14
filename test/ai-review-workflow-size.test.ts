@@ -104,8 +104,12 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * binding test in test/ai-review-ledger-step.test.ts holds them to each other. With
  * main's 408_000 budget already taken, the merged file measured 414_325 bytes
  * on 2026-12-13 (`wc -c .github/workflows/ai-review.yml`).
+ *
+ * Moved from 416_000 to 418_000 by #4494: the carry step's `anchor_left_pr` adds
+ * 1_508 bytes to main's 414_992 (416_500 merged, 2026-12-14). The drop-rule
+ * program cannot shrink without losing an undecidable-case arm.
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 416_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 418_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
