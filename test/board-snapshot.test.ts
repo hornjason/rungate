@@ -21,6 +21,7 @@
  * real parser and asserts a board comes out.
  */
 import { describe, expect, test } from "bun:test";
+import { Octokit } from "@octokit/rest";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -33,6 +34,7 @@ import {
   REFUSAL_EXIT,
   main as boardSnapshotMain,
   readDeclaredWork,
+  readFailure,
   plannedByUnmergedAdr,
   criteriaOnMainOnly,
   type BoardSnapshotGitHub,
@@ -40,6 +42,7 @@ import {
   type ProducedSnapshot,
   unreadPlanNamesOpenIssue,
 } from "../scripts/board-snapshot";
+import { listMilestones } from "../lib/github";
 import type { GitRunner } from "../lib/spec-source";
 import {
   GIT_AMBIENT_CONFIG_PREFIX,
@@ -492,6 +495,57 @@ describe("the refusals, and whether the API was reached", () => {
       const snap = await emitted([at, "--prefix", "Fix", "--repo", "o/n"], gh);
       expect(snap.phases.map(p => p.milestoneState)).toEqual(["create", "create"]);
     });
+  });
+
+  // #4592: Octokit words a 5xx by its response body and an unanswered request as
+  // `Unable to connect…`; neither carries a status. The producer writes it.
+  test("#4592: Octokit's own failures on the milestones read lead with the status, or with no HTTP response", async () => {
+    const answers: { why: string; handler: () => Response | null; line: string }[] = [
+      { why: "a 502 HTML page", handler: () => new Response("<html>\n  <body>Bad Gateway</body>\n</html>\n", { status: 502 }), line: "milestones: HTTP 502: <html> <body>Bad Gateway</body> </html>. That is" },
+      { why: "a 500 JSON body", handler: () => Response.json({ message: "Server Error" }, { status: 500 }), line: "milestones: HTTP 500: Server Error. That is" },
+      { why: "a 503 with no body", handler: () => new Response(null, { status: 503 }), line: "milestones: HTTP 503. That is" },
+      { why: "nothing listening", handler: () => null, line: "milestones: no HTTP response: " },
+    ];
+    for (const a of answers) {
+      let baseUrl = "http://127.0.0.1:1";
+      const server = a.handler()
+        ? Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: a.handler as () => Response })
+        : null;
+      if (server) baseUrl = `http://127.0.0.1:${server.port}`;
+      const said: string[] = [];
+      const err = console.error;
+      try {
+        await withSpec(SPEC, async (_dir, at) => {
+          const { gh } = spy([]);
+          const real: BoardSnapshotGitHub = {
+            ...gh,
+            createClient: (() => new Octokit({ auth: "x", baseUrl, request: { retries: 0 } })) as unknown as BoardSnapshotGitHub["createClient"],
+            listMilestones,
+          };
+          console.error = (...m: unknown[]) => void said.push(m.join(" "));
+          expect(await boardSnapshotMain([at, "--prefix", "Fix", "--repo", "o/n"], real), a.why).toBe(REFUSAL_EXIT);
+        });
+      } finally {
+        console.error = err;
+        server?.stop(true);
+      }
+      expect(said.join("\n"), a.why).toContain(a.line);
+    }
+  });
+
+  test("#4592: readFailure leaves status-less errors alone and words a status-carrying one on one line", () => {
+    const rate = "gh: API rate limit exceeded for 192.0.2.1. (HTTP 403)";
+    expect(readFailure(new Error(rate))).toBe(rate);
+    const login = "To get started with GitHub CLI, please run:\n  gh auth login";
+    expect(readFailure(new Error(login)), "gh's multi-line text, as it is").toBe(login);
+    const withStatus = (m: string, status: number, response?: object) =>
+      Object.assign(new Error(m), { status, ...(response ? { response } : {}) });
+    expect(readFailure(withStatus("HTTP 403: Resource not accessible", 403, {})), "no second status").toBe("HTTP 403: Resource not accessible");
+    expect(readFailure(withStatus("x".repeat(500), 500, {}))).toBe(`HTTP 500: ${"x".repeat(200)}`);
+    expect(readFailure(withStatus("", 503, {}))).toBe("HTTP 503");
+    expect(readFailure(withStatus("Unable to connect.", 500))).toBe("no HTTP response: Unable to connect.");
+    expect(readFailure("a thrown string")).toBe("a thrown string");
+    expect(readFailure(Object.assign(new Error("GraphQL: bad field"), { status: undefined })), "no numeric status").toBe("GraphQL: bad field");
   });
 
   test("the arguments it cannot run without refuse, and none of them reaches the API", async () => {
