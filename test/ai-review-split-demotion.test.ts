@@ -1102,6 +1102,65 @@ describe("#4521: a split reply that names a finding's digest demotes that key on
   });
 });
 
+describe("#4589: a digest reply selects a key the thread's repeat-finding reply records, not only the keys its body holds", () => {
+  // PR #4577: the thread's body holds round 1's wording; round 2 re-raised it in new words, and the repeat-finding reply
+  // the carry step posted on that thread records the round's own key. The replay builds the round finding's key from the ledger.
+  const LINE_TEXT = "if (release_issue_title.test(attempt.title.trim())) {";
+  const lineText = () => LINE_TEXT;
+  const held = [finding({ summary: "round one wording of the guard point" }), finding({ summary: "round one wording of the waiver point" })];
+  const raised = finding({ summary: "round two wording of the guard point" });
+  const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
+  const issues = { "1125": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+  const repeat = (keys: string[], round = 2, login = ACCOUNT) => ({
+    body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=${round} keys=${keys.map(k => Buffer.from(k, "utf8").toString("base64")).join(",")} -->\nRaised again`,
+    login,
+  });
+  const split = (digest: string | null, login = ACCOUNT) => ({
+    body: `Intentional: split to #1125${digest === null ? "" : ` (finding ${digest})`} (${FILE}:${LINE}): ruled`,
+    login,
+  });
+  const text = (replies: Array<{ body: string; login: string }>) =>
+    JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: held.map(f => threadBody(f, keyOf(f))).join("\n\n---\n\n"),
+        replies: replies.map(r => ({ bot: false, ...r })),
+        issues,
+      },
+    ]);
+  const outcome = (replies: Array<{ body: string; login: string }>, f: Record<string, unknown> = raised, verifier?: (f: unknown, k: string) => boolean) =>
+    readAiReviewFindings(payload(f), undefined, null, null, undefined, null, splitDemotionFromThreads(text(replies), ACCOUNT, lineText, verifier)).outcome;
+
+  test("a reply naming the digest of the round finding's own key, recorded by the repeat reply, demotes it with no verifier", () => {
+    expect(outcome([repeat([keyOf(raised)]), split(findingId(keyOf(raised)))])).toBe("CLEAN");
+  });
+
+  test("a reply naming a digest of the thread's body key demotes that key, and not the round's reworded finding (the PR #4577 reading)", () => {
+    const replies = [repeat([keyOf(raised)]), split(findingId(keyOf(held[0]!)))];
+    expect(outcome(replies, held[0]!)).toBe("CLEAN");
+    expect(outcome(replies)).toBe("BLOCKED");
+  });
+
+  test("a repeat reply's key with no digest reply, or a digest reply with no repeat record, demotes nothing", () => {
+    expect(outcome([repeat([keyOf(raised)]), split(null)])).toBe("BLOCKED");
+    expect(outcome([split(findingId(keyOf(raised)))])).toBe("BLOCKED");
+  });
+
+  test("a repeat reply by another login records nothing, and a plain `split to #N` on a shared thread still demotes nothing with no verifier", () => {
+    expect(outcome([repeat([keyOf(raised)], 2, "someone-else"), split(findingId(keyOf(raised)))])).toBe("BLOCKED");
+    expect(outcome([repeat([keyOf(raised)]), split(null)], raised, undefined)).toBe("BLOCKED");
+    expect(outcome([split(null)], held[0]!)).toBe("BLOCKED");
+  });
+
+  test("the reply still needs an open issue quoting the line: a closed one blocks again", () => {
+    const closed = JSON.parse(text([repeat([keyOf(raised)]), split(findingId(keyOf(raised)))]));
+    closed[0].issues["1125"].state = "closed";
+    const r = readAiReviewFindings(payload(raised), undefined, null, null, undefined, null, splitDemotionFromThreads(JSON.stringify(closed), ACCOUNT, lineText));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+});
+
 describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 round 12), one condition at a time", () => {
   // The shape: the thread was posted at LINE under the old wording and split to #3876, whose body quotes LINE;
   // a later head moved the same line text to MOVED and the reviewer re-raised it in new words.
