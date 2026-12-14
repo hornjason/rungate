@@ -461,13 +461,12 @@ describe("#4421: an id written only after another issue's number is not this iss
     releaseCarriers("chore(release): 0.7.4 — x", new Map([[issue, release(body)]]), criteria);
 
   test("`- #<other> (<id>) reads ...` alone names no carrier, and the check passes", () => {
-    const body = "Carries:\n- #4300 (SC-12) reads the release issue\n- #4301 (SC-12, SC-13) reads two";
+    const body = "Serves no criterion: a release.\nCarries:\n- #4300 (SC-12) reads the release issue\n- #4301 (SC-12, SC-13) reads two";
     expect(carriersOf(4346, body)).toEqual([]);
     const run = (prBody: string) =>
       closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, prBody, 1, "o/r", "r", "chore(release): 0.7.4 — x");
-    // The release-carrier refusal is gone; the ordinary UNTICKED rule (unchanged, #4421) still reads the whole body.
-    expect(run("")?.kind).toBe("UNTICKED");
-    expect(run("Fixes #4346. This PR does not complete SC-12. This PR does not complete SC-13.")).toBeNull();
+    // #4427: the UNTICKED read applies the same strip, so an empty PR body passes.
+    expect(run("")).toBeNull();
   });
 
   test("the same id also named bare still makes the issue a carrier, and the check fails", () => {
@@ -490,6 +489,52 @@ describe("#4421: an id written only after another issue's number is not this iss
   test("only the id named after another issue is dropped; a bare id beside it stays", () => {
     const body = "- #4300 (SC-12) reads it\n- #4301 (SC-13, SC-12) reads it\nAlso SC-13.";
     expect(carriersOf(4346, body).map(c => c.ids)).toEqual([["SC-13"]]);
+  });
+});
+
+// #4427: the strip covers the UNTICKED and NO_CRITERION reads, and four spellings.
+describe("#4427: the release issue's other-issue ids are stripped at every read, in four spellings", () => {
+  const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
+  const TITLE = "chore(release): 0.7.4 — x";
+  const run = (issue: { title: string; body: string }, prBody = "") =>
+    closingRequirement(["package.json"], null, new Map([[4346, issue]]), criteria, prBody, 1, "o/r", "r", TITLE);
+  const SPELLINGS = ["#4300 (SC-12)", "#4300: SC-12", "#4300 — SC-12", "#4300 SC-12", "#4300 - SC-12, SC-13", "#4300 (SC-12, SC-13)"];
+
+  for (const spelling of SPELLINGS) {
+    test(`\`${spelling}\` on the release issue: no carrier, no UNTICKED, an empty PR body passes`, () => {
+      const release = { title: "Release 0.7.4", body: `Serves no criterion: a release.\n- ${spelling} reads it` };
+      expect(releaseCarriers(TITLE, new Map([[4346, release]]), criteria)).toEqual([]);
+      expect(run(release)).toBeNull();
+    });
+
+    test(`\`${spelling}\` on a non-release linked issue is read whole: still refused`, () => {
+      const other = { title: "Wire the parser", body: `Serves no criterion.\n- ${spelling} reads it` };
+      expect(run(other)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    });
+  }
+
+  test("the NO_CRITERION read is stripped too: a release issue naming only another issue's id answers nothing", () => {
+    const release = { title: "Release 0.7.4", body: "- #4300 (SC-12) reads it" };
+    expect(run(release)?.kind).toBe("NO_CRITERION");
+  });
+
+  test("a bare id beside the stripped mention is still UNTICKED on the release issue (the strip is not a blanket pass)", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 SC-12 reads it\nAlso SC-13." };
+    const f = closingRequirement(["package.json"], null, new Map([[4346, release]]), criteria, "", 1, "o/r", "r", "chore(deps): bump x");
+    // not a release PR: nothing is stripped, both ids read
+    expect(f?.kind).toBe("UNTICKED");
+    expect((f as { unticked: { ids: string[] }[] }).unticked[0]!.ids).toEqual(["SC-12", "SC-13"]);
+  });
+
+  test("a PR that is not a release reads the release-titled issue whole", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 (SC-12) reads it" };
+    const f = closingRequirement(["lib/x.ts"], null, new Map([[4346, release]]), criteria, "", 1, "o/r", "r", "feat: x");
+    expect(f?.kind).toBe("UNTICKED");
+  });
+
+  test("the issue's own number is not stripped", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4346: SC-12" };
+    expect(run(release)?.kind).toBe("RELEASE_CLOSES_CARRIER");
   });
 });
 
