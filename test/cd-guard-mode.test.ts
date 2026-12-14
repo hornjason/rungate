@@ -449,6 +449,31 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     expect(topLevelCdRewrite("cd /a && make && cd /b && make")).toBe("(cd /a && make && cd /b && make\n)");
   });
 
+  test("#4536: `cd <dir>; <cmd>` is rewritten with the first `;` turned into `&&`", () => {
+    expect(topLevelCdRewrite("cd /tmp; ls")).toBe("(cd /tmp && ls\n)");
+    expect(topLevelCdRewrite("cd /tmp ;ls")).toBe("(cd /tmp && ls\n)");
+    // only the FIRST separator changes; later ones stay as sent
+    expect(topLevelCdRewrite("cd /a; make; make test")).toBe("(cd /a && make; make test\n)");
+    expect(topLevelCdRewrite("cd /a; make | tee log; x && y")).toBe("(cd /a && make | tee log; x && y\n)");
+    expect(topLevelCdRewrite("cd /a; cat <<< hi")).toBe("(cd /a && cat <<< hi\n)"); // a here-string is not a heredoc
+    // a `&&` split by a continuation is still `&&`, so it rewrites
+    expect(topLevelCdRewrite("cd /a; make &\\\n& x")).toBe("(cd /a && make &\\\n& x\n)");
+  });
+
+  test("#4536: a failed cd in the `;` form stops the command, and the outer shell does not move", () => {
+    const start = tmp();
+    const rewritten = topLevelCdRewrite("cd /nonexistent-4536; pwd -P");
+    expect(rewritten).not.toBeNull();
+    const r = spawnSync("bash", ["-c", rewritten as string], { cwd: start, encoding: "utf-8" });
+    expect(r.status).not.toBe(0);
+    expect(r.stdout).toBe("");
+    const target = tmp();
+    const ok = topLevelCdRewrite(`cd ${target}; pwd -P`);
+    const r2 = spawnSync("bash", ["-c", `${ok}\npwd -P`], { cwd: start, encoding: "utf-8" });
+    expect(r2.status).toBe(0);
+    expect(r2.stdout.trim().split("\n")).toEqual([realpathSync(target), realpathSync(start)]);
+  });
+
   test("the rewritten command runs, and the outer shell does not move", () => {
     // Executed, not described: bash runs the rewrite and then prints its own
     // cwd. The inner pwd is the target; the outer pwd is where it started.
@@ -472,7 +497,28 @@ describe("#3039 — `cd <dir> && <cmd>` is rewritten into a subshell, not refuse
     for (const command of [
       "cd /tmp", // bare — the session would move and nothing follows
       "cd /tmp &&", // nothing to run
-      "cd /tmp; ls", // not `&&`
+      "cd /tmp;", // nothing after the `;`
+      "cd /tmp;  ", // only whitespace after the `;`
+      "cd /tmp;;ls", // would become `&& ;ls`, a syntax error
+      "cd /tmp; # c", // would become `&& # c`, a syntax error
+      "cd /tmp; ls || echo fallback", // would become (cd && ls) || echo: runs when cd fails (#4536 review)
+      "cd /tmp; ls && x || echo y",
+      "cd /tmp; ls; x || y", // a || ANYWHERE refuses: a newline after && or | or \\ continues the command
+      "cd /tmp; ls &&\nx || y",
+      "cd /tmp;\\\nls || y",
+      'cd "\\\nx;"; pwd', // a continuation inside the head: the first `;` is inside the quotes (#4536 review)
+      "cd /tmp;\\\n# c", // a continuation hides the `#` that would swallow the `&&` target
+      "cd /tmp; \\\n;ls",
+      'cd /tmp; cat <<E"O"F &&\nbody\nEOF\ntrue || echo FALLBACK\nE\n', // a delimiter read short hides a `||` (#4536 review)
+      "cd /tmp; cat <<EOF\nbody\nEOF",
+      "cd /tmp; ls |\\\n| echo y", // a `||` split by a continuation: the splitter joins it (#4562, #4564; #4536 round 5)
+      "cd /tmp; ls |\\\n|\\\n echo y",
+      "cd /tmp; ls &\\\n echo y", // a lone `&` after a continuation backgrounds the cd
+      "cd /tmp;\nmake clean || make all", // the && would join the next line (#4536 review, round 3)
+      "cd /tmp;\nsleep 1 & ls",
+      "cd /tmp\\\n; ls", // a continuation before the `;` would leave `cd /tmp\\ && ls` (#4536 review)
+      "cd /tmp; sleep 1 & ls", // would background the cd
+      "cd /tmp\nls", // a newline is not `;` (#4536 changes only `;`)
       "cd /tmp || ls",
       "ls && cd /tmp", // cd is not the head
       "pushd /tmp && ls",
@@ -596,6 +642,28 @@ describe("#4562 — splitTopLevel joins backslash-newline continuations", () => 
 
   test("a continuation inside single quotes is data and stays", () => {
     expect(splitTopLevel("echo 'a\\\nb' | cat").segments).toEqual(["echo 'a\\\nb' ", " cat"]);
+  });
+
+  test("a backslash at the end of a `#` comment does not continue the line (#4536 round 1)", () => {
+    const { segments } = splitTopLevel("ls # note \\\ncd /tmp && make");
+    expect(segments.map((s) => s.trim())).toContain("cd /tmp");
+    expect(topLevelCdRefusal("ls # note \\\ncd /tmp && make")).not.toBeNull();
+  });
+
+  test("a `(`, `<<`, quote or `$'` inside a `#` comment changes no state (#4536 round 2)", () => {
+    for (const comment of ["# (", "# <<EOF", "# it's", '# "', "# $'"]) {
+      const command = `ls ${comment}\ncd /tmp && make`;
+      expect(topLevelCdRefusal(command), command).not.toBeNull();
+    }
+  });
+
+  test("a `#` starts a comment after `(` or `>` but not after an escaped space (#4536 round 3)", () => {
+    // `(# c (`: a comment, so its `(` opens no second group and the `)` closes the first
+    expect(topLevelCdRefusal("(# c (\n)\ncd /tmp && make")).not.toBeNull();
+    // `a\ #b; cd /x`: the `#` is part of a word, so the `;` splits and the cd is seen
+    expect(topLevelCdRefusal("echo a\\ #b; cd /x")).not.toBeNull();
+    // an escaped backslash then a space: the space is real, so this `#` is a comment
+    expect(topLevelCdRefusal("echo a\\\\ # b; cd /x")).toBeNull();
   });
 
   test("an escaped backslash before a newline is not a continuation", () => {

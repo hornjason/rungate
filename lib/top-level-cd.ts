@@ -39,16 +39,10 @@
  *
  * ## KNOWN FALSE REFUSALS — the direction this is allowed to be wrong in
  *
- * A `#` comment is not parsed. `ls # cd /tmp` is allowed because `ls` is the
- * segment's first token, but a comment carrying a separator —
- * `make # fails; cd /x is not the fix` — splits and the tail reads as a
- * top-level `cd`. Both forms are asserted in `test/top-level-cd.test.ts`.
- *
- * Stripping comments would fix it and was deliberately not done: a `#` inside
- * `$(…)` on one line comments out the closing paren, so a stripper unbalances
- * the depth counter and a later top-level `cd` falls INSIDE the unclosed
- * subshell and is allowed. That trades a rare false refusal for a new
- * false-allow path, which is the wrong direction.
+ * A `#` comment at a word start is data to the end of its line (#4536): `ls # cd /tmp`
+ * and `make # fails; cd /x is not the fix` are both allowed, as bash reads them.
+ * Stripping comments was deliberately not done (a `#` inside `$(…)` would
+ * unbalance the depth counter); the splitter skips the comment text instead.
  *
  * ## WHAT THIS DOES NOT COVER
  *
@@ -253,9 +247,17 @@ export function splitTopLevel(command: string): TopLevelSplit {
   let pending: HeredocOpener[] = [];
   // Set when a body never met its terminator, or an opener's line never ended.
   const heredoc = { open: false };
+  let inComment = false;
 
   for (let i = 0; i < command.length; i++) {
     const ch = command[i];
+
+    // A `#` comment runs to the raw newline and is data: no paren, quote,
+    // heredoc opener or continuation inside it means anything (#4536 round 2).
+    if (inComment) {
+      if (ch !== '\n') { current += ch; continue; }
+      inComment = false;
+    }
 
     if (ch === '$' && command[i + 1] === '$' && !quote) {
       current += '$$'; // the PID: the second `$` never opens `$'...'`
@@ -318,6 +320,7 @@ export function splitTopLevel(command: string): TopLevelSplit {
       i++; // a backslash-newline continuation is removed by the shell, in double quotes too
       continue;
     }
+    if (ch === '#' && !quote && !inComment && atWordStart(current)) inComment = true;
 
     if (quote) {
       current += ch;
@@ -688,17 +691,57 @@ export function topLevelCdRefusal(command: unknown): CdRefusal | null {
  * deliberate — a trailing `#` comment or a heredoc terminator on the last
  * line would otherwise swallow it.
  *
+ * #4536: `cd <dir>; <rest>` is the same shape with `;` for `&&`. The first
+ * `;` is rewritten to `&&` (stricter than sent: a failed cd stops the first
+ * command after it; later ones run as sent), then it runs as above. A newline
+ * after the cd stays refused, as do `;;`, a comment or a backslash right after
+ * the `;`, a continuation inside the head, any heredoc opener, and a `||` or
+ * `&` anywhere after the cd (`&&` would bind it to the cd).
+ *
  * Returns null for everything else, and the caller refuses exactly as #992
- * did: a bare `cd` (its only purpose is to move the session), `;` or `||`
- * after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
+ * did: a bare `cd` (its only purpose is to move the session), `||` or a
+ * newline after the cd, a cd that is not the head, `pushd`/`popd`, unbalanced quotes,
  * parens or backticks, and a trailing line continuation. The direction this
  * may be wrong in is the module's: toward refusal.
  */
 export function topLevelCdRewrite(command: unknown): string | null {
   if (typeof command !== 'string' || /\\\s*$/.test(command)) return null;
   const { segments, separators, balanced } = splitTopLevel(command);
-  if (!balanced || separators[0] !== '&&' || !REWRITABLE_HEAD.test(segments[0])) return null;
+  if (!balanced || (separators[0] !== '&&' && separators[0] !== ';') || !REWRITABLE_HEAD.test(segments[0])) return null;
   if (segments.slice(1).join('').trim() === '') return null;
+  if (separators[0] === ';') {
+    // #4536: the first `;` becomes `&&`, so a failed cd stops the command
+    // instead of running the rest in the session's directory. The head is a
+    // verbatim prefix of the command (REWRITABLE_HEAD has no escapes), so the
+    // separator sits at segments[0].length.
+    const at = segments[0].length;
+    if (command[at] !== ';') return null;
+    // splitTopLevel drops a backslash-newline, so a continuation inside the head
+    // (`cd "\<nl>x;"; pwd`) shortens segments[0] and `at` lands on a `;` inside the quotes.
+    if (command.slice(0, at) !== segments[0]) return null;
+    const head = command.slice(0, at).trimEnd();
+    // A line continuation before the `;` (`cd d\<newline>;`) would lose its newline to the
+    // trim and leave `d\ ` escaping the joining space: refuse, as before.
+    if (head.endsWith('\\')) return null;
+    const rest = command.slice(at + 1).replace(/^[ \t]+/, '');
+    // `cd d;;ls` and `cd d; # c` would become a bash syntax error: refuse, as before.
+    // A backslash first (`cd d;\<nl># c`, `cd d; \<nl>;ls`) hides the `#` or `;` behind a continuation.
+    if (rest.startsWith(';') || rest.startsWith('#') || rest.startsWith('\\')) return null;
+    // A heredoc opener whose delimiter HEREDOC_OPENER reads short (`<<E"O"F`) leaves the scan
+    // skipping the wrong body and blind to a `||` after it: refuse any `<<` that is not `<<<`.
+    if (/(?<!<)<<(?!<)/.test(rest)) return null;
+    // `cd d;\nmake || x`: the `&&` would join the next line, and the scan below would stop
+    // at that newline without seeing the `||` after it. A newline right after the `;` is refused.
+    if (rest.startsWith('\n') || rest.startsWith('\r')) return null;
+    // `cd d; x || y` would become `(cd d && x) || y`, so y would run when the cd
+    // fails; `&` would background the cd. A newline after a trailing `&&`, `|` or `\`
+    // continues the command, so no scan can tell where it ends: a `||` or `&` ANYWHERE
+    // after the cd refuses the rewrite, as before.
+    for (const sep of separators.slice(1)) {
+      if (sep === '||' || sep === '&') return null;
+    }
+    return `(${head} && ${rest}\n)`;
+  }
   return `(${command}\n)`;
 }
 
@@ -810,4 +853,11 @@ export function cdGuardMode(env: NodeJS.ProcessEnv = process.env): CdGuardModeRe
   const v = raw.trim().toLowerCase();
   if (v === "warn" || v === "block" || v === "off") return { mode: v };
   return { mode: CD_GUARD_DEFAULT_MODE, unrecognised: raw };
+}
+
+/** True when the next character starts a word: after nothing, or an unescaped blank or `(`, `)`, `<`, `>`. */
+function atWordStart(current: string): boolean {
+  if (current === '') return true;
+  const m = current.match(/(\\*)[\s()<>]$/);
+  return m !== null && m[1].length % 2 === 0;
 }
