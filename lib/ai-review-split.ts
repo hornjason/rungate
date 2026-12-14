@@ -227,7 +227,7 @@ export function sameFindingQueries(
     const anchor = anchorOnlyKey(key);
     for (const thread of threads) {
       // #4634: a key a digest reply names is asked at this finding's file and line text, and only that key.
-      if (anchor !== null) {
+      if (anchor !== null && !thread.keys.includes(key)) {
         for (const { key: held } of digestNamedKeys(thread)) {
           if (held === key || anchorOnlyKey(held) !== anchor) continue;
           if (out.some(q => q.file === f.file && q.summary === f.summary && q.threadKey === held)) continue;
@@ -523,13 +523,15 @@ export function splitDemotionFromThreads(
     if (anchor !== null) {
       const { carries: _claim2, ...unclaimed2 } = finding as Record<string, unknown>;
       for (const thread of threads) {
-        const selectedBefore = mine.some(m => m.thread.keys === thread.keys);
+        // A key the thread holds was posted as its own finding: a digest naming ANOTHER key does not split it, and
+        // the reverse and pairwise ballots a shared thread needs (#4356) are not asked here. It keeps blocking.
+        if (thread.keys.includes(key)) continue;
         for (const { key: held, digest } of digestNamedKeys(thread)) {
           if (held === key || anchorOnlyKey(held) !== anchor) continue;
           const scope = thread.digested[digest]!;
           digestWeighed = true;
           if (verifier === undefined) {
-            if (!selectedBefore) notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the reply's digest ${digest} names a key at this file and line text, and ${SPLIT_NO_VERIFIER_NOTE}, so none is demoted (no verifier)`);
+            notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the reply's digest ${digest} names a key at this file and line text, and ${SPLIT_NO_VERIFIER_NOTE}, so none is demoted (no verifier)`);
             continue;
           }
           let confirmed = false;
@@ -539,7 +541,7 @@ export function splitDemotionFromThreads(
             confirmed = false; // a check that throws confirms nothing
           }
           if (confirmed) mine.push({ thread: { ...thread, named: scope.named, replyTexts: scope.replyTexts }, byId: null, byDigestCheck: digest });
-          else if (!selectedBefore) notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is the one the reply's digest ${digest} names (not confirmed)`);
+          else notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is the one the reply's digest ${digest} names (not confirmed)`);
         }
       }
     }

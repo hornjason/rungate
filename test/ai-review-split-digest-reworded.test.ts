@@ -140,8 +140,47 @@ describe("#4634: the split gate puts a reworded re-raise to the verifier against
     expect(yes.reason).toContain(dB);
   });
 
-  test("the verifier group is asked each omitted-criterion wording against both digest keys, and nothing else on that thread", () => {
+  test("a key the thread holds is not split by a digest that names another key, even beside a confirming verifier", () => {
+    // thread T holds omA and omB; the only reply names omA's digest; the round raises omB word for word
+    const text = JSON.stringify([
+      { id: "T3", isResolved: false, body: [omA, omB].map(f => threadBody(f, keyOf(f))).join("\n\n---\n\n"), replies: [digestReply(dA)], issues },
+    ]);
+    const asked: Array<[string, string]> = [];
+    const d = decide(text, omB, confirming(() => true, asked));
+    expect(d.demote).toBe(false);
+    expect(asked).toEqual([]);
+    expect(sameFindingQueries(text, ACCOUNT, [omB], lineText as never)).toEqual([]);
+    // control: the key the digest names is held by its own digest, and a reworded finding is asked against it
+    expect(decide(text, omA).demote).toBe(true);
+    expect(decide(text, om1, confirming(() => true)).demote).toBe(true);
+  });
+
+  test("a digest key weighed on a thread whose own-digest reply names a closed issue still earns its no-verifier note", () => {
+    // the round's key is only recorded by a repeat-finding reply; its own digest names closed #10; omB's names open #11
+    const repeat = {
+      bot: false,
+      login: "github-actions",
+      body: `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=2 keys=${Buffer.from(keyOf(om1), "utf8").toString("base64")} -->\nRaised again`,
+    };
+    const text = JSON.stringify([
+      {
+        id: "T4",
+        isResolved: false,
+        body: [omA, omB].map(f => threadBody(f, keyOf(f))).join("\n\n---\n\n"),
+        replies: [repeat, reply(`split to #10 (finding ${findingId(keyOf(om1))}) (${FILE}:${LINE})`), digestReply(dB)],
+        issues: { "10": { ...issues["4352"], state: "closed" }, "4352": issues["4352"] },
+      },
+    ]);
+    const d = decide(text, om1);
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain(SPLIT_NO_VERIFIER_NOTE);
+    expect(d.reason).toContain(dB);
+  });
+
+  test("the verifier group is asked each omitted-criterion wording against both digest keys, and nothing else", () => {
     const asked = sameFindingQueries(threads(), ACCOUNT, round8, lineText as never);
+    const allowed = new Set([omA, omB, multiHeld].map(summaryOf));
+    for (const q of asked) expect(allowed.has(q.heldSummary)).toBe(true);
     for (const f of [om1, om2, om3]) {
       for (const k of [omA, omB]) {
         expect(asked.some(q => q.summary === summaryOf(f) && q.threadKey === keyOf(k) && q.heldSummary === summaryOf(k))).toBe(true);
