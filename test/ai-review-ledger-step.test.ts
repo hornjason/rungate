@@ -4465,11 +4465,39 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     // 110,000 characters took 45 s with the first chunker (a reduce that copied its running chunk
     // per character), so a round past a few hundred KB outran the step. The same size must now
     // be cut in a few seconds.
+    // Mixed 1-, 2-, 3- and 4-byte characters, so that one lands across every read buffer jq has:
+    // jq 1.8.1's `-Rs` on stdin turned some of those into U+FFFD, and a length check does not see it.
+    const scenario = "aé日😀".repeat(60_000);
+    const rig = oneRound(scenario);
     const started = performance.now();
-    const r = runPersist(oneRound("é日".repeat(150_000)));
+    const r = runPersist(rig);
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).toContain("recorded WHOLE across");
     expect(performance.now() - started, "the chunker is too slow").toBeLessThan(25_000);
+    const sel = selectLedgerComment(ledgerComments(r, rig.list)) as any;
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    const read = readLedger(sel.comment.body) as any;
+    const rs = read.rounds ?? read.ledger?.rounds;
+    expect(rs.at(-1).findings[0].failure_scenario === scenario, "a character was changed in the cut").toBe(true);
+  }, 90_000);
+
+  test("AC-L18 (#4568): a continuation whose chunk quotes the LEDGER marker is not a second ledger", () => {
+    // Round 1 POSTs the continuation before it PATCHes the ledger comment, so a continuation that
+    // quotes the ledger marker is older than the ledger on a list read oldest-first.
+    const scenario = `${AI_REVIEW_LEDGER_MARKER}`.repeat(3) + "x".repeat(overLimit);
+    const first = oneRound(scenario);
+    const r1 = runPersist(first);
+    const after1 = ledgerComments(r1, first.list);
+    const cont = after1.find((c) => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX))!;
+    // The continuation FIRST in the list: the oldest match must still be the real ledger.
+    const list = [asBot(cont), ...after1.filter((c) => c.id !== cont.id).map(asBot)];
+    const r2 = runPersist({ ...oneRound("y".repeat(overLimit)), list });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).not.toContain("NOT recorded");
+    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes[1].url, "the ledger comment was not the one rewritten").toContain("/issues/comments/5");
+    const reader = list.map((c) => ({ id: c.id, body: c.body, login: AI_REVIEW_LEDGER_BOT_LOGIN, type: "Bot" }));
+    expect(selectLedgerComment(reader).status).toBe(AI_REVIEW_LEDGER_READ);
   }, 60_000);
 
   test("AC-L18 (#4568): the chunk size leaves room for a part's own wrapper under the limit", () => {

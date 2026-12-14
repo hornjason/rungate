@@ -14740,7 +14740,7 @@ while [ "\${ledger_page}" -le ${AI_REVIEW_LEDGER_MAX_PAGES} ]; do
   # filtered here, then the ledger and the continuation comments are both
   # picked out of THAT list.
   if ! page_mine=\$(printf '%s' "\${page_body}" | jq -c --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null)]') \\
-    || ! page_selected=\$(printf '%s' "\${page_mine}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' '[.[] | select(.body | contains(\$m))] | first // empty') \\
+    || ! page_selected=\$(printf '%s' "\${page_mine}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select((.body | startswith(\$pm) | not) and (.body | contains(\$m)))] | first // empty') \\
     || ! page_parts=\$(printf '%s' "\${page_mine}" | jq -c --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select(.body | startswith(\$pm)) | {id: .id, body: .body}]') \\
     || ! part_comments=\$(jq -nc --argjson a "\${part_comments}" --argjson b "\${page_parts}" '\$a + \$b'); then
     ledger_note "the pull request's comments could not be searched for the ledger on page \${ledger_page}, so this round was NOT recorded. Refusing to treat a failed search as an absent ledger."
@@ -15179,22 +15179,24 @@ if [ "\${split_needed}" = yes ]; then
   # Cut the ledger document into chunks at CHARACTER boundaries, each at most
   # ${AI_REVIEW_LEDGER_PART_CHUNK_BYTES} bytes, so that no chunk splits a multi-byte character (the API body
   # must be valid UTF-8) and the chunks joined back are the document byte for
-  # byte. The document is one line: jq -c escapes every newline.
-  if ! chunks=\$(printf '%s' "\${doc}" | jq -Rsc --argjson max ${AI_REVIEW_LEDGER_PART_CHUNK_BYTES} '
+  # byte. The document is read with --rawfile: jq 1.8.1's \`-Rs\` on stdin turns
+  # 2- and 4-byte characters that straddle its read buffer into U+FFFD.
+  part_dir=\$(mktemp -d) || part_dir=""
+  if [ -z "\${part_dir}" ]; then
+    ledger_note "no temporary directory could be created for the ledger's parts, so this round was not recorded."
+    rm -f "\${body_file}"
+    exit 0
+  fi
+  printf '%s' "\${doc}" > "\${part_dir}/doc"
+  if ! chunks=\$(jq -nc --rawfile d "\${part_dir}/doc" --argjson max ${AI_REVIEW_LEDGER_PART_CHUNK_BYTES} '
       def w: if . < 128 then 1 elif . < 2048 then 2 elif . < 65536 then 3 else 4 end;
-      explode as \$cs
+      \$d | explode as \$cs
       | [foreach \$cs[] as \$c ({n: 0, k: 0}; (\$c | w) as \$w | if .n + \$w > \$max then {n: \$w, k: (.k + 1)} else {n: (.n + \$w), k: .k} end; .k)] as \$ks
       | [\$cs, \$ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \\
     || ! part_total=\$(printf '%s' "\${chunks}" | jq -r 'length') \\
     || [ "\${part_total}" -lt 2 ]; then
     ledger_note "this round's entry alone renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
-    rm -f "\${body_file}"
-    exit 0
-  fi
-  part_dir=\$(mktemp -d) || part_dir=""
-  if [ -z "\${part_dir}" ]; then
-    ledger_note "no temporary directory could be created for the ledger's parts, so this round was not recorded."
-    rm -f "\${body_file}"
+    rm -rf "\${part_dir}" "\${body_file}"
     exit 0
   fi
   part=1

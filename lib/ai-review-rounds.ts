@@ -1562,6 +1562,8 @@ export function selectLedgerComment(
     if (c.login !== AI_REVIEW_LEDGER_BOT_LOGIN_NAME) continue;
     if (typeof c.body !== "string") continue;
     if (!c.body.includes(AI_REVIEW_LEDGER_COMMENT_MARKER)) continue;
+    // A continuation of a split ledger (#4568) may quote the marker in its chunk; it is not a second ledger.
+    if (c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)) continue;
     if (typeof c.id !== "number" || !Number.isInteger(c.id)) {
       return ledgerUnreadable(
         `a comment written by ${AI_REVIEW_LEDGER_BOT_LOGIN_NAME} carries the ledger ` +
