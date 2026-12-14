@@ -336,13 +336,17 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    test/cd-guard-mode.test.ts and test/evidence-portability.test.ts, one at a
 #    time with your own HOME (#3153). Any red there is this Mac's, not the tree's.
 
-# 5. Tag the SHA step 4b accepted, not whatever HEAD is now, and push the tag.
+# 5. Tag the SHA step 4b accepted (HEAD must be it, or no tag), and push the tag.
 #    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
 #    one first, so a missing or malformed marker means 4b did not accept: run 4b.
 ( set -euo pipefail
   cd "${WT:?}"
   SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
   [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
+  [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }
+  git diff --quiet HEAD || { echo "UNMEASURED: the worktree has uncommitted edits the guard would read: run 4b again, no tag"; exit 1; }
+  git fetch -q origin main --tags
+  bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z   # the guard release.yml runs after the push, read before it: a refusal exits here, no tag, no version spent
   git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
   git push origin vX.Y.Z
   rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
@@ -357,6 +361,15 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   gh issue comment <step-0 issue> -R hornjason/rungate \
     --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
     || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
+#    The preflight is `release.yml`'s own Preflight step, run here first (#4555):
+#    4b's rehearsal takes long enough for main to move, and a candidate whose base
+#    is behind main's workflows is refused only after its tag is pushed, which
+#    spends the version (v0.8.64-rc.0 was). No tag was made on a refusal, so nothing
+#    is spent. Read the guard's line: "behind origin/main's workflows" means bring
+#    the candidate's branch up to date with `git merge origin/main`, then run step
+#    4b again, because the accepted SHA changes. Any other line (the version is on
+#    the registry, the tag and package.json disagree, a final is not its soaked
+#    candidate's tree) is not cured by a merge: a final must never merge main.
 #    release.yml runs the full suite and a typecheck, then publishes. The comment
 #    is the release issue's only word between 4b's run URL and the PR, so a watch
 #    reading the issue sees the release going and not an hour of silence (#3894).
