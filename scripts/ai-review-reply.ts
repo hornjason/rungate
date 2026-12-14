@@ -354,7 +354,7 @@ export function resolveThreadId(thread: string, threads: readonly { id?: string 
 }
 
 const SPLIT_THREADS_QUERY =
-  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine comments(first:50){nodes{databaseId body author{login}}}}}}}}";
+  "query($owner:String!,$name:String!,$number:Int!,$cursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){reviewThreads(first:100,after:$cursor){pageInfo{hasNextPage endCursor}nodes{id path line originalLine comments(first:50){pageInfo{hasNextPage}nodes{databaseId body author{login}}}}}}}}";
 
 /** The same threads `readThreads` reads (same query shape), with the fields the split gate needs. */
 function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[] } | { reason: string } {
@@ -376,6 +376,7 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
     if (res?.errors || !Array.isArray(conn?.nodes)) return { reason: `no thread list on page ${page}` };
     for (const node of conn.nodes) {
       const comments: any[] = Array.isArray(node?.comments?.nodes) ? node.comments.nodes : [];
+      if (node?.comments?.pageInfo?.hasNextPage !== false) return { reason: `a thread on page ${page} has more than 50 comments, or its comment count was not read, so its later replies were not read` };
       if (comments.some(c => typeof c !== "object" || c === null)) return { reason: `a comment on page ${page} was null, so it was not read` };
       threads.push({
         id: typeof node?.id === "string" ? node.id : "",
