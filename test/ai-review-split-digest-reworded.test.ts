@@ -172,7 +172,9 @@ describe("#4634: the split gate puts a reworded re-raise to the verifier against
   });
 
   test("with no verifier the refusal carries the no-verifier note and the digest, so the replay runs the round in full", () => {
-    const d = decide(threads(), om1);
+    // only the digest thread, so the first thread's own plain-reply note cannot stand in for the digest's
+    const digestOnly = JSON.stringify(JSON.parse(threads()).slice(1));
+    const d = decide(digestOnly, om1);
     expect(d.demote).toBe(false);
     expect(d.reason).toContain(SPLIT_NO_VERIFIER_NOTE);
     expect(d.reason).toContain(dB);
