@@ -315,11 +315,19 @@ function mayBecomeRelease(title: string): boolean {
   return head === "" || RELEASE_ISSUE_TITLE.test(head) || RELEASE_TITLE_HEAD.test(head);
 }
 
-/** Whether `path` is named in the command more often than the `gh issue edit` words that read it, so something else may write it. */
+/**
+ * Whether `path` is named in the command more often than the `gh issue edit`
+ * words that read it, so something else may write it. Best effort, as the
+ * module says: a name the shell assembles from pieces is not found. A relative
+ * path in a command that changes directory is read from a directory this hook
+ * is not in, so that is counted as written too.
+ */
 function writtenBySameCommand(path: string, command: string, edits: readonly BoardEdit[]): boolean {
   const name = basename(path);
   if (name === "") return false;
-  const named = new RegExp(`(?<![\\w.-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g");
+  if (!path.startsWith("/") && /(?:^|[\s;&|(])(?:cd|pushd)\s/.test(command)) return true;
+  // `(?<=-F)` lets the attached short form (`-Fbody.md`) count as the use it is.
+  const named = new RegExp(`(?:(?<![\\w.-])|(?<=-F))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g");
   const uses = (command.match(named) ?? []).length;
   const reads = edits.filter(e => e.bodyFile !== null && basename(e.bodyFile) === name).length;
   return uses > reads;
