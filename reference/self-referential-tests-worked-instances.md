@@ -480,3 +480,7 @@ Same form as the rule's Tier 2 table: what trips it, what to edit.
 | a new MCP tool in a `workflows/*.js` prompt | grant it in `.claude/rungate/roles.json` |
 | a raw day stamp in `lib`,`scripts`,`gates`,`hooks`,`bin`,`test`,`workflows` | a justification comment |
 | a fixed in-repo scratch dir in a test; a file `.gitignore` also matches | `mkdtemp`; one or the other |
+| a computed anchor cutting `ship.js`; a fixed `.slice(at, at + N)` in `test/` | a string literal; `structuralCut`, `lib/source-slice.ts`: no exemption list |
+| a consumer's NAME in `lib/`,`gates/`,`scripts/` | remove the name; `CONSUMERS`, `test/anti.test.ts`, only shrinks |
+| a gate check test with no assertion / a new one / a new matcher handler | `WARN_TIER_CHECKS` (`lib/gate-check-audit.ts`, reason over 80 chars) / `config/check-registry.json` / `config/matcher-registry.json` |
+| a new file in `gates/` | `GATE_FILES`, `test/gate-contracts.test.ts` + per-gate SCs |

@@ -26,30 +26,26 @@ updated: 2026-10-21
 
 ## The shape
 
-Some tests assert a property of **this repository**: a census of citations, a
-list of files, a count of ticked criteria, two documents agreeing. They go red
-when your change is correct, in a file you never opened, because the tree
-moved. Read this before you add a file, doc or anchor, or rename anything.
-Worked records: `reference/self-referential-tests-worked-instances.md`.
+Some tests assert a property of **this repository** (a census of citations, a
+list of files, a count of ticked criteria) and go red when your change is
+correct, in a file you never opened. Read this before you add a file, doc or
+anchor, or rename anything. Worked records: `reference/self-referential-tests-worked-instances.md`.
 
 **`DRIFT-3` forbids the escape hatch.** An entry added to
 `.claude/conformity-allowlists.json` **fails the suite** (`lib/conformity.ts`
-diffs it against `origin/main`): for the orphan and untested-spec checks the
-only legal fix is to make something genuinely reference the new file. It also
-refuses entries main lacks, so another PR's merged *removal* can redden a
+diffs it against `origin/main`): the only legal fix is to make something
+genuinely reference the new file. A merged *removal* on main can redden a
 branch that is behind: merge `origin/main` before you debug.
 
 ## Tier 1 — tripped by adding ANY ordinary file
-
-Each fails with a bare `expect(...).toEqual([])` and no guidance.
 
 | Check | Fires when | Fix |
 |---|---|---|
 | `HYGIENE-3` orphaned files | a new top-level file in `specs/`, `scripts/` or `prompts/` is referenced nowhere | make something reference it, **not** the allowlist |
 | `HYGIENE-4` spec routing, `SC-1891` | a new `specs/*.md` | add a row to `.claude/rules/specs-routing.md` |
 | `DRIFT-2` untested specs | a new `testable: true` spec no test names | name the spec in a test |
-| `CLOSURE-1` / `CLOSURE-8` / `CLOSURE-14` | a published file imports, **`readFileSync`s** (`join(import.meta.dir, "..")` counts), or **tells the user to run** something outside `files[]` | add it to `package.json` `files[]` |
-| `Cannot find module` from a `/tmp/…mutant…` path | a new **`import`** in a file a mutation battery copies into an `mkdtemp` | teach the copier to carry it, or keep the file import-free (a mutant that fails to load is **green while witnessing nothing**) |
+| `CLOSURE-1` / `CLOSURE-8` / `CLOSURE-14` | a published file imports, **`readFileSync`s**, or **tells the user to run** something outside `files[]` | add it to `package.json` `files[]` |
+| `Cannot find module` from a `/tmp/…mutant…` path | a new **`import`** in a file a mutation battery copies into an `mkdtemp` | teach the copier to carry it, or keep the file import-free |
 
 ## Tier 2 — a hand-maintained list or number you must update
 
@@ -58,32 +54,27 @@ The constant is in the test file itself unless stated otherwise.
 | Tripped by | Edit |
 |---|---|
 | a doc gaining or losing a `path:NNN` citation | `.claude/line-citation-ratchet.json` |
-| a computed anchor cutting `ship.js`; a fixed `.slice(at, at + N)` in `test/` | a string literal; `structuralCut`, `lib/source-slice.ts`: no exemption list |
 | a new direct `.claude/rungate.json` read | `.claude/config-access-ratchet.json` |
 | ticking an SC with no coverage claim | `BANKED`, `test/ticked-sc-cover.test.ts` |
 | ticking a `(behavioral)` SC | add `.claude/behavioral-ratchet/<ID>.json` (issue, date, `unmeasured: true`, reason); unticking deletes it (#3957) |
 | ticking or unticking ANY SC | `UNCLAIMED_RATCHET` **and** `CLAIMED_UNBINDABLE`, `test/sc-binding-split.test.ts` (equalities: a fall fails too) |
 | an unqualified `SC-N` in a test | `CENSUS`, `test/sc-id-namespace.test.ts` |
-| a consumer's NAME in `lib/`,`gates/`,`scripts/` | remove the name; `CONSUMERS`, `test/anti.test.ts`, only shrinks |
-| a gate check test with no assertion / a new one / a new matcher handler | `WARN_TIER_CHECKS` (`lib/gate-check-audit.ts`, reason over 80 chars) / `config/check-registry.json` / `config/matcher-registry.json` |
-| a new file in `gates/` | `GATE_FILES`, `test/gate-contracts.test.ts` + per-gate SCs |
 | a new file the scaffold owns | `OWNED_FILES` in `lib/scaffold/owned-files.ts`; the table in `harness-managed.md` is generated from it, and a one-sided edit fails `test/scaffold-ownership.test.ts` |
 | a new hook | its `SC-` comment, `.claude/rungate/hooks.json`, `specs/HOOK-ARCHITECTURE-SPEC.md`, `.claude/settings.json` |
 
-Rarer Tier 2 rows (a `test.todo`, a doc with no criteria, a prompt that reads a doc, a new MCP tool, a day stamp, a scratch dir, an opaque write site, a `test/consumer-*.ts`, an undeclared writer) and Tier 3, agreements that trip on housekeeping: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows* (#4598) and *Tier 3* (#3041).
+Rarer Tier 2 rows (a `ship.js` anchor, a consumer NAME, a gate file or check test, a `test.todo`, a doc with no criteria, an MCP tool, a day stamp, a scratch dir, an opaque write site, a `test/consumer-*.ts`, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows* (#4598), *Tier 3* (#3041).
 
 ## What to run before you push
 
-No bare full suite: concurrent runs have killed this machine. Run your targeted
-paths **plus the census tests your change can trip**, derived, not remembered:
+No bare full suite. Run your targeted paths **plus the census tests your change
+can trip**, derived, not remembered:
 
 ```bash
 bun scripts/census-routing.ts          # the `bun test …` line for YOUR diff
 bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
-It reads the diff, not the file list (#990), and its line already carries
-`--timeout` (#4093); `bun scripts/agent-test.ts` reads it.
+It reads the diff (#990); its line carries `--timeout` (#4093); `bun scripts/agent-test.ts` reads it.
 
 | what you did | what to run |
 |---|---|
@@ -108,14 +99,12 @@ It reads the diff, not the file list (#990), and its line already carries
 | wrote the DA-owned session state (project-state.json, PROJECT-STATE.md, SUCCESS.md) | `test/closing-keywords.test.ts` `test/project-state-currency.test.ts` `test/project-state-shape.test.ts` `test/update-project-state.test.ts` `test/success-doc.test.ts` `test/distribution-standing.test.ts` `test/rule-lifecycle-spec.test.ts` `test/check-state-claims.test.ts` |
 | changed a key of the committed rungate config | every suite that reads the committed config and spells a key the diff changes — `bun scripts/census-routing.ts` names them |
 
-Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`), whose test
-compares the two both ways. It enforces nothing (#1004).
+Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`); it enforces nothing (#1004).
 
 ## If you are writing one of these
 
 Say what to do in the failure message through **`remedyMessage` from
 `lib/check-remedy.ts`** (#813), and add a Tier 1 check's row to
-`test/check-remedy.test.ts`. Related: `checks-must-be-able-to-fail.md`,
-`claiming-sc-coverage.md`, `harness-managed.md`.
+`test/check-remedy.test.ts`.
 
 **Cite a stable symbol, never a line number.**
