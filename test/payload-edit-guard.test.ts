@@ -541,7 +541,14 @@ describe("#4622: a release edit whose text the hook cannot read is refused", () 
       `printf x | tee ${file}; gh issue edit 5001 --body-file ${file}`,
       `cat > ${file} <<EOF\nCloses SC-9002\nEOF\ngh issue edit 5001 --body-file ${file}`,
       `cp other.md ./body.md && gh issue edit 5001 --body-file ${file}`,
-      // The attached short form is a read, not a hiding place for the write (review of #4622).
+    ]) {
+      expect(await run(cmd), cmd).toContain("named elsewhere in the same command");
+    }
+  });
+
+  test("a relative body-file is refused whatever the command does to the directory", async () => {
+    for (const cmd of [
+      `gh issue edit 5001 --body-file body.md`,
       `echo "Closes SC-9002" > body.md && gh issue edit 5001 -Fbody.md`,
       // A relative path after a cd is read from a directory this hook is not in.
       `cd ${dir} && gh issue edit 5001 --body-file body.md`,
@@ -552,7 +559,7 @@ describe("#4622: a release edit whose text the hook cannot read is refused", () 
       `\\cd ${dir} && gh issue edit 5001 --body-file body.md`,
       `'cd' ${dir} && gh issue edit 5001 --body-file body.md`,
     ]) {
-      expect(await run(cmd), cmd).toContain("named elsewhere in the same command");
+      expect(await run(cmd), cmd).toContain("relative path");
     }
   });
 

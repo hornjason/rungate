@@ -396,6 +396,14 @@ async function releaseIdRefusal(
           "before the shell runs the command",
       );
     }
+    // The shell's directory is not known here, however the command spells a cd, so a relative path is
+    // read from a directory that may not be the one gh opens it in: refuse it rather than guess.
+    if (!path.startsWith("/")) {
+      return cannot(
+        `the new body file \`${path}\` is a relative path, which this hook cannot place before the shell runs ` +
+          "the command; pass an absolute --body-file path",
+      );
+    }
     if (writtenBySameCommand(path, command, edits)) {
       return cannot(
         `the new body file \`${path}\` is named elsewhere in the same command, which may write it before gh ` +
