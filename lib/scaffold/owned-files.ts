@@ -321,7 +321,7 @@ export const OWNED_FILES: OwnedFile[] = [
     // from harness-wide templates on the next scaffold.
     path: ".claude/agents/*.md",
     strategy: "section-preserving",
-    customize: "Put mined rules under `## Project Constraints`; the rest is generated",
+    customize: "Put mined rules under `## Project Constraints`; the rest comes from `.claude/rungate/`",
     avoid: "Don't edit generated sections",
     sections: BRIEF_CONSTRAINTS_SECTION,
   },

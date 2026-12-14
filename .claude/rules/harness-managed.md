@@ -37,7 +37,7 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `.github/workflows/security-review.yml` | job-preserving | Only when `ci.codeql` is `true`; add jobs beside `analyze` | Don't edit `analyze` or add `paths` to its triggers |
 | `.github/workflows/rungate-upgrade.yml` | job-preserving | Only where `package.json` pins rungate; secret `RUNGATE_UPGRADE_TOKEN`; add jobs beside `complete-the-bump` | Don't edit `complete-the-bump` or push with `GITHUB_TOKEN` |
 | `.github/renovate.json` | regenerate | Nothing (ADR-031) | Don't edit |
-| `.claude/agents/*.md` | section-preserving | Put mined rules under `## Project Constraints`; the rest is generated | Don't edit generated sections |
+| `.claude/agents/*.md` | section-preserving | Put mined rules under `## Project Constraints`; the rest comes from `.claude/rungate/` | Don't edit generated sections |
 | `.claude/commands/dry-run.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `.claude/commands/board.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `.claude/commands/work-loop.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
