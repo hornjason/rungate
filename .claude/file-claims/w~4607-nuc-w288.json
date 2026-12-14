@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4607-nuc-w288",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4607,
+      "pruned": [
+        ".claude/file-claims/w~4605-nuc-w286.json (#4605): its pull request merged"
+      ]
+    }
+  ]
+}
