@@ -108,7 +108,7 @@ describe("#2713: a board write to a payload issue is refused", () => {
     expect(await decide("gh issue edit 2714 --body x")).toBeNull();
     expect(await decide("gh issue edit 100 --add-label x")).toBeNull();
     // No payload declared: the guard has nothing to protect.
-    expect(await payloadEditRefusal("gh issue edit 2655 --body x", { prefix: null, milestoneOf: lookup })).toBeNull();
+    expect(await payloadEditRefusal("gh issue edit 2655 --body x", { prefix: null, milestoneOf: lookup, issueOf: () => ({ title: "Plain issue", body: "" }) })).toBeNull();
   });
 
   test("an edit it cannot check is refused, not allowed", async () => {
@@ -423,6 +423,7 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     "5001": { title: "Release 1.2.3: ship it", body: "Cuts the release. This serves no criterion: a release." },
     "5002": { title: "Release 1.2.3: ship it", body: "Closes SC-9001 for the release." },
     "5003": { title: "Fix the widget", body: "Plain issue." },
+    "5004": { title: "Fix the gadget", body: "Closes SC-9001." },
   };
   const issueOf = (issue: string) => {
     if (!(issue in ISSUES)) throw new Error(`no issue ${issue}`);
@@ -469,6 +470,22 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     expect(await release(`gh issue edit 5003 --body "Closes SC-9002."`)).toBeNull();
     // A title edit that makes it a release is read by its new title.
     expect(await release(`gh issue edit 5003 --title "Release 2.0.0: x" --body "Closes SC-9002."`)).not.toBeNull();
+  });
+
+  test("a retitle does not hide the edit: either title being a release reads it (review of #4584)", async () => {
+    // Retitled away from a release while adding an id.
+    expect(await release(`gh issue edit 5001 --title "Prep" --body "Closes SC-9002"`)).not.toBeNull();
+    // Retitled into a release that already names an id: every id it names is new to a release.
+    expect(await release(`gh issue edit 5004 --title "Release 3.0.0: gadget"`)).toContain("SC-9001");
+    // CONTROL: a retitle of a non-release that stays one is read as before.
+    expect(await release(`gh issue edit 5004 --title "Fix the gizmo"`)).toBeNull();
+  });
+
+  test("a tree with no payload declaration still reads a release issue (review of #4584)", async () => {
+    const noPayload = (command: string) =>
+      payloadEditRefusal(command, { prefix: null, issueOf, criterionIds: ["SC-9001", "SC-9002"] });
+    expect(await noPayload(`gh issue edit 5001 --body "Closes SC-9002."`)).not.toBeNull();
+    expect(await noPayload(`gh issue edit 5003 --body "Closes SC-9002."`)).toBeNull();
   });
 
   test("a body it cannot read is refused for a release issue, not allowed", async () => {

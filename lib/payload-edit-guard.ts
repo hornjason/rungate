@@ -318,7 +318,10 @@ async function releaseIdRefusal(
     return cannot(`its title and body could not be read (${String((e as Error)?.message ?? e)})`);
   }
   const title = edit.title ?? before.title;
-  if (!RELEASE_ISSUE_TITLE.test(title.trim())) return null;
+  // A release by its title before or after the edit: a retitle must not hide the edit, and
+  // an edit that makes the issue a release is read against no ids, as it names them all anew.
+  const wasRelease = RELEASE_ISSUE_TITLE.test(before.title.trim());
+  if (!wasRelease && !RELEASE_ISSUE_TITLE.test(title.trim())) return null;
   let body = before.body;
   const written = edit.bodyFile ?? edit.body;
   if (written !== null) {
@@ -343,7 +346,7 @@ async function releaseIdRefusal(
     }
     ids = answerableIds(sweep);
   }
-  const had = new Set(criteriaNamedBy(before, ids));
+  const had = new Set(wasRelease ? criteriaNamedBy(before, ids) : []);
   const added = criteriaNamedBy({ title, body }, ids).filter(id => !had.has(id));
   if (added.length === 0) return null;
   return (
@@ -375,8 +378,8 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
   } catch (e) {
     return `Cannot check this gh issue edit — the payload declaration is broken: ${String((e as Error)?.message ?? e)}. ${why}`;
   }
-  if (!prefix) return null;
-  const family = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} Phase \\d+`);
+  // No payload: no milestone family to guard, but a release issue is still read (#4584).
+  const family = prefix ? new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} Phase \\d+`) : null;
   const milestoneOf = opts.milestoneOf ?? apiMilestone;
 
   for (const edit of edits) {
@@ -387,7 +390,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
       // An issue URL names its own repository, as gh reads it (#2719 review round 5).
       const repo = (url ? url[1] : null) ?? edit.repo ?? edit.envRepo;
       if (issue === null) return `Cannot check this gh issue edit — "${raw}" does not name an issue it can read. ${why}`;
-      const into = edit.milestones.find(m => family.test(m));
+      const into = edit.milestones.find(m => family?.test(m));
       if (into !== undefined) {
         return (
           `--milestone "${into}" moves #${issue} onto the payload board. A milestone set is a board write, and any ` +
@@ -395,9 +398,9 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
           `gh issue comment ${issue} --body-file <file>. ${why}`
         );
       }
-      let title: string;
+      let title = "";
       try {
-        title = await milestoneOf(issue, repo);
+        if (family !== null) title = await milestoneOf(issue, repo);
       } catch (e) {
         return (
           `Cannot check this edit of #${issue} — its milestone could not be read (${String((e as Error)?.message ?? e)}). ` +
@@ -405,7 +408,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
           `of the first two in the environment the hook runs in, or log gh in. ${why}`
         );
       }
-      if (family.test(title)) {
+      if (family?.test(title)) {
         return (
           `#${issue} is in "${title}", a payload issue. ${edit.flags.join(", ")} writes it (any flag but an assignee ` +
           `or the repository is read as a board write), and any board ` +
