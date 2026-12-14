@@ -424,6 +424,7 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     "5002": { title: "Release 1.2.3: ship it", body: "Closes SC-9001 for the release." },
     "5003": { title: "Fix the widget", body: "Plain issue." },
     "5004": { title: "Fix the gadget", body: "Closes SC-9001." },
+    "5005": { title: "Release 1.2.4: ship it", body: "This serves no criterion: a release." },
   };
   const issueOf = (issue: string) => {
     if (!(issue in ISSUES)) throw new Error(`no issue ${issue}`);
@@ -466,6 +467,11 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     expect(await release(`gh issue edit 5001 --add-assignee @me`)).toBeNull();
   });
 
+  test("the release issue's own `#<number> (<id>)` counts as naming the id, another issue's does not", async () => {
+    expect(await release(`gh issue edit 5005 --body "Cuts it. #5005 (SC-9002)"`)).toContain("SC-9002");
+    expect(await release(`gh issue edit 5005 --body "Cuts it. #4300 (SC-9002)"`)).toBeNull();
+  });
+
   test("CONTROL: an issue whose title is not a release is read as before", async () => {
     expect(await release(`gh issue edit 5003 --body "Closes SC-9002."`)).toBeNull();
     // A title edit that makes it a release is read by its new title.
@@ -491,6 +497,104 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
   test("a body it cannot read is refused for a release issue, not allowed", async () => {
     expect(await release(`gh issue edit 5001 --body-file ${join(dir, "absent.md")}`)).toContain("could not be read");
     expect(await release(`gh issue edit 5001 --body-file -`)).toContain("could not be read");
-    expect(await release(`gh issue edit 5001 --body-file /dev/stdin`)).toContain("not a regular file");
+    expect(await release(`gh issue edit 5001 --body-file /dev/stdin`)).toContain("stdin");
+  });
+});
+
+/**
+ * #4622: the hook reads the command before the shell runs it, so text the shell
+ * resolves afterwards is not text it read. On a release issue that is refused,
+ * with the reason naming what could not be read, and never admitted as if it
+ * named no id. Every refusal has a control: a non-release issue is read as today.
+ */
+describe("#4622: a release edit whose text the hook cannot read is refused", () => {
+  const dir = mkdtempSync(join(tmpdir(), "peg-unreadable-"));
+  const ISSUES: Record<string, { title: string; body: string }> = {
+    "5001": { title: "Release 1.2.3: ship it", body: "Cuts the release. This serves no criterion: a release." },
+    "5003": { title: "Fix the widget", body: "Plain issue." },
+  };
+  const issueOf = (issue: string) => ISSUES[issue];
+  const run = (command: string, root?: string) =>
+    payloadEditRefusal(command, { prefix: "Convergence", milestoneOf: () => "", issueOf, criterionIds: ["SC-9001", "SC-9002"], root });
+  const file = join(dir, "body.md");
+  writeFileSync(file, "Reworded. This serves no criterion: a release.");
+
+  test("an expanding --body is refused, naming the expansion", async () => {
+    for (const body of ['"Closes $(echo SC-9002)"', '"Closes ${ID}"', '"Closes `echo SC-9002`"', '"Closes $ID"', "Closes-{SC-9001,SC-9002}"]) {
+      const r = await run(`gh issue edit 5001 --body ${body}`);
+      expect(r, body).toContain("shell expansion");
+      expect(r!, body).toContain("could not be read");
+    }
+  });
+
+  test("a body-file read from stdin under any name is refused", async () => {
+    for (const path of ["-", "/dev/stdin", "/dev//stdin", "/dev/fd/0", "/proc/self/fd/0", "/proc/1234/fd/0"]) {
+      const r = await run(`gh issue edit 5001 --body-file ${path}`);
+      expect(r, path).toContain("it is stdin");
+    }
+    expect(await run(`gh issue edit 5001 --body-file - <<'EOF'\nCloses SC-9002\nEOF`)).toContain("it is stdin");
+  });
+
+  test("a body-file path the shell expands is refused", async () => {
+    for (const path of ['"$(mktemp)"', "<(echo hi)", '"$BODY"', "`mktemp`", "{a,b}.md"]) {
+      expect(await run(`gh issue edit 5001 --body-file ${path}`), path).toContain("holds a shell expansion");
+    }
+  });
+
+  test("a body-file the same command writes is refused", async () => {
+    for (const cmd of [
+      `echo "Closes SC-9002" > ${file} && gh issue edit 5001 --body-file ${file}`,
+      `printf x | tee ${file}; gh issue edit 5001 --body-file ${file}`,
+      `cat > ${file} <<EOF\nCloses SC-9002\nEOF\ngh issue edit 5001 --body-file ${file}`,
+      `cp other.md ./body.md && gh issue edit 5001 --body-file ${file}`,
+    ]) {
+      expect(await run(cmd), cmd).toContain("named elsewhere in the same command");
+    }
+  });
+
+  test("a relative body-file is refused whatever the command does to the directory", async () => {
+    for (const cmd of [
+      `gh issue edit 5001 --body-file body.md`,
+      `echo "Closes SC-9002" > body.md && gh issue edit 5001 -Fbody.md`,
+      // A relative path after a cd is read from a directory this hook is not in.
+      `cd ${dir} && gh issue edit 5001 --body-file body.md`,
+      `bash -c 'cd ${dir} && gh issue edit 5001 --body-file body.md'`,
+      `env -C ${dir} gh issue edit 5001 --body-file body.md`,
+      // A cd spelled with quotes or a backslash is the same builtin (review round 5 of #4622).
+      `c"d" ${dir} && gh issue edit 5001 --body-file body.md`,
+      `\\cd ${dir} && gh issue edit 5001 --body-file body.md`,
+      `'cd' ${dir} && gh issue edit 5001 --body-file body.md`,
+    ]) {
+      expect(await run(cmd), cmd).toContain("relative path");
+    }
+  });
+
+  test("CONTROL: an existing body file named once, or read by two edits, is admitted", async () => {
+    expect(await run(`gh issue edit 5001 --body-file ${file}`)).toBeNull();
+    expect(await run(`gh issue edit 5001 --body-file ${file}; gh issue edit 5001 --body-file ${file}`)).toBeNull();
+  });
+
+  test("an expanding --title is refused where the issue is, or may become, a release", async () => {
+    for (const cmd of [
+      `gh issue edit 5001 --title "Fix $(date)"`, // already a release
+      `gh issue edit 5003 --title "$T"`, // nothing literal rules a release out
+      `gh issue edit 5003 --title "Release 2.0.$(echo 1): x"`,
+      `gh issue edit 5003 --title "Rel$(echo ease) 2.0.0"`,
+      `gh issue edit 5003 --title "Release 2.0.$$: x"`, // the shell's PID
+      `gh issue edit 5003 --title "Release 2.0.$-: x"`, // the shell's flags
+    ]) {
+      const r = await run(cmd);
+      expect(r, cmd).toContain("holds a shell expansion");
+      expect(r!, cmd).toContain("is, or may become, a release");
+    }
+  });
+
+  test("CONTROL: a non-release issue is read as today", async () => {
+    expect(await run(`gh issue edit 5003 --title "Fix $(date)"`)).toBeNull();
+    expect(await run(`gh issue edit 5003 --title "Release notes for {a,b}"`)).toBeNull();
+    expect(await run(`gh issue edit 5003 --body "x $(date) \`y\` \${Z}"`)).toBeNull();
+    expect(await run(`gh issue edit 5003 --body-file -`)).toBeNull();
+    expect(await run(`gh issue edit 5003 --body-file /dev/stdin`)).toBeNull();
+    expect(await run(`echo hi > ${file} && gh issue edit 5003 --body-file ${file}`)).toBeNull();
   });
 });
