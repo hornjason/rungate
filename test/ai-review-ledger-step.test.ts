@@ -4496,6 +4496,27 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(rounds.map((x) => x.findings[0]?.failure_scenario?.[0]).filter(Boolean).sort()).toEqual(["x", "y"]);
   });
 
+  test("AC-L18 (#4568): a new split with the SAME total as the old is forced to a different one, so old part 1 never meets new parts", () => {
+    // The oldest round is the big one; the window cap drops it when round 13 arrives, so both splits hold three chunks.
+    const mk = (i: number, scenario?: string) => ({
+      at: `2026-10-24T00:00:${String(i).padStart(2, "0")}Z`, sha: `c${i}`, run: `old-${i}`, attempt: "1", round: i,
+      findings: scenario === undefined ? [] : [{ severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: scenario }],
+    });
+    const seed = [mk(1, "a".repeat(50_000)), ...[2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map((i) => mk(i))];
+    const first = { ...oneRound("y".repeat(overLimit)), list: [botComment(5, windowBody(seed, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))] };
+    const r1 = runPersist(first);
+    expect(r1.status, r1.stderr).toBe(0);
+    expect(r1.writes.find((w) => w.method === "PATCH")!.body).toContain(`${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/3 -->`);
+    const after1 = ledgerComments(r1, first.list);
+    const r2 = runPersist({ ...oneRound("z".repeat(overLimit)), list: after1.map(asBot) });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).not.toContain("NOT recorded");
+    const ledgerWrite = r2.writes.find((w) => w.method === "PATCH")!;
+    expect(ledgerWrite.body, "the new total equals the old one").toContain(`${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/4 -->`);
+    expect(r2.writes.filter((w) => w.method === "POST").length).toBe(3);
+    expect(scenariosOf(r2, after1).length).toBe(12);
+  }, 60_000);
+
   test("AC-L18 (#4568): a write that fails mid-sequence leaves the old ledger readable, and the next round is recorded", () => {
     const first = oneRound("x".repeat(overLimit));
     const r1 = runPersist(first);
