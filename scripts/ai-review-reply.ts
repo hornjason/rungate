@@ -386,6 +386,8 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
  */
 function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }): number {
   let args = given;
+  const foreign = foreignThreadUrl(args.thread, args.repo, args.pr);
+  if (foreign !== null) return refuse(foreign);
   const account = readPipelineAccount(process.cwd());
   if (account === null) return refuse("board.pipelineAccount is not configured, so no reply is trusted as a split and none is posted");
   const who = gh(["api", "user", "--jq", ".login"]);
@@ -409,8 +411,6 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
     return refuse(`#${args.split} was opened by ${String(issue?.user?.login ?? "(unknown)")}, not ${account}: the gate counts only a successor the pipeline account opened`);
   }
 
-  const foreign = foreignThreadUrl(args.thread, args.repo, args.pr);
-  if (foreign !== null) return refuse(foreign);
   const read = readSplitThreads(args.repo, args.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
   args = { ...args, thread: resolveThreadId(args.thread, read.threads) };

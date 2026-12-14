@@ -1078,6 +1078,15 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(byR.body).toBe(byNode.body);
     expect(gateReads([{ body: byR.body ?? "", login: PIPELINE }]).demote).toBe(true);
   });
+
+  test("--split with a URL for another PR is refused naming both, and posts nothing (#4607)", () => {
+    const url = `https://github.com/o/r/pull/8#discussion_r${commentId(0, 0)}`;
+    const r = run(["--thread", url, ...SPLIT.slice(2)], { threads: [thread()], issues: { "4299": openByPipeline } });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("o/r#8");
+    expect(r.out).toContain("o/r#7");
+  });
 });
 
 // #4305: --list on a head whose review ended failure is where a finding is split, so it must list.
