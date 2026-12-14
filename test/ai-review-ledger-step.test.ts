@@ -4484,7 +4484,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
   test("AC-L18 (#4568): a continuation whose chunk quotes the LEDGER marker is not a second ledger", () => {
     // Round 1 POSTs the continuation before it PATCHes the ledger comment, so a continuation that
     // quotes the ledger marker is older than the ledger on a list read oldest-first.
-    const scenario = `${AI_REVIEW_LEDGER_MARKER}`.repeat(3) + "x".repeat(overLimit);
+    const scenario = "x".repeat(overLimit) + `${AI_REVIEW_LEDGER_MARKER}`.repeat(3); // at the end: in the last chunk, the continuation
     const first = oneRound(scenario);
     const r1 = runPersist(first);
     const after1 = ledgerComments(r1, first.list);
