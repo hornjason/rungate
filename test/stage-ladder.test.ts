@@ -567,10 +567,14 @@ type GoalRun =
  * and gh's only (a missing login, a spent limit, a 401, 403, 429 or 5xx, an
  * unreachable host), never rungate's own text, so a regression in the read's
  * own code (a GraphQL field error, `has not wired this reading`) cannot pass
- * as a refusal. A refusal is a reading not taken, as a missing credential is.
+ * as a refusal. One exception, #4592: `no HTTP response` is rungate's own text,
+ * which `readFailure` in scripts/board-snapshot.ts writes only for an error
+ * carrying a numeric status and no response (Octokit's shape for a request
+ * nothing answered); a read's own fault carries no status and stays out. A
+ * refusal is a reading not taken, as a missing credential is.
  */
 const TRACKER_REFUSAL =
-  /^board-snapshot: UNMEASURED — could not read \S+'s (?:milestones|issues): .*(?:gh auth login|API rate limit exceeded|secondary rate limit|Bad credentials|\(?HTTP (?:401|403|429|5\d\d)\b\)?|error connecting to api\.github\.com)[^\n]*/m;
+  /^board-snapshot: UNMEASURED — could not read \S+'s (?:milestones|issues): .*(?:gh auth login|API rate limit exceeded|secondary rate limit|Bad credentials|\(?HTTP (?:401|403|429|5\d\d)\b\)?|error connecting to api\.github\.com|no HTTP response)[^\n]*/m;
 
 /** Run the goal's command within `budgetMs` and say which of six things came back. */
 function runGoal(cmd: string, budgetMs: number = GOAL_VERDICT_BUDGET_MS): GoalRun {
@@ -1272,6 +1276,26 @@ describe("the live plan", () => {
       expect(refused("gh: API rate limit exceeded for 192.0.2.1. (HTTP 403)").kind, "a 403 outside the producer's line").toBe("NO_VERDICT");
       expect(refused(`${prefix} issues: rungate has not wired this reading`).kind, "rungate's own text").toBe("NO_VERDICT");
       expect(runGoal(`echo "${four03}" >&2`, 5_000).kind, "a refusal on exit 0").toBe("NO_VERDICT");
+    });
+
+    test("#4592: the producer's status-led endings are TRACKER_REFUSED; Octokit's bare words and a line with no status are not", () => {
+      const prefix = "board-snapshot: UNMEASURED — could not read hornjason/rungate's";
+      const refused = (said: string) => runGoal(`echo "${said}" >&2; exit 1`, 5_000);
+      // The endings `readFailure` writes (scripts/board-snapshot.ts), with the producer's own tail.
+      const tail = ". That is not a repository with no milestones.";
+      for (const said of [
+        `${prefix} milestones: HTTP 502: <html> <body>Bad Gateway</body> </html>${tail}`,
+        `${prefix} milestones: HTTP 500: Server Error${tail}`,
+        `${prefix} milestones: HTTP 503${tail}`,
+        `${prefix} milestones: no HTTP response: Unable to connect. Is the computer able to access the url?${tail}`,
+        `${prefix} issues: no HTTP response: ${tail}`,
+      ]) {
+        expect(refused(said).kind, said).toBe("TRACKER_REFUSED");
+      }
+      // Without the producer's status the same errors say nothing a classifier can read.
+      expect(refused(`${prefix} milestones: Server Error${tail}`).kind, "Octokit's bare 500 text").toBe("NO_VERDICT");
+      expect(refused(`${prefix} milestones: Unable to connect. Is the computer able to access the url?${tail}`).kind, "no status written").toBe("NO_VERDICT");
+      expect(refused(`${prefix} milestones: GraphQL: Field 'nope' doesn't exist${tail}`).kind, "a read's own fault").toBe("NO_VERDICT");
     });
 
     test("the budget is one constant, and the goal case's own timeout leaves room for it", () => {
