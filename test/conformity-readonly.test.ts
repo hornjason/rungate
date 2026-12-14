@@ -10,8 +10,8 @@
  * Both parities reported 0 fail, so nothing surfaced it. The suite was not
  * hiding a failure; it was hiding whether 42 checks ran at all.
  *
- * Checkbox syncing still happens, deliberately, via the `posttest` hook in
- * package.json -> scripts/sync-sc-status.ts, which re-derives pass state
+ * Checkbox syncing is deliberate: scripts/sync-sc-status.ts, run on purpose (the
+ * `posttest` hook in package.json only reports, --dry-run, #4619), which re-derives pass state
  * independently rather than riding on a test run's in-memory bookkeeping.
  */
 import { test, expect, describe, afterAll } from "bun:test";

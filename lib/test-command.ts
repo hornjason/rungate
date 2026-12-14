@@ -40,7 +40,7 @@
  *    test`. That is the existing behaviour of `scanProject`, so this rung
  *    is a collapse rather than a new judgement — and `bun run test` would
  *    fire `pretest`/`posttest`, which on this repo means CI running
- *    `sync-sc-status.ts` and writing to the tree.
+ *    `sync-sc-status.ts --dry-run`, minutes of work that writes nothing (#4619).
  * 3. **`bun test`.** Unchanged for every consumer that declares neither.
  *
  * ## What this does NOT cover
