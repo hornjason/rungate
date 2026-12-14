@@ -4194,6 +4194,8 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // #4547: the three board workflows write a card in seconds, so on a
   // self-hosted `ci.runner` they queued behind every CI job. `ci.boardRunner`
   // places them apart; unset, they keep `ci.runner` and emit byte-identically.
+  // #4620: ai-review-answered.yml sets one commit status in seconds and is
+  // placed the same way.
   const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
@@ -5151,7 +5153,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // context stays absent: nothing requires it until the probe row lands, and a
   // consumer must not require it before it has the review (ADR-045 decision 8).
   const aiReviewAnsweredYml = buildAiReviewAnsweredWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
     setupBunEnv: setupBunEnv("        "),

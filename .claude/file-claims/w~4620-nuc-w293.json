@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4620-nuc-w293",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "test/scaffold-ci-config.test.ts"
+      ],
+      "issue": 4620,
+      "pruned": [
+        ".claude/file-claims/w~4614-nuc-w291.json (#4614): its pull request merged"
+      ]
+    }
+  ]
+}
