@@ -817,7 +817,7 @@ describe("#4591: a listing written inside a string, template or regex literal is
     "lit-helper": 'const T = `const out = git(["ls-files", "-z"], top);`;\n',
     "lit-census": 'const S = "export function sourceFiles() { return []; }";\n',
     "lit-readdir": "const R = 'const names = readdirSync(process.cwd());';\n",
-    "lit-binding": `const F = 'const root = process.cwd();';\nconst names = readdirSync(root);\n`,
+    "lit-binding": `write('const root = process.cwd();');\nconst names = readdirSync(root);\n`,
   };
   const CALLS: Record<string, string> = {
     "call-interp": 'const c = `run ${Bun.spawnSync(["git", "ls-files", "-z"])}`;\n',
@@ -864,7 +864,7 @@ describe("#4591: a listing written inside a string, template or regex literal is
   test("listsCheckoutRoot reads false for a readdir and a root binding inside a literal, and true for the same calls as code", () => {
     expect(listsCheckoutRoot("const s = 'readdirSync(process.cwd())';")).toBe(false);
     expect(listsCheckoutRoot("const s = `readdir(process.cwd())`;")).toBe(false);
-    expect(listsCheckoutRoot("const f = 'const root = process.cwd();';\nreaddirSync(root);")).toBe(false);
+    expect(listsCheckoutRoot("write('const root = process.cwd();');\nreaddirSync(root);")).toBe(false);
     expect(listsCheckoutRoot("readdirSync(process.cwd());")).toBe(true);
     expect(listsCheckoutRoot("const root = process.cwd();\nreaddirSync(root);")).toBe(true);
     expect(listsCheckoutRoot("const s = `${readdirSync(process.cwd())}`;")).toBe(true);
