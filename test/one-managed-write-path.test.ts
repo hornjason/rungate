@@ -180,6 +180,14 @@ describe("#4575: writeManagedFile refuses a file holding a conflict marker", () 
     });
   });
 
+  test("--force still overwrites a conflicted file whole", () => {
+    withDir(file => {
+      writeFileSync(file, `<<<<<<< HEAD\n${FOREIGN}=======\n>>>>>>> origin/main\n`);
+      writeManagedFile(file, GENERATED, "demo.yml", [], { force: true }, stamp);
+      expect(readFileSync(file, "utf-8")).toBe(stamp.stamp(GENERATED));
+    });
+  });
+
   test("a clean file is still written, with one marker matching its body", () => {
     withDir(file => {
       writeFileSync(file, FOREIGN);
