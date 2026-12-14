@@ -487,14 +487,13 @@ describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and 
     if (!step5.includes("a final must never merge main before its tag")) return "step 5 does not limit the no-merge rule to before the tag";
     const raw = sequenceBlock(guide).join("\n").split(/^# 9\./m)[1]?.split(/^# 10\./m)[0] ?? "";
     const flat = flatten(raw);
-    const read = flat.indexOf("mergeStateStatus");
     const merge = raw.indexOf("gh pr merge <N>");
-    if (read === -1 || merge === -1 || flatten(raw.slice(0, merge)).indexOf("mergeStateStatus") === -1) return "step 9 does not read mergeStateStatus before its gh pr merge line";
+    if (merge === -1 || !flatten(raw.slice(0, merge)).includes("mergeStateStatus")) return "step 9 does not read mergeStateStatus before its gh pr merge line";
     if (!/DIRTY/.test(flat)) return "step 9 does not name DIRTY";
     if (!/BEHIND/.test(flat)) return "step 9 does not name BEHIND";
     if (!raw.includes('git fetch -q origin main; git merge origin/main; git push )')) return "step 9 does not give the one-line merge of main";
     if (/strict: false/.test(guide)) return "the guide asserts strict: false, which no worker login can read";
-    if (!/branches\/main\s+--jq \.protection\.required_status_checks\.contexts/.test(guide.replace(/\n#?\s*/g, (m) => (m.length ? "\n" : m)))) return "the protection paragraph does not name the read of the required contexts";
+    if (!/branches\/main\s+--jq \.protection\.required_status_checks\.contexts/.test(guide)) return "the protection paragraph does not name the read of the required contexts";
     return "";
   }
 
@@ -509,7 +508,7 @@ describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and 
   });
 
   test("the guard can fail: dropping BEHIND is caught", () => {
-    const mutant = GUIDE.replace("reads BEHIND\n#    whenever main moves", "reads fine\n#    whenever main moves").replace("DIRTY or BEHIND, merge main", "DIRTY, merge main");
+    const mutant = GUIDE.replace(/BEHIND/g, "STALE");
     expect(mutant).not.toBe(GUIDE);
     expect(mergeMainViolation(mutant)).toBe("step 9 does not name BEHIND");
   });
@@ -518,6 +517,24 @@ describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and 
     const mutant = GUIDE.split("mergeStateStatus").join("mergeable");
     expect(mutant).not.toBe(GUIDE);
     expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+  });
+
+  test("the guard can fail: moving the mergeStateStatus read after the merge line is caught", () => {
+    const mutant = GUIDE.replace(/mergeStateStatus/g, "mergeStatus").replace("gh pr merge <N> -R", "mergeStateStatus gh pr merge <N> -R");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+  });
+
+  test("the guard can fail: dropping DIRTY, the one-line merge or the contexts read is caught", () => {
+    const dirty = GUIDE.replace(/DIRTY/g, "CONFLICTED");
+    expect(dirty).not.toBe(GUIDE);
+    expect(mergeMainViolation(dirty)).toBe("step 9 does not name DIRTY");
+    const line = GUIDE.replace("git merge origin/main; git push )", "git push )");
+    expect(line).not.toBe(GUIDE);
+    expect(mergeMainViolation(line)).toBe("step 9 does not give the one-line merge of main");
+    const ctx = GUIDE.replace(".protection.required_status_checks.contexts", ".protection");
+    expect(ctx).not.toBe(GUIDE);
+    expect(mergeMainViolation(ctx)).toBe("the protection paragraph does not name the read of the required contexts");
   });
 
   test("the guard can fail: bringing back strict: false is caught", () => {
