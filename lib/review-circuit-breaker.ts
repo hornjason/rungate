@@ -18,7 +18,7 @@
  * It is not a tuned number, because the only reading there is cannot supply
  * one: on 2026-11-30 at fa997275b, over the 30 days to that date, reverts
  * were 0/787 against 0/958 in the 30 days before (HELD), and the incident
- * half read UNMEASURED because the case set holds no confirmed row
+ * half read UNMEASURED because the case set held no confirmed row
  * (CRC-M10, `rungate guardrail-rates`). A rate of zero in both windows says
  * nothing about how large a rise is worth acting on. "Any rise" is the one
  * threshold that needs no invented magnitude. Once the case set holds
