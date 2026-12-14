@@ -1133,7 +1133,12 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     expect(r.status, r.stderr).toBe(0);
     expect(r.writes.length, "the floor did not write the parts").toBe(2);
     // The floor's own words.
-    expect(r.stdout).toContain("this round's entry alone renders to");
+    expect(r.stdout).toContain("the ledger window (this round's entry and the earlier rounds kept with it) renders to");
+    // The split holds the round whole, so its remedy is kept and nothing is marked dropped (#4568 round 4).
+    const written = r.writes.map((w: { body: string }) => w.body).join("");
+    expect(written, "the split lost the remedy").toMatch(/"remedy":\s*"r"/);
+    expect(written).not.toContain(AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD);
+    expect(r.stdout).not.toContain("recorded without its remedies");
     expect(r.stdout).toContain("recorded WHOLE");
   });
 

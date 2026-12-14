@@ -1,4 +1,4 @@
-# generated-sha: a614885b0de91731
+# generated-sha: 52b522fab3ef47b2
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5396,6 +5396,8 @@ jobs:
           split_needed=no
           over_body=no
           remedies_dropped=no
+          orig_prior="${prior}"
+          orig_entry="${entry}"
           while : ; do
           if ! combined=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -r --argjson keep "${keep}" --argjson pt "${prior_truncated_json}" '
               input as $e
@@ -5492,6 +5494,11 @@ jobs:
           fi
           if [ "${keep}" -le 1 ]; then
             split_needed=yes
+            if [ "${remedies_dropped}" = yes ]; then
+              prior="${orig_prior}"
+              entry="${orig_entry}"
+              remedies_dropped=no
+            fi
             over_body=no
             keep=12
             continue
@@ -5556,7 +5563,7 @@ jobs:
                 | [$cs, $ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \
               || ! part_total=$(printf '%s' "${chunks}" | jq -r 'length') \
               || [ "${part_total}" -lt 2 ]; then
-              ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
+              ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
               rm -rf "${part_dir}" "${body_file}"
               exit 0
             fi
@@ -5631,7 +5638,7 @@ jobs:
             fi
             rm -rf "${part_dir}" "${body_file}"
             drop_parts_by_total "${old_total}" is || true
-            ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, so it was recorded WHOLE across ${part_total} comments (parts), the first being the ledger comment. Nothing was shortened to make it fit: a failure_scenario cut down reads as a complete one, and a reader cannot tell those apart."
+            ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, so it was recorded WHOLE across ${part_total} comments (parts), the first being the ledger comment. Nothing was shortened to make it fit: a failure_scenario cut down reads as a complete one, and a reader cannot tell those apart."
             exit 0
           fi
 

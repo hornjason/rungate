@@ -15033,6 +15033,8 @@ keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
 split_needed=no
 over_body=no
 remedies_dropped=no
+orig_prior="\${prior}"
+orig_entry="\${entry}"
 while : ; do
 if ! combined=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -r --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" '
     input as \$e
@@ -15163,6 +15165,12 @@ if [ "\${keep}" -le 1 ]; then
   # would only lose history the split can hold whole: render the FULL window
   # again and write it across parts (the check below ends the loop).
   split_needed=yes
+  if [ "\${remedies_dropped}" = yes ]; then
+    # The split holds the round whole, so its remedies go back in (#4568).
+    prior="\${orig_prior}"
+    entry="\${orig_entry}"
+    remedies_dropped=no
+  fi
   over_body=no
   keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
   continue
@@ -15243,7 +15251,7 @@ if [ "\${split_needed}" = yes ]; then
       | [\$cs, \$ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \\
     || ! part_total=\$(printf '%s' "\${chunks}" | jq -r 'length') \\
     || [ "\${part_total}" -lt 2 ]; then
-    ledger_note "this round's entry alone renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
+    ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
     rm -rf "\${part_dir}" "\${body_file}"
     exit 0
   fi
@@ -15326,7 +15334,7 @@ if [ "\${split_needed}" = yes ]; then
   fi
   rm -rf "\${part_dir}" "\${body_file}"
   drop_parts_by_total "\${old_total}" is || true
-  ledger_note "this round's entry alone renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, so it was recorded WHOLE across \${part_total} comments (parts), the first being the ledger comment. Nothing was shortened to make it fit: a ${AI_REVIEW_FINDING_FIELDS.failureScenario} cut down reads as a complete one, and a reader cannot tell those apart."
+  ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, so it was recorded WHOLE across \${part_total} comments (parts), the first being the ledger comment. Nothing was shortened to make it fit: a ${AI_REVIEW_FINDING_FIELDS.failureScenario} cut down reads as a complete one, and a reader cannot tell those apart."
   exit 0
 fi
 
