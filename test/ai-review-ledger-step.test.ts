@@ -4355,15 +4355,69 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     // The earlier split round survives beside this one, whole; the totals differ (2 to 3), so no old part was touched before the flip.
     expect(rs.map((x: any) => x.findings[0]?.failure_scenario).filter(Boolean)).toEqual(["x".repeat(overLimit), "y".repeat(overLimit)]);
 
-    // Round 3 fits one comment: its write names no parts, and the stale continuation is DELETEd.
+    // Round 3 is small, but the window still holds both big rounds and cannot fit one comment
+    // (#4586): it is written across parts again, never collapsed to round 3 alone.
     const afterPartial = afterWrites(after1.map((c) => ({ id: c.id, body: c.body })), r2.writes);
     const r3 = runPersist({
       ...oneRound("z"),
       list: afterPartial.map((c) => ({ id: c.id, user: { type: "Bot", login: AI_REVIEW_LEDGER_BOT_LOGIN }, body: c.body })),
     });
     expect(r3.status, r3.stderr).toBe(0);
-    expect(r3.writes.map((w) => w.method)).toEqual(["PATCH", "DELETE", "DELETE"]);
-    expect(r3.writes[0].body).not.toContain(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX);
+    const sel3 = selectLedgerComment(afterWrites(afterPartial.map((c) => ({ id: c.id, body: c.body })), r3.writes));
+    const read3 = readLedger((sel3 as any).comment.body) as any;
+    expect((read3.rounds ?? read3.ledger?.rounds).map((x: any) => x.findings[0]?.failure_scenario).filter(Boolean)).toEqual([
+      "x".repeat(overLimit),
+      "y".repeat(overLimit),
+      "z",
+    ]);
+    expect(r3.writes.some((w) => w.method === "PATCH" && w.body.includes(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX))).toBe(true);
+  });
+
+  test("AC-L18 (#4586): a split ledger whose window fits one comment again is written as one, its parts deleted", () => {
+    // The big round has aged out of the window (count cap): nothing is left that needs parts.
+    const first = oneRound("x".repeat(overLimit));
+    const r1 = runPersist(first);
+    let list = ledgerComments(r1, first.list).map((c) => ({ id: c.id, body: c.body }));
+    // Push 12 small rounds: the big one is evicted by the count cap on the 12th (window 12, 2 held + 11 new).
+    let last: ReturnType<typeof runPersist> | undefined;
+    for (let i = 0; i < 12; i++) {
+      last = runPersist({ ...oneRound(`s${i}`), list: list.map(asBot) });
+      expect(last.status, last.stderr).toBe(0);
+      list = afterWrites(list, last.writes).map((c) => ({ id: c.id, body: c.body }));
+    }
+    expect(list.some((c) => c.body.includes(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)), "a part outlived the window it held").toBe(false);
+    expect(last!.writes.some((w) => w.method === "DELETE"), "the last round did not delete the parts").toBe(true);
+  });
+
+  test("AC-L18 (#4586): a split prior plus a small ordinary round keeps the whole window, written across parts again", () => {
+    // Rounds 1-4 small, round 5 over the limit (recorded across parts), round 6 small.
+    // The eviction loop used to fit every round to ONE comment, so round 6 collapsed the
+    // ledger to itself and DELETEd the parts: the whole-across-parts record lasted one round.
+    const smalls = ["a", "b", "c", "d"];
+    let list: { id: number; body: string }[] = [
+      { id: 5, body: windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }) },
+    ];
+    const run = (scenario: string) => {
+      const rig = oneRound(scenario);
+      const r = runPersist({ ...rig, list: list.map(asBot) });
+      expect(r.status, r.stderr).toBe(0);
+      list = afterWrites(list, r.writes).map((c) => ({ id: c.id, body: c.body }));
+      return r;
+    };
+    for (const s of smalls) run(s);
+    const big = "x".repeat(overLimit);
+    run(big);
+    const r6 = run("six");
+    expect(r6.stdout, "the round was refused").not.toContain("NOT recorded");
+    const sel = selectLedgerComment(list.map((c) => ({ ...c, login: AI_REVIEW_LEDGER_BOT_LOGIN, type: "Bot" })));
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    const reading = readLedger((sel as any).comment.body) as any;
+    const rounds = reading.rounds ?? reading.ledger?.rounds;
+    const scenarios = rounds.map((x: any) => x.findings[0]?.failure_scenario).filter(Boolean);
+    expect(scenarios, "the split round and every older round must still be held").toEqual([...smalls, big, "six"]);
+    expect(rounds, "the seeded round is held too").toHaveLength(smalls.length + 3);
+    // Still written across parts: the ledger comment names its parts.
+    expect(r6.writes.some((w) => w.method === "PATCH" && w.body.includes(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX))).toBe(true);
   });
 
   test("AC-L18 (#4568): a prior ledger missing a part is NOT recorded over", () => {
