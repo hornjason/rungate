@@ -42,7 +42,8 @@
  * on the stderr line (a sweep another router chose is counted once). One that lists only a temp folder, a fixture
  * or one sub-folder (#4537) is left to CI, and the line counts those too. So is one whose only git listing is
  * `git ls-remote`, and one whose git listings name their folders (#4585: `-- lib scripts`), unless the diff changes a
- * path in those folders; the line's count leaves out a left-to-CI test the run executes anyway.
+ * path in those folders; the line's count leaves out a left-to-CI test the run executes anyway. A listing written
+ * inside a string literal (#4591: a fixture's text) lists nothing; code inside a `${…}` interpolation is still code.
  *
  * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,

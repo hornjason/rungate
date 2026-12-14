@@ -1038,7 +1038,7 @@ describe("#1261 every decision lands in the ledger, kept and dropped alike", () 
     // The category is on every row, kept and dropped, or the ledger cannot
     // answer the question it was built for.
     for (const row of added) expect(typeof row.category).toBe("string");
-  });
+  }, 15_000);
 });
 
 /**
@@ -1508,7 +1508,14 @@ describe("a refused filing does not ride through on a clean sibling", () => {
       "OVER_CAP",
     ]);
     expect(pair.reason, "and the refusal names the cap, never the clause count").toContain("cap is 1");
-  });
+    // Two `runHook` spawns share this budget (#4596). Measured on an idle
+    // laptop: this whole case 0.72-0.73 s warm (3 runs), so ~0.35 s a spawn;
+    // a bare cold spawn of the hook 2.8-3.3 s (only the first spawn of a file
+    // run is cold, but a loaded runner can make both so). Main's CI run 49192887994 timed
+    // this case out at 5,015 ms on a loaded runner. 15 s is 20x the warm case
+    // and 2.3x two cold spawns, the budget FG-14 holds for its 8 spawns. The
+    // other cases that spawn the hook twice or more carry it too.
+  }, 15_000);
 
   test("FG-49 CONTROL: an UNMEASURED filing ALONE is allowed, loudly", () => {
     // Separates "UNMEASURED no longer excuses a sibling" from "UNMEASURED now
@@ -1947,7 +1954,7 @@ describe("FG-90..FG-96: a blocked command filed nothing (#1344)", () => {
       expect(row.emitted, `${row.title}: withheldBy is null exactly when it reached the tracker`)
         .toBe(row.withheldBy === null);
     }
-  });
+  }, 15_000);
 
   test("FG-94: the refusal still NAMES and COUNTS the clean clause", () => {
     // The cheapest wrong fix is to flip `emitted` before `cleanClauseNote` is
@@ -3138,7 +3145,7 @@ describe("FG-100..FG-103: an override is a claim about a prior refusal", () => {
     // not reproduce the collision, and the row must not pretend it did.
     expect(override.refusal, "the live verdict stays what the scorer returned").toBeNull();
     expect(second.reason).toContain(FILING_OVERRIDE_LABEL);
-  });
+  }, 15_000);
 
   test("FG-101 BASELINE: an override over a LIVE refusal is still recorded, with no ledger at all", async () => {
     // `readLedger: () => []` is the control. Without it this row would be
@@ -3172,7 +3179,7 @@ describe("FG-100..FG-103: an override is a claim about a prior refusal", () => {
     // difference between a counted waiver and a silent paraphrase.
     expect(row.refiledAfter).toBe(refusal.at);
     expect(second.reason).toContain("refused at");
-  });
+  }, 15_000);
 
   test("FG-103: a ledger that cannot be read is UNMEASURED, not an empty one", () => {
     // `.claude/rules/config-access.md`: an absent store and an unreadable
@@ -5118,7 +5125,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(runHook(HOOK, DUPLICATE_FILING, {}, freshRun()).blocked, "the premise").toBe(true);
     expect(ledgerIntents(), "a refusal reserves nothing").toHaveLength(0);
     expect(ledgerRows(), "and still records its decision").toHaveLength(1);
-  });
+  }, 15_000);
 
   test("FG-165: two hook PROCESSES racing one allowance file one issue", async () => {
     // **The defect, in the only configuration it exists in.** One session
@@ -5157,7 +5164,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const reserved = ledgerIntents().length;
     expect(reserved, "whoever got far enough reserved").toBeGreaterThanOrEqual(1);
     expect(reserved, "and nobody reserved twice").toBeLessThanOrEqual(2);
-  });
+  }, 15_000);
 
   test("FG-166: the second racer loses on its ORDINAL, not on the pre-read", async () => {
     // FG-165 spawns two real processes and cannot force the interleave: if
@@ -5837,7 +5844,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // And `null` — no refusal at all — is not swept into the unwaivable set
     // by a membership test that forgot it.
     expect(waivableRefusal(null)).toBe(true);
-  });
+  }, 15_000);
 
   test("FG-178: deleting the CLAIM as well does not carry an undeclared filing past the label", async () => {
     // **The sibling-refusal bypass, written before the fix and run against
@@ -5920,7 +5927,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     writeFileSync(ledger, "", "utf-8");
     const allowed = runHook(HOOK, NOVEL_FILING, {}, freshRun());
     expect(allowed.blocked, "a declared, claiming filing must still go through").toBe(false);
-  });
+  }, 15_000);
 
   test("FG-179: NO refusal reason spells the override token — the property, not one site", async () => {
     // **Written because the one-site-at-a-time repair failed three times in
@@ -7692,6 +7699,51 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     const answered = await run(body(`It ${NAMES_NONE}: cleanup.`));
     expect(answered.outcome).toBe("UNMEASURED");
     expect(answered.reason).toBe(why);
+  });
+
+  /**
+   * #4573: a release issue (RELEASING.md step 0) serves no criterion, and its
+   * final PR may not close an issue whose body names an unticked one
+   * (`releaseCarriers`). Its only remedy was a body edit the payload guard
+   * refuses on a phase-milestone issue, so the filing gate refuses the id up
+   * front. #4534 was a "Release X.Y.Z: …" naming an id beside another issue's number.
+   */
+  describe("FG-4573: a release issue names no criterion id", () => {
+    const RELEASE_IDS: CriterionReading = { reading: "MEASURED", ids: ["SC-2813", "CRC-B5"] };
+    const run = (title: string, b: string) =>
+      adjudicateFiling(
+        filingAttempts(`gh issue create --title ${JSON.stringify(title)} --body ${shellQuoted(b)}`)[0],
+        async () => measuredCorpus([]),
+        readBodyFile,
+        async () => UNRESOLVED_COMMENT_TARGET,
+        claimsIn(null),
+        RELEASE_IDS,
+      );
+    const RELEASE_TITLE = "Release 0.8.1: carries the zqxjCriterionProbe fixes since 0.8.0";
+
+    test("FG-4573a: a release body naming SC-2813 beside an issue number is REFUSED, quoting the line it wants", async () => {
+      const v = await run(RELEASE_TITLE, body("Claim 2. Carries #4080 (SC-2813) and nothing else."));
+
+      expect(v.outcome).toBe("REFUSE");
+      expect(v.refusal).toBe("MALFORMED");
+      expect(v.reason).toContain("SC-2813");
+      expect(v.reason).toContain("This serves no criterion: a release.");
+      expect(v.reason).toContain("RELEASING.md step 0");
+    });
+
+    test("FG-4573b CONTROL: the same release title saying it serves no criterion, naming no id, is ALLOWED", async () => {
+      const v = await run(RELEASE_TITLE, body("This serves no criterion: a release."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
+
+    test("FG-4573c CONTROL: a title that is not a release naming SC-2813 is read as before", async () => {
+      const v = await run(TITLE, body("It serves SC-2813: the routes."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
   });
 });
 

@@ -3,8 +3,9 @@
  * List the finding threads that owe a reply, and post one reply to one of them
  * (#3848, CRC-B8).
  *
- * Usage (`--thread <id>` takes a thread node id, `PRRT_…`, or the numeric id of any one comment on
- * the thread, as a `#discussion_r<id>` link shows it: #4449):
+ * Usage (`--thread <id>` takes a thread node id, `PRRT_…`, or the id of any one comment on the thread
+ * in any of three spellings: `4909420439`, `r4909420439`, or `#discussion_r4909420439` alone or ending a
+ * PR URL for this repo and PR, as a PR page link shows it: #4449, #4607):
  *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
@@ -63,6 +64,7 @@ import {
   sameFindingVerifierFromBallots,
   splitDemotionFromThreads,
 } from "../lib/ai-review-split";
+import { anchorOnlyKey, isRepeatMarkerAuthor, repeatKeysFromReplies } from "../lib/ai-review-rounds";
 import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -299,14 +301,37 @@ interface SplitReadThread {
 }
 
 /**
+ * #4607: the three spellings of one review comment id: bare digits, `r<digits>`, and a `#discussion_r<digits>`
+ * fragment, alone or ending a full PR URL (`repo` and `pr` are set only for the URL form). Anything else,
+ * a `PRRT_…` node id included, is not a comment id and comes back null.
+ */
+export function threadCommentSpelling(thread: string): { id: string; repo: string | null; pr: number | null } | null {
+  const plain = /^r?(\d+)$/.exec(thread) ?? /^#discussion_r(\d+)$/.exec(thread);
+  if (plain !== null) return { id: plain[1] as string, repo: null, pr: null };
+  const url = /^https?:\/\/github\.com\/([^/\s]+\/[^/\s]+)\/pull\/(\d+)#discussion_r(\d+)$/.exec(thread);
+  if (url !== null) return { id: url[3] as string, repo: url[1] as string, pr: Number(url[2]) };
+  return null;
+}
+
+/** #4607: a refusal when `--thread` is a PR link for another repo or PR than `--repo` and `--pr`; null when it is not, or is this one's. */
+export function foreignThreadUrl(thread: string, repo: string, pr: number): string | null {
+  const spelling = threadCommentSpelling(thread);
+  if (spelling === null || spelling.repo === null || spelling.pr === null) return null;
+  if (spelling.repo.toLowerCase() === repo.toLowerCase() && spelling.pr === pr) return null;
+  return `--thread names a comment on ${spelling.repo}#${spelling.pr}, but this call is for ${repo}#${pr}, so nothing is posted`;
+}
+
+/**
  * #4449: `--thread` takes a thread's node id (`PRRT_…`) or the numeric id of any one comment on it (the
- * `#discussion_r<id>` a PR page link and a ruling show). A numeric id becomes the node id of the thread holding
- * that comment; one no comment matches, and any other value, comes back as given, so the caller's existing
+ * `#discussion_r<id>` a PR page link and a ruling show), in any spelling `threadCommentSpelling` reads (#4607).
+ * A comment id becomes the node id of the thread holding that comment; one no comment matches, and any other
+ * value, comes back as typed, so the caller's existing
  * `no thread <id>` refusal names what the person typed.
  */
 export function resolveThreadId(thread: string, threads: readonly { id?: string | null; commentIds: readonly number[] }[]): string {
-  if (!/^\d+$/.test(thread)) return thread;
-  const wanted = Number(thread);
+  const spelling = threadCommentSpelling(thread);
+  if (spelling === null) return thread;
+  const wanted = Number(spelling.id);
   const hit = threads.find(t => typeof t.id === "string" && t.id !== "" && t.commentIds.includes(wanted));
   return hit?.id ?? thread;
 }
@@ -361,6 +386,8 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
  */
 function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }): number {
   let args = given;
+  const foreign = foreignThreadUrl(args.thread, args.repo, args.pr);
+  if (foreign !== null) return refuse(foreign);
   const account = readPipelineAccount(process.cwd());
   if (account === null) return refuse("board.pipelineAccount is not configured, so no reply is trusted as a split and none is posted");
   const who = gh(["api", "user", "--jq", ".login"]);
@@ -402,13 +429,34 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
   // that key alone, with no verifier, so the thread is judged as the one key it names; the others keep blocking.
   let digest: string | undefined;
   if (args.key !== null) {
+    // #4589: a round that re-raised a thread's finding in new words has its own key, which only the pipeline account's
+    // repeat-finding reply records. The replay judges THAT key, so it is a choice too, listed after the thread's own.
+    const repeat = repeatKeysFromReplies(thread.replies.filter(r => isRepeatMarkerAuthor(r.login, account)).map(r => r.body));
+    const choices = [...keys];
+    for (const k of repeat.all) {
+      if (choices.includes(k)) continue;
+      const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+      if ("reason" in asKey) continue;
+      choices.push(k);
+      targets.push(asKey);
+    }
     const at = FINDING_DIGEST_ARG.test(args.key)
-      ? keys.findIndex(k => findingId(k) === args.key!.toLowerCase())
+      ? choices.findIndex(k => findingId(k) === args.key!.toLowerCase())
       : Number(args.key) - 1;
-    const chosen = keys[at];
+    const chosen = choices[at];
     if (chosen === undefined) {
       return refuse(
-        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${keys.length} (${keys.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+      );
+    }
+    // The gate judges the round's finding by ITS key, so a reply on the thread's body key demotes the body key alone.
+    // Where the latest round recorded a different key at this key's place, say which digest that finding needs.
+    const place = anchorOnlyKey(chosen);
+    const needed = repeat.latest.filter(k => k !== chosen && place !== null && anchorOnlyKey(k) === place && choices.includes(k));
+    if (keys.includes(chosen) && !repeat.latest.includes(chosen) && needed.length > 0) {
+      return refuse(
+        `--key ${args.key} names a finding the thread's body holds, but round ${repeat.latestRound} re-raised it under ${needed.length === 1 ? "another key" : "other keys"}, and the replay judges that one: ` +
+          `a reply with this digest would demote ${findingId(chosen)} and leave the round's finding blocking. Reply with --key ${needed.map(findingId).join(" or --key ")} instead: nothing is posted`,
       );
     }
     digest = findingId(chosen);
@@ -546,6 +594,8 @@ export function main(argv: string[]): number {
   if (parsed.mode === "list") return listMode(parsed);
   if (parsed.split !== null) return splitMode(parsed as Extract<Args, { mode: "reply" }> & { split: number });
 
+  const foreign = foreignThreadUrl(parsed.thread, parsed.repo, parsed.pr);
+  if (foreign !== null) return refuse(foreign);
   const read = readThreads(parsed.repo, parsed.pr);
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
   // #4449: a numeric comment id names the thread that holds it; every later match is on the node id.
