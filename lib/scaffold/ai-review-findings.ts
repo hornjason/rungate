@@ -1451,6 +1451,14 @@ export interface SplitDemotionDecision {
 }
 
 export type SplitDemotionGate = (finding: unknown) => SplitDemotionDecision;
+
+/**
+ * #4567: the words the split gate prints when a shared thread carries a split reply and no
+ * same-finding verifier was passed, so the reply could not be weighed. The unchanged-diff
+ * step reads them in the replay's output (`AI_REVIEW_NO_VERIFIER_NOTE` in
+ * `lib/scaffold/ai-review-step.ts` holds the same text, and a test binds the two).
+ */
+export const SPLIT_NO_VERIFIER_NOTE = "no same-finding verifier was passed";
 /** How many times `needle` occurs in `lines`, counted literally and across lines. */
 function occurrences(lines: readonly string[], needle: string): number {
   let n = 0;
