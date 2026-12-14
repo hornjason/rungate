@@ -79,6 +79,10 @@ describe("#4105 finding 6: a comment or heredoc before the invocation blanks not
     // a heredoc body can hold an unpaired quote and anything after it is run
     `gh pr create # it's\n--body "x\n${CLOSE} 5 --repo a/b\n"`,
     `gh pr create --title t # c --body "x\n${CLOSE} 5 --repo a/b\n"`,
+    `echo "$(echo \"x\" ; gh pr create --body \"y\")" ; gh pr create --body "${CLOSE} 5 --repo a/b"`,
+    `echo "$(gh pr create --body \"x"
+${CLOSE} 5 --repo a/b
+")"`,
     `cat <<'EOF'\nit's\nEOF\ngh pr create --body "x\n${CLOSE} 5 --repo a/b\n"`,
     `cat <<EOF\n$(echo)\nEOF\ngh pr create --body "${CLOSE} 5"`,
   ])("not none: %s", cmd => {

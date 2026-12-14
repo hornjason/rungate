@@ -210,6 +210,8 @@ function endsOutsideQuotes(prefix: string): boolean {
   let q = "";
   for (const c of prefix) {
     if (c === "\\" || c === "`") return false; // an escape or substitution: not read here
+    if (q === "'") { if (c === q) q = ""; continue; }
+    if (c === "$") return false; // $( nests quotes the flat scan cannot follow
     if (q) { if (c === q) q = ""; continue; }
     // A comment or a heredoc can hold a quote the shell never opens, or carry a later
     // executed command into a blanked span: not read here, so nothing after it is blanked.
