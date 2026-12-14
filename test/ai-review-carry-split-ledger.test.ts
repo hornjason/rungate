@@ -239,6 +239,18 @@ describe("#4641: the carry step reads a split ledger whole", () => {
     expect(r.file).toContain("pages of comments");
   });
 
+  test("CS-4c: a part of another total in place of a real part reads UNMEASURED", () => {
+    const comments = splitLedger();
+    const last = comments[comments.length - 1]!;
+    const total = comments.length; // the ledger comment is part 1 of N
+    const other = { ...last, body: last.body.replace(`${total}/${total} -->`, `${total}/${total + 1} -->`) };
+    expect(other.body).not.toBe(last.body);
+    const r = runCarry([[...comments.slice(0, -1), other]]);
+    expect(r.state).toBe(AI_REVIEW_CARRY_UNMEASURED);
+    expect(r.file).toContain("split across comments");
+    expect(r.file).not.toContain("first round finding");
+  });
+
   test("CS-5: a continuation that quotes the marker and is older than the ledger comment is never the ledger", () => {
     const comments = splitLedger();
     // Its chunk quotes the ledger marker; it opens with the continuation marker.
@@ -277,6 +289,12 @@ describe("#4641: the carry step reads a split ledger whole", () => {
     const indented = lines.map(l => (l.trim() === "" ? l : prefix + l)).join("\n");
     expect(workflow.split(indented).length - 1).toBe(2);
     expect(buildCarryScript()).toContain(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ);
+    // The persist generator runs the constant too, and the program is spelled
+    // once in the generator source: a byte-identical inline copy in the persist
+    // step would keep the workflow count at 2 but fail both lines below.
+    expect(step.buildPersistScript()).toContain(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ);
+    const source = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts"), "utf8");
+    expect(source.split("def chunk").length - 1).toBe(1);
   });
 
   describe("CS-8: hand mutants of the carry step are each caught", () => {
@@ -296,6 +314,11 @@ describe("#4641: the carry step reads a split ledger whole", () => {
       const comments = splitLedger();
       const quoting = bot(1, `${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}2/9 -->\n${AI_REVIEW_LEDGER_MARKER}\n${FENCE}json\n[]\n${FENCE}\n`);
       const r = runCarry([[quoting, ...comments]], m);
+      // The mutant takes the quoting continuation (an empty array) for the
+      // ledger: it reads READ and carries nothing, where CS-5's real script
+      // carries the first round's finding.
+      expect(r.status).toBe(0);
+      expect(r.state).toBe(AI_REVIEW_CARRY_READ);
       expect(r.file).not.toContain("first round finding");
     });
 
