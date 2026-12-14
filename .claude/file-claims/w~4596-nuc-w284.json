@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4596-nuc-w284",
+      "paths": [
+        "test/issue-filing-gate.test.ts"
+      ],
+      "issue": 4596,
+      "pruned": [
+        ".claude/file-claims/w~4592-nuc-w283.json (#4592): its pull request merged"
+      ]
+    }
+  ]
+}
