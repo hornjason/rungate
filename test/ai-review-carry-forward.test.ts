@@ -31,7 +31,7 @@
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -44,6 +44,7 @@ import {
   AI_REVIEW_CARRY_MARK,
   AI_REVIEW_CARRY_MAX_PAGES,
   AI_REVIEW_CARRY_PATH_VAR,
+  AI_REVIEW_CHANGED_FILES_PATH_VAR,
   AI_REVIEW_CARRY_READ,
   AI_REVIEW_CARRY_STATE_KEY,
   AI_REVIEW_CARRY_STEP_ID,
@@ -154,6 +155,12 @@ interface Rig {
   threadsRaw?: string;
   /** Suppress writing the threads path into the environment. */
   noThreadsPath?: boolean;
+  /**
+   * #4494. The pull request's changed-file list, one path per line, as the
+   * "Record the paths this pull request changed" step writes it. Absent leaves
+   * `AI_REVIEW_CHANGED_FILES_PATH` unset; `[]` writes an empty file.
+   */
+  changedFiles?: string[];
 }
 
 /** One page of the GraphQL answer, in the shape the query asks for. */
@@ -296,6 +303,11 @@ function runCarry(rig: Rig = {}) {
     if (rig.noPath !== true) env[AI_REVIEW_CARRY_PATH_VAR] = carryPath;
     if (rig.noSnapshotPath !== true) env[AI_REVIEW_LEDGER_SNAPSHOT_PATH_VAR] = snapshotPath;
     if (rig.noThreadsPath !== true) env[AI_REVIEW_THREADS_PATH_VAR] = threadsPath;
+    if (rig.changedFiles !== undefined) {
+      const changedPath = join(dir, "changed-files.txt");
+      writeFileSync(changedPath, rig.changedFiles.map(p => `${p}\n`).join(""));
+      env[AI_REVIEW_CHANGED_FILES_PATH_VAR] = changedPath;
+    }
     if (env[AI_REVIEW_GRAPHQL_VAR] === undefined) {
       env[AI_REVIEW_GRAPHQL_VAR] = "https://api.github.test/graphql";
     }
@@ -416,6 +428,118 @@ describe("AC-C4 (#1601): a finding is anchored by its TEXT, not by a line number
     // No such file in the checkout, so the path does not resolve at all.
     const r = runCarry({ list: ledger(), files: { "lib/other.ts": "x\n" } });
     expect(r.carried).toHaveLength(1);
+  });
+
+  // #4494. A finding whose file left the pull request: absent from this
+  // commit's checkout AND not named by the changed-file list. PR #4489's round
+  // 2 carried a round-1 finding on a claim file the branch no longer held, and
+  // the reviewer posted three threads saying it could not check it.
+  test("AC-C4 (#4494): absent from the checkout and unlisted — dropped, and the carry file says so", () => {
+    const r = runCarry({
+      list: ledger(),
+      files: { "lib/other.ts": "x\n" },
+      changedFiles: ["lib/other.ts"],
+    });
+    expect(r.state).toBe(AI_REVIEW_CARRY_READ);
+    expect(r.carried, "a finding whose file left the pull request was carried").toHaveLength(0);
+    expect(r.file, "the drop left no line in the carry file").toContain("lib/a.ts");
+    expect(r.file).toMatch(/^Dropped 1 finding\(s\) /m);
+  });
+
+  test("AC-C4 (#4494): absent from the checkout but LISTED — a deletion the pull request still makes carries", () => {
+    const r = runCarry({
+      list: ledger(),
+      files: { "lib/other.ts": "x\n" },
+      changedFiles: ["lib/other.ts", "lib/a.ts"],
+    });
+    expect(r.carried).toHaveLength(1);
+    expect(r.file).not.toMatch(/^Dropped /m);
+  });
+
+  test("AC-C4 (#4494): absent with no changed-file list carries — missing, empty and unlisted are undecidable", () => {
+    const missing = runCarry({ list: ledger(), files: { "lib/other.ts": "x\n" } });
+    expect(missing.carried).toHaveLength(1);
+    const empty = runCarry({ list: ledger(), files: { "lib/other.ts": "x\n" }, changedFiles: [] });
+    expect(empty.carried).toHaveLength(1);
+    const unreadable = runCarry({
+      list: ledger(),
+      files: { "lib/other.ts": "x\n" },
+      env: { [AI_REVIEW_CHANGED_FILES_PATH_VAR]: "/nonexistent/changed-files.txt" },
+    });
+    expect(unreadable.carried).toHaveLength(1);
+  });
+
+  test("AC-C4 (#4494): a list the step cannot decide on carries — unreadable, CRLF, quoted, or a path spelled another way", () => {
+    const files = { "lib/other.ts": "x\n" };
+    const unreadablePath = join(mkdtempSync(join(tmpdir(), "carry-4494-unreadable-")), "changed-files.txt");
+    writeFileSync(unreadablePath, "lib/other.ts\n");
+    chmodSync(unreadablePath, 0o000);
+    const unreadable = runCarry({ list: ledger(), files, env: { [AI_REVIEW_CHANGED_FILES_PATH_VAR]: unreadablePath } });
+    expect(unreadable.carried, "a non-empty list that cannot be read is undecidable").toHaveLength(1);
+    const crlf = runCarry({ list: ledger(), files, changedFiles: ["lib/other.ts\r", "lib/a.ts\r"] });
+    expect(crlf.carried, "a CRLF list cannot be compared by equality").toHaveLength(1);
+    const quoted = runCarry({ list: ledger(), files, changedFiles: ["lib/other.ts", '"lib/a b.ts"'] });
+    expect(quoted.carried, "a quoted line is a spelling this comparison cannot match").toHaveLength(1);
+    for (const spelled of ["./lib/a.ts", "lib//a.ts", "lib/./a.ts"]) {
+      const r = runCarry({
+        list: [botComment(5, windowBody([round(5, [recorded(spelled, 1, "odd spelling", ANCHOR)])]))],
+        files,
+        changedFiles: ["lib/other.ts", "lib/a.ts"],
+      });
+      expect(r.carried, `${spelled} names a listed file`).toHaveLength(1);
+    }
+  });
+
+  // #4576. The file left, but the finding's text did not: it moved. Dropping it
+  // reports a still-true finding as answered.
+  test("AC-C4 (#4576): the text moved into a file this pull request ADDS — carried, not dropped", () => {
+    const r = runCarry({
+      list: ledger(),
+      files: { "lib/c.ts": `// moved\n  ${ANCHOR}  \n`, "lib/other.ts": "x\n" },
+      changedFiles: ["lib/other.ts", "lib/c.ts"],
+    });
+    expect(r.carried, "a finding whose text moved into an added file was dropped").toHaveLength(1);
+    expect(r.file).not.toMatch(/^Dropped /m);
+  });
+
+  test("AC-C4 (#4576): the base branch RENAMED the file — the text is live at the new path, so it carries", () => {
+    // The rename is on the base side: the new path is in the checkout and the
+    // pull request's own diff names neither path.
+    const r = runCarry({
+      list: ledger(),
+      files: { "lib/renamed.ts": `${ANCHOR.toUpperCase().replace(/ +/g, "   ")}\n`, "lib/other.ts": "x\n" },
+      changedFiles: ["lib/other.ts"],
+    });
+    expect(r.carried, "a finding whose file the base renamed was dropped").toHaveLength(1);
+  });
+
+  test("AC-C4 (#4576): text found NOWHERE still drops, and the carry file names it", () => {
+    const r = runCarry({
+      list: ledger(),
+      files: { "lib/c.ts": "something else entirely\n", "lib/other.ts": "x\n" },
+      changedFiles: ["lib/other.ts", "lib/c.ts"],
+    });
+    expect(r.carried).toHaveLength(0);
+    expect(r.file).toMatch(/^Dropped 1 finding\(s\) .*lib\/a\.ts/m);
+  });
+
+  test("AC-C4 (#4494): a finding with no recorded anchor on a file that left is dropped too", () => {
+    const r = runCarry({
+      list: [botComment(5, windowBody([round(5, [recorded("lib/a.ts", 1, "no anchor")])]))],
+      files: { "lib/other.ts": "x\n" },
+      changedFiles: ["lib/other.ts"],
+    });
+    expect(r.carried).toHaveLength(0);
+  });
+
+  test("AC-C4 (#4494): an unsafe path carries: it is undecidable, not absent", () => {
+    const unsafe = (file: string) => [
+      botComment(5, windowBody([round(5, [recorded(file, 1, "odd path", ANCHOR)])])),
+    ];
+    for (const file of ["/etc/hosts-4494-absent", "../4494-absent.ts", "-4494-absent.ts", "lib/4494-absent.ts:12", "lib/4494-absent/"]) {
+      const r = runCarry({ list: unsafe(file), files: { "lib/other.ts": "x\n" }, changedFiles: ["lib/other.ts"] });
+      expect(r.carried, `${file} left the pull request by spelling alone`).toHaveLength(1);
+    }
   });
 
   test("AC-C4: the premise — row 2's fixture really does move the cited line", () => {
@@ -943,25 +1067,45 @@ describe("AC-C4 (#1381): the restated literals agree with lib/ai-review-rounds.t
     const unchanged = recorded("lib/a.ts", 1, "unchanged", "alpha");
     const changed = recorded("lib/b.ts", 1, "changed", "was beta");
     const noAnchor = recorded("lib/c.ts", 1, "no anchor");
-    const files = { "lib/a.ts": "alpha\n", "lib/b.ts": "beta\n", "lib/c.ts": "gamma\n" };
-    const body = windowBody([round(1, [unchanged, changed, noAnchor])]);
+    // #4494: a finding on a file that left the pull request — absent from the
+    // checkout and not in the changed-file list — is dropped by both copies.
+    const left = recorded("lib/gone.ts", 1, "left the pull request", "delta");
+    // #4576: a finding whose file left but whose text moved to lib/new.ts
+    // carries in both copies; one whose text is nowhere drops in both.
+    const moved = recorded("lib/old.ts", 1, "moved", "epsilon");
+    const files = { "lib/a.ts": "alpha\n", "lib/b.ts": "beta\n", "lib/c.ts": "gamma\n", "lib/new.ts": "epsilon\n" };
+    const body = windowBody([round(1, [unchanged, changed, noAnchor, left, moved])]);
 
-    const r = runCarry({ list: [botComment(5, body)], files });
+    const r = runCarry({ list: [botComment(5, body)], files, changedFiles: Object.keys(files) });
     const fromBash = r.carried.map(c => c.summary).sort();
 
     const reading = readLedger(body);
     const prior = priorFindings(reading);
     expect(prior.status).toBe("AI_REVIEW_PRIOR_MEASURED");
-    const now: Record<string, string> = { "lib/a.ts": "alpha", "lib/b.ts": "beta", "lib/c.ts": "gamma" };
+    const now: Record<string, string> = { "lib/a.ts": "alpha", "lib/b.ts": "beta", "lib/c.ts": "gamma", "lib/new.ts": "epsilon" };
+    // #4576: the reading is "file absent AND its text live nowhere else".
+    const live = new Set(Object.values(now));
     const fromLib = carryForward(
       (prior as unknown as { prior: CarriedFinding[] }).prior,
       f => now[String((f as { file?: unknown }).file)],
+      f =>
+        !(String((f as { file?: unknown }).file) in now) &&
+        !live.has(String((f as { text?: unknown }).text)),
     )
       .map(f => String((f as { summary?: unknown }).summary))
       .sort();
 
+    // Without the second reading the library's behaviour is today's: the
+    // finding whose file cannot be read carries.
+    const withoutReading = carryForward(
+      (prior as unknown as { prior: CarriedFinding[] }).prior,
+      f => now[String((f as { file?: unknown }).file)],
+    ).map(f => String((f as { summary?: unknown }).summary));
+    expect(withoutReading).toContain("left the pull request");
+
     expect(fromBash).toEqual(fromLib);
     expect(fromBash, "the matrix exercised no DROP, so the agreement is vacuous").toEqual([
+      "moved",
       "no anchor",
       "unchanged",
     ]);
@@ -1820,8 +1964,7 @@ describe("AC-C10 (AC-2): a zero-byte thread file carries, rather than breaking t
  *
  * `threads_fetch` has to refuse a repository string it cannot address. The
  * first spelling asked `owner = name` — splitting on `/` and comparing the
- * halves — which is the right answer only because a slashless string leaves
- * both expansions equal to the whole string. It is also true of
+ * halves — which is the right answer only because a slashless string  * both expansions equal to the whole string. It is also true of
  * `kubernetes/kubernetes`, `docker/docker`, `netty/netty` and every other
  * repository whose owner and name agree, and for those the step took the
  * UNMEASURED branch and never fetched. Thread-based suppression was dead for
