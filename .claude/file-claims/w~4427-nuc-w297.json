@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4427-nuc-w297",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "test/closing-reference-audit.test.ts"
+      ],
+      "issue": 4427,
+      "pruned": [
+        ".claude/file-claims/w~4421-rg-w507.json (#4421): its pull request merged",
+        ".claude/file-claims/w~4584-nuc-w290.json (#4584): its pull request merged",
+        ".claude/file-claims/w~4621-nuc-w294.json (#4621): its pull request merged",
+        ".claude/file-claims/w~4625-nuc-w295.json (#4625): its pull request merged"
+      ]
+    }
+  ]
+}
