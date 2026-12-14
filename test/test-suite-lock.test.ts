@@ -1614,3 +1614,64 @@ describe("#707: a renamed or symlinked launcher is still a suite", () => {
     ).toBe(true);
   });
 });
+
+describe("#4637: a run charged as full only because its path is a shell expansion says so", () => {
+  const eight = (extra: Record<string, unknown> = {}) => opts({ maxRunsPerSession: 8, ...extra });
+
+  test("`bun test $T` under a fresh budget is allowed, charged, and warns naming $T and 1/8", () => {
+    const decision = evaluateFullSuiteRequest("s1", "bun test $T", eight());
+    expect(decision.allow).toBe(true);
+    expect(decision.warning).toContain("$T");
+    expect(decision.warning).toContain("1/8");
+    expect(decision.warning).toContain("literal");
+  });
+
+  test("the warning names ${NAME} and $(…) expansions and counts the charge", () => {
+    releaseFullSuiteSlot("s1", eight());
+    evaluateFullSuiteRequest("s1", "bun test $T", eight());
+    releaseFullSuiteSlot("s1", eight());
+    const braces = evaluateFullSuiteRequest("s1", "bun test ${FILES}", eight());
+    expect(braces.warning).toContain("${FILES}");
+    expect(braces.warning).toContain("2/8");
+  });
+
+  test("a literal path is allowed with no warning and is not charged; bare `bun test` is charged with no expansion warning", () => {
+    const targeted = evaluateFullSuiteRequest("s1", "bun test test/unit/x.test.ts", eight());
+    expect(targeted).toEqual({ allow: true });
+
+    const bare = evaluateFullSuiteRequest("s1", "bun test", eight());
+    expect(bare.allow).toBe(true);
+    expect(bare.warning).toBeUndefined();
+    // Charged: the targeted run before it did not count, so this is 1 of 8.
+    releaseFullSuiteSlot("s1", eight());
+    const next = evaluateFullSuiteRequest("s1", "bun test $T", eight());
+    expect(next.warning).toContain("2/8");
+  });
+
+  test("nothing about what counts as full changed: `bun test $T` is still charged", () => {
+    expect(isFullSuiteCommand("bun test $T")).toBe(true);
+    expect(isFullSuiteCommand("bun test test/a.test.ts")).toBe(false);
+  });
+
+  test("eight `bun test $T` runs then a ninth is refused, and the refusal names the shell-variable cause", () => {
+    for (let i = 0; i < 8; i++) {
+      expect(evaluateFullSuiteRequest("s1", "bun test $T", eight()).allow).toBe(true);
+      releaseFullSuiteSlot("s1", eight());
+    }
+    const ninth = evaluateFullSuiteRequest("s1", "bun test $T", eight());
+    expect(ninth.allow).toBe(false);
+    expect(ninth.reason).toContain("DIR-L29");
+    expect(ninth.reason).toContain("shell variable");
+  });
+
+  test("a refusal after eight genuine full runs does not blame shell variables", () => {
+    for (let i = 0; i < 8; i++) {
+      expect(evaluateFullSuiteRequest("s1", "bun test", eight()).allow).toBe(true);
+      releaseFullSuiteSlot("s1", eight());
+    }
+    const ninth = evaluateFullSuiteRequest("s1", "bun test", eight());
+    expect(ninth.allow).toBe(false);
+    expect(ninth.reason).toContain("DIR-L29");
+    expect(ninth.reason).not.toContain("shell variable");
+  });
+});
