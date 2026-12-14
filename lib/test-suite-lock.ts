@@ -1546,17 +1546,18 @@ export function evaluateFullSuiteRequest(
     const expansionRuns = (
       expansionArgs.length > 0 ? [...view.expansionRecent, now] : view.expansionRecent
     ).slice(-MAX_TRACKED_RUNS);
-    if (expansionArgs.length > 0) {
-      expansionWarning =
-        `\`bun test\` was charged as a full suite (${runs.length}/${view.maxRuns} of DIR-L29) ` +
-        `because the guard cannot read a path from ${expansionArgs.join(", ")}: a shell ` +
-        `expansion is not demonstrably a path. Spell the test path literally ` +
-        `(\`bun test test/unit/x.test.ts\`) and the run is not charged.`;
-    }
     writeFileSync(
       counterPath(lockDir, counterKey(sessionId, options)),
       JSON.stringify(expansionRuns.length > 0 ? { runs, expansionRuns } : { runs }),
     );
+    // After the write, so the warning never claims a charge the counter lost.
+    if (expansionArgs.length > 0) {
+      expansionWarning =
+        `This test run was charged as a full suite (${runs.length}/${view.maxRuns} of DIR-L29) ` +
+        `because the guard cannot read a path from ${expansionArgs.join(", ")}: a shell ` +
+        `expansion is not demonstrably a path. Spell the test path literally ` +
+        `(\`bun test test/unit/x.test.ts\`) and the run is not charged.`;
+    }
     if (options.runId) {
       const runRuns = [...pipelineBudgetView(options).recent, now].slice(-MAX_TRACKED_RUNS);
       writeFileSync(runCounterPath(lockDir, options.runId), JSON.stringify({ runs: runRuns }));
