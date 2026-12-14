@@ -409,3 +409,75 @@ describe("AC-6: the control — a pull request that converges in one round", () 
     expect(s.suppressed).toHaveLength(0);
   });
 });
+
+// #4568: a ledger one round of which is over the comment limit is split across
+// comments. The reader puts the parts back as the one round they hold, or
+// refuses; it never reads a shorter round.
+import {
+  AI_REVIEW_LEDGER_COMMENT_MARKER,
+  AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX,
+  AI_REVIEW_LEDGER_PART_MARKER_PREFIX,
+  AI_REVIEW_LEDGER_READ as SPLIT_READ,
+  AI_REVIEW_LEDGER_UNREADABLE as SPLIT_UNREADABLE,
+  readLedger,
+  selectLedgerComment,
+} from "../lib/ai-review-rounds.ts";
+
+describe("a ledger split across comments (#4568)", () => {
+  const doc = JSON.stringify({ rounds: [{ run: "r1", findings: [{ failure_scenario: "é日".repeat(50) }] }], truncated: 0 });
+  const cut = [doc.slice(0, 40), doc.slice(40, 90), doc.slice(90)];
+  const fence = "```";
+  const primary = (n: number, chunk: string) =>
+    `${AI_REVIEW_LEDGER_COMMENT_MARKER}\n${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/${n} -->\n<details>\n\n${fence}json\n${chunk}\n${fence}\n</details>`;
+  const part = (k: number, n: number, chunk: string) =>
+    `${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}${k}/${n} -->\n<details>\n\n${fence}json\n${chunk}\n${fence}\n</details>`;
+  const bot = (id: number, body: string) => ({ id, body, login: "github-actions[bot]", type: "Bot" });
+  const whole = () => [bot(1, primary(3, cut[0])), bot(2, part(2, 3, cut[1])), bot(3, part(3, 3, cut[2]))];
+
+  test("reads the parts back as the one round, byte for byte, and a continuation is not a second ledger", () => {
+    const sel = selectLedgerComment(whole());
+    expect(sel.status).toBe(SPLIT_READ);
+    const reading = readLedger((sel as any).comment.body) as any;
+    expect(reading.status).toBe(SPLIT_READ);
+    expect(reading.rounds).toHaveLength(1);
+    expect(reading.rounds[0].findings[0].failure_scenario).toBe("é日".repeat(50));
+  });
+
+  test("the order the comments come in does not matter", () => {
+    const sel = selectLedgerComment(whole().reverse());
+    expect(sel.status).toBe(SPLIT_READ);
+    expect((readLedger((sel as any).comment.body) as any).status).toBe(SPLIT_READ);
+  });
+
+  test("part 2 missing is UNREADABLE, not a one-part round", () => {
+    const sel = selectLedgerComment(whole().filter((c) => c.id !== 2));
+    expect(sel.status).toBe(SPLIT_UNREADABLE);
+    expect(JSON.stringify(sel)).toContain("part 2 is missing");
+  });
+
+  test("a repeated part is UNREADABLE", () => {
+    const sel = selectLedgerComment([...whole(), bot(9, part(2, 3, cut[1]))]);
+    expect(sel.status).toBe(SPLIT_UNREADABLE);
+  });
+
+  test("a part naming another total is ignored, so it reads as the part missing", () => {
+    const comments = whole().filter((c) => c.id !== 3).concat(bot(8, part(3, 4, cut[2])));
+    expect(selectLedgerComment(comments).status).toBe(SPLIT_UNREADABLE);
+  });
+
+  test("a part written by anyone but the bot is not a part", () => {
+    const comments = whole().filter((c) => c.id !== 3).concat({ ...bot(7, part(3, 3, cut[2])), type: "User", login: "someone" });
+    expect(selectLedgerComment(comments).status).toBe(SPLIT_UNREADABLE);
+  });
+
+  test("the ledger comment handed to readLedger alone is UNREADABLE, never a prefix of the round", () => {
+    expect((readLedger(primary(3, cut[0])) as any).status).toBe(SPLIT_UNREADABLE);
+  });
+
+  test("a ledger that fits one comment is selected exactly as before", () => {
+    const body = `${AI_REVIEW_LEDGER_COMMENT_MARKER}\n\n${fence}json\n${doc}\n${fence}`;
+    const sel = selectLedgerComment([bot(1, body)]) as any;
+    expect(sel.status).toBe(SPLIT_READ);
+    expect(sel.comment.body).toBe(body);
+  });
+});
