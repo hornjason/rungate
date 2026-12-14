@@ -1420,9 +1420,9 @@ export async function main(
       : {
           repoIssues: openIssues.map(i => {
             // The one decider (#2020): the `needs-criterion` label reads it too.
-            const { names, servesNone } = criterionAnswer({ title: i.title, body: i.body }, ids);
+            const { names, servesNone } = criterionAnswer({ title: i.title, body: i.body, number: i.number }, ids);
             if (names.length > 0 || servesNone) return { number: i.number, names, servesNone };
-            const namesOnMain = criterionAnswer({ title: i.title, body: i.body }, mainOnly()).names;
+            const namesOnMain = criterionAnswer({ title: i.title, body: i.body, number: i.number }, mainOnly()).names;
             return namesOnMain.length === 0 ? { number: i.number, names, servesNone } : { number: i.number, names, servesNone, namesOnMain };
           }),
         };
