@@ -35,11 +35,12 @@
  * which is the shape a count-based guard dies of.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { createCiWorkflows } from "../lib/scaffold/steps";
+import { lineCommentProvenance } from "../lib/scaffold/owned-files";
+import { createCiWorkflows, writeManagedFile } from "../lib/scaffold/steps";
 
 const HARNESS = join(import.meta.dir, "..");
 
@@ -128,5 +129,73 @@ describe("#979: one managed-write path", () => {
         "code that reads it has never run and the format it documents does not exist (#979). " +
         "Delete it, or make the generator stamp it.",
     ).toEqual([]);
+  });
+});
+
+// #4575: a file in a merge conflict is refused before it is merged or written.
+// `resolveManagedWrite` treats every line outside a job as the consumer's, so a
+// conflict block around the generated-sha line was carried into the new file.
+describe("#4575: writeManagedFile refuses a file holding a conflict marker", () => {
+  const stamp = lineCommentProvenance("#");
+  const GENERATED = "name: demo\non: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n";
+  const FOREIGN = `# generated-sha: ${"a".repeat(16)}\n${GENERATED}`;
+  const withDir = (fn: (file: string) => void) => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-4575-"));
+    try {
+      fn(join(dir, "demo.yml"));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+
+  test("a conflict block around the marker on line 1 refuses and writes nothing", () => {
+    withDir(file => {
+      const conflicted =
+        `<<<<<<< HEAD\n# generated-sha: ${"b".repeat(16)}\n=======\n${FOREIGN.split("\n")[0]}\n>>>>>>> origin/main\n${GENERATED}`;
+      writeFileSync(file, conflicted);
+      const actions: string[] = [];
+      let message = "";
+      try {
+        writeManagedFile(file, GENERATED, "demo.yml", actions, {}, stamp);
+      } catch (e) {
+        message = (e as Error).message;
+      }
+      expect(message).toContain("demo.yml");
+      expect(message).toContain("conflict");
+      expect(message).toContain("git show");
+      expect(message).toContain("scaffold . --fix");
+      expect(readFileSync(file, "utf-8")).toBe(conflicted);
+      expect(actions).toEqual([]);
+    });
+  });
+
+  test("a conflict block inside a job refuses and writes nothing", () => {
+    withDir(file => {
+      const conflicted = stamp.stamp(
+        GENERATED.replace("      - run: echo hi\n", "<<<<<<< HEAD\n      - run: echo hi\n=======\n      - run: echo ho\n>>>>>>> origin/main\n"),
+      );
+      writeFileSync(file, conflicted);
+      expect(() => writeManagedFile(file, GENERATED, "demo.yml", [], {}, stamp)).toThrow(/conflict/);
+      expect(readFileSync(file, "utf-8")).toBe(conflicted);
+    });
+  });
+
+  test("--force still overwrites a conflicted file whole", () => {
+    withDir(file => {
+      writeFileSync(file, `<<<<<<< HEAD\n${FOREIGN}=======\n>>>>>>> origin/main\n`);
+      writeManagedFile(file, GENERATED, "demo.yml", [], { force: true }, stamp);
+      expect(readFileSync(file, "utf-8")).toBe(stamp.stamp(GENERATED));
+    });
+  });
+
+  test("a clean file is still written, with one marker matching its body", () => {
+    withDir(file => {
+      writeFileSync(file, FOREIGN);
+      writeManagedFile(file, GENERATED, "demo.yml", [], {}, stamp);
+      const out = readFileSync(file, "utf-8");
+      expect(out.match(/generated-sha:/g)?.length).toBe(1);
+      expect(out).toBe(stamp.stamp(GENERATED));
+      expect(out).not.toContain("<<<<<<<");
+    });
   });
 });
