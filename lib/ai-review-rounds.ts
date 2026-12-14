@@ -1602,9 +1602,10 @@ export const AI_REVIEW_LEDGER_PART_MARKER_PREFIX = "<!-- rungate:ai-review-ledge
 /** `N` when this ledger comment says it is part 1 of N (N above 1); else `null`. */
 export function ledgerPartsDeclared(body: unknown): number | null {
   if (typeof body !== "string") return null;
-  const at = body.indexOf(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX);
-  if (at === -1) return null;
-  const m = /^1\/(\d+) -->/.exec(body.slice(at + AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX.length));
+  // Line 2 only, never anywhere in the body: a finding may quote the marker.
+  const line = body.split("\n")[1]?.replace(/\r$/, "") ?? "";
+  if (!line.startsWith(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX)) return null;
+  const m = /^1\/(\d+) -->/.exec(line.slice(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX.length));
   if (m === null) return null;
   const n = Number(m[1]);
   return Number.isSafeInteger(n) && n > 1 ? n : null;
@@ -1636,9 +1637,8 @@ function assembleSplitLedger(
   for (const c of comments) {
     if (c.type !== "Bot" || c.login !== AI_REVIEW_LEDGER_BOT_LOGIN_NAME) continue;
     if (typeof c.body !== "string") continue;
-    const at = c.body.indexOf(AI_REVIEW_LEDGER_PART_MARKER_PREFIX);
-    if (at === -1) continue;
-    const m = /^(\d+)\/(\d+) -->/.exec(c.body.slice(at + AI_REVIEW_LEDGER_PART_MARKER_PREFIX.length));
+    if (!c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)) continue;
+    const m = /^(\d+)\/(\d+) -->/.exec(c.body.slice(AI_REVIEW_LEDGER_PART_MARKER_PREFIX.length));
     if (m === null || Number(m[2]) !== total) continue;
     const k = Number(m[1]);
     if (k < 2 || k > total) continue;
@@ -1665,7 +1665,7 @@ function assembleSplitLedger(
   const body = primary.body;
   const open = body.indexOf("\n```json\n") + "\n```json\n".length;
   const close = body.indexOf("\n```", open);
-  const partsAt = body.indexOf(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX);
+  const partsAt = body.indexOf("\n") + 1; // line 2, where ledgerPartsDeclared read it
   const partsEnd = body.indexOf("-->", partsAt) + "-->".length;
   const joined =
     body.slice(0, partsAt) +

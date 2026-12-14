@@ -104,8 +104,15 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * binding test in test/ai-review-ledger-step.test.ts holds them to each other. With
  * main's 408_000 budget already taken, the merged file measured 414_325 bytes
  * on 2026-12-13 (`wc -c .github/workflows/ai-review.yml`).
+ *
+ * Moved from 416_000 to 424_000 by #4568: recording a round over the comment limit
+ * across several comments is new behaviour in the persist step (the reassembly of a
+ * split prior ledger, the cut, the writes and the stale-part cleanup), 8_616 bytes over
+ * main's 414_461 (`git show origin/main:.github/workflows/ai-review.yml | wc -c`). The shell
+ * is the part that cannot shrink: it is the writer the reader in lib/ai-review-rounds.ts
+ * is bound to. 512_000 is still GitHub's limit.
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 416_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 424_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");

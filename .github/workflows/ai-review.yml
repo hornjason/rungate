@@ -1,4 +1,4 @@
-# generated-sha: f0cb9c3125f5af4f
+# generated-sha: 5ad9ba4d6c115881
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5281,26 +5281,21 @@ jobs:
               exit 0
             fi
 
-            if ! page_selected=$(printf '%s' "${page_body}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then
+            if ! page_mine=$(printf '%s' "${page_body}" | jq -c --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
+              || ! page_selected=$(printf '%s' "${page_mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' '[.[] | select(.body | contains($m))] | first // empty') \
+              || ! page_parts=$(printf '%s' "${page_mine}" | jq -c --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
+              || ! part_comments=$(jq -nc --argjson a "${part_comments}" --argjson b "${page_parts}" '$a + $b'); then
               ledger_note "the pull request's comments could not be searched for the ledger on page ${ledger_page}, so this round was NOT recorded. Refusing to treat a failed search as an absent ledger."
               exit 0
             fi
 
             if [ -n "${page_selected}" ] && [ -z "${selected}" ]; then
               selected="${page_selected}"
-              if printf '%s' "${selected}" | jq -e --arg p '<!-- rungate:ai-review-ledger-parts:v1 ' '(.body // "") | contains($p)' >/dev/null 2>&1; then
+              if printf '%s' "${selected}" | jq -e --arg p '<!-- rungate:ai-review-ledger-parts:v1 ' '(.body | gsub("\r"; "") | split("\n")[1] // "") | startswith($p)' >/dev/null 2>&1; then
                 ledger_split=yes
               else
                 ledger_read_complete=yes
                 break
-              fi
-            fi
-
-            if [ "${ledger_split}" = yes ]; then
-              if ! page_parts=$(printf '%s' "${page_body}" | jq -c --arg m '<!-- rungate:ai-review-ledger-part:v1 ' --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m))) | {id: .id, body: .body}]') \
-                || ! part_comments=$(jq -nc --argjson a "${part_comments}" --argjson b "${page_parts}" '$a + $b'); then
-                ledger_note "the continuation comments of this pull request's split ledger could not be read on page ${ledger_page}, so this round was NOT recorded. Writing over a ledger whose parts were not all seen would orphan them."
-                exit 0
               fi
             fi
 
@@ -5327,12 +5322,12 @@ jobs:
             existing_body=$(printf '%s' "${selected}" | jq -r '.body // empty' 2>/dev/null || true)
           fi
 
-          stale_parts="[]"
+          stale_parts="${part_comments}"
           if [ "${ledger_split}" = yes ]; then
             if ! assembled=$(jq -rn --arg body "${existing_body}" --argjson parts "${part_comments}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
                 def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
-                ($body | capture("<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
-                | [$parts[] | . as $p | (.body | capture("<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
+                ($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
+                | [$parts[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
                 | if $n < 2 then error("count") else . end
                 | if ([range(2; $n + 1)] | all(. as $k | [$ps[] | select(.k == $k and .n == $n)] | length == 1)) then
                     ($body | chunk) + ([range(2; $n + 1) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))
@@ -5343,7 +5338,6 @@ jobs:
               exit 0
             fi
             existing_body="${assembled}"
-            stale_parts="${part_comments}"
           fi
 
           prior="[]"
@@ -5502,7 +5496,7 @@ jobs:
           fi
 
           part_id() {
-            printf '%s' "${stale_parts}" | jq -r --argjson k "$1" '[.[] | select((.body | capture("<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/") | .k | tonumber) == $k) | .id] | first // empty'
+            printf '%s' "${stale_parts}" | jq -r --argjson k "$1" '[.[] | select((.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/") | .k | tonumber) == $k) | .id] | first // empty'
           }
           send_comment() {
             local p
@@ -5516,7 +5510,7 @@ jobs:
           }
           drop_stale_parts() {
             local ids id
-            ids=$(printf '%s' "${stale_parts}" | jq -r --argjson n "$1" '.[] | select((.body | capture("<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/") | .k | tonumber) > $n) | .id') || ids=""
+            ids=$(printf '%s' "${stale_parts}" | jq -r --argjson n "$1" '.[] | select((.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/") | .k | tonumber) > $n) | .id') || ids=""
             for id in ${ids}; do
               curl -sS -f -X DELETE \
                 -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" \
@@ -5529,11 +5523,9 @@ jobs:
           if [ "${split_needed}" = yes ]; then
             if ! chunks=$(printf '%s' "${doc}" | jq -Rsc --argjson max 60000 '
                 def w: if . < 128 then 1 elif . < 2048 then 2 elif . < 65536 then 3 else 4 end;
-                reduce (explode[]) as $c ({out: [], cur: [], n: 0};
-                  ($c | w) as $w
-                  | if .n + $w > $max then .out += [.cur] | .cur = [$c] | .n = $w
-                    else .cur += [$c] | .n += $w end)
-                | (.out + [.cur]) | map(implode)') \
+                explode as $cs
+                | [foreach $cs[] as $c ({n: 0, k: 0}; ($c | w) as $w | if .n + $w > $max then {n: $w, k: (.k + 1)} else {n: (.n + $w), k: .k} end; .k)] as $ks
+                | [$cs, $ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \
               || ! part_total=$(printf '%s' "${chunks}" | jq -r 'length') \
               || [ "${part_total}" -lt 2 ]; then
               ledger_note "this round's entry alone renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
@@ -5571,7 +5563,7 @@ jobs:
                   printf '%s\n' '</details>'
                 } > "${part_file}"
               fi
-              part_bytes=$(wc -c < "${part_file}" | tr -d '[:space:]')
+              if ! part_bytes=$(wc -c < "${part_file}" | tr -d '[:space:]'); then part_bytes=65536; fi
               case "${part_bytes}" in ""|*[!0-9]*) part_bytes=65536 ;; esac
               if [ -z "${chunk}" ] || [ "${part_bytes}" -gt 65536 ]; then
                 ledger_note "part ${part} of this round's ledger renders to ${part_bytes} bytes, which is empty or over GitHub's 65536 character comment limit, so this round was NOT recorded and the existing ledger is unchanged."

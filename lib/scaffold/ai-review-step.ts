@@ -14736,31 +14736,28 @@ while [ "\${ledger_page}" -le ${AI_REVIEW_LEDGER_MAX_PAGES} ]; do
   fi
 
   # No \`|| true\`. A jq failure here must not read as "nothing matched".
-  if ! page_selected=\$(printf '%s' "\${page_body}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null and (.body | contains(\$m)))] | first // empty'); then
+  # #4568: the author clause is written once. This page's bot comments are
+  # filtered here, then the ledger and the continuation comments are both
+  # picked out of THAT list.
+  if ! page_mine=\$(printf '%s' "\${page_body}" | jq -c --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null)]') \\
+    || ! page_selected=\$(printf '%s' "\${page_mine}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' '[.[] | select(.body | contains(\$m))] | first // empty') \\
+    || ! page_parts=\$(printf '%s' "\${page_mine}" | jq -c --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select(.body | startswith(\$pm)) | {id: .id, body: .body}]') \\
+    || ! part_comments=\$(jq -nc --argjson a "\${part_comments}" --argjson b "\${page_parts}" '\$a + \$b'); then
     ledger_note "the pull request's comments could not be searched for the ledger on page \${ledger_page}, so this round was NOT recorded. Refusing to treat a failed search as an absent ledger."
     exit 0
   fi
 
   if [ -n "\${page_selected}" ] && [ -z "\${selected}" ]; then
     selected="\${page_selected}"
-    # #4568: a ledger split across comments declares it on its first one. Only
-    # then is the list read on past the match, to collect the continuation
-    # comments (they carry ${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}, never the ledger marker, so the
-    # selection above cannot take one for a second ledger). A ledger in one
-    # comment stops here, as it always did.
-    if printf '%s' "\${selected}" | jq -e --arg p '${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}' '(.body // "") | contains(\$p)' >/dev/null 2>&1; then
+    # #4568: a split ledger declares it on line 2 of its first comment, and
+    # only then is the list read on past the match, to collect the rest. Both
+    # markers are matched at their place, never anywhere in the body: a
+    # finding may quote either.
+    if printf '%s' "\${selected}" | jq -e --arg p '${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}' '(.body | gsub("\\r"; "") | split("\\n")[1] // "") | startswith(\$p)' >/dev/null 2>&1; then
       ledger_split=yes
     else
       ledger_read_complete=yes
       break
-    fi
-  fi
-
-  if [ "\${ledger_split}" = yes ]; then
-    if ! page_parts=\$(printf '%s' "\${page_body}" | jq -c --arg m '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null and (.body | contains(\$m))) | {id: .id, body: .body}]') \\
-      || ! part_comments=\$(jq -nc --argjson a "\${part_comments}" --argjson b "\${page_parts}" '\$a + \$b'); then
-      ledger_note "the continuation comments of this pull request's split ledger could not be read on page \${ledger_page}, so this round was NOT recorded. Writing over a ledger whose parts were not all seen would orphan them."
-      exit 0
     fi
   fi
 
@@ -14840,12 +14837,12 @@ fi
 # The chunks are joined in index order and the result is a body shaped like a
 # single-comment ledger (marker, one json block), which is all the code below
 # looks at.
-stale_parts="[]"
+stale_parts="\${part_comments}"
 if [ "\${ledger_split}" = yes ]; then
   if ! assembled=\$(jq -rn --arg body "\${existing_body}" --argjson parts "\${part_comments}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '
       def chunk: split("\\n" + \$f + "json\\n")[1] | split("\\n" + \$f)[0];
-      (\$body | capture("${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber) as \$n
-      | [\$parts[] | . as \$p | (.body | capture("${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
+      (\$body | gsub("\\r"; "") | split("\\n")[1] // "" | capture("^${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber) as \$n
+      | [\$parts[] | . as \$p | (.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
       | if \$n < 2 then error("count") else . end
       | if ([range(2; \$n + 1)] | all(. as \$k | [\$ps[] | select(.k == \$k and .n == \$n)] | length == 1)) then
           (\$body | chunk) + ([range(2; \$n + 1) | . as \$k | \$ps[] | select(.k == \$k and .n == \$n) | .chunk] | join(""))
@@ -14856,7 +14853,6 @@ if [ "\${ledger_split}" = yes ]; then
     exit 0
   fi
   existing_body="\${assembled}"
-  stale_parts="\${part_comments}"
 fi
 
 prior="[]"
@@ -15152,7 +15148,7 @@ fi
 
 # #4568: the part a ledger's continuation comments hold, by index.
 part_id() {
-  printf '%s' "\${stale_parts}" | jq -r --argjson k "\$1" '[.[] | select((.body | capture("${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/") | .k | tonumber) == \$k) | .id] | first // empty'
+  printf '%s' "\${stale_parts}" | jq -r --argjson k "\$1" '[.[] | select((.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/") | .k | tonumber) == \$k) | .id] | first // empty'
 }
 # Send one comment body: \$1 file, \$2 method, \$3 url. Prints nothing; its status is the answer.
 send_comment() {
@@ -15169,7 +15165,7 @@ send_comment() {
 # here leaves a stale part the reader ignores, so it is announced and not fatal.
 drop_stale_parts() {
   local ids id
-  ids=\$(printf '%s' "\${stale_parts}" | jq -r --argjson n "\$1" '.[] | select((.body | capture("${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/") | .k | tonumber) > \$n) | .id') || ids=""
+  ids=\$(printf '%s' "\${stale_parts}" | jq -r --argjson n "\$1" '.[] | select((.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/") | .k | tonumber) > \$n) | .id') || ids=""
   for id in \${ids}; do
     curl -sS -f -X DELETE \\
       -H "Authorization: Bearer \${${AI_REVIEW_LEDGER_TOKEN_VAR}}" \\
@@ -15186,11 +15182,9 @@ if [ "\${split_needed}" = yes ]; then
   # byte. The document is one line: jq -c escapes every newline.
   if ! chunks=\$(printf '%s' "\${doc}" | jq -Rsc --argjson max ${AI_REVIEW_LEDGER_PART_CHUNK_BYTES} '
       def w: if . < 128 then 1 elif . < 2048 then 2 elif . < 65536 then 3 else 4 end;
-      reduce (explode[]) as \$c ({out: [], cur: [], n: 0};
-        (\$c | w) as \$w
-        | if .n + \$w > \$max then .out += [.cur] | .cur = [\$c] | .n = \$w
-          else .cur += [\$c] | .n += \$w end)
-      | (.out + [.cur]) | map(implode)') \\
+      explode as \$cs
+      | [foreach \$cs[] as \$c ({n: 0, k: 0}; (\$c | w) as \$w | if .n + \$w > \$max then {n: \$w, k: (.k + 1)} else {n: (.n + \$w), k: .k} end; .k)] as \$ks
+      | [\$cs, \$ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \\
     || ! part_total=\$(printf '%s' "\${chunks}" | jq -r 'length') \\
     || [ "\${part_total}" -lt 2 ]; then
     ledger_note "this round's entry alone renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
@@ -15228,7 +15222,7 @@ if [ "\${split_needed}" = yes ]; then
         printf '%s\\n' '</details>'
       } > "\${part_file}"
     fi
-    part_bytes=\$(wc -c < "\${part_file}" | tr -d '[:space:]')
+    if ! part_bytes=\$(wc -c < "\${part_file}" | tr -d '[:space:]'); then part_bytes=${AI_REVIEW_LEDGER_MAX_BODY}; fi
     case "\${part_bytes}" in ""|*[!0-9]*) part_bytes=${AI_REVIEW_LEDGER_MAX_BODY} ;; esac
     if [ -z "\${chunk}" ] || [ "\${part_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
       ledger_note "part \${part} of this round's ledger renders to \${part_bytes} bytes, which is empty or over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, so this round was NOT recorded and the existing ledger is unchanged."

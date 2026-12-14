@@ -4371,6 +4371,91 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(r2.stdout).toContain("NOT recorded");
   });
 
+  const asBot = (c: { id: number; body: string }) => ({
+    id: c.id,
+    user: { type: "Bot", login: AI_REVIEW_LEDGER_BOT_LOGIN },
+    body: c.body,
+  });
+
+  test("AC-L18 (#4568): a finding that QUOTES a part marker does not make the ledger look split", () => {
+    // Both markers are matched at their place (line 2 of the ledger, the start of a
+    // continuation), never anywhere in the body. Matched anywhere, round 1 below
+    // would be read as split by round 2, the parts could not be found, and every
+    // later round would be refused.
+    const quote = `quoting ${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/2 --> and ${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}2/2 --> here`;
+    const first = oneRound(quote);
+    const r1 = runPersist(first);
+    expect(r1.writes.map((w) => w.method)).toEqual(["PATCH"]);
+    const after1 = ledgerComments(r1, first.list);
+    const r2 = runPersist({ ...oneRound("next"), list: after1.map(asBot) });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout, "a quoted marker wedged the ledger").not.toContain("NOT recorded");
+    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH"]);
+    // And the reader: the quoting round reads as itself, not as a split ledger.
+    const sel = selectLedgerComment(after1) as any;
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    const read = readLedger(sel.comment.body) as any;
+    expect(read.status).toBe(AI_REVIEW_LEDGER_READ);
+  });
+
+  test("AC-L18 (#4568): a continuation on a LATER page than the ledger is found", () => {
+    const first = oneRound("x".repeat(overLimit));
+    const r1 = runPersist(first);
+    const after1 = ledgerComments(r1, first.list);
+    const ledger = after1.find((c) => c.body.includes(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX))!;
+    const cont = after1.find((c) => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX))!;
+    const filler = Array.from({ length: 99 }, (_, i) => botComment(2000 + i, "ordinary comment"));
+    const r2 = runPersist({
+      ...oneRound("y".repeat(overLimit)),
+      pages: [[asBot(ledger), ...filler], [asBot(cont)]],
+    });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout, "the continuation on page 2 was not collected").not.toContain("NOT recorded");
+    // Reused by id (PATCH), not POSTed a second time beside the first.
+    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes[0].url).toContain(`/issues/comments/${cont.id}`);
+  });
+
+  test("AC-L18 (#4568): an orphan continuation, with no split ledger beside it, is reused, never doubled", () => {
+    // A split write that died after its continuation and before the ledger comment leaves
+    // this: a part nothing names. The next split round must take it over by id; POSTing a
+    // second part 2 would read as "part 2 is on 2 comments" for good.
+    const first = oneRound("x".repeat(overLimit));
+    const r1 = runPersist(first);
+    const cont = ledgerComments(r1, first.list).find((c) => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX))!;
+    const r2 = runPersist({ ...oneRound("y".repeat(overLimit)), list: [...first.list, asBot(cont)] });
+    expect(r2.status, r2.stderr).toBe(0);
+    expect(r2.stdout).not.toContain("NOT recorded");
+    expect(r2.writes.map((w) => w.method)).toEqual(["PATCH", "PATCH"]);
+    expect(r2.writes[0].url).toContain(`/issues/comments/${cont.id}`);
+    // An orphan and a round that fits: the orphan is deleted.
+    const r3 = runPersist({ ...oneRound("z"), list: [...first.list, asBot(cont)] });
+    expect(r3.writes.map((w) => w.method)).toEqual(["PATCH", "DELETE"]);
+  });
+
+  test("AC-L18 (#4568): a round that quotes both markers and is over the limit round-trips whole", () => {
+    const scenario = `${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/9 -->${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}2/9 -->` + "q".repeat(overLimit);
+    const first = oneRound(scenario);
+    const r1 = runPersist(first);
+    expect(r1.writes.map((w) => w.method)).toEqual(["POST", "PATCH"]);
+    const sel = selectLedgerComment(ledgerComments(r1, first.list)) as any;
+    expect(sel.status).toBe(AI_REVIEW_LEDGER_READ);
+    const read = readLedger(sel.comment.body) as any;
+    const rs = read.rounds ?? read.ledger?.rounds;
+    expect(rs.at(-1).findings[0].failure_scenario).toBe(scenario);
+  });
+
+  test("AC-L18 (#4568): the cut is linear in the document, not quadratic", () => {
+    // 110,000 characters took 45 s with the first chunker (a reduce that copied its running chunk
+    // per character), so a round past a few hundred KB outran the step. The same size must now
+    // be cut in a few seconds.
+    const started = performance.now();
+    const r = runPersist(oneRound("é日".repeat(150_000)));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("recorded WHOLE across");
+    expect(performance.now() - started, "the chunker is too slow").toBeLessThan(25_000);
+  }, 60_000);
+
   test("AC-L18 (#4568): the chunk size leaves room for a part's own wrapper under the limit", () => {
     expect(AI_REVIEW_LEDGER_PART_CHUNK_BYTES).toBeLessThan(AI_REVIEW_LEDGER_MAX_BODY);
   });

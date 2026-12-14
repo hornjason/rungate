@@ -419,6 +419,7 @@ import {
   AI_REVIEW_LEDGER_PART_MARKER_PREFIX,
   AI_REVIEW_LEDGER_READ as SPLIT_READ,
   AI_REVIEW_LEDGER_UNREADABLE as SPLIT_UNREADABLE,
+  ledgerPartsDeclared,
   readLedger,
   selectLedgerComment,
 } from "../lib/ai-review-rounds.ts";
@@ -458,6 +459,23 @@ describe("a ledger split across comments (#4568)", () => {
   test("a repeated part is UNREADABLE", () => {
     const sel = selectLedgerComment([...whole(), bot(9, part(2, 3, cut[1]))]);
     expect(sel.status).toBe(SPLIT_UNREADABLE);
+  });
+
+  test("a marker QUOTED inside a ledger's finding is not a declaration of parts", () => {
+    const quoting = JSON.stringify({
+      rounds: [{ run: "r1", findings: [{ failure_scenario: `${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/2 -->` }] }],
+      truncated: 0,
+    });
+    const single = `${AI_REVIEW_LEDGER_COMMENT_MARKER}\n<details>\n\n${fence}json\n${quoting}\n${fence}\n</details>`;
+    expect(ledgerPartsDeclared(single)).toBeNull();
+    const sel = selectLedgerComment([bot(1, single)]);
+    expect(sel.status).toBe(SPLIT_READ);
+    expect(((readLedger((sel as any).comment.body)) as any).rounds[0].findings[0].failure_scenario).toContain("1/2 -->");
+  });
+
+  test("a comment that merely QUOTES the continuation marker is not a part", () => {
+    const quoted = bot(7, `see ${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}2/3 --> in the log\n${fence}json\n[]\n${fence}`);
+    expect(selectLedgerComment([...whole().filter((c) => c.id !== 2), quoted]).status).toBe(SPLIT_UNREADABLE);
   });
 
   test("a part naming another total is ignored, so it reads as the part missing", () => {
