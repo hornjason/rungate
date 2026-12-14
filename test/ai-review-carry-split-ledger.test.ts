@@ -29,7 +29,6 @@ import {
   AI_REVIEW_EVENT_VAR,
   AI_REVIEW_FINDINGS_KEY,
   AI_REVIEW_LEDGER_API_VAR,
-  AI_REVIEW_LEDGER_ASSEMBLE_JQ,
   AI_REVIEW_LEDGER_BOT_LOGIN,
   AI_REVIEW_LEDGER_IDENTITY_V1,
   AI_REVIEW_LEDGER_MARKER,
@@ -43,6 +42,7 @@ import {
   AI_REVIEW_LEDGER_TOKEN_VAR,
   buildCarryScript,
 } from "../lib/scaffold/ai-review-step.ts";
+import * as step from "../lib/scaffold/ai-review-step.ts";
 import {
   AI_REVIEW_LEDGER_READ,
   readLedger,
@@ -264,19 +264,19 @@ describe("#4641: the carry step reads a split ledger whole", () => {
   });
 
   test("CS-7: the carry step and the persist step both contain the one assembly program", () => {
-    expect(AI_REVIEW_LEDGER_ASSEMBLE_JQ).toContain('error("parts")');
+    expect(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ).toContain('error("parts")');
     const workflow = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
     // The committed workflow holds it in the carry step and in the persist
     // step, each indented as the YAML block is: read the indent off the first
     // program line, apply it to every line, and count whole-program matches.
-    const lines = AI_REVIEW_LEDGER_ASSEMBLE_JQ.split("\n");
+    const lines = step.AI_REVIEW_LEDGER_ASSEMBLE_JQ.split("\n");
     const firstLine = lines.find(l => l.trim() !== "")!;
     const at = workflow.indexOf(firstLine.trim());
     const lineStart = workflow.lastIndexOf("\n", at) + 1;
     const prefix = workflow.slice(lineStart, at).slice(0, -(firstLine.length - firstLine.trimStart().length));
     const indented = lines.map(l => (l.trim() === "" ? l : prefix + l)).join("\n");
     expect(workflow.split(indented).length - 1).toBe(2);
-    expect(buildCarryScript()).toContain(AI_REVIEW_LEDGER_ASSEMBLE_JQ);
+    expect(buildCarryScript()).toContain(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ);
   });
 
   describe("CS-8: hand mutants of the carry step are each caught", () => {
