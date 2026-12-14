@@ -1581,7 +1581,98 @@ export function selectLedgerComment(
         "indistinguishable from the right one afterwards",
     );
   }
-  return { status: AI_REVIEW_LEDGER_READ, comment: matches[0] };
+  const declared = ledgerPartsDeclared(matches[0].body);
+  if (declared === null) return { status: AI_REVIEW_LEDGER_READ, comment: matches[0] };
+  return assembleSplitLedger(matches[0], declared, comments);
+}
+
+/**
+ * A ledger one round of which is over the comment limit is recorded across
+ * several comments (#4568), whole: nothing is shortened. The ledger comment
+ * carries the ledger marker and, on the next line, `…ledger-parts:v1 1/N -->`;
+ * each continuation comment opens with `…ledger-part:v1 K/N -->` and holds the
+ * next chunk of the ledger document. Neither string contains
+ * `AI_REVIEW_LEDGER_COMMENT_MARKER`, so a continuation is never a second ledger
+ * to `selectLedgerComment` (#1412). `lib/scaffold/ai-review-step.ts` declares
+ * the same strings and `test/ai-review-ledger-step.test.ts` binds the two.
+ */
+export const AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX = "<!-- rungate:ai-review-ledger-parts:v1 ";
+export const AI_REVIEW_LEDGER_PART_MARKER_PREFIX = "<!-- rungate:ai-review-ledger-part:v1 ";
+
+/** `N` when this ledger comment says it is part 1 of N (N above 1); else `null`. */
+export function ledgerPartsDeclared(body: unknown): number | null {
+  if (typeof body !== "string") return null;
+  const at = body.indexOf(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX);
+  if (at === -1) return null;
+  const m = /^1\/(\d+) -->/.exec(body.slice(at + AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX.length));
+  if (m === null) return null;
+  const n = Number(m[1]);
+  return Number.isSafeInteger(n) && n > 1 ? n : null;
+}
+
+/** The text between the first `json` fence and its close: one chunk of the document. */
+function partChunk(body: string): string | null {
+  const open = body.indexOf("\n```json\n");
+  if (open === -1) return null;
+  const from = open + "\n```json\n".length;
+  const close = body.indexOf("\n```", from);
+  return close === -1 ? null : body.slice(from, close);
+}
+
+/**
+ * Put a split ledger back together: the ledger comment, with its chunk
+ * replaced by every chunk joined in index order and its parts line removed, so
+ * the result reads as the one-comment ledger `readLedger` knows. A part that is
+ * missing, repeated, of another total, or has no json block makes the whole
+ * ledger UNREADABLE, never a shorter round: a ledger read short of a part
+ * would be a round with a field gone, and nothing would mark it.
+ */
+function assembleSplitLedger(
+  primary: LedgerComment,
+  total: number,
+  comments: readonly LedgerCandidate[],
+): LedgerSelection {
+  const byIndex = new Map<number, string[]>();
+  for (const c of comments) {
+    if (c.type !== "Bot" || c.login !== AI_REVIEW_LEDGER_BOT_LOGIN_NAME) continue;
+    if (typeof c.body !== "string") continue;
+    const at = c.body.indexOf(AI_REVIEW_LEDGER_PART_MARKER_PREFIX);
+    if (at === -1) continue;
+    const m = /^(\d+)\/(\d+) -->/.exec(c.body.slice(at + AI_REVIEW_LEDGER_PART_MARKER_PREFIX.length));
+    if (m === null || Number(m[2]) !== total) continue;
+    const k = Number(m[1]);
+    if (k < 2 || k > total) continue;
+    const chunk = partChunk(c.body);
+    byIndex.set(k, [...(byIndex.get(k) ?? []), chunk ?? ""]);
+  }
+  const first = partChunk(primary.body);
+  const chunks: string[] = [first ?? ""];
+  const problems: string[] = [];
+  if (first === null) problems.push("part 1 has no json block");
+  for (let k = 2; k <= total; k++) {
+    const held = byIndex.get(k) ?? [];
+    if (held.length === 0) problems.push(`part ${k} is missing`);
+    else if (held.length > 1) problems.push(`part ${k} is on ${held.length} comments`);
+    else if (held[0] === "") problems.push(`part ${k} has no json block`);
+    chunks.push(held[0] ?? "");
+  }
+  if (problems.length > 0) {
+    return ledgerUnreadable(
+      `the ledger is split across ${total} comments and ${problems.join(", ")}, so the round ` +
+        "it holds cannot be read whole. It is not being read as a shorter one",
+    );
+  }
+  const body = primary.body;
+  const open = body.indexOf("\n```json\n") + "\n```json\n".length;
+  const close = body.indexOf("\n```", open);
+  const partsAt = body.indexOf(AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX);
+  const partsEnd = body.indexOf("-->", partsAt) + "-->".length;
+  const joined =
+    body.slice(0, partsAt) +
+    body.slice(partsEnd, open) +
+    chunks.join("") +
+    body.slice(close);
+  return { status: AI_REVIEW_LEDGER_READ, comment: { ...primary, body: joined } };
 }
 
 /**
@@ -1659,6 +1750,15 @@ export function readLedger(body: unknown): LedgerReading {
   const payload = ledgerPayloadText(body);
   if (payload.status === LEDGER_PAYLOAD_NO_MARKER) {
     return { status: AI_REVIEW_LEDGER_ABSENT };
+  }
+  const parts = ledgerPartsDeclared(body);
+  if (parts !== null) {
+    // #4568: this body is part 1 of a split ledger, handed over alone. Its json
+    // block is a chunk of the document; read as one it would be a prefix.
+    return ledgerUnreadable(
+      `the ledger comment is part 1 of ${parts}: the rest is on other comments, so the round ` +
+        "it holds cannot be read from this body alone. Read it through selectLedgerComment",
+    );
   }
   if (payload.status === LEDGER_PAYLOAD_NO_FENCE) {
     return ledgerUnreadable(
