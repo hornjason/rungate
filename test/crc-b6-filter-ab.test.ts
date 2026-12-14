@@ -99,6 +99,8 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
   test("an unreadable ledger is null, so the caller counts it unread and never as a ledger with no votes", () => {
     expect(parseLedgerVotes(1, "no block here")).toBeNull();
     expect(parseLedgerVotes(1, "```json\n{not json\n```")).toBeNull();
+    expect(parseLedgerVotes(1, "```json\nnull\n```")).toBeNull();
+    expect(parseLedgerVotes(1, ledgerBody({ rounds: [{ findings: [{ file: "a", votes: [null] }] }] }))).toEqual([]);
     expect(parseLedgerVotes(1, ledgerBody({ rounds: [] }))).toEqual([]);
   });
 

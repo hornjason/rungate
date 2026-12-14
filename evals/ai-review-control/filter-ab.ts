@@ -92,7 +92,7 @@ export interface Corpus {
     pullsRead: number;
     /** Pull requests whose ledger was present but could not be read whole (ambiguous, a missing part, bad JSON): left out, counted here. */
     pullsUnreadable?: number;
-    /** The merged pull request numbers read, ascending. */
+    /** The merged pull requests listed (the window), ascending; `pullsRead` and `pullsUnreadable` say how many of them held a readable ledger. */
     pullNumbers: number[];
     command: string;
   };
@@ -122,13 +122,13 @@ export function parseLedgerVotes(pr: number, body: string): VotedFinding[] | nul
   } catch {
     return null;
   }
-  if (!Array.isArray(ledger.rounds)) return null;
+  if (typeof ledger !== "object" || ledger === null || !Array.isArray(ledger.rounds)) return null;
   const out: VotedFinding[] = [];
   for (const round of ledger.rounds as Record<string, unknown>[]) {
-    if (!Array.isArray(round.findings)) continue;
+    if (typeof round !== "object" || round === null || !Array.isArray(round.findings)) continue;
     for (const f of round.findings as Record<string, unknown>[]) {
-      if (!Array.isArray(f.votes)) continue;
-      const votes = (f.votes as { real?: unknown }[]).map(v => v.real);
+      if (typeof f !== "object" || f === null || !Array.isArray(f.votes)) continue;
+      const votes = (f.votes as ({ real?: unknown } | null)[]).map(v => v?.real);
       if (votes.some(v => typeof v !== "boolean")) continue;
       out.push({
         pr,
