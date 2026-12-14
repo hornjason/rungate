@@ -565,10 +565,14 @@ function collectCloses(
     const base = words[0].text.split("/").pop() ?? "";
     // A comment command's quoted body only mentions a close; the hook has
     // already checked its template. Every OTHER command of the line is still read.
+    const opAt = words.findIndex(w => w.text.endsWith("github-op.ts"));
     if (skipComments && ((base === "gh" && words[1]?.text === "issue" && words[2]?.text === "comment") ||
-      (words.some(w => w.text.endsWith("github-op.ts")) && words.some(w => w.text === "comment"))) &&
-      // A body the shell expands (`$(...)`, backticks) and that spells a close RUNS it: not skipped.
-      !words.some(w => w.meta && CLOSE_INVOCATION.test(w.text))) continue;
+      // Only github-op's own `comment` subcommand, the word right after the script:
+      // `github-op.ts issue-update ... comment` is an update and is read.
+      (opAt >= 0 && words[opAt + 1]?.text === "comment")) &&
+      // A body the shell runs (`$(...)`, backticks) is not skipped, whatever it spells:
+      // a close written with quotes (`g""h issue close`) is invisible to a literal test.
+      !words.some(w => w.meta && (/\$\(|`/.test(w.text) || CLOSE_INVOCATION.test(w.text)))) continue;
     let read: CommandRead = { kind: "other" };
     if (base === "gh") {
       read = readGhClose(words, env);
@@ -576,6 +580,8 @@ function collectCloses(
       const c = words.findIndex((w, i) => i > 0 && /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text));
       if (c > 0 && c + 1 < words.length) {
         if (depth >= 3) return { ...out, problem: "shells nested more than three deep — run the close on its own" };
+        // A bare expansion (`bash -c "$CMD"`) is text the shell runs and this reader cannot see.
+        if (words[c + 1].meta && !/\s/.test(words[c + 1].text)) out.unresolved++;
         const inner = collectCloses(words[c + 1].text, env, depth + 1);
         if (inner.problem) return { ...out, problem: inner.problem };
         out.closes.push(...inner.closes);

@@ -233,6 +233,24 @@ describe("#4135: a comment does not hide a close beside it", () => {
   });
 });
 
+describe("#4643 round 1: comment skip is narrow", () => {
+  const V = CLOSE.slice(9);
+  test("a github-op issue-update that closes, beside a github-op comment word, is read, not skipped", () => {
+    const upd = `bun scripts/github-op.ts issue-update 23 --repo a/b --state closed --body comment`;
+    expect(parseCloseTarget(upd, env, true).kind).not.toBe("none");
+  });
+  test("a github-op comment command alone still steps aside", () => {
+    expect(parseCloseTarget(`bun scripts/github-op.ts comment 5 --body "do not run ${CLOSE} 23"`, env, true).kind).toBe("none");
+  });
+  test("a bare-expansion shell -c beside another close is refused", () => {
+    expect(parseCloseTarget(`bash -c "$CMD"; ${CLOSE} 23 --repo a/b`, env).kind).toBe("ambiguous");
+  });
+  test("a comment body the shell expands is refused even when its close is spelled with quotes", () => {
+    expect(parseCloseTarget(`gh issue comment 5 --body "$(g''h issue ${V} 23 --repo a/b)" ${CLOSE} 9 --repo a/b`, env, true).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`gh issue comment 5 --body "$(g''h issue ${V} 23 --repo a/b)"`, env, true).kind).toBe("ambiguous");
+  });
+});
+
 describe("#4560: a path-qualified expansion head and an expansion -c argument", () => {
   const V = CLOSE.slice(9);
   test.each([
