@@ -5,9 +5,7 @@
       "paths": [
         "hooks/lib/utils.ts",
         "hooks/IssueCloseGuard.hook.ts",
-        "test/issue-close-guard-words.test.ts",
-        "test/issue-close-guard-no-regression.test.ts",
-        ".claude/file-claims/w~4121-rg-w437.json"
+        "test/issue-close-guard-words.test.ts"
       ],
       "issue": 4617,
       "pruned": [
