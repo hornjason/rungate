@@ -42,6 +42,7 @@ import { dirname, join } from "path";
 import {
   MAX_EXPANDED_PATTERNS,
   ORDINARY_ROW_BYTES,
+  CONSUMER_BUDGET_SLACK,
   SURFACE_BUDGET_BYTES,
   SurfaceUnmeasured,
   WARN_AT_FRACTION,
@@ -480,10 +481,10 @@ describe("SC-2446: this repository is inside its own budget", () => {
      * The budget bounded is the one this tree is held to: its configured
      * `instructionSurface.budgetBytes` (#4598 set 52,000 in
      * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842), else the
-     * 64,000 consumer default. The ratio stays 1.4, as SC-2447's text says
+     * 64,000 consumer default. The ratio is CONSUMER_BUDGET_SLACK (1.35), as SC-2447's text says
      * ("within 35%"); #4598 trimmed four rules and left the 64,000 default 65%
      * above the peak, so this tree configures its own budget instead of
-     * relaxing the ratio. 1.4 is headroom for roughly two more rules of ordinary size. Raising
+     * relaxing the ratio. 1.35 is headroom for roughly two more rules of ordinary size. Raising
      * the budget to accommodate real growth stays legal and stays one visible
      * line in the diff; inflating it so it stops binding does not.
      */
@@ -491,12 +492,12 @@ describe("SC-2446: this repository is inside its own budget", () => {
     // governs. Binding it to the launch floor while the comparison was
     // against the peak would be the two-deciders shape in miniature.
     const measured = measureConcurrentLoad(REPO_ROOT).peakBytes;
-    const ceiling = Math.round(measured * 1.4);
+    const ceiling = Math.round(measured * CONSUMER_BUDGET_SLACK);
     const held = configuredSurfaceBudget(REPO_ROOT) ?? SURFACE_BUDGET_BYTES;
     expect(
       held,
       `the budget is ${held} against a measured surface of ${measured}. A budget ` +
-        `more than 40% above what it governs is a number that cannot go red. Move a record into ` +
+        `more than 35% above what it governs is a number that cannot go red. Move a record into ` +
         `reference/ instead of raising it (#1009).`,
     ).toBeLessThanOrEqual(ceiling);
   });
