@@ -1,4 +1,4 @@
-# generated-sha: 7a808331bf40ad8c
+# generated-sha: 055f477a9cb9fe8a
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1301,7 +1301,7 @@ jobs:
 
           anchor_text_moved() {
             atm_w=$1
-            atm_t=$(printf '%s' "${atm_w}" | awk '{ for (i = 1; i <= NF; i++) if (length($i) > length(t)) t = $i } END { print t }') || return 0
+            atm_t=$(printf '%s' "${atm_w}" | tr '[:space:]' ' ' | awk '{ for (i = 1; i <= NF; i++) if (length($i) > length(t)) t = $i } END { print t }') || return 0
             [ -n "${atm_t}" ] || return 1
             atm_rc=0
             atm_o=$(GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null GIT_CONFIG_NOSYSTEM=1 git -c core.fsmonitor= -c core.excludesFile=/dev/null -c core.hooksPath=/dev/null -c safe.directory='*' grep --cached -I -h -i -F -e "${atm_t}" 2>/dev/null) || atm_rc=$?
@@ -1611,9 +1611,11 @@ jobs:
             rf=$(printf '%s' "${row}" | jq -r '.file // ""') || true
             rl=$(printf '%s' "${row}" | jq -r 'if (.line|type) == "number" then (.line|floor|tostring) else "" end') || true
             ra=$(printf '%s' "${row}" | jq -r '.anchor // "none"') || true
-            if anchor_left_pr "${rf}" && ! anchor_text_moved "$(printf '%s' "${row}" | jq -r '.recorded // ""')"; then
-              printf '%s\n' '{"left":true}'
-              continue
+            if anchor_left_pr "${rf}"; then
+              if rtext_l=$(printf '%s' "${row}" | jq -r '.recorded // ""') && ! anchor_text_moved "${rtext_l}"; then
+                printf '%s\n' '{"left":true}'
+                continue
+              fi
             fi
             case "${ra}" in
               text)

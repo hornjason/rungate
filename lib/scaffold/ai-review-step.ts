@@ -7433,7 +7433,7 @@ anchor_left_pr() {
 # decision is the same \`norm\` line comparison \`anchor_matches\` makes.
 anchor_text_moved() {
   atm_w=\$1
-  atm_t=\$(printf '%s' "\${atm_w}" | awk '{ for (i = 1; i <= NF; i++) if (length(\$i) > length(t)) t = \$i } END { print t }') || return 0
+  atm_t=\$(printf '%s' "\${atm_w}" | tr '[:space:]' ' ' | awk '{ for (i = 1; i <= NF; i++) if (length(\$i) > length(t)) t = \$i } END { print t }') || return 0
   [ -n "\${atm_t}" ] || return 1
   atm_rc=0
   atm_o=\$(${AI_REVIEW_GIT_ISOLATED} grep --cached -I -h -i -F -e "\${atm_t}" 2>/dev/null) || atm_rc=\$?
@@ -7852,9 +7852,12 @@ printf '%s' "\${flat}" | jq -c '.[]' | while IFS= read -r row; do
   ra=\$(printf '%s' "\${row}" | jq -r '.anchor // "${AI_REVIEW_ANCHOR_NONE}"') || true
   # #4494: a file that left the pull request is marked left, dropped below.
   # #4576: unless its text is still live in another file (a move or a rename).
-  if anchor_left_pr "\${rf}" && ! anchor_text_moved "\$(printf '%s' "\${row}" | jq -r '.recorded // ""')"; then
-    printf '%s\\n' '{"left":true}'
-    continue
+  # A failed read of the text leaves it unset, and that CARRIES.
+  if anchor_left_pr "\${rf}"; then
+    if rtext_l=\$(printf '%s' "\${row}" | jq -r '.recorded // ""') && ! anchor_text_moved "\${rtext_l}"; then
+      printf '%s\\n' '{"left":true}'
+      continue
+    fi
   fi
   case "\${ra}" in
     ${AI_REVIEW_ANCHOR_BY_TEXT})

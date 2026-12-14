@@ -1084,13 +1084,14 @@ describe("AC-C4 (#1381): the restated literals agree with lib/ai-review-rounds.t
     expect(prior.status).toBe("AI_REVIEW_PRIOR_MEASURED");
     const now: Record<string, string> = { "lib/a.ts": "alpha", "lib/b.ts": "beta", "lib/c.ts": "gamma", "lib/new.ts": "epsilon" };
     // #4576: the reading is "file absent AND its text live nowhere else".
-    const live = new Set(Object.values(now));
+    const norm = (s: string) => s.toLowerCase().replace(/\s+/g, " ").trim();
+    const live = new Set(Object.values(now).map(norm));
     const fromLib = carryForward(
       (prior as unknown as { prior: CarriedFinding[] }).prior,
       f => now[String((f as { file?: unknown }).file)],
       f =>
         !(String((f as { file?: unknown }).file) in now) &&
-        !live.has(String((f as { text?: unknown }).text)),
+        !live.has(norm(String((f as { text?: unknown }).text))),
     )
       .map(f => String((f as { summary?: unknown }).summary))
       .sort();
@@ -1964,7 +1965,8 @@ describe("AC-C10 (AC-2): a zero-byte thread file carries, rather than breaking t
  *
  * `threads_fetch` has to refuse a repository string it cannot address. The
  * first spelling asked `owner = name` — splitting on `/` and comparing the
- * halves — which is the right answer only because a slashless string  * both expansions equal to the whole string. It is also true of
+ * halves — which is the right answer only because a slashless string leaves
+ * both expansions equal to the whole string. It is also true of
  * `kubernetes/kubernetes`, `docker/docker`, `netty/netty` and every other
  * repository whose owner and name agree, and for those the step took the
  * UNMEASURED branch and never fetched. Thread-based suppression was dead for
