@@ -3,7 +3,7 @@
  * Build, check and write `prove-evidence.json` for `workflows/prove.js` (#2254).
  *
  *   bun scripts/record-prove-evidence.ts --work-dir <dir> --report <file> \
- *     --issue <n> --commit <sha> [--source <name>] [--after-observer reproducer|quinn]
+ *     --issue <n> --commit <sha> --repo <owner/name> [--source <name>] [--after-observer reproducer|quinn]
  *
  * `workflows/*.js` cannot import (#69), so prove.js crosses a subprocess
  * boundary to reach the one contract: it writes a report — `issueNumber`,
@@ -19,6 +19,13 @@
  * which decides whether a screenshot is evidence (#2262). Absent means the
  * reproducer, the observer that can report the least.
  *
+ * `--repo` is where the issue lives. The criteria the issue owes a PASS row are
+ * read HERE, by code (lib/prove-owed-criteria.ts, #4352), from the issue body, or
+ * from goal-record.json in the work directory in chain mode: a PROVEN report
+ * with an owed criterion that has no PASS row, or whose owed set could not be
+ * read, is recorded INCONCLUSIVE. The list prove.js holds was copied by an agent
+ * and is only a floor.
+ *
  * Prints one JSON line: `{ written, verdict, reason? }`. Exit 0 means the
  * artifact was written; `verdict` is what it records, which may be a
  * downgrade of the report's, and `reason` says why. Any refusal exits
@@ -27,10 +34,11 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { AFTER_OBSERVERS, isAfterObserver, readBeforeState, recordProveEvidence } from "../gates/gate-executor";
+import { owedShortfall, readOwedCriteria } from "../lib/prove-owed-criteria";
 
 export const EXIT_REFUSED = 2;
 
-const KNOWN_FLAGS = new Set(["--work-dir", "--report", "--issue", "--commit", "--source", "--after-observer"]);
+const KNOWN_FLAGS = new Set(["--work-dir", "--report", "--issue", "--commit", "--source", "--after-observer", "--repo"]);
 
 type Outcome = { written: true; verdict: string; reason?: string } | { written: false; reason: string };
 
@@ -71,7 +79,7 @@ function main(): never {
   const issueArg = args["--issue"];
   const commitArg = args["--commit"];
   if (!workDir || !reportPath || !issueArg || !commitArg) {
-    refuse("usage: --work-dir <dir> --report <file> --issue <n> --commit <sha> [--source <name>] [--after-observer reproducer|quinn]");
+    refuse("usage: --work-dir <dir> --report <file> --issue <n> --commit <sha> --repo <owner/name> [--source <name>] [--after-observer reproducer|quinn]");
   }
   const afterObserver = args["--after-observer"] ?? "reproducer";
   if (!isAfterObserver(afterObserver)) {
@@ -111,6 +119,12 @@ function main(): never {
     readCommit: () => r.commitSHA as string,
     source: args["--source"] ?? "prove-workflow",
     afterObserver,
+    // The owed set is read here, by code, from the issue (or goal-record.json): the
+    // report's own criteria are an agent's copy and cannot say what is owed (#4352).
+    owedShortfall: owedShortfall(
+      readOwedCriteria({ workDir, issue: issueArg, repo: args["--repo"] }),
+      r.criteriaResults,
+    ),
   });
   if (!record.written) refuse(record.reason);
   const downgrade = record.artifact.verdictDowngrade;

@@ -464,6 +464,12 @@ export interface ProveEvidenceContext {
   source?: string;
   /** Who observed the after-state. The reproducer unless the caller says otherwise (#2262). */
   afterObserver?: AfterObserver;
+  /**
+   * Why the criteria the issue owes a PASS row are not all met, read by code
+   * (lib/prove-owed-criteria.ts, #4352), or null when they are. Absent means the
+   * caller did not read them (B3); `workflows/prove.js` always does.
+   */
+  owedShortfall?: string | null;
 }
 
 type AfterEvidence = {
@@ -558,6 +564,9 @@ export function buildProveEvidence(raw: Record<string, any>, ctx: ProveEvidenceC
       reported: "PROVEN",
       reason: `PROVEN with no criterion verified: ${criteriaResults.length} criteriaResults row(s), none PASS`,
     };
+  } else if (verdict === "PROVEN" && ctx.owedShortfall) {
+    verdict = "INCONCLUSIVE";
+    verdictDowngrade = { reported: "PROVEN", reason: `PROVEN with a criterion unmeasured: ${ctx.owedShortfall}` };
   }
 
   const afterEvidence: AfterEvidence = after.ok ? after.value : {
@@ -604,6 +613,7 @@ export function recordProveEvidence(
     schema?: ArtifactSchema;
     source?: string;
     afterObserver?: AfterObserver;
+    owedShortfall?: string | null;
   },
 ): ProveEvidenceRecord {
   try {
@@ -614,6 +624,7 @@ export function recordProveEvidence(
       beforeReading: opts.beforeReading,
       source: opts.source,
       afterObserver: opts.afterObserver,
+      owedShortfall: opts.owedShortfall,
     });
     const violations = validateArtifactSchema(artifact, opts.schema ?? ProveEvidenceSchema);
     if (violations.length > 0) {

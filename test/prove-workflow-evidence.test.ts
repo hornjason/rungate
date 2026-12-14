@@ -63,12 +63,23 @@ const report = (over: Record<string, unknown> = {}) => proveReport({
   ...over,
 });
 
+// #4352: the script reads the owed criteria from the issue itself, with `gh`. A
+// stand-in `gh` on PATH answers `gh issue view ... --json body` with the body
+// the case names, so the whole path from issue text to verdict runs.
+const FAKE_BIN = mkdtempSync(join(scratch, "bin-"));
+writeFileSync(join(FAKE_BIN, "gh"), '#!/bin/sh\nif [ -n "$FAKE_GH_FAIL" ]; then echo "gh: boom" >&2; exit 1; fi\nprintf "%s" "$FAKE_GH_JSON"\n', { mode: 0o755 });
+const ISSUE_BODY = "Goal.\n\n## Success Criteria\n\n- [ ] SC-1: the field is present\n";
+
 function run(
   script: string,
   reportBody: unknown,
-  opts: { state?: string; extra?: string[]; trusted?: string[]; source?: string | null } = {},
+  opts: {
+    state?: string; extra?: string[]; trusted?: string[]; source?: string | null;
+    issueBody?: string; ghFails?: boolean; goalRecord?: unknown; noRepo?: boolean;
+  } = {},
 ) {
   const dir = mkdtempSync(join(scratch, "run-"));
+  if (opts.goalRecord !== undefined) writeFileSync(join(dir, "goal-record.json"), JSON.stringify(opts.goalRecord));
   const reportPath = join(dir, "prove-report.json");
   writeFileSync(reportPath, typeof reportBody === "string" ? reportBody : JSON.stringify(reportBody));
   if (opts.state !== undefined) writeFileSync(join(dir, "workflow-state.json"), opts.state);
@@ -78,9 +89,18 @@ function run(
       ...(opts.source === null ? [] : ["--source", opts.source ?? "prove-workflow"]),
       // What prove.js holds in-process, passed beside the agent-written report.
       ...(opts.trusted ?? ["--issue", "2254", "--commit", COMMIT]),
+      ...(opts.noRepo ? [] : ["--repo", "o/r"]),
       ...(opts.extra ?? []),
     ],
-    { cwd: ROOT, stdout: "pipe", stderr: "pipe" },
+    {
+      cwd: ROOT, stdout: "pipe", stderr: "pipe",
+      env: {
+        ...process.env,
+        PATH: `${FAKE_BIN}:${process.env.PATH}`,
+        FAKE_GH_JSON: JSON.stringify({ body: opts.issueBody ?? ISSUE_BODY }),
+        ...(opts.ghFails ? { FAKE_GH_FAIL: "1" } : {}),
+      },
+    },
   );
   const lastLine = p.stdout.toString().trim().split("\n").pop() ?? "";
   let printed: any = null;
@@ -783,5 +803,77 @@ describe("#4308: the Quinn merge, then the verdict, run end to end", () => {
   test("prove.js merges through it, not by an inline copy, with the owed ids read from the id field", () => {
     expect(PROVE_SOURCE).toContain("allCriteriaResults = mergeQuinnCriteria(allCriteriaResults, quinnResults?.criteriaResults, quinnOwedIds)");
     expect(PROVE_SOURCE).toContain("const quinnOwedIds = owedIdsOf(reproducerResult?.quinnNeeded)");
+  });
+});
+
+describe("#4352: the criteria owed a PASS row are read by code, not from the agent's report", () => {
+  const TWO = "Goal.\n\n## Success Criteria\n\n- [ ] SC-1: the field is present\n- [ ] SC-2: the field is documented\n";
+  const rows = (...ids: string[]) => ids.map((scId) => ({ scId, verdict: "PASS", evidence: "bun test exited 0" }));
+
+  test("a criterion the read-issue agent dropped, with a PROVEN report: INCONCLUSIVE, no agent hop between", () => {
+    // The report is what an agent copied: it lists SC-1 only and says PROVEN.
+    const r = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { issueBody: TWO });
+    expect(r.code).toBe(0);
+    expect(r.printed.verdict).toBe("INCONCLUSIVE");
+    expect(r.printed.reason).toContain("no PASS row for SC-2");
+    expect(r.artifact.verdict).toBe("INCONCLUSIVE");
+    expect(r.artifact.verdictDowngrade.reported).toBe("PROVEN");
+    // The id came from the issue body the script read, never from the report.
+    expect(JSON.stringify(report({ criteriaResults: rows("SC-1") }))).not.toContain("SC-2");
+  });
+
+  test("every owed criterion with a PASS row stays PROVEN", () => {
+    const r = run(SCRIPT, report({ criteriaResults: rows("SC-1", "SC-2") }), { issueBody: TWO });
+    expect(r.printed).toEqual({ written: true, verdict: "PROVEN" });
+  });
+
+  test("an owed criterion whose row is a SKIP is not a PASS row", () => {
+    const r = run(SCRIPT, report({ criteriaResults: [...rows("SC-1"), { scId: "SC-2", verdict: "SKIP", evidence: "x" }] }), { issueBody: TWO });
+    expect(r.printed.verdict).toBe("INCONCLUSIVE");
+  });
+
+  test("an owed set that cannot be read is INCONCLUSIVE, never the report's own list standing alone", () => {
+    const failing = run(SCRIPT, report(), { ghFails: true });
+    expect(failing.printed.verdict).toBe("INCONCLUSIVE");
+    expect(failing.printed.reason).toContain("were not read");
+    const noRepo = run(SCRIPT, report(), { noRepo: true });
+    expect(noRepo.printed.verdict).toBe("INCONCLUSIVE");
+    expect(noRepo.printed.reason).toContain("no --repo");
+  });
+
+  test("an issue that states no criterion, or a line with two ids, is INCONCLUSIVE", () => {
+    const none = run(SCRIPT, report(), { issueBody: "Goal.\n\nNo section here.\n" });
+    expect(none.printed.verdict).toBe("INCONCLUSIVE");
+    expect(none.printed.reason).toContain("states no success criterion");
+    const several = run(SCRIPT, report({ criteriaResults: rows("SC-1", "SC-2") }), {
+      issueBody: "## Success Criteria\n\n- [ ] SC-1: a thing; SC-2: another thing\n",
+    });
+    expect(several.printed.verdict).toBe("INCONCLUSIVE");
+    expect(several.printed.reason).toContain("state no single id");
+  });
+
+  test("an UNPROVEN report is left as it is", () => {
+    const r = run(SCRIPT, report({ verdict: "UNPROVEN", criteriaResults: [{ scId: "SC-1", verdict: "FAIL", evidence: "x" }] }), { issueBody: TWO });
+    expect(r.printed.verdict).toBe("UNPROVEN");
+  });
+
+  test("chain mode: goal-record.json is the owed set, read by code, and a missing criterion is INCONCLUSIVE", () => {
+    const sc = (id: string) => ({ id, assertion: `${id} holds`, evidenceType: "test", threshold: { op: "==", value: "1" } });
+    const goalRecord = { contractVersion: "1", id: "g", goalStatement: "s", successCriteria: [sc("SC-1"), sc("SC-9")] };
+    // gh fails: chain mode never asks the issue.
+    const short = run(SCRIPT, report({ criteriaResults: rows("SC-1") }), { goalRecord, ghFails: true });
+    expect(short.printed.verdict).toBe("INCONCLUSIVE");
+    expect(short.printed.reason).toContain("goal-record.json: no PASS row for SC-9");
+    const whole = run(SCRIPT, report({ criteriaResults: rows("SC-1", "SC-9") }), { goalRecord, ghFails: true });
+    expect(whole.printed).toEqual({ written: true, verdict: "PROVEN" });
+    const corrupt = run(SCRIPT, report(), { goalRecord: { successCriteria: "no" } });
+    expect(corrupt.printed.verdict).toBe("INCONCLUSIVE");
+    expect(corrupt.printed.reason).toContain("GoalRecordSchema");
+  });
+
+  test("prove.js hands the record step the repo, and no longer re-types criteria through an agent", () => {
+    expect(PROVE_SOURCE).toContain("--repo ${shellQuote(ISSUE_REPO)} --source prove-workflow");
+    expect(PROVE_SOURCE).not.toContain("mergeCriteria(");
+    expect(PROVE_SOURCE).not.toContain("criteria-entries");
   });
 });

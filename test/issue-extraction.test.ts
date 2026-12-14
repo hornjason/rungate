@@ -299,3 +299,49 @@ describe("SC-1458: a goal that is only metadata refuses instead of returning the
       .not.toMatch(/process\.exit\(3\)/);
   });
 });
+
+/**
+ * #4344: each criterion leaves the reader with its id as a field, so nothing
+ * downstream reads one out of prose. A line the reader cannot give one id is
+ * `id: null` and stays in the list: prove.js reads it as unmeasured.
+ */
+describe("#4344: extractSuccessCriteria hands out a structured id with each criterion", () => {
+  const body = (lines: string[]) => ["## Success Criteria", "", ...lines].join("\n");
+  const entries = (lines: string[]) => extractSuccessCriteria(body(lines)).entries;
+
+  test("an id the line states for itself is the entry's id; text keeps the whole line", () => {
+    expect(entries(["- [ ] SC-12: first", "- [x] AC-2.1: dotted", "- [ ] **AC-3**: bold"])).toEqual([
+      { id: "SC-12", text: "SC-12: first" },
+      { id: "AC-2.1", text: "AC-2.1: dotted" },
+      { id: "AC-3", text: "**AC-3**: bold" },
+    ]);
+  });
+
+  test("a line with no single id keeps its place with id null, never dropped or shortened", () => {
+    expect(entries([
+      "- [ ] the thing works",
+      "- [ ] AC-1, 2, and 3: the three panels render",
+      "- [ ] AC-2: renders; AC-3: shows",
+    ])).toEqual([
+      { id: null, text: "the thing works" },
+      { id: null, text: "AC-1, 2, and 3: the three panels render" },
+      { id: null, text: "AC-2: renders; AC-3: shows" },
+    ]);
+  });
+
+  test("a second id clause after 'and', in parentheses or after a space still reads id null (#4344 review)", () => {
+    expect(entries([
+      "- [ ] AC-2: renders and AC-3: shows",
+      "- [ ] AC-2: renders (AC-3: shows)",
+      "- [ ] AC-2: renders AC-3: shows",
+    ]).map(e => e.id)).toEqual([null, null, null]);
+    // a colon-free mention of another id is not a second clause
+    expect(entries(["- [ ] AC-2: renders as AC-3 does"]).map(e => e.id)).toEqual(["AC-2"]);
+  });
+
+  test("entries and criteria are the same list, in the same order", () => {
+    const got = extractSuccessCriteria(body(["- [ ] SC-1: a", "- [ ] b", "- [ ] SC-3: c"]));
+    expect(got.entries.map(e => e.text)).toEqual(got.criteria);
+    expect(extractSuccessCriteria("no section").entries).toEqual([]);
+  });
+});
