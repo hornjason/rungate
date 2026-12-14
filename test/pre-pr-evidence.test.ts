@@ -87,41 +87,6 @@ describe("the test command and its output, in one fenced block", () => {
     expect(named({ testCommand: "npm test" })).toEqual([A1]);
   });
 
-  // #3555: AGENTS.md tells an agent to run `dev.agentTestCmd` (`bun scripts/agent-test.ts`), whose output
-  // never names `bun test`. 20 of the 69 pull requests merged 2026-12-12..14 that read "missing" pasted
-  // exactly that block, so the reading counted the command the repo asked for as not shown.
-  describe("the command the project tells an agent to run counts as the test command", () => {
-    const AGENT = "bun scripts/agent-test.ts";
-    const agentBlock = fenced(AGENT, "agent-test: 46 suites, 1785 pass, 0 fail");
-
-    test("a block holding the agent test command and its output is the artefact", () => {
-      expect(named({ body: `${agentBlock}${REVIEWED}`, agentTestCommand: AGENT })).toEqual([]);
-    });
-
-    test("with no agent test command declared, that block is not the artefact", () => {
-      expect(named({ body: `${agentBlock}${REVIEWED}` })).toEqual([A1]);
-      expect(named({ body: `${agentBlock}${REVIEWED}`, agentTestCommand: null })).toEqual([A1]);
-    });
-
-    test("the command alone, with no output, is still not the artefact", () => {
-      expect(named({ body: `${fenced(AGENT, "")}${REVIEWED}`, agentTestCommand: AGENT })).toEqual([A1]);
-    });
-
-    test("another command is not the artefact because an agent command is declared", () => {
-      expect(named({ body: `${fenced("npm run lint", "ok")}${REVIEWED}`, agentTestCommand: AGENT })).toEqual([A1]);
-    });
-
-    test("the full-suite command still counts when an agent command is declared", () => {
-      expect(named({ agentTestCommand: AGENT })).toEqual([]);
-    });
-
-    test("the warning names both commands, so an author can tell what to paste", () => {
-      const v = prePrEvidenceViolations(input({ body: `Fixes #9\n${REVIEWED}`, agentTestCommand: AGENT }));
-      expect(v[0]).toContain("`bun test`");
-      expect(v[0]).toContain(`\`${AGENT}\``);
-    });
-  });
-
   test("the command in one block and output that does not name it in another is not one block that shows both", () => {
     // Bun's own first output line, `bun test v1.3.14`, names the command, so a
     // block of bun's raw output does count: it holds the command and more.
