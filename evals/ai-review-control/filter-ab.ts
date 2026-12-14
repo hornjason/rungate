@@ -64,6 +64,11 @@ export const NOISE_SIGMAS = 2;
 /** Fewest distinct findings and pull requests before any filter is read. */
 export const MIN_FINDINGS = 30;
 export const MIN_PULLS = 10;
+/**
+ * Fewest stable drops before an arm can read EFFECT. One finding is a
+ * reading, not a rate, and the noise band is computed on a different set.
+ */
+export const MIN_STABLE = 3;
 export const LEDGER_MARKER = "rungate:ai-review-ledger:v1";
 
 export interface VotedFinding {
@@ -164,6 +169,11 @@ export interface FilterArm {
   rule: string;
   /** Drop on this many real votes of a group of `k`. Pure of everything else. */
   dropsOn: (realVotes: number, k: number, existenceClaim: boolean) => boolean;
+  /**
+   * The rule is gated on `existenceClaim`. A population holding none cannot
+   * exercise it, so the arm reads UNMEASURED there, not WITHIN_NOISE.
+   */
+  needsExistenceClaim?: boolean;
 }
 
 const asVotes = (real: number, k: number) =>
@@ -177,6 +187,7 @@ export const FILTERS: readonly FilterArm[] = [
       "#3717). The absent-at-head-and-base half is not in the ledger, so this arm is an upper " +
       "bound on what the deployed filter drops.",
     dropsOn: (real, k, existenceClaim) => existenceClaim && demotionReading(asVotes(real, k)).demote,
+    needsExistenceClaim: true,
   },
   {
     name: "unanimous-not-real",
@@ -360,7 +371,22 @@ export function runFilterAB(
     }
     const noiseSigma = Math.sqrt(noiseVar);
     const bar = noiseDrops + NOISE_SIGMAS * noiseSigma;
-    const verdict: ArmVerdict = stable > bar ? "EFFECT" : "WITHIN_NOISE";
+    if (filter.needsExistenceClaim && !scored.some(f => f.existenceClaim)) {
+      return {
+        name: filter.name,
+        rule: filter.rule,
+        verdict: "UNMEASURED",
+        stable: 0,
+        variance: 0,
+        noiseDrops: null,
+        noiseSigma: null,
+        bar: null,
+        detail:
+          "the rule drops only existence claims and this population holds none, so it could not " +
+          "have dropped anything: UNMEASURED, not 'no effect'.",
+      };
+    }
+    const verdict: ArmVerdict = stable >= MIN_STABLE && stable > bar ? "EFFECT" : "WITHIN_NOISE";
     return {
       name: filter.name,
       rule: filter.rule,
@@ -373,7 +399,7 @@ export function runFilterAB(
       detail:
         `drops ${stable} the majority calls not real and ${variance} it calls real; ` +
         `sampling noise alone drops ${noiseDrops.toFixed(2)} (sd ${noiseSigma.toFixed(2)}) ` +
-        `of the majority-real, so the gain must exceed ${bar.toFixed(2)}.`,
+        `of the majority-real, so the gain must exceed ${bar.toFixed(2)} and reach ${MIN_STABLE}.`,
     };
   });
 

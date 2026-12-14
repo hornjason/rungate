@@ -13,6 +13,7 @@ import {
   majorityOf,
   MIN_FINDINGS,
   MIN_PULLS,
+  MIN_STABLE,
   NOISE_SIGMAS,
   readCorpus,
   renderFilterAB,
@@ -179,13 +180,26 @@ describe("CRC-B6: a filter's arm differs from no filter by more than a resample,
 
   test("the deployed arm is an existence claim every verifier calls not real, via demotionReading", () => {
     const plain = runFilterAB(mixed(4, false)).arms.find(a => a.name === "deployed-demotion");
-    expect(plain).toMatchObject({ stable: 0, variance: 0, verdict: "WITHIN_NOISE" });
+    // No existence claim in the population: the rule could not have dropped anything.
+    expect(plain).toMatchObject({ stable: 0, variance: 0, verdict: "UNMEASURED", bar: null });
+    expect(plain?.detail).toContain("holds none");
     const claims = runFilterAB(mixed(4, true)).arms.find(a => a.name === "deployed-demotion");
     expect(claims).toMatchObject({ stable: 4, variance: 0, verdict: "EFFECT" });
     // A 2/3 existence claim is not unanimous, so the deployed rule keeps it.
     const split = FILTERS.find(f => f.name === "deployed-demotion");
     expect(split?.dropsOn(1, 3, true)).toBe(false);
     expect(split?.dropsOn(0, 3, true)).toBe(true);
+  });
+
+  test("fewer than MIN_STABLE stable drops is a reading, not an effect, even past the noise bar", () => {
+    const arm = (n: number, name: string) => runFilterAB(mixed(n)).arms.find(a => a.name === name)!;
+    for (const name of ["unanimous-not-real", "majority-not-real"]) {
+      const one = arm(MIN_STABLE - 1, name);
+      expect(one.stable).toBe(MIN_STABLE - 1);
+      expect(one.bar!).toBeLessThan(one.stable);
+      expect(one.verdict).toBe("WITHIN_NOISE");
+      expect(arm(MIN_STABLE, name).verdict).toBe("EFFECT");
+    }
   });
 
   test("a group of another size is another instrument and is left out, with a note", () => {
@@ -217,19 +231,21 @@ describe("CRC-B6: the filters were A/B tested on real pull requests", () => {
     expect(ab.pulls).toBeGreaterThanOrEqual(MIN_PULLS);
     expect(ab.deviation.rate).not.toBeNull();
     expect(ab.deviation.rate!).toBeGreaterThan(0);
-    for (const a of ab.arms) {
+    for (const a of ab.arms.filter(x => x.verdict !== "UNMEASURED")) {
       expect(a.noiseDrops).not.toBeNull();
       expect(a.bar).not.toBeNull();
     }
   });
 
-  test("what it read: the deployed demotion dropped nothing, and demanding unanimity is noise", () => {
+  test("what it read: the deployed demotion is UNMEASURED, and no other filter has enough to read", () => {
     const ab = runFilterAB(corpus!.findings);
     const arm = (n: string) => ab.arms.find(a => a.name === n)!;
     // Recorded 2026-12-14 over 45 findings and 16 pull requests, #4429..#4633.
-    expect(arm("deployed-demotion")).toMatchObject({ stable: 0, variance: 0, verdict: "WITHIN_NOISE" });
-    expect(arm("unanimous-not-real")).toMatchObject({ stable: 1, variance: 0, verdict: "EFFECT" });
-    expect(arm("majority-not-real")).toMatchObject({ stable: 1, variance: 0, verdict: "EFFECT" });
+    // The population holds no existence claim, which is why the deployed arm cannot be read.
+    expect(distinctFindings(corpus!.findings).filter(f => f.existenceClaim)).toHaveLength(0);
+    expect(arm("deployed-demotion")).toMatchObject({ stable: 0, variance: 0, verdict: "UNMEASURED" });
+    expect(arm("unanimous-not-real")).toMatchObject({ stable: 1, variance: 0, verdict: "WITHIN_NOISE" });
+    expect(arm("majority-not-real")).toMatchObject({ stable: 1, variance: 0, verdict: "WITHIN_NOISE" });
     expect(arm("unanimity-required")).toMatchObject({ stable: 1, variance: 3, verdict: "WITHIN_NOISE" });
     const text = renderFilterAB(ab, corpus!.provenance);
     expect(text).toContain("not measured here: whether a dropped finding was real");

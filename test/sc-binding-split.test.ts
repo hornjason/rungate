@@ -766,7 +766,11 @@ const UNCLAIMED_RATCHET = 150;
 // 259 -> 260 on 2026-12-10: CRC-C2 (#3655) ticked by `sync-sc-status --only CRC-C2` — a
 // reading of the gate functions against the required set recorded on the issue, which no
 // registered pattern expresses; test/crc-c2-open-finding-blocks-merge.test.ts names it.
-const CLAIMED_UNBINDABLE = 260;
+// 260 -> 261 on 2026-12-14: CRC-B6 (#3442) ticked by `sync-sc-status --only CRC-B6` — a
+// reading of recorded verifier votes over real pull requests, with the variance read from
+// the group's own deviation; no registered pattern expresses it;
+// test/crc-b6-filter-ab.test.ts names it.
+const CLAIMED_UNBINDABLE = 261;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
