@@ -200,6 +200,16 @@ describe("decideWaiver (#4187, #4316)", () => {
         expect(reason(d)).toContain("UNMEASURED");
       });
 
+      test("a shell, Python or TSX file is not a data file: it refuses as UNMEASURED", () => {
+        for (const file of ["scripts/run.sh", "tools/x.py", "ui/App.tsx"]) {
+          const on = (sha: string, line: number): WaiverRound => ({ sha, readSha: `m-${sha}`, findings: [finding(line, "one", { file })] });
+          const d = decideWaiver(waivable({ rounds: [on("a1", 2), on("b2", 3), on("c3", 4)], readBlob: () => JSON_SRC }));
+          expect(d).toMatchObject({ waive: false, failed: "a" });
+          expect(reason(d)).toContain("UNMEASURED");
+          expect(reason(d)).toContain("is not a script the span scanner reads");
+        }
+      });
+
       test("a script the scanner cannot balance still refuses as UNMEASURED", () => {
         const d = decideWaiver(base({ readBlob: () => "function f() {\n  const a = 1;\n  const b = 2;\n  return a;\n" }));
         expect(d).toMatchObject({ waive: false, failed: "a" });

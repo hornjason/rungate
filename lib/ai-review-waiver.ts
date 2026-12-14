@@ -104,11 +104,14 @@ export const AI_REVIEW_WAIVABLE_KINDS: readonly string[] = [
   "claim-code-gap",
 ];
 
-/** The source files whose functions `functionAt` can read; any other extension is UNMEASURED. */
+/** The source files whose functions `functionAt` can read; any extension that is neither this nor a data file is UNMEASURED. */
 const SCANNABLE = /\.(?:ts|mts|cts|js|mjs|cjs)$/;
 
-/** Whether `functionAt` can read `file`: a script the span scanner parses. Any other file is a data file to condition a. */
-export const isScannable = (file: string): boolean => SCANNABLE.test(file);
+/** The data files condition a leaves out of the one-function question: JSON, YAML and Markdown, and nothing else (a shell, Python or TSX file is not one). */
+const DATA_FILE = /\.(?:json|ya?ml|md|markdown)$/;
+
+/** Whether `file` is a data file: it has no function to name, and a finding on it adds none to the set. */
+export const isDataFile = (file: string): boolean => DATA_FILE.test(file);
 
 /** The name of the single exit constant of `scripts/ai-review-waiver.ts`'s refusal. */
 export type WaiverCondition = "a" | "b" | "c" | "d" | "e" | "unmeasured";
@@ -806,7 +809,7 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       if (source === null) {
         return refuse("a", `UNMEASURED: ${at} could not be read at ${round.readSha.slice(0, 8) || "an unrecorded commit"}, so whether the rounds share one function is not known`);
       }
-      if (file !== "" && !isScannable(file)) {
+      if (file !== "" && isDataFile(file)) {
         // A data file (JSON, YAML, Markdown) has no function: it is outside the one-function question
         // and adds nothing to the set. It must still be readable and the line must be in it (#4574).
         const n = typeof f.line === "number" ? f.line : NaN;
@@ -829,6 +832,9 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
     // A round whose blocking findings are all on data files has no function to share, so it holds
     // only when every round of the last 3 blocks on one and the same such file.
     const shared = [...roundData[0]].filter(file => roundData.every(s => s.has(file)));
+    if (functions.size > 0) {
+      return refuse("a", `round ${dataOnly.join(", ")} of the last ${AI_REVIEW_WAIVER_ROUNDS} blocks on no function while another round blocks on one, so it is not a loop on one function; a data-only round holds condition a only when every round of the last ${AI_REVIEW_WAIVER_ROUNDS} blocks on the same such file`);
+    }
     if (shared.length === 0) {
       return refuse("a", `round ${dataOnly.join(", ")} of the last ${AI_REVIEW_WAIVER_ROUNDS} blocks only on a data file the span scanner does not read; that holds condition a only when every round of the last ${AI_REVIEW_WAIVER_ROUNDS} blocks on the same such file, and no one file is blocked on in every round`);
     }
