@@ -367,7 +367,11 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
     const flag = readGhFlag(words, i);
     if (flag === null) { positionals.push(words[i].text); continue; }
     if (flag === "help") continue;
-    if ("bad" in flag) return { kind: "ambiguous", reason: flag.bad };
+    if ("bad" in flag) {
+      // `gh pr create --body ...` is no close: a flag this reader does not know decides nothing there.
+      if ((positionals[0] !== undefined && positionals[0] !== "issue") || (positionals[1] !== undefined && positionals[1] !== "close")) return { kind: "other" };
+      return { kind: "ambiguous", reason: flag.bad };
+    }
     i = flag.next;
     if (flag.value === undefined) return { kind: "ambiguous", reason: `the flag ${words[i].text} has no value` };
     // The value word is consumed here, so it is checked here: an unquoted
@@ -599,7 +603,49 @@ function collectCloses(
   return out;
 }
 
+/**
+ * #4105: the one place the guard reads shell words rather than substrings.
+ *
+ * A PR title or body that merely talks about closing an issue made the
+ * substring test refuse `gh pr create` and `gh issue comment`, commands that
+ * close nothing. Only the quoted value of `--title`/`--body` (or `-t`/`-b`) of
+ * those two invocations is blanked, and only when it is one complete quoted
+ * string (a double-quoted one has no `$`, backtick or backslash in it; a single-quoted
+ * one is literal to the shell). The scan of an invocation's
+ * arguments stops at the first unquoted separator or expansion, so everything
+ * after that point, and every other command, is read exactly as before.
+ */
+const PROSE_INVOCATION = /(?<=^|[;&|\n])(\s*)(gh\s+(?:pr\s+create|issue\s+comment)\b)((?:[^;&|\n"'`$\\()<>#]|"[^"$`\\]*"|'[^']*')*)/g;
+const PROSE_FLAG_VALUE = /((?:^|\s)(?:--title|--body|-t|-b)(?:=|\s+))(?:"[^"$`\\]*"|'[^']*')/g;
+
+/** True when `prefix` ends outside any quote, read the way the shell opens and closes them. */
+function endsOutsideQuotes(prefix: string): boolean {
+  let q = "";
+  for (const c of prefix) {
+    if (c === "\\" || c === "`") return false; // an escape or substitution: not read here
+    if (q === "'") { if (c === q) q = ""; continue; }
+    if (c === "$") return false; // $( nests quotes the flat scan cannot follow
+    if (q) { if (c === q) q = ""; continue; }
+    // A comment or a heredoc can hold a quote the shell never opens, or carry a later
+    // executed command into a blanked span: not read here, so nothing after it is blanked.
+    if (c === "#" || c === "<") return false;
+    if (c === "'" || c === '"') q = c;
+  }
+  return q === "";
+}
+
+export function blankProseArguments(command: string): string {
+  // Only an invocation at command position, outside any quote the shell opened
+  // before it: a `gh pr create` inside a quoted string, a `$(...)` or a process
+  // substitution is not one, and the span after it is code the shell runs.
+  return command.replace(PROSE_INVOCATION, (whole, lead: string, head: string, args: string, offset: number) =>
+    endsOutsideQuotes(command.slice(0, offset))
+      ? lead + head + args.replace(PROSE_FLAG_VALUE, '$1""')
+      : whole);
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
+  command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned

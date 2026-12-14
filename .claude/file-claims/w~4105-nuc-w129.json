@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4105-nuc-w129",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-target.test.ts"
+      ],
+      "issue": 4105
+    }
+  ]
+}

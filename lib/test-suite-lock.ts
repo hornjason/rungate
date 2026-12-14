@@ -637,6 +637,30 @@ export function suitePathArguments(command: string): string[] {
   return suitePathArgumentsBySegment(command).flatMap((s) => s.paths);
 }
 
+/**
+ * The arguments that made a run unreadable to the guard: for each suite
+ * invocation charged as full, the arguments holding a shell expansion
+ * (`$NAME`, `${NAME}`, `$(…)`, a backtick). `bun test $T` is charged as a
+ * full suite because `$T` is not demonstrably a path; the worker who wrote
+ * it meant a targeted run, and learns otherwise only when the budget is spent
+ * (#4637). Empty for a run that is not full, and for a bare `bun test`.
+ *
+ * Reads the same `suiteInvocationArguments` and `looksLikeTestPath` as
+ * `isFullSuiteCommand`, so what it names is what that charged and nothing else.
+ */
+export function unreadableExpansionArguments(command: string): string[] {
+  const named: string[] = [];
+  for (const segment of splitTopLevel(command)) {
+    for (const args of suiteInvocationArguments(segment)) {
+      if (args.some(looksLikeTestPath)) continue;
+      for (const a of args) {
+        if (/[$`]/.test(a) && !named.includes(a)) named.push(a);
+      }
+    }
+  }
+  return named;
+}
+
 function segmentIsFullSuite(segment: string, depth = 0): boolean {
   return suiteInvocationArguments(segment, depth).some(
     (args) => !args.some(looksLikeTestPath),
@@ -1095,6 +1119,31 @@ function readRuns(path: string, maxRuns: number): number[] {
   return Array.from({ length: budget }, () => mtimeMs);
 }
 
+/**
+ * When each charged run in the counter was charged only because its path was
+ * a shell expansion (#4637). A record for the refusal's wording and never an
+ * input to whether a run is allowed, so an unreadable or absent field reads
+ * as none and cannot open the gate.
+ */
+function readExpansionRuns(path: string): number[] {
+  try {
+    // Never load what `readRuns` refuses to: a poisoned counter stays cheap.
+    if (statSync(path).size > MAX_COUNTER_BYTES) return [];
+    const parsed = JSON.parse(readFileSync(path, "utf-8")) as { expansionRuns?: unknown };
+    const runs = parsed?.expansionRuns;
+    if (
+      Array.isArray(runs) &&
+      runs.length <= MAX_TRACKED_RUNS &&
+      runs.every((t) => typeof t === "number" && Number.isFinite(t))
+    ) {
+      return runs as number[];
+    }
+  } catch {
+    // Absent, unreadable or not JSON: no record, no extra line.
+  }
+  return [];
+}
+
 /** `Math.min(...xs)` throws on a large array — every element is an argument. */
 function earliest(values: number[]): number | null {
   let min: number | null = null;
@@ -1245,6 +1294,14 @@ interface BudgetView {
   refusal?: GateDecision;
 }
 
+/** The per-worker view: the budget plus what the warning and the refusal say about shell expansions (#4637). */
+interface WorkerBudgetView extends BudgetView {
+  /** The in-window runs charged only for an unreadable shell-expansion path. */
+  expansionRecent: number[];
+  /** The cap this view was read against, for a warning that says `n/cap`. */
+  maxRuns: number;
+}
+
 /**
  * What this session has spent inside the rolling window, and whether that is
  * already too much.
@@ -1253,7 +1310,7 @@ interface BudgetView {
  * that decides and one that reports — is how a predicate starts telling people
  * something the gate does not do.
  */
-function budgetView(sessionId: string, options: GateOptions): BudgetView {
+function budgetView(sessionId: string, options: GateOptions): WorkerBudgetView {
   const lockDir = options.lockDir ?? defaultLockDir();
   const maxRuns = resolveMaxRuns(options.maxRunsPerSession);
   const windowMs = options.budgetWindowMs ?? DEFAULT_BUDGET_WINDOW_MS;
@@ -1261,11 +1318,10 @@ function budgetView(sessionId: string, options: GateOptions): BudgetView {
 
   // Runs older than the window are forgotten, which is the whole of #73: the
   // budget is a rate limit again rather than a lifetime total.
-  const recent = readRuns(
-    counterPath(lockDir, counterKey(sessionId, options)),
-    maxRuns,
-  ).filter((t) => t > now - windowMs);
-  if (recent.length < maxRuns) return { recent };
+  const path = counterPath(lockDir, counterKey(sessionId, options));
+  const recent = readRuns(path, maxRuns).filter((t) => t > now - windowMs);
+  const expansionRecent = readExpansionRuns(path).filter((t) => t > now - windowMs);
+  if (recent.length < maxRuns) return { recent, expansionRecent, maxRuns };
 
   const oldest = earliest(recent);
   // `recent` is empty only when maxRuns is 0 — a configured stop, with no run
@@ -1275,14 +1331,23 @@ function budgetView(sessionId: string, options: GateOptions): BudgetView {
     oldest === null
       ? "Full suite runs are disabled for this session (budget 0)."
       : `One run frees up in ${describeWait(oldest + windowMs - now)}.`;
+  const expansionLine =
+    expansionRecent.length > 0
+      ? `\n${expansionRecent.length} of those ${recent.length} runs were charged only because ` +
+        `the test path was in a shell variable or expansion (\`bun test $T\`), which the guard ` +
+        `cannot read: spell the path literally and it is not charged.`
+      : "";
   return {
     recent,
+    expansionRecent,
+    maxRuns,
     refusal: {
       allow: false,
       reason:
         `DIR-L29: Full test suite limit reached (${recent.length}/${maxRuns}) in the last ` +
-        `${describeWait(windowMs)}. ${when}\n` +
-        `Use targeted tests until then:\n  bun test test/specific-file.test.ts\n` +
+        `${describeWait(windowMs)}. ${when}` +
+        expansionLine +
+        `\nUse targeted tests until then:\n  bun test test/specific-file.test.ts\n` +
         `Full suite runs cost ~190s and ~5.4 GB each.`,
     },
   };
@@ -1468,17 +1533,31 @@ export function evaluateFullSuiteRequest(
     };
   }
 
+  // A run charged as full only because its path is a shell expansion (#4637).
+  const expansionArgs = unreadableExpansionArguments(command);
+  let expansionWarning: string | undefined;
+
   try {
     // Only the in-window runs are carried forward, and never more than the
     // tracked maximum, so neither a long session nor a poisoned file can leave
     // an expensive read behind.
-    const runs = [...budgetView(sessionId, options).recent, now].slice(
-      -MAX_TRACKED_RUNS,
-    );
+    const view = budgetView(sessionId, options);
+    const runs = [...view.recent, now].slice(-MAX_TRACKED_RUNS);
+    const expansionRuns = (
+      expansionArgs.length > 0 ? [...view.expansionRecent, now] : view.expansionRecent
+    ).slice(-MAX_TRACKED_RUNS);
     writeFileSync(
       counterPath(lockDir, counterKey(sessionId, options)),
-      JSON.stringify({ runs }),
+      JSON.stringify(expansionRuns.length > 0 ? { runs, expansionRuns } : { runs }),
     );
+    // After the write, so the warning never claims a charge the counter lost.
+    if (expansionArgs.length > 0) {
+      expansionWarning =
+        `This test run was charged as a full suite (${runs.length}/${view.maxRuns} of DIR-L29) ` +
+        `because the guard cannot read a path from ${expansionArgs.join(", ")}: a shell ` +
+        `expansion is not demonstrably a path. Spell the test path literally ` +
+        `(\`bun test test/unit/x.test.ts\`) and the run is not charged.`;
+    }
     if (options.runId) {
       const runRuns = [...pipelineBudgetView(options).recent, now].slice(-MAX_TRACKED_RUNS);
       writeFileSync(runCounterPath(lockDir, options.runId), JSON.stringify({ runs: runRuns }));
@@ -1487,9 +1566,11 @@ export function evaluateFullSuiteRequest(
     // Budget tracking is best-effort; the concurrency slot is the real guard.
   }
 
-  if (slot.degraded) {
-    return { allow: true, warning: degradedWarning(lockDir) };
-  }
+  const warnings = [
+    ...(slot.degraded ? [degradedWarning(lockDir)] : []),
+    ...(expansionWarning ? [expansionWarning] : []),
+  ];
+  if (warnings.length > 0) return { allow: true, warning: warnings.join("\n") };
   return { allow: true };
 }
 
