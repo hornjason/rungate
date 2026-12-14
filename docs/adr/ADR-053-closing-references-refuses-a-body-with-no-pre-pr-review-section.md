@@ -49,7 +49,7 @@ ADR-033 asked for "a compliance reading from the counted annotations" before a r
 
 Quoted from its spec line exactly, in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` under "Layer 1 — before the PR", `needs: run`, `placement: Phase 4`. This ADR adds none and ticks nothing.
 
-- CRC-A2: A fresh-context subagent reviews the diff before the PR opens.
+- CRC-A2: A fresh-context subagent reviews the diff before the PR opens. caveats: observed over ONE saved window (32 owing merged pull requests, 2026-12-03T02:00:00Z to 10:00:00Z, a single author); every section is text that author wrote, so the reading cannot show the reviewer was a fresh agent; one section (#3481) is not a pre-PR review and is excluded by number; the page is a checked-in file, so a hand-written one would pass the same reads
 
 ## Decomposition
 
