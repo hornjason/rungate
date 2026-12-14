@@ -434,29 +434,42 @@ export function declaresOwnCriterion(text: string, id: string): boolean {
  */
 const RELEASE_ISSUE_TITLE_RE = /^Release\s+v?\d+\.\d+\.\d+/i;
 
-const CRITERION_ID = "[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+";
-const ID_LIST = `${CRITERION_ID}(?:[ \\t]*(?:[,/&]|\\band\\b)[ \\t]*${CRITERION_ID})*`;
 /**
- * `#<N>` followed by ids, in the four spellings #4427 names: `#N (ids)`, `#N: ids`, `#N — ids`, `#N ids`
- * (ids joined by `,`, `/`, `&` or `and`). Same line only: an id on the next line is not this mention's.
+ * `#<N>` followed by the criterion ids asked about, in the four spellings #4427 names: `#N (ids)`,
+ * `#N: ids`, `#N — ids`, `#N ids` (ids joined by `,`, `/`, `&` or `and`). Same line only: an id on the
+ * next line is not this mention's. Only the ids asked about are matched, so a hyphenated word
+ * (`follow-up`) never starts a list, and an id with several hyphens is read whole.
  */
-const OTHER_ISSUES_IDS = new RegExp(
-  `#(\\d+)(?:[ \\t]*\\([ \\t]*${ID_LIST}[ \\t]*\\)|[ \\t]*:[ \\t]*${ID_LIST}|[ \\t]*[—–][ \\t]*${ID_LIST}|[ \\t]+${ID_LIST})`,
-  "g",
-);
+function otherIssuesIds(criterionIds: readonly string[]): RegExp | null {
+  const alts = [...criterionIds]
+    .sort((a, b) => b.length - a.length)
+    .map(id => id.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
+  if (alts.length === 0) return null;
+  const id = `(?:${alts.join("|")})(?![A-Za-z0-9-])`;
+  const list = `${id}(?:[ \\t]*(?:[,/&]|\\band\\b)[ \\t]*${id})*`;
+  return new RegExp(
+    `#(\\d+)(?:[ \\t]*\\([ \\t]*${list}[ \\t]*\\)|[ \\t]*:[ \\t]*${list}|[ \\t]*[—–][ \\t]*${list}|[ \\t]+${list})`,
+    "g",
+  );
+}
 
 /**
  * What the board reads of an issue: its title and body, and, for the release issue only,
  * without the ids written after another issue's number — its "what this release carries" list names
  * what ANOTHER issue serves. `criteriaNamedBy` and `criterionAnswer` both read through this, so the
  * one decider reads a release issue the way the closing-references gate does. A non-release issue is
- * read whole. `own`, when known, keeps the issue's own `#<own> (<id>)`.
+ * read whole. `issue.number`, when the caller has it, keeps the issue's own `#<number> (<id>)`;
+ * without it every `#N <id>` is read as another issue's.
  */
-function readOf(issue: { readonly title: string; readonly body?: string | null; readonly number?: number }): string {
+function readOf(issue: IssueText, criterionIds: readonly string[]): string {
   const text = `${issue.title}\n${issue.body ?? ""}`;
   if (!RELEASE_ISSUE_TITLE_RE.test(issue.title.trim())) return text;
-  return text.replace(OTHER_ISSUES_IDS, (whole, n: string) => (Number(n) === issue.number ? whole : `#${n}`));
+  const pattern = otherIssuesIds(criterionIds);
+  if (pattern === null) return text;
+  return text.replace(pattern, (whole, n: string) => (Number(n) === issue.number ? whole : `#${n}`));
 }
+
+type IssueText = { readonly title: string; readonly body?: string | null; readonly number?: number };
 
 /**
  * Which of `criterionIds` this issue's text names.
@@ -467,10 +480,10 @@ function readOf(issue: { readonly title: string; readonly body?: string | null; 
  * column scannable down a group.
  */
 export function criteriaNamedBy(
-  issue: { readonly title: string; readonly body?: string | null },
+  issue: IssueText,
   criterionIds: readonly string[],
 ): string[] {
-  const lines = readOf(issue).split("\n");
+  const lines = readOf(issue, criterionIds).split("\n");
   // Scored per mention, not per text (#1683): one checkbox stating an id must
   // not suppress a mention elsewhere that serves it. A declaring checkbox
   // accounts for the one mention it opens with and no other, so a second
@@ -565,7 +578,7 @@ export function openAfterPr<T extends { readonly number: number }>(
 }
 
 export function criterionAnswer(
-  issue: { readonly title: string; readonly body?: string | null },
+  issue: IssueText,
   criterionIds: readonly string[],
 ): { names: string[]; servesNone: boolean; answered: boolean } {
   const names = criteriaNamedBy(issue, criterionIds);

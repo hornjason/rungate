@@ -460,7 +460,7 @@ export const RELEASE_ISSUE_TITLE = /^Release\s+v?\d+\.\d+\.\d+/i;
  * "what this release carries" list), not what this issue does. Drop the parenthesised ids of such a
  * mention when `<N>` is not `issue`; an id the text names anywhere else is still read there, and the
  * issue's own `#<issue> (<id>)` stays. Only the release-carrier check calls this, and only on the release issue (title `Release <semver>`): `criterionAnswer`
- * and every other gate that asks the criterion question read the whole text.
+ * reads a release issue without other issues' ids too (#4631), in four spellings, so this paren-only strip is a subset of that reading.
  */
 const OTHER_ISSUES_IDS = /#(\d+)\s*\(\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+(?:\s*,\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)*\s*\)/g;
 
@@ -487,7 +487,7 @@ export function releaseCarriers(
       const isReleaseIssue = RELEASE_ISSUE_TITLE.test(body.title.trim());
       // #4421: the strip is for the release issue's "what this release carries" list only; any other linked issue is read whole.
       const read = isReleaseIssue ? withoutOtherIssuesIds(body, issue) : body;
-      return { issue, ids: criterionAnswer(read, criteria.ids).names.filter(id => criteria.unticked.includes(id)), isReleaseIssue };
+      return { issue, ids: criterionAnswer({ ...read, number: issue }, criteria.ids).names.filter(id => criteria.unticked.includes(id)), isReleaseIssue };
     })
     .filter(c => c.ids.length > 0);
 }
@@ -551,7 +551,7 @@ export function closingRequirement(
   if (carriers.length > 0) return { kind: "RELEASE_CLOSES_CARRIER", carriers, named: carriers.map(c => `#${c.issue} (${c.ids.join(", ")})`).join(", "), remedy: releaseCarrierRemedy(carriers, rerun) };
   const ordered = [...linkedIssues].sort(([a], [b]) => a - b);
   const issues = ordered
-    .filter(([, issue]) => !criterionAnswer(issue, criteria.ids).answered)
+    .filter(([n, issue]) => !criterionAnswer({ ...issue, number: n }, criteria.ids).answered)
     .map(([n]) => n);
   if (issues.length > 0) {
     // #3847: an issue that wrote the declaration with a spelling that does not count is told so,
@@ -569,7 +569,7 @@ export function closingRequirement(
   const unticked = ordered
     .map(([issue, body]) => ({
       issue,
-      ids: criterionAnswer(body, criteria.ids).names.filter(
+      ids: criterionAnswer({ ...body, number: issue }, criteria.ids).names.filter(
         id => criteria.unticked.includes(id) && !excusesCriterion(prBody, id),
       ),
     }))
