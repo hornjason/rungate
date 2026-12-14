@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4584-nuc-w290",
+      "paths": [
+        "lib/payload-edit-guard.ts",
+        "test/payload-edit-guard.test.ts"
+      ],
+      "issue": 4584,
+      "pruned": [
+        ".claude/file-claims/w~4573-rg-w524.json (#4573): its pull request merged",
+        ".claude/file-claims/w~4600-rg-w530.json (#4600): its pull request merged",
+        ".claude/file-claims/w~4606-nuc-w287.json (#4606): its pull request merged",
+        ".claude/file-claims/w~4609-nuc-w289.json (#4609): its pull request merged"
+      ]
+    }
+  ]
+}
