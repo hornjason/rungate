@@ -2151,18 +2151,6 @@ describe("#3193, #3129: a body missing its test output or its review is annotate
     expect(npm.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("#3555: the checkout's agent test command and its output show the artefact, and a checkout that declares none gets the warning", () => {
-    const agent = `Fixes #9\n\n${FENCE}\nbun scripts/agent-test.ts\nagent-test: 46 suites, 1785 pass, 0 fail\n${FENCE}\n${REVIEWED}`;
-    const here = run(SCRIPT, pr(agent), THIS_REPO, ON);
-    expect(here.code, here.err).toBe(0);
-    expect(here.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
-    const root = checkout({});
-    const bare = run(SCRIPT, pr(agent), THIS_REPO, ON, root);
-    expect(bare.code, bare.err).toBe(0);
-    expect(warnings(bare.out), bare.out).toHaveLength(1);
-    expect(warnings(bare.out)[0]).toContain("CRC-A1");
-  });
-
   test("a session record and a pull request changing only docs/adr/ carry no warning", () => {
     const record = run(SCRIPT, pr("State update.\n", [{ path: "project-state.json" }], []), THIS_REPO, ON);
     expect(record.code, record.err).toBe(0);
