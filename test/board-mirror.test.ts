@@ -2082,3 +2082,44 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
     expect(src.slice(src.indexOf("export async function readBackCells"))).toContain("client.graphql(ITEMS_QUERY");
   });
 });
+
+// #4631: a release issue's "what this release carries" list names another
+// issue's ids; the board's decider must not read them as this issue's.
+describe("#4631: a release issue is read without other issues' ids", () => {
+  const IDS = ["SC-12", "SC-13"];
+  const spellings: [string, string][] = [
+    ["parenthesised", "- #4300 (SC-12) reads it"],
+    ["colon", "- #4300: SC-12 reads it"],
+    ["em dash", "- #4300 — SC-12 reads it"],
+    ["bare", "- #4300 SC-12 reads it"],
+    ["comma list", "- #4300 (SC-12, SC-13) reads it"],
+    ["slash list", "- #4300: SC-12 / SC-13"],
+    ["ampersand list", "- #4300 SC-12 & SC-13"],
+    ["and list", "- #4300 — SC-12 and SC-13"],
+  ];
+  const release = (body: string) => ({ title: "Release 0.8.67", body: `Serves no criterion: a release.\n${body}` });
+
+  for (const [name, line] of spellings) {
+    test(`${name}: the release issue names nothing, a non-release issue still does`, () => {
+      expect(criteriaNamedBy(release(line), IDS)).toEqual([]);
+      expect(criterionAnswer(release(line), IDS).names).toEqual([]);
+      const other = { title: "Something else", body: line };
+      expect(criteriaNamedBy(other, IDS).length).toBeGreaterThan(0);
+      expect(criterionAnswer(other, IDS).names.length).toBeGreaterThan(0);
+    });
+  }
+
+  test("an id named anywhere other than after another issue's number is still read", () => {
+    const r = release("- #4300 (SC-12) reads it\nThis release moves SC-13 itself");
+    expect(criteriaNamedBy(r, IDS)).toEqual(["SC-13"]);
+    expect(criterionAnswer(r, IDS).names).toEqual(["SC-13"]);
+  });
+
+  test("an id on the next line after an issue number is not stripped", () => {
+    expect(criteriaNamedBy(release("- see #4300\nSC-12 is served"), IDS)).toEqual(["SC-12"]);
+  });
+
+  test("a title that is not `Release <semver>` is read whole", () => {
+    expect(criteriaNamedBy({ title: "Releases: plan", body: "#4300 (SC-12)" }, IDS)).toEqual(["SC-12"]);
+  });
+});
