@@ -734,3 +734,74 @@ describe("#4537: treeListingTests splits the sweeps into routed and left to CI",
     expect(leftToCi.length).toBeGreaterThan(routed.length);
   });
 });
+
+describe("#4585: a git listing that names its folders, or lists a remote, is not a whole-tree listing", () => {
+  const GREP = 'const r = Bun.spawnSync(["git", "grep", "-l", "-F", "--", marker, "--", ".github/workflows"]);\n';
+  const LSFILES = 'const r = Bun.spawnSync(["git", "ls-files", "-z", "--", "lib", "gates/", "./scripts"]);\n';
+  const REMOTE = 'const r = Bun.spawnSync(["git", "ls-remote", "--", bare, "refs/heads/main"]);\n';
+
+  function project(): string {
+    const root = chainProject();
+    put(root, "test/scoped-grep.test.ts", GREP);
+    put(root, "test/scoped-ls.test.ts", LSFILES);
+    put(root, "test/remote.test.ts", REMOTE);
+    put(root, "test/dot.test.ts", 'Bun.spawnSync(["git", "grep", "-l", "x", "--", "."]);\n');
+    put(root, "test/glob-path.test.ts", 'Bun.spawnSync(["git", "ls-files", "--", "*.ts"]);\n');
+    put(root, "test/spread.test.ts", 'Bun.spawnSync(["git", "ls-files", "--", ...paths]);\n');
+    put(root, "test/no-dashes.test.ts", 'Bun.spawnSync(["git", "ls-files", "-z"]);\n');
+    put(root, "test/ls-tree.test.ts", 'Bun.spawnSync(["git", "ls-tree", "-r", "HEAD"]);\n');
+    put(root, "test/string-form.test.ts", 'execSync("git grep -l x -- lib");\n');
+    put(root, "test/parent.test.ts", 'Bun.spawnSync(["git", "ls-files", "--", "../x"]);\n');
+    put(root, "test/mixed.test.ts", `${GREP}Bun.spawnSync(["git", "ls-files", "-z"]);\n`);
+    return root;
+  }
+
+  const WHOLE = ["dot", "glob-path", "spread", "no-dashes", "ls-tree", "string-form", "parent", "mixed"];
+
+  test("with a state-only diff the folder-naming and ls-remote listers are left to CI; every other lister stays routed", () => {
+    const { routed, leftToCi } = treeListingTests(project(), ["project-state.json"]);
+    for (const f of ["scoped-grep", "scoped-ls", "remote"]) expect(leftToCi, f).toContain(`test/${f}.test.ts`);
+    for (const f of WHOLE) expect(routed, f).toContain(`test/${f}.test.ts`);
+  });
+
+  test("a changed path in a named folder routes that lister; `libx/a.ts` is not a path in `lib`", () => {
+    const root = project();
+    const ci = (changed: string[]) => treeListingTests(root, changed).leftToCi;
+    expect(ci([".github/workflows/ci.yml"])).not.toContain("test/scoped-grep.test.ts");
+    expect(ci([".github/workflows/ci.yml"])).toContain("test/scoped-ls.test.ts");
+    expect(ci(["gates/a.ts"])).not.toContain("test/scoped-ls.test.ts");
+    expect(ci(["scripts"])).not.toContain("test/scoped-ls.test.ts");
+    expect(ci(["lib/a.ts"])).not.toContain("test/scoped-ls.test.ts");
+    expect(ci(["libx/a.ts"])).toContain("test/scoped-ls.test.ts");
+    expect(ci(["lib/a.ts", ".github/workflows/ci.yml"])).toContain("test/remote.test.ts");
+  });
+
+  test("with no diff given the folder-naming listers are routed, and ls-remote is left to CI", () => {
+    const { routed, leftToCi } = treeListingTests(project());
+    expect(routed).toContain("test/scoped-grep.test.ts");
+    expect(routed).toContain("test/scoped-ls.test.ts");
+    expect(leftToCi).toContain("test/remote.test.ts");
+  });
+
+  test("routed plus leftToCi equals sweepTests exactly for four different diffs", () => {
+    const root = project();
+    for (const changed of [undefined, [], ["project-state.json"], ["lib/a.ts", ".github/workflows/x.yml"]]) {
+      const { routed, leftToCi } = treeListingTests(root, changed);
+      expect([...routed, ...leftToCi].sort(), JSON.stringify(changed)).toEqual(sweepTests(root));
+      expect(routed.filter(f => leftToCi.includes(f))).toEqual([]);
+    }
+  });
+
+  test("in this repository a state-only diff leaves the six to CI and keeps the #4453 and #4468 tests routed", () => {
+    const root = join(import.meta.dir, "..");
+    const { routed, leftToCi } = treeListingTests(root, ["project-state.json"]);
+    for (const f of ["ai-review-ledger-step", "verify-merge-ref", "gate-push-repo-mismatch", "verified-push-ref-mismatch", "ai-review-wif", "ship-skill-folder"]) {
+      expect(leftToCi, f).toContain(`test/${f}.test.ts`);
+    }
+    for (const f of ["ship-pipeline-retired", "prose-self-distance", "probe-forge-behaviour", "review-negative-control", "source-census"]) {
+      expect(routed, f).toContain(`test/${f}.test.ts`);
+    }
+    expect(treeListingTests(root, [".github/workflows/ai-review.yml"]).routed).toContain("test/ai-review-ledger-step.test.ts");
+    expect(treeListingTests(root, ["lib/a.ts"]).routed).toContain("test/ai-review-wif.test.ts");
+  }, 60_000);
+});

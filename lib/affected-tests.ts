@@ -191,12 +191,78 @@ export function listsCheckoutRoot(code: string): boolean {
   return false;
 }
 
+// #4585: a path a git listing may name and still list only that path: no `.`, glob, pathspec magic (`:(…)`, `!`),
+// `..`, variable or absolute root.
+const LITERAL_PATH = /^(?!:)(?!\/)[\w@%+=,./-]+$/;
+const STRING_LITERAL = /^(["'`])([^"'`\\$]*)\1$/;
+
+/** #4585: the elements of the array literal whose `[` is at `open`, split on top-level commas, or null if unclosed. */
+function arrayElements(code: string, open: number): string[] | null {
+  const out: string[] = [];
+  let depth = 0;
+  let quote = "";
+  let start = open + 1;
+  for (let i = open; i < Math.min(code.length, open + 2000); i++) {
+    const c = code[i];
+    if (quote) {
+      if (c === "\\") i++;
+      else if (c === quote) quote = "";
+    } else if (c === '"' || c === "'" || c === "`") quote = c;
+    else if (c === "[" || c === "(" || c === "{") depth++;
+    else if (c === "]" || c === ")" || c === "}") {
+      depth--;
+      if (depth === 0) {
+        out.push(code.slice(start, i).trim());
+        return out.filter(e => e !== "");
+      }
+    } else if (c === "," && depth === 1) {
+      out.push(code.slice(start, i).trim());
+      start = i + 1;
+    }
+  }
+  return null;
+}
+
+/**
+ * #4585: what the tree-listing call that starts at `at` in comment-stripped `code` lists. `"remote"`: an argument
+ * array that names `ls-remote` and neither `ls-files` nor `grep`, which lists no tree. A string[]: a git listing whose
+ * argument array ends in `"--"` followed only by literal paths (`LITERAL_PATH`), which lists only those folders or
+ * files. `null`: anything else (a string-form command, a pathspec in a variable, no `--`, a spread, `git ls-tree`),
+ * which lists the tree.
+ */
+export function listingScope(code: string, at: number): "remote" | string[] | null {
+  const paren = code.indexOf("(", at);
+  if (paren < 0) return null;
+  const rest = code.slice(paren + 1, paren + 400);
+  const lead = /^\s*(?:[^()[\],]{1,80},\s*)?\[/.exec(rest);
+  if (!lead) return null;
+  const elements = arrayElements(code, paren + 1 + lead[0].length - 1);
+  if (!elements) return null;
+  const words = elements.map(e => STRING_LITERAL.exec(e)?.[2]);
+  const lists = words.includes("ls-files") || words.includes("grep");
+  if (words.includes("ls-remote") && !lists) return "remote";
+  if (!lists) return null;
+  const dashes = words.lastIndexOf("--");
+  if (dashes < 0 || dashes === words.length - 1) return null;
+  const paths: string[] = [];
+  for (const w of words.slice(dashes + 1)) {
+    if (w === undefined) return null;
+    const p = w.replace(/^(?:\.\/)+/, "").replace(/\/+$/, "");
+    if (p === "" || p === "." || !LITERAL_PATH.test(p) || p.split("/").includes("..")) return null;
+    paths.push(p);
+  }
+  return paths;
+}
+
 /**
  * #4537: `sweepTests` split in two, exactly. `routed` lists the tracked tree or the checkout root; `leftToCi` lists
  * only a temp folder, a fixture, one sub-folder, a glob, or joins a module-relative path, which a local run
  * leaves to CI.
+ * #4585: each tree-listing call is read on its own (`listingScope`). A test whose every call is `ls-remote` is left to
+ * CI. One whose every call names its folders is routed when `changed` is not given, or when a changed path is one
+ * of those folders or sits under one, and left to CI otherwise. Any other call lists the tree and routes the test.
  */
-export function treeListingTests(root: string): { routed: string[]; leftToCi: string[] } {
+export function treeListingTests(root: string, changed?: readonly string[]): { routed: string[]; leftToCi: string[] } {
   const routed: string[] = [];
   const leftToCi: string[] = [];
   for (const f of sweepTests(root)) {
@@ -206,7 +272,20 @@ export function treeListingTests(root: string): { routed: string[]; leftToCi: st
     } catch {
       // sweepTests read it a moment ago; an unreadable file is left to CI, counted
     }
-    (TREE_LISTING_PATTERNS.some(([, re]) => re.test(code)) || listsCheckoutRoot(code) ? routed : leftToCi).push(f);
+    let wholeTree = listsCheckoutRoot(code);
+    const folders: string[] = [];
+    for (const [, re] of TREE_LISTING_PATTERNS) {
+      for (const m of code.matchAll(new RegExp(re.source, "g"))) {
+        const scope = listingScope(code, m.index);
+        if (scope === "remote") continue;
+        if (scope === null) wholeTree = true;
+        else folders.push(...scope);
+      }
+    }
+    const touched =
+      wholeTree ||
+      (folders.length > 0 && (!changed || changed.some(c => folders.some(p => c === p || c.startsWith(`${p}/`)))));
+    (touched ? routed : leftToCi).push(f);
   }
   return { routed, leftToCi };
 }

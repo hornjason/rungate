@@ -40,7 +40,9 @@
  * lib/affected-tests.ts: a `git ls-files` or `git grep` spawn, a `sourceFiles` census, a readdir of the checkout
  * root): no edge reaches them, so whenever the diff changes any path they all join the run, counted as `sweeps N`
  * on the stderr line (a sweep another router chose is counted once). One that lists only a temp folder, a fixture
- * or one sub-folder (#4537) is left to CI, and the line counts those too.
+ * or one sub-folder (#4537) is left to CI, and the line counts those too. So is one whose only git listing is
+ * `git ls-remote`, and one whose git listings name their folders (#4585: `-- lib scripts`), unless the diff changes a
+ * path in those folders; the line's count leaves out a left-to-CI test the run executes anyway.
  *
  * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
@@ -137,12 +139,13 @@ const nul = (out: string) => out.split("\0").filter(Boolean);
 
 let testFiles: string[];
 let changedAny = false; // #4453: the diff changes some tracked path, test file or not
+let changedPaths: string[] = []; // #4585: those paths, for the fourth router's folder-naming listers
 let top = root;
 try {
   // Diff paths are relative to the repository top, so read and check them there.
   top = git(["rev-parse", "--show-toplevel"]).trim();
   const ref = base ?? git(["merge-base", "HEAD", "origin/main"], top).trim();
-  const changedPaths = [
+  changedPaths = [
     ...nul(git(["diff", "--name-only", "-z", `${ref}...HEAD`], top)),
     ...nul(git(["diff", "--name-only", "-z", "HEAD"], top)),
     ...nul(git(["ls-files", "-z", "--others", "--exclude-standard"], top)),
@@ -269,13 +272,15 @@ const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 
 // already chose appears once.
 // #4537: only those that list the tracked tree or the checkout root join; one that lists a temp folder, a fixture
 // or one sub-folder is left to CI, and counted on the stderr line.
-const sweepSplit = changedAny ? treeListingTests(top) : { routed: [], leftToCi: [] };
+const sweepSplit = changedAny ? treeListingTests(top, changedPaths) : { routed: [], leftToCi: [] };
 const sweepList = sweepSplit.routed;
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
+// #4585: a left-to-CI test another router chose runs anyway, so it is not counted as left.
+const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${sweepSplit.leftToCi.length ? ` (${sweepSplit.leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${leftToCi.length ? ` (${leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
 const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];
