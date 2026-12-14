@@ -518,7 +518,7 @@ describe("#4427: the release issue's other-issue ids are stripped at every read,
     expect(run(release)?.kind).toBe("NO_CRITERION");
   });
 
-  test("a bare id beside the stripped mention is still UNTICKED on the release issue (the strip is not a blanket pass)", () => {
+  test("a non-release PR reads a stripped-looking mention whole and names both ids", () => {
     const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 SC-12 reads it\nAlso SC-13." };
     const f = closingRequirement(["package.json"], null, new Map([[4346, release]]), criteria, "", 1, "o/r", "r", "chore(deps): bump x");
     // not a release PR: nothing is stripped, both ids read
