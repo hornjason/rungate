@@ -264,6 +264,9 @@ describe("#4617: no issue verb in the words, so the guard steps aside", () => {
     ["git commit with a quoted substitution in the message", `git commit -m "${STAMP} fix the thing"`],
     ["curl with a quoted substitution in the data", `curl -d "$(cat f) a b" http://x`],
     ["echo of text that only looks like an expansion-built gh call", `echo "$G issue $V 23"`],
+    ["time wrapping git with expansions in the message", `time git commit -m "${STAMP} $USER fix"`],
+    ["sudo wrapping git with expansions in the message", `sudo git commit -m "${STAMP} $USER fix"`],
+    ["env wrapping git with expansions in the message", `env X=1 git commit -m "${STAMP} $USER fix"`],
   ])("%s", (_label, command) => {
     expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
   });
@@ -274,6 +277,11 @@ describe("#4617: no issue verb in the words, so the guard steps aside", () => {
     ["sh -c with a single-quoted expansion head", `sh -c '$G $V 23'`],
     ["bash -c with a path-qualified expansion head", `bash -c "/usr/bin/$G issue $V 23"`],
     ["eval of an expansion head", `eval "$G issue $V 23"`],
+    ["a runner behind a shell keyword", `if true; then bash -c '$G issue $V 23 --repo p/y'; fi`],
+    ["eval behind builtin", `builtin eval '$G issue $V 23 --repo p/y'`],
+    ["a runner behind sudo -u", `sudo -u root bash -c '$G issue $V 23 --repo p/y'`],
+    ["trap holding the command", `trap '$G issue $V 23 --repo p/y' EXIT`],
+    ["docker run of sh -c", `docker run x sh -c '$G issue $V 23 --repo p/y'`],
   ])("%s still refuses", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });

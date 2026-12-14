@@ -459,14 +459,19 @@ function wordsMentionClose(src: string, depth: number, runs = true): boolean {
   return false;
 }
 
-/** Commands that run a string argument, or another command, as a command. An expansion head cannot be placed, so it counts. */
-const RUNNERS = new Set([...SHELLS, "eval", "env", "xargs", "sudo", "doas", "timeout", "nice", "nohup", "time", "command",
-  "exec", "watch", "ssh", "su", "sg", "setsid", "stdbuf", "ionice", "flock", "parallel", "find", "script", "chroot", "runuser"]);
+/**
+ * Commands that run a string argument as a command. Wrappers that only pass a
+ * command on (`env`, `time`, `sudo`, `nice`, `timeout`, `builtin`, `command`)
+ * are not here: `sudo git commit -m "$(date) $USER fix"` runs git, which runs
+ * no string. A runner behind a wrapper or a shell keyword (`then bash -c ...`,
+ * `builtin eval ...`) is still found, because every word is looked at, not
+ * only the head.
+ */
+const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
+  "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel"]);
 function runsItsArguments(words: ShellWord[]): boolean {
-  const head = words.find(w => !ASSIGNMENT.test(w.text));
-  if (!head) return false;
-  if (head.meta) return true;
-  return RUNNERS.has(head.text.split("/").pop() ?? "");
+  if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
+  return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
 }
 
 /**
