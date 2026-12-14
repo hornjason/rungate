@@ -809,3 +809,76 @@ describe("#4585: a git listing that names its folders, or lists a remote, is not
     expect(treeListingTests(root, ["lib/a.ts"]).routed).toContain("test/ai-review-wif.test.ts");
   }, 60_000);
 });
+
+describe("#4591: a listing written inside a string, template or regex literal is text, not a call", () => {
+  // Each fixture below is TEXT a real test writes into a scratch repository; none of them lists the tree itself.
+  const LITERAL_ONLY: Record<string, string> = {
+    "lit-array": `const SCAN = 'import { test } from "bun:test"; Bun.spawnSync(["git", "ls-files", "-z"]);';\n`,
+    "lit-helper": 'const T = `const out = git(["ls-files", "-z"], top);`;\n',
+    "lit-census": 'const S = "export function sourceFiles() { return []; }";\n',
+    "lit-readdir": "const R = 'const names = readdirSync(process.cwd());';\n",
+    "lit-binding": `const F = 'const root = process.cwd();';\nconst names = readdirSync(root);\n`,
+  };
+  const CALLS: Record<string, string> = {
+    "call-interp": 'const c = `run ${Bun.spawnSync(["git", "ls-files", "-z"])}`;\n',
+    "call-beside-text": `const SCAN = 'Bun.spawnSync(["git", "ls-files"]);';\nBun.spawnSync(["git", "ls-files", "-z"]);\n`,
+    "call-template-cmd": "execSync(`git ls-files ${dir}`);\n",
+    "call-root-readdir": "const names = readdirSync(process.cwd());\n",
+  };
+
+  function project(): string {
+    const root = chainProject();
+    for (const [name, body] of Object.entries({ ...LITERAL_ONLY, ...CALLS })) put(root, `test/${name}.test.ts`, body);
+    return root;
+  }
+
+  test("five tests whose only listing is a fixture's text are left to CI for no diff, a state-only diff and a lib/ diff", () => {
+    const root = project();
+    for (const changed of [undefined, [], ["project-state.json"], ["lib/a.ts"]]) {
+      const { routed, leftToCi } = treeListingTests(root, changed);
+      for (const name of Object.keys(LITERAL_ONLY)) {
+        expect(leftToCi, `${name} ${JSON.stringify(changed)}`).toContain(`test/${name}.test.ts`);
+        expect(routed, `${name} ${JSON.stringify(changed)}`).not.toContain(`test/${name}.test.ts`);
+      }
+    }
+  });
+
+  test("a call inside a ${…} interpolation, beside fixture text, as a template command, or a real root readdir stays routed", () => {
+    const root = project();
+    for (const changed of [undefined, ["project-state.json"]]) {
+      const { routed } = treeListingTests(root, changed);
+      for (const name of Object.keys(CALLS)) expect(routed, `${name} ${JSON.stringify(changed)}`).toContain(`test/${name}.test.ts`);
+    }
+  });
+
+  test("the five are still sweeps, and routed plus leftToCi equals sweepTests exactly for three diffs", () => {
+    const root = project();
+    for (const name of Object.keys(LITERAL_ONLY)) expect(sweepTests(root), name).toContain(`test/${name}.test.ts`);
+    for (const changed of [undefined, ["project-state.json"], ["lib/a.ts"]]) {
+      const { routed, leftToCi } = treeListingTests(root, changed);
+      expect([...routed, ...leftToCi].sort(), JSON.stringify(changed)).toEqual(sweepTests(root));
+      expect(routed.filter(f => leftToCi.includes(f))).toEqual([]);
+    }
+  });
+
+  test("listsCheckoutRoot reads false for a readdir and a root binding inside a literal, and true for the same calls as code", () => {
+    expect(listsCheckoutRoot("const s = 'readdirSync(process.cwd())';")).toBe(false);
+    expect(listsCheckoutRoot("const s = `readdir(process.cwd())`;")).toBe(false);
+    expect(listsCheckoutRoot("const f = 'const root = process.cwd();';\nreaddirSync(root);")).toBe(false);
+    expect(listsCheckoutRoot("readdirSync(process.cwd());")).toBe(true);
+    expect(listsCheckoutRoot("const root = process.cwd();\nreaddirSync(root);")).toBe(true);
+    expect(listsCheckoutRoot("const s = `${readdirSync(process.cwd())}`;")).toBe(true);
+  });
+
+  test("in this repository a state-only diff leaves the three fixture-text tests to CI and keeps the #4453 and #4468 tests routed", () => {
+    const root = join(import.meta.dir, "..");
+    const { routed, leftToCi } = treeListingTests(root, ["project-state.json"]);
+    for (const f of ["agent-test", "route-scan", "affected-tests"]) {
+      expect(leftToCi, f).toContain(`test/${f}.test.ts`);
+      expect(routed, f).not.toContain(`test/${f}.test.ts`);
+    }
+    for (const f of ["ship-pipeline-retired", "prose-self-distance", "probe-forge-behaviour", "review-negative-control", "source-census"]) {
+      expect(routed, f).toContain(`test/${f}.test.ts`);
+    }
+  }, 60_000);
+});
