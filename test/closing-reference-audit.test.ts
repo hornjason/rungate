@@ -498,7 +498,7 @@ describe("#4427: the release issue's other-issue ids are stripped at every read,
   const TITLE = "chore(release): 0.7.4 — x";
   const run = (issue: { title: string; body: string }, prBody = "") =>
     closingRequirement(["package.json"], null, new Map([[4346, issue]]), criteria, prBody, 1, "o/r", "r", TITLE);
-  const SPELLINGS = ["#4300 (SC-12)", "#4300: SC-12", "#4300 — SC-12", "#4300 SC-12", "#4300 - SC-12, SC-13", "#4300 (SC-12, SC-13)"];
+  const SPELLINGS = ["#4300 (SC-12)", "#4300: SC-12", "#4300 — SC-12", "#4300 SC-12", "#4300 - SC-12, SC-13", "#4300 (SC-12, SC-13)", "#4300: SC-12 and SC-13", "#4300 SC-12 / SC-13"];
 
   for (const spelling of SPELLINGS) {
     test(`\`${spelling}\` on the release issue: no carrier, no UNTICKED, an empty PR body passes`, () => {
@@ -530,6 +530,19 @@ describe("#4427: the release issue's other-issue ids are stripped at every read,
     const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 (SC-12) reads it" };
     const f = closingRequirement(["lib/x.ts"], null, new Map([[4346, release]]), criteria, "", 1, "o/r", "r", "feat: x");
     expect(f?.kind).toBe("UNTICKED");
+  });
+
+  test("a `(` on the next line is not part of the mention: `#N` then a newline then `(<id>)` is read whole", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\nPart of #4300\n(SC-12)" };
+    expect(run(release)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  });
+
+  test("only the release issue is stripped when a release PR links it with another issue", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 (SC-12)" };
+    const other = { title: "Wire the parser", body: "Serves no criterion.\n- #4300 (SC-13)" };
+    const f = closingRequirement(["package.json"], null, new Map([[4346, release], [4350, other]]), criteria, "", 1, "o/r", "r", TITLE);
+    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    expect((f as { carriers: { issue: number }[] }).carriers.map(c => c.issue)).toEqual([4350]);
   });
 
   test("the issue's own number is not stripped", () => {

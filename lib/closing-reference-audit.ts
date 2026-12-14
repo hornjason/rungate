@@ -464,9 +464,9 @@ export const RELEASE_ISSUE_TITLE = /^Release\s+v?\d+\.\d+\.\d+/i;
  */
 const OTHER_ISSUES_IDS = (() => {
   const id = "[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+";
-  const list = `${id}(?:\\s*,\\s*${id})*`;
+  const list = `${id}(?:[ \\t]*(?:,|/|&|\\band\\b)[ \\t]*${id})*`;
   // #4427: four spellings: `#N (ids)`, `#N: ids`, `#N — ids` (also `–` and `-`), and `#N ids` (same line only).
-  return new RegExp(`#(\\d+)(?:\\s*\\(\\s*${list}\\s*\\)|[ \\t]*[:\\u2014\\u2013-][ \\t]*${list}(?![A-Za-z0-9-])|[ \\t]+${list}(?![A-Za-z0-9-]))`, "g");
+  return new RegExp(`#(\\d+)(?:[ \\t]*\\([ \\t]*${list}[ \\t]*\\)|[ \\t]*[:\\u2014\\u2013-][ \\t]*${list}(?![A-Za-z0-9-])|[ \\t]+${list}(?![A-Za-z0-9-]))`, "g");
 })();
 
 function withoutOtherIssuesIds(issue: ClosedIssue, own: number): ClosedIssue {
