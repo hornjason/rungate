@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -909,8 +910,8 @@ describe("the CLI", () => {
 });
 
 /**
- * The CLI on the ruling route (criterion CRC-N9, mid-sentence on purpose: the generated workflow that
- * passes the link is #4528's, so this file does not claim the criterion yet). The script runs
+ * The CLI on the ruling route (ADR-052; the generated workflow that
+ * passes the link is claimed below). The script runs
  * for real against a local REST server it reaches through GITHUB_API_URL, so what it
  * fetches, and from where, is observed and not described.
  */
@@ -1026,4 +1027,34 @@ describe("the CLI on the ruling route", () => {
     expect(r.code).toBe(1);
     expect(r.out).toContain("does not call the finding out of scope");
   });
+});
+
+/**
+ * The generated workflow (ADR-052 row 3, #4528; the criterion is ticked by #4565) passes the ruling link to the waiver script.
+ *
+ * The link travels in the newest waiver comment (`ruling: <comment url>`) and the
+ * script reads it there, so what the workflow owes is the job that can run it: the
+ * CLI call on the blocked route, a token that may read an issue comment, and an
+ * annotation that names the route. Read from the committed workflow, and from the
+ * emitter that writes it, so the two cannot part.
+ */
+describe("the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
+  const committed = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
+  const emitter = closureText();
+
+  test("the waived annotation names the ruling route, in the workflow and in its emitter", () => {
+    for (const text of [committed, emitter]) {
+      expect(text).toContain("waiver comment links a Decisions ruling ('ruling: <comment url>', CRC-N9)");
+    }
+  });
+
+  test("the waiver CLI is called with the token that reads an issue comment, and no flag carries a second copy of the link", () => {
+    const call = committed.split("\n").find(l => l.includes("ai-review-waiver --repo"));
+    expect(call).toBeDefined();
+    expect(call).toContain('GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}"');
+    expect(committed).toContain("AI_REVIEW_WAIVER_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
+    expect(call).not.toMatch(/--ruling/);
+    expect(committed).toMatch(/^permissions:\n(?: {2}.*\n)*? {2}issues: read\n/m);
+  });
+
 });
