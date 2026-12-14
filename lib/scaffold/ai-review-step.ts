@@ -9250,7 +9250,8 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   const blockedWaived =
     `This pull request carries the '${AI_REVIEW_OVERRIDE_LABEL}' label and ` +
     `the review BLOCKED it, so this check passes on the waiver an allow-listed account's label gives ` +
-    `for a loop of shifting findings; it covers the ai-review check ` +
+    `for a loop of shifting findings, or for a finding repeated on code nobody touched when the ` +
+    `waiver comment links a Decisions ruling ('ruling: <comment url>', CRC-N9); it covers the ai-review check ` +
     `only, and test and every other required check must still pass. It does ` +
     `NOT auto-merge: land it with verify-merge-ref --by-hand and a plain ` +
     `merge at that SHA.`;
@@ -9488,6 +9489,10 @@ record_waiver() {
 # \`labeled\` event, the marker comment and the 24-hour count over REST and
 # applies \`decideWaiver\`; this function only runs it and prints what it said.
 # A CLI that could not run (no registry, no bun) is a refusal, never a waiver.
+# The Decisions ruling a repeated finding needs (CRC-N9, ADR-052) is linked in the
+# newest waiver comment as \`ruling: <comment url>\`; the CLI reads the link there and
+# fetches that comment with this job's own token (\`issues: read\`), so no argument
+# carries it: a link passed here would be a second source for the one the comment holds.
 # \`\$1\` is the findings payload of the round being decided, or empty on the
 # unchanged-diff route where no review ran.
 try_waive_blocked() {

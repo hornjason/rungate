@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4528-nuc-w271",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-waiver.test.ts"
+      ],
+      "issue": 4528,
+      "pruned": [
+        ".claude/file-claims/w~4527-nuc-w266.json (#4527): its pull request merged",
+        ".claude/file-claims/w~4546-nuc-w269.json (#4546): its pull request merged"
+      ]
+    }
+  ]
+}

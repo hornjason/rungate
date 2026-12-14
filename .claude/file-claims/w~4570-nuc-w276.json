@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4570-nuc-w276",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide-candidate.test.ts"
+      ],
+      "issue": 4570,
+      "pruned": [
+        ".claude/file-claims/w~4536-nuc-w274.json (#4536): its pull request merged"
+      ]
+    }
+  ]
+}
