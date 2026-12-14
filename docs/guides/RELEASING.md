@@ -382,7 +382,8 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    the candidate's branch up to date with `git merge origin/main`, then run step
 #    4b again, because the accepted SHA changes. Any other line (the version is on
 #    the registry, the tag and package.json disagree, a final is not its soaked
-#    candidate's tree) is not cured by a merge: a final must never merge main.
+#    candidate's tree) is not cured by a merge: a final must never merge main
+#    before its tag. After the publish, step 9 says when its PR does.
 #    release.yml runs the full suite and a typecheck, then publishes. The comment
 #    is the release issue's only word between 4b's run URL and the PR, so a watch
 #    reading the issue sees the release going and not an hour of silence (#3894).
@@ -435,6 +436,16 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    no SHA printed). It still refuses a head the branch has moved past.
 #    MODE is `--merge` for a candidate's PR and `--squash` for a final's (see
 #    "Every release is cut twice": the guard needs the candidate's tag on main).
+#    A final's PR reads DIRTY because the candidate's step 7 commit rewrote
+#    SUCCESS.md's standing line on main after the tag, and it reads BEHIND
+#    whenever main moves. Step 6 has read PUBLISHED, so a merge into the PR
+#    branch changes nothing released: "a final must never merge main" is the
+#    rule before the tag. While `gh pr view <N> -R hornjason/rungate --json
+#    mergeStateStatus -q .mergeStateStatus` reads DIRTY or BEHIND, merge main
+#    (a merge, not a rebase: a rebase takes the tagged commit off the branch
+#    and needs a force-push), then wait for `test`. On a SUCCESS.md conflict
+#    keep the final's standing line and main's text everywhere else.
+( set -euo pipefail; cd "${WT:?}"; git fetch -q origin main; git merge origin/main; git push )
 #    Threads first (#4319): `required_conversation_resolution` is on, so an
 #    answered thread left open keeps the PR BLOCKED with every check green
 #    (v0.8.62 final #4253). Resolve each open thread the worker account has
@@ -614,8 +625,10 @@ diff instead.
 
 ### One red check on a release PR is expected. A second one is not — investigate it
 
-Required on main is exactly `test` and `ai-review` — nothing else, no required
-reviewers, `strict: false`. So:
+Read the required set, never recall it: `gh api repos/hornjason/rungate/branches/main
+--jq .protection.required_status_checks.contexts` lists it. Whether a branch must
+be up to date is not readable by a worker login (the protection endpoint answers
+404 without admin), so a PR that reads BEHIND needs main merged (step 9). So:
 
 | Check | On a release PR | Why | Blocks the merge? |
 |---|---|---|---|
@@ -645,7 +658,7 @@ That is why a human reads the release diff.
 **What actually blocks a merge, in order of how often it catches people:**
 `required_conversation_resolution` is on, so an unresolved review thread
 blocks — resolve threads, do not just re-run checks. A failing *required*
-check blocks, and the required set is only `test` and `ai-review`. A failing
+check blocks, and the required set is the one read above. A failing
 non-required check makes the pull request `UNSTABLE`, which is still
 mergeable — but see the paragraph above: on a release that is a signal to
 investigate, not a state to merge through.

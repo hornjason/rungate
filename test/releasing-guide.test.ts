@@ -477,3 +477,52 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     expect(currencyViolation(mutant)).toBe("step 4 no longer stops on any other red");
   });
 });
+
+describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and step 5 limits the no-merge rule to before the tag (#4614)", () => {
+  const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+
+  /** What is wrong with the guide's treatment of a final merging main after its publish, or "" when it is stated, read first and bounded. */
+  function mergeMainViolation(guide: string): string {
+    const step5 = flatten(sequenceBlock(guide).join("\n").split(/^# 6\./m)[0]);
+    if (!step5.includes("a final must never merge main before its tag")) return "step 5 does not limit the no-merge rule to before the tag";
+    const raw = sequenceBlock(guide).join("\n").split(/^# 9\./m)[1]?.split(/^# 10\./m)[0] ?? "";
+    const flat = flatten(raw);
+    const read = flat.indexOf("mergeStateStatus");
+    const merge = raw.indexOf("gh pr merge <N>");
+    if (read === -1 || merge === -1 || flatten(raw.slice(0, merge)).indexOf("mergeStateStatus") === -1) return "step 9 does not read mergeStateStatus before its gh pr merge line";
+    if (!/DIRTY/.test(flat)) return "step 9 does not name DIRTY";
+    if (!/BEHIND/.test(flat)) return "step 9 does not name BEHIND";
+    if (!raw.includes('git fetch -q origin main; git merge origin/main; git push )')) return "step 9 does not give the one-line merge of main";
+    if (/strict: false/.test(guide)) return "the guide asserts strict: false, which no worker login can read";
+    if (!/branches\/main\s+--jq \.protection\.required_status_checks\.contexts/.test(guide.replace(/\n#?\s*/g, (m) => (m.length ? "\n" : m)))) return "the protection paragraph does not name the read of the required contexts";
+    return "";
+  }
+
+  test("the guide states it", () => {
+    expect(mergeMainViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: dropping 'before its tag' is caught", () => {
+    const mutant = GUIDE.replace(/a final must never merge main\s+#\s+before its tag/, "a final must never merge main");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 5 does not limit the no-merge rule to before the tag");
+  });
+
+  test("the guard can fail: dropping BEHIND is caught", () => {
+    const mutant = GUIDE.replace("reads BEHIND\n#    whenever main moves", "reads fine\n#    whenever main moves").replace("DIRTY or BEHIND, merge main", "DIRTY, merge main");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 9 does not name BEHIND");
+  });
+
+  test("the guard can fail: dropping the mergeStateStatus read is caught", () => {
+    const mutant = GUIDE.split("mergeStateStatus").join("mergeable");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+  });
+
+  test("the guard can fail: bringing back strict: false is caught", () => {
+    const mutant = GUIDE.replace("Read the required set, never recall it:", "Required on main is `test` and `ai-review`, `strict: false`. Read the required set, never recall it:");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("the guide asserts strict: false, which no worker login can read");
+  });
+});
