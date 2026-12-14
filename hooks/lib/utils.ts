@@ -209,9 +209,28 @@ function endsOutsideQuotes(prefix: string): boolean {
   let q = "";
   for (const c of prefix) {
     if (c === "\\" || c === "`") return false; // an escape or substitution: not read here
-    if (q) { if (c === q) q = ""; } else if (c === "'" || c === '"') q = c;
+    if (q) { if (c === q) q = ""; continue; }
+    // A comment or a heredoc can hold a quote the shell never opens, or carry a later
+    // executed command into a blanked span: not read here, so nothing after it is blanked.
+    if (c === "#" || c === "<") return false;
+    if (c === "'" || c === '"') q = c;
   }
   return q === "";
+}
+
+/**
+ * A command that is only `cat [> file] <<'TAG'` and its body: the body is data the
+ * shell never runs, so a close spelled in it is prose. Anything after the terminator
+ * line, an unquoted tag or any other command is not this form and is read as before.
+ */
+const QUOTED_CAT_HEREDOC = /^(\s*cat(?:\s+>>?\s*[\w.\/~-]+)?\s+<<-?\s*'([A-Za-z_][A-Za-z0-9_]*)'[ \t]*\n)([\s\S]*)$/;
+function blankQuotedCatHeredoc(command: string): string {
+  const m = QUOTED_CAT_HEREDOC.exec(command);
+  if (!m) return command;
+  const lines = m[3].split("\n");
+  const end = lines.findIndex(l => l === m[2]);
+  if (end < 0 || lines.slice(end + 1).some(l => l.trim() !== "")) return command;
+  return m[1] + m[2] + "\n";
 }
 
 export function blankProseArguments(command: string): string {
@@ -225,7 +244,7 @@ export function blankProseArguments(command: string): string {
 }
 
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env): CloseTarget {
-  command = blankProseArguments(command);
+  command = blankQuotedCatHeredoc(blankProseArguments(command));
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned

@@ -70,3 +70,32 @@ describe("#4105: everything else is read as on main", () => {
     expect(blankProseArguments(cmd)).toBe(cmd);
   });
 });
+
+describe("#4105 finding 6: a comment or heredoc before the invocation blanks nothing", () => {
+  test.each([
+    // an apostrophe in a comment is not an open quote, so the blanked span is executed code
+    `# it's\ngh pr create --title "x\n${CLOSE} 5 --repo a/b\n"`,
+    `echo hi # don't\ngh issue comment 5 --body "a\n${CLOSE} 5 --repo a/b\n"`,
+    // a heredoc body can hold an unpaired quote and anything after it is run
+    `cat <<'EOF'\nit's\nEOF\ngh pr create --body "x\n${CLOSE} 5 --repo a/b\n"`,
+    `cat <<EOF\n$(echo)\nEOF\ngh pr create --body "${CLOSE} 5"`,
+  ])("not none: %s", cmd => {
+    expect(blankProseArguments(cmd)).toBe(cmd);
+    expect(kind(cmd)).not.toBe("none");
+  });
+});
+
+describe("#4105: a quoted cat heredoc is data", () => {
+  test("none: the body only writes prose to a file", () => {
+    expect(kind(`cat > /tmp/x.md <<'EOF'\n${CLOSE} 5 --repo a/b\n$(rm -rf x) \`y\`\nEOF`)).toBe("none");
+    expect(kind(`cat <<'EOF'\n${CLOSE} 5\nEOF\n`)).toBe("none");
+  });
+  test.each([
+    `cat > f <<'EOF'\nx\nEOF\n${CLOSE} 5 --repo a/b`,
+    `cat > f <<EOF\n${CLOSE} 5 --repo a/b\nEOF`,
+    `bash <<'EOF'\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<'EOF' | bash\n${CLOSE} 5 --repo a/b\nEOF`,
+  ])("not none: %s", cmd => {
+    expect(kind(cmd)).not.toBe("none");
+  });
+});
