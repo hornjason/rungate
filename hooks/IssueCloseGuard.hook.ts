@@ -66,15 +66,15 @@ async function main() {
   if (!input || input.tool_name !== 'Bash') process.exit(0);
   const command = input.tool_input?.command || '';
   const editRefusal = await payloadEditRefusal(command); if (editRefusal) block(editRefusal); // #2713
-  if (COMMENT_INVOCATION.test(command)) {
-    validateCommentTemplate(command);
-    process.exit(0);
-  }
+  // A comment is template-checked, then the line is still read for a close
+  // beside it (#4135): `gh issue comment 5 --body ok && gh issue close 23 ...`.
+  const isComment = COMMENT_INVOCATION.test(command);
+  if (isComment) validateCommentTemplate(command);
 
   // parseCloseTarget reports whether the command is simple enough to vet.
   // Anything unreadable is refused, not guessed: a guess here checks one
   // issue's labels and closes another's.
-  const target = parseCloseTarget(command);
+  const target = parseCloseTarget(command, process.env, isComment);
   if (target.kind === 'none') process.exit(0);
   if (target.kind === 'ambiguous') {
     block(`Cannot vet this close — ${target.reason}.`);
