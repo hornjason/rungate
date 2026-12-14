@@ -296,8 +296,13 @@ export function treeListingTests(root: string, changed?: readonly string[]): { r
     let wholeTree = listsCheckoutRoot(code);
     const folders: string[] = [];
     for (const [, re] of TREE_LISTING_PATTERNS) {
-      for (const m of code.matchAll(new RegExp(re.source, "g"))) {
-        if (insideLiteral(code, bare, m.index)) continue; // #4591: a fixture's text, not a call
+      const scan = new RegExp(re.source, "g");
+      for (let m = scan.exec(code); m !== null; m = scan.exec(code)) {
+        if (insideLiteral(code, bare, m.index)) {
+          // #4591: a fixture's text, not a call; resume one past its start, so a real call inside its span is still found
+          scan.lastIndex = m.index + 1;
+          continue;
+        }
         const scope = listingScope(code, m.index);
         if (scope === "remote") continue;
         if (scope === null) wholeTree = true;
