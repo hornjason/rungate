@@ -1246,7 +1246,7 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
 
   test("a mutant copy without the fourth router does not name the scan (reverting it turns the case red)", () => {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const site = "const sweepSplit = changedAny ? treeListingTests(top) : { routed: [], leftToCi: [] };";
+    const site = "const sweepSplit = changedAny ? treeListingTests(top, changedPaths) : { routed: [], leftToCi: [] };";
     expect(src.split(site).length - 1, "the router is built at one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
@@ -1260,5 +1260,88 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
     expect(mutant.code, mutant.err).toBe(0);
     expect(mutant.out.split(/\s+/), "the mutant printed a real line, not a crash").toContain("test/other.test.ts");
     expect(mutant.out.split(/\s+/), "the mutant lost the sweep").not.toContain("test/ship-pipeline-retired.test.ts");
+  });
+
+  // #4585: a git listing that names its folders is routed only when the diff touches one of them.
+  const DOCS_LISTER = 'import { test } from "bun:test";\ntest("docs", () => { Bun.spawnSync(["git", "ls-files", "-z", "--", "docs"], { cwd: process.cwd() }); });\n';
+
+  function docsListerDiff() {
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/docs-lister.test.ts"), DOCS_LISTER);
+    mkdirSync(join(dir, "docs"));
+    writeFileSync(join(dir, "docs/a.md"), "a\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "docs lister");
+    writeFileSync(join(dir, "project-state.json"), "{\"a\":1}\n");
+    return dir;
+  }
+
+  test("a committed `-- docs` lister is left to CI on a state-only diff, and counted", () => {
+    const r = run(docsListerDiff());
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), "left to CI").not.toContain("test/docs-lister.test.ts");
+    expect(r.err).toContain("sweeps 1 (1 that list only a temp folder, a fixture or one sub-folder left to CI)");
+  });
+
+  test("the same `-- docs` lister is on the line once the diff changes docs/a.md", () => {
+    const dir = docsListerDiff();
+    writeFileSync(join(dir, "docs/a.md"), "changed\n");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/docs-lister.test.ts");
+    expect(r.err).toContain("sweeps 2");
+    expect(r.err).not.toContain("left to CI");
+  });
+
+  test("a file moved out of docs/ still routes the `-- docs` lister (a rename lists both paths)", () => {
+    const dir = docsListerDiff();
+    mkdirSync(join(dir, "elsewhere"));
+    git(dir, "mv", "docs/a.md", "elsewhere/a.md");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/docs-lister.test.ts");
+  });
+
+  test("a temp-folder lister the diff itself changes runs, and the stderr line does not count it left to CI", () => {
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lister");
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), `${TEMP_LISTER}// edited\n`);
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/temp-lister.test.ts");
+    expect(r.err).not.toContain("left to CI");
+  });
+
+  test("a mutant copy whose stderr count is unfiltered again counts the lister the run executes", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t));";
+    expect(src.split(site).length - 1, "the count is filtered at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "const leftToCi = sweepSplit.leftToCi;"));
+    const dir = stateOnlyDiff();
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), TEMP_LISTER);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "lister");
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), `${TEMP_LISTER}// edited\n`);
+    expect(run(dir).err).not.toContain("left to CI");
+    expect(run(dir, "HEAD", f).err).toContain("left to CI");
+  });
+
+  test("a mutant copy that passes no diff to the router leaves the touched `-- docs` lister off the line", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const site = "treeListingTests(top, changedPaths)";
+    expect(src.split(site).length - 1, "the router reads the diff at one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(site, "treeListingTests(top, [])"));
+    const dir = docsListerDiff();
+    writeFileSync(join(dir, "docs/a.md"), "changed\n");
+    expect(run(dir).out.split(/\s+/)).toContain("test/docs-lister.test.ts");
+    expect(run(dir, "HEAD", f).out.split(/\s+/)).not.toContain("test/docs-lister.test.ts");
   });
 });

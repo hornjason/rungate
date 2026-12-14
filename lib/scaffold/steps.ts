@@ -2866,6 +2866,18 @@ export function writeManagedFile(
   provenance?: WriteProvenance,
 ): void {
   const raw = existsSync(filePath) ? readFileSync(filePath, "utf-8") : null;
+  // #4575: a file in a merge conflict is refused BEFORE any merge. Every line
+  // outside a job reads as the consumer's, so the conflict block around the
+  // `# generated-sha:` line was carried forward as consumer content and
+  // stamped into the regenerated file. `--force` writes the generated text
+  // whole, so nothing of the old file can survive it and it is not refused.
+  if (raw !== null && !opts.force && /^(<<<<<<< |=======$|>>>>>>> )/m.test(raw)) {
+    throw new Error(
+      `${label}: the file holds a git conflict marker, so it is not merged or written. ` +
+        `Take the base side with \`git show <base>:<path> > <path>\` (the path is ${filePath}), ` +
+        `then run \`scaffold . --fix\`.`,
+    );
+  }
   // The marker is stripped from BOTH sides before anything compares them, and
   // re-applied to whatever is about to be written (#767).
   //
@@ -4179,6 +4191,10 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // double-quoted scalar with the right escaping.
   const branchList = branches.map((b: string) => `      - ${JSON.stringify(String(b))}`).join("\n");
   const runsOn = JSON.stringify(String(runner));
+  // #4547: the three board workflows write a card in seconds, so on a
+  // self-hosted `ci.runner` they queued behind every CI job. `ci.boardRunner`
+  // places them apart; unset, they keep `ci.runner` and emit byte-identically.
+  const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
   // the violation it exempts, by comparing the allowlist against the default
@@ -5015,7 +5031,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // already emits. It names no board: the published CLI reads board.id from
   // the checked-out config (#2165), so no generated workflow carries an id.
   const boardReadyYml = buildBoardReadyWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5027,7 +5043,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // means. It names no board: the published CLI reads board.id from the
   // checked-out config, which `rungate board-flow` does since 0.8.38 (#2507).
   const boardFlowYml = buildBoardFlowWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
@@ -5084,7 +5100,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // names no board: the published CLI prints board.id from the default
   // branch's config (#2173), and the add uses that node id.
   const boardIntakeYml = buildBoardIntakeWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
