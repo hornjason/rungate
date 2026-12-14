@@ -129,7 +129,7 @@
     "scope": "project",
     "matcher": "Edit|Write",
     "description": "Auto-runs conformity when spec files are modified",
-    "disabledReason": "package.json already runs scripts/sync-sc-status.ts as posttest, so this would be a second decider for one question — the fourth shape in .claude/rules/checks-must-be-able-to-fail.md, where a mutation of either leaves the other holding the case up. The two triggers are also not equivalent, and the posttest one is the better of them: it ticks coverage after a suite run, where this one ticks it on a text edit, with no test having been run. #479."
+    "disabledReason": "package.json already runs scripts/sync-sc-status.ts as posttest, so this would be a second decider for one question — the fourth shape in .claude/rules/checks-must-be-able-to-fail.md, where a mutation of either leaves the other holding the case up. The two triggers are also not equivalent, and the posttest one is the better of them: it reports coverage after a suite run, where this one ticks it on a text edit, with no test having been run. #479."
   },
   {
     "name": "SpecSCGuard",
