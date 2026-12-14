@@ -114,12 +114,12 @@ candidate starts, provided a fetch shows nothing merged since (step 2 gives the
 check). For a final, it keeps `BRANCH` as `rg/release-<XYZ>` and step 2's worker
 block cuts it in the worker's worktree at the last candidate's tag, because a
 `w/` branch is cut off `main` at some later commit than that tag, and a final
-cut on it would revert what merged between the two. A final also reads these
+cut on it would revert what merged between the two. Either way it sets `WT` to
+that worktree's absolute path (step 1b). A final also reads these
 steps from `origin/main`'s guide (`git show origin/main:docs/guides/RELEASING.md`),
 never from the copy in a worktree cut at the candidate's tag, because a step
 added since the candidate is on `main` only (step 5's preflight was missing from
-the 0.8.64 final's worktree copy). Either way it sets `WT` to
-that worktree's absolute path (step 1b). The `bun` scripts read their own token, in this order:
+the 0.8.64 final's worktree copy). The `bun` scripts read their own token, in this order:
 `GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
 never passed on a command line (#3883). With none of the three they come back
 UNMEASURED and name the missing login: run `gh auth login`. Never put
