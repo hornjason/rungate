@@ -464,3 +464,19 @@ when the instruction surface stood 5 bytes above its reserve line.
   of what it measures. Adding a rule can redden it.
 - Every reference in `AGENTS.md` must resolve on disk.
 - Every `.claude/rules/*.md` needs a `description` over 20 characters.
+
+## Tier 2, the rarer rows (moved from the rule by #4598)
+
+Same form as the rule's Tier 2 table: what trips it, what to edit.
+
+| Tripped by | Edit |
+|---|---|
+| a new `test/consumer-*.ts` | `SCANNED_FILES`, `test/consumer-no-rebuild-delegation.test.ts` |
+| a write site the resolver cannot follow | `.claude/spec-write-opaque-ratchet.json` (absent = UNMEASURED) |
+| a writer of a tracked file that does not commit it | `KNOWN_UNDECLARED_WRITES`, `scripts/contract-parity.ts` |
+| a `test.todo` naming an SC | refused: bind it or do not name the id |
+| a new `specs/` doc with no `- [ ]` criteria | a "states none" declaration, and say so in the routing row |
+| a prompt telling an agent to read a doc | the doc must exist, or the read be qualified |
+| a new MCP tool in a `workflows/*.js` prompt | grant it in `.claude/rungate/roles.json` |
+| a raw day stamp in `lib`,`scripts`,`gates`,`hooks`,`bin`,`test`,`workflows` | a justification comment |
+| a fixed in-repo scratch dir in a test; a file `.gitignore` also matches | `mkdtemp`; one or the other |

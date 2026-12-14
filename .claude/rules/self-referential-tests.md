@@ -26,52 +26,30 @@ updated: 2026-10-21
 
 ## The shape
 
-Some tests here do not test a unit of code. They assert a property about **this
-repository**: a census of citations, a list of files on disk, a count of ticked
-criteria, two documents agreeing. They go red when your change is correct, in a
-file you never opened, because the tree moved.
+Some tests assert a property of **this repository**: a census of citations, a
+list of files, a count of ticked criteria, two documents agreeing. They go red
+when your change is correct, in a file you never opened, because the tree
+moved. Read this before you add a file, doc or anchor, or rename anything.
+Worked records: `reference/self-referential-tests-worked-instances.md`.
 
-Three of eight PRs from one 2026-10-19 swarm went red this way
-(`reference/self-referential-tests-worked-instances.md`).
-
-**Read this before you add a file, add a doc, add an anchor, or rename
-anything.**
-
-## First, the one that will mislead you
-
-**`DRIFT-3` forbids the escape hatch.** `.claude/conformity-allowlists.json`
-looks like the place to record "this new file is fine". Adding an entry to it
-**fails the suite** — `lib/conformity.ts` diffs the file against `origin/main`
-and refuses any array that grew.
-
-So for the orphan and untested-spec checks the only legal fix is to make
-something genuinely reference the new file. Reaching for the allowlist makes it
-worse, and it is the first thing a stuck agent reaches for.
-
-DRIFT-3 refuses entries **yours has that main lacks**, so somebody else's
-merged *removal* can redden a branch that is behind. Rebase before you
-debug — the mechanism is in
-`reference/self-referential-tests-worked-instances.md`.
+**`DRIFT-3` forbids the escape hatch.** An entry added to
+`.claude/conformity-allowlists.json` **fails the suite** (`lib/conformity.ts`
+diffs it against `origin/main`): for the orphan and untested-spec checks the
+only legal fix is to make something genuinely reference the new file. It also
+refuses entries main lacks, so another PR's merged *removal* can redden a
+branch that is behind: merge `origin/main` before you debug.
 
 ## Tier 1 — tripped by adding ANY ordinary file
 
-These are the ones most likely to hit a PR that has nothing to do with them, and
-every one fails with a bare `expect(...).toEqual([])` and no guidance.
+Each fails with a bare `expect(...).toEqual([])` and no guidance.
 
 | Check | Fires when | Fix |
 |---|---|---|
-| `HYGIENE-3` orphaned files | a new top-level file in `specs/`, `scripts/` or `prompts/` is referenced nowhere | make something reference it — **not** the allowlist |
-| `HYGIENE-4` spec routing | a new `specs/*.md` | add a row to `.claude/rules/specs-routing.md` |
-| `SC-1891` | same population, second binding over `AGENTS.md` + `.claude/rules/*` | same row |
+| `HYGIENE-3` orphaned files | a new top-level file in `specs/`, `scripts/` or `prompts/` is referenced nowhere | make something reference it, **not** the allowlist |
+| `HYGIENE-4` spec routing, `SC-1891` | a new `specs/*.md` | add a row to `.claude/rules/specs-routing.md` |
 | `DRIFT-2` untested specs | a new `testable: true` spec no test names | name the spec in a test |
-| `CLOSURE-1` / `CLOSURE-8` / `CLOSURE-14` | a published file imports, **`readFileSync`s**, or **tells the user to run** something outside `files[]` | add it to `package.json` `files[]` |
-| `Cannot find module` from a `/tmp/…mutant…` path | a new **`import`** in a file some mutation battery copies into an `mkdtemp` | teach the copier to carry the dependency — or keep the file import-free and bind the value with an agreement assertion |
-
-`CLOSURE-8` is the one people miss: a `join(import.meta.dir, "..")` read is the
-same property as an import, expressed in different syntax.
-
-A mutant that fails to load goes **green while witnessing nothing**
-(the reference file, *adding an import*).
+| `CLOSURE-1` / `CLOSURE-8` / `CLOSURE-14` | a published file imports, **`readFileSync`s** (`join(import.meta.dir, "..")` counts), or **tells the user to run** something outside `files[]` | add it to `package.json` `files[]` |
+| `Cannot find module` from a `/tmp/…mutant…` path | a new **`import`** in a file a mutation battery copies into an `mkdtemp` | teach the copier to carry it, or keep the file import-free (a mutant that fails to load is **green while witnessing nothing**) |
 
 ## Tier 2 — a hand-maintained list or number you must update
 
@@ -79,48 +57,33 @@ The constant is in the test file itself unless stated otherwise.
 
 | Tripped by | Edit |
 |---|---|
-| a new `test/consumer-*.ts` | `SCANNED_FILES`, `test/consumer-no-rebuild-delegation.test.ts` |
-| a doc gaining or losing a `path:NNN` citation | `.claude/line-citation-ratchet.json` → `documents` |
-| a computed (non-literal) anchor cutting `ship.js` | spell the anchor as a string literal — **no exemption list by design** |
-| a fixed-character `.slice(at, at + N)` in `test/` | use `structuralCut` from `lib/source-slice.ts` — no exemption list |
-| a new direct `.claude/rungate.json` path read | `.claude/config-access-ratchet.json` (absent file = zero allowed) |
-| a write site whose target the resolver cannot follow, in `lib`,`scripts`,`gates`,`bin`,`hooks`,`workflows`,`.github` | `.claude/spec-write-opaque-ratchet.json` — the failure prints the line to add; absent file = UNMEASURED, not zero |
-| ticking an SC with no coverage claim — i.e. running `sync-sc-status` | `BANKED`, `test/ticked-sc-cover.test.ts` |
-| ticking a `(behavioral)` SC — same event | add `.claude/behavioral-ratchet/<ID>.json` (issue, date, `unmeasured: true`, reason): the one entry covers both `test/behavioral-sc-ratchet.test.ts` and `test/behavioral-unmeasured-census.test.ts`; no number to raise (#3957). Unticking deletes it |
-| ticking or unticking ANY SC, whether or not a test claims it | `UNCLAIMED_RATCHET` **and** `CLAIMED_UNBINDABLE`, `test/sc-binding-split.test.ts` — both are equalities, so they refuse a fall as well as a rise |
-| an unqualified `SC-N` mention in a test | `CENSUS`, `test/sc-id-namespace.test.ts` |
-| a consumer's NAME in `lib/`,`gates/`,`scripts/` | **remove the name** — `CONSUMERS` in `test/anti.test.ts` only shrinks, so delist a file you cleaned and never add one |
-| a gate check test with no assertion | `WARN_TIER_CHECKS`, `lib/gate-check-audit.ts` — reason must exceed 80 chars |
-| a new gate check test | `config/check-registry.json` |
-| a new matcher handler | `config/matcher-registry.json` |
-| a new file in `gates/` | `GATE_FILES`, `test/gate-contracts.test.ts` + per-gate SCs in the spec |
-| a writer of a tracked file that does not commit it | `KNOWN_UNDECLARED_WRITES`, `scripts/contract-parity.ts` |
-| a new file the scaffold owns | `OWNED_FILES`, `lib/scaffold/owned-files.ts` **and** the table in `.claude/rules/harness-managed.md` — both, or `test/scaffold-ownership.test.ts` fails the one-sided edit |
-| a new hook | the hook file's `SC-` comment, `.claude/rungate/hooks.json`, the table in `specs/HOOK-ARCHITECTURE-SPEC.md`, **and** `.claude/settings.json` |
-| a `test.todo` naming an SC | it will be refused — bind it or do not name the id |
-| a new `specs/` doc with no `- [ ]` criteria | add an explicit "states none" declaration, and say so in the routing row too |
-| a prompt telling an agent to read a doc | the doc must exist, or the read must be qualified |
-| a new MCP tool named in a `workflows/*.js` prompt | grant it in `.claude/rungate/roles.json` |
-| a raw day stamp in `lib`,`scripts`,`gates`,`hooks`,`bin`,`test`,`workflows` | attach a justification comment |
-| a fixed in-repo scratch dir in a test | use `mkdtemp` |
-| committing a file `.gitignore` also matches | one or the other, not both |
+| a doc gaining or losing a `path:NNN` citation | `.claude/line-citation-ratchet.json` |
+| a computed anchor cutting `ship.js`; a fixed `.slice(at, at + N)` in `test/` | a string literal; `structuralCut`, `lib/source-slice.ts`: no exemption list |
+| a new direct `.claude/rungate.json` read | `.claude/config-access-ratchet.json` |
+| ticking an SC with no coverage claim | `BANKED`, `test/ticked-sc-cover.test.ts` |
+| ticking a `(behavioral)` SC | add `.claude/behavioral-ratchet/<ID>.json` (issue, date, `unmeasured: true`, reason); unticking deletes it (#3957) |
+| ticking or unticking ANY SC | `UNCLAIMED_RATCHET` **and** `CLAIMED_UNBINDABLE`, `test/sc-binding-split.test.ts` (equalities: a fall fails too) |
+| an unqualified `SC-N` in a test | `CENSUS`, `test/sc-id-namespace.test.ts` |
+| a consumer's NAME in `lib/`,`gates/`,`scripts/` | remove the name; `CONSUMERS`, `test/anti.test.ts`, only shrinks |
+| a gate check test with no assertion / a new one / a new matcher handler | `WARN_TIER_CHECKS` (`lib/gate-check-audit.ts`, reason over 80 chars) / `config/check-registry.json` / `config/matcher-registry.json` |
+| a new file in `gates/` | `GATE_FILES`, `test/gate-contracts.test.ts` + per-gate SCs |
+| a new file the scaffold owns | `OWNED_FILES` in `lib/scaffold/owned-files.ts`; the table in `harness-managed.md` is generated from it, and a one-sided edit fails `test/scaffold-ownership.test.ts` |
+| a new hook | its `SC-` comment, `.claude/rungate/hooks.json`, `specs/HOOK-ARCHITECTURE-SPEC.md`, `.claude/settings.json` |
 
-**Tier 3 — agreements that trip on housekeeping** moved to `reference/self-referential-tests-worked-instances.md` (#3041).
+Rarer Tier 2 rows (a `test.todo`, a doc with no criteria, a prompt that reads a doc, a new MCP tool, a day stamp, a scratch dir, an opaque write site, a `test/consumer-*.ts`, an undeclared writer) and Tier 3, agreements that trip on housekeeping: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows* (#4598) and *Tier 3* (#3041).
 
 ## What to run before you push
 
-The standing rule against bare full suites holds — concurrent full runs have
-killed this machine. Run your targeted paths, **plus the census tests your
-change can trip** — and derive that second half rather than remembering it:
+No bare full suite: concurrent runs have killed this machine. Run your targeted
+paths **plus the census tests your change can trip**, derived, not remembered:
 
 ```bash
 bun scripts/census-routing.ts          # the `bun test …` line for YOUR diff
 bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
-It reads the diff, not the file list: a spec edit and a tick are different
-events (#990). The printed line already carries `--timeout` with the local
-budget (#4093), so add none by hand; `bun scripts/agent-test.ts` reads it and passes its own once.
+It reads the diff, not the file list (#990), and its line already carries
+`--timeout` (#4093); `bun scripts/agent-test.ts` reads it.
 
 | what you did | what to run |
 |---|---|
@@ -146,19 +109,13 @@ budget (#4093), so add none by hand; `bun scripts/agent-test.ts` reads it and pa
 | changed a key of the committed rungate config | every suite that reads the committed config and spells a key the diff changes — `bun scripts/census-routing.ts` names them |
 
 Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`), whose test
-compares the two both ways. It enforces nothing (#1004; the reference file,
-*the selector*).
+compares the two both ways. It enforces nothing (#1004).
 
 ## If you are writing one of these
 
-Say what to do in the failure message, through **`remedyMessage` from
+Say what to do in the failure message through **`remedyMessage` from
 `lib/check-remedy.ts`** (#813), and add a Tier 1 check's row to
-`test/check-remedy.test.ts`. The example and why:
-`reference/self-referential-tests-worked-instances.md`, *If you are writing
-one of these*.
-
-Related: `.claude/rules/checks-must-be-able-to-fail.md`,
-`.claude/rules/claiming-sc-coverage.md`,
-`.claude/rules/harness-managed.md`.
+`test/check-remedy.test.ts`. Related: `checks-must-be-able-to-fail.md`,
+`claiming-sc-coverage.md`, `harness-managed.md`.
 
 **Cite a stable symbol, never a line number.**
