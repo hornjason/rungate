@@ -54,6 +54,7 @@ import {
   ruleBody,
   rulePaths,
 } from "../scripts/check-instruction-surface";
+import { configuredSurfaceBudget } from "../lib/config-loader";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(REPO_ROOT, "scripts", "check-instruction-surface.ts");
@@ -476,8 +477,13 @@ describe("SC-2446: this repository is inside its own budget", () => {
      * a second constant would be two deciders that agree, and the mutation of
      * either would leave the other holding the case up.
      *
-     * 1.7 (was 1.4 until #4598 trimmed four rules and the peak fell to 38,842; 1.35 until #4266 scoped rules and the peak fell to 46,395 against the unchanged
-     * consumer default of 64,000) is headroom for roughly two more rules of ordinary size. Raising
+     * The budget bounded is the one this tree is held to: its configured
+     * `instructionSurface.budgetBytes` (#4598 set 52,000 in
+     * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842), else the
+     * 64,000 consumer default. The ratio stays 1.4, as SC-2447's text says
+     * ("within 35%"); #4598 trimmed four rules and left the 64,000 default 65%
+     * above the peak, so this tree configures its own budget instead of
+     * relaxing the ratio. 1.4 is headroom for roughly two more rules of ordinary size. Raising
      * the budget to accommodate real growth stays legal and stays one visible
      * line in the diff; inflating it so it stops binding does not.
      */
@@ -485,11 +491,12 @@ describe("SC-2446: this repository is inside its own budget", () => {
     // governs. Binding it to the launch floor while the comparison was
     // against the peak would be the two-deciders shape in miniature.
     const measured = measureConcurrentLoad(REPO_ROOT).peakBytes;
-    const ceiling = Math.round(measured * 1.7);
+    const ceiling = Math.round(measured * 1.4);
+    const held = configuredSurfaceBudget(REPO_ROOT) ?? SURFACE_BUDGET_BYTES;
     expect(
-      SURFACE_BUDGET_BYTES,
-      `the budget is ${SURFACE_BUDGET_BYTES} against a measured surface of ${measured}. A budget ` +
-        `more than 70% above what it governs is a number that cannot go red. Move a record into ` +
+      held,
+      `the budget is ${held} against a measured surface of ${measured}. A budget ` +
+        `more than 40% above what it governs is a number that cannot go red. Move a record into ` +
         `reference/ instead of raising it (#1009).`,
     ).toBeLessThanOrEqual(ceiling);
   });
