@@ -4007,7 +4007,7 @@ export async function adjudicateFiling(
       refusal: "MALFORMED",
       reason:
         `a release issue claims no criterion, and this body names ${answer.names.join(", ")}: ` +
-        `the release's final could not close it without a body edit the payload guard refuses ` +
+        `if an id is still unticked, the release's final cannot close it without a body edit the payload guard refuses ` +
         `(docs/guides/RELEASING.md step 0). Drop ${answer.names.length === 1 ? "that id" : "those ids"} ` +
         `and write the line \`This ${NAMES_NONE}: a release.\``,
     };
