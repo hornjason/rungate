@@ -186,3 +186,13 @@ it owns:
 you do with it is yours; the harness only refuses to keep quiet about it. Each
 name is printed individually, because "5 unowned workflows" is not something
 anybody can act on.
+
+## Reasons trimmed from the rule's table (#4598)
+
+The table in `.claude/rules/harness-managed.md` keeps each "don't"; the reasons the
+old cells gave:
+
+- `rungate-upgrade.yml`: `RUNGATE_UPGRADE_TOKEN` needs Contents and Workflows write; without it the bump stays pin-only and warns UNMEASURED. `GITHUB_TOKEN` must not push: a push it makes starts no checks.
+- `security-review.yml`: no `paths` on its triggers, because a required check that skips never reports.
+- `intake.yml`: the weekly filing job reds the run when it fails; the reader needs `fetch-depth: 0`, and a shallow clone is UNMEASURED.
+- `ci-reading.yml`: never change `pull_request_target` to `pull_request`.

@@ -124,23 +124,23 @@ export const OWNED_FILES: OwnedFile[] = [
     // strategy and no route through `decideOwnedWrite`.
     path: "AGENTS.md",
     strategy: "section-preserving",
-    customize: "Everything but `## Hard Constraints` is generated from the scan and `.claude/rungate/`; put non-inferable project rules in that section and they carry forward",
-    avoid: "Don't hand-edit the generated sections — a re-scaffold rewrites them without reporting it",
+    customize: "Put project rules under `## Hard Constraints`; the rest is generated",
+    avoid: "Don't edit generated sections",
     sections: HARD_CONSTRAINTS_SECTION,
   },
   {
     path: ".github/workflows/ci.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `ci` fields in `.claude/rungate/config.json`; add your own jobs alongside the generated `test` job",
-    avoid: "Don't edit the generated `test` job",
+    customize: "Set `ci` in `.claude/rungate/config.json`; add jobs beside `test`",
+    avoid: "Don't edit `test`",
   },
   {
     path: ".github/workflows/gates.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Settings from `.claude/rungate/config.json`; add your own jobs alongside the generated `gates` job",
-    avoid: "Don't edit the generated `gates` job",
+    customize: "Set `.claude/rungate/config.json`; add jobs beside `gates`",
+    avoid: "Don't edit `gates`",
   },
   {
     // Absent from this list, and from the prose table, for the whole life of
@@ -153,8 +153,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/ai-review.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `ci.vertex` in `.claude/rungate/config.json` to authenticate on Vertex with Workload Identity Federation; add your own triggers or jobs alongside the generated `ai-review` job",
-    avoid: "Don't edit the generated `ai-review` job, or the trigger types under `on.pull_request` — scaffold rewrites them (#2292)",
+    customize: "Set `ci.vertex` for Vertex auth; add jobs beside `ai-review`",
+    avoid: "Don't edit `ai-review` or `on.pull_request` types (#2292)",
   },
   {
     // #1488. The `workflow_run: completed` half of the AI review: it runs
@@ -167,8 +167,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/ai-review-unmeasured.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `ci.runner` in `.claude/rungate/config.json`; add your own jobs alongside the generated `record-unmeasured` job",
-    avoid: "Don't edit the generated `record-unmeasured` job or give it a `merge_group` trigger — it reports no status, so it cannot be required",
+    customize: "Set `ci.runner`; add jobs beside `record-unmeasured`",
+    avoid: "Don't edit `record-unmeasured` or add `merge_group`",
   },
   {
     // ADR-045 row 1, #3574: the `ai-review-answered` commit status, which
@@ -178,7 +178,7 @@ export const OWNED_FILES: OwnedFile[] = [
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
     customize: "Set `ci.runner`; add jobs beside `set-status`",
-    avoid: "Don't edit `set-status` or add a `merge_group` trigger",
+    avoid: "Don't edit `set-status` or add `merge_group`",
   },
   {
     // #2046, ADR-014 row 3. Hand-written and caller-owned until ADR-013
@@ -187,8 +187,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/adr-accepted.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `board.engineSpec` and `board.milestonePrefix` in `.claude/rungate/config.json` and re-scaffold; add your own jobs alongside the generated `place-the-plan` job",
-    avoid: "Don't edit the generated `place-the-plan` job",
+    customize: "Set `board.engineSpec`, `board.milestonePrefix`; add jobs beside `place-the-plan`",
+    avoid: "Don't edit `place-the-plan`",
   },
   {
     // #2045, ADR-014 row 2. Hand-written and NOT-OWNED until ADR-013 rule 9
@@ -197,8 +197,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/closing-references.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Variable `RUNGATE_REQUIRE_CLOSING_REF=true` refuses rather than warns; add your own triggers or jobs alongside the generated `closing-references` job",
-    avoid: "Don't edit the generated `closing-references` job, or the trigger types under `on.pull_request` — scaffold rewrites them (#2292)",
+    customize: "`RUNGATE_REQUIRE_CLOSING_REF=true` refuses; add jobs beside `closing-references`",
+    avoid: "Don't edit `closing-references` or `on.pull_request` types (#2292)",
   },
   {
     // #2047, ADR-014 row 4. Hand-written and caller-owned while it ran this
@@ -207,8 +207,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/board-ready.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `board.id` in config and secret `RUNGATE_PROJECT_TOKEN`; add your own jobs alongside the generated `move-freed-issues-to-ready` job",
-    avoid: "Don't edit the generated `move-freed-issues-to-ready` job",
+    customize: "Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `move-freed-issues-to-ready`",
+    avoid: "Don't edit `move-freed-issues-to-ready`",
   },
   {
     // #2166, ADR-014 row 4. Hand-written with this repository's project URL
@@ -217,8 +217,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/board-intake.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `board.id` in config and secret `RUNGATE_PROJECT_TOKEN`; add your own jobs alongside the generated `add-to-board` job",
-    avoid: "Don't edit the generated `add-to-board` job",
+    customize: "Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `add-to-board`",
+    avoid: "Don't edit `add-to-board`",
   },
   {
     // SC-2826 (ADR-031 decision 7): the same file carries the weekly
@@ -230,8 +230,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/intake.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Add your own jobs alongside the generated `fix-commit-intake`, `dependency-read` and `dependency-file` jobs; a reading's UNMEASURED never fails the run, but the weekly filing job's last step reds it when the merged-update window could not be read, the reader failed with a credential present, or the filing did not complete",
-    avoid: "Don't edit the generated `fix-commit-intake`, `dependency-read` or `dependency-file` jobs, give the reader job `issues: write`, or drop `fetch-depth: 0` — a shallow clone reads UNMEASURED",
+    customize: "Add jobs beside `fix-commit-intake`, `dependency-read`, `dependency-file`",
+    avoid: "Don't edit `fix-commit-intake`, `dependency-read`, `dependency-file`, give the reader `issues: write` or drop `fetch-depth: 0`",
   },
   {
     // #1046, SC-2767: each merged pull request's CI breakdown, written to the
@@ -240,8 +240,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/ci-reading.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Advisory — a reading never fails the run; add your own jobs alongside the generated `write-the-reading` job",
-    avoid: "Don't edit the generated `write-the-reading` job, or change its `pull_request_target` trigger to `pull_request` — that run is still in progress while it reads, so every reading is UNMEASURED",
+    customize: "Advisory; add jobs beside `write-the-reading`",
+    avoid: "Don't edit `write-the-reading` or its `pull_request_target` trigger",
   },
   {
     // SC-2780, ADR-018 Decision 1: a push that changes specs/ runs every
@@ -270,7 +270,7 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/criterion-label.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Add jobs beside `criterion-label` and `start-phase-order`",
+    customize: "Add jobs beside `criterion-label`, `start-phase-order`",
     avoid: "Don't edit `criterion-label` or `start-phase-order`",
   },
   {
@@ -291,8 +291,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/security-review.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Written only when `ci.codeql` is `true`, which a private repository needs a GitHub Code Security licence for; add jobs beside `analyze`",
-    avoid: "Don't edit `analyze`, or add `paths` to its triggers — a required check that skips a pull request never reports",
+    customize: "Only when `ci.codeql` is `true`; add jobs beside `analyze`",
+    avoid: "Don't edit `analyze` or add `paths` to its triggers",
   },
   {
     // #3114, SC-2824, ADR-031 decision 4: a pull request that changes the
@@ -301,16 +301,16 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/rungate-upgrade.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Written only where `package.json` pins rungate; store the secret `RUNGATE_UPGRADE_TOKEN` (Contents and Workflows write) or a bump stays pin-only and warns UNMEASURED; add jobs beside `complete-the-bump`",
-    avoid: "Don't edit `complete-the-bump`, or push with `GITHUB_TOKEN` — a push it makes may not change workflows and starts no checks",
+    customize: "Only where `package.json` pins rungate; secret `RUNGATE_UPGRADE_TOKEN`; add jobs beside `complete-the-bump`",
+    avoid: "Don't edit `complete-the-bump` or push with `GITHUB_TOKEN`",
   },
   {
     // #3115, SC-2823, ADR-031 decision 2: one Renovate policy for every
     // consumer. Regenerated, so an upgrade restates it.
     path: ".github/renovate.json",
     strategy: "regenerate",
-    customize: "Nothing here: the policy is rungate's (ADR-031), and a consumer that needs another gets a config key when it asks",
-    avoid: "Don't edit — a re-scaffold rewrites it, and each rule's place in `packageRules` is part of the policy",
+    customize: "Nothing (ADR-031)",
+    avoid: "Don't edit",
   },
   {
     // `regenerate` until #655, and the declaration was never consulted:
@@ -321,8 +321,8 @@ export const OWNED_FILES: OwnedFile[] = [
     // from harness-wide templates on the next scaffold.
     path: ".claude/agents/*.md",
     strategy: "section-preserving",
-    customize: "Everything but `## Project Constraints` is generated from `.claude/rungate/roles.json` and the templates; put rules mined from this repo's own history in that section and they carry forward",
-    avoid: "Don't hand-edit the generated sections — a re-scaffold rewrites them without reporting it",
+    customize: "Put mined rules under `## Project Constraints`; the rest comes from `.claude/rungate/`",
+    avoid: "Don't edit generated sections",
     sections: BRIEF_CONSTRAINTS_SECTION,
   },
   {
@@ -331,8 +331,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".claude/commands/dry-run.md",
     strategy: "provenance",
     servedBy: "writeProcessFiles (lib/scaffold/write-steps.ts) via decideRuleWrite — the rule-provenance decision",
-    customize: "Edit freely; a hand edit is kept and reported",
-    avoid: "Keep its `generated-sha` marker",
+    customize: "Edit freely; kept and reported",
+    avoid: "Keep `generated-sha`",
   },
   {
     // #2484, ADR-023 row 5, SC-2791: `/board`, reading the repository it
@@ -340,8 +340,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".claude/commands/board.md",
     strategy: "provenance",
     servedBy: "writeProcessFiles (lib/scaffold/write-steps.ts) via decideRuleWrite — the rule-provenance decision",
-    customize: "Edit freely; a hand edit is kept and reported",
-    avoid: "Keep its `generated-sha` marker",
+    customize: "Edit freely; kept and reported",
+    avoid: "Keep `generated-sha`",
   },
   {
     // #2486, ADR-023 row 8, SC-2794: the work loop, naming only commands a
@@ -349,23 +349,23 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".claude/commands/work-loop.md",
     strategy: "provenance",
     servedBy: "writeProcessFiles (lib/scaffold/write-steps.ts) via decideRuleWrite — the rule-provenance decision",
-    customize: "Edit freely; a hand edit is kept and reported",
-    avoid: "Keep its `generated-sha` marker",
+    customize: "Edit freely; kept and reported",
+    avoid: "Keep `generated-sha`",
   },
   {
     // #2048, ADR-014 row 5: step 2's template. Regenerated with no marker,
     // because every ADR is copied from it and a marker would travel into each.
     path: "docs/adr/TEMPLATE.md",
     strategy: "regenerate",
-    customize: "Copy it to docs/adr/ADR-<n>-<slug>.md and edit the copy",
-    avoid: "Don't edit the template itself — a re-scaffold rewrites it",
+    customize: "Copy to docs/adr/ADR-<n>-<slug>.md",
+    avoid: "Don't edit the template",
   },
   {
     path: ".claude/rules/*.md",
     strategy: "provenance",
     servedBy: "decideRuleWrite (lib/rule-provenance.ts) — a frontmatter `generated-sha:` key, because a markdown file has no line comments",
-    customize: "Put edits under `## Project-owned`; it carries forward, the rest regenerates (#1553)",
-    avoid: "Don't edit outside it — the write is refused, naming the lines",
+    customize: "Edit under `## Project-owned` (#1553)",
+    avoid: "Don't edit outside it (refused)",
   },
   {
     // #2860: the profile the last scaffold ran with, read by prompt-audit to
@@ -391,7 +391,7 @@ export const OWNED_FILES: OwnedFile[] = [
     path: "project-state.json",
     strategy: "create-only",
     customize: "DA-owned (#296) — seeded once, then yours",
-    avoid: "Don't expect re-scaffold to update it; an agent in a worktree must never write it",
+    avoid: "A worktree agent must never write it",
   },
   {
     path: "PROJECT-STATE.md",
@@ -399,14 +399,14 @@ export const OWNED_FILES: OwnedFile[] = [
     // #781: whether this project GENERATES the file is a reading, not a
     // constant — see lib/project-state-derivation.ts. This table has no
     // root to scan, so it states only the part that is true everywhere.
-    customize: `${PROJECT_STATE_OWNERSHIP} ; whether it is derived from the state JSON is reported in .claude/rules/key-files.md`,
-    avoid: "Don't edit directly; don't expect re-scaffold to update it",
+    customize: `${PROJECT_STATE_OWNERSHIP}; derivation: \`.claude/rules/key-files.md\``,
+    avoid: "Don't edit directly",
   },
   {
     path: "SUCCESS.md",
     strategy: "create-only",
-    customize: "Seeded as a template (#485) — fill in the claims; `bunx rungate create-success` re-seeds",
-    avoid: "Don't leave it as the seed; SUCCESS-1 refuses a template, and re-scaffold will not fill it in",
+    customize: "Seeded (#485); `bunx rungate create-success` re-seeds",
+    avoid: "Replace the seed (SUCCESS-1)",
   },
 ];
 

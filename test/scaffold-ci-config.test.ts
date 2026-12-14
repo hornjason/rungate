@@ -149,6 +149,34 @@ describe("#4547: ci.boardRunner places only the board workflows", () => {
     const dir = emit({});
     for (const file of BOARD_FILES) expect(read(dir, file)).toContain(`runs-on: "ubuntu-latest"`);
   });
+
+  // #4620: ai-review-answered.yml reads a PR's threads and sets one commit
+  // status in seconds, so a shepherd's reply recount queued behind the CI
+  // backlog on a self-hosted `ci.runner` and held its PR on the status.
+  const ANSWERED = "ai-review-answered.yml";
+
+  test(`${ANSWERED} takes ci.boardRunner, and ci.yml and gates.yml keep ci.runner (#4620)`, () => {
+    const dir = emit({ runner: CI_RUNNER, boardRunner: BOARD_RUNNER });
+    expect(read(dir, ANSWERED)).toContain(`runs-on: "${BOARD_RUNNER}"`);
+    expect(read(dir, ANSWERED)).not.toContain(`runs-on: "${CI_RUNNER}"`);
+    for (const other of ["ci.yml", "gates.yml"]) {
+      expect(read(dir, other)).toContain(`runs-on: "${CI_RUNNER}"`);
+      expect(read(dir, other)).not.toContain(BOARD_RUNNER);
+    }
+  });
+
+  test(`${ANSWERED} carries ci.runner when ci.boardRunner is unset (#4620)`, () => {
+    const dir = emit({ runner: CI_RUNNER });
+    expect(read(dir, ANSWERED)).toContain(`runs-on: "${CI_RUNNER}"`);
+  });
+
+  test(`ci.boardRunner changes only the runs-on line of ${ANSWERED} (#4620)`, () => {
+    const keyed = read(emit({ runner: CI_RUNNER, boardRunner: BOARD_RUNNER }), ANSWERED);
+    const unkeyed = read(emit({ runner: CI_RUNNER }), ANSWERED);
+    expect(keyed).not.toBe(unkeyed);
+    expect(keyed.replace(`runs-on: "${BOARD_RUNNER}"`, `runs-on: "${CI_RUNNER}"`).replace(/^# generated-sha: .*\n/m, ""))
+      .toBe(unkeyed.replace(/^# generated-sha: .*\n/m, ""));
+  });
 });
 
 describe("AC-5: customization path points at the config directory", () => {

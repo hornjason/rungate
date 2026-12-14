@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4637-nuc-w303",
+      "paths": [
+        "lib/test-suite-lock.ts",
+        "test/test-suite-lock.test.ts"
+      ],
+      "issue": 4637,
+      "pruned": [
+        ".claude/file-claims/w~3745-nuc-w300.json (#3745): its pull request merged",
+        ".claude/file-claims/w~4427-nuc-w297.json (#4427): its pull request merged",
+        ".claude/file-claims/w~4631-nuc-w298.json (#4631): its pull request merged",
+        ".claude/file-claims/w~4634-rg-w533.json (#4634): its pull request merged"
+      ]
+    }
+  ]
+}

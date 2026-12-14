@@ -24,6 +24,7 @@ import {
   owesNoClosingReference,
   refsLinkedConflicts,
   releaseCandidateRefs,
+  releaseCarriers,
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
@@ -448,6 +449,89 @@ describe("#4104: the release-carrier refusal gives each carrier the remedy that 
     expect(refs).not.toContain("For #3967");
     expect(reword).toContain("#3967");
     expect(reword).not.toContain("#3768");
+  });
+});
+
+// #4421: the 0.7.4 pin PR closed release issue #4346, whose line 9 read `- #<N> (<id>) reads ...`
+// for another issue; that id was counted as the release issue's own carrier.
+describe("#4421: an id written only after another issue's number is not this issue's carrier", () => {
+  const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
+  const release = (body: string) => ({ title: "Release 0.7.4", body });
+  const carriersOf = (issue: number, body: string) =>
+    releaseCarriers("chore(release): 0.7.4 — x", new Map([[issue, release(body)]]), criteria);
+
+  test("`- #<other> (<id>) reads ...` alone names no carrier, and the check passes", () => {
+    const body = "Carries:\n- #4300 (SC-12) reads the release issue\n- #4301 (SC-12, SC-13) reads two";
+    expect(carriersOf(4346, body)).toEqual([]);
+    const run = (prBody: string) =>
+      closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, prBody, 1, "o/r", "r", "chore(release): 0.7.4 — x");
+    // The release-carrier refusal is gone, and the issue names no criterion to the decider (#4631), so the gate asks it for one.
+    expect(run("")?.kind).toBe("NO_CRITERION");
+    expect(run("Fixes #4346. This PR does not complete SC-12. This PR does not complete SC-13.")?.kind).toBe("NO_CRITERION");
+    const declared = "Serves no criterion: a release.\n" + body;
+    expect(closingRequirement(["package.json"], null, new Map([[4346, release(declared)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.7.4 — x")).toBeNull();
+  });
+
+  test("the same id also named bare still makes the issue a carrier, and the check fails", () => {
+    const body = "Carries:\n- #4300 (SC-12) reads it\n\nThis release ships SC-12.";
+    expect(carriersOf(4346, body).map(c => c.ids)).toEqual([["SC-12"]]);
+    const f = closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.7.4 — x");
+    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  });
+
+  test("a linked issue that is not the release issue is read whole: its `#<other> (<id>)` still makes it a carrier", () => {
+    const body = { title: "Wire the parser", body: "Follow-up to #80 (SC-12)." };
+    const got = releaseCarriers("chore(release): 0.7.4 — x", new Map([[77, body]]), criteria);
+    expect(got.map(c => [c.issue, c.ids, c.isReleaseIssue])).toEqual([[77, ["SC-12"], false]]);
+  });
+
+  test("the form with the issue's own number still counts", () => {
+    expect(carriersOf(4346, "- #4346 (SC-12) is this").map(c => c.ids)).toEqual([["SC-12"]]);
+  });
+
+  test("only the id named after another issue is dropped; a bare id beside it stays", () => {
+    const body = "- #4300 (SC-12) reads it\n- #4301 (SC-13, SC-12) reads it\nAlso SC-13.";
+    expect(carriersOf(4346, body).map(c => c.ids)).toEqual([["SC-13"]]);
+  });
+});
+
+// #4427: the strip covers the UNTICKED and NO_CRITERION reads, and four spellings.
+describe("#4427: the release issue's other-issue ids are stripped at every read, in four spellings", () => {
+  const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
+  const TITLE = "chore(release): 0.7.4 — x";
+  const run = (issue: { title: string; body: string }, prBody = "") =>
+    closingRequirement(["package.json"], null, new Map([[4346, issue]]), criteria, prBody, 1, "o/r", "r", TITLE);
+  const SPELLINGS = ["#4300 (SC-12)", "#4300: SC-12", "#4300 — SC-12", "#4300 SC-12", "#4300 (SC-12, SC-13)", "#4300: SC-12 and SC-13", "#4300 SC-12 / SC-13"];
+
+  for (const spelling of SPELLINGS) {
+    test(`\`${spelling}\` on the release issue: no carrier, no UNTICKED, an empty PR body passes`, () => {
+      const release = { title: "Release 0.7.4", body: `Serves no criterion: a release.\n- ${spelling} reads it` };
+      expect(releaseCarriers(TITLE, new Map([[4346, release]]), criteria)).toEqual([]);
+      expect(run(release)).toBeNull();
+    });
+
+    test(`\`${spelling}\` on a non-release linked issue is read whole: still refused`, () => {
+      const other = { title: "Wire the parser", body: `Serves no criterion.\n- ${spelling} reads it` };
+      expect(run(other)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    });
+  }
+
+  test("the NO_CRITERION read is stripped too: a release issue naming only another issue's id answers nothing", () => {
+    const release = { title: "Release 0.7.4", body: "- #4300 (SC-12) reads it" };
+    expect(run(release)?.kind).toBe("NO_CRITERION");
+  });
+
+  test("only the release issue is stripped when a release PR links it with another issue", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 (SC-12)" };
+    const other = { title: "Wire the parser", body: "Serves no criterion.\n- #4300 (SC-13)" };
+    const f = closingRequirement(["package.json"], null, new Map([[4346, release], [4350, other]]), criteria, "", 1, "o/r", "r", TITLE);
+    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    expect((f as { carriers: { issue: number }[] }).carriers.map(c => c.issue)).toEqual([4350]);
+  });
+
+  test("the issue's own number is not stripped", () => {
+    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4346: SC-12" };
+    expect(run(release)?.kind).toBe("RELEASE_CLOSES_CARRIER");
   });
 });
 

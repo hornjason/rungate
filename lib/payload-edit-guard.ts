@@ -77,8 +77,10 @@
  * an agent types by reflex that this misreads is a defect; one of these is not.
  */
 import { spawnSync } from "child_process";
-import { existsSync, readdirSync, readFileSync } from "fs";
-import { basename, join } from "path";
+import { existsSync, readdirSync, readFileSync, statSync } from "fs";
+import { basename, join, posix } from "path";
+import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "./board-mirror";
+import { RELEASE_ISSUE_TITLE } from "./closing-reference-audit";
 import { createGitHubClient, getIssue } from "./github";
 import { clauses, unreadableFiling } from "./issue-create-override";
 
@@ -174,6 +176,10 @@ interface BoardEdit {
   flags: string[];
   /** The values of `--milestone` / `-m`. */
   milestones: string[];
+  /** The last `--body` / `-b` value, `--body-file` / `-F` path and `--title` / `-t` value (#4584); null when absent. */
+  body: string | null;
+  bodyFile: string | null;
+  title: string | null;
 }
 
 /**
@@ -196,7 +202,7 @@ function boardEdits(command: string): BoardEdit[] {
     const at = w.findIndex((x, i) => x === "edit" && w[i - 1] === "issue" && basename(w[i - 2] ?? "") === "gh");
     if (at < 0) continue;
     const envRepo = w.slice(0, at - 2).map(x => /^GH_REPO=(.+)$/.exec(x)?.[1]).filter(Boolean).pop() ?? null;
-    const edit: BoardEdit = { issues: [], repo: null, envRepo, flags: [], milestones: [] };
+    const edit: BoardEdit = { issues: [], repo: null, envRepo, flags: [], milestones: [], body: null, bodyFile: null, title: null };
     for (let i = at + 1; i < w.length; i++) {
       const word = w[i];
       if (REDIRECT.test(word)) {
@@ -226,6 +232,9 @@ function boardEdits(command: string): BoardEdit[] {
       if (name === "-R" || name === "--repo") edit.repo = value;
       if (!NON_WRITE_FLAGS.has(name)) edit.flags.push(name);
       if ((name === "--milestone" || name === "-m") && value !== null) edit.milestones.push(value);
+      if ((name === "--body" || name === "-b") && value !== null) edit.body = value;
+      if ((name === "--body-file" || name === "-F") && value !== null) edit.bodyFile = value;
+      if ((name === "--title" || name === "-t") && value !== null) edit.title = value;
     }
     if (edit.flags.length > 0) edits.push(edit);
   }
@@ -259,6 +268,183 @@ export interface PayloadEditOptions {
   root?: string;
   /** The milestone title of an issue; defaults to the GitHub API. Throws when it cannot read it. */
   milestoneOf?: (issue: string, repo: string | null) => string | Promise<string>;
+  /** The title and body of an issue (#4584); defaults to the GitHub API. Throws when it cannot read it. */
+  issueOf?: (issue: string, repo: string | null) => IssueText | Promise<IssueText>;
+  /** The criterion ids a body can name (#4584); defaults to this tree's spec sweep. Throws when it cannot read them. */
+  criterionIds?: readonly string[];
+}
+
+interface IssueText {
+  title: string;
+  body: string;
+}
+
+/** The title and body of an issue, through the GitHub API (SC-893). */
+async function apiIssueText(issue: string, repo: string | null): Promise<IssueText> {
+  const slug = repo ?? defaultRepo();
+  if (slug === null) throw new Error("the command names no repository and this session has no GitHub origin to read");
+  const data = await getIssue(createGitHubClient(), slug, Number(issue));
+  return { title: (data?.title as string | undefined) ?? "", body: (data?.body as string | null | undefined) ?? "" };
+}
+
+/**
+ * #4622: text the shell resolves after this hook reads the command: `$(...)`,
+ * `$[...]`, `${...}`, a `$name`, backticks, process substitution (`<(...)`) and
+ * brace expansion (`{a,b}`, `{1..3}`). The grammar keeps the word's text, not
+ * what the shell will hand gh, and drops its quoting, so a single-quoted literal
+ * that looks like one is read as one too: a release edit may use --body-file.
+ */
+const SHELL_EXPANSION = /\$[(\[{A-Za-z_0-9@*#?!$-]|`|[<>]\(|\{[^{}\s]*(?:,|\.\.)[^{}\s]*\}/;
+
+/** A body file gh reads from stdin by any name: `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/<pid>/fd/N`. */
+const STDIN_PATH = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:\d+|self|thread-self)\/fd\/\d+)$/;
+
+/** Every prefix of `Release X.Y.Z` that `RELEASE_ISSUE_TITLE` would still accept more text after. */
+const RELEASE_TITLE_HEAD = /^r(?:e(?:l(?:e(?:a(?:s(?:e(?:\s+(?:v?(?:\d+(?:\.(?:\d+(?:\.\d*)?)?)?)?)?)?)?)?)?)?)?)?$/i;
+
+/**
+ * Whether a title holding a shell expansion may become a release title: the
+ * text before its first expansion is empty, or begins a release title.
+ */
+function mayBecomeRelease(title: string): boolean {
+  const at = title.search(SHELL_EXPANSION);
+  const head = (at < 0 ? title : title.slice(0, at)).trimStart();
+  return head === "" || RELEASE_ISSUE_TITLE.test(head) || RELEASE_TITLE_HEAD.test(head);
+}
+
+/**
+ * Whether `path` is named in the command more often than the `gh issue edit`
+ * words that read it, so something else may write it. Best effort, as the
+ * module says: a name the shell assembles from pieces is not found. A relative
+ * path in a command that changes directory is read from a directory this hook
+ * is not in, so that is counted as written too.
+ */
+function writtenBySameCommand(path: string, command: string, edits: readonly BoardEdit[]): boolean {
+  const name = basename(path);
+  if (name === "") return false;
+  // Quotes and backslashes are dropped first: `c"d"`, `\cd` and `'cd'` run the same builtin.
+  const unquoted = command.replace(/["'\\]/g, "");
+  if (!path.startsWith("/") && /\b(?:cd|pushd)\s|\benv\s(?:\S+\s)*?-C|--chdir/.test(unquoted)) return true;
+  // `(?<=-F)` lets the attached short form (`-Fbody.md`) count as the use it is.
+  const named = new RegExp(`(?:(?<![\\w.-])|(?<=-F))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g");
+  const uses = (command.match(named) ?? []).length;
+  const reads = edits.filter(e => e.bodyFile !== null && basename(e.bodyFile) === name).length;
+  return uses > reads;
+}
+
+/**
+ * #4584: the refusal for an edit that leaves a release issue's text naming a
+ * criterion id it did not name before, or null. A release claims no criterion
+ * (docs/guides/RELEASING.md step 0): its final PR is refused by
+ * `closing-references` while a named id is unticked, and the only remedy is a
+ * body edit the payload guard refuses on a phase-milestone issue. The filing
+ * gate refuses the same id at `gh issue create` (#4573); this is the edit path.
+ *
+ * Title and body are read together, as `criteriaNamedBy` reads an issue, so an
+ * id moved into the title is caught too. Only an edit that writes a body or a
+ * title is read; one that cannot be read (a missing file,
+ * criteria that could not be swept) is refused for a release issue, not allowed.
+ */
+async function releaseIdRefusal(
+  edit: BoardEdit,
+  issue: string,
+  repo: string | null,
+  opts: PayloadEditOptions,
+  why: string,
+  command: string,
+  edits: readonly BoardEdit[],
+): Promise<string | null> {
+  if (edit.body === null && edit.bodyFile === null && edit.title === null) return null;
+  const cannot = (reason: string) =>
+    `Cannot check this edit of #${issue} — ${reason}. ${why}`;
+  let before: IssueText;
+  try {
+    before = await (opts.issueOf ?? apiIssueText)(issue, repo);
+  } catch (e) {
+    return cannot(`its title and body could not be read (${String((e as Error)?.message ?? e)})`);
+  }
+  // A release by its title before or after the edit: a retitle must not hide the edit, and
+  // an edit that makes the issue a release is read against no ids, as it names them all anew.
+  const wasRelease = RELEASE_ISSUE_TITLE.test(before.title.trim());
+  // #4622: this hook reads the command before the shell runs it, so a title the shell expands
+  // is not the title gh receives. Where it is, or may become, a release, that is unreadable.
+  if (edit.title !== null && SHELL_EXPANSION.test(edit.title) && (wasRelease || mayBecomeRelease(edit.title))) {
+    return cannot(
+      `the new title \`${edit.title}\` holds a shell expansion, so the title gh receives could not be read ` +
+        `before the shell runs the command, and this issue is, or may become, a release`,
+    );
+  }
+  const title = edit.title ?? before.title;
+  if (!wasRelease && !RELEASE_ISSUE_TITLE.test(title.trim())) return null;
+  if (edit.body !== null && SHELL_EXPANSION.test(edit.body)) {
+    return cannot(
+      "the new body holds a shell expansion (a substitution, a variable or a brace expansion), so the body gh " +
+        "receives could not be read before the shell runs the command; write it to a file first and pass --body-file",
+    );
+  }
+  if (edit.bodyFile !== null) {
+    const path = edit.bodyFile;
+    if (STDIN_PATH.test(posix.normalize(path))) {
+      return cannot(
+        `the new body \`${path}\` could not be read: it is stdin, which this hook cannot see before gh reads it; ` +
+          "write the body to a file first and pass --body-file <file>",
+      );
+    }
+    if (SHELL_EXPANSION.test(path)) {
+      return cannot(
+        `the new body file \`${path}\` holds a shell expansion, so the path gh opens could not be read ` +
+          "before the shell runs the command",
+      );
+    }
+    // The shell's directory is not known here, however the command spells a cd, so a relative path is
+    // read from a directory that may not be the one gh opens it in: refuse it rather than guess.
+    if (!path.startsWith("/")) {
+      return cannot(
+        `the new body file \`${path}\` is a relative path, which this hook cannot place before the shell runs ` +
+          "the command; pass an absolute --body-file path",
+      );
+    }
+    if (writtenBySameCommand(path, command, edits)) {
+      return cannot(
+        `the new body file \`${path}\` is named elsewhere in the same command, which may write it before gh ` +
+          "reads it, so its text could not be read; write it in an earlier command",
+      );
+    }
+  }
+  let body = before.body;
+  const written = edit.bodyFile ?? edit.body;
+  if (written !== null) {
+    if (edit.bodyFile !== null) {
+      try {
+        // Only a regular file: a pipe or device (`/dev/stdin`) is the hook's own stream, not what gh will read.
+        if (!statSync(edit.bodyFile).isFile()) throw new Error("it is not a regular file");
+        body = readFileSync(edit.bodyFile, "utf-8");
+      } catch (e) {
+        return cannot(`the new body \`${edit.bodyFile}\` could not be read (${String((e as Error)?.message ?? e)})`);
+      }
+    } else {
+      body = edit.body ?? "";
+    }
+  }
+  let ids: readonly string[];
+  if (opts.criterionIds !== undefined) {
+    ids = opts.criterionIds;
+  } else {
+    const sweep = specCriteriaIn(opts.root ?? process.cwd());
+    if (sweep.reading === "UNMEASURED") {
+      return cannot(`the criterion ids could not be swept (${sweep.unmeasuredReasons.join("; ")})`);
+    }
+    ids = answerableIds(sweep);
+  }
+  const had = new Set(wasRelease ? criteriaNamedBy({ ...before, number: Number(issue) }, ids) : []);
+  const added = criteriaNamedBy({ title, body, number: Number(issue) }, ids).filter(id => !had.has(id));
+  if (added.length === 0) return null;
+  return (
+    `This edit leaves release issue #${issue} naming ${added.join(", ")}. A release claims no criterion: ` +
+    `its final PR is refused by \`closing-references\` while an id it names is unticked, and a body edit to fix that is ` +
+    `refused on a phase-milestone issue (docs/guides/RELEASING.md step 0). Drop ` +
+    `${added.length === 1 ? "that id" : "those ids"} and keep the line \`This ${NAMES_NONE}: a release.\` ${why}`
+  );
 }
 
 /** The reason to refuse the command, or null to let it run. */
@@ -282,8 +468,8 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
   } catch (e) {
     return `Cannot check this gh issue edit — the payload declaration is broken: ${String((e as Error)?.message ?? e)}. ${why}`;
   }
-  if (!prefix) return null;
-  const family = new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} Phase \\d+`);
+  // No payload: no milestone family to guard, but a release issue is still read (#4584).
+  const family = prefix ? new RegExp(`^${prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")} Phase \\d+`) : null;
   const milestoneOf = opts.milestoneOf ?? apiMilestone;
 
   for (const edit of edits) {
@@ -294,7 +480,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
       // An issue URL names its own repository, as gh reads it (#2719 review round 5).
       const repo = (url ? url[1] : null) ?? edit.repo ?? edit.envRepo;
       if (issue === null) return `Cannot check this gh issue edit — "${raw}" does not name an issue it can read. ${why}`;
-      const into = edit.milestones.find(m => family.test(m));
+      const into = edit.milestones.find(m => family?.test(m));
       if (into !== undefined) {
         return (
           `--milestone "${into}" moves #${issue} onto the payload board. A milestone set is a board write, and any ` +
@@ -302,9 +488,9 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
           `gh issue comment ${issue} --body-file <file>. ${why}`
         );
       }
-      let title: string;
+      let title = "";
       try {
-        title = await milestoneOf(issue, repo);
+        if (family !== null) title = await milestoneOf(issue, repo);
       } catch (e) {
         return (
           `Cannot check this edit of #${issue} — its milestone could not be read (${String((e as Error)?.message ?? e)}). ` +
@@ -312,7 +498,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
           `of the first two in the environment the hook runs in, or log gh in. ${why}`
         );
       }
-      if (family.test(title)) {
+      if (family?.test(title)) {
         return (
           `#${issue} is in "${title}", a payload issue. ${edit.flags.join(", ")} writes it (any flag but an assignee ` +
           `or the repository is read as a board write), and any board ` +
@@ -320,6 +506,9 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
           `gh issue comment ${issue} --body-file <file>. ${why}`
         );
       }
+      // #4584: outside the family, a release issue still may not gain a criterion id.
+      const release = await releaseIdRefusal(edit, issue, repo, opts, why, command, edits);
+      if (release !== null) return release;
     }
   }
   return null;

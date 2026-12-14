@@ -136,6 +136,28 @@ export interface BoardSnapshotGitHub {
   readClosingReferences?: (repo: string, pr: number) => Promise<number[]>;
 }
 
+/**
+ * #4592: how a failed tracker read is worded on board-snapshot's could-not-read
+ * line. Octokit words a 5xx by its response body (an HTML page, `Server Error`,
+ * nothing at all) and a request nothing answered as `Unable to connect…`; none
+ * of them carries the status, and only this producer holds it. So an error with
+ * a numeric `status` leads with it: `HTTP <status>: ` when it carries a
+ * response, `no HTTP response: ` when it carries none, the text after on one
+ * line and cut at 200 characters (an empty text leaves the status alone). An
+ * error with no `status` (gh's words, rungate's own throws) is printed as it
+ * is, and so is one whose text already names its status.
+ */
+export function readFailure(e: unknown): string {
+  const message = e instanceof Error ? e.message : String(e);
+  const status = (e as { status?: unknown } | null | undefined)?.status;
+  if (typeof status !== "number" || !Number.isFinite(status)) return message;
+  if (new RegExp(`\\bHTTP ${status}\\b`).test(message)) return message;
+  const text = message.replace(/\s+/g, " ").trim().slice(0, 200);
+  const hasResponse = (e as { response?: unknown }).response != null;
+  const lead = hasResponse ? `HTTP ${status}` : "no HTTP response";
+  return text === "" ? lead : `${lead}: ${text}`;
+}
+
 export const LIVE_GITHUB: BoardSnapshotGitHub = {
   createClient: createGitHubClient,
   listMilestones,
@@ -1126,7 +1148,7 @@ export async function main(
     live = await gh.listMilestones(gh.createClient(), repo);
   } catch (e) {
     console.error(
-      `board-snapshot: UNMEASURED — could not read ${repo}'s milestones: ${(e as Error).message}. ` +
+      `board-snapshot: UNMEASURED — could not read ${repo}'s milestones: ${readFailure(e)}. ` +
         `That is not a repository with no milestones.`,
     );
     return REFUSAL_EXIT;
@@ -1140,7 +1162,7 @@ export async function main(
     liveIssues = await gh.readIssues(repo);
   } catch (e) {
     console.error(
-      `board-snapshot: UNMEASURED — could not read ${repo}'s issues: ${(e as Error).message}. ` +
+      `board-snapshot: UNMEASURED — could not read ${repo}'s issues: ${readFailure(e)}. ` +
         `That is not a repository with no engine issues.`,
     );
     return REFUSAL_EXIT;
@@ -1398,9 +1420,9 @@ export async function main(
       : {
           repoIssues: openIssues.map(i => {
             // The one decider (#2020): the `needs-criterion` label reads it too.
-            const { names, servesNone } = criterionAnswer({ title: i.title, body: i.body }, ids);
+            const { names, servesNone } = criterionAnswer({ title: i.title, body: i.body, number: i.number }, ids);
             if (names.length > 0 || servesNone) return { number: i.number, names, servesNone };
-            const namesOnMain = criterionAnswer({ title: i.title, body: i.body }, mainOnly()).names;
+            const namesOnMain = criterionAnswer({ title: i.title, body: i.body, number: i.number }, mainOnly()).names;
             return namesOnMain.length === 0 ? { number: i.number, names, servesNone } : { number: i.number, names, servesNone, namesOnMain };
           }),
         };

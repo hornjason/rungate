@@ -27,7 +27,10 @@
  * and line text, and then only when EVERY pair of keys on it is confirmed (the
  * finding against each other key, and those other keys against one another):
  * one denied or unanswered pair, or no verifier, and every key on it keeps
- * blocking. A `carries` id selects a thread only beside a
+ * blocking. A reply that names a key by its digest (#4521) is read for that one key
+ * the way a single-key thread's plain reply is: a finding reworded since, at the
+ * same file and line text, is held when the verifier answers exactly `true` for
+ * that digest-named key (#4634); the thread's other keys are not asked. A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
@@ -49,9 +52,10 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { anchorOnlyKey, carryKey } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey, isRepeatMarkerAuthor, repeatKeysFromReplies } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import {
+  SPLIT_NO_VERIFIER_NOTE,
   type SplitDemotionDecision,
   type SplitDemotionGate,
 } from "./scaffold/ai-review-findings";
@@ -74,6 +78,8 @@ interface SplitScope {
 interface SplitThread {
   id: string | null;
   keys: string[];
+  /** #4589: the keys the pipeline account's repeat-finding replies record, which are the round findings' own keys (a round re-raised the thread's finding in new words). */
+  repeatKeys: string[];
   /** Issue numbers named by a pipeline-account reply that names no digest. */
   named: string[];
   /** #4226: the pipeline-account reply texts that name each issue, so a reply's own `file:line` can be read. */
@@ -98,6 +104,19 @@ export function findingId(key: string): string {
 }
 
 const FINDING_ID = /^[0-9a-f]{12}$/;
+
+/**
+ * #4634: the keys a thread's digest replies name, each with its digest: a key the thread's body holds, or one a
+ * repeat-finding reply recorded (#4589), whose `findingId` a reply wrote after `split to #N`.
+ */
+function digestNamedKeys(thread: SplitThread): Array<{ key: string; digest: string }> {
+  const out: Array<{ key: string; digest: string }> = [];
+  for (const key of new Set([...thread.keys, ...thread.repeatKeys])) {
+    const digest = findingId(key);
+    if (thread.digested[digest] !== undefined) out.push({ key, digest });
+  }
+  return out;
+}
 
 /**
  * #3979: whether `finding`, re-raised in new words, is the finding whose thread
@@ -207,6 +226,14 @@ export function sameFindingQueries(
     if (key === null) continue;
     const anchor = anchorOnlyKey(key);
     for (const thread of threads) {
+      // #4634: a key a digest reply names is asked at this finding's file and line text, and only that key.
+      if (anchor !== null && !thread.keys.includes(key)) {
+        for (const { key: held } of digestNamedKeys(thread)) {
+          if (held === key || anchorOnlyKey(held) !== anchor) continue;
+          if (out.some(q => q.file === f.file && q.summary === f.summary && q.threadKey === held)) continue;
+          out.push({ file: f.file, summary: f.summary, threadKey: held, heldSummary: held.split("\u0000")[2] ?? "" });
+        }
+      }
       if (thread.named.length === 0) continue;
       // #4356: a shared thread is asked about key by key, and only where every key on it sits at the finding's file and line text.
       const sameAnchor = anchor !== null && thread.keys.every(k => anchorOnlyKey(k) === anchor);
@@ -332,13 +359,15 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
     const replyTexts: Record<string, string[]> = {};
     const digested: Record<string, SplitScope> = {};
     let anyNamed = false;
+    const markerBodies: string[] = [];
     if (Array.isArray(node.replies)) {
       for (const r of node.replies) {
         if (r === null || typeof r !== "object") continue;
         const reply = r as { body?: unknown; login?: unknown };
+        if (typeof reply.login === "string" && typeof reply.body === "string" && isRepeatMarkerAuthor(reply.login, pipelineAccount)) markerBodies.push(reply.body);
         if (typeof reply.login !== "string" || !sameLogin(reply.login, pipelineAccount)) continue;
         if (typeof reply.body !== "string") continue;
-        // Each `split to #N` owns the text up to the next one, so a reply that
+                // Each `split to #N` owns the text up to the next one, so a reply that
         // names two issues does not hand each the other's quote.
         const marks = [...reply.body.matchAll(SPLIT_TO)];
         marks.forEach((m, i) => {
@@ -360,7 +389,7 @@ function splitThreads(text: string | null, pipelineAccount: string): SplitThread
       node.issues !== null && typeof node.issues === "object" && !Array.isArray(node.issues)
         ? (node.issues as SplitThread["issues"])
         : {};
-    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, named, replyTexts, digested, anyNamed, issues });
+    threads.push({ id: typeof node.id === "string" ? node.id : null, keys, repeatKeys: repeatKeysFromReplies(markerBodies).all, named, replyTexts, digested, anyNamed, issues });
   }
   return threads;
 }
@@ -392,7 +421,7 @@ export function splitDemotionFromThreads(
     // shared by several keys is put to the verifier below (#4356), never taken
     // by key alone. A `carries` id is added below only where a verifier
     // confirms it (#3979).
-    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true; byDigest?: string }> = threads
+    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true; byDigest?: string; byDigestCheck?: string }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
     // #4521: a reply that writes `(finding <digest>)` names the one key whose `findingId` that is. It selects a
@@ -402,7 +431,8 @@ export function splitDemotionFromThreads(
     const ownDigest = findingId(key);
     for (const thread of threads) {
       const scope = thread.digested[ownDigest];
-      if (scope === undefined || !thread.keys.includes(key)) continue;
+      // #4589: or the key a repeat-finding reply recorded for a round that re-raised the thread's finding in new words.
+      if (scope === undefined || !(thread.keys.includes(key) || thread.repeatKeys.includes(key))) continue;
       mine.push({ thread: { ...thread, named: scope.named, replyTexts: scope.replyTexts }, byId: null, byDigest: ownDigest });
     }
     // #4089: an earlier round's thread at this finding's file and line text
@@ -422,6 +452,8 @@ export function splitDemotionFromThreads(
       const { carries: _claim, ...unclaimed } = finding as Record<string, unknown>;
       for (const thread of threads) {
         if (mine.some(m => m.thread === thread)) continue;
+        // #4634: a thread with no plain reply demotes nothing here (the loop below reads `named`); the digest pass asks about it.
+        if (thread.named.length === 0) continue;
         if (anchor === null || !thread.keys.every(k => anchorOnlyKey(k) === anchor)) continue;
         // Never the finding's OWN key: it is trivially the same finding, so a
         // verifier would vouch for the thread against a reply that may have
@@ -480,7 +512,36 @@ export function splitDemotionFromThreads(
         // #4437: a thread already selected (own key, or named by digest; the digest entry is a copy sharing `keys`) kept nothing blocking, so it earns no note.
         if (mine.some(m => m.thread.keys === thread.keys)) continue;
         if (thread.named.length > 0 && thread.keys.every(k => anchorOnlyKey(k) === anchor)) {
-          notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and no same-finding verifier was passed, so none is demoted (no verifier)`);
+          notSelected.push(`thread ${thread.id ?? "(unnamed)"} holds ${thread.keys.length} key(s) at this file and line text, and ${SPLIT_NO_VERIFIER_NOTE}, so none is demoted (no verifier)`);
+        }
+      }
+    }
+    // #4634: a reworded re-raise of a finding a digest reply split. The digest says which key the reply split, so the
+    // forward ballot for that one key is the whole question (#4089's single-key reading); the thread's other keys are
+    // not asked. With no verifier the refusal carries the no-verifier note, so the #4567 replay runs the round in full.
+    let digestWeighed = false;
+    if (anchor !== null) {
+      const { carries: _claim2, ...unclaimed2 } = finding as Record<string, unknown>;
+      for (const thread of threads) {
+        // A key the thread holds was posted as its own finding: a digest naming ANOTHER key does not split it, and
+        // the reverse and pairwise ballots a shared thread needs (#4356) are not asked here. It keeps blocking.
+        if (thread.keys.includes(key)) continue;
+        for (const { key: held, digest } of digestNamedKeys(thread)) {
+          if (held === key || anchorOnlyKey(held) !== anchor) continue;
+          const scope = thread.digested[digest]!;
+          digestWeighed = true;
+          if (verifier === undefined) {
+            notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the reply's digest ${digest} names a key at this file and line text, and ${SPLIT_NO_VERIFIER_NOTE}, so none is demoted (no verifier)`);
+            continue;
+          }
+          let confirmed = false;
+          try {
+            confirmed = verifier(unclaimed2, held) === true;
+          } catch {
+            confirmed = false; // a check that throws confirms nothing
+          }
+          if (confirmed) mine.push({ thread: { ...thread, named: scope.named, replyTexts: scope.replyTexts }, byId: null, byDigestCheck: digest });
+          else notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is the one the reply's digest ${digest} names (not confirmed)`);
         }
       }
     }
@@ -510,13 +571,14 @@ export function splitDemotionFromThreads(
     // on a thread selected above is a split ATTEMPT; the caller prints the
     // reason of a refused one.
     const splitReplied =
-      threads.some(t => t.anyNamed && t.keys.includes(key)) || mine.some(m => m.thread.named.length > 0);
+      digestWeighed ||
+      threads.some(t => t.anyNamed && (t.keys.includes(key) || t.repeatKeys.includes(key))) || mine.some(m => m.thread.named.length > 0);
     // #4437: one text for both refusals, so a single-key thread that misses never hides a shared thread that kept the key blocking.
     const shared = notSelected.length === 0 ? "" : `; on a shared thread this key stays blocking: ${notSelected.join("; ")}`;
     if (mine.length === 0) {
       return { demote: false, reason: `no thread carries this finding's key alone${shared}`, splitReplied };
     }
-    for (const { thread, byId, byCheck, byDigest } of mine) {
+    for (const { thread, byId, byCheck, byDigest, byDigestCheck } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -530,7 +592,7 @@ export function splitDemotionFromThreads(
         const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byDigestCheck !== undefined ? `; a same-finding check confirmed the finding is the one the reply's digest ${byDigestCheck} names (#4634)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }

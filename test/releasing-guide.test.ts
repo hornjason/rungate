@@ -12,6 +12,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { isReleaseRun, RELEASE_REHEARSAL_WORKFLOW } from "../lib/live-board-items";
 
 const ROOT = join(import.meta.dir, "..");
 const GUIDE = readFileSync(join(ROOT, "docs/guides/RELEASING.md"), "utf-8");
@@ -422,5 +423,124 @@ describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASI
     const guide = GUIDE.replace(/narrow three-round route/g, "route");
     expect(guide).not.toBe(GUIDE);
     expect(exceptionViolation(CLAUDE, guide)).toBe("RELEASING.md step 9's note omits the owner's three-round waiver route");
+  });
+});
+
+describe("step 4 names the third case a final's laptop census can fail: project-state currency", () => {
+  const CASE = "no PR has landed since the last recorded session";
+  const FILE = "test/project-state-currency.test.ts";
+
+  function step4Text(guide: string): string {
+    const lines = sequenceBlock(guide);
+    const start = lines.findIndex((l) => l.startsWith("# 4. Census"));
+    const end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
+    return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+  }
+
+  /** What is wrong with step 4's treatment of the currency case, or "" when it is named, explained, re-read and still a stop. */
+  function currencyViolation(guide: string): string {
+    const raw = step4Text(guide);
+    const flat = raw.replace(/#\s+/g, " ").replace(/\s+/g, " ");
+    if (!flat.includes(FILE) || !flat.includes(CASE)) return "step 4 does not name the project-state currency case";
+    if (!/origin\/main/.test(flat) || !/historyRef/.test(flat)) return "step 4 does not say why: a laptop reads origin/main, a release run reads the tree's own history (historyRef)";
+    const read = `GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}" bun test ${FILE}`;
+    if (!raw.includes(read)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
+    if (!/4b's reader refuses/.test(flat)) return "step 4 does not say that step 4b's reader refuses the rehearsal if the case fails there";
+    if (!/ANY OTHER red: stop and fix it before tagging/.test(flat)) return "step 4 no longer stops on any other red";
+    return "";
+  }
+
+  test("step 4 names the case, says why, gives the one-file read and keeps the stop", () => {
+    expect(currencyViolation(GUIDE)).toBe("");
+  });
+
+  test("the read's workflow name is the one isReleaseRun reads as the rehearsal", () => {
+    expect(isReleaseRun({ GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW })).toBe(true);
+    expect(isReleaseRun({})).toBe(false);
+  });
+
+  test("the guard can fail: dropping the case is caught", () => {
+    const mutant = GUIDE.split(CASE).join("a case");
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 does not name the project-state currency case");
+  });
+
+  test("the guard can fail: a changed workflow name in the read is caught", () => {
+    const mutant = GUIDE.replace(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}"`, 'GITHUB_WORKFLOW="CI"');
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 does not give the one-file read under the rehearsal's workflow name");
+  });
+
+  test("the guard can fail: a softened stop is caught", () => {
+    const mutant = GUIDE.replace(/ANY OTHER red: stop and fix it before tagging/, "ANY OTHER red: note it");
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 no longer stops on any other red");
+  });
+});
+
+describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and step 5 limits the no-merge rule to before the tag (#4614)", () => {
+  const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+
+  /** What is wrong with the guide's treatment of a final merging main after its publish, or "" when it is stated, read first and bounded. */
+  function mergeMainViolation(guide: string): string {
+    const step5 = flatten(sequenceBlock(guide).join("\n").split(/^# 6\./m)[0]);
+    if (!step5.includes("a final must never merge main before its tag")) return "step 5 does not limit the no-merge rule to before the tag";
+    const raw = sequenceBlock(guide).join("\n").split(/^# 9\./m)[1]?.split(/^# 10\./m)[0] ?? "";
+    const flat = flatten(raw);
+    const merge = raw.indexOf("gh pr merge <N>");
+    if (merge === -1 || !flatten(raw.slice(0, merge)).includes("mergeStateStatus")) return "step 9 does not read mergeStateStatus before its gh pr merge line";
+    if (!/DIRTY/.test(flat)) return "step 9 does not name DIRTY";
+    if (!/BEHIND/.test(flat)) return "step 9 does not name BEHIND";
+    if (!raw.includes('git fetch -q origin main; git merge origin/main; git push )')) return "step 9 does not give the one-line merge of main";
+    if (/strict: false/.test(guide)) return "the guide asserts strict: false, which no worker login can read";
+    if (!/branches\/main\s+--jq \.protection\.required_status_checks\.contexts/.test(guide)) return "the protection paragraph does not name the read of the required contexts";
+    return "";
+  }
+
+  test("the guide states it", () => {
+    expect(mergeMainViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: dropping 'before its tag' is caught", () => {
+    const mutant = GUIDE.replace(/a final must never merge main\s+#\s+before its tag/, "a final must never merge main");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 5 does not limit the no-merge rule to before the tag");
+  });
+
+  test("the guard can fail: dropping BEHIND is caught", () => {
+    const mutant = GUIDE.replace(/BEHIND/g, "STALE");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 9 does not name BEHIND");
+  });
+
+  test("the guard can fail: dropping the mergeStateStatus read is caught", () => {
+    const mutant = GUIDE.split("mergeStateStatus").join("mergeable");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+  });
+
+  test("the guard can fail: moving the mergeStateStatus read after the merge line is caught", () => {
+    const at = GUIDE.search(/^# 9\./m);
+    const mutant = GUIDE.slice(0, at) + GUIDE.slice(at).replace(/mergeStateStatus/g, "mergeStatus").replace("gh pr merge <N>", "gh pr merge <N> mergeStateStatus");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+  });
+
+  test("the guard can fail: dropping DIRTY, the one-line merge or the contexts read is caught", () => {
+    const dirty = GUIDE.replace(/DIRTY/g, "CONFLICTED");
+    expect(dirty).not.toBe(GUIDE);
+    expect(mergeMainViolation(dirty)).toBe("step 9 does not name DIRTY");
+    const line = GUIDE.replace("git merge origin/main; git push )", "git push )");
+    expect(line).not.toBe(GUIDE);
+    expect(mergeMainViolation(line)).toBe("step 9 does not give the one-line merge of main");
+    const ctx = GUIDE.replace(".protection.required_status_checks.contexts", ".protection");
+    expect(ctx).not.toBe(GUIDE);
+    expect(mergeMainViolation(ctx)).toBe("the protection paragraph does not name the read of the required contexts");
+  });
+
+  test("the guard can fail: bringing back strict: false is caught", () => {
+    const mutant = GUIDE.replace("Read the required set, never recall it:", "Required on main is `test` and `ai-review`, `strict: false`. Read the required set, never recall it:");
+    expect(mutant).not.toBe(GUIDE);
+    expect(mergeMainViolation(mutant)).toBe("the guide asserts strict: false, which no worker login can read");
   });
 });

@@ -1,6 +1,6 @@
 {
   "name": "rungate",
-  "version": "0.8.64-rc.1",
+  "version": "0.8.66",
   "type": "module",
   "description": "Ship harness — conformity tests, scaffold, and agent briefs for AI-first development",
   "repository": {
@@ -97,7 +97,7 @@
   },
   "scripts": {
     "test": "bun test",
-    "posttest": "bun scripts/sync-sc-status.ts",
+    "posttest": "bun scripts/sync-sc-status.ts --dry-run",
     "sync-scs": "bun scripts/sync-sc-status.ts",
     "typecheck": "bun scripts/typecheck.ts",
     "verify-merge": "bun scripts/verify-merge-content.ts",

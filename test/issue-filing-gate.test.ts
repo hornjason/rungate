@@ -91,6 +91,7 @@ import {
   unresolvedTargetReason,
   repoIntents,
   releaseAllowance,
+  releaseStrandedIntents,
   ledgerTitle,
   MAX_LEDGER_TITLE,
   overCapReason,
@@ -143,7 +144,7 @@ import {
 import { loadRungateConfig, readCommittedConfig, type CommittedFiles } from "../lib/config-loader";
 import { DROPPED_CATEGORIES } from "../lib/finding-jury";
 import { duplicateCollisions, symptomKeys, type ArbiterRefusal } from "../lib/finding-arbiter";
-import type { FilingAdjudication } from "../lib/issue-filing-gate";
+import type { CreatedIssuesReading, FilingAdjudication } from "../lib/issue-filing-gate";
 import { toplevel } from "../lib/launch-base";
 import { resolveShipPolicy } from "../lib/ship-mode";
 import { readWorktreeRemote, type RemoteReading } from "../lib/worktree-repo";
@@ -1038,7 +1039,7 @@ describe("#1261 every decision lands in the ledger, kept and dropped alike", () 
     // The category is on every row, kept and dropped, or the ledger cannot
     // answer the question it was built for.
     for (const row of added) expect(typeof row.category).toBe("string");
-  });
+  }, 15_000);
 });
 
 /**
@@ -1508,7 +1509,14 @@ describe("a refused filing does not ride through on a clean sibling", () => {
       "OVER_CAP",
     ]);
     expect(pair.reason, "and the refusal names the cap, never the clause count").toContain("cap is 1");
-  });
+    // Two `runHook` spawns share this budget (#4596). Measured on an idle
+    // laptop: this whole case 0.72-0.73 s warm (3 runs), so ~0.35 s a spawn;
+    // a bare cold spawn of the hook 2.8-3.3 s (only the first spawn of a file
+    // run is cold, but a loaded runner can make both so). Main's CI run 49192887994 timed
+    // this case out at 5,015 ms on a loaded runner. 15 s is 20x the warm case
+    // and 2.3x two cold spawns, the budget FG-14 holds for its 8 spawns. The
+    // other cases that spawn the hook twice or more carry it too.
+  }, 15_000);
 
   test("FG-49 CONTROL: an UNMEASURED filing ALONE is allowed, loudly", () => {
     // Separates "UNMEASURED no longer excuses a sibling" from "UNMEASURED now
@@ -1947,7 +1955,7 @@ describe("FG-90..FG-96: a blocked command filed nothing (#1344)", () => {
       expect(row.emitted, `${row.title}: withheldBy is null exactly when it reached the tracker`)
         .toBe(row.withheldBy === null);
     }
-  });
+  }, 15_000);
 
   test("FG-94: the refusal still NAMES and COUNTS the clean clause", () => {
     // The cheapest wrong fix is to flip `emitted` before `cleanClauseNote` is
@@ -3138,7 +3146,7 @@ describe("FG-100..FG-103: an override is a claim about a prior refusal", () => {
     // not reproduce the collision, and the row must not pretend it did.
     expect(override.refusal, "the live verdict stays what the scorer returned").toBeNull();
     expect(second.reason).toContain(FILING_OVERRIDE_LABEL);
-  });
+  }, 15_000);
 
   test("FG-101 BASELINE: an override over a LIVE refusal is still recorded, with no ledger at all", async () => {
     // `readLedger: () => []` is the control. Without it this row would be
@@ -3172,7 +3180,7 @@ describe("FG-100..FG-103: an override is a claim about a prior refusal", () => {
     // difference between a counted waiver and a silent paraphrase.
     expect(row.refiledAfter).toBe(refusal.at);
     expect(second.reason).toContain("refused at");
-  });
+  }, 15_000);
 
   test("FG-103: a ledger that cannot be read is UNMEASURED, not an empty one", () => {
     // `.claude/rules/config-access.md`: an absent store and an unreadable
@@ -4582,6 +4590,151 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(sink, "nothing took a place in either count").toEqual([]);
   });
 
+  describe("#4621: an intent whose issue never appeared does not hold a repository slot", () => {
+    const NOW = Date.parse(AT);
+    const stale = (n: number, minutesOld: number, over: Partial<FilingLedgerRow> = {}): FilingLedgerRow => {
+      const at = new Date(NOW - minutesOld * 60_000).toISOString();
+      return {
+        ...landed("other-run", at),
+        key: `s.${n}/${at}/0${INTENT_KEY_SUFFIX}`,
+        title: `stranded finding ${n}`,
+        origin: "hornjason/pai-harness",
+        ...over,
+      };
+    };
+    const full = (minutesOld: number): FilingLedgerRow[] =>
+      Array.from({ length: REPO_FILINGS_PER_DAY_RELAXED }, (_, n) => stale(n, minutesOld));
+    const none = async (): Promise<CreatedIssuesReading> => ({ reading: "READ", issues: [] });
+    const count = (rows: FilingLedgerRow[]) => repoIntents(rows, "hornjason/pai-harness", NOW).length;
+
+    test("a stranded row past the grace, with no issue, is released and says why", async () => {
+      const rows = [stale(1, 20)];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r).toEqual({ released: 1, unchecked: null });
+      expect(count(rows), "it no longer counts").toBe(0);
+      expect(rows[1].releasedBecause, "and the row says why").toBe(`no issue with this title after ${rows[0].at}`);
+    });
+
+    test("a row within the grace still counts, and no read is made for it", async () => {
+      const rows = [stale(1, 5)];
+      let reads = 0;
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: async () => (reads++, { reading: "READ", issues: [] }),
+      });
+      expect(r).toEqual({ released: 0, unchecked: null });
+      expect(reads).toBe(0);
+      expect(count(rows)).toBe(1);
+    });
+
+    test("a row whose issue exists still counts: same title, created after the intent", async () => {
+      const rows = [stale(1, 20), stale(2, 20)];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: async () => ({
+          reading: "READ",
+          issues: [{ title: "stranded finding 1", createdAt: NOW - 19 * 60_000 }],
+        }),
+      });
+      expect(r.released, "only the one with no issue is given back").toBe(1);
+      expect(rows.filter(x => x.releases != null).map(x => x.releases)).toEqual([rows[1].key]);
+      // The title must match EXACTLY and the issue must postdate the intent.
+      const older = [stale(3, 20)];
+      await releaseStrandedIntents(older, "hornjason/pai-harness", NOW, {
+        append: row => (older.push(row), true),
+        readCreatedSince: async () => ({
+          reading: "READ",
+          issues: [
+            { title: "stranded finding 3 (edited)", createdAt: NOW - 19 * 60_000 },
+            { title: "stranded finding 3", createdAt: NOW - 3 * 3_600_000 },
+          ],
+        }),
+      });
+      expect(count(older), "a near title and an older issue do not stand in for it").toBe(0);
+    });
+
+    test("a failed read releases nothing and says the count includes unchecked intents", async () => {
+      const rows = [stale(1, 20)];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: async () => ({ reading: "UNREAD", why: "HTTP 502" }),
+      });
+      expect(r.released).toBe(0);
+      expect(r.unchecked).toContain("could not be checked");
+      expect(r.unchecked).toContain("HTTP 502");
+      expect(count(rows), "it counts as it did").toBe(1);
+    });
+
+    test("a title built at run time ($VAR) is not matched against the tracker, so it keeps counting", async () => {
+      const rows = [stale(1, 20, { title: "fails on $HOME paths" })];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r.released).toBe(0);
+      expect(count(rows)).toBe(1);
+    });
+
+    test("a settled call (it ran) is left to the release hook, whatever the tracker says", async () => {
+      const rows = [stale(1, 20, { toolUseId: "toolu_ran" }), { ...stale(9, 1), intent: false, settles: "k", toolUseId: "toolu_ran" } as FilingLedgerRow];
+      const r = await releaseStrandedIntents(rows, "hornjason/pai-harness", NOW, {
+        append: row => (rows.push(row), true),
+        readCreatedSince: none,
+      });
+      expect(r.released).toBe(0);
+    });
+
+    test("through the gate: a full budget of stranded rows no longer refuses the next filing", async () => {
+      const rows = full(30);
+      const result = await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: row => (rows.push(row), true),
+        readTarget: async () => onPr,
+        readCreatedIssues: none,
+      });
+      expect(result.rows[0].refusal).toBeNull();
+      expect(rows.filter(r => r.releasedBecause !== undefined)).toHaveLength(REPO_FILINGS_PER_DAY_RELAXED);
+    });
+
+    test("through the gate: the same ledger with an unreadable tracker still refuses, and names the unchecked intents", async () => {
+      const rows = full(30);
+      const result = await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: row => (rows.push(row), true),
+        readTarget: async () => onPr,
+        readCreatedIssues: async () => ({ reading: "UNREAD", why: "HTTP 502" }),
+      });
+      expect(result.rows[0].refusal).toBe("OVER_CAP");
+      expect(result.refusal).toContain("could not be checked");
+    });
+
+    test("through the gate: the same ledger whose issues all exist still refuses", async () => {
+      const rows = full(30);
+      const result = await filingGate(second, {
+        projectRoot: freshRun(),
+        now: AT,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: row => (rows.push(row), true),
+        readTarget: async () => onPr,
+        readCreatedIssues: async () => ({
+          reading: "READ",
+          issues: rows.map(r => ({ title: r.title, createdAt: NOW - 25 * 60_000 })),
+        }),
+      });
+      expect(result.rows[0].refusal).toBe("OVER_CAP");
+    });
+  });
+
   test("FG-322: releaseUnlessWon gives back every reading that appended, and only those (#3449)", () => {
     const run = "fg322";
     const take = (cap: number, key: string | null, ledger: FilingLedgerRow[]) =>
@@ -5118,7 +5271,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     expect(runHook(HOOK, DUPLICATE_FILING, {}, freshRun()).blocked, "the premise").toBe(true);
     expect(ledgerIntents(), "a refusal reserves nothing").toHaveLength(0);
     expect(ledgerRows(), "and still records its decision").toHaveLength(1);
-  });
+  }, 15_000);
 
   test("FG-165: two hook PROCESSES racing one allowance file one issue", async () => {
     // **The defect, in the only configuration it exists in.** One session
@@ -5157,7 +5310,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const reserved = ledgerIntents().length;
     expect(reserved, "whoever got far enough reserved").toBeGreaterThanOrEqual(1);
     expect(reserved, "and nobody reserved twice").toBeLessThanOrEqual(2);
-  });
+  }, 15_000);
 
   test("FG-166: the second racer loses on its ORDINAL, not on the pre-read", async () => {
     // FG-165 spawns two real processes and cannot force the interleave: if
@@ -5837,7 +5990,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // And `null` — no refusal at all — is not swept into the unwaivable set
     // by a membership test that forgot it.
     expect(waivableRefusal(null)).toBe(true);
-  });
+  }, 15_000);
 
   test("FG-178: deleting the CLAIM as well does not carry an undeclared filing past the label", async () => {
     // **The sibling-refusal bypass, written before the fix and run against
@@ -5920,7 +6073,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     writeFileSync(ledger, "", "utf-8");
     const allowed = runHook(HOOK, NOVEL_FILING, {}, freshRun());
     expect(allowed.blocked, "a declared, claiming filing must still go through").toBe(false);
-  });
+  }, 15_000);
 
   test("FG-179: NO refusal reason spells the override token — the property, not one site", async () => {
     // **Written because the one-site-at-a-time repair failed three times in
@@ -7692,6 +7845,58 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     const answered = await run(body(`It ${NAMES_NONE}: cleanup.`));
     expect(answered.outcome).toBe("UNMEASURED");
     expect(answered.reason).toBe(why);
+  });
+
+  /**
+   * #4573: a release issue (RELEASING.md step 0) serves no criterion, and its
+   * final PR may not close an issue whose body names an unticked one
+   * (`releaseCarriers`). Its only remedy was a body edit the payload guard
+   * refuses on a phase-milestone issue, so the filing gate refuses the id up
+   * front. #4534 was a "Release X.Y.Z: …" naming an id beside another issue's number.
+   */
+  describe("FG-4573: a release issue names no criterion id", () => {
+    const RELEASE_IDS: CriterionReading = { reading: "MEASURED", ids: ["SC-2813", "CRC-B5"] };
+    const run = (title: string, b: string) =>
+      adjudicateFiling(
+        filingAttempts(`gh issue create --title ${JSON.stringify(title)} --body ${shellQuoted(b)}`)[0],
+        async () => measuredCorpus([]),
+        readBodyFile,
+        async () => UNRESOLVED_COMMENT_TARGET,
+        claimsIn(null),
+        RELEASE_IDS,
+      );
+    const RELEASE_TITLE = "Release 0.8.1: carries the zqxjCriterionProbe fixes since 0.8.0";
+
+    test("FG-4573a: a release body naming SC-2813 outside another issue's number is REFUSED, quoting the line it wants", async () => {
+      const v = await run(RELEASE_TITLE, body("Claim 2. This release ships SC-2813 and nothing else."));
+
+      expect(v.outcome).toBe("REFUSE");
+      expect(v.refusal).toBe("MALFORMED");
+      expect(v.reason).toContain("SC-2813");
+      expect(v.reason).toContain("This serves no criterion: a release.");
+      expect(v.reason).toContain("RELEASING.md step 0");
+    });
+
+    test("FG-4573b CONTROL: the same release title saying it serves no criterion, naming no id, is ALLOWED", async () => {
+      const v = await run(RELEASE_TITLE, body("This serves no criterion: a release."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
+
+    test("FG-4573d (#4631): an id written only after another issue's number is that issue's, so the release is ALLOWED once it says it serves none", async () => {
+      const v = await run(RELEASE_TITLE, body("This serves no criterion: a release.\nCarries #4080 (SC-2813) and #4081: CRC-B5."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
+
+    test("FG-4573c CONTROL: a title that is not a release naming SC-2813 is read as before", async () => {
+      const v = await run(TITLE, body("It serves SC-2813: the routes."));
+
+      expect(v.outcome).toBe("ALLOW");
+      expect(v.refusal).toBeNull();
+    });
   });
 });
 

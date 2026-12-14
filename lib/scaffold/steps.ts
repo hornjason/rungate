@@ -2866,6 +2866,18 @@ export function writeManagedFile(
   provenance?: WriteProvenance,
 ): void {
   const raw = existsSync(filePath) ? readFileSync(filePath, "utf-8") : null;
+  // #4575: a file in a merge conflict is refused BEFORE any merge. Every line
+  // outside a job reads as the consumer's, so the conflict block around the
+  // `# generated-sha:` line was carried forward as consumer content and
+  // stamped into the regenerated file. `--force` writes the generated text
+  // whole, so nothing of the old file can survive it and it is not refused.
+  if (raw !== null && !opts.force && /^(<<<<<<< |=======$|>>>>>>> )/m.test(raw)) {
+    throw new Error(
+      `${label}: the file holds a git conflict marker, so it is not merged or written. ` +
+        `Take the base side with \`git show <base>:<path> > <path>\` (the path is ${filePath}), ` +
+        `then run \`scaffold . --fix\`.`,
+    );
+  }
   // The marker is stripped from BOTH sides before anything compares them, and
   // re-applied to whatever is about to be written (#767).
   //
@@ -4182,6 +4194,8 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // #4547: the three board workflows write a card in seconds, so on a
   // self-hosted `ci.runner` they queued behind every CI job. `ci.boardRunner`
   // places them apart; unset, they keep `ci.runner` and emit byte-identically.
+  // #4620: ai-review-answered.yml sets one commit status in seconds and is
+  // placed the same way.
   const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
@@ -5139,7 +5153,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // context stays absent: nothing requires it until the probe row lands, and a
   // consumer must not require it before it has the review (ADR-045 decision 8).
   const aiReviewAnsweredYml = buildAiReviewAnsweredWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
     setupBunEnv: setupBunEnv("        "),
