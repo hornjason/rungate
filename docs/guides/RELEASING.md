@@ -115,7 +115,11 @@ check). For a final, it keeps `BRANCH` as `rg/release-<XYZ>` and step 2's worker
 block cuts it in the worker's worktree at the last candidate's tag, because a
 `w/` branch is cut off `main` at some later commit than that tag, and a final
 cut on it would revert what merged between the two. Either way it sets `WT` to
-that worktree's absolute path (step 1b). The `bun` scripts read their own token, in this order:
+that worktree's absolute path (step 1b). A final also reads these
+steps from `origin/main`'s guide (`git show origin/main:docs/guides/RELEASING.md`),
+never from the copy in a worktree cut at the candidate's tag, because a step
+added since the candidate is on `main` only (step 5's preflight was missing from
+the 0.8.64 final's worktree copy). The `bun` scripts read their own token, in this order:
 `GITHUB_TOKEN`, `GH_TOKEN`, then the login `gh` holds, read in the script and
 never passed on a command line (#3883). With none of the three they come back
 UNMEASURED and name the missing login: run `gh auth login`. Never put
@@ -268,7 +272,16 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 (cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test --timeout <local budget> …` line (the budget is already on it, #4093); run it as (cd "$WT" && <that line>)
 #    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
 #    run for it in flight"). They clear once the tag's release.yml run starts
-#    (#1266). ANY OTHER red: stop and fix it before tagging.
+#    (#1266). A final's laptop census can fail a third case in
+#    test/project-state-currency.test.ts:
+#    "no PR has landed since the last recorded session"
+#    On a laptop it reads origin/main, where the soak's merges are dated
+#    after the tree's newest session; a tag push and the rehearsal read the
+#    tree's own history (`historyRef`, #3770). Read that one file as the
+#    rehearsal reads it, and it must pass (27 of 27 at v0.8.65-rc.0); if it
+#    fails there, step 4b's reader refuses the rehearsal:
+(cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
+#    ANY OTHER red: stop and fix it before tagging.
 
 # 4b. release.yml's test command, once, on release.yml's own runner: plain
 #    `bun test`, not sharded. CI runs four shards, and each one runs its files

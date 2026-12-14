@@ -10,6 +10,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { closureText } from "./helpers/ai-review-scaffold-modules";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -122,6 +123,98 @@ describe("decideWaiver (#4187, #4316)", () => {
       const d = decideWaiver(base({ readBlob: () => "function buildReviewRunScript() {\n  const a = 1;\n  const b = 2;\n  return a;\n" }));
       expect(d).toMatchObject({ waive: false, failed: "a" });
       expect(reason(d)).toContain("UNMEASURED");
+    });
+
+    describe("a finding on a data file is outside the one-function question (#4574)", () => {
+      const DATA = "evals/incident-cases/cases.json";
+      const JSON_SRC = ["[", '  { "id": 1 },', '  { "id": 2 },', '  { "id": 3 }', "]"].join("\n");
+      const blobs = (sha: string, file: string): string | null => (file === DATA ? JSON_SRC : file === "lib/x.ts" ? SOURCE : null);
+      const onData = (sha: string, line: number, summary: string, extra: Record<string, unknown> = {}): WaiverRound => ({
+        sha,
+        readSha: `m-${sha}`,
+        findings: [finding(line, summary, { file: DATA, ...extra })],
+      });
+      const both = (sha: string, dataLine: number, tsLine: number, summary: string): WaiverRound => ({
+        sha,
+        readSha: `m-${sha}`,
+        findings: [finding(dataLine, summary, { file: DATA }), finding(tsLine, summary)],
+      });
+      const waivable = (o: Partial<WaiverInput> = {}) =>
+        base({ readBlob: blobs, prComments: [comment(`successor #501: ${DATA}:4`)], issue: n => (n === 501 ? quoting(`${DATA}:4`) : "missing"), ...o });
+
+      test("3 rounds on the same data file reach condition b, and waive", () => {
+        const d = decideWaiver(waivable({ rounds: [onData("a1", 2, "one"), onData("b2", 3, "two"), onData("c3", 4, "three")] }));
+        expect(d.waive).toBe(true);
+        expect((d as { summary: string }).summary).toContain(`the data file ${DATA}`);
+      });
+
+      test("the same 3 rounds with a repeat on the data file refuse in b, not in a", () => {
+        const d = decideWaiver(waivable({ rounds: [onData("a1", 2, "one"), onData("b2", 2, "two"), onData("c3", 4, "three")] }));
+        expect(d).toMatchObject({ waive: false, failed: "b" });
+      });
+
+      test("PR #4124's shape: a data-file finding plus script findings in three functions refuses a naming the functions, not the data file", () => {
+        const src = SOURCE + "\n\nexport function third() {\n  return 3;\n}\n";
+        const rounds = [both("a1", 2, 2, "one"), both("b2", 2, 6, "two"), both("c3", 2, 11, "three")];
+        const d = decideWaiver(waivable({ rounds, readBlob: (s, f) => (f === DATA ? JSON_SRC : src) }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("3 functions");
+        expect(reason(d)).toContain("lib/x.ts::");
+        expect(reason(d)).not.toContain("cases.json");
+      });
+
+      test("a data-file finding beside one function's findings adds nothing to the function set", () => {
+        const rounds = [both("a1", 2, 6, "one"), both("b2", 3, 7, "two"), both("c3", 4, 8, "three")];
+        const d = decideWaiver(waivable({ rounds, readBlob: (s, f) => (f === DATA ? JSON_SRC : SOURCE), prComments: [comment(`successor #501: lib/x.ts:8\nsuccessor #502: ${DATA}:4`)], issue: n => (n === 501 ? quoting("lib/x.ts:8") : n === 502 ? quoting(`${DATA}:4`) : "missing") }));
+        expect(d.waive).toBe(true);
+        expect((d as { summary: string }).summary).toContain("lib/x.ts::buildReviewRunScript");
+      });
+
+      test("a round on a data file only, among rounds on a function, refuses: every round must block on the same such file", () => {
+        const rounds = [round("a1", 6, "one"), onData("b2", 2, "two"), round("c3", 8, "three")];
+        const d = decideWaiver(waivable({ rounds }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("every round of the last 3 blocks on the same such file");
+      });
+
+      test("3 rounds on two different data files refuse in those words", () => {
+        const other = (sha: string, line: number, summary: string): WaiverRound => ({ sha, readSha: `m-${sha}`, findings: [finding(line, summary, { file: "evals/other.yaml" })] });
+        const d = decideWaiver(waivable({ rounds: [onData("a1", 2, "one"), other("b2", 2, "two"), onData("c3", 3, "three")], readBlob: (s, f) => (f === DATA ? JSON_SRC : JSON_SRC) }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("every round of the last 3 blocks on the same such file");
+      });
+
+      test("an unreadable data-file blob and a line outside the data file still refuse as UNMEASURED", () => {
+        const rounds = [onData("a1", 2, "one"), onData("b2", 3, "two"), onData("c3", 2, "three")];
+        expect(reason(decideWaiver(waivable({ rounds, readBlob: () => null })))).toContain("UNMEASURED");
+        const far = [onData("a1", 2, "one"), onData("b2", 3, "two"), onData("c3", 99, "three")];
+        const d = decideWaiver(waivable({ rounds: far }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("UNMEASURED");
+      });
+
+      test("a finding with no file still refuses as UNMEASURED", () => {
+        const noFile = (sha: string): WaiverRound => ({ sha, readSha: `m-${sha}`, findings: [finding(2, "one", { file: "" })] });
+        const d = decideWaiver(waivable({ rounds: [noFile("a1"), noFile("b2"), noFile("c3")] }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("UNMEASURED");
+      });
+
+      test("a shell, Python or TSX file is not a data file: it refuses as UNMEASURED", () => {
+        for (const file of ["scripts/run.sh", "tools/x.py", "ui/App.tsx"]) {
+          const on = (sha: string, line: number): WaiverRound => ({ sha, readSha: `m-${sha}`, findings: [finding(line, "one", { file })] });
+          const d = decideWaiver(waivable({ rounds: [on("a1", 2), on("b2", 3), on("c3", 4)], readBlob: () => JSON_SRC }));
+          expect(d).toMatchObject({ waive: false, failed: "a" });
+          expect(reason(d)).toContain("UNMEASURED");
+          expect(reason(d)).toContain("is not a script the span scanner reads");
+        }
+      });
+
+      test("a script the scanner cannot balance still refuses as UNMEASURED", () => {
+        const d = decideWaiver(base({ readBlob: () => "function f() {\n  const a = 1;\n  const b = 2;\n  return a;\n" }));
+        expect(d).toMatchObject({ waive: false, failed: "a" });
+        expect(reason(d)).toContain("UNMEASURED");
+      });
     });
   });
 
@@ -268,9 +361,9 @@ describe("decideWaiver (#4187, #4316)", () => {
 });
 
 /**
- * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half. The
+ * The ruling route of ADR-052 (criterion CRC-N9, mid-sentence on purpose): the decision half, covered in depth. The CRC-N9-named describe near the end of this file runs the same decision end to end and carries the tick. The
  * script that fetches the ruling and the workflow that passes its link are the
- * other two rows, so this file does not tick the criterion by itself.
+ * other two rows. These tests carry no id themselves.
  */
 describe("the ruling route lets a finding repeated on unchanged code through", () => {
   const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
@@ -909,8 +1002,8 @@ describe("the CLI", () => {
 });
 
 /**
- * The CLI on the ruling route (criterion CRC-N9, mid-sentence on purpose: the generated workflow that
- * passes the link is #4528's, so this file does not claim the criterion yet). The script runs
+ * The CLI on the ruling route (ADR-052; the generated workflow that
+ * passes the link is claimed below). The script runs
  * for real against a local REST server it reaches through GITHUB_API_URL, so what it
  * fetches, and from where, is observed and not described.
  */
@@ -1025,5 +1118,51 @@ describe("the CLI on the ruling route", () => {
     const r = await runCli({ ruling: { status: 200, issueNumber: 4316, body: "ruling: in scope\n#501" } });
     expect(r.code).toBe(1);
     expect(r.out).toContain("does not call the finding out of scope");
+  });
+});
+
+/**
+ * The generated workflow (ADR-052 row 3, #4528; the criterion is ticked by #4565) passes the ruling link to the waiver script.
+ *
+ * The link travels in the newest waiver comment (`ruling: <comment url>`) and the
+ * script reads it there, so what the workflow owes is the job that can run it: the
+ * CLI call on the blocked route, a token that may read an issue comment, and an
+ * annotation that names the route. Read from the committed workflow, and from the
+ * emitter that writes it, so the two cannot part.
+ */
+describe("CRC-N9: the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
+  const committed = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
+  const emitter = closureText();
+
+  test("the waived annotation names the ruling route, in the workflow and in its emitter", () => {
+    for (const text of [committed, emitter]) {
+      expect(text).toContain("waiver comment links a Decisions ruling ('ruling: <comment url>', CRC-N9)");
+    }
+  });
+
+  test("the waiver CLI is called with the token that reads an issue comment, and no flag carries a second copy of the link", () => {
+    const call = committed.split("\n").find(l => l.includes("ai-review-waiver --repo"));
+    expect(call).toBeDefined();
+    expect(call).toContain('GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}"');
+    expect(committed).toContain("AI_REVIEW_WAIVER_TOKEN: ${{ secrets.GITHUB_TOKEN }}");
+    expect(call).not.toMatch(/--ruling/);
+    expect(committed).toMatch(/^permissions:\n(?: {2}.*\n)*? {2}issues: read\n/m);
+  });
+
+  test("the decision the workflow runs: a linked ruling waives a repeat on unchanged code, and each guard still refuses", () => {
+    const url = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+    const ruling = { issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+    const rounds = (extra: Record<string, unknown> = {}) =>
+      ["a1", "b2", "c3"].map((sha, i) => ({ ...round(sha, 6, `wording ${i}`), findings: [finding(6, `wording ${i}`, extra)] }));
+    const run = (o: Partial<WaiverInput> = {}) =>
+      decideWaiver(base({ rounds: rounds(), prComments: [comment(`successor #501: lib/x.ts:6\nruling: ${url}`)], issue: n => (n === 501 ? quoting("lib/x.ts:6") : "missing"), ruling: () => ruling, ...o }));
+    expect(run().waive).toBe(true);
+    expect(run({ ruling: undefined })).toMatchObject({ waive: false, failed: "b" });
+    expect(run({ prComments: [comment("successor #501: lib/x.ts:6")] })).toMatchObject({ waive: false, failed: "c" });
+    expect(run({ readBlob: () => null })).toMatchObject({ waive: false, failed: "a" });
+    expect(run({ rounds: rounds({ severity: "critical" }) })).toMatchObject({ waive: false, failed: "b" });
+    expect(run({ rounds: rounds({ defectClass: "secret-exposure" }) })).toMatchObject({ waive: false, failed: "b" });
+    const m = (issueNumber: number) => ({ body: AI_REVIEW_WAIVER_MARKER, createdAt: "2026-12-09T01:00:00Z", issueNumber });
+    expect(run({ repoMarkerComments: [m(1), m(2)] })).toMatchObject({ waive: false, failed: "e" });
   });
 });

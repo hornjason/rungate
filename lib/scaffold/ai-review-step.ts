@@ -2167,6 +2167,14 @@ export const AI_REVIEW_THREADS_PATH_VAR = "AI_REVIEW_THREADS_PATH";
 export const AI_REVIEW_SPLIT_REPLAY_VAR = "AI_REVIEW_SPLIT_REPLAY";
 /** The line the reader prints when it honoured `AI_REVIEW_SPLIT_REPLAY`; the unchanged-diff step requires it, so a pinned release without the mode keeps the red. */
 export const AI_REVIEW_SPLIT_REPLAY_MARKER = "ai-review findings replay: split gate only";
+/**
+ * #4567: what the split gate prints for a shared thread whose split reply it could not weigh
+ * because no same-finding verifier ran. The replay runs none, so a replay that still blocks and
+ * prints this has not weighed the reply, and the step runs the round in full instead (the
+ * full round's verifier group can). Equal to `SPLIT_NO_VERIFIER_NOTE` in
+ * `lib/scaffold/ai-review-findings.ts`; a test binds the two.
+ */
+export const AI_REVIEW_NO_VERIFIER_NOTE = "no same-finding verifier was passed";
 
 /**
  * The checkout the adjudicator reads cited lines from (#2257).
@@ -4750,6 +4758,11 @@ if [ "@{prior}" = failure ] && [ "@{blocking}" = yes ]; then
         # line: finding N is SEVERITY at FILE:LINE: SUMMARY), joined by |, or says it named none.
         case "@{replay_rc}:@{replay_out}" in
           0:*"@REPLAYMARKER@"*"@OUTCOME@ CLEAN"*) prior=success; replay_note="round @{last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
+          # #4567: a split reply on a thread shared by several findings is weighed only by the
+          # same-finding verifier group, which a full round runs and this replay does not. A replay
+          # that still blocks and says a shared thread's reply went unweighed is no answer, so the
+          # round runs in full; its verifier group votes. This only ever allows a fresh round.
+          *"@NOVERIFIERNOTE@"*) rm -rf "@{replay_dir}"; finish "the replay of round @{last_round} still reads blocked, and a split reply on a thread shared by several findings is weighed only by the same-finding verifier group, which the replay does not run, so this round runs in full (#4567)." ;;
           *) echo "::notice title=AI review diff digest::the replay of round @{last_round} still reads blocked (exit @{replay_rc}: $(printf '%s\n' "@{replay_out}" | grep -F -m1 '@OUTCOME@' || echo 'no outcome line')), so its blocking verdict is repeated as before. Counted: $(printf '%s\n' "@{replay_out}" | grep -F '::error' | grep -oE 'finding [0-9]+ is [^ ]+ at [^;]{0,120}' | paste -sd'|' - | grep . || echo 'the reader named no finding')" ;;
         esac
       fi
@@ -4792,6 +4805,7 @@ finish "@{replay_note}"
     .replaceAll("@ROOTVAR@", AI_REVIEW_CHECKOUT_ROOT_VAR)
     .replaceAll("@REPLAYVAR@", AI_REVIEW_SPLIT_REPLAY_VAR)
     .replaceAll("@REPLAYMARKER@", AI_REVIEW_SPLIT_REPLAY_MARKER)
+    .replaceAll("@NOVERIFIERNOTE@", AI_REVIEW_NO_VERIFIER_NOTE)
     .replaceAll("@FRESHCWD@", () => AI_REVIEW_FRESH_CWD)
     .replaceAll("@UNCHANGED@", AI_REVIEW_UNCHANGED_OUTPUT)
     .replaceAll("@OF@", AI_REVIEW_UNCHANGED_OF_OUTPUT)
@@ -9231,7 +9245,8 @@ export function buildReviewRunScript(version: string, depth: ReviewDepthDecision
   const blockedWaived =
     `This pull request carries the '${AI_REVIEW_OVERRIDE_LABEL}' label and ` +
     `the review BLOCKED it, so this check passes on the waiver an allow-listed account's label gives ` +
-    `for a loop of shifting findings; it covers the ai-review check ` +
+    `for a loop of shifting findings, or for a finding repeated on code nobody touched when the ` +
+    `waiver comment links a Decisions ruling ('ruling: <comment url>', CRC-N9); it covers the ai-review check ` +
     `only, and test and every other required check must still pass. It does ` +
     `NOT auto-merge: land it with verify-merge-ref --by-hand and a plain ` +
     `merge at that SHA.`;
@@ -9469,6 +9484,10 @@ record_waiver() {
 # \`labeled\` event, the marker comment and the 24-hour count over REST and
 # applies \`decideWaiver\`; this function only runs it and prints what it said.
 # A CLI that could not run (no registry, no bun) is a refusal, never a waiver.
+# The Decisions ruling a repeated finding needs (CRC-N9, ADR-052) is linked in the
+# newest waiver comment as \`ruling: <comment url>\`; the CLI reads the link there and
+# fetches that comment with this job's own token (\`issues: read\`), so no argument
+# carries it: a link passed here would be a second source for the one the comment holds.
 # \`\$1\` is the findings payload of the round being decided, or empty on the
 # unchanged-diff route where no review ran.
 try_waive_blocked() {

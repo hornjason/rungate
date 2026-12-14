@@ -34,6 +34,7 @@ import {
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_ROUNDS_STEP_ID,
+  AI_REVIEW_NO_VERIFIER_NOTE,
   AI_REVIEW_OUTCOME_LINE,
   AI_REVIEW_SPLIT_REPLAY_MARKER,
   AI_REVIEW_SPLIT_REPLAY_VAR,
@@ -49,7 +50,7 @@ import {
   buildVerifierPrompt,
 } from "../lib/scaffold/ai-review-step.ts";
 import { carryKey } from "../lib/ai-review-rounds.ts";
-import { AI_REVIEW_FINDING_FIELDS, AI_REVIEW_SEVERITIES, threadBody } from "../lib/scaffold/ai-review-findings.ts";
+import { AI_REVIEW_FINDING_FIELDS, AI_REVIEW_SEVERITIES, SPLIT_NO_VERIFIER_NOTE, threadBody } from "../lib/scaffold/ai-review-findings.ts";
 import { commitFixture, configureFixtureIdentity, initFixtureRepo } from "./helpers/git-fixture.ts";
 
 // Each case builds a real git repository with three merge refs.
@@ -747,7 +748,17 @@ describe("#4062: the repeated blocked round is replayed against the split replie
     graphql?: "ok" | "errors";
     /** A second blocking finding in the round, with no thread of its own. */
     second?: boolean;
+    /** #4567: a second blocking finding at the SAME file and line text, in the SAME thread as the first. */
+    shared?: boolean;
   }
+
+  const twin = {
+    [f.severity]: blocking,
+    [f.file]: FILE,
+    [f.line]: LINE,
+    [f.summary]: "the cut list drops rows past the first page",
+    [f.failureScenario]: "a repository with 200 items loses the last hundred",
+  };
 
   const other = {
     [f.severity]: blocking,
@@ -760,9 +771,10 @@ describe("#4062: the repeated blocked round is replayed against the split replie
   /** A blocked round 1 at this diff, the threads and the issue a fresh round would read. */
   function plant(rig: Rig, p: Plant = {}) {
     const d0 = digestAt(rig, rig.merge0, rig.base0);
-    ledger(rig.dir, [entry(d0, { findings: p.second ? [raised, other] : [raised] })]);
+    ledger(rig.dir, [entry(d0, { findings: p.second ? [raised, other] : p.shared ? [raised, twin] : [raised] })]);
     writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
-    const comments = [{ body: threadBody(raised, carryKey(raised, LINE_TEXT)), author: { __typename: "Bot", login: "github-actions[bot]" } }];
+    const body = threadBody(raised, carryKey(raised, LINE_TEXT)) + (p.shared ? "\n\n---\n\n" + threadBody(twin, carryKey(twin, LINE_TEXT)) : "");
+    const comments = [{ body, author: { __typename: "Bot", login: "github-actions[bot]" } }];
     if (p.reply !== null) comments.push({ body: p.reply ?? "split to #99", author: { __typename: "User", login: p.replyBy ?? ACCOUNT } });
     const nodes = [{ id: "T1", isResolved: false, comments: { nodes: comments } }];
     writeFileSync(
@@ -870,6 +882,46 @@ describe("#4062: the repeated blocked round is replayed against the split replie
       const r = decide(rig);
       expect({ name, conclusion: r.outputs.conclusion }).toEqual({ name, conclusion: "failure" });
     }
+  });
+
+  describe("#4567: a split reply on a shared thread is weighed by a round that has a verifier group", () => {
+    test("a thread two findings share, with a split reply: the replay cannot weigh it, so the round runs in full", () => {
+      const rig = makeRig();
+      plant(rig, { shared: true });
+      const r = decide(rig);
+      expect(existsSync(join(rig.dir, "bunx-argv.txt"))).toBe(true); // it was replayed first
+      expect(r.outputs.unchanged).toBe("no");
+      expect(r.stdout).toContain("this round runs in full (#4567)");
+      expect(existsSync(join(rig.dir, "patch.json"))).toBe(false); // nothing was written onto round 1's ledger entry
+    });
+
+    test("the same shared thread with no split reply stays a repeated BLOCKED: only a split attempt buys a fresh round", () => {
+      const rig = makeRig();
+      plant(rig, { shared: true, reply: null });
+      const r = decide(rig);
+      expect(r.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+      expect(r.stdout).not.toContain("(#4567)");
+    });
+
+    test("a single-finding thread with a refused reply stays a repeated BLOCKED, as before", () => {
+      const rig = makeRig();
+      plant(rig, { issue: { state: "closed" } });
+      expect(decide(rig).outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+    });
+
+    test("proof it can fail: without the arm the shared thread's round is repeated as BLOCKED", () => {
+      const rig = makeRig();
+      const real = buildUnchangedScript(PINNED);
+      const arm = `*"${AI_REVIEW_NO_VERIFIER_NOTE}"*) rm -rf`;
+      expect(real.split(arm).length - 1).toBe(1);
+      plant(rig, { shared: true });
+      const r = decide(rig, real.replace(arm, `*"x${AI_REVIEW_NO_VERIFIER_NOTE}"*) rm -rf`));
+      expect(r.outputs).toMatchObject({ unchanged: "yes", conclusion: "failure" });
+    });
+
+    test("the note the step reads is the words the gate prints", () => {
+      expect(AI_REVIEW_NO_VERIFIER_NOTE).toBe(SPLIT_NO_VERIFIER_NOTE);
+    });
   });
 
   test("a range the issue quotes holds the finding: `src/app.ts:1-3` covers line 2", () => {
