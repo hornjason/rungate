@@ -287,6 +287,11 @@ async function apiIssueText(issue: string, repo: string | null): Promise<IssueTe
   return { title: (data?.title as string | undefined) ?? "", body: (data?.body as string | null | undefined) ?? "" };
 }
 
+/** stdin by any name: `-`, `/dev/stdin`, `/dev/fd/N`, `/proc/<self or pid>/fd/N`. */
+const STDIN_PATH = /^(?:-|\/dev\/stdin|\/dev\/fd\/\d+|\/proc\/(?:self|\d+)\/fd\/\d+)$/;
+/** An expansion the shell resolves before gh sees the text; `clauses` leaves it as written. */
+const SHELL_EXPANSION = /\$[({A-Za-z_?#@*!0-9]|`/;
+
 /**
  * #4584: the refusal for an edit that leaves a release issue's text naming a
  * criterion id it did not name before, or null. A release claims no criterion
@@ -305,7 +310,6 @@ async function releaseIdRefusal(
   issue: string,
   repo: string | null,
   opts: PayloadEditOptions,
-  root: string,
   why: string,
 ): Promise<string | null> {
   if (edit.body === null && edit.bodyFile === null && edit.title === null) return null;
@@ -327,7 +331,8 @@ async function releaseIdRefusal(
   if (written !== null) {
     if (edit.bodyFile !== null) {
       try {
-        if (edit.bodyFile === "-") throw new Error("it is read from stdin");
+        if (STDIN_PATH.test(edit.bodyFile)) throw new Error("it is read from stdin");
+        if (SHELL_EXPANSION.test(edit.bodyFile)) throw new Error("the path is a shell expansion the guard cannot resolve");
         body = readFileSync(edit.bodyFile, "utf-8");
       } catch (e) {
         return cannot(`the new body \`${edit.bodyFile}\` could not be read (${String((e as Error)?.message ?? e)})`);
@@ -336,11 +341,19 @@ async function releaseIdRefusal(
       body = edit.body ?? "";
     }
   }
+  // A title or body written with an expansion is read as its literal text, so an id the shell
+  // expands in would go unseen: refuse what cannot be read.
+  if (edit.title !== null && SHELL_EXPANSION.test(edit.title)) {
+    return cannot("the new title holds a shell expansion the guard cannot resolve");
+  }
+  if (edit.bodyFile === null && edit.body !== null && SHELL_EXPANSION.test(edit.body)) {
+    return cannot("the new body holds a shell expansion the guard cannot resolve");
+  }
   let ids: readonly string[];
   if (opts.criterionIds !== undefined) {
     ids = opts.criterionIds;
   } else {
-    const sweep = specCriteriaIn(root);
+    const sweep = specCriteriaIn(opts.root ?? process.cwd());
     if (sweep.reading === "UNMEASURED") {
       return cannot(`the criterion ids could not be swept (${sweep.unmeasuredReasons.join("; ")})`);
     }
@@ -417,7 +430,7 @@ export async function payloadEditRefusal(command: string, opts: PayloadEditOptio
         );
       }
       // #4584: outside the family, a release issue still may not gain a criterion id.
-      const release = await releaseIdRefusal(edit, issue, repo, opts, opts.root ?? join(import.meta.dir, ".."), why);
+      const release = await releaseIdRefusal(edit, issue, repo, opts, why);
       if (release !== null) return release;
     }
   }
