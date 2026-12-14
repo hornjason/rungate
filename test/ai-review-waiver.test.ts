@@ -1130,7 +1130,7 @@ describe("the CLI on the ruling route", () => {
  * annotation that names the route. Read from the committed workflow, and from the
  * emitter that writes it, so the two cannot part.
  */
-describe("the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
+describe("CRC-N9: the generated workflow and the ruling route (ADR-052 row 3, #4528)", () => {
   const committed = readFileSync(join(ROOT, ".github", "workflows", "ai-review.yml"), "utf8");
   const emitter = closureText();
 
