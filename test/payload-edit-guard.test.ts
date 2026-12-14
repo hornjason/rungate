@@ -547,6 +547,10 @@ describe("#4622: a release edit whose text the hook cannot read is refused", () 
       `cd ${dir} && gh issue edit 5001 --body-file body.md`,
       `bash -c 'cd ${dir} && gh issue edit 5001 --body-file body.md'`,
       `env -C ${dir} gh issue edit 5001 --body-file body.md`,
+      // A cd spelled with quotes or a backslash is the same builtin (review round 5 of #4622).
+      `c"d" ${dir} && gh issue edit 5001 --body-file body.md`,
+      `\\cd ${dir} && gh issue edit 5001 --body-file body.md`,
+      `'cd' ${dir} && gh issue edit 5001 --body-file body.md`,
     ]) {
       expect(await run(cmd), cmd).toContain("named elsewhere in the same command");
     }

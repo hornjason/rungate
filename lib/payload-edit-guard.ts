@@ -322,7 +322,9 @@ function mayBecomeRelease(title: string): boolean {
 function writtenBySameCommand(path: string, command: string, edits: readonly BoardEdit[]): boolean {
   const name = basename(path);
   if (name === "") return false;
-  if (!path.startsWith("/") && /\b(?:cd|pushd)\s|\benv\s(?:\S+\s)*?-C|--chdir/.test(command)) return true;
+  // Quotes and backslashes are dropped first: `c"d"`, `\cd` and `'cd'` run the same builtin.
+  const unquoted = command.replace(/["'\\]/g, "");
+  if (!path.startsWith("/") && /\b(?:cd|pushd)\s|\benv\s(?:\S+\s)*?-C|--chdir/.test(unquoted)) return true;
   // `(?<=-F)` lets the attached short form (`-Fbody.md`) count as the use it is.
   const named = new RegExp(`(?:(?<![\\w.-])|(?<=-F))${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\w.-])`, "g");
   const uses = (command.match(named) ?? []).length;
