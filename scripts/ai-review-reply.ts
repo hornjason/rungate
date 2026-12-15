@@ -417,7 +417,7 @@ export function findingChoices(
   if (keys.length === 0) return { reason: `thread ${thread.id} is not a finding thread (no key), so there is no finding to split` };
   const targets: SplitTarget[] = [];
   for (const k of keys) {
-    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line, thread.body);
     if ("reason" in asKey) return { reason: asKey.reason };
     targets.push(asKey);
   }
@@ -427,7 +427,7 @@ export function findingChoices(
   const choices = [...keys];
   for (const k of repeat.all) {
     if (choices.includes(k)) continue;
-    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line, thread.body);
     if ("reason" in asKey) continue;
     choices.push(k);
     targets.push(asKey);
