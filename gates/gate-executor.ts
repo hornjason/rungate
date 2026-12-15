@@ -14,7 +14,6 @@ import {
   type GateResult,
 } from "./orchestrator";
 import { signCensus, signStampedCensus, writeWitness } from "./witness";
-import { owedShortfall, readOwedCriteria } from "../lib/prove-owed-criteria";
 import { normalizeGitRefs } from "../lib/git-ref-normalizer";
 import { recordEvidenceRewrite } from "../lib/evidence-command-transport";
 import { GATE_SUITE_TIMEOUT_MS } from "../lib/gate-timeouts";
@@ -1601,29 +1600,12 @@ function checkVerifyPendingACs(state: Record<string, any>): { results: GateResul
 // ── Prove reproducer (B3) ───────────────────────────────────────────────
 
 /**
- * B3's reading of the criteria the issue owes a PASS row (#4352): the same
- * reader `scripts/record-prove-evidence.ts` uses, so B3 never reads "not read"
- * as "met". An unreadable set is a shortfall string, which downgrades PROVEN.
+ * B3 does not read the criteria the issue owes a PASS row (#4352): gh may not run
+ * from gates/ (SC-893), and `scripts/record-prove-evidence.ts` is where that read
+ * lives. B3 says so rather than leave it absent, so its PROVEN records
+ * INCONCLUSIVE, never "met".
  */
-function b3OwedShortfall(issue: number, workDir: string, projectRoot: string | undefined, parsed: Record<string, any>): string | null {
-  const readIssueBody = (n: string, repo: string): string => {
-    const out = execFileSync("gh", ["issue", "view", n, "--repo", repo, "--json", "body"], { encoding: "utf-8", timeout: 20_000 });
-    const body = (JSON.parse(out) as { body?: unknown }).body;
-    return typeof body === "string" ? body : "";
-  };
-  let repo: string | undefined;
-  try {
-    repo = execFileSync("gh", ["repo", "view", "--json", "nameWithOwner", "--jq", ".nameWithOwner"], {
-      encoding: "utf-8", timeout: 20_000, cwd: projectRoot || undefined,
-    }).trim() || undefined;
-  } catch {
-    repo = undefined;
-  }
-  return owedShortfall(
-    readOwedCriteria({ workDir, issue: String(issue), repo, readIssueBody }),
-    parsed.criteriaResults,
-  );
-}
+const B3_OWED_NOT_READ = "B3 does not read the issue's criteria (no gh in gates/, SC-893), so none is known to be met";
 
 async function runProveReproducer(state: Record<string, any>, issue: number, issueRepo: string, workDir: string, harnessRoot: string, stateFile: string): Promise<void> {
   const tier = state.sizing?.ceremonyTier || "STANDARD";
@@ -1809,7 +1791,7 @@ async function runProveReproducer(state: Record<string, any>, issue: number, iss
       const record = recordProveEvidence(parsed, {
         issueNumber: issue, workDir, beforeReading,
         readCommit: () => execSync("git rev-parse HEAD", { encoding: "utf-8", cwd: projectRoot || undefined }).trim(),
-        owedShortfall: b3OwedShortfall(issue, workDir, projectRoot, parsed),
+        owedShortfall: B3_OWED_NOT_READ,
       });
       if (!record.written) {
         console.warn(`WARN: B3 prove-evidence.json NOT written — ${record.reason}; prove.test.ts will generate evidence`);
