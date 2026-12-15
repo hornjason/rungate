@@ -523,7 +523,14 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
     // reads as grouping, so a quoted `(` never keeps a body open.
     // A backtick, or a substitution inside a substitution, is not read: the
     // head check refuses it, as it did before this change (`unreadable`).
-    if (/`/.test(w.text)) unreadable = true;
+    // An idle one (`X=\`date\``: a plain read command, no close) is no refusal:
+    // it read none before this change.
+    if (/`/.test(w.text)) {
+      let text = w.text;
+      while ((text.match(/`/g) ?? []).length % 2 === 1 && i < words.length) text += " " + words[i++].text;
+      if (!idleBacktickAssignment(text)) unreadable = true;
+      continue;
+    }
     if (w.open < 0) continue;
     if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     let depth = w.parens;
@@ -548,6 +555,14 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
   // Two expansion words read as an expansion head and noun: the caller refuses.
   if (unreadable) bodies.push([{ text: "$X", meta: true, quoted: false, parens: 0, open: -1 }, { text: "$X", meta: true, quoted: false, parens: 0, open: -1 }]);
   return [commandProper(words.slice(i)), ...bodies];
+}
+
+/** `NAME=\`cmd\`` or `NAME="\`cmd\`"` whose body is plain read commands holding no close and no expansion. */
+function idleBacktickAssignment(text: string): boolean {
+  const m = text.match(/^([A-Za-z_][A-Za-z0-9_]*)=("?)`([^`"'$\\]*)`\2$/);
+  if (!m || EFFECTIVE_VARS.test(m[1])) return false;
+  const inner = m[3];
+  return !(CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) && onlyReadCommands(inner);
 }
 
 function commandProper(out: ShellWord[]): ShellWord[] {
@@ -778,7 +793,9 @@ function onlyIdleAssignments(command: string): boolean {
   let from = 0;
   for (;;) {
     const at = command.indexOf("$(", from);
-    if (at < 0) return true;
+    // An assignment is idle only if no command of the line has an expansion
+    // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.meta);
     let depth = 0;
     let end = -1;
     // Quote-aware: a paren in quotes or after a backslash is text, so it

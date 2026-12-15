@@ -314,6 +314,8 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     ["before a read of the issues API", "L=$(cat x); gh api repos/o/r/issues/$L --jq .comments"],
     ["before a pr view", "L=$(cat x); gh pr view 1"],
     ["before ls", "L=$(cat x); ls"],
+    ["a backtick assignment that reads", "X=`date`; ls"],
+    ["a backtick assignment with an argument", "X=`cat x`; ls"],
     ["a one-word subshell with an argument", "(echo hi)"],
     ["a subshell of two commands", "(cd ~ && ls)"],
     ["the line-log read the Ops role file writes", "L=$(cat ~/.rungate/coord/line-log); gh issue comment 741 --repo o/r --body done"],
@@ -357,6 +359,10 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     ["a nested substitution in a double-quoted assignment, another close after it", `V=close; L="$(echo $(gh issue $V 23))"; ${CLOSE} 5 --repo o/r`],
     ["a substitution that runs a command outside the read set, another close after it", `L=$(xargs echo); ${CLOSE} 5 --repo o/r`],
     ["a substitution whose head is a path ending in a read command's name, another close after it", `L=$(./cat x); ${CLOSE} 5 --repo o/r`],
+    ["an idle assignment before an expansion head that was printed", "L=$(printf x); $L 5 --repo o/r"],
+    ["an idle assignment before a quoted expansion head", 'L=$(cat x); "$L" 5 --repo o/r'],
+    ["a backtick assignment before an expansion verb", "X=`date`; gh issue $V 23"],
+    ["a backtick body holding a close", `X=\`${CLOSE} 5 --repo o/r\`; true`],
     ["a backtick substitution beside a close",`L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
   ])("%s does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
