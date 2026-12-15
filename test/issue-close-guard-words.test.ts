@@ -551,6 +551,18 @@ describe("#4697: a function definition and a path argument close nothing", () =>
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
   });
 
+  // Round 2 of #4697: the keyword form with parentheses, a call behind an assignment or redirection, a later argument.
+  test.each([
+    ["function f () { \"\$@\"; } called with an expansion verb", `function f () { "\$@"; }; f gh issue \$V 5 --repo o/r`],
+    ["function f () body running a close", `function f () { gh issue \$V 5 --repo o/r; }`],
+    ["a call behind an assignment", `f() { "\$@"; }; X=1 f gh issue \$V 5 --repo o/r`],
+    ["a call behind a redirection", `f() { "\$@"; }; >/dev/null f gh issue \$V 5 --repo o/r`],
+    ["a call behind a spaced redirection", `f() { "\$@"; }; > /dev/null f gh issue \$V 5 --repo o/r`],
+    ["a close at a later argument", `f() { "\$@"; }; f -x gh issue \$V 5 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
   test("a function that runs a real close is vetted down to its target", () => {
     expect(parseCloseTarget(`${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
   });

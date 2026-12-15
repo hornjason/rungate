@@ -529,8 +529,15 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     if (commandMentionsClose(words, runs, depth)) return true;
     // A call of such a function is read as the command it hands over to, and its
     // string arguments as commands (`f "g''h issue ..."` behind `eval "$1"`).
-    const call = runs && words.length > 1 && !words[0].meta && funcs.has(words[0].text);
-    if (call && commandMentionsClose(words.slice(1), runs, depth)) return true;
+    let head = 0;
+    for (; head < words.length; head++) {
+      const t = words[head].text;
+      if (ASSIGNMENT.test(t) || /^\d*[<>]/.test(t)) { if (/^\d*[<>]+&?$/.test(t)) head++; continue; }
+      break;
+    }
+    const call = runs && head + 1 < words.length && !words[head].meta && funcs.has(words[head].text);
+    // Any later argument may begin the command the function runs (`f --flag gh issue close 5`).
+    if (call && words.slice(head + 1).some((_, k) => commandMentionsClose(words.slice(head + 1 + k), runs, depth))) return true;
     // A string argument is a command only to a command that runs it. `echo`,
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
@@ -661,11 +668,12 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
   if (!m || words[kw ? 1 : 0].quoted) return null;
   let at = (kw ? 1 : 0) + 1;
   let braced = !!m[3];
-  if (!m[2] && !kw) {
+  if (!m[2]) {
     const paren = words[at]?.text.match(/^\(\)(\{)?$/);
-    if (!paren) return null;
-    at++;
-    braced = !!paren[1];
+    if (paren) {
+      at++;
+      braced = !!paren[1];
+    } else if (!kw) return null;
   }
   if (!braced && words[at]?.text === "{") at++;
   return { name: m[1], body: words.slice(at) };
