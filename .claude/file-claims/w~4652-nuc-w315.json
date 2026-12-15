@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4652-nuc-w315",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/ai-review-ledger-headroom.test.ts",
+        "test/ai-review-ledger-window-parts.test.ts"
+      ],
+      "issue": 4652
+    }
+  ]
+}
