@@ -44,8 +44,10 @@ function runsOn(path: string): string[] {
   const file = join(root, path);
   if (!existsSync(file)) return [];
   const values = new Set<string>();
-  for (const m of readFileSync(file, "utf-8").matchAll(/^\s*runs-on:\s*"?([^"\n]+?)"?\s*$/gm)) {
-    values.add(m[1]);
+  for (const line of readFileSync(file, "utf-8").split("\n")) {
+    const t = line.trim();
+    if (!t.startsWith("runs-on:")) continue;
+    values.add(t.slice("runs-on:".length).trim().replaceAll('"', ""));
   }
   return [...values];
 }
