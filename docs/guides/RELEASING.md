@@ -281,10 +281,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    rehearsal reads it, and it must pass (27 of 27 at v0.8.65-rc.0); if it
 #    fails there, step 4b's reader refuses the rehearsal. The rehearsal's
 #    reading also fails when project-state.json's newest session
-#    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md, #296), so a
-#    release worker cannot clear it: it posts `Blocked:` on the release issue,
-#    naming the DA session entry it needs, and stops before 4b (the 0.8.67-rc.0
-#    worker, #4691, waited for PR #4681's session 128):
+#    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md,
+#    #296), so a release worker cannot clear it: it posts `Blocked:` on the
+#    release issue, naming the DA session entry it needs, and stops before 4b
+#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128):
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.
 

@@ -475,6 +475,9 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     const gone = GUIDE.replace(/predates PRs merged since/, "is old");
     expect(gone).not.toBe(GUIDE);
     expect(currencyViolation(gone)).toBe("step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since");
+    const noBlock = GUIDE.replace("posts `Blocked:`", "posts a note");
+    expect(noBlock).not.toBe(GUIDE);
+    expect(currencyViolation(noBlock)).toBe("step 4 does not tell the release worker to post `Blocked:` on the release issue, naming the DA session entry it needs, and stop before 4b");
   });
 
   test("the read's workflow name is the one isReleaseRun reads as the rehearsal", () => {
