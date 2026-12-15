@@ -43,6 +43,7 @@ import {
   buildCarryScript,
 } from "../lib/scaffold/ai-review-step.ts";
 import * as step from "../lib/scaffold/ai-review-step.ts";
+import { closureText } from "./helpers/ai-review-scaffold-modules.ts";
 import {
   AI_REVIEW_LEDGER_READ,
   readLedger,
@@ -293,8 +294,7 @@ describe("#4641: the carry step reads a split ledger whole", () => {
     // once in the generator source: a byte-identical inline copy in the persist
     // step would keep the workflow count at 2 but fail both lines below.
     expect(step.buildPersistScript()).toContain(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ);
-    const source = readFileSync(join(import.meta.dir, "..", "lib", "scaffold", "ai-review-step.ts"), "utf8");
-    expect(source.split("def chunk").length - 1).toBe(1);
+    expect(closureText().split("def chunk").length - 1).toBe(1);
   });
 
   describe("CS-8: hand mutants of the carry step are each caught", () => {
