@@ -350,6 +350,9 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     ["a quoted paren inside a substitution before an expansion verb", `A=$(echo "(" ; gh issue $V 23)`],
     ["a quoted paren inside a substitution, a close after it", `A=$(echo ")" ; ${CLOSE} 5 --repo o/r)`],
     ["a quoted close paren ending a substitution early, a close after it", `A=$(echo ")"; ${CLOSE} 5 --repo o/r) ; true`],
+    ["a backtick substitution as an assignment value, an expansion verb after", "A=`cat x` gh issue $V 23"],
+    ["two substitutions in one assignment value, an expansion verb after", "A=$(cat x)$(cat y) gh issue $V 23"],
+    ["a substitution nested in an assignment substitution", "A=$(cat $(gh issue $V 23))"],
     ["a backtick substitution beside a close",`L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
   ])("%s does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");

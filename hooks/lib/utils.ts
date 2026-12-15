@@ -514,18 +514,24 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
   // Each leading assignment's own substitution body is a command too, read as
   // one: `A=$(gh issue $V 23)` runs gh. Only an unquoted `$(` opens one.
   const bodies: ShellWord[][] = [];
+  let unreadable = false;
   let i = 0;
   while (i < words.length && ASSIGNMENT.test(words[i].text)) {
     const w = words[i++];
     // `open` is where the tokenizer saw the shell open a substitution, quoted
     // with double quotes or not; `parens` counts only the parentheses the shell
     // reads as grouping, so a quoted `(` never keeps a body open.
+    // A backtick, or a substitution inside a substitution, is not read: the
+    // head check refuses it, as it did before this change (`unreadable`).
+    if (/`/.test(w.text)) unreadable = true;
     if (w.open < 0) continue;
+    if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     let depth = w.parens;
     if (depth <= 0) {
       // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
       // its text is a command line, read as one.
       const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
+      if (/`|\$\(/.test(inner)) unreadable = true;
       for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
       continue;
     }
@@ -536,8 +542,11 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
       body.push(cur);
     }
+    if (body.some(b => /`|\$\(/.test(b.text))) unreadable = true;
     bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
+  // Two expansion words read as an expansion head and noun: the caller refuses.
+  if (unreadable) bodies.push([{ text: "$X", meta: true, quoted: false, parens: 0, open: -1 }, { text: "$X", meta: true, quoted: false, parens: 0, open: -1 }]);
   return [commandProper(words.slice(i)), ...bodies];
 }
 
