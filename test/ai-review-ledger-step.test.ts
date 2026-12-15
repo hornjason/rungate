@@ -5160,11 +5160,12 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
   });
   // A prior holding many bulky slim entries passes one comment, so the write is
   // split: read the document back through the reader, as production does.
-  const persist = (priorDoc: Record<string, unknown>, script?: string): any => {
+  type Persisted = ReturnType<typeof runPersist> & { rounds: any[]; doc: any };
+  const persist = (priorDoc: Record<string, unknown>, script?: string): Persisted => {
     const list = [botComment(5, ledgerBody(priorDoc))];
     const r = runPersist({ list, payload: ONE_FINDING, script });
-    if (r.status !== 0 || r.doc !== null && r.doc !== undefined) return r;
-    if (r.writes.length === 0) return r;
+    if (r.status !== 0 || r.doc !== null && r.doc !== undefined) return r as Persisted;
+    if (r.writes.length === 0) return r as Persisted;
     const back = readBackWindow(r, list as { id: number; body: string }[]);
     return { ...r, doc: back.doc, rounds: back.rounds };
   };
