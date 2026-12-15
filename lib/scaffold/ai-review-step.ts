@@ -2417,6 +2417,14 @@ export const AI_REVIEW_CHANGED_FILES_BASENAME = "ai-review-changed-files.txt";
  */
 export const AI_REVIEW_CITED_FILES_BASENAME = "ai-review-cited-files.txt";
 
+/**
+ * #4647: the whole scope the confine step kept readable (changed files, carry-cited
+ * files, conventions files and cited files), one path per line, written beside the
+ * changed-file list. `ai-review-persist` matches a refused-read finding against it,
+ * so a refused read of any file the reviewer was allowed counts, not only two kinds.
+ */
+export const AI_REVIEW_SCOPE_FILES_BASENAME = "ai-review-scope-files.txt";
+
 export const AI_REVIEW_CHANGED_FILES_STEP_ID = "ai-review-changed-files";
 
 export const AI_REVIEW_CHANGED_FILES_STEP_NAME =
@@ -13904,6 +13912,16 @@ export function vertexAuthLines(vertex: VertexCiDecision, authRef: string): stri
 export const AI_REVIEW_CONFINE_STEP_ID = "ai-review-confine";
 export const AI_REVIEW_CONFINE_STEP_NAME = "Confine a diff round's reads to its scope";
 export const AI_REVIEW_CONFINE_DENY_OUTPUT = "deny";
+/**
+ * #4647: what the CLI says when a `Read` hits a deny rule, for a denied file and
+ * a denied folder alike (read with 2.1.337). A reviewer that could not read a
+ * file it needed writes it into its findings, the one place the refusal is
+ * recorded. A confined round whose findings carry it is not a confined review:
+ * `ai-review-persist` rewrites that round's CONFINED reading to UNMEASURED.
+ */
+export const AI_REVIEW_CONFINE_REFUSAL_TEXT = "denied by your permission settings";
+/** The reason that rewrite records beside the UNMEASURED reading. */
+export const AI_REVIEW_CONFINE_REFUSED_REASON = `in-scope read refused: the findings say "${AI_REVIEW_CONFINE_REFUSAL_TEXT}"`;
 /** A rule list longer than this would not survive one argument (Linux's limit is 128 KiB). */
 export const AI_REVIEW_CONFINE_MAX_CHARS = 100000;
 
@@ -13934,6 +13952,8 @@ fi
 cited_out="$${AI_REVIEW_CHANGED_FILES_PATH_VAR}"
 cited_out="$${'{'}cited_out%/*}/${AI_REVIEW_CITED_FILES_BASENAME}"
 rm -f "$cited_out"
+scope_out="$${'{'}cited_out%/*}/${AI_REVIEW_SCOPE_FILES_BASENAME}"
+rm -f "$scope_out"
 tmpd="$RUNNER_TEMP"
 if [ -z "$tmpd" ]; then tmpd=/tmp; fi
 scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
@@ -14011,9 +14031,27 @@ rules=$(awk -v scope="$scope_list" '
     if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
     print rule
   }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
+cp "$scope_list" "$scope_out" || true
 rm -f "$scope_list" "$tracked_list" "$cited_list"
 unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
-deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
+# #4647: a ./-relative rule of ONE path segment (./lib/**, ./README.md) matches at
+# any depth, so ./lib/** also refused hooks/lib/utils.ts (read with Claude Code
+# 2.1.337, on the issue). A rule of two or more segments is anchored, and the
+# //<checkout>/... form anchors a one-segment rule. Those are written absolute.
+ws="$${'{'}GITHUB_WORKSPACE:-$PWD}"
+ws="$${'{'}ws%/}"
+case "$ws" in
+  /*) ;;
+  *) unconfined "the checkout path is not absolute, so a top-level rule cannot be anchored to it." ;;
+esac
+if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
+  unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
+fi
+deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="$ws" '{
+  b = $0
+  sub(/\/\*\*$/, "", b)
+  if (index(b, "/") == 0) print "Read(/" ws "/" $0 ")"; else print "Read(./" $0 ")"
+}' | paste -sd, -) || true
 deny="Grep,Glob,Read(./.git/**),$deny"
 deny="$${'{'}deny%,}"
 if [ "$${'{'}#deny}" -gt ${AI_REVIEW_CONFINE_MAX_CHARS} ]; then
@@ -14839,6 +14877,33 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
       break
     fi
   done
+  # #4647: a reviewer that says a read was refused did not review its scope, so
+  # a CONFINED reading is UNMEASURED with the reason, never a confined review.
+  # WIDENED stays WIDENED: it read outside the scope, which is the worse reading.
+  # The CLI prints the same text for every denied read, and refusing a read
+  # outside the scope is what confinement is FOR, so the text alone is not
+  # enough: a finding counts only when its \`file\` is a scope file (an exact
+  # path, never a substring: \`README.md\` is inside \`docs/README.md\`) and its
+  # own summary / failure scenario says it. A finding about some other file
+  # never turns a healthy round UNMEASURED. The scope list goes in as a file,
+  # not an argument: a long list would pass the exec limit and read as no match.
+  # The confine step wrote the whole scope it kept readable beside the changed-file list.
+  scope_all_file="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
+  if [ -n "\${scope_all_file}" ]; then scope_all_file="\${scope_all_file%/*}/${AI_REVIEW_SCOPE_FILES_BASENAME}"; fi
+  scope_listed=""
+  if scope_listed=\$(cat "\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-/dev/null}" "\${scope_cited_file:-/dev/null}" "\${scope_all_file:-/dev/null}" 2>/dev/null | tr -d '\\r'); then :; fi
+  if [ "\${scope_reads}" != "null" ] && [ -n "\${scope_listed}" ] && printf '%s' "\${findings}" | jq -e --arg t '${AI_REVIEW_CONFINE_REFUSAL_TEXT}' --rawfile s <(printf '%s\\n' "\${scope_listed}") '
+      ((\$s | split("\\n")) | map(select(length > 0))) as \$p
+      | any(.[]; . as \$f
+          | ((((\$f.${AI_REVIEW_FINDING_FIELDS.summary} // "") | tostring) + " " + ((\$f.${AI_REVIEW_FINDING_FIELDS.failureScenario} // "") | tostring)) | contains(\$t))
+            and any(\$p[]; . == \$f.${AI_REVIEW_FINDING_FIELDS.file}))' >/dev/null 2>&1; then
+    if refused_reads=\$(printf '%s' "\${scope_reads}" | jq -c --arg r '${AI_REVIEW_CONFINE_REFUSED_REASON}' 'map(if .outcome == "CONFINED" then .outcome = "UNMEASURED" | .reasons += [\$r] | .denied = null else . end)'); then
+      scope_reads="\${refused_reads}"
+      ledger_note "the reviewer's findings say a read was refused (${AI_REVIEW_CONFINE_REFUSAL_TEXT}), so this round's CONFINED scope readings are recorded as UNMEASURED."
+    else
+      ledger_note "the reviewer's findings say a read was refused (${AI_REVIEW_CONFINE_REFUSAL_TEXT}) but the scope readings could not be rewritten, so they stay as read."
+    fi
+  fi
 fi
 
 # CRC-B4 (#4397): the verifiers' votes, onto each blocking finding. The three
