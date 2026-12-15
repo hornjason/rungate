@@ -488,17 +488,13 @@ function allPlainSettledGh(command: string, env: NodeJS.ProcessEnv): boolean {
   if (!commands || commands.length === 0) return false;
   const plain = (w: ShellWord | undefined, text: string) => w !== undefined && !w.meta && !w.quoted && w.text === text;
   return commands.every(raw => {
-    // A closing brace ends a definition's body; a definition is its body's first command, and none may be named gh (#4728).
+    // A closing brace ends a definition's body; a definition is its body's first command (#4728).
     if (raw.length === 1 && !raw[0].quoted && raw[0].text === "}") return true;
     let words = raw;
     const def = functionDefinition(raw);
     if (def) {
-      if (def.name === "gh") return false;
       words = def.body;
-      for (let d = functionDefinition(words); d; d = functionDefinition(words)) {
-        if (d.name === "gh") return false;
-        words = d.body;
-      }
+      for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
       if (!words.length) return true;
     }
     return plain(words[0], "gh") && plain(words[1], "issue") &&
@@ -888,12 +884,7 @@ function collectCloses(
     const def = functionDefinition(words);
     if (def) {
       let body = def.body;
-      // A function named gh changes what a later `gh issue close` runs: the line is not read past it.
-      if (def.name === "gh") out.unresolved++;
-      for (let d = functionDefinition(body); d; d = functionDefinition(body)) {
-        if (d.name === "gh") out.unresolved++;
-        body = d.body;
-      }
+      for (let d = functionDefinition(body); d; d = functionDefinition(body)) body = d.body;
       if (!body.length) continue;
       if (!SHELLS.has(baseOf(body[0])) && !body.some((_, i) => isOpScript(body, i))) { words = body; defined = true; }
     } else if (funcs.size && functionCalls(words, funcs).some(call => commandMentionsClose(call, true, 0))) {
