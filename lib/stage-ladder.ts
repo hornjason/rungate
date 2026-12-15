@@ -490,7 +490,7 @@ function shortfallOf(why: string): string {
  * is not specific to one cause (an unmeasured board, a crash, a file the diff
  * added and a short board all exit non-zero), so the two are compared on the
  * SHORT readings alone: each reading's name and the issues it names. A reading
- * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved, or any other reading's row decides
+ * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved without a new issue (fewer owed, #4667), or any other reading's row decides
  * nothing; a head UNMEASURED reading the merge base does not name at all is this diff's own and voids the excuse; a SHORT reading the other end does not read SHORT (UNMEASURED or
  * absent there) is a different short. A reading SHORT at both ends that owes a
  * smaller count at the head, naming only issue lines the merge base names too, is
@@ -527,7 +527,7 @@ export function shortDifference(head: string | undefined, base: string | undefin
     const bOff = b.get(name);
     if (bOff === undefined) return `${name} is SHORT at the head and not SHORT at the merge base (unmeasured or met there)`;
     if (hOff.reportOnly !== bOff.reportOnly) return `${name} is counted at one end and report-only at the other (head ${hOff.reportOnly ? "report-only" : "counted"}, merge base ${bOff.reportOnly ? "report-only" : "counted"})`;
-    if (hOff.shortfall !== bOff.shortfall && owesLess(hOff.shortfall, bOff.shortfall)) {
+    if (owesLess(hOff.shortfall, bOff.shortfall)) {
       // Owes less: the same short only when every issue line the head names is one the merge base names.
       const baseLines = new Set(bOff.offenders);
       const extra = hOff.offenders.filter((o) => !baseLines.has(o));
@@ -629,7 +629,7 @@ export type MergeBaseExec = (cmd: string, dir: string) => { status: number | nul
  * base for a reason that is not the board, and is `unread`. A `short` is taken
  * twice and holds only when both takes are short, so one blip at the base does
  * not read as a short main. The comparison is per item and exact: a reading that
- * moved (a count, or a named criterion swapped for another) is the pull request's own.
+ * moved (a count that rose, or a named criterion swapped for another) is the pull request's own.
  */
 export function mergeBaseItemReader(o: {
   git: GitRun;

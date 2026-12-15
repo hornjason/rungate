@@ -11,8 +11,8 @@ const CRC = "CRC-N6 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md) names no open issue"
 const OTHER = "CRC-N7 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md) names no open issue";
 const ADR_LINE = "planned by an ADR this change accepts (1): CRC-A2 (specs/CODE-REVIEW-CONVERGENCE-SPEC.md)";
 
-const reading = (shortfall: string, offenders: string[], extra: string[] = [], tail = "") =>
-  `SHORT       declared-work   ${shortfall}${tail}\n             every declared criterion names an issue  [F2]\n${extra.map((e) => `             ${e}`).join("\n")}${extra.length ? "\n" : ""}${offenders.map((o) => `               ${o}`).join("\n")}`;
+const reading = (shortfall: string, offenders: string[], extra: string[] = []) =>
+  `SHORT       declared-work   ${shortfall}\n             every declared criterion names an issue  [F2]\n${extra.map((e) => `             ${e}`).join("\n")}${extra.length ? "\n" : ""}${offenders.map((o) => `               ${o}`).join("\n")}`;
 
 const inheritedBy = (head: string, base: string) =>
   splitInherited([{ id: "F2", report: "F2 exited 1", measured: head }], () => ({ read: "short", report: "r", measured: base }), "27b40cec1234");
