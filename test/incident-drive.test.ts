@@ -116,7 +116,7 @@ function history(rows: IncidentCase[] = [row()]) {
     "REVIEW.md": "new conventions\n",
     ".github/workflows/ai-review.yml": "name: new reviewer\n",
     "evals/incident-cases/cases.json": JSON.stringify({ cases: rows }),
-    "evals/incident-cases/confirmations.json": JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }),
+    "evals/incident-cases/confirmations.json": JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }),
   });
   return { root, parent, merge, tip };
 }
