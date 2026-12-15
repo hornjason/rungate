@@ -447,11 +447,34 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     if (!raw.includes(read)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
     if (!/4b's reader refuses/.test(flat)) return "step 4 does not say that step 4b's reader refuses the rehearsal if the case fails there";
     if (!/ANY OTHER red: stop and fix it before tagging/.test(flat)) return "step 4 no longer stops on any other red";
+    const stale = staleSessionViolation(flat);
+    if (stale) return stale;
+    return "";
+  }
+
+  /** What is missing from step 4's sentence on a stale DA-owned session date (#4702), or "" when it says it reddens the rehearsal's reading, whose file it is, and what the worker posts. */
+  function staleSessionViolation(flat: string): string {
+    if (!/rehearsal'?s? (own )?reading (also )?fails when project-state\.json's newest session predates PRs merged since/.test(flat)) {
+      return "step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since";
+    }
+    if (!/project-state\.json is DA-owned/.test(flat)) return "step 4 does not say project-state.json is DA-owned, so a release worker cannot clear it";
+    if (!/posts `Blocked:` on the release issue, naming the DA session entry it needs, and stops before 4b/.test(flat)) {
+      return "step 4 does not tell the release worker to post `Blocked:` on the release issue, naming the DA session entry it needs, and stop before 4b";
+    }
     return "";
   }
 
   test("step 4 names the case, says why, gives the one-file read and keeps the stop", () => {
     expect(currencyViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: a step 4 with no stale-session sentence is caught", () => {
+    const mutant = GUIDE.replace(/project-state\.json is DA-owned/, "project-state.json is a file");
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 does not say project-state.json is DA-owned, so a release worker cannot clear it");
+    const gone = GUIDE.replace(/predates PRs merged since/, "is old");
+    expect(gone).not.toBe(GUIDE);
+    expect(currencyViolation(gone)).toBe("step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since");
   });
 
   test("the read's workflow name is the one isReleaseRun reads as the rehearsal", () => {
