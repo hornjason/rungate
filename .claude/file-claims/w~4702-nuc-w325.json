@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4702-nuc-w325",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts"
+      ],
+      "issue": 4702
+    }
+  ]
+}
