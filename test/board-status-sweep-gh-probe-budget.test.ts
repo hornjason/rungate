@@ -44,7 +44,7 @@ describe("#4668: the BS-28 credentialless case outlives its two gh calls", () =>
       const took = performance.now() - started;
       expect(a.status).toBe(1);
       expect(b.status).toBe(1);
-      expect(`${a.stdout}${b.stdout}`).toBe("");
+      expect(a.stdout.length + b.stdout.length).toBe(0);
       expect(took, `two stub calls took ${Math.round(took)} ms`).toBeGreaterThan(BUN_DEFAULT_TIMEOUT_MS);
     } finally {
       rmSync(dir, { recursive: true, force: true });
