@@ -174,7 +174,12 @@ describe("#143: the block text does not teach the bypass", () => {
  * #4557: the six raw-text scans PR #4117's round 6 cited. Each case hides a
  * decoy (`--repo`, `--issue N`, `close N`, a separator) inside another flag's
  * quoted value and asserts the guard vets the target the command really names.
- * Words are read by the shell's rules, never by a scan of the raw text.
+ * The issue, repository and flags come from the shell's words. Two raw-text
+ * reads remain on purpose, and both fail closed: the closing-segment split in
+ * `parseCloseTarget` only counts closes (it can refuse more, never name a
+ * target), and the open-quote fallback in `parseRepoSlug` serves a fragment
+ * whose quotes cannot be read (no production caller; `parseCloseTarget`
+ * refuses such a command, asserted below).
  */
 describe("#4557: a decoy inside another flag's quoted value never picks the target", () => {
   const OP = `bun scripts/github-op.ts issue-update`;
@@ -199,7 +204,7 @@ describe("#4557: a decoy inside another flag's quoted value never picks the targ
     expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
   });
 
-  test("a close N inside a quoted --comment does not override the positional number", () => {
+  test("a close N inside a quoted --comment, after the positional number, is no second target (regression guard)", () => {
     const r = parseCloseTarget(`${CLOSE} 23 --repo real/target --comment "will close 99 next"`, env());
     expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
   });
@@ -227,6 +232,7 @@ describe("#4557: a decoy inside another flag's quoted value never picks the targ
 
   test("an unterminated quote is never read as naming the decoy repository", () => {
     const r = parseCloseTarget(`${CLOSE} 23 --repo real/target --comment "--repo decoy/x`, env());
-    expect(r.kind === "one" ? r.repo : r.kind).not.toBe("decoy/x");
+    // Refused, not vetted: the words cannot be read, so no repository is named.
+    expect(r.kind).toBe("ambiguous");
   });
 });
