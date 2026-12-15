@@ -258,15 +258,19 @@ describe("#3115, Renovate config (its OSV clause is #3521's): the evaluator and 
  * Serves SC-2823 (SCAFFOLD-DECOMPOSITION-SPEC.md); no criterion reading moves.
  */
 function starBesideOthers(config: RenovateConfig): string[] {
-  const rules = config.packageRules as Record<string, unknown>[];
+  // A walk of the whole config, not only packageRules, so a list nested under
+  // another key (lockFileMaintenance, a manager block) is read too.
   const bad: string[] = [];
-  rules.forEach((rule, i) => {
-    const names = rule.matchPackageNames;
-    if (!Array.isArray(names) || names.length < 2) return;
-    if (names.some(n => n === "*" || n === "**")) {
-      bad.push(`packageRules[${i}] (${String(rule.description)}): matchPackageNames ${JSON.stringify(names)}`);
+  const walk = (node: unknown, path: string, label: string): void => {
+    if (Array.isArray(node)) return node.forEach((v, i) => walk(v, `${path}[${i}]`, path.endsWith("packageRules") ? String((v as Record<string, unknown>)?.description) : label));
+    if (node === null || typeof node !== "object") return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "matchPackageNames" && Array.isArray(v) && v.length >= 2 && v.some(n => n === "*" || n === "**")) {
+        bad.push(`${path} (${label}): matchPackageNames ${JSON.stringify(v)}`);
+      } else walk(v, `${path}.${k}`, label);
     }
-  });
+  };
+  walk(config, "config", "");
   return bad;
 }
 
@@ -283,7 +287,15 @@ describe("#4646: no matchPackageNames list holds * or ** beside another pattern,
     rules[0]!.matchPackageNames = ["*", ...(rules[0]!.matchPackageNames as string[])];
     const found = starBesideOthers(mutant);
     expect(found).toHaveLength(1);
-    expect(found[0]).toStartWith("packageRules[0] (Patch and minor updates");
+    expect(found[0]).toStartWith("config.packageRules[0] (Patch and minor updates");
+  });
+
+  test("the detector reads a list nested outside packageRules too, and a lone * is allowed", () => {
+    const mutant = structuredClone(buildRenovateConfig("next"));
+    (mutant as Record<string, unknown>).lockFileMaintenance = { matchPackageNames: ["**", "!x"] };
+    expect(starBesideOthers(mutant)).toEqual(['config.lockFileMaintenance (): matchPackageNames ["**","!x"]']);
+    (mutant as Record<string, unknown>).lockFileMaintenance = { matchPackageNames: ["*"] };
+    expect(starBesideOthers(mutant)).toEqual([]);
   });
 });
 
