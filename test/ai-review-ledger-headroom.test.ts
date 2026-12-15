@@ -14,7 +14,7 @@
  *  - LH-1  a record that brings the comment to 65,300 bytes is written, the verdict repeated
  *  - LH-2  a record that brings it to exactly 65,536 is written
  *  - LH-3  (control) one that brings it to 65,537 runs the round in full, with today's notice
- *  - LH-4  the writer evicts its oldest round from a window that would fill the band
+ *  - LH-4  the writer splits a window that would fill the band across parts (#4652), and one that fits stays one comment
  *  - LH-5  (control) a lone round that fits the comment is recorded whole
  *  - LH-6  the window LH-4 wrote takes a hundred records and still repeats the verdict
  *
@@ -24,7 +24,7 @@
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -32,6 +32,7 @@ import {
   AI_REVIEW_LEDGER_API_VAR,
   AI_REVIEW_LEDGER_MARKER,
   AI_REVIEW_LEDGER_MAX_BODY,
+  AI_REVIEW_LEDGER_PART_CHUNK_BYTES,
   AI_REVIEW_LEDGER_PR_VAR,
   AI_REVIEW_LEDGER_REPO_VAR,
   AI_REVIEW_LEDGER_SHA_VAR,
@@ -41,6 +42,7 @@ import {
   buildPersistScript,
   buildUnchangedScript,
 } from "../lib/scaffold/ai-review-step.ts";
+import { AI_REVIEW_LEDGER_READ, ledgerPartBodies, readLedger, selectLedgerComment, splitLedgerBodies } from "../lib/ai-review-rounds.ts";
 import { commitFixture, configureFixtureIdentity, initFixtureRepo } from "./helpers/git-fixture.ts";
 
 setDefaultTimeout(60_000);
@@ -178,10 +180,12 @@ const roundEntry = (digest: string, over: Record<string, unknown> = {}) => ({
 const wrap = (doc: unknown) =>
   `${AI_REVIEW_LEDGER_MARKER}\n<details>\n\n\`\`\`json\n${JSON.stringify(doc)}\n\`\`\`\n</details>`;
 
-function plant(rig: Rig, body: string) {
+function plant(rig: Rig, body: string | string[]) {
+  // A split ledger is several comments: the first (id 77) is the ledger, the rest its parts.
+  const bodies = typeof body === "string" ? [body] : body;
   writeFileSync(
     join(rig.dir, "comments.json"),
-    JSON.stringify([{ id: 77, user: { type: "Bot", login: "github-actions[bot]" }, body }]),
+    JSON.stringify(bodies.map((b, i) => ({ id: 77 + i, user: { type: "Bot", login: "github-actions[bot]" }, body: b }))),
   );
 }
 
@@ -253,6 +257,8 @@ function runWriter(opts: { prior: unknown[]; scenario: number; script?: string }
     const bin = join(dir, "bin");
     mkdirSync(bin);
     const bodyPath = join(dir, "curl-body.txt");
+    const writesDir = join(dir, "writes");
+    mkdirSync(writesDir);
     const listPath = join(dir, "list.json");
     writeFileSync(
       listPath,
@@ -276,7 +282,8 @@ function runWriter(opts: { prior: unknown[]; scenario: number; script?: string }
         'prev=""',
         'for a in "$@"; do',
         '  if [ "$prev" = "-X" ]; then mode="$a"; fi',
-        `  if [ "$prev" = "--data-binary" ]; then printf "%s" "$a" > ${JSON.stringify(bodyPath)}; fi`,
+        // #4652: every write is kept, in order, as `<n>.head` (method, url) and `<n>.body`; a window over one comment is several.
+        `  if [ "$prev" = "--data-binary" ]; then n=$(ls ${JSON.stringify(writesDir)} | grep -c head); printf "%s\\n%s\\n" "$mode" "\${@: -1}" > ${JSON.stringify(writesDir)}/$n.head; printf "%s" "$a" > ${JSON.stringify(writesDir)}/$n.body; printf "%s" "$a" > ${JSON.stringify(bodyPath)}; fi`,
         '  prev="$a"',
         "done",
         'if [ "$mode" != "read" ]; then printf "%s" "${STUB_WRITE_RESPONSE}"; exit 0; fi',
@@ -322,9 +329,34 @@ function runWriter(opts: { prior: unknown[]; scenario: number; script?: string }
     });
     expect(r.status, r.stderr).toBe(0);
     expect(existsSync(bodyPath), `nothing was written: ${r.stdout}${r.stderr}`).toBe(true);
-    const body = (JSON.parse(readFileSync(bodyPath, "utf8")) as { body: string }).body;
-    const doc = JSON.parse(body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[] };
-    return { body, doc, size: bytes(body) };
+    const writes = readdirSync(writesDir)
+      .filter((f) => f.endsWith(".head"))
+      .map((f) => Number(f.slice(0, -5)))
+      .sort((a, b) => a - b)
+      .map((n) => {
+        const [method, url] = readFileSync(join(writesDir, `${n}.head`), "utf8").split("\n");
+        const raw = readFileSync(join(writesDir, `${n}.body`), "utf8");
+        return { method: method as string, url: url as string, body: (JSON.parse(raw) as { body: string }).body };
+      });
+    // The comments after the writes, as the API would hold them, read as one ledger.
+    const held = new Map<number, string>(opts.prior.length === 0 ? [] : [[5, wrap({ rounds: opts.prior, truncated: 0 })]]);
+    let next = 1001;
+    for (const w of writes) {
+      if (w.method === "POST") held.set(next++, w.body);
+      else held.set(Number(w.url.split("/").pop()), w.body);
+    }
+    const comments = [...held].map(([id, body]) => ({ id, body, login: "github-actions[bot]", type: "Bot" }));
+    const sel = selectLedgerComment(comments as never) as { status: string; comment: { body: string } };
+    expect(sel.status, "the written comments did not select as one ledger").toBe(AI_REVIEW_LEDGER_READ);
+    const joined = sel.comment.body;
+    const reading = readLedger(joined) as any;
+    expect(reading.status, "the written ledger did not read back").toBe(AI_REVIEW_LEDGER_READ);
+    // The raw document of the joined comment: `readLedger`'s rounds are a projection that drops `run`.
+    const doc = JSON.parse(joined.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[]; truncated?: number };
+    // `body` is what the ledger comment holds after the writes (the whole ledger when it is one comment); `size` is
+    // the largest comment sent; `sizes` is every one.
+    const sizes = writes.map((w) => bytes(w.body));
+    return { body: joined, doc, size: Math.max(...sizes), sizes, writes, comments };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -356,12 +388,19 @@ const HEADROOM_GUARD = `-le ${TARGET} `;
 describe("LH: the writer leaves the decide step room", () => {
   const PRIOR = 10;
 
-  test("LH-4: a window that would fill the band loses its oldest round, and the body leaves the headroom free", () => {
+  test("LH-4: a window that would fill the band is written across parts, none evicted, and a one-comment body leaves the headroom free", () => {
     const s = scenarioFor(65_300, PRIOR);
     const real = runWriter({ prior: priorRounds(PRIOR, s), scenario: 50 });
-    expect(real.size, "the writer left less than the headroom free").toBeLessThanOrEqual(TARGET);
-    expect(real.doc.rounds.length, "nothing was evicted").toBeLessThan(PRIOR + 1);
+    expect(real.writes.length, "a band-sized window was written as one comment").toBeGreaterThan(1);
+    for (const size of real.sizes) expect(size, "a part is over the comment limit").toBeLessThanOrEqual(MAX);
+    expect(real.doc.rounds, "a round was evicted").toHaveLength(PRIOR + 1);
     expect(real.doc.rounds.at(-1).run, "the round just written is the one kept").toBe("run-9");
+
+    // The other half of the pair: a window that fits is still ONE comment, and leaves the headroom free.
+    const small = runWriter({ prior: priorRounds(PRIOR, scenarioFor(60_000, PRIOR)), scenario: 50 });
+    expect(small.writes, "a window that fits was split").toHaveLength(1);
+    expect(small.size, "the writer left less than the headroom free").toBeLessThanOrEqual(TARGET);
+    expect(small.doc.rounds).toHaveLength(PRIOR + 1);
 
     // The mutant: headroom 0. Same ledger, and now it fills the band the decide step cannot write to.
     const script = buildPersistScript();
@@ -393,7 +432,15 @@ describe("LH: the writer leaves the decide step room", () => {
       const head = written.body.split("```json\n")[0]!;
       const after = written.body.split("```json\n")[1]!;
       const tail = after.slice(after.indexOf("\n```") + 4);
-      plant(rig, `${head}\`\`\`json\n${JSON.stringify({ rounds, truncated: 1 })}\n\`\`\`${tail}`);
+      const document = JSON.stringify({ rounds, truncated: 1 });
+      const whole = `${head}\`\`\`json\n${document}\n\`\`\`${tail}`;
+      if (written.writes.length === 1) plant(rig, whole);
+      else {
+        // A split window is planted as the parts the writer wrote it in: cut the edited document the
+        // way the writer cuts it (#4651's decide step reads parts and records into the last one).
+        const chunks = splitLedgerBodies(document, AI_REVIEW_LEDGER_PART_CHUNK_BYTES, null)!;
+        plant(rig, ledgerPartBodies(whole.replace(/^(.*\n)<!-- rungate:ai-review-ledger-parts:v1 [^\n]*\n/, "$1"), chunks)!);
+      }
       return runDecide(rig);
     };
     const real = decideOn(runWriter({ prior: priorRounds(PRIOR, s), scenario: 50 }));
@@ -404,31 +451,5 @@ describe("LH: the writer leaves the decide step room", () => {
     const m = decideOn(runWriter({ prior: priorRounds(PRIOR, s), scenario: 50, script: mutantScript }));
     expect(m.outputs.unchanged).toBe("no");
     expect(m.text).toContain(FAILED_NOTICE);
-  });
-});
-
-describe("LH-7: remedies go before history inside the headroom band (#1528 order)", () => {
-  const N = 10;
-  const withRemedy = (s: number) =>
-    priorRounds(N, s).map((r: any) => ({
-      ...r,
-      findings: r.findings.map((f: any) => ({ ...f, remedy: "r".repeat(500) })),
-    }));
-  const STRIP_GUARD = `-gt ${TARGET} `;
-
-  test("LH-7: a multi-round ledger in the band loses its remedies, not its oldest round", () => {
-    const at = (s: number) => runWriter({ prior: withRemedy(s), scenario: 50 }).size;
-    const lo = at(100);
-    const slope = (at(200) - lo) / 100;
-    const s = Math.round(100 + (64_800 - lo) / slope);
-    const real = runWriter({ prior: withRemedy(s), scenario: 50 });
-    expect(real.size).toBeLessThanOrEqual(TARGET);
-    expect(real.doc.rounds, "a round was evicted before remedies were stripped").toHaveLength(N + 1);
-    expect(real.doc.rounds[0].remedies_dropped).toBe(true);
-
-    const script = buildPersistScript();
-    expect(script.split(STRIP_GUARD).length - 1, "the strip gate moved or is not unique").toBe(1);
-    const m = runWriter({ prior: withRemedy(s), scenario: 50, script: script.replace(STRIP_GUARD, `-gt ${MAX} `) });
-    expect(m.doc.rounds.length, "the mutant should evict first").toBeLessThan(N + 1);
   });
 });
