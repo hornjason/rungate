@@ -7,6 +7,7 @@ import { productionSuppression } from "../lib/ai-review-suppression";
 import {
   SAME_FINDING_BALLOT_DIR_VAR,
   SAME_FINDING_GROUP_SIZE,
+  findingFromThreadKey,
   findingId,
   listSameFindingPairs,
   quotesFileLine,
@@ -178,14 +179,14 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
     const r = read(JSON.stringify(parsed));
     expect(r.outcome).toBe("BLOCKED");
-    expect(r.detail.join("\n")).toContain("finding 0 was not split: no thread carries this finding's key alone");
+    expect(r.detail.join("\n")).toContain("finding 0 (digest UNMEASURED) was not split: no thread carries this finding's key alone");
   });
 
   test("#4340: a split reply on an own thread whose issue does not quote the line prints that reason", () => {
     const r = read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "no line here" } }));
     expect(r.outcome).toBe("BLOCKED");
     expect(r.detail.join("\n")).toContain(
-      "finding 0 was not split: no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+      "finding 0 (digest UNMEASURED) was not split: no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
     );
   });
 
@@ -1225,5 +1226,64 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
     expect(denied.demote).toBe(false);
     expect(denied.reason).toContain("(not confirmed)");
     expect(gate({ verifier: (() => "yes") as never, reply }).demote).toBe(false);
+  });
+});
+
+describe("#4680: the reply for a thread posted on another file than its key's names the key's file, and the gate's replay demotes the key", () => {
+  const TEXT = "set -euo pipefail";
+  const offDiff = { file: "src/b.sh", line: 1, summary: "the bootstrap rule predates the diff" };
+  const key = carryKey(offDiff, TEXT) as string;
+  // The thread sits on test/a.test.ts:1 (#2855); the finding is about src/b.sh. The thread line is all a reply can quote, so the finding is raised at line 1.
+  const fromKey = findingFromThreadKey(key, "test/a.test.ts", 1);
+  const reply = (f: { file: string; line: number }) =>
+    replyBody(
+      { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876, key: null, again: false },
+      `${f.file}:${f.line}`,
+    );
+
+  function replay(body: string) {
+    const text = JSON.stringify([
+      {
+        id: "T1",
+        isResolved: true,
+        body: threadBody(offDiff, key),
+        replies: [{ body, bot: false, login: ACCOUNT }],
+        issues: { "3876": { state: "open", author: ACCOUNT, body: "The bootstrap rule." } },
+      },
+    ]);
+    return splitDemotionFromThreads(text, ACCOUNT, () => TEXT)(offDiff);
+  }
+
+  test("the finding read back carries the key's file, and a reply quoting it demotes the key", () => {
+    expect("finding" in fromKey).toBe(true);
+    if (!("finding" in fromKey)) return;
+    expect(fromKey.finding.file).toBe("src/b.sh");
+    const d = replay(reply(fromKey.finding));
+    expect(d.demote).toBe(true);
+    expect(d.reason).toContain("the reply quotes src/b.sh:1");
+  });
+
+  test("a reply quoting the thread's path instead (the refused shape) does not demote", () => {
+    expect(replay(reply({ file: "test/a.test.ts", line: 1 })).demote).toBe(false);
+  });
+
+  // The key lowercases its file; the gate's finding keeps the model's case, and `quotesFileLine` reads case.
+  test("a file with capitals is quoted as the placement note spells it, so the gate demotes; the key's lowercase would not", () => {
+    const mixed = { file: "SUCCESS.md", line: 1, summary: "the claim predates the diff" };
+    const mixedKey = carryKey(mixed, TEXT) as string;
+    const note = "_This finding is on `SUCCESS.md:1`, which this pull request does not change, so it is placed here._";
+    const spelt = findingFromThreadKey(mixedKey, "test/a.test.ts", 1, `**medium** — x\n\n${note}`);
+    const bare = findingFromThreadKey(mixedKey, "test/a.test.ts", 1);
+    expect("finding" in spelt && "finding" in bare).toBe(true);
+    if (!("finding" in spelt) || !("finding" in bare)) return;
+    expect(spelt.finding.file).toBe("SUCCESS.md");
+    const gateWith = (f: { file: string; line: number }) =>
+      splitDemotionFromThreads(
+        JSON.stringify([{ id: "T1", isResolved: true, body: threadBody(mixed, mixedKey), replies: [{ body: reply(f), bot: false, login: ACCOUNT }], issues: { "3876": { state: "open", author: ACCOUNT, body: "x" } } }]),
+        ACCOUNT,
+        () => TEXT,
+      )(mixed);
+    expect(gateWith(spelt.finding).demote).toBe(true);
+    expect(gateWith(bare.finding).demote).toBe(false);
   });
 });

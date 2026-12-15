@@ -14,19 +14,25 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
-import { findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
+import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
 import { parseArgs } from "../scripts/ai-review-reply";
 import { replyDisposition } from "../lib/finding-reply-disposition";
+import { productionSuppression } from "../lib/ai-review-suppression";
 import {
+  AI_REVIEW_FINDING_FIELDS,
+  AI_REVIEW_FINDINGS_KEY,
+  AI_REVIEW_SEVERITY_KEY,
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
+  AI_REVIEW_VERDICT_KEY,
   populationDeclared,
+  readAiReviewFindings,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 
@@ -58,7 +64,7 @@ interface Fixture {
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
 const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
@@ -822,10 +828,53 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(plain.code).toBe(1);
     expect(plain.posts).toBe(0);
     expect(plain.out).toContain("key");
-    const moved = run(SPLIT, { threads: [{ ...thread(), path: "scripts/other.ts" }], issues: { "4299": openByPipeline } });
-    expect(moved.code).toBe(1);
-    expect(moved.posts).toBe(0);
-    expect(moved.out).toContain("does not reproduce");
+    // An anchor text carryKey would normalise differently reproduces from neither the path nor the key's own file.
+    const neither = run(SPLIT, {
+      threads: [{ ...thread(), key: "scripts/install-hooks.ts\u0000t:Function CreateGithooks() {\u0000creategithooks predates the diff", path: "scripts/other.ts" }],
+      issues: { "4299": openByPipeline },
+    });
+    expect(neither.code).toBe(1);
+    expect(neither.posts).toBe(0);
+    expect(neither.out).toContain("does not reproduce");
+  });
+
+  // #4680: a finding about a file outside the diff sits on the first changed file (#2855), so the thread's path is not the key's file.
+  describe("a thread on a file other than the one its key names (#4680)", () => {
+    const offDiff = (): Fixture => ({
+      ...thread(),
+      key: "src/b.sh\u0000t:function creategithooks() {\u0000creategithooks predates the diff",
+      path: "test/a.test.ts",
+      line: 1,
+    });
+
+    test("findingFromThreadKey carries the key's file, and the thread's own path still wins where it reproduces", () => {
+      const off = findingFromThreadKey(offDiff().key as string, "test/a.test.ts", 1);
+      expect("finding" in off && off.finding.file).toBe("src/b.sh");
+      const same = findingFromThreadKey(SPLIT_KEY, "scripts/install-hooks.ts", 70);
+      expect("finding" in same && same.finding.file).toBe("scripts/install-hooks.ts");
+      const neither = findingFromThreadKey("src/b.sh\u0000t:Mixed Case\u0000s", "test/a.test.ts", 1);
+      expect("reason" in neither && neither.reason).toContain("does not reproduce");
+    });
+
+    test("a file the key lowercased is quoted in the case the placement note spells it (#4680)", () => {
+      const note = "_This finding is on `src/B.sh:7`, which this pull request does not change, so it is placed here._";
+      const key = offDiff().key as string;
+      const spelt = findingFromThreadKey(key, "test/a.test.ts", 1, `**medium** — x\n\n${note}`);
+      expect("finding" in spelt && spelt.finding.file).toBe("src/B.sh");
+      const bare = findingFromThreadKey(key, "test/a.test.ts", 1, "**medium** — x");
+      expect("finding" in bare && bare.finding.file).toBe("src/b.sh");
+      const r = run(SPLIT, { threads: [{ ...offDiff(), title: `x\n\n${note}` }], issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.body).toContain("src/B.sh:");
+      expect(r.body).not.toContain("src/b.sh:");
+    });
+
+    test("--split posts a reply quoting the key's file, and the gate's replay demotes the key", () => {
+      const r = run(SPLIT, { threads: [offDiff()], issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.posts).toBe(1);
+      expect(r.code).toBe(0);
+      expect(r.body).toContain("src/b.sh:");
+      expect(r.body).not.toContain("test/a.test.ts");
+    });
   });
 
   // #4356: a thread shared by rewordings of one finding (PR #4349's :860 and :294, PR #4353's SUCCESS.md:189) takes the reply.
@@ -1115,6 +1164,33 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).not.toContain("matches no finding");
       expect(r.posts).toBe(1);
       expect(r.body).toContain(`(finding ${listed})`);
+    });
+
+    test("#4689: the digest the ai-review gate prints on its `finding N (digest …)` line, pasted into --key, selects that finding, where its N would not", () => {
+      const root = mkdtempSync(join(tmpdir(), "ai-review-reply-gate-"));
+      try {
+        mkdirSync(join(root, "scripts"));
+        const lines = Array.from({ length: 69 }, () => "// filler");
+        writeFileSync(join(root, "scripts/install-hooks.ts"), [...lines, SPLIT_LINE_TEXT, ""].join("\n"));
+        const F = AI_REVIEW_FINDING_FIELDS;
+        const f = { [AI_REVIEW_SEVERITY_KEY]: "not-a-severity", [F.file]: "scripts/install-hooks.ts", [F.line]: 70, [F.summary]: SUMMARIES[0] };
+        const g = { ...f, [F.summary]: SUMMARIES[3] };
+        const gate = readAiReviewFindings(JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [f, g] }), undefined, null, productionSuppression(undefined, root).linesOf);
+        const digest = /^finding 1 \(digest ([0-9a-f]{12})\)/.exec(gate.detail[1] ?? "")?.[1];
+        expect(digest).toBe(findingId(keyFor(SUMMARIES[3]!)));
+        const r = run([...SPLIT, "--key", digest!], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+        expect(r.posts).toBe(1);
+        expect(r.body).toContain(`(finding ${digest})`);
+        // The gate's number for that finding, 1, read as a position, names the thread's first finding instead.
+        const wrong = run([...SPLIT, "--key", "1"], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+        expect(wrong.body).toContain(`(finding ${findingId(keyFor(SUMMARIES[0]!))})`);
+        expect(wrong.body).not.toContain(`(finding ${digest})`);
+        // The gate's own number, 0, is not a position: 0 is refused for what it is.
+        const bad = parseArgs(["--thread", "T0", "--word", "Intentional", "--reason", "x", "--repo", "o/r", "--pr", "7", "--split", "9", "--key", "0"]);
+        expect("error" in bad && bad.error).toContain("finding N (digest <hex>)");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     });
 
     test("a thread with more comments than the query returned is UNMEASURED, never a shorter list", () => {

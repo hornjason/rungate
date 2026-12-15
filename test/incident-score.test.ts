@@ -15,7 +15,8 @@ import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
-import { parseIncidentCases, type IncidentCase } from "../lib/incident-cases";
+import { type IncidentCase } from "../lib/incident-cases";
+import { trusting } from "./helpers/incident-case-records";
 import {
   BASELINE_PATH,
   REFUSAL_EXIT,
@@ -46,7 +47,7 @@ function tmp(): string {
 function row(causedBy: number, where: string[], confirmedBy: string | null = "hornjason"): IncidentCase {
   return { causedBy, incident: `defect from #${causedBy}`, where, fixedBy: causedBy + 1, fixKind: "fix-forward", confirmedBy };
 }
-const setOf = (...rows: IncidentCase[]) => parseIncidentCases(JSON.stringify({ cases: rows }));
+const setOf = (...rows: IncidentCase[]) => trusting(JSON.stringify({ cases: rows }));
 
 const finding = (severity: string, file: string) => ({
   severity,
@@ -255,7 +256,7 @@ describe("scoring the whole set", () => {
   });
 
   test("a refused case set is a refused reading", () => {
-    const r = scoreIncidentCases({ set: parseIncidentCases("{}"), reviewer: "rev-a", date: DATE, payload: () => null, reader: SAME_READER });
+    const r = scoreIncidentCases({ set: trusting("{}"), reviewer: "rev-a", date: DATE, payload: () => null, reader: SAME_READER });
     expect(r.reading).toBe("REFUSED");
     expect(r.why.join(" ")).toContain("cases");
   });
@@ -416,7 +417,7 @@ function project(rows: IncidentCase[], payloads: Record<number, string>, baselin
   const root = tmp();
   mkdirSync(join(root, "evals/incident-cases"), { recursive: true });
   writeFileSync(join(root, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
-  writeFileSync(join(root, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }));
+  writeFileSync(join(root, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }));
   if (baseline !== null) writeFileSync(join(root, BASELINE_PATH), JSON.stringify(baseline));
   git(root, "init", "-q");
   git(root, "add", "-A");

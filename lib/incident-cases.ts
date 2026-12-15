@@ -62,8 +62,14 @@ export interface IncidentCase {
 
 export type IncidentCaseReading =
   | { reading: "REFUSED"; problems: string[] }
-  /** Readable, and no row is confirmed: nothing may be scored yet. */
-  | { reading: "UNMEASURED"; rows: IncidentCase[]; confirmed: IncidentCase[] }
+  /** Readable, and nothing may be scored yet: no row is confirmed, or (with `why`) the records that prove them were not read. */
+  | {
+      reading: "UNMEASURED";
+      rows: IncidentCase[];
+      confirmed: IncidentCase[];
+      /** Why, when it is not "no row is confirmed": the confirmations could not be read at all (#4559). */
+      why?: string;
+    }
   | { reading: "MEASURED"; rows: IncidentCase[]; confirmed: IncidentCase[] };
 
 const isPrNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
@@ -143,6 +149,8 @@ export interface ConfirmationRecord {
   causedBy: number;
   /** With `causedBy`, the incident the record proves: one cause fixed twice is two incidents. */
   fixedBy: number;
+  /** What the commit wrote into this row's `confirmedBy`. A record proves a row only when this is the row's own value, so an unrelated verified commit by the same person proves nothing (#4669). */
+  confirmedBy: string;
   commit: string;
   authorLogin: string | null;
   committerLogin: string | null;
@@ -160,6 +168,7 @@ export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLo
 export function readConfirmationRecord(
   causedBy: number,
   fixedBy: number,
+  confirmedBy: string,
   sha: string,
   run: (args: string[]) => string,
 ): ConfirmationRecord | null {
@@ -175,6 +184,7 @@ export function readConfirmationRecord(
   return {
     causedBy,
     fixedBy,
+    confirmedBy,
     commit: o.commit,
     authorLogin: login(o.authorLogin),
     committerLogin: login(o.committerLogin),
@@ -203,15 +213,23 @@ export function confirmationProblems(
       out.push(`${name}: confirmedBy "${who}" is not one of the named confirmers (${confirmers.join(", ")})`);
       continue;
     }
-    const rec = records.find(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
+    const ofRow = records.filter(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
+    const rec = ofRow.find(r => r.confirmedBy === who);
     if (!rec) {
-      out.push(`${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`);
+      out.push(ofRow.length === 0
+        ? `${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`
+        : `${name}: confirmedBy "${who}" has no record of the commit that wrote it: the record for this incident names commit ${ofRow[0]!.commit.slice(0, 8)}, which wrote "${String(ofRow[0]!.confirmedBy)}"`);
       continue;
     }
     if (rec.authorLogin !== who) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin ?? "no GitHub account"}, not by ${who}`);
     } else if (isAgentLogin(rec.authorLogin)) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin}, an agent account`);
+    }
+    if (typeof rec.committerLogin !== "string") {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} was committed by no GitHub account, so who committed it is not shown`);
+    } else if (isAgentLogin(rec.committerLogin)) {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} was committed by ${rec.committerLogin}, an agent account`);
     }
     if (rec.verified !== true || rec.reason !== "valid") {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} is not GitHub-verified (${rec.reason || "no reason given"}), so its author field proves nothing`);
@@ -220,10 +238,19 @@ export function confirmationProblems(
   return out;
 }
 
-/** Read the confirmation records under a project root. An absent file is no records. */
-export function readConfirmationRecords(root: string): ConfirmationRecord[] | { problem: string } {
+/**
+ * The confirmation records, or why they cannot be had. `unmeasured` marks a
+ * records file that is not there at a pinned commit older than it (`casesAt`
+ * sets it), which reads UNMEASURED. Every other failure reads REFUSED, a file
+ * that is there and wrong, and an absent file in the working tree
+ * (`readConfirmationRecords` never sets `unmeasured`) included.
+ */
+export type ConfirmationRecords = ConfirmationRecord[] | { problem: string; unmeasured?: boolean };
+
+/** Read the confirmation records from the text of their file. */
+export function parseConfirmationRecords(text: string): ConfirmationRecords {
   try {
-    const parsed = JSON.parse(readFileSync(join(root, CONFIRMATIONS_PATH), "utf-8")) as { confirmations?: unknown };
+    const parsed = JSON.parse(text) as { confirmations?: unknown };
     if (!Array.isArray(parsed.confirmations)) return { problem: `${CONFIRMATIONS_PATH} has no \`confirmations\` array` };
     const bad = parsed.confirmations.findIndex(r => typeof r !== "object" || r === null || typeof (r as { commit?: unknown }).commit !== "string" || typeof (r as { causedBy?: unknown }).causedBy !== "number" || typeof (r as { fixedBy?: unknown }).fixedBy !== "number");
     if (bad >= 0) return { problem: `${CONFIRMATIONS_PATH} record ${bad + 1} is not an object with a numeric causedBy and fixedBy and a string commit` };
@@ -233,8 +260,40 @@ export function readConfirmationRecords(root: string): ConfirmationRecord[] | { 
   }
 }
 
-/** Read the set from its text. */
-export function parseIncidentCases(text: string): IncidentCaseReading {
+/** Read the confirmation records under a project root. An absent file is a problem, not no records. */
+export function readConfirmationRecords(root: string): ConfirmationRecords {
+  try {
+    return parseConfirmationRecords(readFileSync(join(root, CONFIRMATIONS_PATH), "utf-8"));
+  } catch (e) {
+    return { problem: `${CONFIRMATIONS_PATH} could not be read (${(e as Error).message})` };
+  }
+}
+
+/**
+ * Read the set from its text, and prove every confirmed row against
+ * `records`. The only reader: a MEASURED reading is never returned for a
+ * confirmed row `confirmationProblems` would refuse, or whose records could
+ * not be had (#4559). A set with no confirmed row has nothing to prove, so its
+ * records are not read.
+ */
+export function parseIncidentCases(
+  text: string,
+  records: ConfirmationRecords,
+  confirmers: readonly string[] = CONFIRMERS,
+): IncidentCaseReading {
+  const read = parseCaseShape(text);
+  if (read.reading !== "MEASURED") return read;
+  if (!Array.isArray(records)) {
+    return records.unmeasured
+      ? { reading: "UNMEASURED", rows: read.rows, confirmed: [], why: records.problem }
+      : { reading: "REFUSED", problems: [records.problem] };
+  }
+  const problems = confirmationProblems(read.confirmed, records, confirmers);
+  return problems.length > 0 ? { reading: "REFUSED", problems } : read;
+}
+
+/** The shape of the set and nothing more. Not exported: it says MEASURED without the confirmation check. */
+function parseCaseShape(text: string): IncidentCaseReading {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -262,11 +321,7 @@ export function readIncidentCases(root: string): IncidentCaseReading {
   } catch (e) {
     return { reading: "REFUSED", problems: [`${INCIDENT_CASES_PATH} could not be read (${(e as Error).message})`] };
   }
-  const read = parseIncidentCases(text);
-  if (read.reading !== "MEASURED") return read;
-  const records = readConfirmationRecords(root);
-  const problems = Array.isArray(records) ? confirmationProblems(read.confirmed, records) : [records.problem];
-  return problems.length > 0 ? { reading: "REFUSED", problems } : read;
+  return parseIncidentCases(text, readConfirmationRecords(root));
 }
 
 // ── Candidates ────────────────────────────────────────────────────────────

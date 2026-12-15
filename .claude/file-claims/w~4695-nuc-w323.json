@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4695-nuc-w323",
+      "paths": [
+        "test/board-mirror.test.ts"
+      ],
+      "issue": 4695
+    }
+  ]
+}

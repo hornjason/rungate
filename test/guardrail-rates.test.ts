@@ -45,7 +45,8 @@ import {
   readIncidentRate,
   trendOf,
 } from "../lib/guardrail-rates";
-import { parseIncidentCases, type IncidentCase } from "../lib/incident-cases";
+import { type IncidentCase } from "../lib/incident-cases";
+import { trusting } from "./helpers/incident-case-records";
 import { NOT_A_GIT_REPOSITORY, NO_MERGES_IN_WINDOW, REF_UNREAD, SHALLOW_HISTORY } from "../lib/revert-rate";
 import { EXIT_REFUSED } from "../scripts/guardrail-rates";
 
@@ -121,7 +122,10 @@ function row(over: Partial<IncidentCase>): IncidentCase {
   };
 }
 
-const cases = (rows: IncidentCase[]) => parseIncidentCases(JSON.stringify({ cases: rows }));
+/** What GitHub says of the commit that wrote `confirmedBy: "hornjason"` on the fixture's case 3 / 4. */
+const RECORD = { causedBy: 3, fixedBy: 4, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+
+const cases = (rows: IncidentCase[]) => trusting(JSON.stringify({ cases: rows }));
 const EMPTY_SET = cases([]);
 
 /** Two merges in the previous window (#1, #2) and two in the current (#3, #4). */
@@ -201,7 +205,7 @@ describe("#3231 guardrail: the incident rate", () => {
 
   test("GR-10: a case set that is refused makes the incident rate UNMEASURED, naming the problem", () => {
     const dir = fourMerges("refused");
-    const refused = parseIncidentCases(JSON.stringify({ cases: [{ causedBy: "one" }] }));
+    const refused = trusting(JSON.stringify({ cases: [{ causedBy: "one" }] }));
     expect(refused.reading).toBe("REFUSED");
     const r = readIncidentRate(dir, WINDOW, refused);
     expect(r.reading).toBe("UNMEASURED");
@@ -360,7 +364,8 @@ describe("#3231 guardrail: whether either rate rose", () => {
     const dir = fourMerges("cases-at-sha");
     mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
     const casesFile = join(dir, "evals", "incident-cases", "cases.json");
-    writeFileSync(casesFile, JSON.stringify({ cases: [row({ causedBy: 3, fixedBy: 4 })] }));
+    writeFileSync(casesFile, JSON.stringify({ cases: [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })] }));
+    writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations: [RECORD] }));
     // Committed after the current window closes, so it is not one of its merges.
     commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
     const tip = git(dir, ["rev-parse", "HEAD"]);
@@ -372,6 +377,49 @@ describe("#3231 guardrail: whether either rate rose", () => {
     expect(g.incident.current.incidents.map(i => i.fixedBy)).toEqual([4]);
     expect(g.incident.current.merges).toBe(2);
   }, CASE_TIMEOUT);
+
+  // #4559 (CRC-M1): the guardrail reads the set through the confirmation check,
+  // against the records file at the SAME commit.
+  function pinned(label: string, confirmations: unknown | null): { dir: string; tip: string } {
+    const dir = fourMerges(label);
+    mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
+    writeFileSync(
+      join(dir, "evals", "incident-cases", "cases.json"),
+      JSON.stringify({ cases: [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })] }),
+    );
+    if (confirmations !== null) {
+      writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations }));
+    }
+    commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
+    return { dir, tip: git(dir, ["rev-parse", "HEAD"]) };
+  }
+
+  test("GR-21: a confirmed row whose record does not prove it reads REFUSED at the pinned commit, so the rate is UNMEASURED", () => {
+    const { dir, tip } = pinned("cases-at-sha-unproved", [{ ...RECORD, authorLogin: "rungate-bot" }]);
+    const g = readGuardrail(dir, WINDOW);
+    expect(g.commands).toContain(`git -C ${dir} show ${tip}:evals/incident-cases/confirmations.json`);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain(CASE_SET_REFUSED);
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("was authored by rungate-bot");
+    expect(g.incident.current.rate).toBeNull();
+  }, CASE_TIMEOUT);
+
+  test("GR-22: with no records file at the pinned commit the incident rate is UNMEASURED, naming the missing file, never MEASURED", () => {
+    const { dir } = pinned("cases-at-sha-no-records", null);
+    const g = readGuardrail(dir, WINDOW);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("confirmations were not read");
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("could not be read at");
+    expect(g.incident.current.rate).toBeNull();
+    expect(g.incident.current.incidents).toEqual([]);
+  }, CASE_TIMEOUT);
+
+  test("GR-23: records written after the pinned commit prove nothing about the set as it stood", () => {
+    const { dir } = pinned("cases-at-sha-late-records", null);
+    writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations: [RECORD] }));
+    const g = readGuardrail(dir, WINDOW);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+  }, CASE_TIMEOUT);
 });
 
 // ── The command ──────────────────────────────────────────────────
@@ -382,9 +430,10 @@ describe("#3231 guardrail: the command", () => {
   }
 
   /** Commits the set after the current window closes: it is read at the commit, not the working tree. */
-  function withCaseSet(dir: string, rows: IncidentCase[]): void {
+  function withCaseSet(dir: string, rows: IncidentCase[], records: unknown[] = []): void {
     mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
     writeFileSync(join(dir, "evals", "incident-cases", "cases.json"), JSON.stringify({ cases: rows }));
+    if (records.length > 0) writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations: records }));
     commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
   }
 
@@ -421,7 +470,7 @@ describe("#3231 guardrail: the command", () => {
 
   test("GR-18: --json prints the reading itself", () => {
     const dir = fourMerges("cli-json");
-    withCaseSet(dir, [row({ causedBy: 3, fixedBy: 4 })]);
+    withCaseSet(dir, [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })], [RECORD]);
     const r = run(["--since", "2026-01-16", "--until", "2026-01-31", "--ref", "main", "--json"], dir);
     expect(r.status, r.stderr).toBe(0);
     const g = JSON.parse(r.stdout);

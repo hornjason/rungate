@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4701-rg-w544",
+      "paths": [
+        "test/board-snapshot.test.ts",
+        "test/board-snapshot-case-budget.test.ts"
+      ],
+      "issue": 4701
+    }
+  ]
+}

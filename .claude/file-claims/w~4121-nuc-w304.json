@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/4121-nuc-w304",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "hooks/IssueCloseGuard.hook.ts",
+        "test/issue-close-guard-words.test.ts",
+        "test/issue-close-guard-no-regression.test.ts"
+      ],
+      "issue": 4121,
+      "pruned": [
+        ".claude/file-claims/w~3745-nuc-w300.json (#3745): its pull request merged",
+        ".claude/file-claims/w~4427-nuc-w297.json (#4427): its pull request merged",
+        ".claude/file-claims/w~4631-nuc-w298.json (#4631): its pull request merged",
+        ".claude/file-claims/w~4634-rg-w533.json (#4634): its pull request merged"
+      ]
+    }
+  ]
+}

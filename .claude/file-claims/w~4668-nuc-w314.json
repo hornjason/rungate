@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4668-nuc-w314",
+      "paths": [
+        "test/board-status-sweep.test.ts",
+        "test/board-status-sweep-gh-probe-budget.test.ts"
+      ],
+      "issue": 4668
+    }
+  ]
+}

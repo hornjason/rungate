@@ -227,7 +227,12 @@ try {
 } catch {}
 
 // The file set this map describes (#3769). The same walk `scanRoutesAndPages` parses.
-const scanLine = scannedFilesLine(sourceFiles(projectPath));
+// #4690: narrowed to the tracked and untracked-not-ignored paths when git can list them, the set `agent-test`'s
+// staleness check and CI's scaffolded copy of the tree count; a gitignored scratch .ts would otherwise make the
+// map it writes stale to them.
+const listedForScan = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { stdout: "pipe", stderr: "pipe" });
+const scanInCommit = listedForScan.exitCode === 0 ? new Set(listedForScan.stdout.toString().split("\0").filter(Boolean)) : null;
+const scanLine = scannedFilesLine(sourceFiles(projectPath).filter(f => scanInCommit === null || scanInCommit.has(f)));
 
 const sections: string[] = [];
 

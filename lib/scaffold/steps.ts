@@ -129,6 +129,7 @@ import {
 } from "./owned-files";
 import { readPreservedSection, type SectionSpec } from "../agents-md-sections";
 import { executedHookPath, hookRegistrationPath } from "../hook-trees";
+import { unpairedHooks } from "../hook-scopes";
 // #2597: the consumer's surface, measured by the one check this repository runs on itself.
 import { isSurfaceUnreadable, judgeConsumerBudget, measureConcurrentLoad, surfaceReport } from "../../scripts/check-instruction-surface";
 
@@ -5470,6 +5471,22 @@ export function deployHooksToConsumers(root: string, actions: string[]): void {
     return;
   }
 
+  // A hook that reserves something is not installed without the hook that gives
+  // it back (#4673): VerifyPhaseLock without FilingIntentRelease held a failed
+  // create's filing slot for 24 h. Said once, before any consumer, because it is
+  // a fact about the registry.
+  const unpaired = unpairedHooks(eligible);
+  for (const u of unpaired) {
+    actions.push(
+      `REFUSED: hook deployment — ${u.hook} reserves something only its partner gives back, ` +
+        `and ${u.missing.join(", ")} is not eligible with it (enabled, on that event, ` +
+        `deployToConsumers true). Not deployed to any consumer. Set deployToConsumers on the ` +
+        `partner, or drop it on ${u.hook}.`,
+    );
+  }
+  const refusedNames = new Set(unpaired.map(u => u.hook));
+  const deployable = eligible.filter((h: any) => !refusedNames.has(h.name));
+
   for (const consumer of harness.consumers) {
     // An absolute entry is the repository owner naming a tree outside this
     // one on purpose, and that is a supported declaration. A RELATIVE entry
@@ -5544,7 +5561,26 @@ export function deployHooksToConsumers(root: string, actions: string[]): void {
     const deployedNames: string[] = [];
     const repairedNames: string[] = [];
     let alreadyPresent = 0;
-    for (const hook of eligible) {
+
+    // The pairing again, against what THIS consumer can run (#4673). A consumer
+    // with an older copy of the package lacks one partner's file, and the loop
+    // below skips that hook with an UNMEASURED line: the gate alone would still
+    // be written, the exact state the registry check above exists to prevent.
+    const runnable = deployable.filter((h: any) => {
+      const file = executedHookPath(h.command.replace("${RUNGATE_HOOKS_DIR}", dirs.disk));
+      return file !== null && existsSync(file);
+    });
+    const orphaned = new Set(unpairedHooks(runnable).map(u => u.hook));
+    for (const name of orphaned) {
+      const hook = runnable.find((h: any) => h.name === name);
+      const lone = executingHookCommands(settings, hook.hookFor).some(c => hookRegistrationPath(c, name) !== null);
+      actions.push(
+        `REFUSED: ${consumer} — ${name} not deployed: a partner hook's file is missing here, so it ` +
+          `would reserve a filing slot nothing gives back. ` +
+          (lone ? `It is ALREADY registered here without its partner, and was left alone: remove it or install ${HARNESS_PACKAGE}'s partner hooks.` : `Install ${HARNESS_PACKAGE} in the consumer and re-run.`),
+      );
+    }
+    for (const hook of deployable.filter((h: any) => !orphaned.has(h.name))) {
       const resolvedCommand = hook.command.replace("${RUNGATE_HOOKS_DIR}", dirs.command);
       const diskCommand = hook.command.replace("${RUNGATE_HOOKS_DIR}", dirs.disk);
       const hookType = hook.hookFor as string;

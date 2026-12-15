@@ -1,4 +1,4 @@
-# generated-sha: ff6296232e9508c5
+# generated-sha: 9621e9a5ccbc96ca
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -35,7 +35,7 @@
 # credential exists anywhere on the runner (#677 AC-15). What this job holds
 # as read from this consumer's config:
 #   ci.vertex declares project jhorn-pai and a Workload Identity Federation provider, so this job mints a short-lived federated credential and holds no service-account key
-#   the config declares no ci.reviewPin, so the review runs rungate@0.8.66, the version that generated this workflow; set ci.reviewPin to an exact published version to hold it there
+#   the config declares no ci.reviewPin, so the review runs rungate@0.8.67-rc.0, the version that generated this workflow; set ci.reviewPin to an exact published version to hold it there
 name: AI Review
 
 on:
@@ -534,20 +534,53 @@ jobs:
           }
           wait_for_earlier_rounds
 
-          selected=""; page=1; complete=no
+          selected=""; page=1; complete=no; split=no
+          parts_acc=$(mktemp) && body_f=$(mktemp) && asm_f=$(mktemp) || finish "no temporary file for the ledger's parts, so this round runs in full."
+          trap 'rm -f "${parts_acc}" "${body_f}" "${asm_f}"' EXIT
           while [ "${page}" -le 20 ]; do
             if ! body=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/comments?per_page=100&page=${page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
             if ! printf '%s' "${body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
-            if ! found=$(printf '%s' "${body}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then finish "the ledger could not be searched for, so this round runs in full."; fi
-            if [ -n "${found}" ]; then selected="${found}"; complete=yes; break; fi
+            if ! mine=$(printf '%s' "${body}" | jq -c --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
+              || ! found=$(printf '%s' "${mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select((.body | startswith($pm) | not) and (.body | contains($m)))] | first // empty') \
+              || ! page_parts=$(printf '%s' "${mine}" | jq -c --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
+              || ! printf '%s\n' "${page_parts}" >> "${parts_acc}"; then finish "the ledger could not be searched for, so this round runs in full."; fi
+            if [ -n "${found}" ] && [ -z "${selected}" ]; then
+              selected="${found}"
+              if printf '%s' "${selected}" | jq -e --arg p '<!-- rungate:ai-review-ledger-parts:v1 ' '(.body | gsub("\r"; "") | split("\n")[1] // "") | startswith($p)' >/dev/null 2>&1; then
+                split=yes
+              else
+                complete=yes; break
+              fi
+            fi
             count=$(printf '%s' "${body}" | jq -r 'length') || count=100
             if [ "${count}" -lt 100 ]; then complete=yes; break; fi
             page=$((page + 1))
           done
-          if [ "${complete}" != yes ]; then finish ""; fi
+          if [ "${complete}" != yes ]; then
+            if [ "${split}" = yes ]; then finish "the ledger is split across comments and a part could not be read, so this round runs in full."; fi
+            finish ""
+          fi
           if [ -z "${selected}" ]; then skipped=0; finish ""; fi
 
-          if ! fenced=$(printf '%s' "${selected}" | jq -r --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```json' '
+          reading_src="${selected}"
+          if [ "${split}" = yes ]; then
+            if ! printf '%s' "${selected}" | jq -j '.body' > "${body_f}" \
+              || ! jq -jn --rawfile body "${body_f}" --slurpfile parts_file "${parts_acc}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
+                def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+                ($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
+                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
+                | if $n < 2 then error("count") else . end
+                | if ([range(2; $n + 1)] | all(. as $k | [$ps[] | select(.k == $k and .n == $n)] | length == 1)) then
+                    ($body | chunk) + ([range(2; $n + 1) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))
+                    | $m + "\n" + $f + "json\n" + . + "\n" + $f + "\n"
+                  else error("parts") end
+              ' > "${asm_f}" 2>/dev/null \
+              || ! reading_src=$(jq -nc --rawfile b "${asm_f}" '{body: $b}'); then
+              finish "the ledger is split across comments and a part could not be read, so this round runs in full."
+            fi
+          fi
+
+          if ! fenced=$(printf '%s' "${reading_src}" | jq -r --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```json' '
               (.body // "") as $b | ($b | split($m)) as $mp
               | (if ($mp | length) < 2 then error("marker") else ($mp[1:] | join($m)) end) as $after
               | ($after | split($f)) as $fp
@@ -728,7 +761,7 @@ jobs:
                 threads_fetch "${replay_threads}"
                 if [ -s "${replay_threads}" ]; then
                   replay_rc=0
-                  replay_out=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_THREADS_PATH="${replay_threads}" AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" AI_REVIEW_SPLIT_REPLAY=1 bunx rungate@0.8.66 ai-review-findings "${replay_payload}" 2>&1) || replay_rc=$?
+                  replay_out=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_THREADS_PATH="${replay_threads}" AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" AI_REVIEW_SPLIT_REPLAY=1 bunx rungate@0.8.67-rc.0 ai-review-findings "${replay_payload}" 2>&1) || replay_rc=$?
                   case "${replay_rc}:${replay_out}" in
                     0:*"ai-review findings replay: split gate only"*"ai-review findings outcome: CLEAN"*) prior=success; replay_note="round ${last_round} blocked, and every blocking finding is now held by a split to an open issue, so it is repeated as passing (#4062)." ;;
                     *"no same-finding verifier was passed"*) rm -rf "${replay_dir}"; finish "the replay of round ${last_round} still reads blocked, and a split reply on a thread shared by several findings is weighed only by the same-finding verifier group, which the replay does not run, so this round runs in full (#4567)." ;;
@@ -743,13 +776,34 @@ jobs:
           cid=$(printf '%s' "${selected}" | jq -r '.id // empty') || cid=""
           case "${cid}${GITHUB_RUN_ID:-}" in *[!0-9]*|"") finish "the ledger comment or this run could not be identified, so this round runs in full." ;; esac
           doc=$(mktemp) && next=$(mktemp) || finish "no temporary file for the ledger, so this round runs in full."
+          write_next() {
+            if [ "${split}" != yes ]; then
+              printf '%s' "${selected}" | jq -r --arg c "${fenced}" --rawfile n "${doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "${next}" 2>/dev/null
+              return $?
+            fi
+            last_part=$(jq -n --rawfile body_in "${body_f}" --slurpfile parts_file "${parts_acc}" --rawfile nd "${doc}" --arg f '```' '
+                def block_of: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+                $body_in as $body
+                | ($body | gsub("\r"; "") | split("\n")[1] | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
+                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), body: $p.body, chunk: ($p.body | block_of)}] as $ps
+                | ([$ps[] | select(.n == $n and .k == $n)] | if length == 1 then .[0] else error("last") end) as $last
+                | (($body | block_of) + ([range(2; $n) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))) as $pre
+                | ($nd | rtrimstr("\n")) as $new
+                | if ($new | startswith($pre)) then
+                    ($last.body | split($last.chunk)) as $bp
+                    | if ($bp | length) == 2 then {id: $last.id, body: ($bp[0] + $new[($pre | length):] + $bp[1])} else error("block") end
+                  else error("earlier") end' 2>/dev/null) || return 1
+            cid=$(printf '%s' "${last_part}" | jq -r '.id') || return 1
+            printf '%s' "${last_part}" | jq -j '.body' > "${next}" || return 1
+            case "${cid}" in *[!0-9]*|"") return 1 ;; esac
+          }
           if ! printf '%s' "${fenced}" | jq -c --arg run "${GITHUB_RUN_ID}" --argjson at "${last_round}" '
               def bump: . as $a
                 | ([range(0; length) | select(($a[.] | type) == "object" and ($a[.].round | type) == "number")] | sort_by($a[.].round) | last) as $i
                 | if $i == null or ($a[$i].round | floor) != $at then $a
                   else $a | .[$i].unchanged = ((((.[$i].unchanged | if type == "array" then . else [] end) + [$run])) | unique) end;
               if type == "array" then bump else .rounds |= bump end' > "${doc}" 2>/dev/null \
-            || ! printf '%s' "${selected}" | jq -r --arg c "${fenced}" --rawfile n "${doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "${next}" 2>/dev/null \
+            || ! write_next \
             || [ "$(wc -c < "${next}")" -gt 65536 ]; then
             rm -f "${doc}" "${next}"; finish "this push could not be written onto round ${last_round}'s ledger entry, so this round runs in full."
           fi
@@ -1142,7 +1196,7 @@ jobs:
               esac
               ran=$((ran + 1))
               code=0
-              out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_PLAN_EVIDENCE_TOKEN:-}" bunx rungate@0.8.66 plan-issues --decompose "${p}" --repo "${AI_REVIEW_PLAN_EVIDENCE_REPO:-}" --json --project-root "${ws_real}" < /dev/null 2> "${dest}.err")" || code=$?
+              out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_PLAN_EVIDENCE_TOKEN:-}" bunx rungate@0.8.67-rc.0 plan-issues --decompose "${p}" --repo "${AI_REVIEW_PLAN_EVIDENCE_REPO:-}" --json --project-root "${ws_real}" < /dev/null 2> "${dest}.err")" || code=$?
               if [ "${code}" -ne 0 ]; then
                 failed="${failed}${p} "
               fi
@@ -1512,6 +1566,11 @@ jobs:
           api="${AI_REVIEW_LEDGER_API:-https://api.github.com}"
 
           selected=""
+          carry_split=no
+          if ! carry_parts_acc=$(mktemp); then
+            carry_unmeasured "no temporary file could be created for the ledger's parts."
+          fi
+          trap 'rm -f "${carry_parts_acc}"' EXIT
           carry_page=1
           carry_read_complete=no
           while [ "${carry_page}" -le 20 ]; do
@@ -1526,14 +1585,21 @@ jobs:
               carry_unmeasured "the pull request's comments came back as something other than a JSON array on page ${carry_page}."
             fi
 
-            if ! page_selected=$(printf '%s' "${page_body}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then
+            if ! page_mine=$(printf '%s' "${page_body}" | jq -c --arg login 'github-actions[bot]' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
+              || ! page_selected=$(printf '%s' "${page_mine}" | jq -c --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select((.body | startswith($pm) | not) and (.body | contains($m)))] | first // empty') \
+              || ! page_parts=$(printf '%s' "${page_mine}" | jq -c --arg pm '<!-- rungate:ai-review-ledger-part:v1 ' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
+              || ! printf '%s\n' "${page_parts}" >> "${carry_parts_acc}"; then
               carry_unmeasured "the pull request's comments could not be searched for the ledger on page ${carry_page}."
             fi
 
-            if [ -n "${page_selected}" ]; then
+            if [ -n "${page_selected}" ] && [ -z "${selected}" ]; then
               selected="${page_selected}"
-              carry_read_complete=yes
-              break
+              if printf '%s' "${selected}" | jq -e --arg p '<!-- rungate:ai-review-ledger-parts:v1 ' '(.body | gsub("\r"; "") | split("\n")[1] // "") | startswith($p)' >/dev/null 2>&1; then
+                carry_split=yes
+              else
+                carry_read_complete=yes
+                break
+              fi
             fi
 
             if ! page_count=$(printf '%s' "${page_body}" | jq -r 'length'); then
@@ -1547,7 +1613,27 @@ jobs:
           done
 
           if [ "${carry_read_complete}" != yes ]; then
+            if [ "${carry_split}" = yes ]; then
+              carry_unmeasured "the ledger is split across comments and this pull request has more than 20 pages of comments, so its parts may lie past the bound this step stops at and the ledger is not whole."
+            fi
             carry_unmeasured "this pull request has more than 20 pages of comments and no ledger was found in them, so the history may be past the bound this step stops at."
+          fi
+
+          if [ "${carry_split}" = yes ]; then
+            if ! selected_body=$(printf '%s' "${selected}" | jq -r '.body') \
+              || ! assembled=$(jq -rn --arg body "${selected_body}" --slurpfile parts_file "${carry_parts_acc}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
+                def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+                ($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
+                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
+                | if $n < 2 then error("count") else . end
+                | if ([range(2; $n + 1)] | all(. as $k | [$ps[] | select(.k == $k and .n == $n)] | length == 1)) then
+                    ($body | chunk) + ([range(2; $n + 1) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))
+                    | $m + "\n" + $f + "json\n" + . + "\n" + $f + "\n"
+                  else error("parts") end
+              ' 2>/dev/null) \
+              || ! selected=$(jq -nc --rawfile b <(printf '%s' "${assembled}") '{body: $b}'); then
+              carry_unmeasured "the ledger is split across comments and one of its parts is missing, repeated or of another total, so the ledger is not whole. It is not being read as a shorter history."
+            fi
           fi
 
           if [ -z "${selected}" ]; then
@@ -1777,6 +1863,8 @@ jobs:
           cited_out="$AI_REVIEW_CHANGED_FILES_PATH"
           cited_out="${cited_out%/*}/ai-review-cited-files.txt"
           rm -f "$cited_out"
+          scope_out="${cited_out%/*}/ai-review-scope-files.txt"
+          rm -f "$scope_out"
           tmpd="$RUNNER_TEMP"
           if [ -z "$tmpd" ]; then tmpd=/tmp; fi
           scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
@@ -1849,9 +1937,23 @@ jobs:
               if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
               print rule
             }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
+          cp "$scope_list" "$scope_out" || true
           rm -f "$scope_list" "$tracked_list" "$cited_list"
           unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
-          deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
+          ws="${GITHUB_WORKSPACE:-$PWD}"
+          ws="${ws%/}"
+          case "$ws" in
+            /*) ;;
+            *) unconfined "the checkout path is not absolute, so a top-level rule cannot be anchored to it." ;;
+          esac
+          if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
+            unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
+          fi
+          deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="$ws" '{
+            b = $0
+            sub(/\/\*\*$/, "", b)
+            if (index(b, "/") == 0) print "Read(/" ws "/" $0 ")"; else print "Read(./" $0 ")"
+          }' | paste -sd, -) || true
           deny="Grep,Glob,Read(./.git/**),$deny"
           deny="${deny%,}"
           if [ "${#deny}" -gt 100000 ]; then
@@ -4385,7 +4487,7 @@ jobs:
           printf 'execution_list=%s\n' "$list" >> "${GITHUB_OUTPUT}"
           printf 'every_run_list=%s\n' "$every" >> "${GITHUB_OUTPUT}"
           merge_code=0
-          merge_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.66 ai-review-merge-drafts "${args[@]}" "${drafts[@]}" 2>&1)" || merge_code=$?
+          merge_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.67-rc.0 ai-review-merge-drafts "${args[@]}" "${drafts[@]}" 2>&1)" || merge_code=$?
           printf '%s\n' "$merge_out"
           if [ "$merge_code" -ne 0 ]; then
             rm -f "$payload"
@@ -4400,7 +4502,7 @@ jobs:
           AI_REVIEW_FINDINGS_PATH: ${{ steps.ai-review-prepare.outputs.path }}
           AI_REVIEW_BUILT_ON: ${{ steps.ai-review-restore-untrusted.outputs.built_on }}
           AI_REVIEW_THREADS_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-threads.json
-          AI_REVIEW_LEDGER_VERSION: "0.8.66"
+          AI_REVIEW_LEDGER_VERSION: "0.8.67-rc.0"
           AI_REVIEW_UNCHANGED: ${{ steps.ai-review-unchanged.outputs.unchanged }}
           AI_REVIEW_UNCHANGED_OF: ${{ steps.ai-review-unchanged.outputs.of_round }}
         run: |
@@ -4933,7 +5035,7 @@ jobs:
           AI_REVIEW_ROUND_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-round.txt
           AI_REVIEW_LEDGER_PR: ${{ github.event.pull_request.number }}
           AI_REVIEW_LEDGER_SHA: ${{ github.event.pull_request.head.sha }}
-          AI_REVIEW_LEDGER_VERSION: "0.8.66"
+          AI_REVIEW_LEDGER_VERSION: "0.8.67-rc.0"
           AI_REVIEW_EXECUTION_FILE: ${{ steps.ai-review-merge.outputs.execution_file }}
           AI_REVIEW_EVERY_RUN_LIST: ${{ steps.ai-review-merge.outputs.every_run_list }}
           AI_REVIEW_CARRY_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-carried.txt
@@ -5185,6 +5287,22 @@ jobs:
                 break
               fi
             done
+            scope_all_file="${AI_REVIEW_CHANGED_FILES_PATH:-}"
+            if [ -n "${scope_all_file}" ]; then scope_all_file="${scope_all_file%/*}/ai-review-scope-files.txt"; fi
+            scope_listed=""
+            if scope_listed=$(cat "${AI_REVIEW_CHANGED_FILES_PATH:-/dev/null}" "${scope_cited_file:-/dev/null}" "${scope_all_file:-/dev/null}" 2>/dev/null | tr -d '\r'); then :; fi
+            if [ "${scope_reads}" != "null" ] && [ -n "${scope_listed}" ] && printf '%s' "${findings}" | jq -e --arg t 'denied by your permission settings' --rawfile s <(printf '%s\n' "${scope_listed}") '
+                (($s | split("\n")) | map(select(length > 0))) as $p
+                | any(.[]; . as $f
+                    | (((($f.summary // "") | tostring) + " " + (($f.failure_scenario // "") | tostring)) | contains($t))
+                      and any($p[]; . == $f.file))' >/dev/null 2>&1; then
+              if refused_reads=$(printf '%s' "${scope_reads}" | jq -c --arg r 'in-scope read refused: the findings say "denied by your permission settings"' 'map(if .outcome == "CONFINED" then .outcome = "UNMEASURED" | .reasons += [$r] | .denied = null else . end)'); then
+                scope_reads="${refused_reads}"
+                ledger_note "the reviewer's findings say a read was refused (denied by your permission settings), so this round's CONFINED scope readings are recorded as UNMEASURED."
+              else
+                ledger_note "the reviewer's findings say a read was refused (denied by your permission settings) but the scope readings could not be rewritten, so they stay as read."
+              fi
+            fi
           fi
 
           if [ "${findings}" != "null" ]; then
@@ -5408,10 +5526,12 @@ jobs:
 
           prior="[]"
           prior_truncated="0"
+          prior_evicted="null"
           if [ -n "${existing_body}" ]; then
             extracted=$(printf '%s' "${existing_body}" | tr -d '\r' | sed -n '/^```json$/,/^```$/p' | sed '1d;$d' || true)
             if [ -n "${extracted}" ] && shaped=$(printf '%s' "${extracted}" | jq -r --argjson keep 12 '
-                (if type == "array" then {r: ., t: (if length < $keep then 0 else null end)}
+                . as $raw
+                | (if type == "array" then {r: ., t: (if length < $keep then 0 else null end)}
                  elif type == "object" and (.rounds | type) == "array"
                    then {r: .rounds,
                          t: (if (.truncated | type) == "number"
@@ -5420,10 +5540,21 @@ jobs:
                              then .truncated else null end)}
                  else error("shape") end) as $s
                 | if ($s.r | all(type == "object" and has("at") and has("run")))
-                  then (if $s.t == null then "" else ($s.t | tostring) end) + " " + ($s.r | tojson)
+                  then (if $s.t == null then "" else ($s.t | tostring) end)
+                    + "\n" + ((if ($raw | type) == "object"
+                                   and (($raw.evicted | type) == "object")
+                                   and (($raw.evicted.entries | type) == "array")
+                                   and ($raw.evicted.entries | all(type == "object"))
+                                   and (($raw.evicted.dropped | type) == "number")
+                                   and ($raw.evicted.dropped >= 0)
+                                   and (($raw.evicted.dropped | floor) == $raw.evicted.dropped)
+                                then $raw.evicted else null end) | tojson)
+                    + "\n" + ($s.r | tojson)
                   else error("shape") end' 2>/dev/null); then
-              prior_truncated="${shaped%% *}"
-              prior="${shaped#* }"
+              prior_truncated="${shaped%%$'\n'*}"
+              shaped_rest="${shaped#*$'\n'}"
+              prior_evicted="${shaped_rest%%$'\n'*}"
+              prior="${shaped_rest#*$'\n'}"
             else
               ledger_note "the existing ledger comment was found and its payload could not be parsed as a round list — neither a JSON array of rounds nor an object carrying one under 'rounds'. This round was NOT recorded. Refusing to replace it: a ledger that cannot be read is not an empty one, and overwriting it would discard every round it holds."
               exit 0
@@ -5442,26 +5573,34 @@ jobs:
 
           keep=12
           split_needed=no
-          over_body=no
-          remedies_dropped=no
-          orig_prior="${prior}"
-          orig_entry="${entry}"
           while : ; do
-          if ! combined=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -r --argjson keep "${keep}" --argjson pt "${prior_truncated_json}" '
+          if ! combined=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -r --argjson keep "${keep}" --argjson pt "${prior_truncated_json}" --argjson pe "${prior_evicted}" --argjson maxb 49152 '
+              # #4676: a round the cap evicts leaves a SLIM record, never a round. The
+              # whole key list is what survives; the finding prose and the remedies do not.
+              def slim: with_entries(select(.key | IN("sha", "at", "run", "digest", "verdict")))
+                + {findings: (if (.findings | type) == "array"
+                    then [.findings[] | if type == "object" then [.severity, .file, .text] else null end]
+                    else null end)};
               input as $e
               | (. + [$e]) as $g
               | (([($g | length) - $keep, 0] | max)) as $d
+              | (((($pe.entries // []) + [$g[:$d][] | slim])
+                  | until(length == 0 or (tojson | utf8bytelength) <= $maxb; .[1:]))) as $kept
+              | ((if $pe == null then ($pt // 0) else $pe.dropped end) + ($pe.entries // [] | length) + $d - ($kept | length)) as $sd
               | ($d | tostring)
-                + " " + (if $pt == null then "-" else (($pt + $d) | tostring) end)
-                + " " + ((if ($g | length) > $keep then $g[-$keep:] else $g end) | tojson)'); then
+                + "\n" + (if $pt == null then "-" else (($pt + $d) | tostring) end)
+                + "\n" + (if ($kept | length) == 0 and $sd == 0 then null else {dropped: $sd, entries: $kept} end | tojson)
+                + "\n" + ((if ($g | length) > $keep then $g[-$keep:] else $g end) | tojson)'); then
             ledger_note "this round could not be appended to the existing ledger, so nothing was written."
             rm -f "${body_file}"
             exit 0
           fi
-          dropped="${combined%% *}"
-          combined_rest="${combined#* }"
-          total_truncated="${combined_rest%% *}"
-          all="${combined_rest#* }"
+          dropped="${combined%%$'\n'*}"
+          combined_rest="${combined#*$'\n'}"
+          total_truncated="${combined_rest%%$'\n'*}"
+          combined_rest="${combined_rest#*$'\n'}"
+          evicted_doc="${combined_rest%%$'\n'*}"
+          all="${combined_rest#*$'\n'}"
 
           case "${dropped}" in
             ""|*[!0-9]*)
@@ -5473,7 +5612,7 @@ jobs:
 
           case "${total_truncated}" in
             "-")
-              if ! doc=$(printf '%s' "${all}" | jq -c '{rounds: .}'); then
+              if ! doc=$(printf '%s' "${all}" | jq -c --argjson ev "${evicted_doc}" '{rounds: .} + (if $ev == null then {} else {evicted: $ev} end)'); then
                 ledger_note "the ledger document could not be assembled, so this round was not recorded."
                 rm -f "${body_file}"
                 exit 0
@@ -5485,7 +5624,7 @@ jobs:
               exit 0
               ;;
             *)
-              if ! doc=$(printf '%s' "${all}" | jq -c --argjson t "${total_truncated}" '{truncated: $t, rounds: .}'); then
+              if ! doc=$(printf '%s' "${all}" | jq -c --argjson t "${total_truncated}" --argjson ev "${evicted_doc}" '{truncated: $t, rounds: .} + (if $ev == null then {} else {evicted: $ev} end)'); then
                 ledger_note "the ledger document could not be assembled, so this round was not recorded."
                 rm -f "${body_file}"
                 exit 0
@@ -5498,9 +5637,9 @@ jobs:
             printf '%s\n\n' '<summary>AI review findings ledger — machine state, carried to the next round. Nothing here needs a human.</summary>'
             printf '%s\n\n' 'Written by the AI Review workflow, one entry per round, so the finding set is cumulative across rounds rather than evaporating with each runner (#1168).'
             printf '%s\n\n' 'A `findings` of null means the round was NOT measured — the payload was absent or unparseable. An empty array means the round was read and found nothing. They are different facts.'
-            printf '%s\n\n' 'THIS IS A WINDOW, NOT A HISTORY. At most 12 rounds are retained, and fewer when they would not fit — a comment body has a hard 65536 character limit, so the body is rendered and measured before it is written. `truncated` is how many rounds have fallen off the front of it, by either route. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. An ABSENT `truncated` means the depth is unknown, which is not the same as zero.'
+            printf '%s\n\n' 'THIS IS A WINDOW, NOT A HISTORY. At most 12 rounds are retained. A window of two or more rounds whose body passes the one-comment ceiling (65536 characters less a headroom) is written WHOLE across several comments, none shortened and no round dropped for size; the body is rendered and measured before it is written. `truncated` is how many rounds have fallen off the front of it, which only the round cap does. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. `evicted` holds a SLIM record of each such round (its head sha, time, run, diff digest, verdict and each finding as [severity, file, text], with no failure_scenario and no remedy) so a dropped round can still be placed. It is evidence and never a round: nothing reads it as one, and the carry step still cannot carry a finding from it. Its own `dropped` says how many slim records fell off the front of it for size. An ABSENT `truncated` means the depth is unknown, which is not the same as zero.'
             printf '%s\n\n' '`identity` names the rule the per-finding anchors were recorded under. A reader that does not recognise it carries those findings without keying them, rather than keying them under a rule they were not recorded with. `text` is the content of the cited line at the time, which is the anchor that rule uses; a finding with no `text` cannot be shown resolved and is carried.'
-            printf '%s\n\n' 'Each round records the `verdict` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its `failure_scenario` (#1511). Those two with `findings` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A `verdict` of null means no word was readable; no `verdict` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a round is dropped whole, because a cut field reads as a complete one.'
+            printf '%s\n\n' 'Each round records the `verdict` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its `failure_scenario` (#1511). Those two with `findings` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A `verdict` of null means no word was readable; no `verdict` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a window that does not fit one comment is written whole across several, because a cut field reads as a complete one.'
             printf '%s\n' '```json'
             printf '%s\n' "${doc}"
             printf '%s\n' '```'
@@ -5525,47 +5664,19 @@ jobs:
           if [ "${body_bytes}" -le 63488 ]; then
             break
           fi
-          if [ "${keep}" -le 1 ] && [ "${body_bytes}" -le 65536 ]; then
+          if ! window_rounds=$(printf '%s' "${all}" | jq -r 'length'); then window_rounds=0; fi
+          case "${window_rounds}" in ""|*[!0-9]*) window_rounds=0 ;; esac
+          if [ "${window_rounds}" -eq 1 ] && [ "${body_bytes}" -le 65536 ]; then
             break
           fi
-          if [ "${remedies_dropped}" = no ] && [ "${body_bytes}" -gt 63488 ]; then
-            remedies_dropped=none
-            if any=$(printf '%s\n%s\n' "${prior}" "${entry}" | jq -c 'input as $e | [(.[]?, $e) | objects | .findings[]? | objects | select(.remedy != null)] | length > 0') \
-              && [ "${any}" = true ] \
-              && stripped_prior=$(printf '%s' "${prior}" | jq -c 'map(if type == "object" and ([.findings[]? | objects | select(.remedy != null)] | length) > 0 then (.findings |= map(if type == "object" then del(.remedy) else . end)) + {remedies_dropped: true} else . end)') \
-              && stripped_entry=$(printf '%s' "${entry}" | jq -c 'if type == "object" and ([.findings[]? | objects | select(.remedy != null)] | length) > 0 then (.findings |= map(if type == "object" then del(.remedy) else . end)) + {remedies_dropped: true} else . end'); then
-              prior="${stripped_prior}"
-              entry="${stripped_entry}"
-              remedies_dropped=yes
-              continue
-            fi
-          fi
-          if [ "${keep}" -le 1 ] || [ "${ledger_split}" = yes ]; then
-            split_needed=yes
-            if [ "${remedies_dropped}" = yes ]; then
-              prior="${orig_prior}"
-              entry="${orig_entry}"
-              remedies_dropped=no
-            fi
-            over_body=no
-            keep=12
-            continue
-          fi
-          over_body=yes
-          keep=$((keep - 1))
+          split_needed=yes
+          break
           done
-          if [ "${remedies_dropped}" = yes ]; then
-            ledger_note "the ledger did not fit GitHub's 65536 character comment limit with its findings' remedy text, so this round was recorded without its remedies, and so was every earlier round that carried one, each marked remedies_dropped: true, before any round was evicted. Each remedy was removed whole; none was shortened."
-          fi
 
           case "${dropped}" in
             0) ;;
             *)
-              if [ "${over_body}" = yes ]; then
-                ledger_note "the rendered ledger body exceeded GitHub's 65536 character comment limit, so ${dropped} of the OLDEST round(s) were dropped to make this round fit and the window is now ${keep} round(s) rather than 12. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised. Nothing was shortened — a cut field reads as a complete one."
-              else
-                ledger_note "the ledger is at its 12-round cap, so ${dropped} of the OLDEST round(s) were dropped to keep the comment under GitHub's body limit. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised."
-              fi
+                ledger_note "the ledger is at its 12-round cap, so ${dropped} of the OLDEST round(s) were dropped to keep the ledger a bounded window. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised. A slim record of each (head, digest, verdict and finding anchors, no failure_scenario) is kept under 'evicted'."
               ;;
           esac
 
@@ -5611,7 +5722,7 @@ jobs:
                 | [$cs, $ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \
               || ! part_total=$(printf '%s' "${chunks}" | jq -r 'length') \
               || [ "${part_total}" -lt 2 ]; then
-              ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
+              ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to ${body_bytes} bytes, too many for one comment, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
               rm -rf "${part_dir}" "${body_file}"
               exit 0
             fi
@@ -5757,7 +5868,7 @@ jobs:
           fi
 
           threads_code=0
-          threads_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" GITHUB_TOKEN="${AI_REVIEW_THREADS_TOKEN}" bunx rungate@0.8.66 ai-review-threads \
+          threads_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" GITHUB_TOKEN="${AI_REVIEW_THREADS_TOKEN}" bunx rungate@0.8.67-rc.0 ai-review-threads \
             "${AI_REVIEW_FINDINGS_PATH}" \
             --repo "${AI_REVIEW_THREADS_REPO}" \
             --pr "${AI_REVIEW_THREADS_PR}" \
@@ -5766,7 +5877,7 @@ jobs:
           printf '%s\n' "$threads_out"
 
           if [ "$threads_code" -ne 0 ] && printf '%s\n' "$threads_out" | grep -qxF 'rungate: unknown command "ai-review-threads"'; then
-            echo "::error title=AI review threads::rungate@0.8.66 does not carry the ai-review-threads command this workflow calls. Its command registry has no such name, and only versions that have it generate this step, so either ci.reviewPin or a hand edit set the pin to an older version, or that version's lib/cli-commands.ts lost the registration. No review threads were posted."
+            echo "::error title=AI review threads::rungate@0.8.67-rc.0 does not carry the ai-review-threads command this workflow calls. Its command registry has no such name, and only versions that have it generate this step, so either ci.reviewPin or a hand edit set the pin to an older version, or that version's lib/cli-commands.ts lost the registration. No review threads were posted."
           fi
 
           exit "$threads_code"
@@ -6145,7 +6256,7 @@ jobs:
 
           try_waive_blocked() {
             local payload="${1:-}" waiver_out waiver_code=0
-            waiver_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}" bunx rungate@0.8.66 ai-review-waiver --repo "${AI_REVIEW_WAIVER_REPO:-}" --pr "${AI_REVIEW_WAIVER_PR:-}" --head-sha "${AI_REVIEW_WAIVER_HEAD_SHA:-}" --merge-sha "${AI_REVIEW_WAIVER_MERGE_SHA:-}"${payload:+ --payload "${payload}"} --actors "${AI_REVIEW_WAIVER_ACTORS:-}" 2>&1)" || waiver_code=$?
+            waiver_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && GITHUB_TOKEN="${AI_REVIEW_WAIVER_TOKEN:-}" bunx rungate@0.8.67-rc.0 ai-review-waiver --repo "${AI_REVIEW_WAIVER_REPO:-}" --pr "${AI_REVIEW_WAIVER_PR:-}" --head-sha "${AI_REVIEW_WAIVER_HEAD_SHA:-}" --merge-sha "${AI_REVIEW_WAIVER_MERGE_SHA:-}"${payload:+ --payload "${payload}"} --actors "${AI_REVIEW_WAIVER_ACTORS:-}" 2>&1)" || waiver_code=$?
             if [ "${waiver_code}" = 0 ]; then
               echo "::warning title=AI review WAIVED::$(escape_annotation "This pull request carries the 'ai-review-override' label and the review BLOCKED it, so this check passes on the waiver an allow-listed account's label gives for a loop of shifting findings, or for a finding repeated on code nobody touched when the waiver comment links a Decisions ruling ('ruling: <comment url>', CRC-N9); it covers the ai-review check only, and test and every other required check must still pass. It does NOT auto-merge: land it with verify-merge-ref --by-hand and a plain merge at that SHA. ${waiver_out}")"
               return 0
@@ -6168,7 +6279,7 @@ jobs:
             for reading_f in "${reading_files[@]}"; do
               reading_k=$((reading_k + 1))
               reading_code=0
-              reading_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.66 read-review-execution --execution-file "${reading_f}" | sed '/^::/d')" || reading_code=$?
+              reading_out="$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && bunx rungate@0.8.67-rc.0 read-review-execution --execution-file "${reading_f}" | sed '/^::/d')" || reading_code=$?
               if [ -z "${reading_out}" ]; then
                 reading_out="the reader printed nothing, so no census was taken; any error it gave is in this step's log"
               fi
@@ -6289,14 +6400,14 @@ jobs:
               fi
 
               adjudicated=0
-              adjudication=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" bunx rungate@0.8.66 ai-review-findings "${AI_REVIEW_FINDINGS_PATH}" "${AI_REVIEW_CHANGED_FILES_PATH:-}" 2>&1) || adjudicated=$?
+              adjudication=$(rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && AI_REVIEW_CHECKOUT_ROOT="${GITHUB_WORKSPACE:-}" bunx rungate@0.8.67-rc.0 ai-review-findings "${AI_REVIEW_FINDINGS_PATH}" "${AI_REVIEW_CHANGED_FILES_PATH:-}" 2>&1) || adjudicated=$?
               printf '%s\n' "${adjudication}"
 
               case "${adjudication}" in
                 *"ai-review findings outcome:"*)
                   verdict="${adjudication#*ai-review findings outcome:}"
                   verdict="ai-review findings outcome:${verdict%%$'\n'*}"
-                  echo "::notice title=AI review adjudicated::$(escape_annotation "${verdict}") — read from the findings payload by 'bunx rungate@0.8.66 ai-review-findings', whose exit code is this step's. This annotation is the only one this job emits that an unread payload cannot produce — the branch is entered on the outcome line and nothing else — so a run carrying this title had a review AND a verdict on it. Its ABSENCE on a green run is not a clean review: it means no payload was written, or the action skipped itself on its own workflow-validation guard, or the step died before the reading — none of which measured anything."
+                  echo "::notice title=AI review adjudicated::$(escape_annotation "${verdict}") — read from the findings payload by 'bunx rungate@0.8.67-rc.0 ai-review-findings', whose exit code is this step's. This annotation is the only one this job emits that an unread payload cannot produce — the branch is entered on the outcome line and nothing else — so a run carrying this title had a review AND a verdict on it. Its ABSENCE on a green run is not a clean review: it means no payload was written, or the action skipped itself on its own workflow-validation guard, or the step died before the reading — none of which measured anything."
                   if [ "${adjudicated}" = 0 ]; then
                     exit 0
                   fi
@@ -6308,7 +6419,7 @@ jobs:
                   ;;
               esac
 
-              echo "::error title=AI review UNMEASURED::The AI review completed and wrote a findings payload, and the step that adjudicates it produced no reading: 'bunx rungate@0.8.66 ai-review-findings' printed no 'ai-review findings outcome:' line, so it did not run. The payload is therefore UNMEASURED — not clean. Failing rather than reporting a green check for a review whose findings nobody read; a blocking finding and an adjudication that never happened look identical from outside this job. This is NOT the RUNGATE_REQUIRE_AI_REVIEW case: that flag is for a tree with no credential, where no review was attempted. One was attempted here and its result is sitting at the findings path unread. The usual causes are that rungate@0.8.66 is not on the registry, that bun is not on this runner, or that the registry was unreachable — the command's own output is printed above this line." >&2
+              echo "::error title=AI review UNMEASURED::The AI review completed and wrote a findings payload, and the step that adjudicates it produced no reading: 'bunx rungate@0.8.67-rc.0 ai-review-findings' printed no 'ai-review findings outcome:' line, so it did not run. The payload is therefore UNMEASURED — not clean. Failing rather than reporting a green check for a review whose findings nobody read; a blocking finding and an adjudication that never happened look identical from outside this job. This is NOT the RUNGATE_REQUIRE_AI_REVIEW case: that flag is for a tree with no credential, where no review was attempted. One was attempted here and its result is sitting at the findings path unread. The usual causes are that rungate@0.8.67-rc.0 is not on the registry, that bun is not on this runner, or that the registry was unreachable — the command's own output is printed above this line." >&2
               exit 1
             fi
 

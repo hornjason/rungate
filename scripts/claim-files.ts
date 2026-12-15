@@ -16,8 +16,9 @@
  * A claim is `.claude/file-claims/<owner>.json` (`/` in the owner written as `~`),
  * a path only its own branch writes, so two branches that each add a claim never
  * conflict when one of them merges. `--claim` and `--release` write and delete
- * that one file; `--claim` also prunes the claims of branches whose pull request
- * merged, so a landed claim is removed by the tool and never by hand. A branch
+ * that one file; `--claim` names the landed claims it saw and deletes none of them
+ * (#4649), so a worker's diff holds only its own change. `--prune` is the one route
+ * that removes landed claim files, so a landed claim is removed by the tool and never by hand. A branch
  * still holding an edit to the retired `specs/file-claims.json` conflicts once
  * (modify/delete): `git rm` it and run `--claim` again.
  *
@@ -740,29 +741,39 @@ export function pruneClaims(project: string, landed: ReadonlySet<string>, keep?:
   return gone;
 }
 
+/** The landed owners' claim files in this tree, read and never deleted (#4649): what `--claim` names and `--prune` removes. */
+function landedPass(project: string, keep: string, doFetch = true): { landed: string[]; unread: string | null } {
+  const reading = readLocal(project);
+  if (reading.status === "unreadable") {
+    throw new Error(`the claim files cannot be read: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
+  }
+  if (reading.status !== "read") return { landed: [], unread: null };
+  const fetched = doFetch ? refreshRefs(project) : false;
+  const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
+  const landed = reading.claims
+    .filter(c => owners.has(c.owner) && c.owner !== keep)
+    .map(c => `${claimFilePath(c.owner)}${c.issue !== undefined ? ` (#${c.issue})` : ""}`);
+  return { landed, unread };
+}
+
 /** Prune the landed owners' claim files from this tree, say which, and return how many and what went unread. */
 function prunePass(
   project: string,
   keep?: string,
   doFetch = true,
-): { pruned: number; unread: string | null; lines: string[] } {
+): { pruned: number; unread: string | null } {
   const reading = readLocal(project);
   if (reading.status === "unreadable") {
     throw new Error(`the claim files cannot be pruned: ${reading.reason ?? reading.path}. Every reader refuses them too.`);
   }
-  if (reading.status !== "read") return { pruned: 0, unread: null, lines: [] };
+  if (reading.status !== "read") return { pruned: 0, unread: null };
   const fetched = doFetch ? refreshRefs(project) : false;
   const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
   const gone = pruneClaims(project, owners, keep);
   for (const o of gone) console.log(`pruned ${claimFilePath(o)}: ${o}'s pull request merged.`);
-  // One line per deleted file, with the issue its claim named (#4493): `--claim` writes them into the owner's claim.
-  const lines = gone.map(o => {
-    const issue = reading.claims.find(c => c.owner === o)?.issue;
-    return `${claimFilePath(o)}${issue !== undefined ? ` (#${issue})` : ""}: its pull request merged`;
-  });
   // Silence here read as "nothing merged" for 4 days after the cap was reached (#4392).
   if (unread !== null) console.log(`UNMEASURED: no claim file was pruned, because ${unread}.`);
-  return { pruned: gone.length, unread, lines };
+  return { pruned: gone.length, unread };
 }
 
 if (import.meta.main) {
@@ -897,13 +908,11 @@ if (import.meta.main) {
           ? `claimed ${args.claim.length} path(s) for ${args.owner}.`
           : `claimed ${added} new path(s) for ${args.owner} (${entry.paths.length} in the claim; kept ${kept.join(", ")}).`,
       );
-      const { pruned, lines } = prunePass(args.project, args.owner, args.fetch);
-      if (lines.length > 0) {
-        // The reason for the deletions rides in the owner's own claim, in the same diff (#4493).
-        writeStore(args.project, { ...entry, pruned: [...(entry.pruned ?? []), ...lines] });
-        console.log(`For the pull request body: claim-files pruned ${lines.length} merged claim record(s) — ${lines.join("; ")}.`);
-      }
-      console.log(`Commit and PUSH ${claimFilePath(args.owner)}${pruned > 0 ? " (and the deletions above)" : ""} now — an unpushed claim is invisible, which is the whole defect.`);
+      // `--claim` deletes no other owner's file (#4649): it only names the landed ones, so a worker's diff holds its own change.
+      const { landed, unread } = landedPass(args.project, args.owner, args.fetch);
+      if (landed.length > 0) console.log(`landed claim(s) left for --prune: ${landed.join(", ")}`);
+      if (unread !== null) console.log(`UNMEASURED: no landed claim was listed, because ${unread}.`);
+      console.log(`Commit and PUSH ${claimFilePath(args.owner)} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
       if (!args.owner) throw new Error("--release needs --owner <branch>");
       const file = join(args.project, claimFilePath(args.owner));

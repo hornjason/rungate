@@ -23,6 +23,7 @@ import {
   titleReading,
   namesAreComplete,
   titlesIn,
+  verifyTitleFragments,
   verifyTitleViolations,
   type Stage,
 } from "../lib/stage-ladder.ts";
@@ -732,11 +733,26 @@ describe("#1849: a verify command names a test that exists", () => {
     // case reported that the check could not fail. It was right about the
     // fragment and wrong about the check, which is the shape a control has
     // to be chosen to avoid.
+    //
+    // MATCHED is not enough either (#4699): a file that also builds a title
+    // by interpolation, `.each` or a variable matches its real fragment and
+    // reads UNMEASURED for the fabricated one, which refuses nothing by
+    // design. So the victim's file must read in full, the question the check
+    // itself asks (`namesAreComplete`), not "was its mutation refused".
+    const readsInFull = (c: { where: string; verify: string | null }) =>
+      verifyTitleFragments(c.where, c.verify!, read).every(f => {
+        const src = read(f.file);
+        return src !== null && namesAreComplete(src).complete;
+      });
     const mutated = commands();
     const at = mutated.findIndex(
-      c => c.verify !== null && verifyTitleViolations([c], read).matched === 1 && !/&&/.test(c.verify),
+      c =>
+        c.verify !== null &&
+        verifyTitleViolations([c], read).matched === 1 &&
+        !/&&/.test(c.verify) &&
+        readsInFull(c),
     );
-    expect(at, "no single-fragment matching command exists to mutate").toBeGreaterThanOrEqual(0);
+    expect(at, "no single-fragment matching command whose file reads in full exists to mutate").toBeGreaterThanOrEqual(0);
     const victim = mutated[at]!;
     const where = victim.where;
     victim.verify = victim.verify!.replace(/-t\s+(["']).*?\1/, '-t "a title nothing in this repository declares"');

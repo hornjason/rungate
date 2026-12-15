@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4650-rg-w538",
+      "paths": [
+        "lib/ai-review-rounds.ts",
+        "scripts/crc-reading.ts",
+        "scripts/step-back-reading.ts",
+        "scripts/record-ai-review-unmeasured.ts",
+        "test/ai-review-ledger-split-readers.test.ts",
+        "test/census-routing.test.ts"
+      ],
+      "issue": 4650
+    }
+  ]
+}

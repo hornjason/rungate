@@ -25,8 +25,14 @@
  * `--key` (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
+ * The ai-review gate's `finding N (digest <hex>)` (#4689): N is the gate's own 0-based
+ * count and is NOT a `--key` position; copy the `<hex>` into `--key`.
  * The gate then demotes that key alone, with no verifier, and the thread's other
  * keys keep blocking. A key that matches nothing on the thread posts nothing.
+ * Without `--key` (#4656), a thread holding one key is refused, posting nothing, when the
+ * latest round's repeat-finding reply recorded another key at that key's place: the replay
+ * judges that key, which a plain reply holds only through the verifier group the replay does
+ * not run. The refusal names the round and each key it recorded there.
  *
  * `--split <N>` (#4305, CRC-N4) is for a finding a Decisions ruling split into
  * its own open issue #N. It posts the reply the split gate reads
@@ -80,7 +86,7 @@ import { citedTextReader, readHead, readHeadReviewState, readThreads } from "./a
 
 /** What `--list` ends with after the threads, and what a refusal points at (#4305). */
 export const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
@@ -191,7 +197,11 @@ export function parseArgs(argv: string[]): Args {
     if (split === null) return { error: "--key goes with --split: it names which finding on a shared thread the split is for" };
     // A 12-hex digest, or a 1-based position. A twelve-digit position cannot be one: no thread holds that many findings.
     if (!FINDING_DIGEST_ARG.test(key) && !/^[1-9]\d{0,5}$/.test(key)) {
-      return { error: `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}` };
+      return {
+        error:
+          `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}. ` +
+          `The ai-review gate's \`finding N\` is its own 0-based count, not a position: copy the digest from its \`finding N (digest <hex>)\` line`,
+      };
     }
   }
   return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue, key, again };
@@ -413,7 +423,7 @@ export function findingChoices(
   if (keys.length === 0) return { reason: `thread ${thread.id} is not a finding thread (no key), so there is no finding to split` };
   const targets: SplitTarget[] = [];
   for (const k of keys) {
-    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line, thread.body);
     if ("reason" in asKey) return { reason: asKey.reason };
     targets.push(asKey);
   }
@@ -423,7 +433,7 @@ export function findingChoices(
   const choices = [...keys];
   for (const k of repeat.all) {
     if (choices.includes(k)) continue;
-    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line);
+    const asKey = findingFromThreadKey(k, thread.path ?? "", thread.line, thread.body);
     if ("reason" in asKey) continue;
     choices.push(k);
     targets.push(asKey);
@@ -512,7 +522,7 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
     const chosen = choices[at];
     if (chosen === undefined) {
       return refuse(
-        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}); the ai-review gate's \`finding N\` number is not a position, its digest is: nothing is posted`,
       );
     }
     // The gate judges the round's finding by ITS key, so a reply on the thread's body key demotes the body key alone.
@@ -527,6 +537,22 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
     }
     digest = findingId(chosen);
     targets.splice(0, targets.length, targets[at]!);
+  } else if (keys.length === 1) {
+    // #4656: the plain reply's success line speaks for the whole thread, but the replay judges the latest round's finding
+    // by that round's key, and a plain reply holds a key the body lacks only through the verifier group, which the replay
+    // does not run. Refuse, naming every key the latest round recorded at the body key's place, rather than report a demote
+    // the replay never makes.
+    const place = anchorOnlyKey(keys[0]!);
+    const needed = repeat.latest.filter(k => k !== keys[0] && place !== null && anchorOnlyKey(k) === place && choices.includes(k));
+    if (needed.length > 0) {
+      const named = [...new Set([...(repeat.latest.includes(keys[0]!) ? [keys[0]!] : []), ...needed])];
+      return refuse(
+        `round ${repeat.latestRound} re-raised this thread's finding under ${needed.length === 1 ? "another key" : "other keys"}, and the replay judges those, ` +
+          `which a plain reply holds only through the review run's verifier group: the replay does not run it, so it would read this finding as blocking. ` +
+          `Keys the round recorded here: ${named.map(k => `${choices.indexOf(k) + 1}: ${findingId(k)}`).join(", ")}. ` +
+          `Reply once per key with ${named.map(k => `--key ${findingId(k)}`).join(" and ")}: nothing is posted`,
+      );
+    }
   }
   const shared = targets.length > 1;
   const { finding } = targets[0]!;

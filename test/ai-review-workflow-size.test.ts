@@ -111,8 +111,22 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * main's 414_461 (`git show origin/main:.github/workflows/ai-review.yml | wc -c`). The shell
  * is the part that cannot shrink: it is the writer the reader in lib/ai-review-rounds.ts
  * is bound to. 512_000 is still GitHub's limit.
+ *
+ * Moved from 432_000 to 436_000 by #4651: the unchanged-diff decide step reads a
+ * findings ledger split across comments whole (the walk that keeps every part, the
+ * join by the shared assembly program, the record into the last part alone), which
+ * took the generated file to 435_058 bytes. The shell is the part that cannot shrink:
+ * it reads the document the persist step writes, and the new test binds the two.
+ *
+ * Moved from 432_000 to 436_000 by #4647: the confine step writes the whole kept scope
+ * to a file, the persist step reads a refused in-scope read against it, and one-segment
+ * deny rules are anchored to the checkout; 2_375 bytes over main's 430_865
+ * (`git show origin/main:.github/workflows/ai-review.yml | wc -c`).
+ *
+ * Moved from 436_000 to 440_000 by #4651 on top of #4647: both changes land in the same
+ * generated file, which measured 437_495 bytes after the merge of origin/main.
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 432_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 440_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");

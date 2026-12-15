@@ -2097,7 +2097,7 @@ describe("#4631: a release issue is read without other issues' ids", () => {
     ["ampersand list", "- #4300 SC-12 & SC-13"],
     ["and list", "- #4300 — SC-12 and SC-13"],
   ];
-  const release = (body: string) => ({ title: "Release 0.8.67", body: `Serves no criterion: a release.\n${body}` });
+  const release = (body: string) => ({ title: "Release 7.7.73", body: `Serves no criterion: a release.\n${body}` });
 
   test("each spelling: the release issue names nothing, a non-release issue still does", () => {
       for (const [name, line] of spellings) {
@@ -2125,7 +2125,7 @@ describe("#4631: a release issue is read without other issues' ids", () => {
 });
 
 describe("#4631: what the release strip keeps", () => {
-  const rel = (body: string, number?: number) => ({ title: "Release v0.8.67", body, ...(number === undefined ? {} : { number }) });
+  const rel = (body: string, number?: number) => ({ title: "Release v7.7.73", body, ...(number === undefined ? {} : { number }) });
 
   test("the release issue's own `#<number> (<id>)` still counts when its number is given", () => {
     expect(criteriaNamedBy(rel("- #4631 (SC-12)", 4631), ["SC-12"])).toEqual(["SC-12"]);

@@ -37,6 +37,7 @@ import {
   type IncidentCase,
   type LabelPopulation,
 } from "../lib/incident-cases";
+import { trusting } from "./helpers/incident-case-records";
 import {
   LABELS,
   LIVE_SOURCES,
@@ -80,12 +81,12 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
   });
 
   test("a file that is not JSON is refused", () => {
-    const r = parseIncidentCases("{ cases: [");
+    const r = trusting("{ cases: [");
     expect(r.reading).toBe("REFUSED");
   });
 
   test("{} is refused: no `cases` array is a different fact from an empty one", () => {
-    const r = parseIncidentCases("{}");
+    const r = trusting("{}");
     expect(r.reading).toBe("REFUSED");
     if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("cases");
   });
@@ -95,7 +96,7 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
     test(`a row with no ${field} refuses the whole set, naming the row and the field`, () => {
       const broken = row();
       delete broken[field];
-      const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), broken));
+      const r = trusting(setOf(row({ confirmedBy: "a person" }), broken));
       expect(r.reading, `a set with a row missing ${field} was read`).toBe("REFUSED");
       if (r.reading === "REFUSED") {
         expect(r.problems.join("\n")).toContain("row 2");
@@ -115,17 +116,17 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
   ];
   for (const [what, over] of bad) {
     test(`${what} is refused`, () => {
-      expect(parseIncidentCases(setOf(row(over))).reading).toBe("REFUSED");
+      expect(trusting(setOf(row(over))).reading).toBe("REFUSED");
     });
   }
 
   // #3237: `issue` is optional, so an absent one keeps every existing row
   // valid, but a PRESENT one that names no issue refuses the set.
   test("a row with no issue field is read, so the rows already in the set keep their meaning", () => {
-    expect(parseIncidentCases(setOf(row())).reading).toBe("UNMEASURED");
+    expect(trusting(setOf(row())).reading).toBe("UNMEASURED");
   });
   test("a row naming an issue is read", () => {
-    expect(parseIncidentCases(setOf(row({ issue: 7 }))).reading).toBe("UNMEASURED");
+    expect(trusting(setOf(row({ issue: 7 }))).reading).toBe("UNMEASURED");
   });
   const badIssues: [string, unknown][] = [
     ["zero", 0],
@@ -136,7 +137,7 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
   ];
   for (const [what, issue] of badIssues) {
     test(`an issue that is ${what} refuses the set, naming the row and the field`, () => {
-      const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), row({ issue, fixedBy: 141 })));
+      const r = trusting(setOf(row({ confirmedBy: "a person" }), row({ issue, fixedBy: 141 })));
       expect(r.reading, `an issue of ${what} was read`).toBe("REFUSED");
       if (r.reading === "REFUSED") {
         expect(r.problems.join("\n")).toContain("row 2");
@@ -148,7 +149,7 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
 
 describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass", () => {
   test("an empty set is UNMEASURED", () => {
-    const r = parseIncidentCases(setOf());
+    const r = trusting(setOf());
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") {
       expect(r.rows.length).toBe(0);
@@ -157,7 +158,7 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
   });
 
   test("rows nobody has confirmed are UNMEASURED, and still counted", () => {
-    const r = parseIncidentCases(setOf(row(), row({ fixedBy: 141 })));
+    const r = trusting(setOf(row(), row({ fixedBy: 141 })));
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") {
       expect(r.rows.length).toBe(2);
@@ -166,7 +167,7 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
   });
 
   test("one confirmed row makes the set MEASURED, and only that row is scorable", () => {
-    const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), row({ fixedBy: 141 })));
+    const r = trusting(setOf(row({ confirmedBy: "a person" }), row({ fixedBy: 141 })));
     expect(r.reading).toBe("MEASURED");
     if (r.reading !== "REFUSED") {
       expect(r.rows.length).toBe(2);
@@ -203,6 +204,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   const rec = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
     causedBy: 101,
     fixedBy: 140,
+    confirmedBy: "hornjason",
     commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
     authorLogin: "hornjason",
     committerLogin: "web-flow",
@@ -225,7 +227,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   });
 
   test("an agent account is refused even if it were on the list", () => {
-    const p = confirmationProblems([confirmed("rungate-bot")], [rec({ authorLogin: "rungate-bot" })], ["rungate-bot"]);
+    const p = confirmationProblems([confirmed("rungate-bot")], [rec({ authorLogin: "rungate-bot", confirmedBy: "rungate-bot" })], ["rungate-bot"]);
     expect(p.join("\n")).toContain("an agent account");
   });
 
@@ -248,14 +250,39 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     expect(confirmationProblems([confirmed("hornjason")], [rec({ causedBy: 999 })]).join("\n")).toContain("has no record");
   });
 
+  test("#4669: a record whose commit wrote another confirmedBy proves nothing, even for the same pair and person", () => {
+    // An unrelated verified commit by hornjason, or the record of an earlier state of this row.
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ confirmedBy: "someone-else" })]);
+    expect(p.join("\n")).toContain("has no record of the commit that wrote it");
+    expect(p.join("\n")).toContain('wrote "someone-else"');
+    const missing = confirmationProblems([confirmed("hornjason")], [{ ...rec(), confirmedBy: undefined } as unknown as ConfirmationRecord]);
+    expect(missing.join("\n")).toContain("has no record of the commit that wrote it");
+  });
+
+  test("#4669: an unrelated record ahead of the right one does not hide it", () => {
+    expect(confirmationProblems([confirmed("hornjason")], [rec({ confirmedBy: "someone-else", commit: "1".repeat(40) }), rec()])).toEqual([]);
+  });
+
+  test("#4669: a person-authored commit with an agent committer is refused", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ authorLogin: "hornjason", committerLogin: "rungate-bot" })]);
+    expect(p.join("\n")).toContain("was committed by rungate-bot, an agent account");
+    const app = confirmationProblems([confirmed("hornjason")], [rec({ committerLogin: "claude[bot]" })]);
+    expect(app.join("\n")).toContain("an agent account");
+  });
+
+  test("#4669: a commit with no committer account is refused, not passed over", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ committerLogin: null })]);
+    expect(p.join("\n")).toContain("committed by no GitHub account");
+  });
+
   test("the record is read from GitHub's reply through an injected runner, and a failed read is null", () => {
     const calls: string[][] = [];
     const reply = JSON.stringify({ commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
-    const r = readConfirmationRecord(140, 150, "abc", args => { calls.push(args); return reply; });
-    expect(r).toEqual({ causedBy: 140, fixedBy: 150, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
+    const r = readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return reply; });
+    expect(r).toEqual({ causedBy: 140, fixedBy: 150, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
     expect(calls[0]?.[1]).toBe("repos/hornjason/rungate/commits/abc");
-    expect(readConfirmationRecord(140, 150, "abc", () => { throw new Error("no network"); })).toBeNull();
-    expect(readConfirmationRecord(140, 150, "abc", () => "not json")).toBeNull();
+    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => { throw new Error("no network"); })).toBeNull();
+    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => "not json")).toBeNull();
   });
 });
 
@@ -264,7 +291,7 @@ describe("#3230: two rows for one incident refuse the set, so no case is scored 
   // their multiplicity, so a row entered twice weights its case double.
   // One incident is one causing pull request undone by one fixing one.
   const problems = (text: string): string => {
-    const r = parseIncidentCases(text);
+    const r = trusting(text);
     expect(r.reading, "a set holding one incident twice was read").toBe("REFUSED");
     return r.reading === "REFUSED" ? r.problems.join("\n") : "";
   };
@@ -306,14 +333,14 @@ describe("#3230: two rows for one incident refuse the set, so no case is scored 
 
   test("one cause fixed by two pull requests is two incidents", () => {
     // A fix that refuses on causedBy alone fails this.
-    const r = parseIncidentCases(setOf(row(), row({ fixedBy: 141, where: ["lib/tree.ts"] })));
+    const r = trusting(setOf(row(), row({ fixedBy: 141, where: ["lib/tree.ts"] })));
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") expect(r.rows.length).toBe(2);
   });
 
   test("one fix for two causes is two incidents", () => {
     // A fix that refuses on fixedBy alone fails this.
-    const r = parseIncidentCases(setOf(row(), row({ causedBy: 102 })));
+    const r = trusting(setOf(row(), row({ causedBy: 102 })));
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") expect(r.rows.length).toBe(2);
   });
@@ -1022,7 +1049,7 @@ describe("#4087: the production reader refuses a confirmed row its record does n
     writeFileSync(join(dir, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
     if (recs) writeFileSync(join(dir, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: recs }));
   };
-  const good = { causedBy: 101, fixedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
 
   test("a confirmed row with no records file is REFUSED", () => {
     const d = tempDir();
@@ -1045,6 +1072,42 @@ describe("#4087: the production reader refuses a confirmed row its record does n
   });
 });
 
+describe("#4559: every reader of the set runs the confirmation check", () => {
+  const confirmedSet = setOf(row({ confirmedBy: "hornjason" }));
+  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+
+  test("CRC-M1: parseIncidentCases refuses a confirmed row with no matching record, and takes a proved one", () => {
+    const refused = parseIncidentCases(confirmedSet, []);
+    expect(refused.reading).toBe("REFUSED");
+    if (refused.reading === "REFUSED") expect(refused.problems.join("\n")).toContain("has no record");
+    expect(parseIncidentCases(confirmedSet, [good]).reading).toBe("MEASURED");
+  });
+
+  test("an agent-authored record is refused through parseIncidentCases, not only through readIncidentCases", () => {
+    const r = parseIncidentCases(confirmedSet, [{ ...good, authorLogin: "rungate-bot" }]);
+    expect(r.reading).toBe("REFUSED");
+  });
+
+  test("records that could not be read: REFUSED when the file is wrong, UNMEASURED when it is not there, never MEASURED", () => {
+    const wrong = parseIncidentCases(confirmedSet, { problem: "records file is not JSON" });
+    expect(wrong.reading).toBe("REFUSED");
+    const absent = parseIncidentCases(confirmedSet, { problem: "records file is absent at that commit", unmeasured: true });
+    expect(absent.reading).toBe("UNMEASURED");
+    if (absent.reading === "UNMEASURED") {
+      expect(absent.why).toContain("absent at that commit");
+      expect(absent.confirmed).toEqual([]);
+    }
+  });
+
+  test("a set with no confirmed row has nothing to prove, so unreadable records change nothing", () => {
+    expect(parseIncidentCases(setOf(row()), { problem: "gone" }).reading).toBe("UNMEASURED");
+  });
+
+  test("a set that is itself refused stays refused whatever the records say", () => {
+    expect(parseIncidentCases("{}", [good]).reading).toBe("REFUSED");
+  });
+});
+
 describe("#4087: a malformed confirmations file refuses, it does not throw", () => {
   test("a null record is a REFUSED reading", () => {
     const d = tempDir();
@@ -1062,6 +1125,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
   const recorded = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
     causedBy: 2991,
     fixedBy: 3255,
+    confirmedBy: "hornjason",
     commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
     authorLogin: "hornjason",
     committerLogin: "web-flow",
@@ -1078,12 +1142,22 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: records }));
     return d;
   };
-  const run = (root: string, reply: () => string): { code: number; err: string } => {
+  const PARENT = "c".repeat(40);
+  // `gh api` as the live check asks it: the commit reading goes to `reply`; the parent sha and the case set at a ref are answered here.
+  const casesAt = (atCommit: string | null, atParent: string | null) => (args: string[]): string | null => {
+    if (args.some(a => a.includes(".parents"))) return PARENT;
+    const url = args[1] ?? "";
+    if (!url.includes("/contents/")) return null;
+    const who = url.endsWith(`ref=${PARENT}`) ? atParent : atCommit;
+    return JSON.stringify({ cases: [{ causedBy: 2991, fixedBy: 3255, confirmedBy: who }] });
+  };
+  const gh = (reply: () => string, cases = casesAt("hornjason", null)) => (args: string[]): string => cases(args) ?? reply();
+  const run = (root: string, reply: () => string, cases?: ReturnType<typeof casesAt>): { code: number; err: string } => {
     const err: string[] = [];
     const orig = console.error;
     console.error = (...a: unknown[]) => { err.push(a.join(" ")); };
     try {
-      return { code: confirmationsMain([], root, reply), err: err.join("\n") };
+      return { code: confirmationsMain([], root, gh(reply, cases)), err: err.join("\n") };
     } finally {
       console.error = orig;
     }
@@ -1117,6 +1191,28 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     expect(r.code).toBe(DRIFT_EXIT);
   });
 
+  test("#4669: a commit that did not write the row's confirmedBy exits non-zero", () => {
+    // The row already read "hornjason" at the commit's parent: the commit touched other lines.
+    const already = run(projectWith([recorded()]), () => live(), casesAt("hornjason", "hornjason"));
+    expect(already.code).toBe(DRIFT_EXIT);
+    expect(already.err).toContain("did not write it");
+    // The row reads another value at the commit than the record names.
+    const other = run(projectWith([recorded()]), () => live(), casesAt(null, null));
+    expect(other.code).toBe(DRIFT_EXIT);
+    expect(other.err).toContain("not \"hornjason\"");
+    // The row is not in the set at the commit at all.
+    expect(run(projectWith([recorded()]), () => live(), (args: string[]) => (args.some(a => a.includes(".parents")) ? PARENT : (args[1] ?? "").includes("/contents/") ? JSON.stringify({ cases: [] }) : null)).code).toBe(DRIFT_EXIT);
+  });
+
+  test("#4669: a record that names no confirmedBy cannot be compared, and a failed contents read is UNMEASURED", () => {
+    const bare = { ...recorded(), confirmedBy: undefined } as unknown as ConfirmationRecord;
+    expect(run(projectWith([bare]), () => live()).err).toContain("names no causedBy, fixedBy and confirmedBy");
+    const noRead = (args: string[]): string | null => { if (args.some(a => a.includes(".parents"))) return PARENT; if ((args[1] ?? "").includes("/contents/")) throw new Error("HTTP 502"); return null; };
+    const r = run(projectWith([recorded()]), () => live(), noRead);
+    expect(r.code).toBe(UNMEASURED_EXIT);
+    expect(r.err).toContain("UNMEASURED");
+  });
+
   test("a failed, empty or unparseable read is UNMEASURED, never a pass", () => {
     const root = projectWith([recorded()]);
     for (const reply of [() => { throw new Error("HTTP 502"); }, () => "", () => "not json", () => "{}"]) {
@@ -1143,7 +1239,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
 
   test("the committed record for 619b03ba is the one the check reads", () => {
     const calls: string[][] = [];
-    const code = confirmationsMain([], ROOT, args => { calls.push(args); return live(); });
+    const code = confirmationsMain([], ROOT, args => { calls.push(args); return gh(live)(args); });
     expect(code).toBe(0);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls[0]?.join(" ")).toContain("repos/hornjason/rungate/commits/619b03ba2db1d781938bcb4523cc235c0a4b08e1");

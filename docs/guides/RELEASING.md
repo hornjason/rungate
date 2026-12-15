@@ -279,7 +279,12 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    after the tree's newest session; a tag push and the rehearsal read the
 #    tree's own history (`historyRef`, #3770). Read that one file as the
 #    rehearsal reads it, and it must pass (27 of 27 at v0.8.65-rc.0); if it
-#    fails there, step 4b's reader refuses the rehearsal:
+#    fails there, step 4b's reader refuses the rehearsal. The rehearsal's
+#    reading also fails when project-state.json's newest session
+#    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md,
+#    #296), so a release worker cannot clear it: it posts `Blocked:` on the
+#    release issue, naming the DA session entry it needs, and stops before 4b
+#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128):
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.
 
@@ -380,7 +385,13 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    spends the version (v0.8.64-rc.0 was). No tag was made on a refusal, so nothing
 #    is spent. Read the guard's line: "behind origin/main's workflows" means bring
 #    the candidate's branch up to date with `git merge origin/main`, then run step
-#    4b again, because the accepted SHA changes. Any other line (the version is on
+#    4b again, because the accepted SHA changes. When that merge conflicts in a file
+#    `scaffold . --fix` generates (a workflow pin under `.github/workflows/`: step 3
+#    already regenerated the candidate's copy, so main's change meets it), take main's
+#    side of each such file with `git checkout --theirs -- <file>` (then `git add`
+#    it, or the commit refuses), re-run
+#    `scaffold . --fix`, commit, and only then run step 4b again: a hand-resolved
+#    generated file is never committed (#4703). Any other line (the version is on
 #    the registry, the tag and package.json disagree, a final is not its soaked
 #    candidate's tree) is not cured by a merge: a final must never merge main
 #    before its tag. After the publish, step 9 says when its PR does.

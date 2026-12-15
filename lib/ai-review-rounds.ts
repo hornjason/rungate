@@ -1125,6 +1125,14 @@ export const AI_REVIEW_LEDGER_ROUNDS_KEY = "rounds";
 /** The key holding how many rounds the window has dropped off the front. */
 export const AI_REVIEW_LEDGER_TRUNCATED_KEY = "truncated";
 
+/**
+ * The key holding a slim record of each round the round cap evicted (#4676).
+ * It sits BESIDE `rounds`, never inside it: a reader of `rounds` must not be
+ * able to mistake a slim entry for a round. `readLedger` exposes it read-only
+ * as `evicted` and no other reader looks at it.
+ */
+export const AI_REVIEW_LEDGER_EVICTED_KEY = "evicted";
+
 /** The key holding the text at the cited line when the finding was raised. */
 export const AI_REVIEW_LEDGER_FINDING_TEXT = "text";
 
@@ -1213,8 +1221,8 @@ export const AI_REVIEW_LEDGER_VERDICT_KEY = "verdict";
  * The key marking a round entry whose findings' remedies the ledger writer
  * removed to fit GitHub's comment limit (#3215).
  *
- * The writer removes every `remedy` before it evicts any round, and marks
- * each entry it stripped with `true`. A reader that drops the marker hands on
+ * Before #4652 the writer removed every `remedy` before it evicted any round, and
+ * marked each entry it stripped with `true`; no writer sets it now. A reader that drops the marker hands on
  * a round that looks as if its reviewer offered no remedy, when whether one
  * was offered cannot be read. Declared in `lib/scaffold/ai-review-step.ts` as
  * `AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD` and bound by a test in
@@ -1479,7 +1487,29 @@ export type LedgerReading =
       status: typeof AI_REVIEW_LEDGER_READ;
       rounds: LedgerRound[];
       truncation: LedgerTruncation;
+      /**
+       * #4676: the slim records of rounds the cap evicted, when the ledger
+       * carries any. Read-only evidence for a reader asking which heads an
+       * evicted round reviewed and what it found. ABSENT from the reading when
+       * the ledger has no such key, and it is never a round: `rounds` and
+       * `truncation` read the same with and without it.
+       */
+      evicted?: LedgerEvicted;
     };
+
+/**
+ * A slim record of an evicted round, as written: head sha, time, diff digest,
+ * run id, verdict, and each finding as `[severity, file, text]`. It carries no
+ * `failure_scenario` and no remedy.
+ */
+export type LedgerEvictedRound = Record<string, unknown>;
+
+/**
+ * The `evicted` field: `entries` oldest first, and `dropped`, how many slim
+ * entries fell off the front of them for size. `dropped` is null when the
+ * ledger did not state a readable count, never zero.
+ */
+export type LedgerEvicted = { dropped: number | null; entries: LedgerEvictedRound[] };
 
 /**
  * Say that the ledger could not be read, for a reason only the caller knows.
@@ -1674,13 +1704,11 @@ function assembleSplitLedger(
   const byIndex = new Map<number, string[]>();
   for (const c of comments) {
     if (c.type !== "Bot" || c.login !== AI_REVIEW_LEDGER_BOT_LOGIN_NAME) continue;
-    if (typeof c.body !== "string") continue;
-    if (!c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)) continue;
-    const m = /^(\d+)\/(\d+) -->/.exec(c.body.slice(AI_REVIEW_LEDGER_PART_MARKER_PREFIX.length));
-    if (m === null || Number(m[2]) !== total) continue;
-    const k = Number(m[1]);
+    const of = ledgerPartOf(c.body);
+    if (of === null || of.total !== total) continue;
+    const k = of.index;
     if (k < 2 || k > total) continue;
-    const chunk = partChunk(c.body);
+    const chunk = partChunk(c.body as string);
     byIndex.set(k, [...(byIndex.get(k) ?? []), chunk ?? ""]);
   }
   const first = partChunk(primary.body);
@@ -1704,13 +1732,158 @@ function assembleSplitLedger(
   const open = body.indexOf("\n```json\n") + "\n```json\n".length;
   const close = body.indexOf("\n```", open);
   const partsAt = body.indexOf("\n") + 1; // line 2, where ledgerPartsDeclared read it
-  const partsEnd = body.indexOf("-->", partsAt) + "-->".length;
+  let partsEnd = body.indexOf("-->", partsAt) + "-->".length;
+  if (body[partsEnd] === "\n") partsEnd++; // the parts line goes whole, its newline with it
   const joined =
     body.slice(0, partsAt) +
     body.slice(partsEnd, open) +
     chunks.join("") +
     body.slice(close);
   return { status: AI_REVIEW_LEDGER_READ, comment: { ...primary, body: joined } };
+}
+
+/**
+ * A continuation comment's own position: `{index, total}` when `body` opens
+ * with `…ledger-part:v1 K/N -->`, else `null`. The one reading of that line,
+ * shared by the assembly above and by whoever must tell a part of one total
+ * from a part of another (the recorder's orphan sweep).
+ */
+export function ledgerPartOf(body: unknown): { index: number; total: number } | null {
+  if (typeof body !== "string") return null;
+  if (!body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)) return null;
+  const m = /^(\d+)\/(\d+) -->/.exec(body.slice(AI_REVIEW_LEDGER_PART_MARKER_PREFIX.length));
+  if (m === null) return null;
+  return { index: Number(m[1]), total: Number(m[2]) };
+}
+
+/**
+ * GraphQL's `Actor.login` for the built-in Actions bot, which writes the
+ * ledger. REST spells the same account `github-actions[bot]` (and says
+ * `type: "Bot"`); GraphQL names no type, so the GraphQL readings pick by this
+ * login. One constant, because `scripts/crc-reading.ts` and
+ * `scripts/step-back-reading.ts` each held a copy.
+ */
+export const AI_REVIEW_LEDGER_GRAPHQL_LOGIN = "github-actions";
+
+/** A comment as GraphQL returns it: `author{login} body`. */
+export interface GraphqlComment {
+  author: { login: string } | null;
+  body: string;
+}
+
+/**
+ * Is this GraphQL comment a ledger comment (part 1 of a split one included)?
+ * The Actions bot wrote it and its body carries the marker. A continuation
+ * (#4568) is NEVER one, though its chunk may quote the marker: it is a part of
+ * the ledger, not a second ledger (#1412).
+ */
+export function isGraphqlLedgerComment(c: GraphqlComment): boolean {
+  return (
+    c.author?.login === AI_REVIEW_LEDGER_GRAPHQL_LOGIN &&
+    typeof c.body === "string" &&
+    c.body.includes(AI_REVIEW_LEDGER_COMMENT_MARKER) &&
+    !c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX)
+  );
+}
+
+/**
+ * The whole ledger body behind a picked ledger comment: the body itself when
+ * it is one comment, the parts joined through `assembleSplitLedger` (the same
+ * join `selectLedgerComment` runs) when it declares part 1 of N. A part that is
+ * missing, repeated or of another total is UNREADABLE and names the part,
+ * never a shorter ledger.
+ */
+export function wholeLedgerBody(
+  picked: string,
+  comments: readonly GraphqlComment[],
+): { status: typeof AI_REVIEW_LEDGER_READ; body: string } | LedgerUnreadable {
+  const declared = ledgerPartsDeclared(picked);
+  if (declared === null) return { status: AI_REVIEW_LEDGER_READ, body: picked };
+  const candidates: LedgerCandidate[] = comments.map((c, i) => ({
+    id: i,
+    body: c.body,
+    login: c.author?.login === AI_REVIEW_LEDGER_GRAPHQL_LOGIN ? AI_REVIEW_LEDGER_BOT_LOGIN_NAME : null,
+    type: c.author?.login === AI_REVIEW_LEDGER_GRAPHQL_LOGIN ? "Bot" : null,
+  }));
+  const joined = assembleSplitLedger(
+    { id: -1, body: picked, login: AI_REVIEW_LEDGER_BOT_LOGIN_NAME, type: "Bot" },
+    declared,
+    candidates,
+  );
+  return joined.status === AI_REVIEW_LEDGER_READ
+    ? { status: AI_REVIEW_LEDGER_READ, body: joined.comment.body }
+    : (joined as LedgerUnreadable);
+}
+
+/**
+ * Cut a ledger document into chunks at CHARACTER boundaries, each at most
+ * `maxBytes` UTF-8 bytes (callers pass `AI_REVIEW_LEDGER_PART_CHUNK_BYTES`,
+ * which this module may not import). The chunks joined are the document byte
+ * for byte. The count is at least 2 and never `avoidTotal` (the old ledger's
+ * total): a reader between two writes must find one whole ledger, and a part
+ * of the new total beside the old ledger comment would read as a part of it.
+ * Where the cut lands on 1 or on `avoidTotal`, the first chunk is halved, as
+ * the persist step does. `null` when the document cannot be cut that way.
+ */
+export function splitLedgerBodies(
+  document: string,
+  maxBytes: number,
+  avoidTotal: number | null,
+): string[] | null {
+  if (!Number.isInteger(maxBytes) || maxBytes < 4) return null;
+  const chunks: string[] = [];
+  let cur = "";
+  let curBytes = 0;
+  for (const ch of document) {
+    const w = Buffer.byteLength(ch, "utf8");
+    if (curBytes + w > maxBytes) {
+      chunks.push(cur);
+      cur = "";
+      curBytes = 0;
+    }
+    cur += ch;
+    curBytes += w;
+  }
+  if (cur !== "" || chunks.length === 0) chunks.push(cur);
+  while (chunks.length < 2 || chunks.length === avoidTotal) {
+    const cs = Array.from(chunks[0]);
+    if (cs.length < 2) return null;
+    const half = Math.floor(cs.length / 2);
+    chunks.splice(0, 1, cs.slice(0, half).join(""), cs.slice(half).join(""));
+  }
+  return chunks;
+}
+
+/**
+ * The comment bodies of a ledger written as `chunks.length` parts, given the
+ * whole ledger body it is cut from (a one-comment shape, no parts line): part 1
+ * keeps the ledger comment's header and adds the parts line on line 2; every
+ * other part is a continuation. Same shapes the persist step writes.
+ */
+export function ledgerPartBodies(whole: string, chunks: readonly string[]): string[] | null {
+  const open = whole.indexOf("\n```json\n");
+  const close = open === -1 ? -1 : whole.indexOf("\n```", open + "\n```json\n".length);
+  const nl = whole.indexOf("\n");
+  if (open === -1 || close === -1 || nl === -1 || nl > open) return null;
+  const total = chunks.length;
+  const headEnd = open + "\n```json\n".length;
+  const out: string[] = [
+    whole.slice(0, nl + 1) +
+      `${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/${total} -->\n` +
+      whole.slice(nl + 1, headEnd) +
+      chunks[0] +
+      whole.slice(close),
+  ];
+  for (let k = 2; k <= total; k++) {
+    out.push(
+      `${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}${k}/${total} -->\n<details>\n` +
+        `<summary>AI review findings ledger, part ${k} of ${total}: the continuation of the ledger comment. Machine state; nothing here needs a human.</summary>\n\n` +
+        "```json\n" +
+        `${chunks[k - 1]}\n` +
+        "```\n</details>\n",
+    );
+  }
+  return out;
 }
 
 /**
@@ -1845,10 +2018,34 @@ export function readLedger(body: unknown): LedgerReading {
         `is ${describe(rounds)} rather than an array, so the rounds it recorded cannot be read`,
     );
   }
+  const evicted = readEvicted(obj[AI_REVIEW_LEDGER_EVICTED_KEY]);
   return {
     status: AI_REVIEW_LEDGER_READ,
     rounds: rounds.map(toLedgerRound),
     truncation: readTruncation(obj[AI_REVIEW_LEDGER_TRUNCATED_KEY]),
+    ...(evicted === null ? {} : { evicted }),
+  };
+}
+
+/**
+ * The `evicted` field (#4676), or null when it is absent or not the shape the
+ * writer writes. An unreadable field is not an error: it is evidence about
+ * rounds the reader never needed, so it never turns a readable ledger
+ * unreadable.
+ */
+function readEvicted(raw: unknown): LedgerEvicted | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.entries)) return null;
+  const dropped =
+    typeof r.dropped === "number" && Number.isInteger(r.dropped) && r.dropped >= 0
+      ? r.dropped
+      : null;
+  return {
+    dropped,
+    entries: r.entries.filter(
+      (e): e is LedgerEvictedRound => typeof e === "object" && e !== null && !Array.isArray(e),
+    ),
   };
 }
 

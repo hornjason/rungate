@@ -815,6 +815,13 @@ function owedIdsOf(quinnNeeded) {
     .map(e => (e && typeof e.id === 'string') ? e.id.trim() : '')
 }
 
+// The list below is a floor, not the owed set (#4352): `criteria` is what the
+// read-issue agent copied, so a criterion it omitted is not owed HERE. The owed
+// set is read by code, from the issue body or goal-record.json, in
+// scripts/record-prove-evidence.ts (lib/prove-owed-criteria.ts), which can only
+// turn this verdict into INCONCLUSIVE (settleVerdict). This sandbox cannot run a
+// command without an agent, so that script is the only no-model boundary.
+//
 // requiredIds: ids owed a PASS row (see owedIdsOf). criteria: the issue's
 // successCriteria as { id, text }; each id is owed a PASS row too, one without
 // an id is reported in `unreadable`, and an empty or absent list is INCONCLUSIVE
@@ -1019,9 +1026,11 @@ ${proveReportJson}
 
 Then run exactly this and report the JSON line it prints:
 
-bun ${shellQuote(`${HARNESS_ROOT}/scripts/record-prove-evidence.ts`)} --work-dir ${shellQuote(WORK_DIR)} --report ${shellQuote(PROVE_REPORT_PATH)} --issue ${shellQuote(String(ISSUE))} --commit ${shellQuote(COMMIT_SHA)} --source prove-workflow --after-observer ${shellQuote(latestAfter.observer)}
+bun ${shellQuote(`${HARNESS_ROOT}/scripts/record-prove-evidence.ts`)} --work-dir ${shellQuote(WORK_DIR)} --report ${shellQuote(PROVE_REPORT_PATH)} --issue ${shellQuote(String(ISSUE))} --commit ${shellQuote(COMMIT_SHA)} --repo ${shellQuote(ISSUE_REPO)} --source prove-workflow --after-observer ${shellQuote(latestAfter.observer)}
 
-It builds prove-evidence.json from the report, checks it against
+It reads the criteria the issue owes a PASS row itself (an owed criterion with
+no PASS row, or an owed set it could not read, records INCONCLUSIVE), then
+builds prove-evidence.json from the report, checks it against
 ProveEvidenceSchema, and writes it only if it passes. Exit 0 means it was
 written: report written: true and the verdict and reason it printed — the
 verdict may differ from the report's, and that is the point. A non-zero exit

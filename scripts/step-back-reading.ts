@@ -38,7 +38,6 @@ import { join } from "node:path";
 
 import {
   AI_REVIEW_LEDGER_ABSENT,
-  AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEDGER_UNREADABLE,
   AI_REVIEW_ROUND_CAP,
   RESCOPE_DECLARATION_PREFIX,
@@ -46,9 +45,11 @@ import {
   STEP_BACK_REPAIRED,
   STEP_BACK_RESCOPED,
   STEP_BACK_UNMEASURED,
+  isGraphqlLedgerComment,
   lastLedgerRound,
   readLedger,
   repairedPastStepBack,
+  wholeLedgerBody,
   type StepBackState,
 } from "../lib/ai-review-rounds.ts";
 import { tryLoadRungateConfig } from "../lib/config-loader.ts";
@@ -59,13 +60,6 @@ export const STEP_BACK_READING_REFUSED = 1;
 
 /** The pull request carries no ai-review ledger, so it has no review round to read. */
 export const STEP_BACK_NO_LEDGER = "STEP_BACK_NO_LEDGER";
-
-/**
- * GraphQL's `Actor.login` for the built-in Actions bot, which writes the
- * ledger. REST spells the same account `github-actions[bot]`; this file only
- * reads GraphQL (see `scripts/crc-reading.ts`, which learnt that).
- */
-const LEDGER_AUTHOR_LOGIN = "github-actions";
 
 const REPO_FORMAT = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const PAGE = 50;
@@ -96,12 +90,7 @@ export function readPull(node: PullNode): PullRow {
     round,
     detail,
   });
-  const ledgers = node.comments.nodes.filter(
-    c =>
-      c.author?.login === LEDGER_AUTHOR_LOGIN &&
-      typeof c.body === "string" &&
-      c.body.includes(AI_REVIEW_LEDGER_COMMENT_MARKER),
-  );
+  const ledgers = node.comments.nodes.filter(isGraphqlLedgerComment);
   if (ledgers.length > 1) {
     return row(
       STEP_BACK_UNMEASURED,
@@ -120,7 +109,10 @@ export function readPull(node: PullNode): PullRow {
     );
   }
   if (ledgers.length === 0) return row(STEP_BACK_NO_LEDGER, null, null);
-  const ledger = readLedger(ledgers[0].body);
+  // A split ledger (#4568) is joined from its parts first; a part that is missing is named.
+  const whole = wholeLedgerBody(ledgers[0].body, node.comments.nodes);
+  if (whole.status === AI_REVIEW_LEDGER_UNREADABLE) return row(STEP_BACK_UNMEASURED, null, whole.reason);
+  const ledger = readLedger(whole.body);
   if (ledger.status === AI_REVIEW_LEDGER_UNREADABLE) {
     return row(STEP_BACK_UNMEASURED, null, ledger.reason);
   }
