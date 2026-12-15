@@ -18,7 +18,8 @@ updated: 2026-12-01
 A pull request that reverts, or fixes forward, a defect another merged pull
 request put on `main` adds that incident's row to
 `evals/incident-cases/cases.json`, with `confirmedBy: null`. Never fill in
-`confirmedBy` yourself: only a person who knows the code confirms a case.
+`confirmedBy` yourself: only a person who knows the code confirms a case
+(see the 2026-12-15 widening under Project-owned below).
 `bun scripts/incident-candidates.ts` lists the incidents the set does not
 hold yet. Fields and what counts: `evals/incident-cases/README.md`.
 
@@ -59,5 +60,5 @@ confirmed row without a GitHub-verified record of that person's commit.
 a later agent commit that re-applies that same value counts too, when its
 `cases.json` diff touches nothing but that row's `confirmedBy`
 (the last-writer walk #4688 adds judges it; 030368fb is one).
-Any other later write of the row's `confirmedBy`, or of its incident, where
-or fixKind, is refused.
+Any other later write of the row's `confirmedBy`, or of its `incident`, `where`
+or `fixKind`, is refused once the last-writer walk #4688 adds is on main.
