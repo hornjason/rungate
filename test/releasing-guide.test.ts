@@ -447,11 +447,37 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     if (!raw.includes(read)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
     if (!/4b's reader refuses/.test(flat)) return "step 4 does not say that step 4b's reader refuses the rehearsal if the case fails there";
     if (!/ANY OTHER red: stop and fix it before tagging/.test(flat)) return "step 4 no longer stops on any other red";
+    const stale = staleSessionViolation(flat);
+    if (stale) return stale;
+    return "";
+  }
+
+  /** What is missing from step 4's sentence on a stale DA-owned session date (#4702), or "" when it says it reddens the rehearsal's reading, whose file it is, and what the worker posts. */
+  function staleSessionViolation(flat: string): string {
+    if (!/rehearsal'?s? (own )?reading (also )?fails when project-state\.json's newest session predates PRs merged since/.test(flat)) {
+      return "step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since";
+    }
+    if (!/project-state\.json is DA-owned/.test(flat)) return "step 4 does not say project-state.json is DA-owned, so a release worker cannot clear it";
+    if (!/posts `Blocked:` on the release issue, naming the DA session entry it needs, and stops before 4b/.test(flat)) {
+      return "step 4 does not tell the release worker to post `Blocked:` on the release issue, naming the DA session entry it needs, and stop before 4b";
+    }
     return "";
   }
 
   test("step 4 names the case, says why, gives the one-file read and keeps the stop", () => {
     expect(currencyViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: a step 4 with no stale-session sentence is caught", () => {
+    const mutant = GUIDE.replace(/project-state\.json is DA-owned/, "project-state.json is a file");
+    expect(mutant).not.toBe(GUIDE);
+    expect(currencyViolation(mutant)).toBe("step 4 does not say project-state.json is DA-owned, so a release worker cannot clear it");
+    const gone = GUIDE.replace(/predates PRs merged since/, "is old");
+    expect(gone).not.toBe(GUIDE);
+    expect(currencyViolation(gone)).toBe("step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since");
+    const noBlock = GUIDE.replace("posts `Blocked:`", "posts a note");
+    expect(noBlock).not.toBe(GUIDE);
+    expect(currencyViolation(noBlock)).toBe("step 4 does not tell the release worker to post `Blocked:` on the release issue, naming the DA session entry it needs, and stop before 4b");
   });
 
   test("the read's workflow name is the one isReleaseRun reads as the rehearsal", () => {
@@ -475,6 +501,42 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     const mutant = GUIDE.replace(/ANY OTHER red: stop and fix it before tagging/, "ANY OTHER red: note it");
     expect(mutant).not.toBe(GUIDE);
     expect(currencyViolation(mutant)).toBe("step 4 no longer stops on any other red");
+  });
+});
+
+describe("step 5 says how a candidate takes main when the merge conflicts in a generated file (#4703)", () => {
+  const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+
+  /** What the step 5 note lacks on a generated-file conflict, or "" when it names main's side, the re-run, the order before 4b and the ban on a hand merge. */
+  function generatedConflictViolation(guide: string): string {
+    const step5 = flatten(sequenceBlock(guide).join("\n").split(/^# 6\./m)[0]);
+    if (!/conflicts in a file `scaffold \. --fix` generates/.test(step5)) return "step 5 does not name a merge conflict in a generated file";
+    if (!step5.includes("take main's side of each such file with `git checkout --theirs -- <file>`")) return "step 5 does not say to take main's side with git checkout --theirs";
+    if (!/re-run `scaffold \. --fix`, commit, and only then run step 4b again/.test(step5)) return "step 5 does not say to re-run scaffold . --fix and commit before step 4b";
+    if (!step5.includes("a hand-resolved generated file is never committed")) return "step 5 does not forbid committing a hand-resolved generated file";
+    return "";
+  }
+
+  test("the note states it", () => {
+    expect(generatedConflictViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: dropping any part of the sentence is caught", () => {
+    /** Replace a phrase the guide wraps across `#` comment lines: its words, joined by any run of whitespace and `#`. */
+    const swap = (from: string, to: string) =>
+      GUIDE.replace(new RegExp(from.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s#]+")), to);
+    const named = swap("conflicts in a file", "conflicts in a thing");
+    expect(named).not.toBe(GUIDE);
+    expect(generatedConflictViolation(named)).toBe("step 5 does not name a merge conflict in a generated file");
+    const side = swap("git checkout --theirs -- <file>", "git checkout --ours -- <file>");
+    expect(side).not.toBe(GUIDE);
+    expect(generatedConflictViolation(side)).toBe("step 5 does not say to take main's side with git checkout --theirs");
+    const rerun = swap("and only then run step 4b again", "and run step 4b");
+    expect(rerun).not.toBe(GUIDE);
+    expect(generatedConflictViolation(rerun)).toBe("step 5 does not say to re-run scaffold . --fix and commit before step 4b");
+    const hand = swap("a hand-resolved generated file is never committed", "resolve it as you like");
+    expect(hand).not.toBe(GUIDE);
+    expect(generatedConflictViolation(hand)).toBe("step 5 does not forbid committing a hand-resolved generated file");
   });
 });
 

@@ -304,3 +304,91 @@ describe("#4617: no issue verb in the words, so the guard steps aside", () => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
 });
+
+describe("#4662: an assignment from a substitution, or a subshell, that names no close reads none", () => {
+  test.each([
+    ["a substitution that takes an argument", "L=$(cat x)"],
+    ["head with an argument", "L=$(head x)"],
+    ["a lower-case name", "y=$(cat x)"],
+    ["a quoted substitution", 'L="$(cat x)"'],
+    ["before a read of the issues API", "L=$(cat x); gh api repos/o/r/issues/$L --jq .comments"],
+    ["before a pr view", "L=$(cat x); gh pr view 1"],
+    ["before ls", "L=$(cat x); ls"],
+    ["a backtick assignment that reads", "X=`date`; ls"],
+    ["a backtick assignment with an argument", "X=`cat x`; ls"],
+    ["a one-word subshell with an argument", "(echo hi)"],
+    ["a subshell of two commands", "(cd ~ && ls)"],
+    ["the line-log read the Ops role file writes", "L=$(cat ~/.rungate/coord/line-log); gh issue comment 741 --repo o/r --body done"],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env, false)).toEqual({ kind: "none" });
+  });
+
+  test("a close after such an assignment is still read, and still vetted", () => {
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} $L`, env).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} 5 --repo o/r`, env)).toEqual(one("5", "o/r"));
+    // The assignment does not hide a second close, nor does it leave the close's own target to an expansion.
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} 5 --repo o/r; ${CLOSE} 6 --repo o/r`, env).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} 5 --repo "$L"`, env).kind).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a close inside the substitution", `L=$(${CLOSE} 5 --repo o/r)`],
+    ["a close inside a subshell", `(${CLOSE} 5 --repo o/r)`],
+    ["a close after another command inside the substitution", `L=$(cat x; ${CLOSE} 5 --repo o/r)`],
+    ["a close spelled with an expansion verb inside a subshell", "(gh issue $V 23)"],
+    ["a close spelled with an expansion verb after an assignment", "L=$(cat x) gh issue $V 23"],
+    ["a close spelled with an expansion noun after an assignment", "L=$(cat x); gh iss$V close 23"],
+    ["an assignment that changes the account or the repository", `GH_TOKEN=$(cat x); ${CLOSE} 5 --repo o/r`],
+    ["a repository set from a substitution, the close naming none", `GH_REPO=$(cat x); ${CLOSE} 5`],
+    ["an expansion verb inside an assignment's substitution", "A=$(gh issue $V 23)"],
+    ["an expansion noun inside an assignment's substitution", "A=$(gh iss$V close 23)"],
+    ["an expansion head inside an assignment's substitution", "A=$(gh $V close 23)"],
+    ["an expansion verb in a substitution that is the second assignment", "L=$(cat x); L2=$(gh issue $V 23)"],
+    ["an expansion verb in a substitution before a command", "A=$(gh issue $V 23) true"],
+    ["a quoted paren in an assignment before an expansion verb", "A='(' gh issue $V 23"],
+    ["a quoted paren in an assignment before an expansion noun", "A='(' gh iss$V close 23"],
+    ["an expansion verb in a double-quoted assignment substitution", `A="$(gh issue $V 23)"`],
+    ["an expansion verb in an assignment substitution after a quoted segment", `A='x'$(gh issue $V 23)`],
+    ["a quoted paren inside a substitution before an expansion verb", `A=$(echo "(" ; gh issue $V 23)`],
+    ["a quoted paren inside a substitution, a close after it", `A=$(echo ")" ; ${CLOSE} 5 --repo o/r)`],
+    ["a quoted close paren ending a substitution early, a close after it", `A=$(echo ")"; ${CLOSE} 5 --repo o/r) ; true`],
+    ["a backtick substitution as an assignment value, an expansion verb after", "A=`cat x` gh issue $V 23"],
+    ["two substitutions in one assignment value, an expansion verb after", "A=$(cat x)$(cat y) gh issue $V 23"],
+    ["a substitution nested in an assignment substitution", "A=$(cat $(gh issue $V 23))"],
+    ["a close printed and piped to a shell inside an idle-looking substitution", `L=$(printf 'gh iss%s close 5 --repo p/y' ue | sh); ${CLOSE} 9 --repo u/x`],
+    ["a nested substitution in a double-quoted assignment, another close after it", `V=close; L="$(echo $(gh issue $V 23))"; ${CLOSE} 5 --repo o/r`],
+    ["a substitution that runs a command outside the read set, another close after it", `L=$(xargs echo); ${CLOSE} 5 --repo o/r`],
+    ["a substitution whose head is a path ending in a read command's name, another close after it", `L=$(./cat x); ${CLOSE} 5 --repo o/r`],
+    ["an idle assignment before an expansion head that was printed", `L=$(printf 'gh iss%s close' ue); $L 5 --repo o/r; ${CLOSE} 9 --repo o/r`],
+    ["an idle assignment before a quoted expansion head", `L=$(printf "gh iss%s close" ue); "$L" 5 --repo o/r; ${CLOSE} 9 --repo o/r`],
+    ["a backtick assignment before an expansion verb", "X=`date`; gh issue $V 23"],
+    ["a backtick body holding a close", `X=\`${CLOSE} 5 --repo o/r\`; true`],
+    ["a backtick substitution beside a close",`L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
+    ["an idle assignment, its value piped to a stdin shell, another close after it", `L=$(cat x); echo "$L" | sh; ${CLOSE} 9 --repo o/r`],
+    ["an idle assignment, its value piped to bash -s, another close after it", `L=$(cat x); echo "$L" | bash -s; ${CLOSE} 9 --repo o/r`],
+    ["an idle assignment, its value piped to a bare shell, no argument", `L=$(date); printf %s "$L" | zsh; ${CLOSE} 9 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+});
+
+// xargs runs a string argument as a command (#4662, round 9), so it is in RUNNERS.
+describe("xargs as a runner", () => {
+  test.each([
+    ["an expansion verb in a string handed to xargs", `echo 5 | xargs "gh issue $V --repo o/r"`],
+    ["an expansion noun in a string handed to xargs", `echo 5 | xargs -I{} "gh iss$V close {} --repo o/r"`],
+    ["an expansion head in a string handed to xargs", `echo 5 | xargs "gh $V close --repo o/r"`],
+    ["an expansion verb handed to xargs after an idle assignment", `L=$(cat x); echo 5 | xargs "gh issue $V"`],
+    ["a literal close piped into xargs gh", `echo 5 | xargs ${CLOSE} --repo o/r`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+  test.each([
+    ["an ordinary xargs", "ls | xargs wc -l"],
+    ["xargs echoing a spaced string", `ls | xargs -I{} echo "a b {}"`],
+    ["an idle assignment before an ordinary xargs", "L=$(cat x); ls | xargs wc -l"],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+});

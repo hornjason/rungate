@@ -198,6 +198,10 @@ interface ShellWord {
   meta: boolean;
   /** Any quote or backslash took part in the word. */
   quoted: boolean;
+  /** Parentheses the shell reads as grouping: unquoted ones, and a `$(` opened and closed inside double quotes. A quoted `(` is text and counts nothing (#4662). */
+  parens: number;
+  /** Index in `text` of the first `$(` the shell would open as a substitution, quoted with double quotes or not; -1 when none. */
+  open: number;
 }
 
 /**
@@ -218,16 +222,20 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   let has = false;
   let meta = false;
   let quoted = false;
+  let parens = 0;
+  let open = -1;
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
     // The one place expansion is decided (#4135): a `$` or backtick anywhere in
     // the word, quoted or not, makes it meta. Every reader tests only `meta`.
-    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted });
+    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open });
     text = "";
     has = false;
     meta = false;
     quoted = false;
+    parens = 0;
+    open = -1;
   };
   const endCommand = () => {
     endWord();
@@ -265,12 +273,24 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     if (c === '"') {
       let j = i + 1;
       let buf = "";
+      let inner = 0;
       while (j < src.length && src[j] !== '"') {
         if (src[j] === "\\" && j + 1 < src.length && '"\\$`'.includes(src[j + 1])) {
           buf += src[j + 1];
           j += 2;
         } else if (src[j] === "\\" && src[j + 1] === "\n") {
           j += 2;
+        } else if (src[j] === "$" && src[j + 1] === "(") {
+          if (open < 0) open = text.length + buf.length;
+          buf += "$(";
+          inner++;
+          parens++;
+          j += 2;
+        } else if (src[j] === ")" && inner > 0) {
+          buf += ")";
+          inner--;
+          parens--;
+          j++;
         } else {
           buf += src[j];
           j++;
@@ -295,6 +315,8 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
       quoted = true;
       continue;
     }
+    if (c === "(") { parens++; if (src[i - 1] === "$" && text.endsWith("$") && open < 0) open = text.length - 1; }
+    if (c === ")") parens--;
     if (/[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
     text += c;
     has = true;
@@ -472,10 +494,98 @@ function wordsMentionClose(src: string, depth: number, runs = true): boolean {
  * only the head.
  */
 const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
-  "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel"]);
+  "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
 function runsItsArguments(words: ShellWord[]): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
+}
+
+
+/**
+ * The words of a simple command that are the command itself (#4662). The
+ * tokenizer does not group `$(...)` or `(...)`, so `L=$(cat x)` arrives as the
+ * words `L=$(cat` and `x)`, and `(echo hi)` as `(echo` and `hi)`. Read as a
+ * command head, the first is an expansion and the second an expansion argument,
+ * which refused commands that name no issue verb. Leading assignments, with any
+ * substitution they open, are not the command; a subshell's parentheses are not
+ * part of its words. Everything after the head is still read word for word.
+ */
+function headCommands(words: ShellWord[]): ShellWord[][] {
+  // Each leading assignment's own substitution body is a command too, read as
+  // one: `A=$(gh issue $V 23)` runs gh. Only an unquoted `$(` opens one.
+  const bodies: ShellWord[][] = [];
+  let unreadable = false;
+  let i = 0;
+  while (i < words.length && ASSIGNMENT.test(words[i].text)) {
+    const w = words[i++];
+    // `open` is where the tokenizer saw the shell open a substitution, quoted
+    // with double quotes or not; `parens` counts only the parentheses the shell
+    // reads as grouping, so a quoted `(` never keeps a body open.
+    // A backtick, or a substitution inside a substitution, is not read: the
+    // head check refuses it, as it did before this change (`unreadable`).
+    // An idle one (`X=\`date\``: a plain read command, no close) is no refusal:
+    // it read none before this change.
+    if (/`/.test(w.text)) {
+      let text = w.text;
+      while ((text.match(/`/g) ?? []).length % 2 === 1 && i < words.length) text += " " + words[i++].text;
+      if (!idleBacktickAssignment(text)) unreadable = true;
+      continue;
+    }
+    if (w.open < 0) continue;
+    if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
+    let depth = w.parens;
+    if (depth <= 0) {
+      // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
+      // its text is a command line, read as one.
+      const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
+      if (/`|\$\(/.test(inner)) unreadable = true;
+      for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
+      continue;
+    }
+    const body: ShellWord[] = [withText(w, w.text.slice(w.open + 2))];
+    let cur: ShellWord | undefined;
+    while ((cur = words[i++])) {
+      depth += cur.parens;
+      if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
+      body.push(cur);
+    }
+    if (body.some(b => /`|\$\(/.test(b.text))) unreadable = true;
+    bodies.push(body.filter(b => b.text !== "" || b.quoted));
+  }
+  // Two expansion words read as an expansion head and noun: the caller refuses.
+  if (unreadable) bodies.push([{ text: "$X", meta: true, quoted: false, parens: 0, open: -1 }, { text: "$X", meta: true, quoted: false, parens: 0, open: -1 }]);
+  return [commandProper(words.slice(i)), ...bodies];
+}
+
+/** `NAME=\`cmd\`` or `NAME="\`cmd\`"` whose body is plain read commands holding no close and no expansion. */
+function idleBacktickAssignment(text: string): boolean {
+  const m = text.match(/^([A-Za-z_][A-Za-z0-9_]*)=("?)`([^`"'$\\]*)`\2$/);
+  if (!m || EFFECTIVE_VARS.test(m[1])) return false;
+  const inner = m[3];
+  return !(CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) && onlyReadCommands(inner);
+}
+
+function commandProper(out: ShellWord[]): ShellWord[] {
+  let subshell = false;
+  while (out.length && /^\(+$/.test(out[0].text)) { out.shift(); subshell = true; }
+  if (out.length && /^\(+/.test(out[0].text)) {
+    subshell = true;
+    out[0] = unparen(out[0], /^\(+/);
+  }
+  if (subshell && out.length && /\)+$/.test(out[out.length - 1].text)) {
+    out[out.length - 1] = unparen(out[out.length - 1], /\)+$/);
+  }
+  return out.filter(w => w.text !== "" || w.quoted);
+}
+
+/** A word with the parentheses `strip` matches taken off; still an expansion only if what is left spells one. */
+function unparen(w: ShellWord, strip: RegExp): ShellWord {
+  return withText(w, w.text.replace(strip, ""));
+}
+
+/** The same word with other text: an expansion only if the text left still spells one. */
+function withText(w: ShellWord, text: string): ShellWord {
+  return { ...w, text, meta: w.meta && (w.quoted || /[$`*?[{]|^[~#]/.test(text)) };
 }
 
 /**
@@ -491,22 +601,24 @@ function commandMentionsClose(words: ShellWord[], headRuns = true): boolean {
   // slot one after the noun `issue` (`gh issue $V 23`): flags before them are
   // stepped over, so `gh --repo a/b $V 23` is read too. A command word that is
   // an expansion and no path (`$G`) may be gh itself.
-  const head = texts[0] ?? "";
-  // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
-  const headBase = head.split("/").pop() ?? "";
-  if (headRuns && (headBase === "gh" || (words[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
-    let noun: string | undefined;
-    for (let i = 1; i < words.length; i++) {
-      const f = readGhFlag(words, i);
-      if (f === "help" || (f && "bad" in f)) continue;
-      if (f) { i = f.next; continue; }
-      if (noun === undefined) {
-        if (words[i].meta) return true;
-        noun = words[i].text;
-        continue;
+  for (const cmd of headCommands(words)) {
+    const head = cmd[0]?.text ?? "";
+    // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
+    const headBase = head.split("/").pop() ?? "";
+    if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
+      let noun: string | undefined;
+      for (let i = 1; i < cmd.length; i++) {
+        const f = readGhFlag(cmd, i);
+        if (f === "help" || (f && "bad" in f)) continue;
+        if (f) { i = f.next; continue; }
+        if (noun === undefined) {
+          if (cmd[i].meta) return true;
+          noun = cmd[i].text;
+          continue;
+        }
+        if (noun === "issue" && cmd[i].meta) return true;
+        break;
       }
-      if (noun === "issue" && words[i].meta) return true;
-      break;
     }
   }
   // github-op's --state (or any value) supplied by an expansion, quoted or not.
@@ -644,6 +756,75 @@ export function blankProseArguments(command: string): string {
       : whole);
 }
 
+/** Variables that change which account, repository or program a later `gh` uses, so no assignment to one is idle. */
+const EFFECTIVE_VARS = /^(?:GH_|GITHUB_|PATH$|HOME$|XDG_|BASH_ENV$|ENV$|LD_|DYLD_)/;
+
+/**
+ * #4662: every substitution in the command is the whole right-hand side of an
+ * assignment that stands alone (`L=$(cat x)`, `L="$(cat x)"`), holds no close,
+ * and assigns a variable that changes nothing gh reads. The close, if any, is
+ * then another command of the line, and the word reader places its target:
+ * a `$L` in it is refused there as not literal. A backtick, a `${`, an
+ * unbalanced `$(`, a substitution in any other position, or one that holds a
+ * close is not idle, and keeps the refusal.
+ */
+/** Commands that print or measure and run nothing they are given as text: the only heads an idle substitution may hold. */
+const READ_COMMANDS = new Set(["cat", "head", "tail", "date", "ls", "echo", "printf", "wc", "pwd", "basename", "dirname", "grep", "sort",
+  "uniq", "tr", "cut", "jq", "stat", "readlink", "whoami", "hostname", "id", "uname", "test", "["]);
+
+/**
+ * The detector cannot see what a subprocess runs (`printf 'gh iss%s close 5' ue | sh`,
+ * a nested `$(...)`), so a substitution body is idle only when it is plain
+ * commands from READ_COMMANDS: no nested substitution, no shell or runner in
+ * the pipeline, no expansion in a command head (#4662).
+ */
+function onlyReadCommands(inner: string): boolean {
+  if (/`|\$\(|\$\{/.test(inner)) return false;
+  const commands = tokenizeShell(inner, false);
+  if (!commands) return false;
+  return commands.every(words => {
+    const head = words.find(w => !ASSIGNMENT.test(w.text));
+    return !!head && !head.meta && READ_COMMANDS.has(head.text);
+  });
+}
+
+function onlyIdleAssignments(command: string): boolean {
+  if (/`|\$\{/.test(command)) return false;
+  let from = 0;
+  for (;;) {
+    const at = command.indexOf("$(", from);
+    // An assignment is idle only if no command of the line has an expansion
+    // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
+    // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
+    // runs what the substitution printed, with or without arguments.
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(runsItsArguments));
+    let depth = 0;
+    let end = -1;
+    // Quote-aware: a paren in quotes or after a backslash is text, so it
+    // neither ends the body early nor keeps it open.
+    let quote = "";
+    for (let i = at + 1; i < command.length; i++) {
+      const ch = command[i];
+      if (quote === "'") { if (ch === "'") quote = ""; continue; }
+      if (ch === "\\") { i++; continue; }
+      if (quote === '"') { if (ch === '"') quote = ""; continue; }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")" && --depth === 0) { end = i; break; }
+    }
+    if (end < 0) return false;
+    const lead = command.slice(0, at);
+    const before = lead.slice(Math.max(...[";", "|", "&", "\n"].map(s => lead.lastIndexOf(s))) + 1);
+    const after = command.slice(end + 1).match(/^[^;|&\n]*/)?.[0] ?? "";
+    const name = before.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
+    if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
+    const inner = command.slice(at + 2, end);
+    if (CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) return false;
+    if (!onlyReadCommands(inner)) return false;
+    from = end + 1;
+  }
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
@@ -669,7 +850,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
-  if (/\$\(|`|\$\{/.test(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  if (/\$\(|`|\$\{/.test(command) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary
