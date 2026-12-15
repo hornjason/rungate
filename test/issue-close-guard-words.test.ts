@@ -499,9 +499,25 @@ describe("#4697: a path argument closes nothing", () => {
 
   test.each([
     ["a --body-file path holding the word", `gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
-    ["the same inside a subshell, with a label", `(cd /x/rungate && gh issue create --title 'x' --label 'engine' --body-file /x/ops/rg-${WORD}-guard-shell-function.md)`],
+    ["a plain command beside another plain settled command", `gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md && gh issue view 5 --repo o/r`],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  // Allow-list rule: a head that is not a plain unquoted `gh issue <verb>` keeps the line reading as on main (round 6).
+  test.each([
+    ["a subshell with a cd before gh", `(cd /x/rungate && gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md)`],
+    ["a cd before gh", `cd /x && gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
+    ["a PATH assignment in front of gh (round 5, :955)", `PATH=/x:$PATH gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["an exported PATH, then gh (round 5, :955)", `export PATH=/x:$PATH; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with a quoted name (round 5, :953)", `function 'gh' { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with an escaped name (round 5, :953)", `g\\h() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a head that is an expansion, beside a settled decoy (round 5, :1)", `gh issue create --title x --body-file /x/rg-${WORD}-guard.md; $GH issue ${WORD} 5 --repo o/r`],
+    ["a quoted gh head", `"gh" issue view 5 --body-file /x/rg-${WORD}-guard.md`],
+    ["a path-spelled gh head", `/tmp/gh issue view 5 --body-file /x/rg-${WORD}-guard.md`],
+    ["a quoted noun", `gh "issue" view 5 --body-file /x/rg-${WORD}-guard.md`],
+  ])("allow-list: %s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
   });
 
   test.each([

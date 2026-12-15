@@ -482,6 +482,15 @@ function isSettledGh(words: ShellWord[], env: NodeJS.ProcessEnv): boolean {
   return read.kind === "other" && read.settled === true;
 }
 
+/** Every simple command is `gh issue <verb other than close>` with a literal, unquoted head, noun and verb (#4697 round 6). */
+function allPlainSettledGh(command: string, env: NodeJS.ProcessEnv): boolean {
+  const commands = tokenizeShell(command);
+  if (!commands || commands.length === 0) return false;
+  const plain = (w: ShellWord | undefined, text: string) => w !== undefined && !w.meta && !w.quoted && w.text === text;
+  return commands.every(words => plain(words[0], "gh") && plain(words[1], "issue") &&
+    words[2] !== undefined && !words[2].meta && !words[2].quoted && words[2].text !== "close" && isSettledGh(words, env));
+}
+
 /** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
 function readOpClose(words: ShellWord[], at: number): CommandRead {
   const flags = new Map<string, string>();
@@ -949,13 +958,10 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   const found = collectCloses(command, env, 0, skipComments);
   if (found.problem) return ambiguous(`${found.problem}`);
   // Every command that mentioned a close was a gh command reading as another subcommand (a path or a flag value holding the word): nothing closes (#4697).
-  // A line that defines `gh` (`function gh {`, `gh () {`, `alias gh=`) shadows the binary the settled skip trusts by its literal head.
-  const shadowsGh = /(?:^|[\s;&|(){])(?:function\s+gh(?![\w.:-])|gh\s*\(|alias\s+gh=)/.test(command);
-  if (found.closes.length === 0 && found.unresolved === 0 && found.others > 0 &&
-    !shadowsGh &&
-    // The settled commands are the only ones that mention a close: a decoy beside a close the first gate reads
-    // inside a runner's string (`ssh h "g''h issue c''lose 5"`) must not switch the guard off.
-    !wordsMentionClose(command, 0, true, words => isSettledGh(words, env))) return { kind: "none" };
+  // Round 6 allow-list: `none` only when every simple command of the line is a plain unquoted `gh issue <non-close verb>`.
+  // Anything that could change what `gh` resolves to (an assignment, `export`, `PATH`, `alias`, `function`, `eval`, a definition,
+  // a subshell, an expansion or a quote in a head) is not such a command, so it keeps reading `ambiguous` as on main.
+  if (found.closes.length === 0 && found.unresolved === 0 && found.others > 0 && allPlainSettledGh(command, env)) return { kind: "none" };
   if (found.closes.length !== 1 || found.unresolved > 0) {
     return ambiguous(
       found.closes.length > 1
