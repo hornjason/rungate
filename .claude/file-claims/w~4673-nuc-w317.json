@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4673-nuc-w317",
+      "paths": [
+        "lib/hook-scopes.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-filing-hooks-paired.test.ts"
+      ],
+      "issue": 4673
+    }
+  ]
+}
