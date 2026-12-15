@@ -105,8 +105,8 @@ export function missingDependencies(packageRoot: string): string[] {
 
 /**
  * The bunx temp install holding `packageRoot` (a path segment
- * `bunx-<uid>-rungate@<tag>`), cut at that segment so nothing above or below
- * it is named, or null outside one. #4729: bunx keys its temp install by
+ * `bunx-<uid>-rungate@<tag>`), cut at that segment so nothing below it
+ * (node_modules/rungate) is named, or null outside one. #4729: bunx keys its temp install by
  * name and tag, so a re-run finds the torn directory and does not install
  * again. A segment walk, not a regex over the whole path.
  */

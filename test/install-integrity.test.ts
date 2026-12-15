@@ -193,6 +193,11 @@ describe("#2479: the install is checked before a command runs", () => {
     expect(msg).toContain(`rm -rf '${dir}'`);
   });
 
+  test("#4729: a single quote in the temp path is escaped for a POSIX shell in the rm line", () => {
+    const msg = incompleteInstallMessage("/tmp/it's/bunx-501-rungate@latest/node_modules/rungate", ["zod"]);
+    expect(msg).toContain("rm -rf '/tmp/it'\\''s/bunx-501-rungate@latest'");
+  });
+
   test("#4729: outside a bunx temp install the message is today's text, with no rm line", () => {
     const msg = incompleteInstallMessage("/x/node_modules/rungate", ["zod", "@octokit/rest"]);
     expect(msg).not.toContain("rm -rf");
