@@ -263,7 +263,7 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   const criteria: string[] = [];
   // `SC-` is required, not decorative. The old pattern's `|.+` branch made
   // every `- [ ]` line qualify, so the prefix tested nothing.
-  const line = /^\s*-\s*\[[ xX]\]\s*(.+)$/gm;
+  const line = /^\s*[-*+]\s*\[[ xX]\]\s*(.+)$/gm;
   let m: RegExpExecArray | null;
   while ((m = line.exec(section)) !== null) {
     const text = m[1]!.trim();

@@ -212,6 +212,11 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(code).not.toContain("SC-9");
   });
 
+  test("extractSuccessCriteria owes '*' and '+' bulleted checkbox criteria, not only '-'", () => {
+    const body = "## Success Criteria\n\n- [ ] SC-1: a\n* [ ] SC-2: b\n+ [x] SC-3: c\n";
+    expect(extractSuccessCriteria(body).entries.map(e => e.id)).toEqual(["SC-1", "SC-2", "SC-3"]);
+  });
+
   test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
     expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
     expect(criterionEntry("SC-12: plain").id).toBe("SC-12");
