@@ -15,8 +15,9 @@
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> --again \
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>"
  *
- * `--again` (#4455) posts one more reply, `<Word>: <reason>`, on a finding thread that is
- * already answered and still open: the pointer a ruling asks for. The word check is the
+ * `--again` (#4455) posts one more reply, `<Word>: <reason>`, on an open finding thread that owes
+ * none, answered or not (a finding whose cited line a commit removed owes none, so its first reply takes
+ * `--again` too): the pointer a ruling asks for. The word check is the
  * plain call's. It refuses, posting nothing, when the thread still owes (drop `--again`),
  * is resolved, is not a finding thread or is unknown, or when it comes with `--split` or
  * `--list`; after the post it reads the threads again and exits non-zero unless the thread
@@ -633,7 +634,7 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
 }
 
 /**
- * `--again` (#4455): one more reply on a finding thread that is answered and still open. The word check is the
+ * `--again` (#4455): one more reply on an open finding thread that owes none, answered or not. The word check is the
  * plain call's; the thread must be open, must be a finding thread, and must owe nothing (the caller has found it
  * owes none). After the post the threads are read again, and the call fails unless the thread holds one more
  * person's reply with exactly that body.
@@ -709,7 +710,7 @@ export function main(argv: string[]): number {
     return refuse(
       known
         ? `thread ${args.thread} owes no reply, so nothing is posted. List the threads that do: rungate ai-review-reply --list. ` +
-          "One more reply on a finding thread that is answered and still open takes --again; " +
+          "--again posts a reply on any open finding thread that owes none, answered or not, such as a finding whose cited line a commit removed; " +
           "a finding split into its own issue takes --split <N>, on a thread that is already answered too."
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads that owe: rungate ai-review-reply --list`,
     );
