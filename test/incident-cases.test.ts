@@ -270,6 +270,11 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     expect(app.join("\n")).toContain("an agent account");
   });
 
+  test("#4669: a commit with no committer account is refused, not passed over", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ committerLogin: null })]);
+    expect(p.join("\n")).toContain("committed by no GitHub account");
+  });
+
   test("the record is read from GitHub's reply through an injected runner, and a failed read is null", () => {
     const calls: string[][] = [];
     const reply = JSON.stringify({ commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
@@ -1140,7 +1145,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
   const PARENT = "c".repeat(40);
   // `gh api` as the live check asks it: the commit reading goes to `reply`; the parent sha and the case set at a ref are answered here.
   const casesAt = (atCommit: string | null, atParent: string | null) => (args: string[]): string | null => {
-    if (args.includes(".parents[0].sha")) return PARENT;
+    if (args.some(a => a.includes(".parents"))) return PARENT;
     const url = args[1] ?? "";
     if (!url.includes("/contents/")) return null;
     const who = url.endsWith(`ref=${PARENT}`) ? atParent : atCommit;
@@ -1196,13 +1201,13 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     expect(other.code).toBe(DRIFT_EXIT);
     expect(other.err).toContain("not \"hornjason\"");
     // The row is not in the set at the commit at all.
-    expect(run(projectWith([recorded()]), () => live(), (args: string[]) => (args.includes(".parents[0].sha") ? PARENT : (args[1] ?? "").includes("/contents/") ? JSON.stringify({ cases: [] }) : null)).code).toBe(DRIFT_EXIT);
+    expect(run(projectWith([recorded()]), () => live(), (args: string[]) => (args.some(a => a.includes(".parents")) ? PARENT : (args[1] ?? "").includes("/contents/") ? JSON.stringify({ cases: [] }) : null)).code).toBe(DRIFT_EXIT);
   });
 
   test("#4669: a record that names no confirmedBy cannot be compared, and a failed contents read is UNMEASURED", () => {
     const bare = { ...recorded(), confirmedBy: undefined } as unknown as ConfirmationRecord;
-    expect(run(projectWith([bare]), () => live()).code).toBe(DRIFT_EXIT);
-    const noRead = (args: string[]): string | null => { if (args.includes(".parents[0].sha")) return PARENT; if ((args[1] ?? "").includes("/contents/")) throw new Error("HTTP 502"); return null; };
+    expect(run(projectWith([bare]), () => live()).err).toContain("names no causedBy, fixedBy and confirmedBy");
+    const noRead = (args: string[]): string | null => { if (args.some(a => a.includes(".parents"))) return PARENT; if ((args[1] ?? "").includes("/contents/")) throw new Error("HTTP 502"); return null; };
     const r = run(projectWith([recorded()]), () => live(), noRead);
     expect(r.code).toBe(UNMEASURED_EXIT);
     expect(r.err).toContain("UNMEASURED");

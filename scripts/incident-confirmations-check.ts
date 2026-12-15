@@ -122,8 +122,8 @@ export function confirmationWriteProblems(recorded: readonly Reading[], run: Run
     let after: string | null | undefined;
     let before: string | null | undefined;
     try {
-      const parent = run(["api", `repos/${REPO}/commits/${rec.commit}`, "--jq", ".parents[0].sha"]).trim();
-      if (!/^[0-9a-f]{40}$/.test(parent)) throw new Error("no parent sha");
+      const parent = run(["api", `repos/${REPO}/commits/${rec.commit}`, "--jq", "if (.parents | length) == 1 then .parents[0].sha else \"not one parent\" end"]).trim();
+      if (!/^[0-9a-f]{40}$/.test(parent)) throw new Error("not exactly one parent");
       after = confirmedByAt(rec.commit, rec.causedBy, rec.fixedBy, run);
       before = confirmedByAt(parent, rec.causedBy, rec.fixedBy, run);
     } catch {

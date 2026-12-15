@@ -226,7 +226,9 @@ export function confirmationProblems(
     } else if (isAgentLogin(rec.authorLogin)) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin}, an agent account`);
     }
-    if (rec.committerLogin !== null && isAgentLogin(rec.committerLogin)) {
+    if (typeof rec.committerLogin !== "string") {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} was committed by no GitHub account, so who committed it is not shown`);
+    } else if (isAgentLogin(rec.committerLogin)) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was committed by ${rec.committerLogin}, an agent account`);
     }
     if (rec.verified !== true || rec.reason !== "valid") {
