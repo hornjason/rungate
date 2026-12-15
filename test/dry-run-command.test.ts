@@ -16,7 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { ADR_TEMPLATE_PATH, DRY_RUN_COMMAND_PATH, processFiles } from "../lib/scaffold/process-files";
+import { ADR_TEMPLATE_PATH, DRY_RUN_COMMAND_PATH, processFiles, renderedCopyProblem } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps } from "../lib/scaffold/write-steps";
 
 const PATH = join(import.meta.dir, "..", ".claude", "commands", "dry-run.md");
@@ -238,8 +238,9 @@ describe("SC-2746: rungate scaffold installs the dry-run command and the ADR tem
 
   test("this repository's copies are the rendered ones", () => {
     const [command, template] = processFiles(true);
-    const ours = readFileSync(join(import.meta.dir, "..", DRY_RUN_COMMAND_PATH), "utf-8").replace(/^generated-sha: .*\n/m, "");
-    expect(ours).toBe(command.content!);
+    const ours = readFileSync(join(import.meta.dir, "..", DRY_RUN_COMMAND_PATH), "utf-8");
+    expect(renderedCopyProblem(DRY_RUN_COMMAND_PATH, ours, join(import.meta.dir, ".."))).toBeNull();
+    expect(command.content).toBeTruthy();
     expect(readFileSync(join(import.meta.dir, "..", ADR_TEMPLATE_PATH), "utf-8")).toBe(template.content!);
   });
 
