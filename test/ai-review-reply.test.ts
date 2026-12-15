@@ -659,6 +659,25 @@ describe("ai-review-reply --again (#4455)", () => {
     expect(r.out).toContain("--again");
   });
 
+  test("the refusal says --again takes any open finding thread that owes none, answered or not (#4718)", () => {
+    const r = run(["--thread", "T0", ...pointer], { threads: answered, echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("answered or not");
+  });
+
+  test("--again posts a first reply on an open, unanswered finding thread that owes none (its cited line is gone), and the re-read shows one reply and no owing thread (#4718)", () => {
+    const low: Fixture[] = [{ title: "Finding the author fixed", key: GONE_KEY }];
+    const fixedPointer = ["--word", "Fixed", "--reason", "each entry is now a JSON array"];
+    const r = run(["--thread", "T0", "--again", ...fixedPointer], { threads: low, echoPost: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.id).toBe("T0");
+    expect(r.body).toBe("Fixed: each entry is now a JSON array");
+    expect(r.out).toContain("the thread owes none");
+  });
+
   test("an owing thread with --again is refused unposted: drop --again", () => {
     const r = run(["--thread", "T1", "--again", ...pointer], { threads: answered, echoPost: true });
     expect(r.code).not.toBe(0);

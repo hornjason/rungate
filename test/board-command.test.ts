@@ -14,7 +14,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { bunxInvocations, CLI_COMMANDS } from "../lib/cli-commands";
-import { BOARD_COMMAND_PATH, processFiles } from "../lib/scaffold/process-files";
+import { BOARD_COMMAND_PATH, processFiles, renderedCopyProblem } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps } from "../lib/scaffold/write-steps";
 
 const ROOT = join(import.meta.dir, "..");
@@ -105,8 +105,9 @@ describe("SC-2791: rungate scaffold installs /board, which reads the repository 
   test("this repository's copy is the rendered one, and it too names no repository", () => {
     const ours = processFiles(true).find(f => f.path === BOARD_COMMAND_PATH);
     expect(ours?.content, "processFiles renders no /board").toBeTruthy();
-    const onDisk = readFileSync(join(ROOT, BOARD_COMMAND_PATH), "utf-8").replace(/^generated-sha: .*\n/m, "");
-    expect(onDisk).toBe(ours!.content!);
+    const copy = readFileSync(join(ROOT, BOARD_COMMAND_PATH), "utf-8");
+    expect(renderedCopyProblem(BOARD_COMMAND_PATH, copy, ROOT)).toBeNull();
+    const onDisk = copy.replace(/^generated-sha: .*\n/m, "");
     expect(onDisk).toContain("bun bin/rungate.ts work-status");
     expect(namesAnotherRepository(onDisk)).toEqual([]);
   });
