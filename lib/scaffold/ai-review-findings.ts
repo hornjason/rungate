@@ -348,7 +348,28 @@ export type CitedLines = ((file: string) => readonly string[] | null) & {
   atHead?: (file: string) => readonly string[] | null;
   /** The head and base commits those two readers read, for the ledger row. */
   revisions?: { head: string | null; base: string | null };
+  /**
+   * #4689: the 12-hex digest (`findingId`) of the key a finding's thread is posted under, or `null` for a
+   * finding with no key. Supplied by `productionSuppression` (it reads the checkout's line text, as the
+   * poster does); absent is "no reader". Not imported here: this module is copied alone by mutation batteries.
+   */
+  digestOf?: (finding: unknown) => string | null;
 };
+
+/**
+ * #4689: how a per-finding detail line names its finding: the gate's own number (0-based over the findings
+ * left after repeat suppression, which is NOT a `--key` position) and the digest `ai-review-reply --key`
+ * takes unchanged. A finding with no readable key prints `digest UNMEASURED`, never an empty digest.
+ */
+export function findingLabel(i: number, item: unknown, citedLines: CitedLines | null): string {
+  let digest: string | null = null;
+  try {
+    digest = citedLines?.digestOf?.(item) ?? null;
+  } catch {
+    digest = null;
+  }
+  return `finding ${i} (digest ${digest !== null && /^[0-9a-f]{12}$/.test(digest) ? digest : "UNMEASURED"})`;
+}
 
 /**
  * One finding's population verdict (#1883). The count is the output of the
@@ -3360,15 +3381,16 @@ function readPayload(
   const kept = list.filter((_, i) => repeatOf[i] === null);
 
   kept.forEach((item, i) => {
+    const label = findingLabel(i, item, citedLines);
     if (item === null || typeof item !== "object" || Array.isArray(item)) {
       reasons.push("FINDING_NOT_AN_OBJECT");
-      detail.push(`finding ${i} is not an object`);
+      detail.push(`${label} is not an object`);
       return;
     }
     const finding = item as Record<string, unknown>;
     if (!(AI_REVIEW_SEVERITY_KEY in finding)) {
       reasons.push("SEVERITY_ABSENT");
-      detail.push(`finding ${i} carries no '${AI_REVIEW_SEVERITY_KEY}'`);
+      detail.push(`${label} carries no '${AI_REVIEW_SEVERITY_KEY}'`);
       return;
     }
     const severity = finding[AI_REVIEW_SEVERITY_KEY];
@@ -3376,7 +3398,7 @@ function readPayload(
     if (blocks === null) {
       reasons.push("SEVERITY_UNRECOGNISED");
       detail.push(
-        `finding ${i} has severity ${JSON.stringify(severity)}, which the contract ` +
+        `${label} has severity ${JSON.stringify(severity)}, which the contract ` +
           `does not declare (${Object.keys(AI_REVIEW_SEVERITIES).join(", ")})`,
       );
       return;
@@ -3392,7 +3414,7 @@ function readPayload(
       if (missing.length > 0) {
         reasons.push("BLOCKING_FINDING_INCOMPLETE");
         detail.push(
-          `finding ${i} blocks (severity ${JSON.stringify(severity)}) and carries no ` +
+          `${label} blocks (severity ${JSON.stringify(severity)}) and carries no ` +
             `${missing.join(", ")}. A blocking finding that names no code is not a ` +
             `finding a maintainer can act on or refute, and the contract the ` +
             `reviewer was given requires every field on every finding`,
@@ -3421,7 +3443,7 @@ function readPayload(
         if (typeof declared !== "string") {
           reasons.push("BLOCKING_FINDING_INCOMPLETE");
           detail.push(
-            `finding ${i} blocks and declares a non-string ` +
+            `${label} blocks and declares a non-string ` +
               `'${AI_REVIEW_FINDING_FIELDS.file}' (${typeof declared}). A path that is not a ` +
               `string cannot be compared to the changed-file list, and a comparison that ` +
               `cannot be made is not a finding that is pre-existing`,
@@ -3436,7 +3458,7 @@ function readPayload(
         // the direction this stage is allowed to be wrong in.
         if (scoped === "UNDECIDABLE") {
           detail.push(
-            `finding ${i} declares ${JSON.stringify(declared)}, which could not be read as a ` +
+            `${label} declares ${JSON.stringify(declared)}, which could not be read as a ` +
               `repository path, so it could not be compared to the changed-file list. It ` +
               `keeps blocking: undecidable is not pre-existing`,
           );
@@ -3448,7 +3470,7 @@ function readPayload(
           // anybody asks of one.
           preExisting.push(item);
           detail.push(
-            `finding ${i} is Pre-existing: it names ${JSON.stringify(
+            `${label} is Pre-existing: it names ${JSON.stringify(
               finding[AI_REVIEW_FINDING_FIELDS.file],
             )}, which this pull request does not touch. It is reported and does not block — ` +
               `ai-review reads the merge ref, so a defect already on the base branch is ` +
@@ -3468,7 +3490,7 @@ function readPayload(
         demoted += 1;
         pastEnd.push(item);
         detail.push(
-          `finding ${i} cites line ${past.line} of ${JSON.stringify(
+          `${label} cites line ${past.line} of ${JSON.stringify(
             finding[AI_REVIEW_FINDING_FIELDS.file],
           )}, which has ${past.count} line(s) in the tree the reviewer read. A line that does ` +
             `not exist cannot be located, so it is reported and does not block. Whether the ` +
@@ -3544,7 +3566,7 @@ function readPayload(
             demoted += 1;
             identifierDemoted.push(item);
             detail.push(
-              `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+              `${label} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
                 `reviewer read AND at the base ref, and none of them is in either; the reviewer ` +
                 `marked it an existence claim and the verifier group voted it not real ` +
                 `(${decision.reason}). It is reported and does not block (CRC-B4, #3717)`,
@@ -3552,7 +3574,7 @@ function readPayload(
             return;
           }
           detail.push(
-            `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+            `${label} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
               `reviewer read AND at the base ref, and none of them is in either. Two mechanical ` +
               `readings agree, and it still blocks: ` +
               (decision !== undefined
@@ -3564,10 +3586,10 @@ function readPayload(
           );
         } else detail.push(
           baseReading.kind === "present"
-            ? `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+            ? `${label} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
                 `reviewer read, and at the base ref some of them occur: this pull request removed ` +
                 `them, so the finding is about the diff and still blocks`
-            : `finding ${i} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
+            : `${label} cites ${named} in ${JSON.stringify(identifiers.file)} at the head the ` +
                 `reviewer read, and none of them is there; the base could not be read ` +
                 `(${baseReading.kind === "unmeasured" ? baseReading.why : "fewer readings than the demotion floor"}), so it is UNMEASURED whether this pull request removed them ` +
                 `and the finding still blocks`,
@@ -3575,7 +3597,7 @@ function readPayload(
       }
       if (identifiers.kind === "unmeasured") {
         detail.push(
-          `finding ${i} declares cited identifiers and the pre-check is UNMEASURED: ${identifiers.why}. ` +
+          `${label} declares cited identifiers and the pre-check is UNMEASURED: ${identifiers.why}. ` +
             `It keeps blocking: an unreadable head is not an absent identifier`,
         );
       }
@@ -3606,7 +3628,7 @@ function readPayload(
       if (unrun !== null) {
         demoted += 1;
         detail.push(
-          `finding ${i} claims a test outcome, and no test ran: ${JSON.stringify(unrun)}. The ` +
+          `${label} claims a test outcome, and no test ran: ${JSON.stringify(unrun)}. The ` +
             `review job executes no test command, so this is an inference from reading the ` +
             `source and not an observation. It is reported and does not block`,
         );
@@ -3627,7 +3649,7 @@ function readPayload(
         if (split.demote) {
           demoted += 1;
           detail.push(
-            `finding ${i} is held by an open issue: ${split.reason}. It is reported and does not block ` +
+            `${label} is held by an open issue: ${split.reason}. It is reported and does not block ` +
               `while that issue is open, and blocks again when it closes (CRC-N4, #3891)`,
           );
           return;
@@ -3636,7 +3658,7 @@ function readPayload(
         // reply names its thread. Say why, in the gate's own words, so the
         // shepherd can fix the reply or ask for a ruling.
         if (split.splitReplied === true) {
-          detail.push(`finding ${i} was not split: ${split.reason}`);
+          detail.push(`${label} was not split: ${split.reason}`);
         }
       }
       blocking.push(item);

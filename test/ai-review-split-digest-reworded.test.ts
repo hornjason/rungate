@@ -114,7 +114,7 @@ describe("#4634: the split gate puts a reworded re-raise to the verifier against
     const r = readAiReviewFindings(payload, undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, lineText, confirming(everything)));
     expect(r.outcome).toBe("CLEAN");
     const shown = r.detail.join("\n");
-    round8.forEach((_, i) => expect(shown).toContain(`finding ${i} is held by an open issue`));
+    round8.forEach((_, i) => expect(shown).toContain(`finding ${i} (digest UNMEASURED) is held by an open issue`));
     // and the same ballots on main's reading: findings 1-3 are held only through the digest
     for (const f of [om1, om2, om3]) {
       const d = decide(text, f, confirming(everything));
