@@ -117,6 +117,8 @@ const ON = { RUNGATE_REQUIRE_CLOSING_REF: "true" };
  * keeps testing what it names; the one case about an ABSENT total passes
  * `RAW` so nothing is filled in.
  */
+/** ADR-053: the section a body needs so a missing review does not refuse it. */
+const REVIEW_SECTION = "\n\n## Pre-PR review\n\nNothing to fix.\n";
 const RAW = Symbol("raw");
 function withTotal(payload: string): string {
   try {
@@ -140,6 +142,10 @@ function withTotal(payload: string): string {
         ...(Array.isArray(p.files) ? { filesTotal: p.files.length } : {}),
         ...p,
         commits,
+        // ADR-053: a missing review section refuses, so every case carries one unless it is about
+        // that section and says `bareReview`; the flag is not part of the payload.
+        bareReview: undefined,
+        ...(typeof p.body === "string" && p.bareReview !== true ? { body: `${p.body}${REVIEW_SECTION}` } : {}),
       });
     }
   } catch {
@@ -633,7 +639,7 @@ describe("SC-2737: every pull request closes an issue that names a criterion", (
     const base = {
       headRefName: "chore/no-issue-branch",
       number: 1971,
-      body: "Fixes #1962\n",
+      body: `Fixes #1962\n${REVIEW_SECTION}`,
       closingIssuesReferences: nodes,
       closingIssuesTotal: 1,
       commits: [],
@@ -1764,7 +1770,7 @@ describe("SC-2820: a pull request carrying a proposed ADR with a plan is refused
   // can be refused, so a list cut short at 100 matters only when one of those
   // sits outside it. A large pull request with none is not held up.
   const base = (files: Array<{ path: string; changeType?: string }>) =>
-    ({ number: 42, body: "Fixes #7", files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN, title: "fix: a thing", headRefName: "chore/no-issue-branch" });
+    ({ number: 42, body: `Fixes #7${REVIEW_SECTION}`, files, closingIssuesReferences: [closes(7)], closingIssuesTotal: 1, commits: [], commitsTotal: 0, author: HUMAN, title: "fix: a thing", headRefName: "chore/no-issue-branch" });
   const CODE_ONLY = [{ path: "lib/x.ts", changeType: "MODIFIED" }];
 
   test("a list cut short, or with no total, is not refused when no ADR in the checkout is proposed or accepted with a plan", () => {
@@ -2092,22 +2098,25 @@ describe("SC-2827: closing-references passes a dependency bump the update bot op
 });
 
 /**
- * #3193 and #3129, ADR-033 decisions 1 to 3: closing-references reads the body
- * for the project's test command with its output, and for a `Pre-PR review`
- * section, and names each one that is missing. Decision 2: it annotates and
- * never refuses, so every case below asserts the exit code beside the
- * annotation. What counts as each artefact is `test/pre-pr-evidence.test.ts`'s;
- * these cases are about the wiring: the warning's fixed prefix, the command read
- * from the checkout, the review read even when the command is not, and the exit.
+ * #3193 and #3129, ADR-033 decisions 1 to 3, and ADR-053: closing-references
+ * reads the body for the project's test command with its output, and for a
+ * `Pre-PR review` section, and names each one that is missing. The test output
+ * is annotated and never refused (ADR-033 decision 2, ADR-053 decision 3); a
+ * missing review section is refused (ADR-053), so those cases assert the exit
+ * code beside the message, and run the mutant whose `REFUSE_EXIT` is zeroed.
+ * What counts as each artefact is `test/pre-pr-evidence.test.ts`'s; these cases
+ * are about the wiring: the warning's fixed prefix, the command read from the
+ * checkout, the review read even when the command is not, and the exit.
  */
-describe("#3193, #3129: a body missing its test output or its review is annotated, never refused", () => {
+describe("#3193, #3129, ADR-053: a body missing its test output is annotated, one missing its review is refused", () => {
   const WARNING = `::warning title=Pre-PR evidence (not enforced)::${PRE_PR_EVIDENCE_PREFIX}`;
   const FENCE = "```";
   const REVIEWED = "\n## Pre-PR review\n\nA fresh-context subagent found nothing to fix.\n";
   const OUTPUT = `Fixes #9\n\n${FENCE}\n$ bun test test/x.test.ts\n 3 pass\n${FENCE}\n`;
   const SHOWN = `${OUTPUT}${REVIEWED}`;
-  const pr = (body: string, files: unknown[] = CODE, refs: unknown[] = [closes(9)]) =>
-    JSON.stringify({ number: 3193, body, closingIssuesReferences: refs, files });
+  // `bareReview`: these cases are about the section, so the harness does not add one (see `withTotal`).
+  const pr = (body: string, files: unknown[] = CODE, refs: unknown[] = [closes(9)], extra: object = {}) =>
+    JSON.stringify({ number: 3193, body, closingIssuesReferences: refs, files, bareReview: true, ...extra });
   const warnings = (out: string) => out.split("\n").filter(l => l.startsWith(WARNING));
 
   test("a pull request that closes its issue and shows no output passes with the switch on, under one warning", () => {
@@ -2118,13 +2127,28 @@ describe("#3193, #3129: a body missing its test output or its review is annotate
     expect(warnings(r.out)[0]).toContain("`bun test`");
   });
 
-  test("one that shows its output but no review section passes, under one warning naming the section", () => {
-    const r = run(SCRIPT, pr(OUTPUT), THIS_REPO, ON);
-    expect(r.code, r.err).toBe(0);
-    expect(r.out).toContain("closing references OK");
+  test("one that shows its output but no review section is refused, naming the section, with the switch on or off, and the mutant does not refuse", () => {
+    for (const env of [ON, {}]) {
+      const r = run(SCRIPT, pr(OUTPUT), THIS_REPO, env);
+      expect(r.code, r.err).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("CLOSING-REFERENCE REFUSED");
+      expect(r.err).toContain("CRC-A2");
+      expect(r.err).toContain("Pre-PR review");
+      expect(r.out).not.toContain("closing references OK");
+      // Refused, so it is not also printed as an annotation that says it is not enforced.
+      expect(warnings(r.out), r.out).toHaveLength(0);
+      const mutant = run(buildMutant(), pr(OUTPUT), THIS_REPO, env);
+      expect(mutant.code).toBe(0);
+      expect(mutant.err, "the mutant reached the refusal").toContain("CRC-A2");
+    }
+  });
+
+  test("one that shows neither refuses for the review and still annotates the missing output", () => {
+    const r = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("CRC-A2");
     expect(warnings(r.out), r.out).toHaveLength(1);
-    expect(warnings(r.out)[0]).toContain("CRC-A2");
-    expect(warnings(r.out)[0]).toContain("Pre-PR review");
+    expect(warnings(r.out)[0]).toContain("CRC-A1");
   });
 
   test("the same pull request showing the command, its output and its review carries no such warning", () => {
@@ -2133,10 +2157,11 @@ describe("#3193, #3129: a body missing its test output or its review is annotate
     expect(r.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("a refusal elsewhere is unchanged: both warnings are printed and the refusal still exits", () => {
-    const r = run(SCRIPT, pr("Some change.\n", CODE, []), THIS_REPO, ON);
+  test("a refusal elsewhere is unchanged: the output warning is printed and the refusal still exits", () => {
+    const r = run(SCRIPT, pr(`Some change.\n${REVIEWED}`, CODE, []), THIS_REPO, ON);
     expect(r.code).toBe(REFUSE_EXIT);
-    expect(warnings(r.out), r.out).toHaveLength(2);
+    expect(r.err).not.toContain("PRE-PR EVIDENCE");
+    expect(warnings(r.out), r.out).toHaveLength(1);
   });
 
   test("the command is the checkout's own: a project whose test script is another command must show that one", () => {
@@ -2151,7 +2176,7 @@ describe("#3193, #3129: a body missing its test output or its review is annotate
     expect(npm.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("a session record and a pull request changing only docs/adr/ carry no warning", () => {
+  test("a session record and a pull request changing only docs/adr/ carry no warning and no refusal", () => {
     const record = run(SCRIPT, pr("State update.\n", [{ path: "project-state.json" }], []), THIS_REPO, ON);
     expect(record.code, record.err).toBe(0);
     expect(record.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
@@ -2161,16 +2186,26 @@ describe("#3193, #3129: a body missing its test output or its review is annotate
     expect(adr.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("a config the checkout cannot read is an UNMEASURED warning, not a crash and not a refusal, and the review is still read", () => {
+  test("ADR-053 decision 2: a docs/adr/-only list GitHub cut short is annotated, never refused; a code path in a cut list is refused", () => {
+    const root = checkout({ "README.md": "# Decisions\n" });
+    const adrs = [{ path: "docs/adr/README.md", changeType: "MODIFIED" }];
+    const cut = run(SCRIPT, pr("Fixes #9\n", adrs, [closes(9)], { filesTotal: 101 }), THIS_REPO, ON, root);
+    expect(cut.code, cut.err).toBe(0);
+    expect(warnings(cut.out).some(w => w.includes("CRC-A2")), cut.out).toBe(true);
+    const code = run(SCRIPT, pr("Fixes #9\n", [...adrs, ...CODE], [closes(9)], { filesTotal: 101 }), THIS_REPO, ON, root);
+    expect(code.code, code.err).toBe(REFUSE_EXIT);
+    expect(code.err).toContain("CRC-A2");
+  });
+
+  test("a config the checkout cannot read is an UNMEASURED warning, not a crash, and the review is still read and still refused", () => {
     const root = checkout({});
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
     const bare = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON, root);
-    expect(bare.code, bare.err).toBe(0);
-    expect(bare.out).toContain("closing references OK");
-    expect(warnings(bare.out), bare.out).toHaveLength(2);
+    expect(bare.code, bare.err).toBe(REFUSE_EXIT);
+    expect(bare.err).toContain("CRC-A2");
+    expect(warnings(bare.out), bare.out).toHaveLength(1);
     expect(warnings(bare.out)[0]).toContain("UNMEASURED");
-    expect(warnings(bare.out)[1]).toContain("CRC-A2");
     const reviewed = run(SCRIPT, pr(`Fixes #9\n${REVIEWED}`), THIS_REPO, ON, root);
     expect(reviewed.code, reviewed.err).toBe(0);
     expect(warnings(reviewed.out), reviewed.out).toHaveLength(1);
