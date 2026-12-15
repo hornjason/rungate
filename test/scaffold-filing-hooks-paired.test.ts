@@ -104,6 +104,33 @@ describe("SC-1 (#4673): the deployer registers VerifyPhaseLock with its pair", (
     expect(executingHookCommands(settings, "PreToolUse")).toEqual([]);
   });
 
+  test("a partner on another matcher does not pair", () => {
+    setup([entry("VerifyPhaseLock"), { ...entry("FilingIntentRelease"), matcher: "Edit" }, entry("FilingIntentSettle")]);
+    expect(executingHookCommands(deployed().settings, "PreToolUse")).toEqual([]);
+  });
+
+  test("a consumer whose copy lacks a partner's file gets no gate, and the line says so", () => {
+    setup(NAMES.map(n => entry(n)));
+    rmSync(join(consumer, "node_modules", "rungate", "hooks", "FilingIntentRelease.hook.ts"));
+    const { actions, settings } = deployed();
+    expect(executingHookCommands(settings, "PreToolUse")).toEqual([]);
+    expect(executingHookCommands(settings, "PostToolUse")).toEqual([cmd("FilingIntentSettle")]);
+    expect(actions.some(a => a.startsWith("REFUSED: ") && a.includes("VerifyPhaseLock not deployed"))).toBe(true);
+  });
+
+  test("a gate already registered alone in a consumer is left alone and named", () => {
+    setup(NAMES.map(n => entry(n)));
+    rmSync(join(consumer, "node_modules", "rungate", "hooks", "FilingIntentRelease.hook.ts"));
+    mkdirSync(join(consumer, ".claude"), { recursive: true });
+    writeFileSync(
+      join(consumer, ".claude", "settings.local.json"),
+      JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Bash", hooks: [{ type: "command", command: cmd("VerifyPhaseLock") }] }] } }),
+    );
+    const { actions, settings } = deployed();
+    expect(executingHookCommands(settings, "PreToolUse")).toEqual([cmd("VerifyPhaseLock")]);
+    expect(actions.some(a => a.includes("ALREADY registered here without its partner"))).toBe(true);
+  });
+
   test("the pair without the gate still deploys: the partners ask nothing of it", () => {
     setup([entry("VerifyPhaseLock", false), entry("FilingIntentRelease"), entry("FilingIntentSettle")]);
     const { settings } = deployed();

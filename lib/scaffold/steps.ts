@@ -5561,7 +5561,26 @@ export function deployHooksToConsumers(root: string, actions: string[]): void {
     const deployedNames: string[] = [];
     const repairedNames: string[] = [];
     let alreadyPresent = 0;
-    for (const hook of deployable) {
+
+    // The pairing again, against what THIS consumer can run (#4673). A consumer
+    // with an older copy of the package lacks one partner's file, and the loop
+    // below skips that hook with an UNMEASURED line: the gate alone would still
+    // be written, the exact state the registry check above exists to prevent.
+    const runnable = deployable.filter((h: any) => {
+      const file = executedHookPath(h.command.replace("${RUNGATE_HOOKS_DIR}", dirs.disk));
+      return file !== null && existsSync(file);
+    });
+    const orphaned = new Set(unpairedHooks(runnable).map(u => u.hook));
+    for (const name of orphaned) {
+      const hook = runnable.find((h: any) => h.name === name);
+      const lone = executingHookCommands(settings, hook.hookFor).some(c => hookRegistrationPath(c, name) !== null);
+      actions.push(
+        `REFUSED: ${consumer} — ${name} not deployed: a partner hook's file is missing here, so it ` +
+          `would reserve a filing slot nothing gives back. ` +
+          (lone ? `It is ALREADY registered here without its partner, and was left alone: remove it or install ${HARNESS_PACKAGE}'s partner hooks.` : `Install ${HARNESS_PACKAGE} in the consumer and re-run.`),
+      );
+    }
+    for (const hook of deployable.filter((h: any) => !orphaned.has(h.name))) {
       const resolvedCommand = hook.command.replace("${RUNGATE_HOOKS_DIR}", dirs.command);
       const diskCommand = hook.command.replace("${RUNGATE_HOOKS_DIR}", dirs.disk);
       const hookType = hook.hookFor as string;

@@ -535,17 +535,19 @@ export const REQUIRED_PARTNERS: Readonly<Record<string, readonly { hook: string;
 /**
  * Of the registry entries a deployer is about to install, those whose required
  * partners are not installed with them, and which partners are missing. The one
- * decider both a deployer and a reader of a deployed settings file ask.
+ * decider `deployHooksToConsumers` asks, twice: over the registry, then over
+ * what each consumer can run. A partner on another matcher does not pair.
+ * It reads no settings file: `registrationCensus` is unchanged.
  */
 export function unpairedHooks(
-  installing: readonly { name: string; hookFor: string }[],
+  installing: readonly { name: string; hookFor: string; matcher?: string }[],
 ): { hook: string; missing: string[] }[] {
   const out: { hook: string; missing: string[] }[] = [];
   for (const h of installing) {
     const needs = REQUIRED_PARTNERS[h.name];
     if (!needs) continue;
     const missing = needs
-      .filter(p => !installing.some(i => i.name === p.hook && i.hookFor === p.hookFor))
+      .filter(p => !installing.some(i => i.name === p.hook && i.hookFor === p.hookFor && i.matcher === "Bash"))
       .map(p => `${p.hook} (${p.hookFor})`);
     if (missing.length > 0) out.push({ hook: h.name, missing });
   }
