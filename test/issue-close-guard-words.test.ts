@@ -369,3 +369,23 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
   });
 });
+
+// xargs runs a string argument as a command (#4662, round 9), so it is in RUNNERS.
+describe("xargs as a runner", () => {
+  test.each([
+    ["an expansion verb in a string handed to xargs", `echo 5 | xargs "gh issue $V --repo o/r"`],
+    ["an expansion noun in a string handed to xargs", `echo 5 | xargs -I{} "gh iss$V close {} --repo o/r"`],
+    ["an expansion head in a string handed to xargs", `echo 5 | xargs "gh $V close --repo o/r"`],
+    ["an expansion verb handed to xargs after an idle assignment", `L=$(cat x); echo 5 | xargs "gh issue $V"`],
+    ["a literal close piped into xargs gh", `echo 5 | xargs ${CLOSE} --repo o/r`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+  test.each([
+    ["an ordinary xargs", "ls | xargs wc -l"],
+    ["xargs echoing a spaced string", `ls | xargs -I{} echo "a b {}"`],
+    ["an idle assignment before an ordinary xargs", "L=$(cat x); ls | xargs wc -l"],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+});

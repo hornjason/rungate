@@ -494,7 +494,7 @@ function wordsMentionClose(src: string, depth: number, runs = true): boolean {
  * only the head.
  */
 const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
-  "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel"]);
+  "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
 function runsItsArguments(words: ShellWord[]): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
