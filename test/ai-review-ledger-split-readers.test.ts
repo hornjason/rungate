@@ -51,6 +51,7 @@ import {
   STEP_BACK_REPAIRED,
   STEP_BACK_UNMEASURED,
   isGraphqlLedgerComment,
+  ledgerPartOf,
   ledgerPartsDeclared,
   readLedger,
   selectLedgerComment,
@@ -326,7 +327,8 @@ describe("the CRC reading of a split ledger (CRC-M16)", () => {
     expect(entries).toHaveLength(1);
     expect(readLedger(entries[0].body).status).toBe(AI_REVIEW_LEDGER_READ);
     const counted = allRoundsFor(entries[0] as Parameters<typeof allRoundsFor>[0]);
-    expect(JSON.stringify(counted)).toContain("2");
+    expect("refusal" in counted, JSON.stringify(counted)).toBe(false);
+    expect((counted as { rounds: number }).rounds).toBe(2);
   });
 
   test("SR-6 (control): with a part missing crc-reading still prints UNMEASURED LEDGER_UNREADABLE", () => {
@@ -380,7 +382,7 @@ describe("the recorder writes a split ledger back across parts (CRC-M12)", () =>
     const total = ledgerPartsDeclared(head.body)!;
     const parts = state.filter(c => c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX));
     expect(parts).toHaveLength(total - 1);
-    for (const p of parts) expect(p.body.startsWith(`${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}`)).toBe(true);
+    for (const p of parts) expect(ledgerPartOf(p.body)?.total, "a part of another total is left").toBe(total);
     expect(total, "the new total must not be the old one").not.toBe(3);
   });
 
