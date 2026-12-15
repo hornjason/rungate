@@ -1329,7 +1329,11 @@ describe("update-project-state: --new-session (#4092)", () => {
       ...other.map(n => ({ number: n, url: `https://github.com/o/other/issues/${n}` })),
     ];
     writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }) }));
+    // #4683: a closed issue is CLOSED on GitHub unless a case says otherwise with `fakeIssue`.
+    for (const n of closes) if (!existsSync(join(t.root, "fakegh", `issue-${n}.json`))) fakeIssue(n, "CLOSED");
   };
+  /** #4683: the current state GitHub reports for issue `n`, answered to `gh issue view <n> --json state`. */
+  const fakeIssue = (n: number, state: "OPEN" | "CLOSED") => writeFileSync(join(t.root, "fakegh", `issue-${n}.json`), JSON.stringify({ state }));
   /** First-parent commits added after the fixture's origin/main, which then moves to the last; HEAD stays where it was. */
   const landOnOrigin = (commits: Array<[message: string, at: number]>): string[] => {
     const head = g.git("rev-parse", "HEAD");
@@ -1391,7 +1395,7 @@ describe("update-project-state: --new-session (#4092)", () => {
     mkdirSync(join(t.root, "fakegh"), { recursive: true });
     writeFileSync(
       join(t.root, "fakebin", "gh"),
-      '#!/bin/sh\nf="$FAKE_GH_DIR/pr-$3.json"\nif [ "$1" = pr ] && [ "$2" = view ] && [ -f "$f" ]; then cat "$f"; else echo "fake gh: no answer for $*" >&2; exit 1; fi\n',
+      '#!/bin/sh\nf="$FAKE_GH_DIR/$1-$3.json"\nif { [ "$1" = pr ] || [ "$1" = issue ]; } && [ "$2" = view ] && [ -f "$f" ]; then cat "$f"; else echo "fake gh: no answer for $*" >&2; exit 1; fi\n',
       { mode: 0o755 },
     );
     fakePr(101, []);
@@ -1490,8 +1494,63 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(readFileSync(join(t.root, "project-state.json"), "utf-8")).toBe(before);
   });
 
+  it("#4683: an issue a PR closed that is OPEN again is left out of issues_closed and named in the summary line with its PR and the word reopened", () => {
+    fakePr(102, [55, 58], [7]);
+    fakeIssue(58, "OPEN");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    expect(read().session.issues_closed, "58 is OPEN at write time").toEqual([55, 56]);
+    expect(r.out).toContain("#58 closed by PR #102 was reopened and is left out of issues_closed");
+  });
+
+  it("#4683: a reopened issue two PRs both closed is named once, against the first PR", () => {
+    fakePr(102, [55, 58], [7]);
+    fakePr(103, [56, 58]);
+    fakeIssue(58, "OPEN");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    expect(read().session.issues_closed).toEqual([55, 56]);
+    expect(r.out.split("#58 closed by PR").length - 1, r.out).toBe(1);
+    expect(r.out).toContain("#58 closed by PR #102 was reopened");
+  });
+
+  it("#4683 MUTANT: without the seen-issues set a reopened issue two PRs closed is named twice", () => {
+    fakePr(102, [55, 58], [7]);
+    fakePr(103, [56, 58]);
+    fakeIssue(58, "OPEN");
+    const m = runMutant("if (closed.includes(n) || seenIssues.has(n)) continue;", "if (closed.includes(n)) continue;", "--new-session");
+    expect(m.status, m.out).toBe(0);
+    expect(m.out.split("#58 closed by PR").length - 1, "the mutant names it twice").toBe(2);
+  });
+
+  it("#4683: when gh cannot say an issue's state the run refuses and writes nothing, never leaves it out or lists it silently", () => {
+    rmSync(join(t.root, "fakegh", "issue-56.json"));
+    const before = readFileSync(join(t.root, "project-state.json"), "utf-8");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(1);
+    expect(r.out).toContain("gh could not say whether issue #56 is still closed");
+    expect(readFileSync(join(t.root, "project-state.json"), "utf-8")).toBe(before);
+  });
+
+  it("#4683 MUTANT: with the state read skipped the reopened #58 is listed", () => {
+    fakePr(102, [55, 58], [7]);
+    fakeIssue(58, "OPEN");
+    const m = runMutant('if (state === "OPEN")', 'if (false)', "--new-session");
+    expect(m.status, m.out).toBe(0);
+    expect(read().session.issues_closed, "the mutant lists 58").toEqual([55, 58, 56]);
+  });
+
+  it("#4683 MUTANT: with the left-out issue dropped from the summary line it is named nowhere", () => {
+    fakePr(102, [55, 58], [7]);
+    fakeIssue(58, "OPEN");
+    const m = runMutant("newSessionReopened.push(`#${n} closed by", "void (`#${n} closed by", "--new-session");
+    expect(m.status, m.out).toBe(0);
+    expect(m.out).not.toContain("reopened");
+  });
+
   it("#4160 MUTANT: without the repository check another repository's #7 is listed as closed", () => {
-    // The real script's reading of the same input is the first test's [55, 56].
+    // The real script's reading of the same input is the first test's [55, 56]. The mutant reads #7's state too (#4683), so it is answered.
+    fakeIssue(7, "CLOSED");
     const m = runMutant("if (ref.url === `${repoUrl}/issues/${ref.number}` && ref.number > 0)", "if (ref.number > 0)", "--new-session");
     expect(m.status, m.out).toBe(0);
     expect(read().session.issues_closed, "the mutant lists 7").toEqual([55, 7, 56]);
