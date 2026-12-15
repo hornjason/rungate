@@ -10,6 +10,12 @@
  * `readWith` names, and fails when `authorLogin`, `committerLogin`, `verified`
  * or `reason` differ, or when the commit sha does.
  *
+ * It also reads the row itself (#4688): the commit must have written the row's
+ * `confirmedBy`; the record's incident, where and fixKind must be what the row
+ * read at that commit; and the row's last writer on main (or this tree, when
+ * it changes the value) must be that commit, or a later one that restores the
+ * recorded value and touches nothing but that row's `confirmedBy`.
+ *
  * A read that fails, comes back empty or cannot be parsed is UNMEASURED and
  * exits non-zero: a failed read is a refusal, never a pass. So is a file with
  * no records, because nothing was compared. GitHub is read with `gh`; nothing
@@ -43,6 +49,9 @@ export interface Reading {
   causedBy?: number;
   fixedBy?: number;
   confirmedBy?: string;
+  incident?: string;
+  where?: string[];
+  fixKind?: string;
 }
 
 /** Runs `gh <args>` and returns stdout, or throws. */
@@ -91,27 +100,70 @@ export function confirmationDrift(recorded: readonly Reading[], live: (sha: stri
   return out;
 }
 
-/**
- * What `confirmedBy` said for the row `causedBy`/`fixedBy` in `cases.json` at
- * `ref`: a string, null, or `undefined` when the row is absent. Throws when
- * GitHub's reply cannot be read as the set.
- */
-export function confirmedByAt(ref: string, causedBy: number, fixedBy: number, run: Run): string | null | undefined {
+type Row = Record<string, unknown>;
+
+/** Sorted-key JSON, so two readings of the same value compare equal whatever their key order. */
+function canon(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canon).join(",")}]`;
+  if (typeof v === "object" && v !== null) {
+    const o = v as Row;
+    return `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${canon(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+/** `cases.json` at `ref` as GitHub holds it. Throws when the reply cannot be read as the set. */
+function casesAtRef(ref: string, run: Run): Row[] {
   const text = run(["api", `repos/${REPO}/contents/${CASES_PATH}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"]);
   const cases = (JSON.parse(text) as { cases?: unknown }).cases;
   if (!Array.isArray(cases)) throw new Error("no `cases` array");
-  const hit = cases.find((c): c is Record<string, unknown> => typeof c === "object" && c !== null && (c as Record<string, unknown>).causedBy === causedBy && (c as Record<string, unknown>).fixedBy === fixedBy);
-  if (hit === undefined) return undefined;
-  return typeof hit.confirmedBy === "string" ? hit.confirmedBy : null;
+  return cases.filter((c): c is Row => typeof c === "object" && c !== null);
+}
+
+const rowOf = (cases: readonly Row[], causedBy: number, fixedBy: number): Row | undefined => cases.find(c => c.causedBy === causedBy && c.fixedBy === fixedBy);
+/** A row's `confirmedBy`: a string, null, or `undefined` when the row is absent. */
+const confirmedOf = (row: Row | undefined): string | null | undefined => (row === undefined ? undefined : typeof row.confirmedBy === "string" ? row.confirmedBy : null);
+
+/** True when `before` and `after` are the same set once this row's `confirmedBy` is set aside. */
+function onlyConfirmedByChanged(before: readonly Row[], after: readonly Row[], causedBy: number, fixedBy: number): boolean {
+  const strip = (cases: readonly Row[]): string => canon(cases.map(c => (c.causedBy === causedBy && c.fixedBy === fixedBy ? { ...c, confirmedBy: null } : c)));
+  return strip(before) === strip(after);
+}
+
+interface Writer { label: string; sha: string | null; before: Row[]; after: Row[] }
+
+/**
+ * Who wrote the row's `confirmedBy` as it stands (#4688): this tree when its
+ * value differs from main's tip, else the newest commit on main whose reading of
+ * the row's `confirmedBy` differs from its parent's. Throws when the history
+ * cannot be read, a commit in it has no single parent, or no commit in the
+ * newest 100 wrote the row.
+ */
+function lastWriter(causedBy: number, fixedBy: number, run: Run, tree: readonly Row[]): Writer {
+  const tip = casesAtRef("main", run);
+  if (confirmedOf(rowOf(tree, causedBy, fixedBy)) !== confirmedOf(rowOf(tip, causedBy, fixedBy))) return { label: "this tree", sha: null, before: tip, after: [...tree] };
+  const jq = "[.[] | {sha: .sha, parent: (if (.[\"parents\"] | length) == 1 then .[\"parents\"][0].sha else null end)}]";
+  const list = JSON.parse(run(["api", `repos/${REPO}/commits?sha=main&path=${CASES_PATH}&per_page=100`, "--jq", jq])) as { sha: string; parent: string | null }[];
+  if (!Array.isArray(list)) throw new Error("the history is not a list");
+  for (const c of list) {
+    if (typeof c.sha !== "string" || typeof c.parent !== "string") throw new Error(`commit ${String(c.sha).slice(0, 8)} has no single parent`);
+    const after = casesAtRef(c.sha, run);
+    const before = casesAtRef(c.parent, run);
+    if (confirmedOf(rowOf(after, causedBy, fixedBy)) !== confirmedOf(rowOf(before, causedBy, fixedBy))) return { label: `commit ${c.sha.slice(0, 8)}`, sha: c.sha, before, after };
+  }
+  throw new Error("no commit among the newest 100 that touched the file wrote the row");
 }
 
 /**
- * One line per record whose commit did not write the `confirmedBy` it names
- * (#4669): the row must read that value at the commit and something else at
- * its first parent. A verified commit by the same person that touched other
- * lines proves nothing about this row. A read that fails is an `UNMEASURED` line.
+ * One line per record the live row does not stand on (#4669, #4688). Each
+ * record's commit must have written the row's `confirmedBy` (it reads the value
+ * there and something else at its first parent); the record's incident, where
+ * and fixKind must be the row's at that commit; and the row's `confirmedBy` now
+ * must have been last written by that commit, or by a later one that restores
+ * the recorded value and changes nothing else (Jason, 2026-12-15, #4688). A
+ * read that fails is an `UNMEASURED` line.
  */
-export function confirmationWriteProblems(recorded: readonly Reading[], run: Run): string[] {
+export function confirmationWriteProblems(recorded: readonly Reading[], run: Run, tree: readonly Row[]): string[] {
   const out: string[] = [];
   for (const rec of recorded) {
     const at = rec.commit.slice(0, 8);
@@ -119,19 +171,51 @@ export function confirmationWriteProblems(recorded: readonly Reading[], run: Run
       out.push(`commit ${at}: the record names no causedBy, fixedBy and confirmedBy, so what the commit wrote cannot be compared`);
       continue;
     }
-    let after: string | null | undefined;
+    if (rec.incident === undefined || rec.where === undefined || rec.fixKind === undefined) {
+      out.push(`commit ${at}: the record names no incident, where and fixKind, so what the person confirmed cannot be compared`);
+      continue;
+    }
+    const id = `${rec.causedBy}/${rec.fixedBy}`;
+    let row: Row | undefined;
     let before: string | null | undefined;
     try {
       const parent = run(["api", `repos/${REPO}/commits/${rec.commit}`, "--jq", "if (.parents | length) == 1 then .parents[0].sha else \"not one parent\" end"]).trim();
       if (!/^[0-9a-f]{40}$/.test(parent)) throw new Error("not exactly one parent");
-      after = confirmedByAt(rec.commit, rec.causedBy, rec.fixedBy, run);
-      before = confirmedByAt(parent, rec.causedBy, rec.fixedBy, run);
+      row = rowOf(casesAtRef(rec.commit, run), rec.causedBy, rec.fixedBy);
+      before = confirmedOf(rowOf(casesAtRef(parent, run), rec.causedBy, rec.fixedBy));
     } catch {
       out.push(`UNMEASURED: ${CASES_PATH} could not be read at commit ${at} and its parent`);
       continue;
     }
-    if (after !== rec.confirmedBy) out.push(`commit ${at}: row ${rec.causedBy}/${rec.fixedBy} reads confirmedBy ${JSON.stringify(after ?? null)} at that commit, not ${JSON.stringify(rec.confirmedBy)}`);
-    else if (before === after) out.push(`commit ${at}: row ${rec.causedBy}/${rec.fixedBy} already read confirmedBy ${JSON.stringify(after)} at its parent, so this commit did not write it`);
+    const after = confirmedOf(row);
+    if (after !== rec.confirmedBy) {
+      out.push(`commit ${at}: row ${id} reads confirmedBy ${JSON.stringify(after ?? null)} at that commit, not ${JSON.stringify(rec.confirmedBy)}`);
+      continue;
+    }
+    if (before === after) {
+      out.push(`commit ${at}: row ${id} already read confirmedBy ${JSON.stringify(after)} at its parent, so this commit did not write it`);
+      continue;
+    }
+    let contentBad = false;
+    for (const f of ["incident", "where", "fixKind"] as const) {
+      if (canon(rec[f]) !== canon(row?.[f])) {
+        out.push(`commit ${at}: the record says the person confirmed ${f} ${canon(rec[f])}, but the row read ${canon(row?.[f])} at that commit`);
+        contentBad = true;
+      }
+    }
+    if (contentBad) continue;
+    let writer: Writer;
+    try {
+      writer = lastWriter(rec.causedBy, rec.fixedBy, run, tree);
+    } catch (e) {
+      out.push(`UNMEASURED: the last writer of row ${id}'s confirmedBy on main could not be found (${(e as Error).message.slice(0, 200)})`);
+      continue;
+    }
+    if (writer.sha === rec.commit) continue;
+    const value = confirmedOf(rowOf(writer.after, rec.causedBy, rec.fixedBy));
+    const prefix = `row ${id}'s confirmedBy was last written by ${writer.label}, not by the confirmation commit ${at}`;
+    if (value !== rec.confirmedBy) out.push(`${prefix}, and it sets ${JSON.stringify(value ?? null)}, not the recorded ${JSON.stringify(rec.confirmedBy)}`);
+    else if (!onlyConfirmedByChanged(writer.before, writer.after, rec.causedBy, rec.fixedBy)) out.push(`${prefix}, and it changes more than that row's confirmedBy, so it is not a re-application of the confirmation`);
   }
   return out;
 }
@@ -153,7 +237,16 @@ export function main(argv: string[] = [], root: string = process.cwd(), run: Run
     console.error(`incident-confirmations-check: UNMEASURED — ${CONFIRMATIONS_PATH} holds no records. Nothing was compared.`);
     return UNMEASURED_EXIT;
   }
-  const problems = [...confirmationDrift(recorded, sha => readLive(sha, run)), ...confirmationWriteProblems(recorded, run)];
+  let tree: Row[];
+  try {
+    const cases = (JSON.parse(readFileSync(join(base, CASES_PATH), "utf-8")) as { cases?: unknown }).cases;
+    if (!Array.isArray(cases)) throw new Error("no `cases` array");
+    tree = cases.filter((c): c is Row => typeof c === "object" && c !== null);
+  } catch (e) {
+    console.error(`incident-confirmations-check: UNMEASURED — ${CASES_PATH} could not be read (${(e as Error).message}). The row's last writer cannot be judged.`);
+    return UNMEASURED_EXIT;
+  }
+  const problems = [...confirmationDrift(recorded, sha => readLive(sha, run)), ...confirmationWriteProblems(recorded, run, tree)];
   if (problems.length === 0) {
     console.log(`incident-confirmations-check: ${recorded.length} record(s) match GitHub's live reading.`);
     return 0;

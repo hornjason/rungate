@@ -24,7 +24,16 @@ on:
   workflow_dispatch:
   # #4558, CRC-M1: a change to the case set or its confirmation records is
   # re-read against GitHub (job `confirmations-match-github` below).
+  # #4688: the row's last writer on main is only known once a change has
+  # landed, so main's own pushes run the check too.
   pull_request:
+    paths:
+      - "evals/incident-cases/**"
+      - "scripts/incident-confirmations-check.ts"
+      - "lib/incident-cases.ts"
+      - ".github/workflows/incident-gap.yml"
+  push:
+    branches: [main]
     paths:
       - "evals/incident-cases/**"
       - "scripts/incident-confirmations-check.ts"
