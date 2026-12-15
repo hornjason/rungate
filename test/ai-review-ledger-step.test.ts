@@ -4919,6 +4919,19 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     // negative control: the same round with a finding that does not say it stays CONFINED
     const clean = runPersist({ ...base, payload: { findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: "a note" }] }, everyRunList: [confined], scope: diff() });
     expect(clean.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // the refusal of a read OUTSIDE the scope is what confinement is for: it stays CONFINED
+    const outside = {
+      findings: [{ severity: "info", file: "lib/other.ts", line: 1, summary: `lib/other.ts could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}` }],
+    };
+    const out = runPersist({ ...base, payload: outside, everyRunList: [confined], scope: diff() });
+    expect(out.status, out.stderr).toBe(0);
+    expect(out.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // only the finding's own words count: the phrase in a field the reading does not read changes nothing
+    const elsewhere = {
+      findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: "a note", remedy: AI_REVIEW_CONFINE_REFUSAL_TEXT }],
+    };
+    const el = runPersist({ ...base, payload: elsewhere, everyRunList: [confined], scope: diff() });
+    expect(el.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
   });
 
   test("LS-4: a reader that printed no reading records UNMEASURED by its own reason, and warns", () => {

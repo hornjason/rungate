@@ -14741,7 +14741,19 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
   # #4647: a reviewer that says a read was refused did not review its scope, so
   # a CONFINED reading is UNMEASURED with the reason, never a confined review.
   # WIDENED stays WIDENED: it read outside the scope, which is the worse reading.
-  if [ "\${scope_reads}" != "null" ] && printf '%s' "\${findings}" | grep -qF -- '${AI_REVIEW_CONFINE_REFUSAL_TEXT}'; then
+  # The CLI prints the same text for every denied read, and refusing a read
+  # outside the scope is what confinement is FOR, so the text alone is not
+  # enough: a finding counts only when it is about a scope file (its \`file\` is
+  # one, or its own summary / failure scenario names one) and says it in its
+  # own words. A finding that is about some other file never turns a healthy
+  # round UNMEASURED.
+  scope_listed="\$(cat "\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-/dev/null}" "\${scope_cited_file:-/dev/null}" 2>/dev/null || true)"
+  if [ "\${scope_reads}" != "null" ] && [ -n "\${scope_listed}" ] && printf '%s' "\${findings}" | jq -e --arg t '${AI_REVIEW_CONFINE_REFUSAL_TEXT}' --arg s "\${scope_listed}" '
+      ((\$s | split("\\n")) | map(select(length > 0))) as \$p
+      | any(.[]; . as \$f
+          | ((((\$f.${AI_REVIEW_FINDING_FIELDS.summary} // "") | tostring) + " " + ((\$f.${AI_REVIEW_FINDING_FIELDS.failureScenario} // "") | tostring)) as \$x
+            | (\$x | contains(\$t))
+              and (any(\$p[]; . == \$f.${AI_REVIEW_FINDING_FIELDS.file}) or any(\$p[]; . as \$q | \$x | contains(\$q)))))' >/dev/null 2>&1; then
     if refused_reads=\$(printf '%s' "\${scope_reads}" | jq -c --arg r '${AI_REVIEW_CONFINE_REFUSED_REASON}' 'map(if .outcome == "CONFINED" then .outcome = "UNMEASURED" | .reasons += [\$r] | .denied = null else . end)'); then
       scope_reads="\${refused_reads}"
       ledger_note "the reviewer's findings say a read was refused (${AI_REVIEW_CONFINE_REFUSAL_TEXT}), so this round's CONFINED scope readings are recorded as UNMEASURED."

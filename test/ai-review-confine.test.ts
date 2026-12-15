@@ -72,7 +72,9 @@ function runConfine(opts: {
     const out = join(root, "output");
     writeFileSync(out, "");
     const env: Record<string, string> = { PATH: process.env.PATH ?? "", GITHUB_OUTPUT: out, RUNNER_TEMP: root };
-    if (opts.workspace) env.GITHUB_WORKSPACE = opts.workspace;
+    // The runner sets it; defaulting to the checkout keeps the `//<repo>/` remap below
+    // exact where tmpdir() is a symlink (macOS), which `pwd -P` would otherwise resolve.
+    env.GITHUB_WORKSPACE = opts.workspace ?? repo;
     if (opts.scope !== null) {
       const carry = join(root, "carry.txt");
       const lines = [`review_scope=${opts.scope}`, ...(opts.carried ?? [])];
