@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4690-nuc-w322",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test-code-map-stale.test.ts"
+      ],
+      "issue": 4690
+    }
+  ]
+}
