@@ -88,7 +88,8 @@ export interface HoldInput {
 
 export type HoldOutcome =
   | { status: "ignored"; why: string }
-  | { status: "refused"; why: string }
+  /** A refusal after a write (#4670) names it in `wrote`, so the run still leaves its marker and the write is not counted as a hand edit. */
+  | { status: "refused"; why: string; wrote?: string[] }
   /** `wrote` is each write this run made, as `lib/hand-edits.ts` reads it: the marker lists them (#3794). */
   | { status: "applied"; message: string; wrote: string[] };
 
