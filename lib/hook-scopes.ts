@@ -514,3 +514,42 @@ export function registrationCensus(
   assertEveryScopeRead(readings);
   return hooks.map(h => hookRegistration(h, readings));
 }
+
+/**
+ * A hook that reserves something, and the hooks that give it back (#4673).
+ *
+ * `VerifyPhaseLock` reserves a repository's filing allowance when it admits a
+ * `gh issue create`. `FilingIntentRelease` (a failed create gives it back) and
+ * `FilingIntentSettle` (a create that never ran stops holding it) are the only
+ * things that do. A machine that registered the first without the second kept a
+ * failed create's slot for 24 h (#4673). Keyed by the hook that must not be
+ * installed alone; the value is what must come with it, and on which event.
+ */
+export const REQUIRED_PARTNERS: Readonly<Record<string, readonly { hook: string; hookFor: string }[]>> = {
+  VerifyPhaseLock: [
+    { hook: "FilingIntentRelease", hookFor: "PostToolUseFailure" },
+    { hook: "FilingIntentSettle", hookFor: "PostToolUse" },
+  ],
+};
+
+/**
+ * Of the registry entries a deployer is about to install, those whose required
+ * partners are not installed with them, and which partners are missing. The one
+ * decider `deployHooksToConsumers` asks, twice: over the registry, then over
+ * what each consumer can run. A partner on another matcher does not pair.
+ * It reads no settings file: `registrationCensus` is unchanged.
+ */
+export function unpairedHooks(
+  installing: readonly { name: string; hookFor: string; matcher?: string }[],
+): { hook: string; missing: string[] }[] {
+  const out: { hook: string; missing: string[] }[] = [];
+  for (const h of installing) {
+    const needs = REQUIRED_PARTNERS[h.name];
+    if (!needs) continue;
+    const missing = needs
+      .filter(p => !installing.some(i => i.name === p.hook && i.hookFor === p.hookFor && i.matcher === "Bash"))
+      .map(p => `${p.hook} (${p.hookFor})`);
+    if (missing.length > 0) out.push({ hook: h.name, missing });
+  }
+  return out;
+}
