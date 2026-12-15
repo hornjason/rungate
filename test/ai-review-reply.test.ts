@@ -844,7 +844,9 @@ describe("ai-review-reply --split (#4305)", () => {
 
     test("a ledger whose comments cannot be listed says UNMEASURED too", () => {
       const r = ledgerRun({ commentsFail: true });
+      expect(r.posts).toBe(1);
       expect(r.code).toBe(1);
+      expect(r.out).toContain("UNMEASURED");
       expect(r.out).not.toMatch(/split gate demote: true|is demoted/);
     });
   });
