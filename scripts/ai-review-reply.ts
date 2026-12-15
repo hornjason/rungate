@@ -27,6 +27,10 @@
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
  * The gate then demotes that key alone, with no verifier, and the thread's other
  * keys keep blocking. A key that matches nothing on the thread posts nothing.
+ * Without `--key` (#4656), a thread holding one key is refused, posting nothing, when the
+ * latest round's repeat-finding reply recorded another key at that key's place: the replay
+ * judges that key, which a plain reply holds only through the verifier group the replay does
+ * not run. The refusal names the round and each key it recorded there.
  *
  * `--split <N>` (#4305, CRC-N4) is for a finding a Decisions ruling split into
  * its own open issue #N. It posts the reply the split gate reads
@@ -527,6 +531,22 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
     }
     digest = findingId(chosen);
     targets.splice(0, targets.length, targets[at]!);
+  } else if (keys.length === 1) {
+    // #4656: the plain reply's success line speaks for the whole thread, but the replay judges the latest round's finding
+    // by that round's key, and a plain reply holds a key the body lacks only through the verifier group, which the replay
+    // does not run. Refuse, naming every key the latest round recorded at the body key's place, rather than report a demote
+    // the replay never makes.
+    const place = anchorOnlyKey(keys[0]!);
+    const needed = repeat.latest.filter(k => k !== keys[0] && place !== null && anchorOnlyKey(k) === place && choices.includes(k));
+    if (needed.length > 0) {
+      const named = [...new Set([...(repeat.latest.includes(keys[0]!) ? [keys[0]!] : []), ...needed])];
+      return refuse(
+        `round ${repeat.latestRound} re-raised this thread's finding under ${needed.length === 1 ? "another key" : "other keys"}, and the replay judges those, ` +
+          `which a plain reply holds only through the review run's verifier group: the replay does not run it, so it would read this finding as blocking. ` +
+          `Keys the round recorded here: ${named.map(k => `${choices.indexOf(k) + 1}: ${findingId(k)}`).join(", ")}. ` +
+          `Reply once per key with ${named.map(k => `--key ${findingId(k)}`).join(" and ")}: nothing is posted`,
+      );
+    }
   }
   const shared = targets.length > 1;
   const { finding } = targets[0]!;
