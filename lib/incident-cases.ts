@@ -63,7 +63,13 @@ export interface IncidentCase {
 export type IncidentCaseReading =
   | { reading: "REFUSED"; problems: string[] }
   /** Readable, and no row is confirmed: nothing may be scored yet. */
-  | { reading: "UNMEASURED"; rows: IncidentCase[]; confirmed: IncidentCase[] }
+  | {
+      reading: "UNMEASURED";
+      rows: IncidentCase[];
+      confirmed: IncidentCase[];
+      /** Why, when it is not "no row is confirmed": the confirmations could not be read at all (#4559). */
+      why?: string;
+    }
   | { reading: "MEASURED"; rows: IncidentCase[]; confirmed: IncidentCase[] };
 
 const isPrNumber = (v: unknown): v is number => typeof v === "number" && Number.isInteger(v) && v > 0;
@@ -220,10 +226,17 @@ export function confirmationProblems(
   return out;
 }
 
-/** Read the confirmation records under a project root. An absent file is no records. */
-export function readConfirmationRecords(root: string): ConfirmationRecord[] | { problem: string } {
+/**
+ * The confirmation records, or why they cannot be had. `unmeasured` marks a
+ * file that is not there to read (a commit older than it, say), as against
+ * one that is there and wrong: the first reads UNMEASURED, the second REFUSED.
+ */
+export type ConfirmationRecords = ConfirmationRecord[] | { problem: string; unmeasured?: boolean };
+
+/** Read the confirmation records from the text of their file. */
+export function parseConfirmationRecords(text: string): ConfirmationRecords {
   try {
-    const parsed = JSON.parse(readFileSync(join(root, CONFIRMATIONS_PATH), "utf-8")) as { confirmations?: unknown };
+    const parsed = JSON.parse(text) as { confirmations?: unknown };
     if (!Array.isArray(parsed.confirmations)) return { problem: `${CONFIRMATIONS_PATH} has no \`confirmations\` array` };
     const bad = parsed.confirmations.findIndex(r => typeof r !== "object" || r === null || typeof (r as { commit?: unknown }).commit !== "string" || typeof (r as { causedBy?: unknown }).causedBy !== "number" || typeof (r as { fixedBy?: unknown }).fixedBy !== "number");
     if (bad >= 0) return { problem: `${CONFIRMATIONS_PATH} record ${bad + 1} is not an object with a numeric causedBy and fixedBy and a string commit` };
@@ -233,8 +246,40 @@ export function readConfirmationRecords(root: string): ConfirmationRecord[] | { 
   }
 }
 
-/** Read the set from its text. */
-export function parseIncidentCases(text: string): IncidentCaseReading {
+/** Read the confirmation records under a project root. An absent file is a problem, not no records. */
+export function readConfirmationRecords(root: string): ConfirmationRecords {
+  try {
+    return parseConfirmationRecords(readFileSync(join(root, CONFIRMATIONS_PATH), "utf-8"));
+  } catch (e) {
+    return { problem: `${CONFIRMATIONS_PATH} could not be read (${(e as Error).message})` };
+  }
+}
+
+/**
+ * Read the set from its text, and prove every confirmed row against
+ * `records`. The only reader: a MEASURED reading is never returned for a
+ * confirmed row `confirmationProblems` would refuse, or whose records could
+ * not be had (#4559). A set with no confirmed row has nothing to prove, so its
+ * records are not read.
+ */
+export function parseIncidentCases(
+  text: string,
+  records: ConfirmationRecords,
+  confirmers: readonly string[] = CONFIRMERS,
+): IncidentCaseReading {
+  const read = parseCaseShape(text);
+  if (read.reading !== "MEASURED") return read;
+  if (!Array.isArray(records)) {
+    return records.unmeasured
+      ? { reading: "UNMEASURED", rows: read.rows, confirmed: [], why: records.problem }
+      : { reading: "REFUSED", problems: [records.problem] };
+  }
+  const problems = confirmationProblems(read.confirmed, records, confirmers);
+  return problems.length > 0 ? { reading: "REFUSED", problems } : read;
+}
+
+/** The shape of the set and nothing more. Not exported: it says MEASURED without the confirmation check. */
+function parseCaseShape(text: string): IncidentCaseReading {
   let parsed: unknown;
   try {
     parsed = JSON.parse(text);
@@ -262,11 +307,7 @@ export function readIncidentCases(root: string): IncidentCaseReading {
   } catch (e) {
     return { reading: "REFUSED", problems: [`${INCIDENT_CASES_PATH} could not be read (${(e as Error).message})`] };
   }
-  const read = parseIncidentCases(text);
-  if (read.reading !== "MEASURED") return read;
-  const records = readConfirmationRecords(root);
-  const problems = Array.isArray(records) ? confirmationProblems(read.confirmed, records) : [records.problem];
-  return problems.length > 0 ? { reading: "REFUSED", problems } : read;
+  return parseIncidentCases(text, readConfirmationRecords(root));
 }
 
 // ── Candidates ────────────────────────────────────────────────────────────

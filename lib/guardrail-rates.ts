@@ -56,7 +56,15 @@
  * It is a READING, not a gate: nothing refuses a merge on it. Making it one
  * is a gate change, and a gate change needs an ADR.
  */
-import { INCIDENT_CASES_PATH, parseIncidentCases, type IncidentCase, type IncidentCaseReading } from "./incident-cases";
+import {
+  CONFIRMATIONS_PATH,
+  INCIDENT_CASES_PATH,
+  parseConfirmationRecords,
+  parseIncidentCases,
+  type ConfirmationRecords,
+  type IncidentCase,
+  type IncidentCaseReading,
+} from "./incident-cases";
 import {
   GIT_LOG_FAILED,
   LOG_FORMAT,
@@ -173,8 +181,11 @@ export function readIncidentRate(
     reasons.push(`${CASE_SET_REFUSED}: ${cases.problems.join("; ")}`);
   } else if (cases.reading === "UNMEASURED") {
     reasons.push(
-      `${NO_CONFIRMED_CASES}: the case set holds ${cases.rows.length} row(s) and a person has confirmed none, ` +
-        "so a rate over it would read as no incidents while nobody has looked",
+      cases.why
+        ? `${NO_CONFIRMED_CASES}: the case set holds ${cases.rows.length} row(s) and its confirmations were not read — ${cases.why} — ` +
+            "so a rate over it would read as no incidents while nobody has looked"
+        : `${NO_CONFIRMED_CASES}: the case set holds ${cases.rows.length} row(s) and a person has confirmed none, ` +
+            "so a rate over it would read as no incidents while nobody has looked",
     );
   }
   const rows = cases.reading === "REFUSED" ? [] : cases.rows;
@@ -295,7 +306,19 @@ function casesAt(root: string, sha: string, git: GitRunner, commands: string[]):
       problems: [`${INCIDENT_CASES_PATH} could not be read at ${sha} (${shown.err || `git exited ${shown.status}`})`],
     };
   }
-  return parseIncidentCases(shown.out);
+  // The confirmations are read at the same commit as the set: a confirmation
+  // from later proves nothing about the set as it stood then (#4559).
+  const recordsArgs = ["show", `${sha}:${CONFIRMATIONS_PATH}`];
+  commands.push(printed(root, recordsArgs));
+  const recordsShown = git(root, recordsArgs);
+  const records: ConfirmationRecords =
+    recordsShown.status === 0
+      ? parseConfirmationRecords(recordsShown.out)
+      : {
+          problem: `${CONFIRMATIONS_PATH} could not be read at ${sha} (${recordsShown.err || `git exited ${recordsShown.status}`})`,
+          unmeasured: true,
+        };
+  return parseIncidentCases(shown.out, records);
 }
 
 /**

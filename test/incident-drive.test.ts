@@ -15,7 +15,8 @@ import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, wr
 import { tmpdir } from "os";
 import { dirname, join, resolve } from "path";
 import { AI_REVIEW_LEDGER_COMMENT_MARKER, AI_REVIEW_LEDGER_IDENTITY, AI_REVIEW_LEDGER_VERSION_KEY } from "../lib/ai-review-rounds";
-import { parseIncidentCases, type IncidentCase } from "../lib/incident-cases";
+import { type IncidentCase } from "../lib/incident-cases";
+import { trusting } from "./helpers/incident-case-records";
 import {
   DRIVE_REFUSAL_EXIT,
   FORGE_ERRORS_TOLERATED,
@@ -378,7 +379,7 @@ describe("driving the cases", () => {
 
     // The scorer reads what the driver wrote: the round, end to end.
     const scored = scoreIncidentCases({
-      set: parseIncidentCases(JSON.stringify({ cases: [row()] })),
+      set: trusting(JSON.stringify({ cases: [row()] })),
       reviewer: "rev-x",
       date: "2026-12-01",
       payload: n => readFileSync(join(r.findings, `${n}.json`), "utf-8"),
