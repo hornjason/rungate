@@ -300,6 +300,11 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(extractSuccessCriteria(body).unread).toEqual([]);
   });
 
+  test("#4664: CRLF blockquote and heading id-led lines are unread too", () => {
+    const body = "## Success Criteria\r\n\r\n- [ ] SC-1: a\r\n> SC-2: check B\r\n#### SC-3: check C\r\n";
+    expect(extractSuccessCriteria(body).unread).toEqual(["> SC-2: check B", "#### SC-3: check C"]);
+  });
+
   test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
     expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
     expect(criterionEntry("SC-12: plain").id).toBe("SC-12");
