@@ -504,6 +504,42 @@ describe("step 4 names the third case a final's laptop census can fail: project-
   });
 });
 
+describe("step 5 says how a candidate takes main when the merge conflicts in a generated file (#4703)", () => {
+  const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+
+  /** What the step 5 note lacks on a generated-file conflict, or "" when it names main's side, the re-run, the order before 4b and the ban on a hand merge. */
+  function generatedConflictViolation(guide: string): string {
+    const step5 = flatten(sequenceBlock(guide).join("\n").split(/^# 6\./m)[0]);
+    if (!/conflicts in a file `scaffold \. --fix` generates/.test(step5)) return "step 5 does not name a merge conflict in a generated file";
+    if (!step5.includes("take main's side of each such file with `git checkout --theirs -- <file>`")) return "step 5 does not say to take main's side with git checkout --theirs";
+    if (!/re-run `scaffold \. --fix`, commit, and only then run step 4b again/.test(step5)) return "step 5 does not say to re-run scaffold . --fix and commit before step 4b";
+    if (!step5.includes("a hand-resolved generated file is never committed")) return "step 5 does not forbid committing a hand-resolved generated file";
+    return "";
+  }
+
+  test("the note states it", () => {
+    expect(generatedConflictViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: dropping any part of the sentence is caught", () => {
+    /** Replace a phrase the guide wraps across `#` comment lines: its words, joined by any run of whitespace and `#`. */
+    const swap = (from: string, to: string) =>
+      GUIDE.replace(new RegExp(from.split(" ").map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("[\\s#]+")), to);
+    const named = swap("conflicts in a file", "conflicts in a thing");
+    expect(named).not.toBe(GUIDE);
+    expect(generatedConflictViolation(named)).toBe("step 5 does not name a merge conflict in a generated file");
+    const side = swap("git checkout --theirs -- <file>", "git checkout --ours -- <file>");
+    expect(side).not.toBe(GUIDE);
+    expect(generatedConflictViolation(side)).toBe("step 5 does not say to take main's side with git checkout --theirs");
+    const rerun = swap("and only then run step 4b again", "and run step 4b");
+    expect(rerun).not.toBe(GUIDE);
+    expect(generatedConflictViolation(rerun)).toBe("step 5 does not say to re-run scaffold . --fix and commit before step 4b");
+    const hand = swap("a hand-resolved generated file is never committed", "resolve it as you like");
+    expect(hand).not.toBe(GUIDE);
+    expect(generatedConflictViolation(hand)).toBe("step 5 does not forbid committing a hand-resolved generated file");
+  });
+});
+
 describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and step 5 limits the no-merge rule to before the tag (#4614)", () => {
   const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
 
