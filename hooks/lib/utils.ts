@@ -406,7 +406,7 @@ function readGhFlag(words: ShellWord[], i: number): { name: string; value?: stri
     if (name === "help") return "help";
     if (!GH_VALUE_FLAGS.has(name)) return { bad: `the flag --${name} is not one this guard can read — drop it, or run the close on its own` };
     inline = eq < 0 ? undefined : w.text.slice(eq + 1);
-  } else if (w.text.startsWith("-") && w.text.length > 1 && !w.quoted) {
+  } else if (w.text.startsWith("-") && w.text.length > 1) {
     if (w.text === "-h") return "help";
     name = GH_SHORT_VALUE_FLAGS[w.text[1]];
     if (!name) return { bad: `the flag ${w.text} is not one this guard can read — drop it, or run the close on its own` };
