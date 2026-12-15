@@ -949,7 +949,10 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   const found = collectCloses(command, env, 0, skipComments);
   if (found.problem) return ambiguous(`${found.problem}`);
   // Every command that mentioned a close was a gh command reading as another subcommand (a path or a flag value holding the word): nothing closes (#4697).
+  // A line that defines `gh` (`function gh {`, `gh () {`, `alias gh=`) shadows the binary the settled skip trusts by its literal head.
+  const shadowsGh = /(?:^|[\s;&|(){])(?:function\s+gh(?![\w.:-])|gh\s*\(|alias\s+gh=)/.test(command);
   if (found.closes.length === 0 && found.unresolved === 0 && found.others > 0 &&
+    !shadowsGh &&
     // The settled commands are the only ones that mention a close: a decoy beside a close the first gate reads
     // inside a runner's string (`ssh h "g''h issue c''lose 5"`) must not switch the guard off.
     !wordsMentionClose(command, 0, true, words => isSettledGh(words, env))) return { kind: "none" };

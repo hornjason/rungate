@@ -523,6 +523,15 @@ describe("#4697: a path argument closes nothing", () => {
     expect(parseCloseTarget(`gh() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
   });
 
+  test.each([
+    ["the function keyword", `function gh { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["the function keyword with parentheses", `function gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a spaced definition", `gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["an alias", `alias gh="echo"; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+  ])("%s defining gh does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
   // The decoy is a settled command holding the word in a path; it must never switch the guard off for a
   // close the first gate reads inside a runner's string, a pipe into a shell or a function call.
   const DECOY = `gh issue create --title x --body-file /x/rg-${WORD}-guard.md`;
