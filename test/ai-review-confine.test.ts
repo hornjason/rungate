@@ -58,7 +58,7 @@ function runConfine(opts: {
   staleCited?: string | null;
   /** GITHUB_WORKSPACE as the runner sets it; absent, the step reads its own directory. */
   workspace?: string;
-}): Run & { cited: string | null; scopeFiles: string | null } {| null } {
+}): Run & { cited: string | null; scopeFiles: string | null } {
   const root = mkdtempSync(join(tmpdir(), "confine-"));
   try {
     const repo = join(root, "repo");
