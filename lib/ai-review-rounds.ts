@@ -1213,8 +1213,8 @@ export const AI_REVIEW_LEDGER_VERDICT_KEY = "verdict";
  * The key marking a round entry whose findings' remedies the ledger writer
  * removed to fit GitHub's comment limit (#3215).
  *
- * The writer removes every `remedy` before it evicts any round, and marks
- * each entry it stripped with `true`. A reader that drops the marker hands on
+ * Before #4652 the writer removed every `remedy` before it evicted any round, and
+ * marked each entry it stripped with `true`; no writer sets it now. A reader that drops the marker hands on
  * a round that looks as if its reviewer offered no remedy, when whether one
  * was offered cannot be read. Declared in `lib/scaffold/ai-review-step.ts` as
  * `AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD` and bound by a test in

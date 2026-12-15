@@ -5278,8 +5278,8 @@ export const AI_REVIEW_LEDGER_BOT_LOGIN = "github-actions[bot]";
  * pathological round was a prediction nobody ever measured, and #1511 widens
  * the per-finding projection with `failure_scenario`, which is prose. The
  * count cap stays — it is cheap and it bounds the ordinary case — and
- * `AI_REVIEW_LEDGER_MAX_BODY` below measures the rendered body and evicts
- * further when the estimate is wrong.
+ * `AI_REVIEW_LEDGER_MAX_BODY` below measures the rendered body, and a window
+ * over it is written whole across parts, never evicted.
  */
 export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
 
@@ -5347,8 +5347,8 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  *
  * The limit GitHub applies is in characters. The step measures with
  * `wc -c`, which counts BYTES, and a UTF-8 byte count is never below the
- * character count — so the comparison errs toward evicting one round early
- * and never toward a rejected write.
+ * character count — so the comparison errs toward cutting into parts
+ * early and never toward a rejected write.
  */
 export const AI_REVIEW_LEDGER_MAX_BODY = 65536;
 
@@ -15345,7 +15345,7 @@ esac
 
 # The RENDERED body, in bytes. \`wc -c\` counts bytes and GitHub's limit is in
 # characters; a UTF-8 byte count is never below the character count, so this
-# errs toward evicting one round early and never toward a rejected write.
+# errs toward cutting into parts early and never toward a rejected write.
 #
 # An unreadable size is a REFUSAL for the same reason an unreadable eviction
 # count is: writing a body whose size could not be established is exactly the
