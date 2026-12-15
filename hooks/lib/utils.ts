@@ -795,7 +795,7 @@ function onlyIdleAssignments(command: string): boolean {
     const at = command.indexOf("$(", from);
     // An assignment is idle only if no command of the line has an expansion
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.meta);
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta);
     let depth = 0;
     let end = -1;
     // Quote-aware: a paren in quotes or after a backslash is text, so it
