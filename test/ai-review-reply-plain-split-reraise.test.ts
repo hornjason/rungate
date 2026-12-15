@@ -167,6 +167,8 @@ describe("ai-review-reply --split with no --key, on a one-key thread the latest 
     expect(r.posts).toBe(0);
     expect(r.out).toContain("round 3");
     expect(r.out).toContain(`--key ${findingId(REWORDED)}`);
+    expect(r.out).toContain(`2: ${findingId(REWORDED)}`);
+    expect(r.out).toContain("Reply once per key with");
     expect(r.out).not.toContain("split gate demote: true");
   });
 
@@ -184,8 +186,9 @@ describe("ai-review-reply --split with no --key, on a one-key thread the latest 
     const r = runSplit([marker([BODY_KEY, REWORDED], 3)]);
     expect(r.code).toBe(1);
     expect(r.posts).toBe(0);
-    expect(r.out).toContain(findingId(BODY_KEY));
-    expect(r.out).toContain(findingId(REWORDED));
+    expect(r.out).toContain(`1: ${findingId(BODY_KEY)}`);
+    expect(r.out).toContain(`2: ${findingId(REWORDED)}`);
+    expect(r.out).toContain(`--key ${findingId(BODY_KEY)} and --key ${findingId(REWORDED)}`);
   });
 
   test("PS-4: the route the refusal names works: --key <reworded digest> posts, and the gate holds that key with no verifier", () => {
