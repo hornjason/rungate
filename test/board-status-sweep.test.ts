@@ -1977,6 +1977,13 @@ function runWithoutCredential(script: string): { code: number; out: string } {
   }
 }
 
+// Each layer must strictly outlive the one inside it (#550, lib/gate-timeouts.ts):
+// the case makes two gh calls in a row, so its own budget is both plus slack
+// (#4668). Without it bun's 5,000 ms default killed the case before either call's
+// 15,000 ms could fire.
+const GH_PROBE_TIMEOUT_MS = 15_000;
+const CREDENTIALLESS_CASE_TIMEOUT_MS = 2 * GH_PROBE_TIMEOUT_MS + 5_000;
+
 describe("BS-28: DRIFT_EXIT is the refusal, and the mutant proves it", () => {
   test("the credentialless child holds no gh login, on any machine (#3972)", () => {
     const configDir = mkdtempSync(join(tmpdir(), "board-sweep-empty-gh-"));
@@ -1984,7 +1991,7 @@ describe("BS-28: DRIFT_EXIT is the refusal, and the mutant proves it", () => {
       const env = credentiallessEnv(configDir);
       // The mechanism the sweep falls back to, asked directly: with a stored
       // login reachable this prints a token and exits 0.
-      const token = spawnSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf-8", env, timeout: 15_000 });
+      const token = spawnSync("gh", ["auth", "token", "--hostname", "github.com"], { encoding: "utf-8", env, timeout: GH_PROBE_TIMEOUT_MS });
       // A machine with no gh at all (ENOENT) holds no login either; that is the
       // state this case asserts, so it is not a failure.
       const noGh = (r: { error?: Error }) => (r.error as NodeJS.ErrnoException | undefined)?.code === "ENOENT";
@@ -1997,13 +2004,13 @@ describe("BS-28: DRIFT_EXIT is the refusal, and the mutant proves it", () => {
         const found = `gh auth token found a login with an empty config dir: stdout held ${held.length} characters, starting ${JSON.stringify(held.slice(0, 4))}; stderr held ${token.stderr.trim().length} characters`;
         expect(token.status, found).not.toBe(0);
         expect(held.length, found).toBe(0);
-        const status = spawnSync("gh", ["auth", "status"], { encoding: "utf-8", env, timeout: 15_000 });
+        const status = spawnSync("gh", ["auth", "status"], { encoding: "utf-8", env, timeout: GH_PROBE_TIMEOUT_MS });
         expect(status.status, `gh auth status reported a login:\n${status.stdout}${status.stderr}`).not.toBe(0);
       }
     } finally {
       rmSync(configDir, { recursive: true, force: true });
     }
-  });
+  }, CREDENTIALLESS_CASE_TIMEOUT_MS);
 
   test("the real script refuses an absent credential, and says so", () => {
     const r = runWithoutCredential(REAL);
