@@ -1,4 +1,4 @@
-# generated-sha: e096128dd267df51
+# generated-sha: ab0563bb8517b0cc
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5614,7 +5614,7 @@ jobs:
             printf '%s\n\n' 'A `findings` of null means the round was NOT measured — the payload was absent or unparseable. An empty array means the round was read and found nothing. They are different facts.'
             printf '%s\n\n' 'THIS IS A WINDOW, NOT A HISTORY. At most 12 rounds are retained. A window whose body would pass the 65536 character comment limit is written WHOLE across several comments, none shortened and no round dropped for size; the body is rendered and measured before it is written. `truncated` is how many rounds have fallen off the front of it, which only the round cap does. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. An ABSENT `truncated` means the depth is unknown, which is not the same as zero.'
             printf '%s\n\n' '`identity` names the rule the per-finding anchors were recorded under. A reader that does not recognise it carries those findings without keying them, rather than keying them under a rule they were not recorded with. `text` is the content of the cited line at the time, which is the anchor that rule uses; a finding with no `text` cannot be shown resolved and is carried.'
-            printf '%s\n\n' 'Each round records the `verdict` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its `failure_scenario` (#1511). Those two with `findings` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A `verdict` of null means no word was readable; no `verdict` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a round is dropped whole, because a cut field reads as a complete one.'
+            printf '%s\n\n' 'Each round records the `verdict` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its `failure_scenario` (#1511). Those two with `findings` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A `verdict` of null means no word was readable; no `verdict` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a window that does not fit one comment is written whole across several, because a cut field reads as a complete one.'
             printf '%s\n' '```json'
             printf '%s\n' "${doc}"
             printf '%s\n' '```'
@@ -5697,7 +5697,7 @@ jobs:
                 | [$cs, $ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \
               || ! part_total=$(printf '%s' "${chunks}" | jq -r 'length') \
               || [ "${part_total}" -lt 2 ]; then
-              ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to ${body_bytes} bytes, over GitHub's 65536 character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
+              ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to ${body_bytes} bytes, too many for one comment, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
               rm -rf "${part_dir}" "${body_file}"
               exit 0
             fi

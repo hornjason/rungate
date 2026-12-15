@@ -1158,11 +1158,10 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
   });
 
   /**
-   * Round 2 of review: remedies go before history. Eleven fat prior rounds sit
-   * just under the limit, so this round's remedy is what pushes the body over.
-   * Main's projection carried no remedy and keeps all twelve rounds; evicting
-   * an older round instead would stop carrying whatever only it recorded.
-   * Twelve is the count cap, so a single needless eviction step is visible.
+   * Eleven fat prior rounds sit just under the limit, so this round's remedy is
+   * what pushes the body over. Since #4652 the window is then written whole
+   * across parts (no remedy stripped, no round evicted); without the remedy it
+   * stays one comment. Twelve is the count cap, so a needless eviction shows.
    */
   function nearFullWindow(remedy: string | undefined, priorRemedy: string | undefined) {
     const rounds = Array.from({ length: AI_REVIEW_LEDGER_MAX_ROUNDS - 1 }, (_, i) => ({
@@ -1193,7 +1192,7 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
   }
 
   test("#1528 CONTROL: the near-full window without remedies keeps every round", () => {
-    // The premise of the next case: the remedies are the only thing over.
+    // Control: without the remedy the window fits and stays one comment.
     const r = runPersist(nearFullWindow(undefined, undefined));
     expect(r.status, r.stderr).toBe(0);
     expect(r.doc.rounds).toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
