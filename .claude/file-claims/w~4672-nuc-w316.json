@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4672-nuc-w316",
+      "paths": [
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "test/owned-files-runner-key.test.ts"
+      ],
+      "issue": 4672
+    }
+  ]
+}
