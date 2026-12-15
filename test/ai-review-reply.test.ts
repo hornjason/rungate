@@ -153,6 +153,10 @@ function run(
     noRound?: boolean;
     /** The call that lists the PR comments (the ledger) fails. */
     commentsFail?: boolean;
+    /** The ledger's rounds, as written, in place of the one empty round (#4739). */
+    ledgerRounds?: object[];
+    /** The ledger comment's body as it is, in place of one built from the rounds (#4739). */
+    ledgerBody?: string;
     /** `repos/o/r/issues/<n>` as the API serves it, by number. A number not listed is a 404. */
     issues?: Record<string, object>;
     /** The login the token posts as (`gh api user`). Default: the pipeline account. */
@@ -208,9 +212,10 @@ console.log(JSON.stringify(doc));
         {
           id: 1,
           body:
+            opts.ledgerBody ??
             "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
-            JSON.stringify({ rounds: opts.noRound ? [] : [{ round: 1, sha: HEAD, findings: [], verdict: "pass" }] }) +
-            "\n```",
+              JSON.stringify({ rounds: opts.noRound ? [] : (opts.ledgerRounds ?? [{ round: 1, sha: HEAD, findings: [], verdict: "pass" }]) }) +
+              "\n```",
           user: { login: "github-actions[bot]", type: "Bot" },
         },
       ]),
@@ -775,6 +780,60 @@ describe("ai-review-reply --split (#4305)", () => {
     // The gate, run here on the body the stub captured, not by the script under test.
     expect(gateReads([{ body: r.body ?? "", login: PIPELINE }]).demote).toBe(true);
     expect(r.out).toContain("demote");
+  });
+
+  // #4739 (fleetglass PR #1531): a finding outside the diff sits on a thread at line 1, and its round recorded the real line.
+  describe("a finding outside the diff: the thread sits at line 1, the ledger keeps line 404 (#4739)", () => {
+    const FINDING = { severity: "high", file: "scripts/install-hooks.ts", line: 404, summary: "createGithooks predates the diff" };
+    const ROUNDS = [
+      { round: 1, sha: "b".repeat(40), findings: [], verdict: "pass" },
+      { round: 2, sha: "a".repeat(40), findings: [FINDING], verdict: "block" },
+    ];
+    const offDiff = (): Fixture => ({ ...thread(), line: 1 });
+    const ledgerRun = (over: Parameters<typeof run>[1] = {}) =>
+      run(SPLIT, { threads: [offDiff()], issues: { "4299": openByPipeline }, echoPost: true, ledgerRounds: ROUNDS, ...over });
+    /** The replay: the same reply, judged at the line the ledger's round recorded. */
+    const replayAt = (body: string, line: number) => {
+      const keyMarker = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(SPLIT_KEY).toString("base64")} -->`;
+      const text = JSON.stringify([
+        { id: "T0", body: `**medium** — x\n\n${keyMarker}`, replies: [{ body, login: PIPELINE }], issues: { "4299": { state: "open", body: openByPipeline.body, author: PIPELINE, pullRequest: false } } },
+      ]);
+      return splitDemotionFromThreads(text, PIPELINE, () => SPLIT_LINE_TEXT)({ file: FINDING.file, line, summary: FINDING.summary });
+    };
+
+    test("the reply quotes the ledger's line as well as the thread's, and the replay demotes", () => {
+      const r = ledgerRun();
+      expect(r.code).toBe(0);
+      expect(r.posts).toBe(1);
+      expect(r.body).toContain("scripts/install-hooks.ts:404");
+      expect(r.body).toContain("scripts/install-hooks.ts:1");
+      expect(replayAt(r.body ?? "", 404).demote).toBe(true);
+    });
+
+    test("the post-reply check judges the ledger's line: a reply quoting only line 1 is not reported demoted", () => {
+      // What main posted: the replay at line 404 does not demote a reply that quotes line 1 alone.
+      expect(replayAt("Intentional: split to #4299 (scripts/install-hooks.ts:1): r", 404).demote).toBe(false);
+    });
+
+    test("a key anchored at a line number quotes that line, not the thread's line 1", () => {
+      const keyed = { ...offDiff(), key: "scripts/install-hooks.ts\u0000n:404\u0000creategithooks predates the diff" };
+      const r = ledgerRun({ threads: [keyed], ledgerRounds: undefined });
+      expect(r.body).toContain("scripts/install-hooks.ts:404");
+    });
+
+    test("a ledger that cannot be read says UNMEASURED and does not print the finding demoted", () => {
+      const r = ledgerRun({ ledgerBody: "<!-- rungate:ai-review-ledger:v1 -->\n```json\n{\"rounds\": [" });
+      expect(r.posts).toBe(1);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toMatch(/split gate demote: true|is demoted/);
+    });
+
+    test("a ledger whose comments cannot be listed says UNMEASURED too", () => {
+      const r = ledgerRun({ commentsFail: true });
+      expect(r.code).toBe(1);
+      expect(r.out).not.toMatch(/split gate demote: true|is demoted/);
+    });
   });
 
   test("a thread that already holds an answer takes the split reply (fleetglass #700)", () => {
