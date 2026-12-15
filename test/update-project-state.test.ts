@@ -1503,6 +1503,26 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(r.out).toContain("#58 closed by PR #102 was reopened and is left out of issues_closed");
   });
 
+  it("#4683: a reopened issue two PRs both closed is named once, against the first PR", () => {
+    fakePr(102, [55, 58], [7]);
+    fakePr(103, [56, 58]);
+    fakeIssue(58, "OPEN");
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    expect(read().session.issues_closed).toEqual([55, 56]);
+    expect(r.out.split("#58 closed by PR").length - 1, r.out).toBe(1);
+    expect(r.out).toContain("#58 closed by PR #102 was reopened");
+  });
+
+  it("#4683 MUTANT: without the seen-issues set a reopened issue two PRs closed is named twice", () => {
+    fakePr(102, [55, 58], [7]);
+    fakePr(103, [56, 58]);
+    fakeIssue(58, "OPEN");
+    const m = runMutant("if (closed.includes(n) || seenIssues.has(n)) continue;", "if (closed.includes(n)) continue;", "--new-session");
+    expect(m.status, m.out).toBe(0);
+    expect(m.out.split("#58 closed by PR").length - 1, "the mutant names it twice").toBe(2);
+  });
+
   it("#4683: when gh cannot say an issue's state the run refuses and writes nothing, never leaves it out or lists it silently", () => {
     rmSync(join(t.root, "fakegh", "issue-56.json"));
     const before = readFileSync(join(t.root, "project-state.json"), "utf-8");
