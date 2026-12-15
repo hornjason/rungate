@@ -5278,8 +5278,8 @@ export const AI_REVIEW_LEDGER_BOT_LOGIN = "github-actions[bot]";
  * pathological round was a prediction nobody ever measured, and #1511 widens
  * the per-finding projection with `failure_scenario`, which is prose. The
  * count cap stays — it is cheap and it bounds the ordinary case — and
- * `AI_REVIEW_LEDGER_MAX_BODY` below measures the rendered body and evicts
- * further when the estimate is wrong.
+ * `AI_REVIEW_LEDGER_MAX_BODY` below measures the rendered body, and a window
+ * over it is written whole across parts, never evicted.
  */
 export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
 
@@ -5317,47 +5317,38 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  * `summary`, written to the same register by the same prompt, and a cap
  * derived from it would be a number dressed as a reading.
  *
- * ## What the step does when the body does not fit
+ * ## What the step does when the body does not fit (#4652)
  *
- * It evicts the OLDEST round and re-renders, through the **existing**
- * eviction path: the same running `AI_REVIEW_LEDGER_TRUNCATED_FIELD`
- * counter, the same warning annotation, the same "those rounds are gone,
- * not empty" sentence. The trigger widens from "at the count cap" to "at
- * the count cap OR over the body limit"; the mechanism does not fork. A
- * second eviction counter would be two numbers for one fact.
+ * It writes the window WHOLE across several comments, never evicting a round
+ * for size. Until #4652 it removed every round's remedies first (#1528) and
+ * then evicted the OLDEST round one at a time (#1511), so on a long pull
+ * request the window held 2 to 5 rounds (a round entry runs 8 to 27 KB) and
+ * a blocking finding only an evicted round recorded was never carried again.
+ * Only the count cap, `AI_REVIEW_LEDGER_MAX_ROUNDS`, evicts now, through the
+ * `AI_REVIEW_LEDGER_TRUNCATED_FIELD` counter and warning it always used.
  *
  * **Nothing is ever shortened.** A `failure_scenario` cut to fit reads as a
  * complete one, and `BLOCKING_FINDING_INCOMPLETE` can see an absent field
- * and cannot see a truncated one that still parses — so a truncation marker
- * would be the only thing standing between a reader and a lie, and the
- * reader would have to be taught to look for it. Dropping a whole round is
- * a loss the reader is already told about by a field it already reads.
+ * and cannot see a truncated one that still parses.
  *
- * **What that costs, said plainly:** a round evicted to make room is a
- * round whose findings can no longer be carried forward, so a finding only
- * that round raised reads afterwards exactly like a finding nobody ever
- * raised. That is the cost the `truncated` count exists to make visible,
- * and widening the trigger means it can now be paid by a pull request with
- * fewer than twelve rounds.
+ * **What that costs, said plainly:** a window over the limit is several
+ * comments instead of one, so every reader of the ledger must read the parts
+ * (`AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX`) and the decide step records onto
+ * the last of them. A window of one round that fits the limit stays one comment (#4422).
  *
- * ## The floor, and the gap it leaves
+ * ## The split
  *
- * The loop stops at ONE round. A single round whose own findings exceed
- * this limit cannot be made to fit by evicting anything. Until #4568 the step
- * REFUSED to write rather than send a body the API would reject, which wedged
- * every later round of that pull request (the next entry is as large as this
- * one). It now records that round WHOLE across several comments: the ledger
- * document is cut into chunks, one per comment, and readers join them back
- * (`AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX`). No field is shortened. It still
- * refuses, loudly, when a part cannot be built or written, or when a prior
- * ledger's parts are missing, and leaves the ledger as it stood.
+ * The ledger document is cut into chunks, one per comment, and readers join
+ * them back. No field is shortened. The step refuses, loudly, when a part
+ * cannot be built or written, or when a prior ledger's parts are missing,
+ * and leaves the ledger as it stood.
  *
  * ## Bytes, not characters, and that is the safe direction
  *
  * The limit GitHub applies is in characters. The step measures with
  * `wc -c`, which counts BYTES, and a UTF-8 byte count is never below the
- * character count — so the comparison errs toward evicting one round early
- * and never toward a rejected write.
+ * character count — so the comparison errs toward cutting into parts
+ * early and never toward a rejected write.
  */
 export const AI_REVIEW_LEDGER_MAX_BODY = 65536;
 
@@ -5365,12 +5356,13 @@ export const AI_REVIEW_LEDGER_MAX_BODY = 65536;
  * Bytes the writer leaves free for the decide step's records (#4422, CRC-N2).
  * The decide step (an unchanged-diff push, #3585) writes one run id, about 14
  * bytes, onto the round it repeats; it can only do that onto a comment that
- * still has room. The writer evicts until the body is at or under
- * `AI_REVIEW_LEDGER_MAX_BODY` minus this, so a ledger it has just packed is
- * not one the decide step must refuse. 2,048 bytes is about 140 records.
+ * still has room. The writer keeps a one-comment window at or under
+ * `AI_REVIEW_LEDGER_MAX_BODY` minus this, and writes a window over it across
+ * parts (#4652), so a ledger it has just packed is not one the decide step
+ * must refuse. 2,048 bytes is about 140 records.
  *
- * One round left is the exception: nothing older can be evicted to make room,
- * so that round may use the whole `AI_REVIEW_LEDGER_MAX_BODY`, as before.
+ * A window of one round is the exception: it may use the whole
+ * `AI_REVIEW_LEDGER_MAX_BODY` in one comment, as before.
  */
 export const AI_REVIEW_LEDGER_UNCHANGED_HEADROOM = 2048;
 
@@ -5535,7 +5527,8 @@ export const AI_REVIEW_LEDGER_MERGE_FIELD = "merge";
 /**
  * #1528: `true` on a round entry whose findings' remedies were removed,
  * because with them the ledger would not fit `AI_REVIEW_LEDGER_MAX_BODY`.
- * Remedies go before any round is evicted. Those findings carry no `remedy`
+ * No writer sets it since #4652 (the split holds remedies whole), but ledgers
+ * already on pull requests carry it, and readers still honour it. Those findings carry no `remedy`
  * key, which this marker tells apart from a ledger that predates the field.
  * Absent on every other entry.
  */
@@ -7850,7 +7843,7 @@ fi
 if [ "\${carry_split}" = yes ]; then
   if ! selected_body=\$(printf '%s' "\${selected}" | jq -r '.body') \\
     || ! assembled=\$(jq -rn --arg body "\${selected_body}" --slurpfile parts_file "\${carry_parts_acc}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '${AI_REVIEW_LEDGER_ASSEMBLE_JQ}' 2>/dev/null) \\
-    || ! selected=\$(printf '%s' "\${assembled}" | jq -Rsc '{body: .}'); then
+    || ! selected=\$(jq -nc --rawfile b <(printf '%s' "\${assembled}") '{body: \$b}'); then
     carry_unmeasured "the ledger is split across comments and one of its parts is missing, repeated or of another total, so the ledger is not whole. It is not being read as a shorter history."
   fi
 fi
@@ -14526,14 +14519,6 @@ export function ledgerVotesFallbackJq(): string {
 
 export function buildPersistScript(): string {
   const fence = "```";
-  // #1528: one round entry with every remedy removed WHOLE and the entry
-  // marked, or the entry unchanged when it carries no remedy.
-  const K = AI_REVIEW_FINDINGS_KEY;
-  const R = AI_REVIEW_FINDING_FIELDS.remedy;
-  const stripRemedies =
-    `if type == "object" and ([.${K}[]? | objects | select(.${R} != null)] | length) > 0 ` +
-    `then (.${K} |= map(if type == "object" then del(.${R}) else . end)) + {${AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD}: true} ` +
-    `else . end`;
   return `# Generated by rungate — lib/scaffold/ai-review-step.ts. Do not edit.
 #
 # Writes this round's findings into one upserted pull-request comment (#1168).
@@ -15252,28 +15237,24 @@ esac
 # known and the ones before it are not. An unknown total omits the field
 # rather than writing a number that is only a lower bound.
 #
-# SINCE #1511 THE CAP IS ALSO MEASURED, and the loop below is the whole of
-# that. The count cap is an ESTIMATE — \`AI_REVIEW_LEDGER_MAX_ROUNDS\` derives
-# twelve from "a pathological round is ~4 KB", which nobody ever measured —
-# and this round's entry now carries \`${AI_REVIEW_FINDING_FIELDS.failureScenario}\` per finding, which is
-# prose. So the body is RENDERED and its bytes counted, and a body over
-# \`AI_REVIEW_LEDGER_MAX_BODY\` evicts one more of the oldest rounds and
-# re-renders.
-#
-# ONE mechanism, not two. The eviction is the same eviction: same \`\$keep\`
-# arithmetic, same \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` running total, same annotation. Only the
-# TRIGGER widens, from "at the count cap" to "at the count cap or over the
-# body limit", and the annotation says which fired — because "dropped because
-# twelve is the cap" and "dropped because the comment would not fit" are
-# different facts about a pull request, and a reader acts differently on
-# them. A second eviction counter would be two numbers for one eviction.
+# SINCE #1511 THE BODY IS MEASURED, and since #4652 THE COUNT CAP IS THE ONLY
+# EVICTION. The body is RENDERED and its bytes counted. A body over the
+# one-comment ceiling (\`AI_REVIEW_LEDGER_MAX_BODY\` minus the decide step's
+# headroom) is not made to fit: the window is written WHOLE across parts, by
+# #4568's split write. Until #4652 the loop removed every round's remedies
+# (#1528) and then evicted the oldest round one at a time (#1511), which left a
+# long pull request a window of 2 to 5 rounds and dropped blocking findings the
+# carry step and the CRC-N9 waiver needed. A round entry runs 8 to 27 KB, so
+# twelve rounds never fit one comment; only the count cap, with its
+# \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` running total and annotation, evicts.
+# A window of ONE round may still use the whole limit in one comment (#4422).
 #
 # NOTHING IS EVER SHORTENED, and that is the design decision rather than an
 # omission. A \`${AI_REVIEW_FINDING_FIELDS.failureScenario}\` cut to fit reads as a complete one;
 # \`blockingContractViolations\` can see an absent field and cannot see a
 # plausible-looking lie, so a shortened field would need a marker and a
-# reader taught to look for it. Dropping a whole round is a loss the reader
-# is ALREADY told about, by a field it already reads.
+# reader taught to look for it. A window that does not fit one comment is held whole across parts
+# instead.
 #
 # The announcements are emitted AFTER the loop, from the final values. A
 # note per iteration would report every intermediate window the step
@@ -15291,10 +15272,6 @@ fi
 
 keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
 split_needed=no
-over_body=no
-remedies_dropped=no
-orig_prior="\${prior}"
-orig_entry="\${entry}"
 while : ; do
 if ! combined=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -r --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" '
     input as \$e
@@ -15357,9 +15334,9 @@ esac
   printf '%s\\n\\n' '<summary>AI review findings ledger — machine state, carried to the next round. Nothing here needs a human.</summary>'
   printf '%s\\n\\n' 'Written by the AI Review workflow, one entry per round, so the finding set is cumulative across rounds rather than evaporating with each runner (#1168).'
   printf '%s\\n\\n' 'A \`${AI_REVIEW_FINDINGS_KEY}\` of null means the round was NOT measured — the payload was absent or unparseable. An empty array means the round was read and found nothing. They are different facts.'
-  printf '%s\\n\\n' 'THIS IS A WINDOW, NOT A HISTORY. At most ${AI_REVIEW_LEDGER_MAX_ROUNDS} rounds are retained, and fewer when they would not fit — a comment body has a hard ${AI_REVIEW_LEDGER_MAX_BODY} character limit, so the body is rendered and measured before it is written. \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` is how many rounds have fallen off the front of it, by either route. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. An ABSENT \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` means the depth is unknown, which is not the same as zero.'
+  printf '%s\\n\\n' 'THIS IS A WINDOW, NOT A HISTORY. At most ${AI_REVIEW_LEDGER_MAX_ROUNDS} rounds are retained. A window of two or more rounds whose body passes the one-comment ceiling (${AI_REVIEW_LEDGER_MAX_BODY} characters less a headroom) is written WHOLE across several comments, none shortened and no round dropped for size; the body is rendered and measured before it is written. \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` is how many rounds have fallen off the front of it, which only the round cap does. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. An ABSENT \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` means the depth is unknown, which is not the same as zero.'
   printf '%s\\n\\n' '\`identity\` names the rule the per-finding anchors were recorded under. A reader that does not recognise it carries those findings without keying them, rather than keying them under a rule they were not recorded with. \`${AI_REVIEW_LEDGER_TEXT_FIELD}\` is the content of the cited line at the time, which is the anchor that rule uses; a finding with no \`${AI_REVIEW_LEDGER_TEXT_FIELD}\` cannot be shown resolved and is carried.'
-  printf '%s\\n\\n' 'Each round records the \`${AI_REVIEW_VERDICT_KEY}\` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its \`${AI_REVIEW_FINDING_FIELDS.failureScenario}\` (#1511). Those two with \`${AI_REVIEW_FINDINGS_KEY}\` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A \`${AI_REVIEW_VERDICT_KEY}\` of null means no word was readable; no \`${AI_REVIEW_VERDICT_KEY}\` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a round is dropped whole, because a cut field reads as a complete one.'
+  printf '%s\\n\\n' 'Each round records the \`${AI_REVIEW_VERDICT_KEY}\` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its \`${AI_REVIEW_FINDING_FIELDS.failureScenario}\` (#1511). Those two with \`${AI_REVIEW_FINDINGS_KEY}\` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A \`${AI_REVIEW_VERDICT_KEY}\` of null means no word was readable; no \`${AI_REVIEW_VERDICT_KEY}\` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a window that does not fit one comment is written whole across several, because a cut field reads as a complete one.'
   printf '%s\\n' '${fence}json'
   printf '%s\\n' "\${doc}"
   printf '%s\\n' '${fence}'
@@ -15368,7 +15345,7 @@ esac
 
 # The RENDERED body, in bytes. \`wc -c\` counts bytes and GitHub's limit is in
 # characters; a UTF-8 byte count is never below the character count, so this
-# errs toward evicting one round early and never toward a rejected write.
+# errs toward cutting into parts early and never toward a rejected write.
 #
 # An unreadable size is a REFUSAL for the same reason an unreadable eviction
 # count is: writing a body whose size could not be established is exactly the
@@ -15391,79 +15368,28 @@ fi
 if [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
   break
 fi
-# #4422: the last round left may use the whole limit, because nothing older can
-# be evicted to make room. Above the limit it is the floor below.
-if [ "\${keep}" -le 1 ] && [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
+# #4422: a window of ONE round may use the whole limit in one comment, because
+# nothing else is in it to hold apart. Above the limit it is split below.
+if ! window_rounds=\$(printf '%s' "\${all}" | jq -r 'length'); then window_rounds=0; fi
+case "\${window_rounds}" in ""|*[!0-9]*) window_rounds=0 ;; esac
+if [ "\${window_rounds}" -eq 1 ] && [ "\${body_bytes}" -le ${AI_REVIEW_LEDGER_MAX_BODY} ]; then
   break
 fi
-# #1528: remedies go before history. A dropped remedy leaves a marker its
-# reader honours (the negative control reads it UNMEASURED, #3215) and an
-# evicted round leaves only a count, so on the first overflow every round's remedies
-# are removed WHOLE, each such entry marked, at the SAME window, before any
-# round is evicted. With none to remove, eviction and the floor run as before.
-if [ "\${remedies_dropped}" = no ] && [ "\${body_bytes}" -gt ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} ]; then
-  remedies_dropped=none
-  if any=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -c 'input as \$e | [(.[]?, \$e) | objects | .${AI_REVIEW_FINDINGS_KEY}[]? | objects | select(.${AI_REVIEW_FINDING_FIELDS.remedy} != null)] | length > 0') \\
-    && [ "\${any}" = true ] \\
-    && stripped_prior=\$(printf '%s' "\${prior}" | jq -c 'map(${stripRemedies})') \\
-    && stripped_entry=\$(printf '%s' "\${entry}" | jq -c '${stripRemedies}'); then
-    prior="\${stripped_prior}"
-    entry="\${stripped_entry}"
-    remedies_dropped=yes
-    continue
-  fi
-fi
-# The floor. One round whose own findings do not fit cannot be made to fit by
-# evicting anything, and cutting a field would make it read as a complete one,
-# so (#4568) it is recorded WHOLE across as many comments as it needs: the
-# ledger document is cut into chunks at character boundaries and each chunk
-# goes in its own comment (see the split write below). This used to refuse and
-# leave the ledger as it stood, which repeated on every round of the pull
-# request, because the next round's entry is as large as this one.
-#
-# #4586: a prior ledger that was ALREADY split reaches this branch at once,
-# without evicting first. The eviction loop below is sized for one comment, so
-# on a split ledger it dropped the split round and every older one on the next
-# ordinary round, and the whole-across-parts record lasted one round. A window
-# that does not fit one comment is held across parts at full size instead; only
-# the count cap (and a window that fits one comment again) ends the split.
-if [ "\${keep}" -le 1 ] || [ "\${ledger_split}" = yes ]; then
-  # Not even the newest round alone fits, or the prior ledger was split.
-  # Evicting rounds cannot help, and
-  # would only lose history the split can hold whole: render the FULL window
-  # again and write it across parts (the check below ends the loop).
-  split_needed=yes
-  if [ "\${remedies_dropped}" = yes ]; then
-    # The split holds the round whole, so its remedies go back in (#4568).
-    prior="\${orig_prior}"
-    entry="\${orig_entry}"
-    remedies_dropped=no
-  fi
-  over_body=no
-  keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
-  continue
-fi
-over_body=yes
-keep=\$((keep - 1))
+# #4652: a window over the one-comment ceiling is written WHOLE across parts
+# (#4568's split write), at its full size. No round is evicted to make it fit
+# and no remedy is removed: a round dropped here was a blocking finding the carry
+# step could never read again, and the CRC-N9 waiver could never see three rounds.
+# Only the count cap evicts.
+split_needed=yes
+break
 done
-if [ "\${remedies_dropped}" = yes ]; then
-  ledger_note "the ledger did not fit GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit with its findings' ${AI_REVIEW_FINDING_FIELDS.remedy} text, so this round was recorded without its remedies, and so was every earlier round that carried one, each marked ${AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD}: true, before any round was evicted. Each remedy was removed whole; none was shortened."
-fi
 
-# Announced ONCE, from the values the written body actually carries, and the
-# sentence names which trigger fired. \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` in the comment counts both
-# the same way, which is correct — a dropped round is a dropped round — but a
-# maintainer reading the log acts differently on "this pull request has run
-# more than ${AI_REVIEW_LEDGER_MAX_ROUNDS} rounds" than on "one round's findings are large enough to
-# push older rounds out of a 64 KB comment".
+# Announced ONCE, from the values the written body actually carries. Only the
+# round cap evicts, so this note says that and nothing else.
 case "\${dropped}" in
   0) ;;
   *)
-    if [ "\${over_body}" = yes ]; then
-      ledger_note "the rendered ledger body exceeded GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, so \${dropped} of the OLDEST round(s) were dropped to make this round fit and the window is now \${keep} round(s) rather than ${AI_REVIEW_LEDGER_MAX_ROUNDS}. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised. Nothing was shortened — a cut field reads as a complete one."
-    else
-      ledger_note "the ledger is at its ${AI_REVIEW_LEDGER_MAX_ROUNDS}-round cap, so \${dropped} of the OLDEST round(s) were dropped to keep the comment under GitHub's body limit. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised."
-    fi
+      ledger_note "the ledger is at its ${AI_REVIEW_LEDGER_MAX_ROUNDS}-round cap, so \${dropped} of the OLDEST round(s) were dropped to keep the ledger a bounded window. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised."
     ;;
 esac
 
@@ -15519,7 +15445,7 @@ if [ "\${split_needed}" = yes ]; then
       | [\$cs, \$ks] | transpose | group_by(.[1]) | map(map(.[0]) | implode)') \\
     || ! part_total=\$(printf '%s' "\${chunks}" | jq -r 'length') \\
     || [ "\${part_total}" -lt 2 ]; then
-    ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to \${body_bytes} bytes, over GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
+    ledger_note "the ledger window (this round's entry and the earlier rounds kept with it) renders to \${body_bytes} bytes, too many for one comment, and it could not be cut into parts, so it was NOT recorded and the existing ledger is unchanged."
     rm -rf "\${part_dir}" "\${body_file}"
     exit 0
   fi
