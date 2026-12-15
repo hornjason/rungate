@@ -355,6 +355,46 @@ function validSlug(slug: string | undefined): string | undefined {
   return slug;
 }
 
+/** An issue number as its integer: gh and the workflow state read `023` as 23, so the guard must not vet the text "023" (#4135). */
+function asInteger(digits: string): string {
+  return digits.replace(/^0+(?=\d)/, "");
+}
+
+/**
+ * Commands that run the command after them: a wrapper does not change what
+ * runs, so a close behind one is still a close (#4135). `xargs` and `timeout`
+ * are here as wrappers; xargs is also a RUNNER, which reads its string arguments.
+ */
+const WRAPPERS = new Set([...TRANSPARENT, ...SHELL_KEYWORDS, "sudo", "doas", "env", "timeout", "xargs", "nice", "ionice", "setsid",
+  "stdbuf", "chrt", "flock", "unbuffer", "caffeinate"]);
+
+const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ?? "";
+
+/**
+ * The command a wrapper starts: `sudo -u root gh issue close 5` holds `gh issue
+ * close 5`, `timeout 5 $G issue close` holds `$G issue close`. The wrapper's
+ * own options and operands are not read, so every word that could be the
+ * wrapped command's head is a candidate: the first literal `gh`, and each
+ * expansion that is no path. `[words]` when the head is no wrapper.
+ */
+function wrappedCommands(words: ShellWord[]): ShellWord[][] {
+  const out: ShellWord[][] = [words];
+  if (!WRAPPERS.has(baseOf(words[0]))) return out;
+  for (let i = 1; i < words.length; i++) {
+    const w = words[i];
+    if ((!w.meta && baseOf(w) === "gh") || (w.meta && !w.text.includes("/"))) out.push(words.slice(i));
+    // Past the first literal gh the words are its arguments (`xargs gh issue edit {} --add-label $L`), no command.
+    if (!w.meta && baseOf(w) === "gh") break;
+  }
+  return out;
+}
+
+/** The `gh` command a simple command is, behind any assignments and wrappers; null when it is none. */
+function ghCommand(words: ShellWord[]): ShellWord[] | null {
+  const body = words.filter((w, i) => !(ASSIGNMENT.test(w.text) && words.slice(0, i).every(p => ASSIGNMENT.test(p.text))));
+  return wrappedCommands(body).find(c => !c[0].meta && baseOf(c[0]) === "gh") ?? null;
+}
+
 /** The flag name and value one gh word carries, consuming the next word when the value is separate. */
 function readGhFlag(words: ShellWord[], i: number): { name: string; value?: string; next: number } | "help" | { bad: string } | null {
   const w = words[i];
@@ -423,7 +463,7 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
     if (sawRepoFlag && repoFlag !== urlRepo) {
       return { kind: "ambiguous", reason: "the issue URL and --repo name different repositories — pass one of them" };
     }
-    return { kind: "close", issue: positionalUrl[3], repo: urlRepo, explicitRepo: sawRepoFlag };
+    return { kind: "close", issue: asInteger(positionalUrl[3]), repo: urlRepo, explicitRepo: sawRepoFlag };
   }
   // A stray URL is refused rather than ignored (#143), kept as it was: reading
   // words would place it correctly, but the refusal is the pinned contract.
@@ -432,7 +472,7 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
   }
   const num = arg.match(/^#?(\d+)$/);
   if (!num) return { kind: "ambiguous", reason: "the issue to close is not a literal number — pass it literally so it can be checked" };
-  return { kind: "close", issue: num[1], repo: repoFlag ?? validSlug(env.GH_REPO?.trim()), explicitRepo: sawRepoFlag };
+  return { kind: "close", issue: asInteger(num[1]), repo: repoFlag ?? validSlug(env.GH_REPO?.trim()), explicitRepo: sawRepoFlag };
 }
 
 /** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
@@ -462,13 +502,20 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
   if (!issue || !/^\d+$/.test(issue)) {
     return { kind: "ambiguous", reason: "the --issue value is not a literal number — pass it literally so it can be checked" };
   }
-  return { kind: "close", issue, repo, explicitRepo: true };
+  return { kind: "close", issue: asInteger(issue), repo, explicitRepo: true };
+}
+
+/** The word is github-op's script, or an expansion in its place: `bun scripts/$S issue-update` (#4135). */
+function isOpScript(words: ShellWord[], i: number): boolean {
+  return words[i].text.endsWith("github-op.ts") || (words[i].meta && (words[i + 1]?.text === "issue-update" ||
+    // Script and subcommand both expansions: only as an argument of a script runner.
+    (words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
 }
 
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true): boolean {
   for (const words of tokenizeShell(src, true) ?? []) {
-    if (commandMentionsClose(words, runs)) return true;
+    if (commandMentionsClose(words, runs, depth)) return true;
     // A string argument is a command only to a command that runs it. `echo`,
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
@@ -593,15 +640,25 @@ function withText(w: ShellWord, text: string): ShellWord {
  * a verb the shell expands (`$X$Y issue close`), which no text pattern can
  * place and which is therefore refused rather than stepped past.
  */
-function commandMentionsClose(words: ShellWord[], headRuns = true): boolean {
+function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0): boolean {
   if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
   const texts = words.map(w => w.text);
+  // A substitution inside a word, double-quoted or not, runs: its body is a
+  // command line, read as one, so a close spelled with quotes inside it
+  // (`"$(gh issue c''lose 23)"`) is found. The body is shorter than the word.
+  for (const w of words) {
+    if (!w.meta) continue;
+    const at = w.open >= 0 ? w.open + 2 : w.text.indexOf("`") + 1;
+    if (at <= 0 || !/\$\(|`/.test(w.text)) continue;
+    const body = w.open >= 0 ? w.text.slice(at).replace(/\)\s*$/, "") : w.text.slice(at).replace(/`.*$/s, "");
+    if (depth >= 4 || wordsMentionClose(body, depth + 1, true)) return true;
+  }
   if (words.some(w => w.meta) && texts.includes("issue") && texts.includes("close")) return true;
   // gh's noun slot an expansion (`gh iss$X close 23`, `$G $V 23`), or its verb
   // slot one after the noun `issue` (`gh issue $V 23`): flags before them are
   // stepped over, so `gh --repo a/b $V 23` is read too. A command word that is
   // an expansion and no path (`$G`) may be gh itself.
-  for (const cmd of headCommands(words)) {
+  for (const cmd of headCommands(words).flatMap(wrappedCommands)) {
     const head = cmd[0]?.text ?? "";
     // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
     const headBase = head.split("/").pop() ?? "";
@@ -622,7 +679,8 @@ function commandMentionsClose(words: ShellWord[], headRuns = true): boolean {
     }
   }
   // github-op's --state (or any value) supplied by an expansion, quoted or not.
-  return texts.some(t => t.endsWith("github-op.ts")) && texts.includes("issue-update") && words.some(w => w.meta);
+  // The subcommand slot an expansion (`github-op.ts $SUB --state closed`) is read too.
+  return words.some((_, i) => isOpScript(words, i) && (words[i + 1]?.meta === true || (texts.includes("issue-update") && words.some(w => w.meta))));
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
@@ -658,7 +716,11 @@ function collectCloses(
         if (REDIRECT_NEEDS_TARGET.test(w.text)) i++;
         continue;
       }
-      if (atHead && ASSIGNMENT.test(w.text)) continue; // `NAME="a b"` is one word and still an assignment
+      if (atHead && ASSIGNMENT.test(w.text)) {
+        // `NAME="a b"` is one word and still an assignment; a substitution in its value is a command this reader cannot place.
+        if (w.meta && /\$\(.*\)|`/.test(w.text) && !onlyIdleAssignments(w.text)) out.unresolved++;
+        continue;
+      }
       atHead = false;
       words.push(w);
     }
@@ -681,7 +743,7 @@ function collectCloses(
     const base = words[0].text.split("/").pop() ?? "";
     // A comment command's quoted body only mentions a close; the hook has
     // already checked its template. Every OTHER command of the line is still read.
-    const opAt = words.findIndex(w => w.text.endsWith("github-op.ts"));
+    const opAt = words.findIndex((_, i) => isOpScript(words, i));
     if (skipComments && ((base === "gh" && words[1]?.text === "issue" && words[2]?.text === "comment") ||
       // Only github-op's own `comment` subcommand, the word right after the script:
       // `github-op.ts issue-update ... comment` is an update and is read.
@@ -705,7 +767,7 @@ function collectCloses(
         continue;
       }
     } else {
-      const op = words.findIndex(w => w.text.endsWith("github-op.ts"));
+      const op = words.findIndex((_, i) => isOpScript(words, i));
       if (op >= 0 && words[op + 1]?.text === "issue-update") read = readOpClose(words, op);
     }
     if (read.kind === "ambiguous") return { ...out, problem: read.reason };
@@ -911,7 +973,10 @@ export function parseRepoSlug(command: string, env: NodeJS.ProcessEnv = process.
   // Only words gh reads as flags count: the value of --comment is skipped.
   let seen = false;
   let explicit: string | undefined;
-  for (const words of commands) {
+  for (const command of commands) {
+    // Only a gh command's flags are gh's: `echo --repo evil/x; gh issue close 23` names no repository (#4135).
+    const words = ghCommand(command);
+    if (!words) continue;
     for (let i = 0; i < words.length; i++) {
       const flag = readGhFlag(words, i);
       if (flag === null || flag === "help" || "bad" in flag) continue;
