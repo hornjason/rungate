@@ -81,8 +81,10 @@ import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
 import { treeListingTests } from "../lib/affected-tests";
+import { readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
 import { AGENT_TEST_RUN_ENV } from "../lib/live-board-items";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
+import { sourceFiles } from "../lib/route-scan";
 
 /** The single refusal code: one site, so a mutant of it is one edit. */
 export const REFUSED = 2;
@@ -269,6 +271,24 @@ if (!argv.includes("--print")) {
   }
 }
 const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 2 : 0;
+// #4690: the sixth reading, of CODE-MAP.md's file set. A diff that adds, deletes or renames a source file leaves the
+// committed map stale, and only the full run (test/harness-fixed-point.test.ts) said so. The same two functions that
+// test uses compare the map's `scanned-files:` line with the tree's; a mismatch fails this run with its repair line,
+// a match prints nothing. A map that cannot be read (no CODE-MAP.md, no such line) is UNMEASURED on stderr and
+// changes no exit: the full run decides those. The comparison is cheap, so it runs on any changed path, not only
+// an add or delete. `--print` does not run it.
+let mapStale = false;
+if (!argv.includes("--print") && changedAny) {
+  const mapPath = join(top, "CODE-MAP.md");
+  const committed = existsSync(mapPath) ? readScannedFilesLine(readFileSync(mapPath, "utf8")) : null;
+  if (committed === null) {
+    console.error("agent-test: UNMEASURED — CODE-MAP.md is missing or has no `scanned-files:` line, so whether it is stale for this file set was NOT checked (the full run decides)");
+  } else if (committed !== scannedFilesLine(sourceFiles(top))) {
+    mapStale = true;
+    console.log("agent-test: FAILED — CODE-MAP.md is stale for this file set: its committed `scanned-files:` line differs from the tree's (a diff that adds, deletes or renames source files does this). Repair: `bun bin/rungate.ts generate-code-map .`, then commit CODE-MAP.md");
+  }
+}
+const mapExit = mapStale ? 1 : 0;
 // #4453: the fourth router, which reads no edge at all: a test that walks every tracked file (a `git ls-files`,
 // a readdir, a glob) can be reddened by a diff to any file, so it has no import, census row or anchor literal
 // to be routed by. Whenever the diff changes a path, every such test joins the run; one another router
@@ -291,7 +311,7 @@ const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - wo
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
   console.error(`agent-test: ran nothing — the diff changes no test file and the census${textUnmeasured ? " routes none, and text-dependents was UNMEASURED" : " and text-dependents route none"}`);
-  process.exit(REFUSED);
+  process.exit(mapExit || REFUSED);
 }
 
 if (argv.includes("--print")) {
@@ -465,5 +485,5 @@ if (run.exitCode !== 0) {
 // #3555 (CRC-A1): the run ends on the block a pull request body carries as printed. `closing-references` looks for a fenced
 // block holding the project's test command and its result, so copying these lines is the least-effort way to show the output.
 // The command is the literal one the repo names, not this run's arguments. A run that read no suite measured nothing, a failing one is not evidence of a pass, and one that printed UNMEASURED above (a router or the recap) is partial: none of them offers the block.
-if (suites > 0 && !textUnmeasured && !recapMismatch && (run.exitCode || regexExit || typecheckExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
-process.exit(run.exitCode || regexExit || typecheckExit);
+if (suites > 0 && !textUnmeasured && !recapMismatch && (run.exitCode || regexExit || typecheckExit || mapExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
+process.exit(run.exitCode || regexExit || typecheckExit || mapExit);
