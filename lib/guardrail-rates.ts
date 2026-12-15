@@ -188,7 +188,8 @@ export function readIncidentRate(
             "so a rate over it would read as no incidents while nobody has looked",
     );
   }
-  const rows = cases.reading === "REFUSED" ? [] : cases.rows;
+  // Rows whose confirmations were never read prove nothing, so none is listed as an incident (#4559).
+  const rows = cases.reading === "REFUSED" || (cases.reading === "UNMEASURED" && cases.why) ? [] : cases.rows;
   const reading = (merges: number | null, prs: Set<number> = new Set(), unnumbered = 0): IncidentRateReading => {
     const fixedHere = rows.filter(r => prs.has(r.fixedBy));
     const incidents = fixedHere.filter(r => r.confirmedBy !== null);

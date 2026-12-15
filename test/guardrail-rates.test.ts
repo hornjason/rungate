@@ -411,6 +411,7 @@ describe("#3231 guardrail: whether either rate rose", () => {
     expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("confirmations were not read");
     expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("could not be read at");
     expect(g.incident.current.rate).toBeNull();
+    expect(g.incident.current.incidents).toEqual([]);
   }, CASE_TIMEOUT);
 
   test("GR-23: records written after the pinned commit prove nothing about the set as it stood", () => {

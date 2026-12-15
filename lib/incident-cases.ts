@@ -62,7 +62,7 @@ export interface IncidentCase {
 
 export type IncidentCaseReading =
   | { reading: "REFUSED"; problems: string[] }
-  /** Readable, and no row is confirmed: nothing may be scored yet. */
+  /** Readable, and nothing may be scored yet: no row is confirmed, or (with `why`) the records that prove them were not read. */
   | {
       reading: "UNMEASURED";
       rows: IncidentCase[];
