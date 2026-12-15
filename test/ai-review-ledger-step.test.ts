@@ -78,6 +78,7 @@ import {
   AI_REVIEW_CHANGED_FILES_BASENAME,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
   AI_REVIEW_CITED_FILES_BASENAME,
+  AI_REVIEW_SCOPE_FILES_BASENAME,
   AI_REVIEW_LEDGER_SCOPE_READS_FIELD,
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
   AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
@@ -98,6 +99,7 @@ import {
 // The reader, imported here on purpose. The recorder's whole job is to hand
 // `carryForward` something it can tell apart, and asserting the shape without
 // running it through the consumer is how `text: ""` passed review twice.
+import { AI_REVIEW_CONFINE_REFUSAL_TEXT, AI_REVIEW_CONFINE_REFUSED_REASON } from "../lib/scaffold/ai-review-step";
 import { carryForward } from "../lib/ai-review-rounds";
 // #4397: the jury's own readers, which the votes the persist step writes are bound to.
 import {
@@ -356,7 +358,7 @@ interface Rig {
    * without the command or a registry that cannot be reached would. Transcripts in the run lists
    * may spell the checkout `@WORK@` and the findings directory `@PREP@`.
    */
-  scope?: { carry?: string; changedFiles?: string; cited?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
+  scope?: { carry?: string; changedFiles?: string; cited?: string; scopeFiles?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
   /**
@@ -555,6 +557,9 @@ function runPersist(rig: Rig = {}) {
       }
       if (rig.scope.cited !== undefined) {
         writeFileSync(join(prep, AI_REVIEW_CITED_FILES_BASENAME), rig.scope.cited);
+      }
+      if (rig.scope.scopeFiles !== undefined) {
+        writeFileSync(join(prep, AI_REVIEW_SCOPE_FILES_BASENAME), rig.scope.scopeFiles);
       }
       scopeEnv.GITHUB_WORKSPACE = work;
       scopeEnv[AI_REVIEW_LEDGER_VERSION_VAR] = "0.0.0-scope";
@@ -4899,6 +4904,52 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
       denied: null,
     });
     expect(reads[1].outcome).toBe("CONFINED");
+  });
+
+  test("LS-3b (#4647): a confined round whose findings report a refused read is UNMEASURED, not CONFINED", () => {
+    const refused = {
+      findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: `lib/a.ts could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}; the carried findings are re-emitted unverified` }],
+    };
+    const r = runPersist({ ...base, payload: refused, everyRunList: [confined, widened], scope: diff() });
+    expect(r.status, r.stderr).toBe(0);
+    const [one, two] = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD];
+    expect(one).toEqual({
+      run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_CONFINE_REFUSED_REASON],
+      outside_scope: [], outside_scope_count: 0, unresolved_calls: [], unresolved_calls_count: 0, denied: null,
+    });
+    // a run that read outside the scope stays WIDENED: that is the worse reading
+    expect(two.outcome).toBe("WIDENED");
+    expect(r.stdout).toContain(AI_REVIEW_CONFINE_REFUSAL_TEXT);
+    // negative control: the same round with a finding that does not say it stays CONFINED
+    const clean = runPersist({ ...base, payload: { findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: "a note" }] }, everyRunList: [confined], scope: diff() });
+    expect(clean.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // the refusal of a read OUTSIDE the scope is what confinement is for: it stays CONFINED
+    const outside = {
+      findings: [{ severity: "info", file: "lib/other.ts", line: 1, summary: `lib/other.ts could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}` }],
+    };
+    const out = runPersist({ ...base, payload: outside, everyRunList: [confined], scope: diff() });
+    expect(out.status, out.stderr).toBe(0);
+    expect(out.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // a path that merely CONTAINS a scope path is not in scope (docs/lib/a.ts vs lib/a.ts)
+    const nested = {
+      findings: [{ severity: "info", file: "docs/lib/a.ts", line: 1, summary: `docs/lib/a.ts could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}` }],
+    };
+    const ne = runPersist({ ...base, payload: nested, everyRunList: [confined], scope: diff() });
+    expect(ne.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // only the finding's own words count: the phrase in a field the reading does not read changes nothing
+    const elsewhere = {
+      findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: "a note", remedy: AI_REVIEW_CONFINE_REFUSAL_TEXT }],
+    };
+    const el = runPersist({ ...base, payload: elsewhere, everyRunList: [confined], scope: diff() });
+    expect(el.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // a file only the confine step's own scope list holds (a carry-cited or conventions file) counts too
+    const carried = {
+      findings: [{ severity: "info", file: "docs/carried.md", line: 1, summary: `docs/carried.md could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}` }],
+    };
+    const without = runPersist({ ...base, payload: carried, everyRunList: [confined], scope: diff() });
+    expect(without.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    const within = runPersist({ ...base, payload: carried, everyRunList: [confined], scope: { ...diff(), scopeFiles: "docs/carried.md\n" } });
+    expect(within.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("UNMEASURED");
   });
 
   test("LS-4: a reader that printed no reading records UNMEASURED by its own reason, and warns", () => {

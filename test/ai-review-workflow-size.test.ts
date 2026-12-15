@@ -111,8 +111,13 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * main's 414_461 (`git show origin/main:.github/workflows/ai-review.yml | wc -c`). The shell
  * is the part that cannot shrink: it is the writer the reader in lib/ai-review-rounds.ts
  * is bound to. 512_000 is still GitHub's limit.
+ *
+ * Moved from 432_000 to 436_000 by #4647: the confine step writes the whole kept scope
+ * to a file, the persist step reads a refused in-scope read against it, and one-segment
+ * deny rules are anchored to the checkout; 2_375 bytes over main's 430_865
+ * (`git show origin/main:.github/workflows/ai-review.yml | wc -c`).
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 432_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 436_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");

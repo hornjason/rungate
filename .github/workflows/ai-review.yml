@@ -1,4 +1,4 @@
-# generated-sha: fe2d7d9d7a5f8046
+# generated-sha: c1f380a22a36ed74
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1809,6 +1809,8 @@ jobs:
           cited_out="$AI_REVIEW_CHANGED_FILES_PATH"
           cited_out="${cited_out%/*}/ai-review-cited-files.txt"
           rm -f "$cited_out"
+          scope_out="${cited_out%/*}/ai-review-scope-files.txt"
+          rm -f "$scope_out"
           tmpd="$RUNNER_TEMP"
           if [ -z "$tmpd" ]; then tmpd=/tmp; fi
           scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
@@ -1881,9 +1883,23 @@ jobs:
               if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
               print rule
             }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
+          cp "$scope_list" "$scope_out" || true
           rm -f "$scope_list" "$tracked_list" "$cited_list"
           unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
-          deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | sed 's|.*|Read(./&)|' | paste -sd, -) || true
+          ws="${GITHUB_WORKSPACE:-$PWD}"
+          ws="${ws%/}"
+          case "$ws" in
+            /*) ;;
+            *) unconfined "the checkout path is not absolute, so a top-level rule cannot be anchored to it." ;;
+          esac
+          if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
+            unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
+          fi
+          deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="$ws" '{
+            b = $0
+            sub(/\/\*\*$/, "", b)
+            if (index(b, "/") == 0) print "Read(/" ws "/" $0 ")"; else print "Read(./" $0 ")"
+          }' | paste -sd, -) || true
           deny="Grep,Glob,Read(./.git/**),$deny"
           deny="${deny%,}"
           if [ "${#deny}" -gt 100000 ]; then
@@ -5217,6 +5233,22 @@ jobs:
                 break
               fi
             done
+            scope_all_file="${AI_REVIEW_CHANGED_FILES_PATH:-}"
+            if [ -n "${scope_all_file}" ]; then scope_all_file="${scope_all_file%/*}/ai-review-scope-files.txt"; fi
+            scope_listed=""
+            if scope_listed=$(cat "${AI_REVIEW_CHANGED_FILES_PATH:-/dev/null}" "${scope_cited_file:-/dev/null}" "${scope_all_file:-/dev/null}" 2>/dev/null | tr -d '\r'); then :; fi
+            if [ "${scope_reads}" != "null" ] && [ -n "${scope_listed}" ] && printf '%s' "${findings}" | jq -e --arg t 'denied by your permission settings' --rawfile s <(printf '%s\n' "${scope_listed}") '
+                (($s | split("\n")) | map(select(length > 0))) as $p
+                | any(.[]; . as $f
+                    | (((($f.summary // "") | tostring) + " " + (($f.failure_scenario // "") | tostring)) | contains($t))
+                      and any($p[]; . == $f.file))' >/dev/null 2>&1; then
+              if refused_reads=$(printf '%s' "${scope_reads}" | jq -c --arg r 'in-scope read refused: the findings say "denied by your permission settings"' 'map(if .outcome == "CONFINED" then .outcome = "UNMEASURED" | .reasons += [$r] | .denied = null else . end)'); then
+                scope_reads="${refused_reads}"
+                ledger_note "the reviewer's findings say a read was refused (denied by your permission settings), so this round's CONFINED scope readings are recorded as UNMEASURED."
+              else
+                ledger_note "the reviewer's findings say a read was refused (denied by your permission settings) but the scope readings could not be rewritten, so they stay as read."
+              fi
+            fi
           fi
 
           if [ "${findings}" != "null" ]; then
