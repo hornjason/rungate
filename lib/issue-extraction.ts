@@ -263,7 +263,9 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   const criteria: string[] = [];
   // `SC-` is required, not decorative. The old pattern's `|.+` branch made
   // every `- [ ]` line qualify, so the prefix tested nothing.
-  const line = /^\s*[-*+]\s*\[[ xX]\]\s*(.+)$/gm;
+  // A bullet is a criterion when it is a checkbox, or when it opens with an id
+  // and a colon (`- SC-2: text`), so a plain bullet beside checkboxes is owed too.
+  const line = /^\s*[-*+]\s*(?:\[[ xX]\]\s*|(?=\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**:))(.+)$/gm;
   let m: RegExpExecArray | null;
   while ((m = line.exec(section)) !== null) {
     const text = m[1]!.trim();
