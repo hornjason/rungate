@@ -925,7 +925,7 @@ function isInertCatHeredoc(command: string): boolean {
   const head = INERT_CAT_HEREDOC_HEAD.exec(lines[0]);
   if (!head) return false;
   const end = lines.findIndex((line, i) => i > 0 && line === head[2]);
-  return end > 0 && lines.slice(end + 1).every(line => line.trim() === "");
+  return end > 0 && lines.slice(end + 1).every(line => /^[ \t]*$/.test(line));
 }
 
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
