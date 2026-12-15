@@ -109,7 +109,7 @@ function runPersist(list: Rest[], round: number, scenario: string): Write[] {
     '  prev="$a"; last="$a"',
     "done",
     'if [ "$mode" != "read" ]; then',
-    `  n=$(ls ${JSON.stringify(writesDir)} | wc -l | tr -d ' '); n=$((n + 1))`,
+    `  n=$(ls ${JSON.stringify(writesDir)}/*.head 2>/dev/null | wc -l | tr -d ' '); n=$((n + 1))`,
     `  printf '%s\\n%s\\n' "$mode" "$last" > ${JSON.stringify(writesDir)}/$n.head`,
     `  printf "%s" "$body" > ${JSON.stringify(writesDir)}/$n.body`,
     '  printf "%s" "{\\"id\\":5,\\"body\\":\\"run-9 ok\\"}"',
@@ -373,8 +373,8 @@ describe("the recorder writes a split ledger back across parts (CRC-M12)", () =>
     const was = roundsOf(before);
     expect(rounds.map(x => x.round)).toEqual([4, 5]);
     expect(rounds.map(x => x.findings?.[0]?.failure_scenario)).toEqual(was.map(x => x.findings?.[0]?.failure_scenario));
-    const stored = (JSON.stringify(state.find(c => c.body.includes(marker) && !c.body.startsWith(AI_REVIEW_LEDGER_PART_MARKER_PREFIX))!.body) ?? "");
-    expect(stored).toContain("log_unreadable");
+    const stored = (selectLedgerComment(state) as { comment: { body: string } }).comment.body;
+    expect(stored.split("log_unreadable").length - 1, "each round carries its recorded reading").toBeGreaterThanOrEqual(2);
     // No part of the old total is left: every continuation names the ledger comment's own total.
     const head = state.find(c => ledgerPartsDeclared(c.body) !== null)!;
     const total = ledgerPartsDeclared(head.body)!;
@@ -464,9 +464,9 @@ describe("the shared pieces (SR-11)", () => {
 
   test("ledgerWrites refuses a plan whose replay would not read whole", () => {
     const list = splitLedger();
-    const primary = { id: 1, body: list[0].body };
     const candidates = list.map((c, i) => ({ id: i + 1, body: c.body, login: LOGIN, type: "Bot" }));
     const whole = (selectLedgerComment(candidates) as { comment: { body: string } }).comment.body;
+    const primary = { id: 1, body: whole };
     const plan = ledgerWrites(candidates, primary, whole);
     expect("writes" in plan).toBe(true);
     // A body that is not a ledger cannot be written.

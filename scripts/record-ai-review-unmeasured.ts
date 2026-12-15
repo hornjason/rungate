@@ -316,6 +316,7 @@ export function ledgerWrites(
   const raw = comments.find(c => c.id === selected.id);
   const oldTotal = (raw === undefined ? null : ledgerPartsDeclared(raw.body)) ?? 0;
   const fits = Buffer.byteLength(nextBody, "utf8") <= AI_REVIEW_LEDGER_MAX_BODY;
+  if (readLedger(nextBody).status !== AI_REVIEW_LEDGER_READ) return { error: "the rewritten ledger does not read" };
   if (oldTotal === 0 && fits) {
     return { writes: [{ method: "PATCH", id: selected.id, body: nextBody }] };
   }
