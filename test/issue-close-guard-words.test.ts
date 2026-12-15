@@ -466,7 +466,23 @@ describe("#4135: expansion and comment-first spellings", () => {
   });
 
   test.each([
+    ["a comment first, then printf into sh", `gh issue comment 5 --body ok; printf 'gh iss%s close 5' ue | sh`],
+    ["a comment first, then a here-string into sh", `gh issue comment 5 --body ok; sh <<< 'gh iss'ue' close 5'`],
+    ["printf into sh /dev/stdin", `printf 'gh iss%s close 5' ue | sh /dev/stdin`],
+    ["printf into a shell behind sudo -u", `printf 'gh iss%s close 5' ue | sudo -u root sh`],
+    ["a github-op subcommand built from an expansion", `bun scripts/github-op.ts $SUB --issue 23 --state closed --repo a/b`],
+    ["a github-op script and subcommand both expansions", `bun scripts/$S $SUB --issue 23 --state closed --repo a/b`],
+  ])("%s is refused, in both comment modes", (_label, command) => {
+    for (const skip of [false, true]) expect(parseCloseTarget(command, env, skip).kind).toBe("ambiguous");
+  });
+
+  test.each([
     ["a shell script file", `bash ./build.sh`],
+    ["cat into a shell", `cat install.sh | bash`],
+    ["echo of plain text into a shell", `echo hi | sudo sh`],
+    ["xargs gh issue edit with an expansion", `echo 5 | xargs gh issue edit {} --add-label $L`],
+    ["xargs gh issue view with an expansion", `echo 5 | xargs gh issue view {} $F`],
+    ["github-op comment with an expansion body", `bun scripts/github-op.ts comment --issue 5 --body "$X" --repo a/b`],
     ["bash -c of a plain command", `bash -c "ls -la"`],
     ["a pipe not into a shell", `printf '%s\\n' a b | sort`],
   ])("%s reads none", (_label, command) => {
