@@ -11,7 +11,7 @@
  * None may return a different target.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { parseCloseTarget } from "../hooks/lib/utils";
+import { parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
 
@@ -390,5 +390,86 @@ describe("xargs as a runner", () => {
     ["an idle assignment before an ordinary xargs", "L=$(cat x); ls | xargs wc -l"],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+});
+
+// #4135: a close is vetted whatever precedes it in the command, and however its words are quoted or expanded.
+describe("#4135: expansion and comment-first spellings", () => {
+  const OP = "bun scripts/github-op.ts issue-update";
+  test.each([
+    ["variables holding the noun and the verb", `A='gh issue'; B='close 5 --repo p/y'; $A $B`],
+    ["a verb variable", `gh issue $V 5 --repo a/b`],
+    ["a state variable", `${OP} --issue 23 --state $S --repo a/b`],
+    ["a close quoted inside a $( ) in a double-quoted --body", `gh issue comment 5 --body "$(g'h' issue close 23)"`],
+    ["a close with an empty-quote verb inside a $( ) in --body", `gh issue comment 5 --body "$(gh issue c''lose 23)" --repo a/b`],
+    ["a github-op script path built from an expansion", `S=github-op.ts; bun scripts/$S issue-update --issue 23 --state closed --repo a/b`],
+  ])("%s is refused, in both comment modes", (_label, command) => {
+    for (const skip of [false, true]) expect(parseCloseTarget(command, env, skip).kind).toBe("ambiguous");
+  });
+
+  test("a comment, then a close, in one command: the close is vetted", () => {
+    const command = `gh issue comment 5 --body ok; ${CLOSE} 23 --repo a/b`;
+    expect(parseCloseTarget(command, env, true)).toEqual(one("23", "a/b"));
+  });
+
+  test("a github-op close whose --body is the word comment is vetted, not skipped", () => {
+    const command = `gh issue comment 5 --body ok; ${OP} --issue 23 --state closed --repo a/b --body comment`;
+    expect(parseCloseTarget(command, env, true)).toEqual(one("23", "a/b"));
+  });
+
+  test("a leading-zero issue number is read as its integer", () => {
+    expect(parseCloseTarget(`${CLOSE} 023 --repo a/b`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`${CLOSE} #007 --repo a/b`, env)).toEqual(one("7", "a/b"));
+    expect(parseCloseTarget(`${CLOSE} https://github.com/a/b/issues/023`, env)).toEqual(one("23", "a/b"));
+    expect(parseCloseTarget(`${OP} --issue 023 --state closed --repo a/b`, env)).toEqual(one("23", "a/b"));
+  });
+
+  test.each([
+    ["sudo", `V=close; sudo gh issue $V 5 --repo a/b`],
+    ["nohup", `nohup gh issue $V 5 --repo a/b`],
+    ["env", `env gh issue $V 5 --repo a/b`],
+    ["env with an assignment", `env A=1 gh issue $V 5 --repo a/b`],
+    ["timeout", `timeout 5 gh issue $V 5 --repo a/b`],
+    ["sudo -u", `sudo -u root gh issue $V 5 --repo a/b`],
+    ["xargs", `echo 5 | xargs gh issue $V --repo a/b`],
+    ["a brace group", `{ gh issue $V 5 --repo a/b; }`],
+    ["a wrapper and an expansion noun", `sudo gh iss$X close 5 --repo a/b`],
+    ["a wrapper and an expansion head", `sudo $G issue close 5 --repo a/b`],
+  ])("a wrapper before gh (%s) does not hide an expansion verb", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+
+  test.each([
+    ["sudo", `sudo ls -la`],
+    ["nohup", `nohup make test`],
+    ["timeout", `timeout 5 echo hello $USER`],
+    ["env gh with a literal non-close", `env gh pr list --repo a/b`],
+    ["sudo git with an expansion", `sudo git commit -m "$STAMP fix"`],
+  ])("a wrapper before a command naming no close (%s) reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  test.each([
+    ["printf into sh", `printf 'gh iss%s close 5' ue | sh`],
+    ["printf into bash with a repo", `printf 'gh iss%s close 5 --repo a/b' ue | bash`],
+    ["echo into bash -s", `echo "gh iss""ue c""lose 5" | bash -s`],
+    ["a here-string into sh", `sh <<< "gh iss$X close 5"`],
+  ])("a close built as text and run by a shell reading stdin (%s) is refused", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a shell script file", `bash ./build.sh`],
+    ["bash -c of a plain command", `bash -c "ls -la"`],
+    ["a pipe not into a shell", `printf '%s\\n' a b | sort`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  test("parseRepoSlug reads --repo only from gh commands", () => {
+    expect(parseRepoSlug(`echo --repo evil/x; ${CLOSE} 23`, env)).toBeUndefined();
+    expect(parseRepoSlug(`echo -R evil/x && ${CLOSE} 23 --repo a/b`, env)).toBe("a/b");
+    expect(parseRepoSlug(`echo --repo evil/x; ${CLOSE} 23`, { GH_REPO: "o/r" } as NodeJS.ProcessEnv)).toBe("o/r");
+    expect(parseRepoSlug(`sudo ${CLOSE} 23 --repo a/b`, env)).toBe("a/b");
   });
 });
