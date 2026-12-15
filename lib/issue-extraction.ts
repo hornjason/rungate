@@ -101,12 +101,6 @@ export const GOAL_REFUSE_EXIT = 3;
 export interface GoalReading {
   /** The goal paragraph, or null when nothing usable was left. */
   goal: string | null;
-  /**
-   * List lines in the section that open with a criterion id and were NOT read as
-   * a criterion (`- SC-2 — text`, `1. SC-2: text`). Each is owed and unreadable:
-   * a shape the reader does not know must never drop silently (#4352).
-   */
-  unread: string[];
   /** Non-null when the body yielded no goal a brief could be written from. */
   refusal: string | null;
   /** True when a harness banner was recognised and stepped over. */
@@ -131,6 +125,12 @@ export interface CriteriaReading {
   source: "success-criteria-section" | "none";
   /** Non-null when what was found cannot be briefed — see `isPlaceholder`. */
   refusal: string | null;
+  /**
+   * List lines in the section that open with a criterion id and were NOT read as
+   * a criterion (`- SC-2 — text`, `1. SC-2: text`). Each is owed and unreadable:
+   * a shape the reader does not know must never drop silently (#4352).
+   */
+  unread: string[];
 }
 
 /**
