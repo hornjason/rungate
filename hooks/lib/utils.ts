@@ -556,7 +556,8 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
   if (!words[i]?.quoted && words[i]?.text === "function") { keyword = true; i++; }
   const head = words[i];
   if (!head || head.quoted) return null;
-  const NAME = "([A-Za-z_][A-Za-z0-9_.:@+-]*)";
+  // bash accepts nearly any word as a name (`f/g() { ...; }`): all but what the shell reads as an operator or an expansion.
+  const NAME = "([^\\s()<>|&;$`'\"\\\\]+)";
   let name: string;
   let rest: string; // what follows the parentheses inside the same word
   let next: number;
@@ -588,7 +589,9 @@ function callHead(words: ShellWord[]): number {
     const w = words[i];
     if (w.quoted) break;
     if (REDIRECT.test(w.text)) { if (REDIRECT_NEEDS_TARGET.test(w.text)) i++; continue; }
-    if (ASSIGNMENT.test(w.text) || SHELL_KEYWORDS.has(w.text) || w.text === "time") continue;
+    // `time -p f`, `time -- f`: time's own flags are not the command.
+    if (w.text === "time") { while (words[i + 1] && !words[i + 1].quoted && words[i + 1].text.startsWith("-")) i++; continue; }
+    if (ASSIGNMENT.test(w.text) || SHELL_KEYWORDS.has(w.text)) continue;
     break;
   }
   return i;
@@ -597,9 +600,19 @@ function callHead(words: ShellWord[]): number {
 /** Each name a command line defines as a function, with the command its body begins with. Nested definitions count. */
 function definedFunctions(commands: ShellWord[][]): Map<string, ShellWord[]> {
   const funcs = new Map<string, ShellWord[]>();
-  for (const words of commands) {
-    for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) funcs.set(d.name, d.body);
-  }
+  commands.forEach((words, at) => {
+    for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) {
+      let body = d.body;
+      // The body opens on the next line (`f()` or `function f` alone, then `{ gh; }`): the next command is where it begins.
+      // A `{` alone on its line leaves the body to the command after it.
+      for (let n = at + 1; !body.length && commands[n]; n++) {
+        body = commands[n].slice();
+        while (body[0]?.text === "{" && !body[0].quoted) body.shift();
+      }
+      funcs.set(d.name, body);
+      d = { name: d.name, body };
+    }
+  });
   return funcs;
 }
 

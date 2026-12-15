@@ -632,7 +632,33 @@ describe("#4728: a function definition reads as the command its body begins with
     expect(parseCloseTarget(`f() { ls; }; f; ${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
   });
 
-  test("a function body that closes is never read as the close itself", () => {
-    expect(parseCloseTarget(`f() { ${CLOSE} 5 --repo o/r; }; f`, env, false).kind).toBe("ambiguous");
+  test.each([
+    ["called", `f() { ${CLOSE} 5 --repo o/r; }; f`],
+    ["never called", `f() { ${CLOSE} 5 --repo o/r; }`],
+    ["in a nested definition", `f() { g() { ${CLOSE} 5 --repo o/r; }; }; f`],
+  ])("a function body that closes is never read as the close itself, %s", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+
+  // A hidden close of 5 in evil/x beside a vetted close of 6 in o/r: the vetted one must not be read as the only close.
+  const REAL = `${CLOSE} 6 --repo o/r`;
+  test.each([
+    ["a name with a slash (review round 1)", `f/g() { gh; }; f/g issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a name with a slash, the verb at the call", `f/g() { gh issue "$1" 5 --repo evil/x; }; f/g ${WORD}; ${REAL}`],
+    ["the brace on the next line", `f()\n{ gh; }\nf issue ${WORD} 5 --repo evil/x\n${REAL}`],
+    ["the brace and the body on their own lines", `f()\n{\n gh\n}\nf issue ${WORD} 5 --repo evil/x\n${REAL}`],
+    ["the keyword form with the brace on the next line", `function f\n{ gh; }\nf issue ${WORD} 5 --repo evil/x\n${REAL}`],
+    ["a call behind time -p", `f() { gh; }; time -p f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call behind time --", `f() { gh; }; time -- f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a plain call", `f() { gh; }; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a keyword-form definition", `function f () { gh; }; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a definition behind then", `if true; then f() { gh; }; fi; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call through a nested function", `g() { gh; }; f() { g "$@"; }; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a nested definition", `f() { g() { gh; }; }; f; g issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call behind an assignment", `f() { gh; }; X=1 f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call behind a redirection", `f() { gh; }; >/dev/null f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a function that runs its string argument", `f() { bash -c "$1"; }; f "g''h issue ${WORD} 5 --repo evil/x"; ${REAL}`],
+  ])("%s, beside a real close, is not read as that close alone", (_label, command) => {
+    expect(parseCloseTarget(command, env, false)).not.toEqual(one("6", "o/r"));
   });
 });
