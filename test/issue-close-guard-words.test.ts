@@ -489,3 +489,98 @@ describe("#4135: expansion and comment-first spellings", () => {
     expect(parseRepoSlug(`sudo ${CLOSE} 23 --repo a/b`, env)).toBe("a/b");
   });
 });
+
+/**
+ * #4697: a path or flag value that holds the word `close` closes nothing and reads `none`.
+ * Covers SC-2, SC-3, SC-4 of issue #4697 (the issue names no spec; SC-1, function definitions, moved to a successor).
+ */
+describe("#4697: a path argument closes nothing", () => {
+  const WORD = ["clos", "e"].join("");
+
+  test.each([
+    ["a --body-file path holding the word", `gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
+    ["a plain command beside another plain settled command", `gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md && gh issue view 5 --repo o/r`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  // Allow-list rule: a head that is not a plain unquoted `gh issue <verb>` keeps the line reading as on main (round 6).
+  test.each([
+    ["a subshell with a cd before gh", `(cd /x/rungate && gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md)`],
+    ["a cd before gh", `cd /x && gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
+    ["a PATH assignment in front of gh (round 5, :955)", `PATH=/x:$PATH gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["an exported PATH, then gh (round 5, :955)", `export PATH=/x:$PATH; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with a quoted name (round 5, :953)", `function 'gh' { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with an escaped name (round 5, :953)", `g\\h() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a head that is an expansion, beside a settled decoy (round 5, :1)", `gh issue create --title x --body-file /x/rg-${WORD}-guard.md; $GH issue ${WORD} 5 --repo o/r`],
+    ["a quoted gh head", `"gh" issue view 5 --body-file /x/rg-${WORD}-guard.md`],
+    ["a path-spelled gh head", `/tmp/gh issue view 5 --body-file /x/rg-${WORD}-guard.md`],
+    ["a quoted noun", `gh "issue" view 5 --body-file /x/rg-${WORD}-guard.md`],
+  ])("allow-list: %s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  test.each([
+    ["a function whose body runs the close, called", `f() { ${CLOSE} 5 --repo o/r; }; f`],
+    ["a function whose body runs the close, never called", `f() { ${CLOSE} 5 --repo o/r; }`],
+    ["a function whose body hands its arguments to gh", `f() { gh issue "$@"; }; f ${WORD} 5 --repo o/r`],
+    ["a function that runs its arguments, called with a close", `f() { "$@"; }; f gh issue ${WORD} 5 --repo o/r`],
+    ["the same, the verb an expansion", `f() { "$@"; }; f gh issue $V 5 --repo o/r`],
+    ["the same, the verb spelled with quotes", `f() { "$@"; }; f gh issue c''lose 5 --repo o/r`],
+    ["a function that evals its argument, called with a quoted close", `f() { eval "$1"; }; f "g''h issue ${WORD} 5 --repo o/r"`],
+    ["a function beside a real close", `f() { ls; }; f; ${CLOSE} 5 --repo o/r`],
+    ["a path argument beside a real close", `gh issue create --body-file /x/rg-${WORD}-guard.md; ${CLOSE} 5 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  // A gh function defined on the line shadows gh: the settled skip must not trust the literal head (round 3, :991).
+  test("a gh function shadowing gh does not read none", () => {
+    expect(parseCloseTarget(`gh() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
+  });
+
+  test.each([
+    ["the function keyword", `function gh { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["the function keyword with parentheses", `function gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a spaced definition", `gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["an alias", `alias gh="echo"; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+  ])("%s defining gh does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  // The decoy is a settled command holding the word in a path; it must never switch the guard off for a
+  // close the first gate reads inside a runner's string, a pipe into a shell or a function call.
+  const DECOY = `gh issue create --title x --body-file /x/rg-${WORD}-guard.md`;
+  test.each([
+    ["a quoted close piped into bash", `${DECOY}; echo "gh issue c''lose 5 --repo o/r" | bash`],
+    ["a here-string into bash", `${DECOY}; bash <<< "gh issue c''lose 5 --repo o/r"`],
+    ["a close handed to ssh", `${DECOY}; ssh h "g''h issue c''lose 5"`],
+    ["a close behind sudo sh -c", `${DECOY}; sudo sh -c "g''h issue c''lose 5"`],
+    ["a function that runs its arguments, handed ssh", `${DECOY}; f() { "$@"; }; f ssh h "g''h issue c''lose 5"`],
+  ])("%s beside a path decoy does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  // The shell strips quotes, so gh reads a quoted "-R" as the flag: it must not fill the verb slot (#4697 review round 1).
+  test.each([
+    ["a double-quoted -R before close", `gh issue "-R" o/r ${WORD} 5`],
+    ["a single-quoted -R before close", `gh issue '-R' o/r ${WORD} 5`],
+    ["a quoted --repo before close", `gh issue "--repo" o/r ${WORD} 5`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  // Round 2 of #4697: the keyword form with parentheses, a call behind an assignment or redirection, a later argument.
+  test.each([
+    ["a call behind an assignment", `f() { "\$@"; }; X=1 f gh issue \$V 5 --repo o/r`],
+    ["a call behind a redirection", `f() { "\$@"; }; >/dev/null f gh issue \$V 5 --repo o/r`],
+    ["a call behind a spaced redirection", `f() { "\$@"; }; > /dev/null f gh issue \$V 5 --repo o/r`],
+    ["a close at a later argument", `f() { "\$@"; }; f -x gh issue \$V 5 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  test("a function that runs a real close is vetted down to its target", () => {
+    expect(parseCloseTarget(`${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
+  });
+});
