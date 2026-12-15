@@ -4636,20 +4636,56 @@ wait_for_earlier_rounds() {
 }
 wait_for_earlier_rounds
 
-selected=""; page=1; complete=no
+# #4651: the ledger can be split across comments (#4568): a ledger comment whose
+# line 2 declares parts, and continuation comments that open with the part
+# marker. The walk picks the ledger the way the persist step does (a comment that
+# OPENS with the part marker is never the ledger, even when its chunk quotes the
+# ledger marker), keeps every part from every page, and reads on to the last page
+# when the ledger declares parts. One array per line, a page at a time: the parts
+# can total more than one argv string may hold.
+selected=""; page=1; complete=no; split=no
+parts_acc=$(mktemp) || finish "no temporary file for the ledger's parts, so this round runs in full."
+trap 'rm -f "@{parts_acc}"' EXIT
 while [ "@{page}" -le @MAXPAGES@ ]; do
   if ! body=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/comments?per_page=100&page=@{page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
   if ! printf '%s' "@{body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
-  if ! found=$(printf '%s' "@{body}" | jq -c --arg m '@MARKER@' --arg login '@LOGIN@' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null and (.body | contains($m)))] | first // empty'); then finish "the ledger could not be searched for, so this round runs in full."; fi
-  if [ -n "@{found}" ]; then selected="@{found}"; complete=yes; break; fi
+  if ! mine=$(printf '%s' "@{body}" | jq -c --arg login '@LOGIN@' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == $login and .body != null)]') \
+    || ! found=$(printf '%s' "@{mine}" | jq -c --arg m '@MARKER@' --arg pm '@PARTPREFIX@' '[.[] | select((.body | startswith($pm) | not) and (.body | contains($m)))] | first // empty') \
+    || ! page_parts=$(printf '%s' "@{mine}" | jq -c --arg pm '@PARTPREFIX@' '[.[] | select(.body | startswith($pm)) | {id: .id, body: .body}]') \
+    || ! printf '%s\n' "@{page_parts}" >> "@{parts_acc}"; then finish "the ledger could not be searched for, so this round runs in full."; fi
+  if [ -n "@{found}" ] && [ -z "@{selected}" ]; then
+    selected="@{found}"
+    # The marker is matched at its place, never anywhere in the body: a finding may quote it.
+    if printf '%s' "@{selected}" | jq -e --arg p '@PARTSPREFIX@' '(.body | gsub("\r"; "") | split("\n")[1] // "") | startswith($p)' >/dev/null 2>&1; then
+      split=yes
+    else
+      complete=yes; break
+    fi
+  fi
   count=$(printf '%s' "@{body}" | jq -r 'length') || count=100
   if [ "@{count}" -lt 100 ]; then complete=yes; break; fi
   page=$((page + 1))
 done
-if [ "@{complete}" != yes ]; then finish ""; fi
+if [ "@{complete}" != yes ]; then
+  if [ "@{split}" = yes ]; then finish "the ledger is split across comments and a part could not be read, so this round runs in full."; fi
+  finish ""
+fi
 if [ -z "@{selected}" ]; then skipped=0; finish ""; fi
 
-if ! fenced=$(printf '%s' "@{selected}" | jq -r --arg m '@MARKER@' --arg f '` + "```json" + String.raw`' '
+# A split ledger is joined into one document BEFORE anything reads it, by the
+# program the persist and carry steps run (#4641: one program, never a copy). A
+# part that is missing, repeated or of another total, or a last part that cannot
+# be found, runs the round in full: it never reads as a shorter history.
+reading_src="@{selected}"
+if [ "@{split}" = yes ]; then
+  if ! selected_body=$(printf '%s' "@{selected}" | jq -r '.body') \
+    || ! assembled=$(jq -rn --arg body "@{selected_body}" --slurpfile parts_file "@{parts_acc}" --arg m '@MARKER@' --arg f '` + "```" + String.raw`' '@ASSEMBLE@' 2>/dev/null) \
+    || ! reading_src=$(printf '%s' "@{assembled}" | jq -Rsc '{body: .}'); then
+    finish "the ledger is split across comments and a part could not be read, so this round runs in full."
+  fi
+fi
+
+if ! fenced=$(printf '%s' "@{reading_src}" | jq -r --arg m '@MARKER@' --arg f '` + "```json" + String.raw`' '
     (.body // "") as $b | ($b | split($m)) as $mp
     | (if ($mp | length) < 2 then error("marker") else ($mp[1:] | join($m)) end) as $after
     | ($after | split($f)) as $fp
@@ -4778,13 +4814,39 @@ fi
 cid=$(printf '%s' "@{selected}" | jq -r '.id // empty') || cid=""
 case "@{cid}@{GITHUB_RUN_ID:-}" in *[!0-9]*|"") finish "the ledger comment or this run could not be identified, so this round runs in full." ;; esac
 doc=$(mktemp) && next=$(mktemp) || finish "no temporary file for the ledger, so this round runs in full."
+# #4651: the new body of the one comment the record changes. A one-comment
+# ledger rewrites its own body. A split ledger writes the LAST part alone, so a
+# reader never meets a half-written split, and only when every earlier part
+# keeps its bytes: the record adds one run id to the last round, which sits at
+# the end of the document. When it would change an earlier part, nothing is written.
+write_next() {
+  if [ "@{split}" != yes ]; then
+    printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null
+    return $?
+  fi
+  last_part=$(printf '%s' "@{selected_body}" | jq -Rs --slurpfile parts_file "@{parts_acc}" --rawfile nd "@{doc}" --arg f '` + "```" + String.raw`' '
+      def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+      . as $body
+      | ($body | gsub("\r"; "") | split("\n")[1] | capture("^@PARTSPREFIX@1/(?<n>[0-9]+) -->").n | tonumber) as $n
+      | [($parts_file | add // [])[] | . as $p | (.body | capture("^@PARTPREFIX@(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), body: $p.body, chunk: ($p.body | chunk)}] as $ps
+      | ([$ps[] | select(.n == $n and .k == $n)] | if length == 1 then .[0] else error("last") end) as $last
+      | (($body | chunk) + ([range(2; $n) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))) as $pre
+      | ($nd | rtrimstr("\n")) as $new
+      | if ($new | startswith($pre)) then
+          ($last.body | split($last.chunk)) as $bp
+          | if ($bp | length) == 2 then {id: $last.id, body: ($bp[0] + $new[($pre | length):] + $bp[1])} else error("block") end
+        else error("earlier") end' 2>/dev/null) || return 1
+  cid=$(printf '%s' "@{last_part}" | jq -r '.id') || return 1
+  printf '%s' "@{last_part}" | jq -r '.body' > "@{next}" || return 1
+  case "@{cid}" in *[!0-9]*|"") return 1 ;; esac
+}
 if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "@{last_round}" '
     def bump: . as $a
       | ([range(0; length) | select(($a[.] | type) == "object" and ($a[.].round | type) == "number")] | sort_by($a[.].round) | last) as $i
       | if $i == null or ($a[$i].round | floor) != $at then $a
         else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
-  || ! printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null \
+  || ! write_next \
   || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ]; then
   rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
 fi
@@ -4813,6 +4875,8 @@ finish "@{replay_note}"
     .replaceAll("@DIGEST@", AI_REVIEW_UNCHANGED_DIGEST_OUTPUT)
     .replaceAll("@SKIPPED@", AI_REVIEW_UNCHANGED_SKIPPED_OUTPUT)
     .replaceAll("@ISOLATED@", AI_REVIEW_GIT_ISOLATED)
+    .replaceAll("@PARTSPREFIX@", AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX)
+    .replaceAll("@PARTPREFIX@", AI_REVIEW_LEDGER_PART_MARKER_PREFIX)
     .replaceAll("@MARKER@", AI_REVIEW_LEDGER_MARKER)
     .replaceAll("@LOGIN@", AI_REVIEW_LEDGER_BOT_LOGIN)
     .replaceAll("@MAXPAGES@", String(AI_REVIEW_LEDGER_MAX_PAGES))
@@ -4833,7 +4897,8 @@ finish "@{replay_note}"
     .replaceAll("@API@", AI_REVIEW_LEDGER_API_VAR)
     .replaceAll("@BUILT_ON@", AI_REVIEW_BUILT_ON_VAR)
     // Last: its text holds `${` and `@` of its own that the replacements above must not touch.
-    .replaceAll("@THREADSFETCH@", () => threadsFetchFunction());
+    .replaceAll("@THREADSFETCH@", () => threadsFetchFunction())
+    .replaceAll("@ASSEMBLE@", () => AI_REVIEW_LEDGER_ASSEMBLE_JQ);
 }
 
 /** The line that ends the prompt heredoc in the prompt step's script. */
