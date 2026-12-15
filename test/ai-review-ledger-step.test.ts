@@ -694,6 +694,30 @@ function runPersist(rig: Rig = {}) {
 const ONE_FINDING = { findings: [{ severity: "high", file: "lib/a.ts", line: 4, summary: "s" }] };
 
 /**
+ * #4652: the ledger a pull request holds after a run's writes, read through the
+ * reader. A window over one comment is written across parts, so `r.doc` is
+ * null for it; this replays each write (a POST takes the next id after 1000, a
+ * PATCH replaces the body at its id) and reads the selected ledger back.
+ */
+function readBackWindow(r: { writes: { method: string; url: string; body: string }[] }, list: { id: number; body: string }[]) {
+  const held = new Map<number, string>(list.map((c) => [c.id, c.body]));
+  let next = Math.max(1000, ...list.map((c) => c.id)) + 1;
+  for (const w of r.writes) {
+    if (w.method === "POST") held.set(next++, w.body);
+    else if (w.method === "PATCH") held.set(Number(w.url.split("/").pop()), w.body);
+    else if (w.method === "DELETE") held.delete(Number(w.url.split("/").pop()));
+  }
+  const comments = [...held].map(([id, body]) => ({ id, body, login: AI_REVIEW_LEDGER_BOT_LOGIN, type: "Bot" }));
+  const sel = selectLedgerComment(comments) as any;
+  expect(sel.status, "the written comments did not select as one ledger").toBe(AI_REVIEW_LEDGER_READ);
+  const reading = readLedger(sel.comment.body) as any;
+  expect(reading.status, "the written ledger did not read back").toBe(AI_REVIEW_LEDGER_READ);
+  // The raw document of the joined comment: `readLedger`'s rounds are a projection that drops `run`.
+  const doc = JSON.parse(sel.comment.body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[]; truncated?: number };
+  return { rounds: doc.rounds, truncated: doc.truncated, reading };
+}
+
+/**
  * CRC-N3: the ledger keeps the class size the reviewer wrote.
  *
  * The projection used to keep five fields, so `population` and
@@ -1092,8 +1116,8 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
    * A remedy is code and the prompt allows several lines, so remedies alone
    * can push one round past the comment limit. Main's projection carried no
    * remedy, so that round fitted there; refusing it here would lose a round
-   * main records. So at the floor the round is retried ONCE with its
-   * remedies removed, and the entry says they were.
+   * main records. Since #4652 such a window is written whole across parts:
+   * no remedy is removed to make it fit.
    */
   const prior = [{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }];
   function bigRound(remedy: string, scenario = "given x, returns y") {
@@ -1107,20 +1131,6 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     };
   }
 
-  test("#1528: a round too big only because of its remedies is recorded without them, and says so", () => {
-    const r = runPersist(bigRound("x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000)));
-    expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout, "the round was refused although it fits without its remedies").not.toContain("NOT recorded");
-    expect(r.method).toBe("PATCH");
-    expect(r.doc.rounds).toHaveLength(2);
-    const entry = r.doc.rounds[1];
-    expect(entry[AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD]).toBe(true);
-    // Removed whole, never shortened, and the rest of the finding is intact.
-    expect("remedy" in entry.findings[0]).toBe(false);
-    expect(entry.findings[0].failure_scenario).toBe("given x, returns y");
-    expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
-  });
-
   test("#1528 CONTROL: a round that fits keeps its remedies and carries no marker", () => {
     const r = runPersist(bigRound("x".repeat(4_000)));
     expect(r.status, r.stderr).toBe(0);
@@ -1129,9 +1139,9 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     expect(AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD in entry).toBe(false);
   });
 
-  test("#1528: a round that does not fit even without its remedies reaches the floor, which records it in parts", () => {
-    // Stripped once, then the floor records it across parts as AC-L18's does:
-    // no loop. The remedy is one character: a second large field would put the
+  test("#1528: a round that does not fit one comment is recorded in parts, remedy and all", () => {
+    // No strip (#4652): the window is written across parts as AC-L18's is.
+    // The remedy is one character: a second large field would put the
     // finding over Linux's 128 KiB limit on one `--argjson` argument, and the
     // entry would fail to assemble before the floor is reached (CI, round 3).
     const r = runPersist(bigRound("r", "x".repeat(AI_REVIEW_LEDGER_MAX_BODY + 8_000)));
@@ -1148,11 +1158,10 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
   });
 
   /**
-   * Round 2 of review: remedies go before history. Eleven fat prior rounds sit
-   * just under the limit, so this round's remedy is what pushes the body over.
-   * Main's projection carried no remedy and keeps all twelve rounds; evicting
-   * an older round instead would stop carrying whatever only it recorded.
-   * Twelve is the count cap, so a single needless eviction step is visible.
+   * Eleven fat prior rounds sit just under the limit, so this round's remedy is
+   * what pushes the body over. Since #4652 the window is then written whole
+   * across parts (no remedy stripped, no round evicted); without the remedy it
+   * stays one comment. Twelve is the count cap, so a needless eviction shows.
    */
   function nearFullWindow(remedy: string | undefined, priorRemedy: string | undefined) {
     const rounds = Array.from({ length: AI_REVIEW_LEDGER_MAX_ROUNDS - 1 }, (_, i) => ({
@@ -1183,25 +1192,11 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
   }
 
   test("#1528 CONTROL: the near-full window without remedies keeps every round", () => {
-    // The premise of the next case: the remedies are the only thing over.
+    // Control: without the remedy the window fits and stays one comment.
     const r = runPersist(nearFullWindow(undefined, undefined));
     expect(r.status, r.stderr).toBe(0);
     expect(r.doc.rounds).toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
     expect(r.stdout).not.toContain("dropped to make this round fit");
-  });
-
-  test("#1528: remedies are removed from every round before any older round is evicted", () => {
-    const r = runPersist(nearFullWindow("y".repeat(8_000), "z".repeat(1_000)));
-    expect(r.status, r.stderr).toBe(0);
-    expect(r.doc.rounds, "an older round was evicted to keep a remedy").toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
-    expect(r.stdout).not.toContain("dropped to make this round fit");
-    const marked = r.doc.rounds.map((e: Record<string, unknown>) => e[AI_REVIEW_LEDGER_REMEDIES_DROPPED_FIELD] === true);
-    // This round and the one prior round that carried a remedy; no other.
-    expect(marked).toEqual([...Array(AI_REVIEW_LEDGER_MAX_ROUNDS - 2).fill(false), true, true]);
-    for (const e of r.doc.rounds) expect("remedy" in e.findings[0]).toBe(false);
-    // Removed whole: every other field of every round is untouched.
-    expect(r.doc.rounds[0].findings[0].failure_scenario).toBe("0".padEnd(5_000, "x"));
-    expect(r.stdout, "dropping the remedies was silent").toContain("recorded without its remedies");
   });
 
   /**
@@ -1212,7 +1207,7 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
    * reads them from stdin. Measured on Linux before the change: this
    * fixture recorded nothing ("this round's entry could not be assembled").
    */
-  test("#1528: a round whose remedies total over 128 KiB is still recorded", () => {
+  test("#1528 (#4652): a round whose remedies total over 128 KiB is still recorded, across parts", () => {
     const findings = Array.from({ length: 12 }, (_, i) => ({
       severity: "high",
       file: "lib/a.ts",
@@ -1224,8 +1219,13 @@ describe("#1528: the ledger keeps a finding's remedy, and says when there was no
     const r = runPersist({ list: [], files: { "lib/a.ts": "one\ntwo\nthree\n" }, payload: { verdict: "BLOCK", findings } });
     expect(r.status, r.stderr).toBe(0);
     expect(r.stdout).not.toContain("could not be assembled");
-    expect(r.method).toBe("POST");
-    expect(r.rounds?.at(-1)?.findings).toHaveLength(12);
+    // 12 x 11,000 bytes of remedy is over one comment, so the window is split
+    // and read back whole, remedies included.
+    expect(r.writes.length, "the window was not split").toBeGreaterThan(1);
+    const kept = readBackWindow(r, []).rounds;
+    expect(kept).toHaveLength(1);
+    expect(kept[0].findings).toHaveLength(12);
+    expect(kept[0].findings[11].remedy).toBe("11".padEnd(11_000, "y"));
   });
 
   test("#1528: no findings, entry or ledger body is passed to jq as an argument", () => {
@@ -4046,15 +4046,16 @@ describe("AC-L16 (#1511): a blocking finding's failure_scenario survives the pro
  * `AI_REVIEW_LEDGER_MAX_ROUNDS`' twelve was derived from "a pathological
  * round is ~4 KB", an estimate nobody measured, and #1511 adds a prose field
  * underneath it. So the body is rendered and counted before it is sent, and
- * a body over `AI_REVIEW_LEDGER_MAX_BODY` evicts another of the oldest
- * rounds through the SAME `truncated` counter and the SAME annotation.
+ * a body over the one-comment ceiling is, since #4652, written whole across
+ * several comments (#4568's split) rather than evicting its oldest rounds:
+ * only the round-count cap evicts.
  *
  * Nothing is ever shortened. A `failure_scenario` cut down reads as a
  * complete one and `blockingContractViolations` cannot see the difference,
- * so a round is dropped whole or not at all — which is the one assertion
+ * so a round is kept whole or not at all — which is the one assertion
  * here a reader should check first.
  */
-describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () => {
+describe("AC-L17 (#1511, #4652): a body that would not fit is written across parts, never evicted", () => {
   /** A prior round whose finding carries `size` characters of scenario. */
   function fatRounds(n: number, size: number) {
     return Array.from({ length: n }, (_, i) => ({
@@ -4119,42 +4120,29 @@ describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () =
   /** Ten prior rounds plus this one — ELEVEN, deliberately under the cap. */
   const TOTAL = AI_REVIEW_LEDGER_MAX_ROUNDS - 1;
 
-  test("AC-L17: a window UNDER the count cap is still cut to fit, and says so", () => {
-    const r = runPersist(fatRig(6000));
+  test("AC-L17 (#4652): a window UNDER the count cap that does not fit one comment is written whole across parts", () => {
+    const rig = fatRig(6000);
+    const r = runPersist(rig);
     expect(r.status, r.stderr).toBe(0);
-    expect(r.method, "nothing was written at all").toBe("PATCH");
-
-    const body = sentBody(r);
-    expect(
-      body.length,
-      `the written body is ${body.length} characters, over the ${AI_REVIEW_LEDGER_MAX_BODY} limit`,
-    ).toBeLessThanOrEqual(AI_REVIEW_LEDGER_MAX_BODY);
+    expect(r.writes.length, "the window was not split across comments").toBeGreaterThan(1);
+    for (const w of r.writes) {
+      expect(
+        w.body.length,
+        `a written comment is ${w.body.length} characters, over the ${AI_REVIEW_LEDGER_MAX_BODY} limit`,
+      ).toBeLessThanOrEqual(AI_REVIEW_LEDGER_MAX_BODY);
+    }
 
     // ELEVEN rounds is under the twelve-round cap, so the count cap evicts
-    // NOTHING here and every dropped round is the measurement's doing. That
-    // is what makes this a reading of size rather than of count.
+    // NOTHING here: every round is kept, which is what makes this a reading
+    // of size rather than of count.
     expect(TOTAL).toBeLessThan(AI_REVIEW_LEDGER_MAX_ROUNDS);
-    expect(r.doc.rounds.length).toBeLessThan(TOTAL);
-    expect(r.doc.rounds.length).toBeGreaterThan(0);
-
-    // ONE counter, not two. The number in the comment is how many rounds
-    // went missing, by either route.
-    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(TOTAL - r.doc.rounds.length);
-
-    // The newest survived and the oldest did not — an eviction that dropped
-    // the wrong end keeps the same length and loses every new round.
-    expect(JSON.stringify(r.doc), "this round was not recorded").toContain('"run-9"');
-    expect(JSON.stringify(r.doc), "old-0 should have been dropped").not.toContain('"old-0"');
-
-    // WHICH trigger fired. "at the twelve-round cap" and "the comment would
-    // not fit" are different facts a maintainer acts differently on, so the
-    // annotation names the limit rather than the cap.
-    expect(r.stdout, "the size eviction was not announced").toContain(
-      `exceeded GitHub's ${AI_REVIEW_LEDGER_MAX_BODY} character comment limit`,
-    );
-    expect(r.stdout, "the size eviction did not say how many rounds it cost").toContain(
-      "of the OLDEST round(s) were dropped to make this round fit",
-    );
+    const { rounds, truncated } = readBackWindow(r, rig.list);
+    expect(rounds, "a round was evicted to make the window fit").toHaveLength(TOTAL);
+    expect(truncated, "the truncated count moved").toBe(0);
+    expect(JSON.stringify(rounds), "this round was not recorded").toContain('"run-9"');
+    expect(JSON.stringify(rounds), "the oldest round was dropped").toContain('"old-0"');
+    expect(r.stdout, "the write announced an eviction").not.toContain("were dropped");
+    expect(r.stdout, "the split was not announced").toContain("recorded WHOLE across");
   });
 
   test("AC-L17 CONTROL: the same number of SMALL rounds keeps the whole window, silently", () => {
@@ -4173,15 +4161,19 @@ describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () =
     expect(r.stdout, "the cap warning fired below the cap").not.toContain("OLDEST");
   });
 
-  test("AC-L17: nothing is SHORTENED — this round's scenario and every kept one is whole", () => {
+  test("AC-L17: nothing is SHORTENED — this round's scenario and every kept one is whole, across parts", () => {
     // The assertion that separates this design from the other one on offer,
     // and the reason `fatRig` gives THIS round a finding: the projection
     // only touches the round being written, so a fixture reading prior
     // entries alone would survive the trimming fix without witnessing it.
-    const r = runPersist(fatRig(6000));
+    const rig = fatRig(6000);
+    const r = runPersist(rig);
     expect(r.status, r.stderr).toBe(0);
+    expect(r.writes.length, "the window was not split, so this reads one comment").toBeGreaterThan(1);
 
-    const written = r.doc.rounds[r.doc.rounds.length - 1] as Record<string, any>;
+    const keptRounds = readBackWindow(r, rig.list).rounds;
+    expect(keptRounds).toHaveLength(TOTAL);
+    const written = keptRounds[keptRounds.length - 1] as Record<string, any>;
     expect(written.run, "the last entry is not the round just written").toBe("run-9");
     expect(
       written.findings[0].failure_scenario.length,
@@ -4189,7 +4181,7 @@ describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () =
     ).toBe(6000);
 
     let checked = 0;
-    for (const round of r.doc.rounds as Array<Record<string, any>>) {
+    for (const round of keptRounds as Array<Record<string, any>>) {
       for (const f of (round.findings ?? []) as Array<Record<string, unknown>>) {
         if (typeof f.failure_scenario !== "string") continue;
         checked += 1;
@@ -4205,10 +4197,10 @@ describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () =
 
   test("AC-L17: the MUTANT — the measurement raised out of reach — writes an over-limit body", () => {
     // ONE binding, so there is exactly one thing to mutate. Raising the
-    // comparison IS the pre-#1511 behaviour: the count cap alone decides,
-    // twelve large rounds are assembled, and the body GitHub is handed is
-    // over its own limit — a write that fails with nothing but a curl status
-    // to say why.
+    // comparison IS the pre-#1511 behaviour: nothing decides to split, the
+    // whole window is assembled as one comment, and the body GitHub is
+    // handed is over its own limit — a write that fails with nothing but a
+    // curl status to say why.
     const real = buildPersistScript();
     const GUARD = `-le ${AI_REVIEW_LEDGER_MAX_BODY - AI_REVIEW_LEDGER_UNCHANGED_HEADROOM} `;
     expect(
@@ -4225,11 +4217,11 @@ describe("AC-L17 (#1511): a body that would not fit evicts rounds, loudly", () =
       "the mutant's body fits, so this fixture cannot witness the measurement",
     ).toBeGreaterThan(AI_REVIEW_LEDGER_MAX_BODY);
 
-    // The control, same rig and the real script: the eviction is the
+    // The control, same rig and the real script: the split is the
     // measurement's doing, not something this fixture provokes on its own.
     const control = runPersist(fatRig(6000));
-    expect(sentBody(control).length).toBeLessThanOrEqual(AI_REVIEW_LEDGER_MAX_BODY);
-    expect(control.doc.rounds.length).toBeLessThan(TOTAL);
+    expect(control.writes.length).toBeGreaterThan(1);
+    for (const w of control.writes) expect(w.body.length).toBeLessThanOrEqual(AI_REVIEW_LEDGER_MAX_BODY);
   });
 });
 
