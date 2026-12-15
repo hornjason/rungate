@@ -612,12 +612,15 @@ export function splitDemotionFromThreads(
  * The thread's path is tried first, so every thread that reproduces keeps its
  * finding; when it does not, the key's own file part is tried (#4680: an
  * off-diff finding sits on the first changed file), and that file is the one
- * the finding carries. A key that reproduces from neither is refused.
+ * the finding carries, in the case the thread body's placement note spells it
+ * (`threadText`), the key's lowercase otherwise. A key that reproduces from
+ * neither is refused.
  */
 export function findingFromThreadKey(
   key: string,
   path: string,
   line: number | null,
+  threadText?: string,
 ): { finding: { file: string; line: number; summary: string }; lineText: string | undefined } | { reason: string } {
   const parts = key.split("\u0000");
   if (parts.length !== 3) return { reason: "the thread's key is not file, anchor and summary" };
@@ -631,8 +634,11 @@ export function findingFromThreadKey(
   if (carryKey(byPath, lineText) === key) return { finding: byPath, lineText };
   // #4680: a finding about a file outside the diff is posted on the first changed file (#2855), so the
   // thread's path is not the finding's. The key's own file part is, and the gate's carry reads that.
+  // The key lowercases its file and `quotesFileLine` reads case, so the file's own spelling is taken from the
+  // placement note the thread body carries (`This finding is on \`<file>:<line>\``); none there, the key's.
   const keyFile = parts[0] as string;
-  const byKey = { file: keyFile, line: cited, summary };
+  const spelt = threadText === undefined ? undefined : [...threadText.matchAll(/`([^`\s]+?)(?::\d+(?:-\d+)?)?`/g)].map(m => m[1] as string).find(s => s.toLowerCase() === keyFile);
+  const byKey = { file: spelt ?? keyFile, line: cited, summary };
   if (keyFile !== "" && keyFile !== path && carryKey(byKey, lineText) === key) return { finding: byKey, lineText };
   return { reason: "the thread's path does not reproduce its key, so the gate would not find it" };
 }

@@ -850,6 +850,18 @@ describe("ai-review-reply --split (#4305)", () => {
       expect("reason" in neither && neither.reason).toContain("does not reproduce");
     });
 
+    test("a file the key lowercased is quoted in the case the placement note spells it (#4680)", () => {
+      const note = "_This finding is on `src/B.sh:7`, which this pull request does not change, so it is placed here._";
+      const key = offDiff().key as string;
+      const spelt = findingFromThreadKey(key, "test/a.test.ts", 1, `**medium** — x\n\n${note}`);
+      expect("finding" in spelt && spelt.finding.file).toBe("src/B.sh");
+      const bare = findingFromThreadKey(key, "test/a.test.ts", 1, "**medium** — x");
+      expect("finding" in bare && bare.finding.file).toBe("src/b.sh");
+      const r = run(SPLIT, { threads: [{ ...offDiff(), title: `x\n\n${note}` }], issues: { "4299": openByPipeline }, echoPost: true });
+      expect(r.body).toContain("src/B.sh:");
+      expect(r.body).not.toContain("src/b.sh:");
+    });
+
     test("--split posts a reply quoting the key's file, and the gate's replay demotes the key", () => {
       const r = run(SPLIT, { threads: [offDiff()], issues: { "4299": openByPipeline }, echoPost: true });
       expect(r.posts).toBe(1);

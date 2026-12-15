@@ -1266,4 +1266,24 @@ describe("#4680: the reply for a thread posted on another file than its key's na
   test("a reply quoting the thread's path instead (the refused shape) does not demote", () => {
     expect(replay(reply({ file: "test/a.test.ts", line: 1 })).demote).toBe(false);
   });
+
+  // The key lowercases its file; the gate's finding keeps the model's case, and `quotesFileLine` reads case.
+  test("a file with capitals is quoted as the placement note spells it, so the gate demotes; the key's lowercase would not", () => {
+    const mixed = { file: "SUCCESS.md", line: 1, summary: "the claim predates the diff" };
+    const mixedKey = carryKey(mixed, TEXT) as string;
+    const note = "_This finding is on `SUCCESS.md:1`, which this pull request does not change, so it is placed here._";
+    const spelt = findingFromThreadKey(mixedKey, "test/a.test.ts", 1, `**medium** — x\n\n${note}`);
+    const bare = findingFromThreadKey(mixedKey, "test/a.test.ts", 1);
+    expect("finding" in spelt && "finding" in bare).toBe(true);
+    if (!("finding" in spelt) || !("finding" in bare)) return;
+    expect(spelt.finding.file).toBe("SUCCESS.md");
+    const gateWith = (f: { file: string; line: number }) =>
+      splitDemotionFromThreads(
+        JSON.stringify([{ id: "T1", isResolved: true, body: threadBody(mixed, mixedKey), replies: [{ body: reply(f), bot: false, login: ACCOUNT }], issues: { "3876": { state: "open", author: ACCOUNT, body: "x" } } }]),
+        ACCOUNT,
+        () => TEXT,
+      )(mixed);
+    expect(gateWith(spelt.finding).demote).toBe(true);
+    expect(gateWith(bare.finding).demote).toBe(false);
+  });
 });
