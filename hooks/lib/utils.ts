@@ -551,7 +551,7 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
   let keyword = false;
   if (!words[i]?.quoted && words[i]?.text === "function") { keyword = true; i++; }
   const head = words[i];
-  if (!head) return null;
+  if (!head || head.quoted) return null;
   // bash accepts nearly any word as a name (`f/g() { ...; }`): all but what the shell reads as an operator or an expansion.
   const NAME = "([^\\s()<>|&;$`'\"\\\\]+)";
   let name: string;

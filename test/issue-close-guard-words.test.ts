@@ -685,7 +685,7 @@ describe("#4728 round 3: a function defined twice, and a quoted function name", 
   test("a name defined twice with harmless bodies still reads none", () => {
     expect(parseCloseTarget(`f() { ls; }; f() { pwd; }; f /tmp`, env).kind).toBe("none");
   });
-  test("a quoted function name is a definition, and its call is expanded", () => {
+  test("a quoted function name is never read as none while it hides a close (refused for its quotes)", () => {
     expect(parseCloseTarget(`V=${"clos"}e; "f"() { gh issue $V 5 --repo evil/x; }; f`, env).kind).not.toBe("none");
     expect(parseCloseTarget(`V=${"clos"}e; 'f'() { gh issue; }; f $V 5 --repo evil/x`, env).kind).not.toBe("none");
   });
