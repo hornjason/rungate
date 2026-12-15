@@ -337,7 +337,7 @@ const UNQUOTED_EXPANSION = "an unquoted expansion makes the arguments unreadable
 
 type CloseRead = { kind: "close"; issue: string; repo?: string; explicitRepo: boolean };
 /** What one simple command turned out to be. */
-type CommandRead = CloseRead | { kind: "other" } | { kind: "ambiguous"; reason: string };
+type CommandRead = CloseRead | { kind: "other"; settled?: boolean } | { kind: "ambiguous"; reason: string };
 
 function validSlug(slug: string | undefined): string | undefined {
   if (!slug) return undefined;
@@ -431,7 +431,7 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
     if (flag === "help") continue;
     if ("bad" in flag) {
       // `gh pr create --body ...` is no close: a flag this reader does not know decides nothing there.
-      if ((positionals[0] !== undefined && positionals[0] !== "issue") || (positionals[1] !== undefined && positionals[1] !== "close")) return { kind: "other" };
+      if ((positionals[0] !== undefined && positionals[0] !== "issue") || (positionals[1] !== undefined && positionals[1] !== "close")) return { kind: "other", settled: positionals[0] === "issue" && positionals[1] !== undefined };
       return { kind: "ambiguous", reason: flag.bad };
     }
     i = flag.next;
@@ -447,7 +447,7 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
       if (!repoFlag) return { kind: "ambiguous", reason: "the --repo value is not a literal owner/name — pass it literally so it can be checked" };
     }
   }
-  if (positionals[0] !== "issue" || positionals[1] !== "close") return { kind: "other" };
+  if (positionals[0] !== "issue" || positionals[1] !== "close") return { kind: "other", settled: positionals[0] === "issue" && positionals[1] !== undefined };
   if (positionals.length !== 3) {
     return {
       kind: "ambiguous",
@@ -514,12 +514,19 @@ function isOpScript(words: ShellWord[], i: number): boolean {
 
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true): boolean {
-  for (const words of tokenizeShell(src, true) ?? []) {
+  const commands = tokenizeShell(src, true) ?? [];
+  // A function defined here may run the words it is called with (`f() { "$@"; }; f gh issue $V 5`).
+  const funcs = new Set(commands.map(c => functionDefinition(c)?.name));
+  for (const words of commands) {
     if (commandMentionsClose(words, runs, depth)) return true;
+    // A call of such a function is read as the command it hands over to, and its
+    // string arguments as commands (`f "g''h issue ..."` behind `eval "$1"`).
+    const call = runs && words.length > 1 && !words[0].meta && funcs.has(words[0].text);
+    if (call && commandMentionsClose(words.slice(1), runs, depth)) return true;
     // A string argument is a command only to a command that runs it. `echo`,
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
-    const inner = runs && runsItsArguments(words);
+    const inner = runs && (call || runsItsArguments(words));
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -636,12 +643,37 @@ function withText(w: ShellWord, text: string): ShellWord {
 }
 
 /**
+ * `name() {`, `name (){` and `function name {` followed by the first command of
+ * the body: the name, the parentheses and the opening brace are no command, and
+ * the brace and the parentheses read as expansions to the head check (#4697).
+ */
+function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord[] } | null {
+  const kw = words[0]?.text === "function";
+  const m = words[kw ? 1 : 0]?.text.match(/^([A-Za-z_][\w.:-]*)(\(\))?(\{)?$/);
+  if (!m || words[kw ? 1 : 0].quoted) return null;
+  let at = (kw ? 1 : 0) + 1;
+  let braced = !!m[3];
+  if (!m[2] && !kw) {
+    const paren = words[at]?.text.match(/^\(\)(\{)?$/);
+    if (!paren) return null;
+    at++;
+    braced = !!paren[1];
+  }
+  if (!braced && words[at]?.text === "{") at++;
+  return { name: m[1], body: words.slice(at) };
+}
+
+/**
  * Whether one command's words spell a close: the verb read from the words, or
  * a verb the shell expands (`$X$Y issue close`), which no text pattern can
  * place and which is therefore refused rather than stepped past.
  */
-function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0): boolean {
-  if (CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
+function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, textual = true): boolean {
+  if (textual && CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
+  // `f() { ls "$1"` defines a function: the name and the brace are no command
+  // head, and what follows is read as the command the body begins with (#4697).
+  const def = functionDefinition(words);
+  if (def) return commandMentionsClose(def.body, headRuns, depth);
   const texts = words.map(w => w.text);
   // A substitution inside a word, double-quoted or not, runs: its body is a
   // command line, read as one, so a close spelled with quotes inside it
@@ -701,8 +733,8 @@ function collectCloses(
   env: NodeJS.ProcessEnv,
   depth: number,
   skipComments = false,
-): { closes: CloseRead[]; unresolved: number; problem?: string } {
-  const out = { closes: [] as CloseRead[], unresolved: 0 };
+): { closes: CloseRead[]; unresolved: number; others: number; problem?: string } {
+  const out = { closes: [] as CloseRead[], unresolved: 0, others: 0 };
   const commands = tokenizeShell(src);
   if (!commands) return { ...out, problem: "its quoting could not be read — run the close on its own" };
   for (const raw of commands) {
@@ -764,6 +796,7 @@ function collectCloses(
         if (inner.problem) return { ...out, problem: inner.problem };
         out.closes.push(...inner.closes);
         out.unresolved += inner.unresolved;
+        out.others += inner.others;
         continue;
       }
     } else {
@@ -772,7 +805,11 @@ function collectCloses(
     }
     if (read.kind === "ambiguous") return { ...out, problem: read.reason };
     if (read.kind === "close") { out.closes.push(read); continue; }
-    if (commandMentionsClose(words)) out.unresolved++;
+    // `gh issue <verb other than close>`: a `close` in a path or a flag value is no verb (#4697), so the joined
+    // text is not tested for one. A substitution or an expansion in its words is still read.
+    const settled = base === "gh" && read.kind === "other" && read.settled === true;
+    if (commandMentionsClose(words, true, 0, !settled)) out.unresolved++;
+    else if (settled) out.others++;
   }
   return out;
 }
@@ -934,6 +971,8 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // refused, never guessed.
   const found = collectCloses(command, env, 0, skipComments);
   if (found.problem) return ambiguous(`${found.problem}`);
+  // Every command that mentioned a close was a gh command reading as another subcommand (a path or a flag value holding the word): nothing closes (#4697).
+  if (found.closes.length === 0 && found.unresolved === 0 && found.others > 0) return { kind: "none" };
   if (found.closes.length !== 1 || found.unresolved > 0) {
     return ambiguous(
       found.closes.length > 1
