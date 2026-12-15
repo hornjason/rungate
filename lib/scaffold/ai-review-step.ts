@@ -5331,6 +5331,16 @@ export const AI_REVIEW_LEDGER_MAX_ROUNDS = 12;
  * complete one, and `BLOCKING_FINDING_INCOMPLETE` can see an absent field
  * and cannot see a truncated one that still parses.
  *
+ * **A round the cap evicts is not forgotten whole (#4676).** It leaves a SLIM
+ * record under `AI_REVIEW_LEDGER_EVICTED_FIELD`, beside `rounds`: head sha,
+ * time, run, diff digest, verdict, and each finding as `[severity, file, text]`,
+ * with no `failure_scenario` and no remedy. It is a separate key so no reader
+ * of `rounds` can take one for a round, and the carry step, the CRC-N9 waiver
+ * and `BLOCKING_FINDING_INCOMPLETE` read exactly what they read before.
+ * `AI_REVIEW_LEDGER_TRUNCATED_FIELD` still counts every evicted round. Past
+ * `AI_REVIEW_LEDGER_EVICTED_MAX_BYTES` the OLDEST slim record is dropped, and
+ * the field's own `dropped` counts it.
+ *
  * **What that costs, said plainly:** a window over the limit is several
  * comments instead of one, so every reader of the ledger must read the parts
  * (`AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX`) and the decide step records onto
@@ -5454,6 +5464,27 @@ export const AI_REVIEW_LEDGER_TEXT_FIELD = "text";
  */
 export const AI_REVIEW_LEDGER_ROUNDS_FIELD = "rounds";
 export const AI_REVIEW_LEDGER_TRUNCATED_FIELD = "truncated";
+
+/**
+ * #4676: the slim record of each round the round cap evicts, in its own field
+ * beside `rounds` and `truncated`: `{dropped, entries}`. `entries` is oldest
+ * first, each `{sha, at, digest, run, verdict, findings}` with the findings as
+ * `[severity, file, text]` and no `failure_scenario` and no remedy. It is a
+ * separate key, never reduced entries inside `rounds`, so that no reader of
+ * `rounds` (the carry step, the CRC-N9 waiver, `BLOCKING_FINDING_INCOMPLETE`)
+ * can take one for a round. `dropped` counts the slim entries that fell off the
+ * front of `entries` for size, so a missing one never reads as a round that
+ * never happened. `lib/ai-review-rounds.ts` holds the reader's copy of the key.
+ */
+export const AI_REVIEW_LEDGER_EVICTED_FIELD = "evicted";
+
+/**
+ * The most bytes `entries` of the evicted field may take as compact JSON. A
+ * slim entry is 0.7 to 1.4 KB, so about 45 fit, and past that the OLDEST is
+ * dropped and counted. The window is written across several comments when it
+ * passes one, so this bounds the field and not the comment.
+ */
+export const AI_REVIEW_LEDGER_EVICTED_MAX_BYTES = 49152;
 
 /**
  * Per-round forward capture, so the next person asking whether a re-run on
@@ -15147,6 +15178,7 @@ prior="[]"
 # cut. The UNKNOWN case is the legacy array sitting exactly at the cap,
 # below.
 prior_truncated="0"
+prior_evicted="null"
 if [ -n "\${existing_body}" ]; then
   # Everything between the fences. A ledger whose payload cannot be read is
   # NOT an empty ledger, so this refuses rather than starting a new one.
@@ -15178,7 +15210,8 @@ if [ -n "\${existing_body}" ]; then
   # may have dropped eight or none — and unknown is written as an empty
   # field, never as zero.
   if [ -n "\${extracted}" ] && shaped=\$(printf '%s' "\${extracted}" | jq -r --argjson keep ${AI_REVIEW_LEDGER_MAX_ROUNDS} '
-      (if type == "array" then {r: ., t: (if length < \$keep then 0 else null end)}
+      . as \$raw
+      | (if type == "array" then {r: ., t: (if length < \$keep then 0 else null end)}
        elif type == "object" and (.${AI_REVIEW_LEDGER_ROUNDS_FIELD} | type) == "array"
          then {r: .${AI_REVIEW_LEDGER_ROUNDS_FIELD},
                t: (if (.${AI_REVIEW_LEDGER_TRUNCATED_FIELD} | type) == "number"
@@ -15187,10 +15220,25 @@ if [ -n "\${existing_body}" ]; then
                    then .${AI_REVIEW_LEDGER_TRUNCATED_FIELD} else null end)}
        else error("shape") end) as \$s
       | if (\$s.r | all(type == "object" and has("at") and has("run")))
-        then (if \$s.t == null then "" else (\$s.t | tostring) end) + " " + (\$s.r | tojson)
+        then (if \$s.t == null then "" else (\$s.t | tostring) end)
+          + "\\n" + ((if (\$raw | type) == "object"
+                         and ((\$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD} | type) == "object")
+                         and ((\$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD}.entries | type) == "array")
+                         and (\$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD}.entries | all(type == "object"))
+                         and ((\$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD}.dropped | type) == "number")
+                         and (\$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD}.dropped >= 0)
+                         and ((\$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD}.dropped | floor) == \$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD}.dropped)
+                      then \$raw.${AI_REVIEW_LEDGER_EVICTED_FIELD} else null end) | tojson)
+          + "\\n" + (\$s.r | tojson)
         else error("shape") end' 2>/dev/null); then
-    prior_truncated="\${shaped%% *}"
-    prior="\${shaped#* }"
+    # Three lines: the count, the slim evicted record (#4676, \`null\` when the
+    # ledger has none or it is not the shape this step writes), the rounds. A
+    # newline separates them because the JSON is compact and never holds a raw
+    # one, where a space is in every finding's text.
+    prior_truncated="\${shaped%%\$'\\n'*}"
+    shaped_rest="\${shaped#*\$'\\n'}"
+    prior_evicted="\${shaped_rest%%\$'\\n'*}"
+    prior="\${shaped_rest#*\$'\\n'}"
   else
     ledger_note "the existing ledger comment was found and its payload could not be parsed as a round list — neither a JSON array of rounds nor an object carrying one under '${AI_REVIEW_LEDGER_ROUNDS_FIELD}'. This round was NOT recorded. Refusing to replace it: a ledger that cannot be read is not an empty one, and overwriting it would discard every round it holds."
     exit 0
@@ -15273,21 +15321,36 @@ fi
 keep=${AI_REVIEW_LEDGER_MAX_ROUNDS}
 split_needed=no
 while : ; do
-if ! combined=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -r --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" '
+if ! combined=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -r --argjson keep "\${keep}" --argjson pt "\${prior_truncated_json}" --argjson pe "\${prior_evicted}" --argjson maxb ${AI_REVIEW_LEDGER_EVICTED_MAX_BYTES} '
+    # #4676: a round the cap evicts leaves a SLIM record, never a round. The
+    # whole key list is what survives; the finding prose and the remedies do not.
+    def slim: with_entries(select(.key | IN("sha", "at", "run", "${AI_REVIEW_LEDGER_DIGEST_FIELD}", "${AI_REVIEW_VERDICT_KEY}")))
+      + {${AI_REVIEW_FINDINGS_KEY}: (if (.${AI_REVIEW_FINDINGS_KEY} | type) == "array"
+          then [.${AI_REVIEW_FINDINGS_KEY}[] | if type == "object" then [.${AI_REVIEW_SEVERITY_KEY}, .file, .${AI_REVIEW_LEDGER_TEXT_FIELD}] else null end]
+          else null end)};
     input as \$e
     | (. + [\$e]) as \$g
     | (([(\$g | length) - \$keep, 0] | max)) as \$d
+    | ((((\$pe.entries // []) + [\$g[:\$d][] | slim])
+        | until(length == 0 or (tojson | utf8bytelength) <= \$maxb; .[1:]))) as \$kept
+    | ((if \$pe == null then (\$pt // 0) else \$pe.dropped end) + (\$pe.entries // [] | length) + \$d - (\$kept | length)) as \$sd
     | (\$d | tostring)
-      + " " + (if \$pt == null then "-" else ((\$pt + \$d) | tostring) end)
-      + " " + ((if (\$g | length) > \$keep then \$g[-\$keep:] else \$g end) | tojson)'); then
+      + "\\n" + (if \$pt == null then "-" else ((\$pt + \$d) | tostring) end)
+      + "\\n" + (if (\$kept | length) == 0 and \$sd == 0 then null else {dropped: \$sd, entries: \$kept} end | tojson)
+      + "\\n" + ((if (\$g | length) > \$keep then \$g[-\$keep:] else \$g end) | tojson)'); then
   ledger_note "this round could not be appended to the existing ledger, so nothing was written."
   rm -f "\${body_file}"
   exit 0
 fi
-dropped="\${combined%% *}"
-combined_rest="\${combined#* }"
-total_truncated="\${combined_rest%% *}"
-all="\${combined_rest#* }"
+# Four lines, and a newline between them because the JSON is compact and holds
+# none raw: the number evicted, the running total, the slim evicted record
+# (#4676, \`null\` when there is nothing to say) and the kept rounds.
+dropped="\${combined%%\$'\\n'*}"
+combined_rest="\${combined#*\$'\\n'}"
+total_truncated="\${combined_rest%%\$'\\n'*}"
+combined_rest="\${combined_rest#*\$'\\n'}"
+evicted_doc="\${combined_rest%%\$'\\n'*}"
+all="\${combined_rest#*\$'\\n'}"
 
 # An unreadable count is a REFUSAL, never a zero. Writing the ledger while
 # unable to say how much of it was evicted is the silent drop this whole
@@ -15309,7 +15372,7 @@ esac
 # reason the eviction count is one.
 case "\${total_truncated}" in
   "-")
-    if ! doc=\$(printf '%s' "\${all}" | jq -c '{${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .}'); then
+    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson ev "\${evicted_doc}" '{${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .} + (if \$ev == null then {} else {${AI_REVIEW_LEDGER_EVICTED_FIELD}: \$ev} end)'); then
       ledger_note "the ledger document could not be assembled, so this round was not recorded."
       rm -f "\${body_file}"
       exit 0
@@ -15321,7 +15384,7 @@ case "\${total_truncated}" in
     exit 0
     ;;
   *)
-    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson t "\${total_truncated}" '{${AI_REVIEW_LEDGER_TRUNCATED_FIELD}: \$t, ${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .}'); then
+    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson t "\${total_truncated}" --argjson ev "\${evicted_doc}" '{${AI_REVIEW_LEDGER_TRUNCATED_FIELD}: \$t, ${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .} + (if \$ev == null then {} else {${AI_REVIEW_LEDGER_EVICTED_FIELD}: \$ev} end)'); then
       ledger_note "the ledger document could not be assembled, so this round was not recorded."
       rm -f "\${body_file}"
       exit 0
@@ -15334,7 +15397,7 @@ esac
   printf '%s\\n\\n' '<summary>AI review findings ledger — machine state, carried to the next round. Nothing here needs a human.</summary>'
   printf '%s\\n\\n' 'Written by the AI Review workflow, one entry per round, so the finding set is cumulative across rounds rather than evaporating with each runner (#1168).'
   printf '%s\\n\\n' 'A \`${AI_REVIEW_FINDINGS_KEY}\` of null means the round was NOT measured — the payload was absent or unparseable. An empty array means the round was read and found nothing. They are different facts.'
-  printf '%s\\n\\n' 'THIS IS A WINDOW, NOT A HISTORY. At most ${AI_REVIEW_LEDGER_MAX_ROUNDS} rounds are retained. A window of two or more rounds whose body passes the one-comment ceiling (${AI_REVIEW_LEDGER_MAX_BODY} characters less a headroom) is written WHOLE across several comments, none shortened and no round dropped for size; the body is rendered and measured before it is written. \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` is how many rounds have fallen off the front of it, which only the round cap does. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. An ABSENT \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` means the depth is unknown, which is not the same as zero.'
+  printf '%s\\n\\n' 'THIS IS A WINDOW, NOT A HISTORY. At most ${AI_REVIEW_LEDGER_MAX_ROUNDS} rounds are retained. A window of two or more rounds whose body passes the one-comment ceiling (${AI_REVIEW_LEDGER_MAX_BODY} characters less a headroom) is written WHOLE across several comments, none shortened and no round dropped for size; the body is rendered and measured before it is written. \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` is how many rounds have fallen off the front of it, which only the round cap does. A dropped round is gone rather than empty, so a finding only that round recorded can no longer be carried forward; without the count, nothing downstream could tell that from a finding nobody ever raised. \`${AI_REVIEW_LEDGER_EVICTED_FIELD}\` holds a SLIM record of each such round (its head sha, time, run, diff digest, verdict and each finding as [severity, file, text], with no failure_scenario and no remedy) so a dropped round can still be placed. It is evidence and never a round: nothing reads it as one, and the carry step still cannot carry a finding from it. Its own \`dropped\` says how many slim records fell off the front of it for size. An ABSENT \`${AI_REVIEW_LEDGER_TRUNCATED_FIELD}\` means the depth is unknown, which is not the same as zero.'
   printf '%s\\n\\n' '\`identity\` names the rule the per-finding anchors were recorded under. A reader that does not recognise it carries those findings without keying them, rather than keying them under a rule they were not recorded with. \`${AI_REVIEW_LEDGER_TEXT_FIELD}\` is the content of the cited line at the time, which is the anchor that rule uses; a finding with no \`${AI_REVIEW_LEDGER_TEXT_FIELD}\` cannot be shown resolved and is carried.'
   printf '%s\\n\\n' 'Each round records the \`${AI_REVIEW_VERDICT_KEY}\` word the reviewer wrote beside its findings, transcribed and not validated, and each finding records its \`${AI_REVIEW_FINDING_FIELDS.failureScenario}\` (#1511). Those two with \`${AI_REVIEW_FINDINGS_KEY}\` are the whole of what the adjudicator reads, so a round entry can be replayed through it rather than re-decided. A \`${AI_REVIEW_VERDICT_KEY}\` of null means no word was readable; no \`${AI_REVIEW_VERDICT_KEY}\` key at all means the round was written before this was recorded. Nothing here is ever shortened to fit: a window that does not fit one comment is written whole across several, because a cut field reads as a complete one.'
   printf '%s\\n' '${fence}json'
@@ -15389,7 +15452,7 @@ done
 case "\${dropped}" in
   0) ;;
   *)
-      ledger_note "the ledger is at its ${AI_REVIEW_LEDGER_MAX_ROUNDS}-round cap, so \${dropped} of the OLDEST round(s) were dropped to keep the ledger a bounded window. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised."
+      ledger_note "the ledger is at its ${AI_REVIEW_LEDGER_MAX_ROUNDS}-round cap, so \${dropped} of the OLDEST round(s) were dropped to keep the ledger a bounded window. Those rounds are gone, not empty: a finding only they recorded can no longer be carried forward, and nothing downstream can tell that from a finding that was never raised. A slim record of each (head, digest, verdict and finding anchors, no failure_scenario) is kept under '${AI_REVIEW_LEDGER_EVICTED_FIELD}'."
     ;;
 esac
 

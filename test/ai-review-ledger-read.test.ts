@@ -30,6 +30,7 @@ import {
   AI_REVIEW_LEDGER_ABSENT,
   AI_REVIEW_LEDGER_COMMENT_MARKER,
   AI_REVIEW_LEGACY_LEDGER_CAP,
+  AI_REVIEW_LEDGER_EVICTED_KEY,
   AI_REVIEW_LEDGER_FINDINGS_KEY,
   AI_REVIEW_LEDGER_FINDING_TEXT,
   AI_REVIEW_LEDGER_IDENTITY,
@@ -540,6 +541,57 @@ describe("AC-R8: a window states how much it dropped, and zero is a statement", 
     if (prior.status !== AI_REVIEW_PRIOR_MEASURED) throw new Error("unreachable");
     expect(prior.keys).toHaveLength(1);
     expect(prior.unmeasuredRounds, "the null round is still counted").toBe(1);
+  });
+
+  // #4676: the slim record of an evicted round is read-only evidence beside the
+  // window. A reader that looks at `rounds` and `truncation` must not be able to
+  // tell a ledger that carries it from one that does not.
+  test("#4676: an `evicted` field leaves rounds, truncation and the prior keys exactly as they were", () => {
+    const rounds = [
+      entry({ round: 11, [AI_REVIEW_FINDINGS_KEY]: [UNSAFE] }),
+      entry({ round: 12, sha: "c".repeat(40), [AI_REVIEW_FINDINGS_KEY]: null }),
+    ];
+    const slim = {
+      sha: "d".repeat(40),
+      at: "2026-10-22T12:00:00Z",
+      run: "0",
+      digest: "e".repeat(64),
+      verdict: "block",
+      findings: [["HIGH", "lib/a.ts", "unsafe link creation"]],
+    };
+    const without = readLedger(windowBody(rounds, { [AI_REVIEW_LEDGER_TRUNCATED_KEY]: 3 }));
+    const withSlim = readLedger(
+      windowBody(rounds, {
+        [AI_REVIEW_LEDGER_TRUNCATED_KEY]: 3,
+        [AI_REVIEW_LEDGER_EVICTED_KEY]: { dropped: 2, entries: [slim, slim] },
+      }),
+    );
+    if (without.status !== AI_REVIEW_LEDGER_READ) throw new Error("unreachable");
+    if (withSlim.status !== AI_REVIEW_LEDGER_READ) throw new Error("unreachable");
+    expect(withSlim.rounds).toEqual(without.rounds);
+    expect(withSlim.rounds).toHaveLength(2);
+    expect(withSlim.truncation).toEqual(without.truncation);
+    if (withSlim.truncation.status !== AI_REVIEW_TRUNCATION_STATED) throw new Error("unreachable");
+    expect(withSlim.truncation.dropped).toBe(3);
+    expect(priorFindings(withSlim)).toEqual(priorFindings(without));
+    // The reading carries the field only when the key is present, and read-only.
+    expect(Object.hasOwn(without, "evicted")).toBe(false);
+    expect(withSlim.evicted?.dropped).toBe(2);
+    expect(withSlim.evicted?.entries).toEqual([slim, slim]);
+  });
+
+  test("#4676: an `evicted` field that is not the shape the writer writes never makes a ledger unreadable", () => {
+    for (const bad of ["x", null, 4, [1], { entries: "no" }]) {
+      const reading = readLedger(
+        windowBody([entry()], {
+          [AI_REVIEW_LEDGER_TRUNCATED_KEY]: 1,
+          [AI_REVIEW_LEDGER_EVICTED_KEY]: bad,
+        }),
+      );
+      if (reading.status !== AI_REVIEW_LEDGER_READ) throw new Error(JSON.stringify(reading));
+      expect(reading.rounds).toHaveLength(1);
+      expect(Object.hasOwn(reading, "evicted")).toBe(false);
+    }
   });
 });
 
