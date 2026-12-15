@@ -175,7 +175,8 @@ describe("#3127: .github/workflows/incident-gap.yml runs the reading daily and s
 
   test("one step runs incident-candidates against full history", () => {
     expect(steps.some(s => typeof s.run === "string" && s.run.includes("scripts/incident-candidates.ts"))).toBe(true);
-    const checkout = steps.find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
+    // The gap job's own checkout: #4558 added a second job, which needs no history.
+    const checkout = (doc.jobs["read-the-gap"].steps as any[]).find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
     expect(checkout?.with?.["fetch-depth"]).toBe(0);
   });
 

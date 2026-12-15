@@ -18,7 +18,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -1052,5 +1052,114 @@ describe("#4087: a malformed confirmations file refuses, it does not throw", () 
     writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: [row({ confirmedBy: "hornjason" })] }));
     writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: [null] }));
     expect(readIncidentCases(d).reading).toBe("REFUSED");
+  });
+});
+
+// ── #4558: CI re-reads each confirmation commit live (CRC-M1) ─────────────
+import { DRIFT_EXIT, UNMEASURED_EXIT, confirmationDrift, readLive, main as confirmationsMain } from "../scripts/incident-confirmations-check";
+
+describe("#4558: a CI step re-reads each confirmation commit and compares every field", () => {
+  const recorded = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
+    causedBy: 2991,
+    fixedBy: 3255,
+    commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
+    authorLogin: "hornjason",
+    committerLogin: "web-flow",
+    verified: true,
+    reason: "valid",
+    ...over,
+  });
+  // GitHub's reply as the jq filter shapes it.
+  const live = (over: Record<string, unknown> = {}): string =>
+    JSON.stringify({ commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid", ...over });
+  const projectWith = (records: unknown): string => {
+    const d = tempDir();
+    mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: records }));
+    return d;
+  };
+  const run = (root: string, reply: () => string): { code: number; err: string } => {
+    const err: string[] = [];
+    const orig = console.error;
+    console.error = (...a: unknown[]) => { err.push(a.join(" ")); };
+    try {
+      return { code: confirmationsMain([], root, reply), err: err.join("\n") };
+    } finally {
+      console.error = orig;
+    }
+  };
+
+  test("an unchanged record matches GitHub's reading and passes", () => {
+    expect(confirmationDrift([recorded()], sha => readLive(sha, () => live()))).toEqual([]);
+    expect(run(projectWith([recorded()]), () => live()).code).toBe(0);
+  });
+
+  const changes: [string, Record<string, unknown>][] = [
+    ["authorLogin", { authorLogin: "rungate-bot" }],
+    ["committerLogin", { committerLogin: "rungate-bot" }],
+    ["verified", { verified: false }],
+    ["reason", { reason: "unsigned" }],
+  ];
+  for (const [field, change] of changes) {
+    test(`a live ${field} that differs from the record exits non-zero and names ${field}`, () => {
+      const r = run(projectWith([recorded()]), () => live(change));
+      expect(r.code).toBe(DRIFT_EXIT);
+      expect(r.code).not.toBe(0);
+      expect(r.err).toContain(field);
+      // and only that field
+      for (const other of changes.map(c => c[0]).filter(f => f !== field)) expect(r.err).not.toContain(other);
+    });
+  }
+
+  test("a record an agent edited by hand (author rewritten to a person) fails against the live reading", () => {
+    // The tree says hornjason; GitHub says the commit was an agent's.
+    const r = run(projectWith([recorded({ authorLogin: "hornjason" })]), () => live({ authorLogin: "rungate-bot" }));
+    expect(r.code).toBe(DRIFT_EXIT);
+  });
+
+  test("a failed, empty or unparseable read is UNMEASURED, never a pass", () => {
+    const root = projectWith([recorded()]);
+    for (const reply of [() => { throw new Error("HTTP 502"); }, () => "", () => "not json", () => "{}"]) {
+      const r = run(root, reply);
+      expect(r.code).toBe(UNMEASURED_EXIT);
+      expect(r.err).toContain("UNMEASURED");
+    }
+  });
+
+  test("a record file with no records, or one that cannot be read, is UNMEASURED: nothing was compared", () => {
+    expect(run(projectWith([]), () => live()).code).toBe(UNMEASURED_EXIT);
+    expect(run(tempDir(), () => live()).code).toBe(UNMEASURED_EXIT);
+  });
+
+  test("a recorded sha that is not a full 40-character one is UNMEASURED, not a misleading drift", () => {
+    expect(run(projectWith([recorded({ commit: "619b03b" })]), () => live({ commit: "619b03b" })).code).toBe(UNMEASURED_EXIT);
+  });
+
+  test("a live commit sha that is not the recorded one is drift", () => {
+    const r = run(projectWith([recorded()]), () => live({ commit: "0".repeat(40) }));
+    expect(r.code).toBe(DRIFT_EXIT);
+    expect(r.err).toContain("619b03ba: commit is");
+  });
+
+  test("the committed record for 619b03ba is the one the check reads", () => {
+    const calls: string[][] = [];
+    const code = confirmationsMain([], ROOT, args => { calls.push(args); return live(); });
+    expect(code).toBe(0);
+    expect(calls.length).toBeGreaterThan(0);
+    expect(calls[0]?.join(" ")).toContain("repos/hornjason/rungate/commits/619b03ba2db1d781938bcb4523cc235c0a4b08e1");
+  });
+
+  test("the workflow runs the check on a pull request that changes evals/incident-cases/", () => {
+    const doc = Bun.YAML.parse(readFileSync(join(ROOT, ".github/workflows/incident-gap.yml"), "utf-8")) as any;
+    expect(doc.on.pull_request?.paths).toContain("evals/incident-cases/**");
+    const steps: any[] = Object.values<any>(doc.jobs).flatMap(j => j.steps);
+    const job = Object.values<any>(doc.jobs).find(j => (j.steps as any[]).some(s => typeof s.run === "string" && s.run.includes("scripts/incident-confirmations-check.ts")));
+    expect(job, "no job runs the confirmations check").toBeDefined();
+    // The job must run on a pull request: an `if:` that excludes it, or names only the schedule, would leave the check dark.
+    expect([undefined, "github.event_name != 'schedule'"]).toContain(job.if);
+    const step = steps.find(s => typeof s.run === "string" && s.run.includes("scripts/incident-confirmations-check.ts"));
+    expect(step, "no step runs the confirmations check").toBeDefined();
+    expect(String(step.run)).not.toContain("continue-on-error");
+    expect(step["continue-on-error"]).toBeUndefined();
   });
 });
