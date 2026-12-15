@@ -1229,6 +1229,67 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
   });
 });
 
+describe("#4720: the refusal on a shared thread names the digest reply that splits one key", () => {
+  const LINE_TEXT = "const brief = readBrief();";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const SUMMARIES = ["fix at the consumer not the producer", "the approach is to patch the brief", "a handoff names no push target"];
+  const three = SUMMARIES.map(summary => finding({ summary, [F.defectClass]: `class-${summary.length}` }));
+  const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
+  const issues = { "1125": { state: "open", author: ACCOUNT, body: `${FILE}:${LINE}` } };
+  const thread = (keys: Array<Record<string, unknown>>, replies: string[]): string =>
+    JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: keys.map(f => threadBody(f, keyOf(f))).join("\n\n---\n\n"),
+        replies: replies.map(body => ({ bot: false, login: ACCOUNT, body })),
+        issues,
+      },
+    ]);
+  const plain = `Intentional: split to #1125 (${FILE}:${LINE}): ruled`;
+  const denies = () => false;
+  const decide = (text: string, f: Record<string, unknown>, verifier: ((f: unknown, k: string) => boolean) | undefined = denies) =>
+    splitDemotionFromThreads(text, ACCOUNT, lineText, verifier)(f) as { demote: boolean; reason: string };
+  const outcome = (text: string, f: Record<string, unknown>) =>
+    readAiReviewFindings(payload(f), undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, lineText, denies)).outcome;
+
+  test("a plain reply the check does not confirm: each key's reason holds the digest form with its own findingId and the named issue", () => {
+    const text = thread(three, [plain]);
+    for (const f of three) {
+      const d = decide(text, f);
+      expect(d.demote).toBe(false);
+      expect(d.reason).toContain(`reply split to #1125 (finding ${findingId(keyOf(f))}) on that thread to split this one key`);
+      for (const other of three.filter(o => o !== f)) expect(d.reason).not.toContain(findingId(keyOf(other)));
+    }
+  });
+
+  test("a reply written from that text demotes that key alone", () => {
+    const first = decide(thread(three, [plain]), three[1]!).reason;
+    const written = /reply (split to #\d+ \(finding [0-9a-f]{12}\)) on that thread/.exec(first)?.[1];
+    expect(written).toBeDefined();
+    const text = thread(three, [plain, `Intentional: ${written} (${FILE}:${LINE}): ruled`]);
+    expect(three.map(f => outcome(text, f))).toEqual(["BLOCKED", "CLEAN", "BLOCKED"]);
+  });
+
+  test("a single-key thread keeps its old text, with no digest suggestion", () => {
+    const only = three[0]!;
+    const d = decide(thread([only], [plain]), finding({ summary: "a reworded raise of the first", [F.defectClass]: "other" }));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("the one finding the thread holds (not confirmed)");
+    expect(d.reason).not.toContain("(finding ");
+  });
+
+  test("a digest that already named the key and failed keeps its own text, with no second suggestion", () => {
+    const named = `Intentional: split to #1125 (finding ${findingId(keyOf(three[0]!))}) (${FILE}:${LINE}): ruled`;
+    const reworded = finding({ summary: "the same point in new words", [F.defectClass]: "reworded" });
+    const d = decide(thread(three, [plain, named]), reworded);
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain(`the one the reply's digest ${findingId(keyOf(three[0]!))} names (not confirmed)`);
+    expect(d.reason).not.toContain("on that thread to split this one key");
+  });
+});
+
 describe("#4680: the reply for a thread posted on another file than its key's names the key's file, and the gate's replay demotes the key", () => {
   const TEXT = "set -euo pipefail";
   const offDiff = { file: "src/b.sh", line: 1, summary: "the bootstrap rule predates the diff" };
