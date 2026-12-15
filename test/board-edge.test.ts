@@ -1,4 +1,9 @@
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { applyDispatch, parseDispatchComment } from "../lib/board-dispatch";
+import type { HoldDeps, HoldTarget } from "../lib/board-hold";
 import { applyEdge, parseEdgeComment, type EdgeDeps, type EdgeIssue } from "../lib/board-edge";
 import { parseHoldRunMarker } from "../lib/hand-edits";
 import { EXIT_REFUSED, liveEdgeDeps, main } from "../scripts/board-hold";
@@ -185,5 +190,134 @@ describe("#4228: the live reader maps GitHub's NOT_FOUND to a missing issue", ()
       repository: { issue: { id: "I_1", blockedBy: { pageInfo: { hasNextPage: false }, nodes: [{ number: 5 }] } } },
     }));
     expect(await ok.read(1)).toEqual({ id: "I_1", blockedBy: [5] });
+  });
+});
+
+/**
+ * #4670: dispatch's `worker:<name>` label and move to In progress go through
+ * the same marked run as a Hold, so SC-2625 does not count them as hand edits.
+ * Covers SC-2625 (SPEC-TO-BOARD-PIPELINE-SPEC.md) for the dispatch kinds.
+ */
+describe("#4670: a Dispatch comment writes the worker label and the move, and leaves a marker", () => {
+  const target = (over: Partial<HoldTarget> = {}): HoldTarget => ({
+    issueId: "I_7",
+    labelId: "L_w",
+    labeled: false,
+    itemId: "ITEM_7",
+    column: "Ready",
+    closed: false,
+    ...over,
+  });
+  const fake = (t: HoldTarget) => {
+    const calls: string[] = [];
+    const deps: HoldDeps = {
+      read: async (n, label) => {
+        calls.push(`read #${n} ${label}`);
+        return t;
+      },
+      setLabel: async (_t, on) => void calls.push(on ? "label on" : "label off"),
+      move: async (item, column) => {
+        calls.push(`move ${item} -> ${column}`);
+        return null;
+      },
+    };
+    return { deps, calls };
+  };
+  const dinput = (body: string, author = OWNER) => ({ issue: 7, body, author, owner: OWNER, pipelineAccount: BOT });
+
+  test("the declaration names a label-safe worker, and nothing else parses", () => {
+    expect(parseDispatchComment("Dispatch: rg-w540")).toEqual({ kind: "dispatch", worker: "rg-w540" });
+    expect(parseDispatchComment("Undispatch: rg-w540\nnote")).toEqual({ kind: "undispatch", worker: "rg-w540" });
+    // A name that could pick another label, or none at all, is still a declaration, refused by name.
+    expect(parseDispatchComment("Dispatch: a b")?.worker).toBe("");
+    expect(parseDispatchComment("Dispatch: ")?.worker).toBe("");
+    for (const body of [" Dispatch: x", "dispatch: x", "Redispatch: x", "Hold: x", "", null, 3]) {
+      expect(parseDispatchComment(body), String(body)).toBeNull();
+    }
+  });
+
+  test("a dispatch labels worker:<name>, moves to In progress, and lists both writes", async () => {
+    const { deps, calls } = fake(target());
+    const out = await applyDispatch(dinput("Dispatch: rg-w540"), deps);
+    expect(out.status === "applied" && out.wrote).toEqual(["labeled worker:rg-w540", "project status In progress"]);
+    expect(calls).toEqual(["read #7 worker:rg-w540", "label on", "move ITEM_7 -> In progress"]);
+  });
+
+  test("a write that changes nothing is not listed: label already there, card already In progress", async () => {
+    const out = await applyDispatch(dinput("Dispatch: rg-w540"), fake(target({ labeled: true, column: "In progress" })).deps);
+    expect(out.status === "applied" && out.wrote).toEqual([]);
+  });
+
+  test("an Undispatch removes the label and lists that one write; none to remove lists none", async () => {
+    const on = await applyDispatch(dinput("Undispatch: rg-w540", BOT), fake(target({ labeled: true })).deps);
+    expect(on.status === "applied" && on.wrote).toEqual(["unlabeled worker:rg-w540"]);
+    const off = await applyDispatch(dinput("Undispatch: rg-w540"), fake(target()).deps);
+    expect(off.status === "applied" && off.wrote).toEqual([]);
+  });
+
+  test("a stranger, a closed issue, a missing label, no card and no worker each write nothing and say why", async () => {
+    const stranger = fake(target());
+    expect((await applyDispatch(dinput("Dispatch: x", "stranger"), stranger.deps)).status).toBe("ignored");
+    expect(stranger.calls).toEqual([]);
+    const closed = await applyDispatch(dinput("Dispatch: x"), fake(target({ closed: true })).deps);
+    expect(closed.status === "refused" && closed.why).toContain("is closed");
+    const nolabel = await applyDispatch(dinput("Dispatch: x"), fake(target({ labelId: null })).deps);
+    expect(nolabel.status === "refused" && nolabel.why).toContain('no "worker:x" label');
+    const nocard = await applyDispatch(dinput("Dispatch: x"), fake(target({ itemId: null })).deps);
+    expect(nocard.status === "refused" && nocard.why).toContain("no card");
+    const noname = fake(target());
+    const r = await applyDispatch(dinput("Dispatch: two words"), noname.deps);
+    expect(r.status === "refused" && r.why).toContain("names no worker");
+    expect(noname.calls).toEqual([]);
+  });
+
+  const withRoot = async <T>(f: (root: string) => Promise<T>): Promise<T> => {
+    const root = mkdtempSync(join(tmpdir(), "board-dispatch-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate.json"), JSON.stringify({ board: { id: "PVT_x", pipelineAccount: BOT, holdLabels: [] } }));
+      return await f(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const denv = (body: string, over: Record<string, string> = {}) => ({
+    REPO: "o/r",
+    ISSUE: "7",
+    COMMENT_AUTHOR: "o",
+    COMMENT_BODY: body,
+    RUN_ID: "555",
+    MARKER_TOKEN: "t",
+    ...over,
+  });
+
+  test("the run posts one marker on the issue listing both writes, needs no hold label, and is red without a run id", async () => {
+    const posted: [number, string][] = [];
+    const ok = await withRoot(root =>
+      main(denv("Dispatch: rg-w540", { COMMENT_AUTHOR: "o" }), root, { deps: fake(target()).deps, poster: async (_r, i, b) => void posted.push([i, b]) }),
+    );
+    expect(ok).toBe(0);
+    expect(posted.map(([i, b]) => [i, parseHoldRunMarker(b)])).toEqual([
+      [7, { run: "555", wrote: ["labeled worker:rg-w540", "project status In progress"] }],
+    ]);
+    const errors: string[] = [];
+    const real = console.error;
+    console.error = (...a: unknown[]) => void errors.push(a.join(" "));
+    try {
+      const red = await withRoot(root =>
+        main(denv("Dispatch: rg-w540", { RUN_ID: "" }), root, { deps: fake(target()).deps, poster: async () => {} }),
+      );
+      expect(red).toBe(EXIT_REFUSED);
+    } finally {
+      console.error = real;
+    }
+    expect(errors[0]).toContain("is not a run number");
+    expect(errors[0]).toContain("labeled worker:rg-w540 and project status In progress");
+  });
+
+  test("the workflow starts a run for a Dispatch and an Undispatch comment", () => {
+    const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "board-hold.yml"), "utf-8");
+    expect(yml).toContain("startsWith(github.event.comment.body, 'Dispatch:')");
+    expect(yml).toContain("startsWith(github.event.comment.body, 'Undispatch:')");
   });
 });

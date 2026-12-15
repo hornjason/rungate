@@ -16,7 +16,8 @@
  * Relative imports are `../lib/` only, so a test can run a copy from a temp dir.
  */
 import { applyHold, type HoldDeps, type HoldOutcome, type HoldTarget } from "../lib/board-hold";
-import { applyEdge, parseEdgeComment, type EdgeDeps, type EdgeIssue, type EdgeOutcome } from "../lib/board-edge";
+import { applyDispatch, parseDispatchComment } from "../lib/board-dispatch";
+import { applyEdge,parseEdgeComment, type EdgeDeps, type EdgeIssue, type EdgeOutcome } from "../lib/board-edge";
 import { moveToColumn } from "../lib/board-intake-move";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { readBoardIdReading, readHoldLabels, readPipelineAccount } from "../lib/config-readers";
@@ -270,23 +271,26 @@ export async function main(
       return out({ status: "refused", why: `no GitHub client, so nothing was read or written: ${(e as Error).message}` });
     }
   }
-  let holdLabels: string[];
-  try {
-    holdLabels = readHoldLabels(root);
-  } catch (e) {
-    return out({ status: "refused", why: `\`board.holdLabels\` could not be read: ${(e as Error).message}` });
+  const who = {
+    issue,
+    body: env.COMMENT_BODY ?? "",
+    author: (env.COMMENT_AUTHOR ?? "").trim(),
+    owner: repo.split("/")[0]!,
+    pipelineAccount: readPipelineAccount(root),
+  };
+  let outcome: HoldOutcome;
+  if (parseDispatchComment(who.body) !== null) {
+    // A worker's start or end (#4670): the same label-and-move run, with its own label and column.
+    outcome = await applyDispatch(who, deps);
+  } else {
+    let holdLabels: string[];
+    try {
+      holdLabels = readHoldLabels(root);
+    } catch (e) {
+      return out({ status: "refused", why: `\`board.holdLabels\` could not be read: ${(e as Error).message}` });
+    }
+    outcome = await applyHold({ ...who, holdLabels }, deps);
   }
-  const outcome = await applyHold(
-    {
-      issue,
-      body: env.COMMENT_BODY ?? "",
-      author: (env.COMMENT_AUTHOR ?? "").trim(),
-      owner: repo.split("/")[0]!,
-      pipelineAccount: readPipelineAccount(root),
-      holdLabels,
-    },
-    deps,
-  );
   if (outcome.status !== "applied" || outcome.wrote.length === 0) return out(outcome);
   // The writes are made. The marker is what lets the hand-edit reading tell them
   // from a person's under the owner's token, so a run that cannot leave it is red.
