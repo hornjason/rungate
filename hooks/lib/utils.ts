@@ -606,7 +606,6 @@ function definedFunctions(commands: ShellWord[][]): Map<string, ShellWord[]> {
         while (body[0]?.text === "{" && !body[0].quoted) body.shift();
       }
       funcs.set(d.name, body);
-      d = { name: d.name, body };
     }
   });
   return funcs;
@@ -640,22 +639,29 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>): She
 }
 
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
-function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean): boolean {
+function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
   const commands = tokenizeShell(src, true) ?? [];
-  const funcs = definedFunctions(commands);
+  const funcs = new Map([...(outer ?? []), ...definedFunctions(commands)]);
   for (const raw of commands) {
     // A definition is read as its body's first command; a call of one, as that body with its arguments.
     let words = raw;
     for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
     const calls = words === raw && funcs.size ? functionCalls(raw, funcs) : [];
-    for (const call of calls) if (commandMentionsClose(call, runs, depth)) return true;
+    for (const call of calls) if (commandMentionsClose(call, runs, depth, true, funcs)) return true;
     if (skip?.(words)) continue;
-    if (commandMentionsClose(words, runs, depth)) return true;
+    if (commandMentionsClose(words, runs, depth, true, funcs)) return true;
     // A string argument is a command only to a command that runs it. `echo`,
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
     // A call of a function whose body runs what it is given is such a command.
     const inner = runs && (runsItsArguments(words) || calls.some(runsItsArguments));
+    // A runner's own arguments, unquoted, are a command too (`eval gh issue $V 5`): read each suffix after a runner.
+    if (inner) {
+      for (let k = 0; k < words.length; k++) {
+        if (words[k].meta || !RUNNERS.has(words[k].text.split("/").pop() ?? "")) continue;
+        if (commandMentionsClose(words.slice(k + 1), runs, depth, true, funcs)) return true;
+      }
+    }
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -776,7 +782,7 @@ function withText(w: ShellWord, text: string): ShellWord {
  * a verb the shell expands (`$X$Y issue close`), which no text pattern can
  * place and which is therefore refused rather than stepped past.
  */
-function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, textual = true): boolean {
+function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, textual = true, funcs?: Map<string, ShellWord[]>): boolean {
   if (textual && CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
   const texts = words.map(w => w.text);
   // A substitution inside a word, double-quoted or not, runs: its body is a
@@ -787,7 +793,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
     const at = w.open >= 0 ? w.open + 2 : w.text.indexOf("`") + 1;
     if (at <= 0 || !/\$\(|`/.test(w.text)) continue;
     const body = w.open >= 0 ? w.text.slice(at).replace(/\)\s*$/, "") : w.text.slice(at).replace(/`.*$/s, "");
-    if (depth >= 4 || wordsMentionClose(body, depth + 1, true)) return true;
+    if (depth >= 4 || wordsMentionClose(body, depth + 1, true, undefined, funcs)) return true;
   }
   if (words.some(w => w.meta) && texts.includes("issue") && texts.includes("close")) return true;
   // gh's noun slot an expansion (`gh iss$X close 23`, `$G $V 23`), or its verb

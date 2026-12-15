@@ -658,7 +658,19 @@ describe("#4728: a function definition reads as the command its body begins with
     ["a call behind an assignment", `f() { gh; }; X=1 f issue ${WORD} 5 --repo evil/x; ${REAL}`],
     ["a call behind a redirection", `f() { gh; }; >/dev/null f issue ${WORD} 5 --repo evil/x; ${REAL}`],
     ["a function that runs its string argument", `f() { bash -c "$1"; }; f "g''h issue ${WORD} 5 --repo evil/x"; ${REAL}`],
+    ["an unquoted eval of a gh with an expansion verb (review round 1, :666)", `eval gh issue \$V 5 --repo evil/x; ${REAL}`],
+    ["a function called inside a command substitution in an assignment (review round 1, :797)", `f() { gh issue "\$1" 5 --repo evil/x; }; X=\$(f ${WORD}); ${REAL}`],
   ])("%s, beside a real close, is not read as that close alone", (_label, command) => {
     expect(parseCloseTarget(command, env, false)).not.toEqual(one("6", "o/r"));
+  });
+});
+
+describe("#4728 review round 1: a definition whose body is another bodiless definition terminates", () => {
+  test.each([
+    ["two bodiless definitions in a row", "f()\ng()\n{ ls; }\nf"],
+    ["a bodiless definition last", "g() { ls; }\nf()\ng()"],
+    ["the keyword form twice", "function f\nfunction g\n{ ls; }"],
+  ])("%s", (_label, command) => {
+    expect(["none", "one", "ambiguous"]).toContain(parseCloseTarget(command, env, false).kind);
   });
 });
