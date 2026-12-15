@@ -103,8 +103,41 @@ export function missingDependencies(packageRoot: string): string[] {
   return missing;
 }
 
+/**
+ * The bunx temp install holding `packageRoot` (a path segment
+ * `bunx-<uid>-rungate@<tag>`), cut at that segment so nothing below it
+ * (node_modules/rungate) is named, or null outside one. #4729: bunx keys its temp install by
+ * name and tag, so a re-run finds the torn directory and does not install
+ * again. A segment walk, not a regex over the whole path.
+ */
+function bunxTempInstall(packageRoot: string): string | null {
+  const parts = packageRoot.split(/[\\/]/);
+  for (let i = 0; i < parts.length; i++) {
+    const seg = parts[i];
+    if (!seg.startsWith("bunx-") || !seg.includes("-rungate@")) continue;
+    const uid = seg.slice("bunx-".length, seg.indexOf("-rungate@"));
+    if (uid.length === 0 || !/^[0-9]+$/.test(uid)) continue;
+    if (seg.length === seg.indexOf("-rungate@") + "-rungate@".length) continue;
+    const sep = packageRoot.includes("/") ? "/" : "\\";
+    return parts.slice(0, i + 1).join(sep);
+  }
+  return null;
+}
+
 /** What the CLI prints when `missingDependencies` is not empty. */
 export function incompleteInstallMessage(packageRoot: string, missing: string[]): string {
+  const bunxDir = bunxTempInstall(packageRoot);
+  if (bunxDir !== null) {
+    return [
+      `rungate: this install is incomplete — ${packageRoot} cannot load ${missing.join(", ")}.`,
+      "The usual cause is two `bunx rungate@<version>` runs installing into the same",
+      "temporary directory at once. bunx reuses that torn directory, so running the",
+      "same command again fails the same way. Remove it first:",
+      `  rm -rf '${bunxDir.replace(/'/g, "'\\''")}'`,
+      "Re-run the command after that, or install rungate in the project and run",
+      "node_modules/.bin/rungate, which installs nothing at run time.",
+    ].join("\n");
+  }
   return [
     `rungate: this install is incomplete — ${packageRoot} cannot load ${missing.join(", ")}.`,
     "The usual cause is two `bunx rungate@<version>` runs installing into the same",
