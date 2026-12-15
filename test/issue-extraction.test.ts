@@ -222,6 +222,31 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(extractSuccessCriteria(body).entries.map(e => e.id)).toEqual(["SC-1", "SC-2", "SC-3"]);
   });
 
+
+  test("#4352: a list line that opens with an id and is not read as a criterion is unread, never dropped", () => {
+    const shapes = [
+      "- SC-2 — text",
+      "- **SC-2** — text",
+      "1. SC-2 — text",
+      "1. SC-2: text",
+      "-SC-2 text",
+      "2) SC-2: text",
+    ];
+    for (const s of shapes) {
+      const r = extractSuccessCriteria(`## Success Criteria\n\n- [ ] SC-1: a\n${s}\n`);
+      expect(r.unread).toEqual([s]);
+    }
+  });
+
+  test("#4352: the forms already read stay read, and prose and mid-sentence ids are not unread", () => {
+    const body =
+      "## Success Criteria\n\n- [ ] SC-1: a\n* [x] SC-2: b\n+ [ ] SC-3 no colon, but a checkbox\n- SC-4: plain\n* **SC-5**: bold\n" +
+      "- just a note\n- see SC-9 for background\nprose that names SC-8 — text\n## Next\n- SC-7 — outside the section\n";
+    const r = extractSuccessCriteria(body);
+    expect(r.entries.map(e => e.id)).toEqual(["SC-1", "SC-2", null, "SC-4", "SC-5"]);
+    expect(r.unread).toEqual([]);
+  });
+
   test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
     expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
     expect(criterionEntry("SC-12: plain").id).toBe("SC-12");

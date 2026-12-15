@@ -101,6 +101,12 @@ export const GOAL_REFUSE_EXIT = 3;
 export interface GoalReading {
   /** The goal paragraph, or null when nothing usable was left. */
   goal: string | null;
+  /**
+   * List lines in the section that open with a criterion id and were NOT read as
+   * a criterion (`- SC-2 — text`, `1. SC-2: text`). Each is owed and unreadable:
+   * a shape the reader does not know must never drop silently (#4352).
+   */
+  unread: string[];
   /** Non-null when the body yielded no goal a brief could be written from. */
   refusal: string | null;
   /** True when a harness banner was recognised and stepped over. */
@@ -257,7 +263,7 @@ export function isPlaceholder(text: string): boolean {
 export function extractSuccessCriteria(body: string): CriteriaReading {
   const section = successCriteriaSection(stripCodeBlocks(body));
   if (section === null) {
-    return { criteria: [], entries: [], source: "none", refusal: null };
+    return { criteria: [], entries: [], source: "none", refusal: null, unread: [] };
   }
 
   const criteria: string[] = [];
@@ -271,9 +277,23 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
     const text = m[1]!.trim();
     if (text) criteria.push(text);
   }
+  // Fail closed: a list line that opens with an id and was not read above is owed
+  // and unreadable, never dropped. Only a line that OPENS with the id (after the
+  // marker, an optional checkbox and bold marks) counts, so a bullet that merely
+  // cites an id mid-sentence stays prose.
+  const unread: string[] = [];
+  const listLine = /^\s*(?:[-*+]\s*|\d+[.)]\s+)(?:\[[ xX]\]\s*)?(.+)$/;
+  const idHead = /^\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\b/;
+  for (const raw of section.split("\n")) {
+    const lm = listLine.exec(raw);
+    if (!lm || !idHead.test(lm[1]!)) continue;
+    if (line.test(raw)) { line.lastIndex = 0; continue; }
+    line.lastIndex = 0;
+    unread.push(raw.trim());
+  }
 
   if (criteria.length === 0) {
-    return { criteria, entries: [], source: "success-criteria-section", refusal: null };
+    return { criteria, entries: [], source: "success-criteria-section", refusal: null, unread };
   }
 
   const fake = criteria.filter(isPlaceholder);
@@ -282,6 +302,7 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
       criteria: [],
       entries: [],
       source: "success-criteria-section",
+      unread,
       refusal:
         `every acceptance criterion read from this issue is a placeholder — ` +
         `${JSON.stringify(fake)}. Briefing an agent with a criterion made of ` +
@@ -290,7 +311,7 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
     };
   }
 
-  return { criteria, entries: criteria.map(criterionEntry), source: "success-criteria-section", refusal: null };
+  return { criteria, entries: criteria.map(criterionEntry), source: "success-criteria-section", refusal: null, unread };
 }
 
 /**

@@ -70,6 +70,8 @@ export function readOwedCriteria(opts: {
     if (e.id) ids.push(e.id);
     else unreadable.push(e.text);
   }
+  // A list line that opens with an id and was not read as a criterion is owed too.
+  for (const u of reading.unread) unreadable.push(u);
   let source = `issue #${opts.issue} body`;
 
   const goalPath = join(opts.workDir, "goal-record.json");

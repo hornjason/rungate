@@ -893,6 +893,15 @@ describe("#4352: the criteria owed a PASS row are read by code, not from the age
     expect(r.printed.reason).toContain("state no single id");
   });
 
+  test("#4352: a criterion shape the reader does not know is INCONCLUSIVE, never a dropped row", () => {
+    for (const shape of ["- SC-2 — text", "- **SC-2** — text", "1. SC-2 — text"]) {
+      const body = `## Success Criteria\n\n- [ ] SC-1: a\n${shape}\n`;
+      const r = run(SCRIPT, report({ criteriaResults: rows("SC-1", "SC-2") }), { issueBody: body });
+      expect(r.printed.verdict).toBe("INCONCLUSIVE");
+      expect(r.printed.reason).toContain("state no single id");
+    }
+  });
+
   test("an issue argument that is not digits is not read, and gh is never called with it", () => {
     let called = false;
     const result = readOwedCriteria({
