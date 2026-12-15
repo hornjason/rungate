@@ -456,6 +456,11 @@ export interface OpenCloserReading {
  * correct response is to report it: the tracker otherwise says shipped work
  * is outstanding. A list GitHub cut short, or a node with no list, is
  * UNMEASURED rather than clean — the missing reference may be the open one.
+ *
+ * #4732: an OPEN issue reopened strictly after the pull request merged goes to
+ * `reopened`, not `open`: GitHub did close it at the merge and a person decided
+ * it is not done, the reading `mergedReferencesToClose` already applies. A
+ * reopen that cannot be placed keeps it a finding.
  */
 export function openWithMergedCloser(pulls: readonly MergedCloser[]): OpenCloserReading {
   const open: OpenCloserReading["open"] = [];
