@@ -284,9 +284,16 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   const unread: string[] = [];
   const listLine = /^\s*(?:[-*+]\s*|\d+[.)]\s+)(?:\[[ xX]\]\s*)?(\S.*)$/;
   const idHead = /^\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\b/;
+  const idDeclaration = /^[ \t]*\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**[ \t]*[:\-–—]/;
   for (const raw of section.split("\n")) {
     const lm = listLine.exec(raw);
-    if (!lm || !idHead.test(lm[1]!)) continue;
+    if (!lm) {
+      // A non-list line is prose unless an id opens it and a colon or dash follows
+      // at once (`SC-2: text`, `**SC-2** — text`): that is a criterion declaration.
+      if (idDeclaration.test(raw)) unread.push(raw.trim());
+      continue;
+    }
+    if (!idHead.test(lm[1]!)) continue;
     if (line.test(raw)) { line.lastIndex = 0; continue; }
     line.lastIndex = 0;
     unread.push(raw.trim());

@@ -247,6 +247,17 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(r.unread).toEqual([]);
   });
 
+  test("#4352: a non-list line that opens with an id and a colon or dash is unread; prose that opens with an id is not", () => {
+    for (const s of ["SC-2: text", "SC-2 — text", "SC-2 - text", "SC-2 – text"]) {
+      const r = extractSuccessCriteria(`## Success Criteria\n\n- [ ] SC-1: a\n${s}\n`);
+      expect(r.unread).toEqual([s]);
+    }
+    const prose = extractSuccessCriteria(
+      "## Success Criteria\n\n- [ ] SC-1: a\nSC-4 is not padding: it counts.\nSC-7 is the one that matters. Read it.\n",
+    );
+    expect(prose.unread).toEqual([]);
+  });
+
   test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
     expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
     expect(criterionEntry("SC-12: plain").id).toBe("SC-12");
