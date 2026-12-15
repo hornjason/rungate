@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4593-rg-w553",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-prose.test.ts"
+      ],
+      "issue": 4593
+    }
+  ]
+}

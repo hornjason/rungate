@@ -195,15 +195,24 @@ state.
 
 ### Success Criteria (project-owned region)
 
-- [ ] SC-2131: test/scaffold-ownership.test.ts contains [every section-preserving row declares WHICH section] — and that the two rows name different headings, because one spelling for both files would make a rule written in the wrong file look like it was in the right one
-- [ ] SC-2132: test/brief-project-region.test.ts contains [a marker written into the region survives a re-scaffold verbatim] — the premise is asserted first: the generator's own output contains neither the marker nor the heading, and the run really regenerated
-- [ ] SC-2133: test/brief-project-region.test.ts contains [the merge is idempotent — a third run is byte-identical]
-- [ ] SC-2134: test/brief-project-region.test.ts contains [no shipped template emits the project-owned heading]
-- [ ] SC-2135: test/brief-project-region.test.ts contains [the write is refused, the lines are named, and the file is untouched] — read off disk, byte-compared against the content before the run
-- [ ] SC-2136: test/brief-project-region.test.ts contains [the same colliding templates write freely when no region was planted] — the control, so the refusal is about the region and not about an unreadable template
-- [ ] SC-2137: test/brief-project-region.test.ts contains [a COMMIT reinforcement lands in the region and survives a re-scaffold]
-- [ ] SC-2138: test/brief-project-region.test.ts contains [with no region the loop still uses a generated heading, and NO_SECTION still fires]
-- [ ] SC-2139: test/brief-project-region.test.ts contains [the brief write reads OWNED_FILES rather than naming a strategy] — asserted over a structural cut of the write loop, not a fixed window (#664)
+- [x] SC-2131: test/scaffold-ownership.test.ts contains [every section-preserving row declares WHICH section] — and that the two rows name different headings, because one spelling for both files would make a rule written in the wrong file look like it was in the right one
+      proved-by: test/scaffold-ownership.test.ts "SC-2131: every section-preserving row declares WHICH section"
+- [x] SC-2132: test/brief-project-region.test.ts contains [a marker written into the region survives a re-scaffold verbatim] — the premise is asserted first: the generator's own output contains neither the marker nor the heading, and the run really regenerated
+      proved-by: test/brief-project-region.test.ts "SC-2132: a marker written into the region survives a re-scaffold verbatim"
+- [x] SC-2133: test/brief-project-region.test.ts contains [the merge is idempotent — a third run is byte-identical]
+      proved-by: test/brief-project-region.test.ts "SC-2133: the merge is idempotent — a third run is byte-identical"
+- [x] SC-2134: test/brief-project-region.test.ts contains [no shipped template emits the project-owned heading]
+      proved-by: test/brief-project-region.test.ts "SC-2134: no shipped template emits the project-owned heading"
+- [x] SC-2135: test/brief-project-region.test.ts contains [the write is refused, the lines are named, and the file is untouched] — read off disk, byte-compared against the content before the run
+      proved-by: test/brief-project-region.test.ts "SC-2135: the write is refused, the lines are named, and the file is untouched"
+- [x] SC-2136: test/brief-project-region.test.ts contains [the same colliding templates write freely when no region was planted] — the control, so the refusal is about the region and not about an unreadable template
+      proved-by: test/brief-project-region.test.ts "SC-2136: the same colliding templates write freely when no region was planted"
+- [x] SC-2137: test/brief-project-region.test.ts contains [a COMMIT reinforcement lands in the region and survives a re-scaffold]
+      proved-by: test/brief-project-region.test.ts "SC-2137: a COMMIT reinforcement lands in the region and survives a re-scaffold"
+- [x] SC-2138: test/brief-project-region.test.ts contains [with no region the loop still uses a generated heading, and NO_SECTION still fires]
+      proved-by: test/brief-project-region.test.ts "SC-2138: with no region the loop still uses a generated heading, and NO_SECTION still fires"
+- [x] SC-2139: test/brief-project-region.test.ts contains [the brief write reads OWNED_FILES rather than naming a strategy] — asserted over a structural cut of the write loop, not a fixed window (#664)
+      proved-by: test/brief-project-region.test.ts "SC-2139: the brief write reads OWNED_FILES rather than naming a strategy"
 - [x] SC-2768: test/installed-brief.test.ts contains [installedBrief] — A brief assembled from the installed package validates against the packaged `config/brief-policies.json`, and the same test fails against a tree without `gates/`.
 
 ### The mutation battery, predicted and measured
