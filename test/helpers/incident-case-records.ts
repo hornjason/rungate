@@ -21,6 +21,7 @@ export function trusting(text: string): IncidentCaseReading {
   const records: ConfirmationRecord[] = rows.map(r => ({
     causedBy: r.causedBy as number,
     fixedBy: r.fixedBy as number,
+    confirmedBy: r.confirmedBy as string,
     commit: "0123456789abcdef0123456789abcdef01234567",
     authorLogin: r.confirmedBy as string,
     committerLogin: "web-flow",
