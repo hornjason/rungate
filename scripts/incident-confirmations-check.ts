@@ -27,6 +27,7 @@ export const DRIFT_EXIT = 1;
 export const UNMEASURED_EXIT = 2;
 
 const CONFIRMATIONS_PATH = "evals/incident-cases/confirmations.json";
+const CASES_PATH = "evals/incident-cases/cases.json";
 const REPO = "hornjason/rungate";
 /** The same reading `readWith` in confirmations.json names, kept here so an edited file cannot change the question. */
 const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLogin: .committer.login, verified: .commit.verification.verified, reason: .commit.verification.reason}";
@@ -41,6 +42,7 @@ export interface Reading {
   reason: string;
   causedBy?: number;
   fixedBy?: number;
+  confirmedBy?: string;
 }
 
 /** Runs `gh <args>` and returns stdout, or throws. */
@@ -89,6 +91,51 @@ export function confirmationDrift(recorded: readonly Reading[], live: (sha: stri
   return out;
 }
 
+/**
+ * What `confirmedBy` said for the row `causedBy`/`fixedBy` in `cases.json` at
+ * `ref`: a string, null, or `undefined` when the row is absent. Throws when
+ * GitHub's reply cannot be read as the set.
+ */
+export function confirmedByAt(ref: string, causedBy: number, fixedBy: number, run: Run): string | null | undefined {
+  const text = run(["api", `repos/${REPO}/contents/${CASES_PATH}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"]);
+  const cases = (JSON.parse(text) as { cases?: unknown }).cases;
+  if (!Array.isArray(cases)) throw new Error("no `cases` array");
+  const hit = cases.find((c): c is Record<string, unknown> => typeof c === "object" && c !== null && (c as Record<string, unknown>).causedBy === causedBy && (c as Record<string, unknown>).fixedBy === fixedBy);
+  if (hit === undefined) return undefined;
+  return typeof hit.confirmedBy === "string" ? hit.confirmedBy : null;
+}
+
+/**
+ * One line per record whose commit did not write the `confirmedBy` it names
+ * (#4669): the row must read that value at the commit and something else at
+ * its first parent. A verified commit by the same person that touched other
+ * lines proves nothing about this row. A read that fails is an `UNMEASURED` line.
+ */
+export function confirmationWriteProblems(recorded: readonly Reading[], run: Run): string[] {
+  const out: string[] = [];
+  for (const rec of recorded) {
+    const at = rec.commit.slice(0, 8);
+    if (typeof rec.confirmedBy !== "string" || typeof rec.causedBy !== "number" || typeof rec.fixedBy !== "number") {
+      out.push(`commit ${at}: the record names no causedBy, fixedBy and confirmedBy, so what the commit wrote cannot be compared`);
+      continue;
+    }
+    let after: string | null | undefined;
+    let before: string | null | undefined;
+    try {
+      const parent = run(["api", `repos/${REPO}/commits/${rec.commit}`, "--jq", "if (.parents | length) == 1 then .parents[0].sha else \"not one parent\" end"]).trim();
+      if (!/^[0-9a-f]{40}$/.test(parent)) throw new Error("not exactly one parent");
+      after = confirmedByAt(rec.commit, rec.causedBy, rec.fixedBy, run);
+      before = confirmedByAt(parent, rec.causedBy, rec.fixedBy, run);
+    } catch {
+      out.push(`UNMEASURED: ${CASES_PATH} could not be read at commit ${at} and its parent`);
+      continue;
+    }
+    if (after !== rec.confirmedBy) out.push(`commit ${at}: row ${rec.causedBy}/${rec.fixedBy} reads confirmedBy ${JSON.stringify(after ?? null)} at that commit, not ${JSON.stringify(rec.confirmedBy)}`);
+    else if (before === after) out.push(`commit ${at}: row ${rec.causedBy}/${rec.fixedBy} already read confirmedBy ${JSON.stringify(after)} at its parent, so this commit did not write it`);
+  }
+  return out;
+}
+
 export function main(argv: string[] = [], root: string = process.cwd(), run: Run = liveRun): number {
   const i = argv.indexOf("--project-root");
   const base = i === -1 ? root : (argv[i + 1] ?? "");
@@ -106,7 +153,7 @@ export function main(argv: string[] = [], root: string = process.cwd(), run: Run
     console.error(`incident-confirmations-check: UNMEASURED — ${CONFIRMATIONS_PATH} holds no records. Nothing was compared.`);
     return UNMEASURED_EXIT;
   }
-  const problems = confirmationDrift(recorded, sha => readLive(sha, run));
+  const problems = [...confirmationDrift(recorded, sha => readLive(sha, run)), ...confirmationWriteProblems(recorded, run)];
   if (problems.length === 0) {
     console.log(`incident-confirmations-check: ${recorded.length} record(s) match GitHub's live reading.`);
     return 0;
