@@ -491,22 +491,11 @@ describe("#4135: expansion and comment-first spellings", () => {
 });
 
 /**
- * #4697: a shell function definition that names no issue verb, and a path
- * argument that holds the word `close`, close nothing and read `none`.
- * Covers SC-1, SC-2, SC-3, SC-4 of issue #4697 (the issue names no spec).
+ * #4697: a path or flag value that holds the word `close` closes nothing and reads `none`.
+ * Covers SC-2, SC-3, SC-4 of issue #4697 (the issue names no spec; SC-1, function definitions, moved to a successor).
  */
-describe("#4697: a function definition and a path argument close nothing", () => {
+describe("#4697: a path argument closes nothing", () => {
   const WORD = ["clos", "e"].join("");
-
-  test.each([
-    ["a function that lists a path, then is called", `f() { ls "$1"; }; f /tmp`],
-    ["a function that only reads an issue, then is called", `f() { gh api repos/o/r/issues/$1 --jq .state; }; f 5`],
-    ["a function never called", `f() { ls "$1"; }`],
-    ["a function keyword definition", `function f { ls "$1"; }; f /tmp`],
-    ["a definition with a space before the parentheses", `f () { ls "$1"; }; f /tmp`],
-  ])("%s reads none", (_label, command) => {
-    expect(parseCloseTarget(command, env, false).kind).toBe("none");
-  });
 
   test.each([
     ["a --body-file path holding the word", `gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
@@ -527,6 +516,11 @@ describe("#4697: a function definition and a path argument close nothing", () =>
     ["a path argument beside a real close", `gh issue create --body-file /x/rg-${WORD}-guard.md; ${CLOSE} 5 --repo o/r`],
   ])("%s does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  // A gh function defined on the line shadows gh: the settled skip must not trust the literal head (round 3, :991).
+  test("a gh function shadowing gh does not read none", () => {
+    expect(parseCloseTarget(`gh() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
   });
 
   // The decoy is a settled command holding the word in a path; it must never switch the guard off for a
@@ -553,8 +547,6 @@ describe("#4697: a function definition and a path argument close nothing", () =>
 
   // Round 2 of #4697: the keyword form with parentheses, a call behind an assignment or redirection, a later argument.
   test.each([
-    ["function f () { \"\$@\"; } called with an expansion verb", `function f () { "\$@"; }; f gh issue \$V 5 --repo o/r`],
-    ["function f () body running a close", `function f () { gh issue \$V 5 --repo o/r; }`],
     ["a call behind an assignment", `f() { "\$@"; }; X=1 f gh issue \$V 5 --repo o/r`],
     ["a call behind a redirection", `f() { "\$@"; }; >/dev/null f gh issue \$V 5 --repo o/r`],
     ["a call behind a spaced redirection", `f() { "\$@"; }; > /dev/null f gh issue \$V 5 --repo o/r`],

@@ -522,26 +522,13 @@ function isOpScript(words: ShellWord[], i: number): boolean {
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean): boolean {
   const commands = tokenizeShell(src, true) ?? [];
-  // A function defined here may run the words it is called with (`f() { "$@"; }; f gh issue $V 5`).
-  const funcs = new Set(commands.map(c => functionDefinition(c)?.name));
   for (const words of commands) {
     if (skip?.(words)) continue;
     if (commandMentionsClose(words, runs, depth)) return true;
-    // A call of such a function is read as the command it hands over to, and its
-    // string arguments as commands (`f "g''h issue ..."` behind `eval "$1"`).
-    let head = 0;
-    for (; head < words.length; head++) {
-      const t = words[head].text;
-      if (ASSIGNMENT.test(t) || /^\d*[<>]/.test(t)) { if (/^\d*[<>]+&?$/.test(t)) head++; continue; }
-      break;
-    }
-    const call = runs && head + 1 < words.length && !words[head].meta && funcs.has(words[head].text);
-    // Any later argument may begin the command the function runs (`f --flag gh issue close 5`).
-    if (call && words.slice(head + 1).some((_, k) => commandMentionsClose(words.slice(head + 1 + k), runs, depth))) return true;
     // A string argument is a command only to a command that runs it. `echo`,
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
-    const inner = runs && (call || runsItsArguments(words));
+    const inner = runs && runsItsArguments(words);
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -658,38 +645,12 @@ function withText(w: ShellWord, text: string): ShellWord {
 }
 
 /**
- * `name() {`, `name (){` and `function name {` followed by the first command of
- * the body: the name, the parentheses and the opening brace are no command, and
- * the brace and the parentheses read as expansions to the head check (#4697).
- */
-function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord[] } | null {
-  const kw = words[0]?.text === "function";
-  const m = words[kw ? 1 : 0]?.text.match(/^([A-Za-z_][\w.:-]*)(\(\))?(\{)?$/);
-  if (!m || words[kw ? 1 : 0].quoted) return null;
-  let at = (kw ? 1 : 0) + 1;
-  let braced = !!m[3];
-  if (!m[2]) {
-    const paren = words[at]?.text.match(/^\(\)(\{)?$/);
-    if (paren) {
-      at++;
-      braced = !!paren[1];
-    } else if (!kw) return null;
-  }
-  if (!braced && words[at]?.text === "{") at++;
-  return { name: m[1], body: words.slice(at) };
-}
-
-/**
  * Whether one command's words spell a close: the verb read from the words, or
  * a verb the shell expands (`$X$Y issue close`), which no text pattern can
  * place and which is therefore refused rather than stepped past.
  */
 function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, textual = true): boolean {
   if (textual && CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
-  // `f() { ls "$1"` defines a function: the name and the brace are no command
-  // head, and what follows is read as the command the body begins with (#4697).
-  const def = functionDefinition(words);
-  if (def) return commandMentionsClose(def.body, headRuns, depth);
   const texts = words.map(w => w.text);
   // A substitution inside a word, double-quoted or not, runs: its body is a
   // command line, read as one, so a close spelled with quotes inside it
