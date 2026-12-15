@@ -606,14 +606,20 @@ describe("#4387: agent-test adds a positional test file and refuses a word it do
 // replays bun's output for `bun test` (every other call goes to the real bun),
 // so the recap is fed exactly as a 31-file run prints it, without 31 files.
 describe("#4030: agent-test does not count bun's end-of-run failure recap against a suite", () => {
-  function replay(output: string, exitCode: number) {
+  const withStub = (body: string) => {
+    const f = join(mkdtempSync(join(tmpdir(), "rg-agent-test-textstub-")), "text-dependents.ts");
+    dirs.push(join(f, ".."));
+    writeFileSync(f, body);
+    return ["--text-dependents", f];
+  };
+  function replay(output: string, exitCode: number, textStub = "") {
     const dir = fixture();
     writeFileSync(join(dir, "a.test.ts"), PASS("alpha")); // routes one file so the run starts
     const shim = mkdtempSync(join(tmpdir(), "rg-agent-test-shim-"));
     dirs.push(shim);
     writeFileSync(join(shim, "out.txt"), output);
     writeFileSync(join(shim, "bun"), `#!/bin/sh\nif [ "$1" = test ]; then cat '${join(shim, "out.txt")}'; exit ${exitCode}; fi\nexec '${process.execPath}' "$@"\n`, { mode: 0o755 });
-    const p = Bun.spawn([process.execPath, SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
+    const p = Bun.spawn([process.execPath, SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), ...withStub(textStub), "--log", join(dir, "run.log")], {
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, PATH: `${shim}:${process.env.PATH}` },
@@ -680,6 +686,56 @@ describe("#4030: agent-test does not count bun's end-of-run failure recap agains
     const [out] = await replay("", 0);
     const closing = out.find(l => /^agent-test: \d+ suites/.test(l)) ?? "";
     expect(closing).toBe("agent-test: 0 suites, 0 pass, 0 fail");
+  }, 30_000);
+
+  // #3555: for the criterion the pre-PR check reads, the run ends on a fenced block (the command on its first line, the closing line under it) that a
+  // pull request body can carry as it prints, so pasting it is the least-effort way to show the output.
+  const lastBlock = (out: string[]) => {
+    const fences = out.map((l, i) => (l === "```" ? i : -1)).filter(i => i >= 0);
+    return fences.length >= 2 ? out.slice(fences[fences.length - 2], fences[fences.length - 1] + 1) : [];
+  };
+  const crca1 = (block: string) =>
+    prePrEvidenceViolations({
+      body: `Fixes #1\n\n${block}\n`,
+      changedPaths: ["lib/x.ts"],
+      author: null,
+      testCommand: "bun test",
+      filesTotal: 1,
+    }).filter(v => v.includes("CRC-A1"));
+
+  test("#3555: the run ends on a fenced block the pre-PR evidence judge accepts as printed; a hand-typed summary with no command line does not", async () => {
+    const [out] = await replay(["test/c.test.ts:", "(pass) c one [0.10ms]", "(pass) c two [0.10ms]", "", " 2 pass", " 0 fail", ""].join("\n"), 0);
+    const block = lastBlock(out);
+    expect(block, "the run ends on the block").toEqual(["```", "bun scripts/agent-test.ts", "agent-test: 1 suites, 2 pass, 0 fail (bun test)", "```"]);
+    expect(out[out.length - 1], "nothing prints after the block").toBe("```");
+    expect(crca1(block.join("\n"))).toEqual([]);
+    // control: the result line alone, as a one-line hand-typed summary, draws the warning (the judge reads the block for the test command and a second line, not for which line comes first)
+    expect(crca1(["```", block[2], "```"].join("\n"))).toHaveLength(1);
+  }, 30_000);
+
+  test("#3555: a failing run prints no block, so its failing titles and the log path stay last", async () => {
+    const [out] = await replay([...FAILING_THEN_PASSING, " 3 pass", " 1 fail", ""].join("\n"), 1);
+    expect(out.join("\n")).not.toContain("```");
+    expect(out[out.length - 1]).toMatch(/^agent-test: full output in /);
+  }, 30_000);
+
+  test("#3555: a run that printed UNMEASURED for the recap prints no block, though bun exited 0", async () => {
+    const [out] = await replay(["test/c.test.ts:", "(pass) c one [0.10ms]", "", "1 tests failed:", "(fail) ghost [1.00ms]", ""].join("\n"), 0);
+    expect(out.find(l => l.includes("recap names")), "the recap line fired").toBeDefined();
+    expect(out.join("\n")).not.toContain("```");
+  }, 30_000);
+
+  test("#3555: a run whose text-dependents router was UNMEASURED prints no block, though bun exited 0", async () => {
+    const pass = ["test/c.test.ts:", "(pass) c one [0.10ms]", "", " 1 pass", " 0 fail", ""].join("\n");
+    const [out] = await replay(pass, 0, 'console.error("text-dependents: UNMEASURED — stub"); process.exit(2);\n');
+    expect(out.find(l => l.includes("text-dependents exited 2")), "the UNMEASURED line fired").toBeDefined();
+    expect(out.join("\n")).not.toContain("```");
+    expect((await replay(pass, 0))[0].join("\n"), "control: the same run with a measured router prints the block").toContain("```");
+  }, 60_000);
+
+  test("#3555: a run that read no suite prints no block, so an empty run is not offered as the artefact", async () => {
+    const [out] = await replay("", 0);
+    expect(out.join("\n")).not.toContain("```");
   }, 30_000);
 });
 

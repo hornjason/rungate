@@ -103,8 +103,8 @@ export interface FileClaim {
   /** Anything the next agent needs that the issue does not say. */
   note?: string;
   /**
-   * One line per merged owner's claim file the `--claim` that wrote this entry deleted (#4493), so the
-   * diff that holds the deletions also holds the reason. Written by the tool; no reader acts on it.
+   * Historical (#4493): one line per merged owner's claim file an earlier `--claim` deleted. `--claim`
+   * deletes none now (#4649) and writes none; old files keep it. No reader acts on it.
    */
   pruned?: string[];
 }
