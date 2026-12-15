@@ -49,7 +49,12 @@ import {
   type CrcEntry,
   type CrcReadingRow,
 } from "../lib/crc-reading.ts";
-import { AI_REVIEW_LEDGER_COMMENT_MARKER } from "../lib/ai-review-rounds.ts";
+import {
+  AI_REVIEW_LEDGER_READ,
+  isGraphqlLedgerComment,
+  wholeLedgerBody,
+  type GraphqlComment,
+} from "../lib/ai-review-rounds.ts";
 import { tryLoadRungateConfig } from "../lib/config-loader.ts";
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { writeSpec } from "../lib/write-spec.ts";
@@ -94,16 +99,6 @@ function declaredRepo(root: string): string | null {
 const REPO_FORMAT = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const DEFAULT_STORE = "specs/crc-readings.json";
 const DEFAULT_PAGE = 100;
-
-/**
- * GraphQL's `Actor.login` for the built-in Actions bot.
- *
- * **Correct here and wrong one API over.** REST's `user.login` for the same
- * comment is `github-actions[bot]`. Transcribing this filter to a REST call
- * silently matches nothing and returns a page of empty bodies, which is a
- * reading of zero that looks like data.
- */
-const LEDGER_AUTHOR_LOGIN = "github-actions";
 
 interface Args {
   lo: number;
@@ -233,6 +228,22 @@ interface RawNode {
 }
 
 /**
+ * The entry's body: the LAST bot ledger comment, joined with its parts when it
+ * is part 1 of a split ledger (#4568), so the reading, `--save` and a later
+ * `--from` all see the whole ledger. A ledger that does not join (a part
+ * missing, repeated or of another total) stays its part 1, which `readLedger`
+ * refuses as LEDGER_UNREADABLE: it never reads as a shorter ledger. Still the
+ * LAST ledger comment rather than `selectLedgerComment`'s refusal of two, so
+ * which pull requests the O1 reading scores does not change.
+ */
+function ledgerBodyOf(nodes: readonly GraphqlComment[]): string | null {
+  const last = nodes.filter(isGraphqlLedgerComment).pop();
+  if (last === undefined) return null;
+  const whole = wholeLedgerBody(last.body, nodes);
+  return whole.status === AI_REVIEW_LEDGER_READ ? whole.body : last.body;
+}
+
+/**
  * The fetch, and it is part of the chain.
  *
  * A fetch whose failure is caught only because three downstream guards happen
@@ -270,16 +281,7 @@ function fetchEntries(args: Args): CrcEntry[] | { error: string } {
       // LAST, not first: the ledger is one upserted comment, but a pull
       // request can also carry a human comment QUOTING the marker, and the
       // bot-login clause is what separates them.
-      body:
-        n.comments.nodes
-          .filter(
-            c =>
-              c.author?.login === LEDGER_AUTHOR_LOGIN &&
-              typeof c.body === "string" &&
-              c.body.includes(AI_REVIEW_LEDGER_COMMENT_MARKER),
-          )
-          .map(c => c.body)
-          .pop() ?? null,
+      body: ledgerBodyOf(n.comments.nodes),
     }));
 }
 

@@ -1,0 +1,24 @@
+{
+  "claims": [
+    {
+      "owner": "w/4352-nuc-w306",
+      "paths": [
+        "workflows/prove.js",
+        "scripts/precompute-goal.ts",
+        "lib/issue-extraction.ts",
+        "test/prove-workflow-evidence.test.ts",
+        "scripts/record-prove-evidence.ts",
+        "gates/gate-executor.ts",
+        "test/issue-extraction.test.ts"
+      ],
+      "issue": 4352,
+      "pruned": [
+        ".claude/file-claims/w~3442-nuc-w299.json (#3442): its pull request merged",
+        ".claude/file-claims/w~4087-nuc-w132.json (#4087): its pull request merged",
+        ".claude/file-claims/w~4105-nuc-w129.json (#4105): its pull request merged",
+        ".claude/file-claims/w~4344-rg-w489.json (#4344): its pull request merged",
+        ".claude/file-claims/w~4637-nuc-w303.json (#4637): its pull request merged"
+      ]
+    }
+  ]
+}

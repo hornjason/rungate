@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4651-nuc-w309",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-workflow-size.test.ts",
+        "test/ai-review-unchanged-split-ledger.test.ts"
+      ],
+      "issue": 4651
+    }
+  ]
+}
