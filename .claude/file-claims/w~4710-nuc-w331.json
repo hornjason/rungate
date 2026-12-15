@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4710-nuc-w331",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "lib/pre-pr-evidence-reading.ts",
+        "test/pre-pr-evidence-reading.test.ts"
+      ],
+      "issue": 4710
+    }
+  ]
+}
