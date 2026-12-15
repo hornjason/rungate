@@ -489,14 +489,30 @@ const countOf = (s: string, ch: string) => s.split(ch).length - 1;
  * substitution they open, are not the command; a subshell's parentheses are not
  * part of its words. Everything after the head is still read word for word.
  */
-function commandProper(words: ShellWord[]): ShellWord[] {
+function headCommands(words: ShellWord[]): ShellWord[][] {
+  // Each leading assignment's own substitution body is a command too, read as
+  // one: `A=$(gh issue $V 23)` runs gh. Only an unquoted `$(` opens one.
+  const bodies: ShellWord[][] = [];
   let i = 0;
-  let depth = 0;
-  while (i < words.length && (depth > 0 || ASSIGNMENT.test(words[i].text))) {
-    depth += countOf(words[i].text, "(") - countOf(words[i].text, ")");
-    i++;
+  while (i < words.length && ASSIGNMENT.test(words[i].text)) {
+    const w = words[i++];
+    const at = w.quoted ? -1 : w.text.indexOf("$(");
+    if (at < 0) continue;
+    const body: ShellWord[] = [];
+    let depth = 1;
+    let cur: ShellWord | undefined = withText(w, w.text.slice(at + 2));
+    while (cur) {
+      depth += countOf(cur.text, "(") - countOf(cur.text, ")");
+      if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
+      body.push(cur);
+      cur = words[i++];
+    }
+    bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
-  const out = words.slice(i);
+  return [commandProper(words.slice(i)), ...bodies];
+}
+
+function commandProper(out: ShellWord[]): ShellWord[] {
   let subshell = false;
   while (out.length && /^\(+$/.test(out[0].text)) { out.shift(); subshell = true; }
   if (out.length && /^\(+/.test(out[0].text)) {
@@ -511,7 +527,11 @@ function commandProper(words: ShellWord[]): ShellWord[] {
 
 /** A word with the parentheses `strip` matches taken off; still an expansion only if what is left spells one. */
 function unparen(w: ShellWord, strip: RegExp): ShellWord {
-  const text = w.text.replace(strip, "");
+  return withText(w, w.text.replace(strip, ""));
+}
+
+/** The same word with other text: an expansion only if the text left still spells one. */
+function withText(w: ShellWord, text: string): ShellWord {
   return { ...w, text, meta: w.meta && (w.quoted || /[$`*?[{]|^[~#]/.test(text)) };
 }
 
@@ -528,23 +548,24 @@ function commandMentionsClose(words: ShellWord[], headRuns = true): boolean {
   // slot one after the noun `issue` (`gh issue $V 23`): flags before them are
   // stepped over, so `gh --repo a/b $V 23` is read too. A command word that is
   // an expansion and no path (`$G`) may be gh itself.
-  const cmd = commandProper(words);
-  const head = cmd[0]?.text ?? "";
-  // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
-  const headBase = head.split("/").pop() ?? "";
-  if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
-    let noun: string | undefined;
-    for (let i = 1; i < cmd.length; i++) {
-      const f = readGhFlag(cmd, i);
-      if (f === "help" || (f && "bad" in f)) continue;
-      if (f) { i = f.next; continue; }
-      if (noun === undefined) {
-        if (cmd[i].meta) return true;
-        noun = cmd[i].text;
-        continue;
+  for (const cmd of headCommands(words)) {
+    const head = cmd[0]?.text ?? "";
+    // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
+    const headBase = head.split("/").pop() ?? "";
+    if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
+      let noun: string | undefined;
+      for (let i = 1; i < cmd.length; i++) {
+        const f = readGhFlag(cmd, i);
+        if (f === "help" || (f && "bad" in f)) continue;
+        if (f) { i = f.next; continue; }
+        if (noun === undefined) {
+          if (cmd[i].meta) return true;
+          noun = cmd[i].text;
+          continue;
+        }
+        if (noun === "issue" && cmd[i].meta) return true;
+        break;
       }
-      if (noun === "issue" && cmd[i].meta) return true;
-      break;
     }
   }
   // github-op's --state (or any value) supplied by an expansion, quoted or not.

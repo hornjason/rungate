@@ -338,6 +338,13 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     ["a close spelled with an expansion noun after an assignment", "L=$(cat x); gh iss$V close 23"],
     ["an assignment that changes the account or the repository", `GH_TOKEN=$(cat x); ${CLOSE} 5 --repo o/r`],
     ["a repository set from a substitution, the close naming none", `GH_REPO=$(cat x); ${CLOSE} 5`],
+    ["an expansion verb inside an assignment's substitution", "A=$(gh issue $V 23)"],
+    ["an expansion noun inside an assignment's substitution", "A=$(gh iss$V close 23)"],
+    ["an expansion head inside an assignment's substitution", "A=$(gh $V close 23)"],
+    ["an expansion verb in a substitution that is the second assignment", "L=$(cat x); L2=$(gh issue $V 23)"],
+    ["an expansion verb in a substitution before a command", "A=$(gh issue $V 23) true"],
+    ["a quoted paren in an assignment before an expansion verb", "A='(' gh issue $V 23"],
+    ["a quoted paren in an assignment before an expansion noun", "A='(' gh iss$V close 23"],
     ["a backtick substitution beside a close", `L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
   ])("%s does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
