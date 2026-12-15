@@ -157,6 +157,8 @@ function run(
     ledgerRounds?: object[];
     /** The ledger comment's body as it is, in place of one built from the rounds (#4739). */
     ledgerBody?: string;
+    /** Continuation comments of a split ledger, as further bot comments (#4568, #4739). */
+    ledgerParts?: string[];
     /** `repos/o/r/issues/<n>` as the API serves it, by number. A number not listed is a 404. */
     issues?: Record<string, object>;
     /** The login the token posts as (`gh api user`). Default: the pipeline account. */
@@ -218,6 +220,7 @@ console.log(JSON.stringify(doc));
               "\n```",
           user: { login: "github-actions[bot]", type: "Bot" },
         },
+        ...(opts.ledgerParts ?? []).map((body, i) => ({ id: 2 + i, body, user: { login: "github-actions[bot]", type: "Bot" } })),
       ]),
     );
     writeFileSync(join(dir, "commits.json"), JSON.stringify([{ sha: "a".repeat(40) }, { sha: REMOVER }]));
@@ -818,6 +821,16 @@ describe("ai-review-reply --split (#4305)", () => {
     test("a key anchored at a line number quotes that line, not the thread's line 1", () => {
       const keyed = { ...offDiff(), key: "scripts/install-hooks.ts\u0000n:404\u0000creategithooks predates the diff" };
       const r = ledgerRun({ threads: [keyed], ledgerRounds: undefined });
+      expect(r.body).toContain("scripts/install-hooks.ts:404");
+    });
+
+    test("a ledger split across comments is read whole: the first comment's JSON ends mid-string", () => {
+      const json = JSON.stringify({ rounds: ROUNDS });
+      const cut = json.indexOf("predates") + 3;
+      const first = `<!-- rungate:ai-review-ledger:v1 -->\n<!-- rungate:ai-review-ledger-parts:v1 1/2 -->\n\`\`\`json\n${json.slice(0, cut)}\n\`\`\``;
+      const second = `<!-- rungate:ai-review-ledger-part:v1 2/2 -->\n\`\`\`json\n${json.slice(cut)}\n\`\`\``;
+      const r = ledgerRun({ ledgerBody: first, ledgerParts: [second] });
+      expect(r.code).toBe(0);
       expect(r.body).toContain("scripts/install-hooks.ts:404");
     });
 
