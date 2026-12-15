@@ -69,7 +69,7 @@ import {
   type ReviewFinding,
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
-import { SAME_FINDING_BALLOT_DIR_VAR, sameFindingVerifierFromBallots, splitDemotionFromThreads } from "./ai-review-split";
+import { findingId, SAME_FINDING_BALLOT_DIR_VAR, sameFindingVerifierFromBallots, splitDemotionFromThreads } from "./ai-review-split";
 import { readPipelineAccount } from "./config-readers";
 import { normaliseRepoPath } from "./repo-path";
 import {
@@ -619,6 +619,11 @@ export function productionSuppression(
     atBase: baseReader.linesOf,
     atHead: baseReader.headLinesOf,
     revisions: baseReader.revisions,
+    // #4689: the digest `ai-review-reply --key` takes, of the key the poster files the finding's thread under.
+    digestOf: (finding: unknown): string | null => {
+      const key = carryKey(finding, reader.lineTextFor(finding as ReviewFinding));
+      return key === null ? null : findingId(key);
+    },
   });
   const owed = threadsPath === undefined || threadsPath === "" ? null : populationOwedFromThreads(readOrNull(threadsPath));
   const unanswered =

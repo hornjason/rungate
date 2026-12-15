@@ -25,6 +25,8 @@
  * `--key` (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
+ * The ai-review gate's `finding N (digest <hex>)` (#4689): N is the gate's own 0-based
+ * count and is NOT a `--key` position; copy the `<hex>` into `--key`.
  * The gate then demotes that key alone, with no verifier, and the thread's other
  * keys keep blocking. A key that matches nothing on the thread posts nothing.
  * Without `--key` (#4656), a thread holding one key is refused, posting nothing, when the
@@ -195,7 +197,11 @@ export function parseArgs(argv: string[]): Args {
     if (split === null) return { error: "--key goes with --split: it names which finding on a shared thread the split is for" };
     // A 12-hex digest, or a 1-based position. A twelve-digit position cannot be one: no thread holds that many findings.
     if (!FINDING_DIGEST_ARG.test(key) && !/^[1-9]\d{0,5}$/.test(key)) {
-      return { error: `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}` };
+      return {
+        error:
+          `--key is a finding's 1-based position or the 12 hex digits of its digest, got ${JSON.stringify(key)}. ` +
+          `The ai-review gate's \`finding N\` is its own 0-based count, not a position: copy the digest from its \`finding N (digest <hex>)\` line`,
+      };
     }
   }
   return { mode: "reply", repo, pr: n, thread, word: canonical, reason: (reason as string).trim(), population: parsed, split: splitIssue, key, again };
@@ -516,7 +522,7 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
     const chosen = choices[at];
     if (chosen === undefined) {
       return refuse(
-        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}): nothing is posted`,
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}); the ai-review gate's \`finding N\` number is not a position, its digest is: nothing is posted`,
       );
     }
     // The gate judges the round's finding by ITS key, so a reply on the thread's body key demotes the body key alone.
