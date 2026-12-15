@@ -551,7 +551,7 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
   let keyword = false;
   if (!words[i]?.quoted && words[i]?.text === "function") { keyword = true; i++; }
   const head = words[i];
-  if (!head || head.quoted) return null;
+  if (!head) return null;
   // bash accepts nearly any word as a name (`f/g() { ...; }`): all but what the shell reads as an operator or an expansion.
   const NAME = "([^\\s()<>|&;$`'\"\\\\]+)";
   let name: string;
@@ -605,6 +605,9 @@ function definedFunctions(commands: ShellWord[][]): Map<string, ShellWord[]> {
         body = commands[n].slice();
         while (body[0]?.text === "{" && !body[0].quoted) body.shift();
       }
+      // A name defined twice: a call before the redefinition runs the earlier body, so each is kept (#4728).
+      const earlier = funcs.get(d.name);
+      if (earlier) { let k = 0; while (funcs.has(`${d.name}\u0000${k}`)) k++; funcs.set(`${d.name}\u0000${k}`, earlier); }
       funcs.set(d.name, body);
     }
   });
@@ -618,16 +621,21 @@ function definedFunctions(commands: ShellWord[][]): Map<string, ShellWord[]> {
  * a command too, which finds a close at a later argument (`f -x gh issue $V 5`). A function called from a
  * body is expanded in turn, once each.
  */
-function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>): ShellWord[][] {
+function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seenIn: ReadonlySet<string> = new Set()): ShellWord[][] {
   const out: ShellWord[][] = [];
-  const seen = new Set<string>();
+  const seen = new Set(seenIn);
   let cur = words;
   for (;;) {
     const at = callHead(cur);
-    const body = cur[at] ? funcs.get(cur[at].text) : undefined;
-    if (!body || seen.has(cur[at].text)) break;
-    seen.add(cur[at].text);
+    const name = cur[at]?.text;
+    const body = name !== undefined ? funcs.get(name) : undefined;
+    if (!body || seen.has(name)) break;
+    seen.add(name);
     const args = cur.slice(at + 1);
+    // A name defined twice on the line: a call before the redefinition runs the earlier body, so each is read.
+    for (let k = 0; funcs.has(`${name}\u0000${k}`); k++) {
+      out.push(...functionCalls([...cur.slice(0, at), ...funcs.get(`${name}\u0000${k}`)!, ...args], funcs, seen).concat([[...funcs.get(`${name}\u0000${k}`)!, ...args]]));
+    }
     const head = body.find(w => !ASSIGNMENT.test(w.text));
     if (head && (head.meta || WRAPPERS.has(baseOf(head)) || RUNNERS.has(baseOf(head)))) {
       for (let k = 0; k < args.length; k++) out.push(args.slice(k));

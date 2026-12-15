@@ -674,3 +674,19 @@ describe("#4728 review round 1: a definition whose body is another bodiless defi
     expect(["none", "one", "ambiguous"]).toContain(parseCloseTarget(command, env, false).kind);
   });
 });
+
+describe("#4728 round 3: a function defined twice, and a quoted function name", () => {
+  test("a call before a redefinition runs the earlier body: its close is not read as none", () => {
+    const earlier = `f() { ${CLOSE} 5 --repo evil/x; }; f; f() { ls; }`;
+    expect(parseCloseTarget(earlier, env).kind).not.toBe("none");
+    const viaArgs = `f() { gh issue; }; f close 5 --repo evil/x; f() { ls; }`;
+    expect(parseCloseTarget(viaArgs, env).kind).not.toBe("none");
+  });
+  test("a name defined twice with harmless bodies still reads none", () => {
+    expect(parseCloseTarget(`f() { ls; }; f() { pwd; }; f /tmp`, env).kind).toBe("none");
+  });
+  test("a quoted function name is a definition, and its call is expanded", () => {
+    expect(parseCloseTarget(`"f"() { ${CLOSE} 5 --repo evil/x; }; f`, env).kind).not.toBe("none");
+    expect(parseCloseTarget(`'f'() { gh issue; }; f close 5 --repo evil/x`, env).kind).not.toBe("none");
+  });
+});
