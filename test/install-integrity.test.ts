@@ -174,6 +174,40 @@ describe("#2479: the install is checked before a command runs", () => {
     expect(msg).toContain("node_modules/.bin/rungate");
   });
 
+  test("#4729: a torn bunx temp install names its directory in an rm -rf line, cut at the bunx segment", () => {
+    const root = "/tmp/bunx-501-rungate@latest/node_modules/rungate";
+    const msg = incompleteInstallMessage(root, ["zod"]);
+    expect(msg).toContain(MARK);
+    expect(msg).toContain("rm -rf '/tmp/bunx-501-rungate@latest'");
+    // Nothing below the bunx directory is named in the rm line.
+    expect(msg).not.toMatch(/rm -rf [^\n]*node_modules/);
+    expect(msg.split("\n").some(l => l.trim() === "rm -rf '/tmp/bunx-501-rungate@latest'")).toBe(true);
+    // The re-run advice comes after the removal, never first.
+    expect(msg.indexOf("rm -rf")).toBeLessThan(msg.indexOf("Re-run the command"));
+    expect(msg).not.toMatch(/Re-run the command, or install/);
+  });
+
+  test("#4729: a macOS temp path and a version tag are cut the same way", () => {
+    const dir = "/private/var/folders/ab/xyz/T/bunx-501-rungate@0.8.66";
+    const msg = incompleteInstallMessage(`${dir}/node_modules/rungate`, ["zod"]);
+    expect(msg).toContain(`rm -rf '${dir}'`);
+  });
+
+  test("#4729: outside a bunx temp install the message is today's text, with no rm line", () => {
+    const msg = incompleteInstallMessage("/x/node_modules/rungate", ["zod", "@octokit/rest"]);
+    expect(msg).not.toContain("rm -rf");
+    expect(msg).toBe(
+      [
+        "rungate: this install is incomplete — /x/node_modules/rungate cannot load zod, @octokit/rest.",
+        "The usual cause is two `bunx rungate@<version>` runs installing into the same",
+        "temporary directory at once. Re-run the command, or install rungate in the",
+        "project and run node_modules/.bin/rungate, which installs nothing at run time.",
+      ].join("\n"),
+    );
+    // A look-alike segment of another package is not a bunx rungate install.
+    expect(incompleteInstallMessage("/tmp/bunx-501-other@latest/node_modules/rungate", ["zod"])).not.toContain("rm -rf");
+  });
+
   test("a run from an install missing zod refuses with the message, not a module crash", () => {
     const { pkg, project } = install({ omit: ["zod"] });
     const r = run(pkg, project, ["sync-sc-status", "--dry-run"]);
