@@ -649,6 +649,51 @@ describe("AC-C4 (#1601): a finding is anchored by its TEXT, not by a line number
   });
 });
 
+// ── #4676: a slim record of an evicted round is never a round ────────────
+
+describe("#4676: an `evicted` field beside the window changes nothing the carry step reads", () => {
+  const ANCHOR = "  const priorRows = (options.readLedger ?? (() => readLedgerRows()))();";
+  const slim = {
+    sha: "f".repeat(40),
+    at: "t0",
+    run: "run-0",
+    digest: "e".repeat(64),
+    verdict: "block",
+    // The same finding the window carries, so a step that read this field as a
+    // round would carry it twice, or carry it when the window's own is resolved.
+    findings: [["high", "lib/a.ts", "TOCTOU on the cap"]],
+  };
+  const rounds = [round(5, [recorded("lib/a.ts", 1, "TOCTOU on the cap", ANCHOR)])];
+  const plain = [botComment(5, windowBody(rounds))];
+  const withSlim = [
+    botComment(
+      5,
+      ledgerBody({
+        [AI_REVIEW_LEDGER_ROUNDS_FIELD]: rounds,
+        truncated: 1,
+        evicted: { dropped: 0, entries: [slim] },
+      }),
+    ),
+  ];
+
+  test("#4676: the same ledger with and without the field carries the same findings", () => {
+    const a = runCarry({ list: plain, files: { "lib/a.ts": `${ANCHOR}\n` } });
+    const b = runCarry({ list: withSlim, files: { "lib/a.ts": `${ANCHOR}\n` } });
+    expect(a.state).toBe(AI_REVIEW_CARRY_READ);
+    expect(a.carried).toHaveLength(1);
+    expect(b.state).toBe(a.state);
+    expect(b.carried).toEqual(a.carried);
+  });
+
+  test("#4676: an unreadable anchor still carries, whatever the field holds", () => {
+    const a = runCarry({ list: plain, files: { "lib/other.ts": "x\n" } });
+    const b = runCarry({ list: withSlim, files: { "lib/other.ts": "x\n" } });
+    expect(b.state).toBe(a.state);
+    expect(b.carried).toEqual(a.carried);
+    expect(b.carried).toHaveLength(1);
+  });
+});
+
 // ── AC-C0: the rig delivers its own fixture unmangled ────────────────────
 
 describe("AC-C0 (#1381): the rig's premise, asserted rather than assumed", () => {

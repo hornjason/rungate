@@ -51,9 +51,11 @@ const CENSUS = join(import.meta.dir, "..", "scripts", "census-routing.ts");
 const BUDGET_IMPORT = 'from "../lib/local-test-budget"';
 const SWEEP_IMPORT = 'from "../lib/affected-tests"';
 const LIVE_IMPORT = 'from "../lib/live-board-items"';
+const CODE_MAP_IMPORT = 'from "../lib/generators/code-map"';
+const ROUTE_SCAN_IMPORT = 'from "../lib/route-scan"';
 function carried(src: string): string {
   let out = src;
-  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"]]) {
+  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"], [CODE_MAP_IMPORT, "generators/code-map"], [ROUTE_SCAN_IMPORT, "route-scan"]]) {
     expect(out.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
     out = out.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
   }
@@ -65,7 +67,7 @@ function carried(src: string): string {
 function mutantScript(): string {
   const src = carried(readFileSync(SCRIPT, "utf8"));
   expect(src.match(/export const REFUSED = 2;/g)?.length, "REFUSED is defined once").toBe(1);
-  expect(src.match(/process\.exit\((?!REFUSED|0|run\.exitCode|regexExit\))/g), "no refusal bypasses the constant").toBeNull();
+  expect(src.match(/process\.exit\((?!REFUSED|0|run\.exitCode|regexExit\)|mapExit \|\| REFUSED\))/g), "no refusal bypasses the constant").toBeNull();
   const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
   dirs.push(d);
   const f = join(d, "agent-test.ts");

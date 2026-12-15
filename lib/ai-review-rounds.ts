@@ -1125,6 +1125,14 @@ export const AI_REVIEW_LEDGER_ROUNDS_KEY = "rounds";
 /** The key holding how many rounds the window has dropped off the front. */
 export const AI_REVIEW_LEDGER_TRUNCATED_KEY = "truncated";
 
+/**
+ * The key holding a slim record of each round the round cap evicted (#4676).
+ * It sits BESIDE `rounds`, never inside it: a reader of `rounds` must not be
+ * able to mistake a slim entry for a round. `readLedger` exposes it read-only
+ * as `evicted` and no other reader looks at it.
+ */
+export const AI_REVIEW_LEDGER_EVICTED_KEY = "evicted";
+
 /** The key holding the text at the cited line when the finding was raised. */
 export const AI_REVIEW_LEDGER_FINDING_TEXT = "text";
 
@@ -1479,7 +1487,29 @@ export type LedgerReading =
       status: typeof AI_REVIEW_LEDGER_READ;
       rounds: LedgerRound[];
       truncation: LedgerTruncation;
+      /**
+       * #4676: the slim records of rounds the cap evicted, when the ledger
+       * carries any. Read-only evidence for a reader asking which heads an
+       * evicted round reviewed and what it found. ABSENT from the reading when
+       * the ledger has no such key, and it is never a round: `rounds` and
+       * `truncation` read the same with and without it.
+       */
+      evicted?: LedgerEvicted;
     };
+
+/**
+ * A slim record of an evicted round, as written: head sha, time, diff digest,
+ * run id, verdict, and each finding as `[severity, file, text]`. It carries no
+ * `failure_scenario` and no remedy.
+ */
+export type LedgerEvictedRound = Record<string, unknown>;
+
+/**
+ * The `evicted` field: `entries` oldest first, and `dropped`, how many slim
+ * entries fell off the front of them for size. `dropped` is null when the
+ * ledger did not state a readable count, never zero.
+ */
+export type LedgerEvicted = { dropped: number | null; entries: LedgerEvictedRound[] };
 
 /**
  * Say that the ledger could not be read, for a reason only the caller knows.
@@ -1988,10 +2018,34 @@ export function readLedger(body: unknown): LedgerReading {
         `is ${describe(rounds)} rather than an array, so the rounds it recorded cannot be read`,
     );
   }
+  const evicted = readEvicted(obj[AI_REVIEW_LEDGER_EVICTED_KEY]);
   return {
     status: AI_REVIEW_LEDGER_READ,
     rounds: rounds.map(toLedgerRound),
     truncation: readTruncation(obj[AI_REVIEW_LEDGER_TRUNCATED_KEY]),
+    ...(evicted === null ? {} : { evicted }),
+  };
+}
+
+/**
+ * The `evicted` field (#4676), or null when it is absent or not the shape the
+ * writer writes. An unreadable field is not an error: it is evidence about
+ * rounds the reader never needed, so it never turns a readable ledger
+ * unreadable.
+ */
+function readEvicted(raw: unknown): LedgerEvicted | null {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  if (!Array.isArray(r.entries)) return null;
+  const dropped =
+    typeof r.dropped === "number" && Number.isInteger(r.dropped) && r.dropped >= 0
+      ? r.dropped
+      : null;
+  return {
+    dropped,
+    entries: r.entries.filter(
+      (e): e is LedgerEvictedRound => typeof e === "object" && e !== null && !Array.isArray(e),
+    ),
   };
 }
 

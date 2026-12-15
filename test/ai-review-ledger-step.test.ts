@@ -56,6 +56,7 @@ import {
   AI_REVIEW_LEDGER_UNCHANGED_HEADROOM,
   AI_REVIEW_LEDGER_MAX_PAGES,
   AI_REVIEW_LEDGER_MAX_ROUNDS,
+  AI_REVIEW_LEDGER_EVICTED_MAX_BYTES,
   AI_REVIEW_LEDGER_TEXT_FIELD,
   AI_REVIEW_LEDGER_PR_VAR,
   AI_REVIEW_LEDGER_REPO_VAR,
@@ -713,8 +714,8 @@ function readBackWindow(r: { writes: { method: string; url: string; body: string
   const reading = readLedger(sel.comment.body) as any;
   expect(reading.status, "the written ledger did not read back").toBe(AI_REVIEW_LEDGER_READ);
   // The raw document of the joined comment: `readLedger`'s rounds are a projection that drops `run`.
-  const doc = JSON.parse(sel.comment.body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[]; truncated?: number };
-  return { rounds: doc.rounds, truncated: doc.truncated, reading };
+  const doc = JSON.parse(sel.comment.body.split("```json\n")[1]!.split("\n```")[0]!) as { rounds: any[]; truncated?: number; [k: string]: unknown };
+  return { rounds: doc.rounds, truncated: doc.truncated, reading, doc: doc as Record<string, any> };
 }
 
 /**
@@ -5114,4 +5115,204 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     expect(block).toContain(`${AI_REVIEW_CARRY_PATH_VAR}: `);
     expect(block).toContain(`${AI_REVIEW_CHANGED_FILES_PATH_VAR}: `);
   });
+});
+
+/**
+ * #4676: a round the count cap evicts leaves a SLIM record in its own field,
+ * `evicted`, beside `rounds` and `truncated`. Never a round: nothing that reads
+ * `rounds` can take one for a round. Serves no criterion; it keeps the evidence
+ * for the review-convergence reading in the ledger itself.
+ */
+describe("#4676: an evicted round leaves a slim record, and it is never a round", () => {
+  const EV = "evicted";
+  const FULL = (i: number) => ({
+    at: `t${i}`,
+    sha: `head${i}`,
+    run: `old-${i}`,
+    attempt: "1",
+    round: i + 1,
+    digest: `digest-${i}`,
+    verdict: { word: "BLOCK", n: i },
+    findings: [
+      {
+        severity: "high",
+        file: `lib/f${i}.ts`,
+        line: 7,
+        summary: "a long summary",
+        failure_scenario: `FAILURE-PROSE-${i} `.repeat(50),
+        remedy: `REMEDY-PROSE-${i}`,
+        text: `the line at ${i} with spaces`,
+      },
+      { severity: "low", file: "lib/g.ts", line: 1, summary: "s", text: "other line" },
+    ],
+  });
+  const fullRounds = (n: number) => Array.from({ length: n }, (_, i) => FULL(i));
+  const slimOf = (i: number) => ({
+    sha: `head${i}`,
+    at: `t${i}`,
+    run: `old-${i}`,
+    digest: `digest-${i}`,
+    verdict: { word: "BLOCK", n: i },
+    findings: [
+      ["high", `lib/f${i}.ts`, `the line at ${i} with spaces`],
+      ["low", "lib/g.ts", "other line"],
+    ],
+  });
+  // A prior holding many bulky slim entries passes one comment, so the write is
+  // split: read the document back through the reader, as production does.
+  type Persisted = ReturnType<typeof runPersist> & { rounds: any[]; doc: any };
+  const persist = (priorDoc: Record<string, unknown>, script?: string): Persisted => {
+    const list = [botComment(5, ledgerBody(priorDoc))];
+    const r = runPersist({ list, payload: ONE_FINDING, script });
+    if (r.status !== 0 || r.doc !== null && r.doc !== undefined) return r as Persisted;
+    if (r.writes.length === 0) return r as Persisted;
+    const back = readBackWindow(r, list as { id: number; body: string }[]);
+    return { ...r, doc: back.doc, rounds: back.rounds };
+  };
+
+  test("a 13th round: rounds keeps 12, truncated reads 1, and the evicted round's anchors are in the new field", () => {
+    const r = persist({ truncated: 0, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.rounds).toHaveLength(AI_REVIEW_LEDGER_MAX_ROUNDS);
+    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(1);
+    expect(r.doc[EV]).toEqual({ dropped: 0, entries: [slimOf(0)] });
+    // Slim: neither the prose nor the remedy survives, and the field is not in `rounds`.
+    const slimJson = JSON.stringify(r.doc[EV]);
+    expect(slimJson).not.toContain("FAILURE-PROSE");
+    expect(slimJson).not.toContain("REMEDY-PROSE");
+    expect(slimJson).not.toContain("failure_scenario");
+    expect(JSON.stringify(r.rounds), "the evicted round is still in rounds").not.toContain('"old-0"');
+    expect(r.rounds.every((x: any) => Array.isArray(x.findings)), "a slim entry reached rounds").toBe(true);
+    expect(r.rounds.some((x: any) => x.run === "old-0")).toBe(false);
+    expect(r.rounds, "rounds is not the 11 kept plus this round").toHaveLength(12);
+  });
+
+  test("slim records accumulate across rounds, oldest first, and the count stays exact", () => {
+    const first = persist({ truncated: 0, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(first.status, first.stderr).toBe(0);
+    const next = persist(first.doc);
+    expect(next.status, next.stderr).toBe(0);
+    expect(next.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(2);
+    expect(next.doc[EV].entries.map((e: any) => e.run)).toEqual(["old-0", "old-1"]);
+    expect(next.doc[EV].dropped).toBe(0);
+  });
+
+  test("under the cap no evicted field is written", () => {
+    const r = persist({ truncated: 0, rounds: fullRounds(3) });
+    expect(r.status, r.stderr).toBe(0);
+    expect(Object.hasOwn(r.doc, EV), "a field was written with nothing to say").toBe(false);
+  });
+
+  test("a legacy bare array at the cap still writes the slim record, and still no count", () => {
+    const r = runPersist({ list: [botComment(5, ledgerBody(fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS)))], payload: ONE_FINDING });
+    expect(r.status, r.stderr).toBe(0);
+    expect(Object.hasOwn(r.doc, AI_REVIEW_LEDGER_TRUNCATED_FIELD)).toBe(false);
+    expect(r.doc[EV].entries).toEqual([slimOf(0)]);
+  });
+
+  test("slim entries too large to fit drop the OLDEST and count it, over the prior count", () => {
+    const bulky = (i: number) => ({ ...slimOf(i), run: `ev-${i}`, findings: [["high", "lib/x.ts", `T${i} ` + "x".repeat(1500)]] });
+    const prior = Array.from({ length: 40 }, (_, i) => bulky(i));
+    const r = persist({ truncated: 40, evicted: { dropped: 5, entries: prior }, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(r.status, r.stderr).toBe(0);
+    const ev = r.doc[EV];
+    const bytes = Buffer.byteLength(JSON.stringify(ev.entries));
+    expect(bytes, "the slim entries passed their budget").toBeLessThanOrEqual(AI_REVIEW_LEDGER_EVICTED_MAX_BYTES);
+    expect(ev.entries.length, "nothing was dropped").toBeLessThan(41);
+    // 40 carried + 1 new, minus what was kept, on top of the 5 already counted.
+    expect(ev.dropped).toBe(5 + 41 - ev.entries.length);
+    expect(ev.entries[0].run, "the oldest was not the one dropped").not.toBe("ev-0");
+    expect(ev.entries[ev.entries.length - 1].run, "the newest slim entry was dropped").toBe("old-0");
+    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD], "truncated stopped counting every evicted round").toBe(41);
+  });
+
+  test("a prior evicted field that is not the shape this step writes is replaced, and what it held is counted", () => {
+    // Nine rounds were evicted before, the field is unreadable: the slim entries it
+    // held are gone, so they are counted as dropped rather than silently forgotten.
+    const r = persist({ truncated: 9, evicted: "garbage", rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc[EV].entries).toEqual([slimOf(0)]);
+    expect(r.doc[EV].dropped).toBe(9);
+    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(10);
+  });
+
+  test("a ledger truncated before #4676 has no slim entries for those rounds, and says so: truncated = entries + dropped", () => {
+    // The #4301 shape: truncated 9, no evicted field, 12 rounds, a 13th arrives.
+    const r = persist({ truncated: 9, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(10);
+    expect(r.doc[EV].entries).toEqual([slimOf(0)]);
+    expect(r.doc[EV].dropped, "nine earlier rounds are neither in entries nor counted").toBe(9);
+    expect(r.doc[EV].entries.length + r.doc[EV].dropped).toBe(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]);
+  });
+
+  test("MUTANT the seed from the prior truncated count removed: the earlier rounds go uncounted", () => {
+    const from = "(if $pe == null then ($pt // 0) else $pe.dropped end)";
+    expect(buildPersistScript().split(from).length - 1, "the mutation target moved").toBe(1);
+    const mutant = buildPersistScript().replace(from, "(if $pe == null then 0 else $pe.dropped end)");
+    const m = persist({ truncated: 9, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) }, mutant);
+    expect(m.status, m.stderr).toBe(0);
+    expect(m.doc[EV].dropped).not.toBe(9);
+  });
+
+  test("an unmeasured round (findings null) stays null in its slim record", () => {
+    const rounds = fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS);
+    rounds[0] = { ...rounds[0]!, findings: null as any };
+    const r = persist({ truncated: 0, rounds });
+    expect(r.doc[EV].entries[0].findings).toBeNull();
+  });
+
+  test("the note names the slim record", () => {
+    const r = persist({ truncated: 0, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(r.stdout).toContain("1 of the OLDEST");
+    expect(r.stdout).toContain("'evicted'");
+  });
+
+  // Mutants: each edits one expression of the real script and must turn the
+  // first case's observation red. Each target occurs exactly once.
+  const real = buildPersistScript();
+  const MUTANTS: [string, string, string][] = [
+    [
+      "slim entries written into rounds",
+      "((if ($g | length) > $keep then $g[-$keep:] else $g end) | tojson)",
+      "(($kept + (if ($g | length) > $keep then $g[-$keep:] else $g end)) | tojson)",
+    ],
+    ["the slim entry missing its digest", '"run", "digest", "verdict"', '"run", "verdict"'],
+    [
+      "the slim-drop counter not incremented",
+      "(if $pe == null then ($pt // 0) else $pe.dropped end) + ($pe.entries // [] | length) + $d - ($kept | length)) as $sd",
+      "0) as $sd",
+    ],
+  ];
+  for (const [name, from, to] of MUTANTS) {
+    test(`MUTANT ${name}: a case turns red`, () => {
+      expect(real.split(from).length - 1, `the mutation target moved: ${name}`).toBe(1);
+      const mutant = real.replace(from, to);
+      expect(mutant).not.toBe(real);
+      const rig = { truncated: 0, evicted: { dropped: 0, entries: Array.from({ length: 40 }, (_, i) => ({ ...slimOf(i), run: `ev-${i}`, findings: [["high", "lib/x.ts", "x".repeat(1500)]] })) }, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) };
+      const control = persist(rig);
+      const m = persist(rig, mutant);
+      const observe = (x: ReturnType<typeof persist>) => {
+        const ev = x.doc?.[EV];
+        return {
+          rounds: x.rounds?.length,
+          noSlimInRounds: !JSON.stringify(x.rounds ?? []).includes("ev-"),
+          digest: ev?.entries?.[ev.entries.length - 1]?.digest,
+          dropped: ev?.dropped,
+          kept: ev?.entries?.length,
+        };
+      };
+      const c = observe(control);
+      expect(c.rounds).toBe(AI_REVIEW_LEDGER_MAX_ROUNDS);
+      expect(c.noSlimInRounds).toBe(true);
+      expect(c.digest).toBe("digest-0");
+      expect(c.dropped).toBe(41 - c.kept!);
+      expect(c.dropped).toBeGreaterThan(0);
+      // A mutant that broke the script would read all-undefined and so differ from the
+      // control for the wrong reason: require it ran and wrote a ledger.
+      expect(m.status, m.stderr).toBe(0);
+      expect(m.doc?.[EV], "the mutant wrote no evicted field at all").toBeDefined();
+      expect(observe(m), `the mutant "${name}" read the same as the real script`).not.toEqual(c);
+    });
+  }
 });

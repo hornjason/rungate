@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4676-nuc-w320",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/ai-review-rounds.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-ledger-step.test.ts",
+        "test/ai-review-ledger-read.test.ts",
+        "test/ai-review-carry-forward.test.ts"
+      ],
+      "issue": 4676
+    }
+  ]
+}
