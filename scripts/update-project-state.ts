@@ -517,6 +517,22 @@ function prClosedIssues(pr: number): number[] | string {
   return issues;
 }
 
+/**
+ * #4683: issue `n`'s state on GitHub now ("OPEN" or "CLOSED"), or why it could
+ * not be read, as a string. A PR's `closingIssuesReferences` is what its merge
+ * closed; an issue reopened since then is open at write time, and
+ * `check-state-record-closes --issue-states github` refuses a declared id that is.
+ */
+function issueState(n: number): "OPEN" | "CLOSED" | string {
+  const r = spawnSync("gh", ["issue", "view", String(n), "--json", "state"], { cwd: ROOT, encoding: "utf-8" });
+  if (r.status !== 0 || r.error) return `gh could not say whether issue #${n} is still closed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`;
+  try {
+    const state = (JSON.parse(r.stdout) as { state?: unknown }).state;
+    if (state === "OPEN" || state === "CLOSED") return state;
+  } catch { /* fall through */ }
+  return `gh could not say whether issue #${n} is still closed: its answer has no OPEN or CLOSED state`;
+}
+
 /** The PR's own title, for a merge commit whose body is empty (#4276); "(title unread)" when `gh` cannot say. */
 function prTitle(pr: number): string {
   const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "title"], { cwd: ROOT, encoding: "utf-8" });
@@ -530,6 +546,8 @@ function prTitle(pr: number): string {
 /** #4276: what `startNewSession` reports to the command's output: merge-commit PRs with their titles, and commits it could not count. */
 let newSessionLeftOut: string[] = [];
 const newSessionMergeCommits: string[] = [];
+/** #4683: issues a PR's merge closed that are OPEN again, left out of `issues_closed` and named in the output. */
+const newSessionReopened: string[] = [];
 
 /**
  * `--new-session` (#4092): append session N+1 to `state`, or return why it
@@ -593,10 +611,19 @@ function startNewSession(state: ProjectState, today: string): string | null {
   if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
   // #4160: what GitHub records each PR closed, never a keyword read from a squash subject or commit list.
   const closed: number[] = [];
+  const seenIssues = new Set<number>();
   for (const m of merges) {
     const r = prClosedIssues(m.pr);
     if (typeof r === "string") return r;
-    for (const n of r) if (!closed.includes(n)) closed.push(n);
+    for (const n of r) {
+      if (closed.includes(n) || seenIssues.has(n)) continue;
+      seenIssues.add(n);
+      // #4683: closed by this PR's merge, but what is it now? Left out, never silently, when it was reopened.
+      const state = issueState(n);
+      if (state !== "OPEN" && state !== "CLOSED") return state;
+      if (state === "OPEN") newSessionReopened.push(`#${n} closed by PR #${m.pr} was reopened and is left out of issues_closed`);
+      else closed.push(n);
+    }
     if (m.merge) {
       const title = m.subject !== "" ? m.subject : prTitle(m.pr);
       newSessionMergeCommits.push(`#${m.pr} ${title}`);
@@ -778,6 +805,7 @@ if (NEW_SESSION) {
     `project-state: --new-session wrote session ${state.session?.number} (${state.session?.prs_merged?.length ?? 0} PRs, ${state.session?.issues_closed?.length ?? 0} issues closed). ` +
     `Write its heading's summary clause, summary, suite and narrative items: \`--check\` refuses while "${SESSION_PLACEHOLDER}" remains.` +
     (newSessionMergeCommits.length > 0 ? `\nproject-state: merged with a merge commit, read from the commit body or the PR title: ${newSessionMergeCommits.join("; ")}.` : "") +
+    (newSessionReopened.length > 0 ? `\nproject-state: reopened since the merge, so left out of issues_closed: ${newSessionReopened.join("; ")}.` : "") +
     (newSessionLeftOut.length > 0 ? `\nproject-state: ${newSessionLeftOut.length} first-parent commit(s) are neither "(#N)" nor "Merge pull request #N" and are left out of prs_merged: ${newSessionLeftOut.join("; ")}.` : "");
 }
 
