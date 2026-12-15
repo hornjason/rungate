@@ -28,7 +28,8 @@
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { DEFAULT_TEST_COMMAND, testRule } from "../test-command";
+import { stampProvenance } from "../rule-provenance";
+import { agentTestCommand, DEFAULT_TEST_COMMAND, testCommandDecision, testRule } from "../test-command";
 
 export const DRY_RUN_COMMAND_PATH = ".claude/commands/dry-run.md";
 export const ADR_TEMPLATE_PATH = "docs/adr/TEMPLATE.md";
@@ -119,4 +120,40 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
       : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", () => testRun).replaceAll("{{TEST_NOTE}}", () => testNote).replaceAll("{{CENSUS}}", censusLoop ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", censusLoop ? CENSUS_AGAIN_CLAUSE : "").replaceAll("{{REVIEW_RERUN}}", () => reviewRerunClause(harness, agentTestCmd)) },
   ];
+}
+
+/** The command that renders a generated copy again (#4721). `scaffold` is in `CLI_COMMANDS`; `--fix` writes. */
+export const RERENDER_COMMAND = "bun bin/rungate.ts scaffold . --fix";
+
+/** The template each generated command copy is rendered from, under `templates/process/` (#4721). */
+export const COMMAND_TEMPLATES: Record<string, string> = {
+  [DRY_RUN_COMMAND_PATH]: "templates/process/dry-run.md",
+  [BOARD_COMMAND_PATH]: "templates/process/board.md",
+  [WORK_LOOP_COMMAND_PATH]: "templates/process/work-loop.md",
+};
+
+/**
+ * #4721: why a committed copy of a generated command is not what `processFiles`
+ * renders for this repository, stamped, or null when it is. The copy is compared
+ * with its `generated-sha` in place, so a stale stamp is a difference too. The
+ * message names the copy, its template, the first line that differs and the fix:
+ * the scaffold keeps a hand-edited copy as it is, so the copy goes first.
+ */
+export function renderedCopyProblem(path: string, onDisk: string, root: string): string | null {
+  const template = COMMAND_TEMPLATES[path];
+  if (!template) return `${path} is not a generated command copy (${Object.keys(COMMAND_TEMPLATES).join(", ")})`;
+  const ours = processFiles(true, undefined, testCommandDecision(root).command, agentTestCommand(root)).find(f => f.path === path);
+  if (!ours || ours.content === null) return `processFiles renders no ${path}`;
+  const rendered = stampProvenance(ours.content);
+  if (onDisk === rendered) return null;
+  const have = onDisk.split("\n");
+  const want = rendered.split("\n");
+  let i = 0;
+  while (i < have.length && i < want.length && have[i] === want[i]) i++;
+  return (
+    `${path} is generated from ${template}, and it differs from what the generator writes at line ${i + 1} ` +
+    `(the copy has ${JSON.stringify(have[i] ?? "<end of file>")}, the generator writes ${JSON.stringify(want[i] ?? "<end of file>")}). ` +
+    `Make the change in ${template}, never in the copy or its generated-sha; then delete ${path} and run \`${RERENDER_COMMAND}\`, ` +
+    `which renders it again and stamps its generated-sha. Delete it first: the scaffold leaves a hand-edited copy as it is.`
+  );
 }

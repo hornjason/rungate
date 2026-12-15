@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4721-rg-w547",
+      "paths": [
+        "lib/scaffold/process-files.ts",
+        "test/work-loop-command.test.ts",
+        "test/board-command.test.ts",
+        "test/dry-run-command.test.ts",
+        "test/rendered-copy-problem.test.ts"
+      ],
+      "issue": 4721
+    }
+  ]
+}
