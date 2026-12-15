@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4670-rg-w540",
+      "paths": [
+        ".github/workflows/board-hold.yml",
+        "scripts/board-hold.ts",
+        "lib/hand-edits.ts",
+        "lib/board-dispatch.ts",
+        "test/hand-edits.test.ts",
+        "test/board-edge.test.ts"
+      ],
+      "issue": 4670
+    }
+  ]
+}
