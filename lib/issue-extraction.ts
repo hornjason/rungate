@@ -285,12 +285,24 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   const listLine = /^\s*(?:[-*+]\s*|\d+[.)]\s+)(?:\[[ xX]\]\s*)?(\S.*)$/;
   const idHead = /^\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\b/;
   const idDeclaration = /^[ \t]*\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**[ \t]*[:\-–—]/;
+  // What follows the blockquote marks (`>`, nested or spaced) or the heading marks
+  // (`#` to `######` and a space) that open a line, with the heading allowed inside a quote.
+  const quoteOrHeadingBody = /^[ \t]*(?:(?:>[ \t]*)+(?:#{1,6}[ \t]+)?|#{1,6}[ \t]+)(.*)$/;
   for (const raw of section.split("\n")) {
-    const lm = listLine.exec(raw);
+    const lm =listLine.exec(raw);
     if (!lm) {
       // A non-list line is prose unless an id opens it and a colon or dash follows
       // at once (`SC-2: text`, `**SC-2** — text`): that is a criterion declaration.
-      if (idDeclaration.test(raw)) unread.push(raw.trim());
+      if (idDeclaration.test(raw)) { unread.push(raw.trim()); continue; }
+      // The same line inside a blockquote (`> SC-2: text`, `> - SC-2: text`) or as a
+      // heading (`#### SC-2: text`). `line` reads neither, so one that declares an id
+      // is owed and unreadable (#4664).
+      const inner = quoteOrHeadingBody.exec(raw);
+      if (inner) {
+        const rest = inner[1]!;
+        const innerList = listLine.exec(rest);
+        if (innerList ? idHead.test(innerList[1]!) : idDeclaration.test(rest)) unread.push(raw.trim());
+      }
       continue;
     }
     if (!idHead.test(lm[1]!)) continue;
