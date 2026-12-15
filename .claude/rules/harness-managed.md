@@ -23,7 +23,7 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `.github/workflows/gates.yml` | job-preserving | Set `.claude/rungate/config.json`; add jobs beside `gates` | Don't edit `gates` |
 | `.github/workflows/ai-review.yml` | job-preserving | Set `ci.vertex` for Vertex auth; add jobs beside `ai-review` | Don't edit `ai-review` or `on.pull_request` types (#2292) |
 | `.github/workflows/ai-review-unmeasured.yml` | job-preserving | Set `ci.runner`; add jobs beside `record-unmeasured` | Don't edit `record-unmeasured` or add `merge_group` |
-| `.github/workflows/ai-review-answered.yml` | job-preserving | Set `ci.runner`; add jobs beside `set-status` | Don't edit `set-status` or add `merge_group` |
+| `.github/workflows/ai-review-answered.yml` | job-preserving | Set `ci.boardRunner`; add jobs beside `set-status` | Don't edit `set-status` or add `merge_group` |
 | `.github/workflows/adr-accepted.yml` | job-preserving | Set `board.engineSpec`, `board.milestonePrefix`; add jobs beside `place-the-plan` | Don't edit `place-the-plan` |
 | `.github/workflows/closing-references.yml` | job-preserving | `RUNGATE_REQUIRE_CLOSING_REF=true` refuses; add jobs beside `closing-references` | Don't edit `closing-references` or `on.pull_request` types (#2292) |
 | `.github/workflows/board-ready.yml` | job-preserving | Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `move-freed-issues-to-ready` | Don't edit `move-freed-issues-to-ready` |
