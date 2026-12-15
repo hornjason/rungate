@@ -2417,6 +2417,14 @@ export const AI_REVIEW_CHANGED_FILES_BASENAME = "ai-review-changed-files.txt";
  */
 export const AI_REVIEW_CITED_FILES_BASENAME = "ai-review-cited-files.txt";
 
+/**
+ * #4647: the whole scope the confine step kept readable (changed files, carry-cited
+ * files, conventions files and cited files), one path per line, written beside the
+ * changed-file list. `ai-review-persist` matches a refused-read finding against it,
+ * so a refused read of any file the reviewer was allowed counts, not only two kinds.
+ */
+export const AI_REVIEW_SCOPE_FILES_BASENAME = "ai-review-scope-files.txt";
+
 export const AI_REVIEW_CHANGED_FILES_STEP_ID = "ai-review-changed-files";
 
 export const AI_REVIEW_CHANGED_FILES_STEP_NAME =
@@ -13816,6 +13824,8 @@ fi
 cited_out="$${AI_REVIEW_CHANGED_FILES_PATH_VAR}"
 cited_out="$${'{'}cited_out%/*}/${AI_REVIEW_CITED_FILES_BASENAME}"
 rm -f "$cited_out"
+scope_out="$${'{'}cited_out%/*}/${AI_REVIEW_SCOPE_FILES_BASENAME}"
+rm -f "$scope_out"
 tmpd="$RUNNER_TEMP"
 if [ -z "$tmpd" ]; then tmpd=/tmp; fi
 scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
@@ -13893,6 +13903,7 @@ rules=$(awk -v scope="$scope_list" '
     if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
     print rule
   }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
+cp "$scope_list" "$scope_out" || true
 rm -f "$scope_list" "$tracked_list" "$cited_list"
 unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
 # #4647: a ./-relative rule of ONE path segment (./lib/**, ./README.md) matches at
@@ -14748,8 +14759,11 @@ ${roundTranscriptsShell("scope_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
   # own summary / failure scenario says it. A finding about some other file
   # never turns a healthy round UNMEASURED. The scope list goes in as a file,
   # not an argument: a long list would pass the exec limit and read as no match.
+  # The confine step wrote the whole scope it kept readable beside the changed-file list.
+  scope_all_file="\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-}"
+  if [ -n "\${scope_all_file}" ]; then scope_all_file="\${scope_all_file%/*}/${AI_REVIEW_SCOPE_FILES_BASENAME}"; fi
   scope_listed=""
-  if scope_listed=\$(cat "\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-/dev/null}" "\${scope_cited_file:-/dev/null}" 2>/dev/null | tr -d '\\r'); then :; fi
+  if scope_listed=\$(cat "\${${AI_REVIEW_CHANGED_FILES_PATH_VAR}:-/dev/null}" "\${scope_cited_file:-/dev/null}" "\${scope_all_file:-/dev/null}" 2>/dev/null | tr -d '\\r'); then :; fi
   if [ "\${scope_reads}" != "null" ] && [ -n "\${scope_listed}" ] && printf '%s' "\${findings}" | jq -e --arg t '${AI_REVIEW_CONFINE_REFUSAL_TEXT}' --rawfile s <(printf '%s\\n' "\${scope_listed}") '
       ((\$s | split("\\n")) | map(select(length > 0))) as \$p
       | any(.[]; . as \$f

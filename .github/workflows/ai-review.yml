@@ -1,4 +1,4 @@
-# generated-sha: 837fe226216cba09
+# generated-sha: c9b96b3d3e69a926
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1777,6 +1777,8 @@ jobs:
           cited_out="$AI_REVIEW_CHANGED_FILES_PATH"
           cited_out="${cited_out%/*}/ai-review-cited-files.txt"
           rm -f "$cited_out"
+          scope_out="${cited_out%/*}/ai-review-scope-files.txt"
+          rm -f "$scope_out"
           tmpd="$RUNNER_TEMP"
           if [ -z "$tmpd" ]; then tmpd=/tmp; fi
           scope_list=$(mktemp "$tmpd/ai-review-scope.XXXXXX") || unconfined "no scratch file could be made."
@@ -1849,6 +1851,7 @@ jobs:
               if (base !~ /^[A-Za-z0-9._\/@=+-]+$/) { print "!" rule; next }
               print rule
             }' "$tracked_list" | sort -u) || unconfined "the refusal list could not be built."
+          cp "$scope_list" "$scope_out" || true
           rm -f "$scope_list" "$tracked_list" "$cited_list"
           unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
           ws="${GITHUB_WORKSPACE:-$PWD}"
@@ -5198,8 +5201,10 @@ jobs:
                 break
               fi
             done
+            scope_all_file="${AI_REVIEW_CHANGED_FILES_PATH:-}"
+            if [ -n "${scope_all_file}" ]; then scope_all_file="${scope_all_file%/*}/ai-review-scope-files.txt"; fi
             scope_listed=""
-            if scope_listed=$(cat "${AI_REVIEW_CHANGED_FILES_PATH:-/dev/null}" "${scope_cited_file:-/dev/null}" 2>/dev/null | tr -d '\r'); then :; fi
+            if scope_listed=$(cat "${AI_REVIEW_CHANGED_FILES_PATH:-/dev/null}" "${scope_cited_file:-/dev/null}" "${scope_all_file:-/dev/null}" 2>/dev/null | tr -d '\r'); then :; fi
             if [ "${scope_reads}" != "null" ] && [ -n "${scope_listed}" ] && printf '%s' "${findings}" | jq -e --arg t 'denied by your permission settings' --rawfile s <(printf '%s\n' "${scope_listed}") '
                 (($s | split("\n")) | map(select(length > 0))) as $p
                 | any(.[]; . as $f

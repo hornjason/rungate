@@ -78,6 +78,7 @@ import {
   AI_REVIEW_CHANGED_FILES_BASENAME,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
   AI_REVIEW_CITED_FILES_BASENAME,
+  AI_REVIEW_SCOPE_FILES_BASENAME,
   AI_REVIEW_LEDGER_SCOPE_READS_FIELD,
   AI_REVIEW_LEDGER_SCOPE_PATHS_MAX,
   AI_REVIEW_LEDGER_SCOPE_PATH_CHARS,
@@ -357,7 +358,7 @@ interface Rig {
    * without the command or a registry that cannot be reached would. Transcripts in the run lists
    * may spell the checkout `@WORK@` and the findings directory `@PREP@`.
    */
-  scope?: { carry?: string; changedFiles?: string; cited?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
+  scope?: { carry?: string; changedFiles?: string; cited?: string; scopeFiles?: string; bunx?: "cli" | "census" | "silent" | "no-unresolved-field" };
   /** The script under test — defaulted, so a mutant runs the identical rig. */
   script?: string;
   /**
@@ -556,6 +557,9 @@ function runPersist(rig: Rig = {}) {
       }
       if (rig.scope.cited !== undefined) {
         writeFileSync(join(prep, AI_REVIEW_CITED_FILES_BASENAME), rig.scope.cited);
+      }
+      if (rig.scope.scopeFiles !== undefined) {
+        writeFileSync(join(prep, AI_REVIEW_SCOPE_FILES_BASENAME), rig.scope.scopeFiles);
       }
       scopeEnv.GITHUB_WORKSPACE = work;
       scopeEnv[AI_REVIEW_LEDGER_VERSION_VAR] = "0.0.0-scope";
@@ -4938,6 +4942,14 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     };
     const el = runPersist({ ...base, payload: elsewhere, everyRunList: [confined], scope: diff() });
     expect(el.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // a file only the confine step's own scope list holds (a carry-cited or conventions file) counts too
+    const carried = {
+      findings: [{ severity: "info", file: "docs/carried.md", line: 1, summary: `docs/carried.md could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}` }],
+    };
+    const without = runPersist({ ...base, payload: carried, everyRunList: [confined], scope: diff() });
+    expect(without.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    const within = runPersist({ ...base, payload: carried, everyRunList: [confined], scope: { ...diff(), scopeFiles: "docs/carried.md\n" } });
+    expect(within.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("UNMEASURED");
   });
 
   test("LS-4: a reader that printed no reading records UNMEASURED by its own reason, and warns", () => {

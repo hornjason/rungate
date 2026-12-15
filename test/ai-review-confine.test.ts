@@ -18,6 +18,7 @@ import {
   AI_REVIEW_CARRY_PATH_VAR,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
   AI_REVIEW_CITED_FILES_BASENAME,
+  AI_REVIEW_SCOPE_FILES_BASENAME,
   AI_REVIEW_CONFINE_DENY_OUTPUT,
   AI_REVIEW_CONFINE_STEP_ID,
   AI_REVIEW_INTENT_BASENAME,
@@ -57,7 +58,7 @@ function runConfine(opts: {
   staleCited?: string | null;
   /** GITHUB_WORKSPACE as the runner sets it; absent, the step reads its own directory. */
   workspace?: string;
-}): Run & { cited: string | null } {
+}): Run & { cited: string | null; scopeFiles: string | null } {| null } {
   const root = mkdtempSync(join(tmpdir(), "confine-"));
   try {
     const repo = join(root, "repo");
@@ -92,6 +93,7 @@ function runConfine(opts: {
       env[AI_REVIEW_INTENT_PATH_VAR] = it;
     }
     const citedPath = join(root, AI_REVIEW_CITED_FILES_BASENAME);
+    const scopePath = join(root, AI_REVIEW_SCOPE_FILES_BASENAME);
     if (opts.staleCited != null) writeFileSync(citedPath, opts.staleCited);
     // GitHub runs every step as `bash -e {0}`: drive the same shell, so a pipeline
     // that exits 1 on an empty match (grep) aborts here as it would there.
@@ -107,6 +109,7 @@ function runConfine(opts: {
       stdout: r.stdout.toString(),
       code: r.exitCode,
       cited: existsSync(citedPath) ? readFileSync(citedPath, "utf8") : null,
+      scopeFiles: existsSync(scopePath) ? readFileSync(scopePath, "utf8") : null,
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -193,6 +196,10 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
     expect(d).toContain("Read(./dir/d.ts)");
     expect(d).toContain("Read(./b.ts)");
     expect(r.cited?.split("\n").filter(Boolean).sort()).toEqual(["dir/c.ts", "other/e.ts"]);
+    // #4647: the whole kept scope is written for the persist step: changed, cited and conventions files
+    const kept = r.scopeFiles?.split("\n").filter(Boolean) ?? [];
+    expect(kept).toEqual(expect.arrayContaining(["a.ts", "dir/c.ts", "other/e.ts"]));
+    expect(kept).not.toContain("b.ts");
   });
 
   test("a cited path that is not tracked adds nothing", () => {
