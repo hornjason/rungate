@@ -388,7 +388,8 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    4b again, because the accepted SHA changes. When that merge conflicts in a file
 #    `scaffold . --fix` generates (a workflow pin under `.github/workflows/`: step 3
 #    already regenerated the candidate's copy, so main's change meets it), take main's
-#    side of each such file with `git checkout --theirs -- <file>`, re-run
+#    side of each such file with `git checkout --theirs -- <file>` (then `git add`
+#    it, or the commit refuses), re-run
 #    `scaffold . --fix`, commit, and only then run step 4b again: a hand-resolved
 #    generated file is never committed (#4703). Any other line (the version is on
 #    the registry, the tag and package.json disagree, a final is not its soaked
