@@ -2667,15 +2667,15 @@ describe("AR-41: a card's own disclaimer paragraphs key nothing (#4706)", () => 
     "`plugins/fleetglass/src/steward/mutation-battery.sh`",
   ];
   const card = (id: string, title: string, own: string[], sibling: string[], side: "head" | "own") => {
-    const disclaimer = `Not a duplicate of #1453: that card changes ${sibling.join(", ")} and shares no file with this one.`;
+    const disclaimer = `Not a duplicate of the sibling card: that card changes ${sibling.join(", ")} and shares no file with this one.`;
     const body =
       side === "head"
         ? [disclaimer, "", "## What happens today", "", `${own.join(" and ")} drift apart on this machine.`].join("\n")
         : ["## What happens today", "", `${own.join(" and ")} and ${sibling.join(", ")} drift apart on this machine.`].join("\n");
     return { id, title, body } as Finding;
   };
-  const pipe = card("pipe", "pipe-watch step 2 reads a report's mtime", FILES_PIPE, FILES_RELINK, "head");
-  const relink = card("relink", "relink.ts reads the claude on PATH", FILES_RELINK, FILES_PIPE, "head");
+  const pipe = card("1453", "pipe-watch step 2 reads a report's mtime", FILES_PIPE, FILES_RELINK, "head");
+  const relink = card("1454", "relink.ts reads the claude on PATH", FILES_RELINK, FILES_PIPE, "head");
 
   test("two sibling cards that name each other's files in a Not a duplicate paragraph share no file key beyond their own", () => {
     const shared = symptomKeys(pipe).filter(k => symptomKeys(relink).includes(k));
@@ -2687,8 +2687,8 @@ describe("AR-41: a card's own disclaimer paragraphs key nothing (#4706)", () => 
   });
 
   test("the same paths moved into each body's own symptom section read as before, so the cut is the paragraph", () => {
-    const a = card("pipe", pipe.title, FILES_PIPE, FILES_RELINK, "own");
-    const b = card("relink", relink.title, FILES_RELINK, FILES_PIPE, "own");
+    const a = card("1453", pipe.title, FILES_PIPE, FILES_RELINK, "own");
+    const b = card("1454", relink.title, FILES_RELINK, FILES_PIPE, "own");
     expect(symptomKeys(a)).toContain("file:plugins/fleetglass/src/steward/relink.ts");
     expect(symptomKeys(b)).toContain("file:plugins/fleetglass/src/steward/pipe-watch.sh");
     expect(symptomKeys(a).filter(k => k.startsWith("file:"))).toEqual(symptomKeys(b).filter(k => k.startsWith("file:")));
@@ -2727,7 +2727,7 @@ describe("AR-41: a card's own disclaimer paragraphs key nothing (#4706)", () => 
     const a: Finding = {
       id: "a",
       title: "a",
-      body: "`lib/a.ts` is wrong. None of the 13 open issues' bodies names it. Nothing in the **14** open pull requests changes it.",
+      body: "`lib/a.ts` is wrong. None of the 13 open issues' bodies names it. Nothing in the **14** open pull requests changes it, nor the 15 open\nGitHub issues.",
     };
     const b: Finding = {
       id: "b",

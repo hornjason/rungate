@@ -5682,6 +5682,9 @@ export async function filingGate(
     // Without the label that was already true — undeclared is
     // `COMMENT_INSTEAD` and `COMMENT_INSTEAD` is not emitted. The label was
     // the only hole.
+    // (#4706 adds one stated exception: the origin issue of an open PR with no
+    // closing reference, which names that PR as its closer; its row records
+    // `exemption: null` and the ALLOW reason says why.)
     const overrideOf = (v: FilingAdjudication) =>
       labelled &&
       v.exemption !== null &&

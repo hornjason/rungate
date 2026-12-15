@@ -301,7 +301,7 @@ function quantitiesIn(body: string): string[] {
     // #4706: a count of open issues or open pull requests describes the
     // tracker, not the symptom ("none of the 13 open issues ..."), so two
     // cards written the same day agree on it without sharing a defect.
-    .replace(/\b\d[\d,]*[ -]+open[ -]+(?:issues?|pull[ -]+requests?|PRs?)\b/gi, m => " ".repeat(m.length))
+    .replace(/\b\d[\d,]*[\s-]+open[\s-]+(?:[A-Za-z]+[\s-]+)?(?:issues?|pull[\s-]+requests?|PRs?)\b/gi, m => " ".repeat(m.length))
     .replace(/#\d+/g, m => " ".repeat(m.length))
     .replace(/\b(?:SC|AC|PR|H|R)-?\d+/gi, m => " ".repeat(m.length))
     .replace(/\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?/g, m => " ".repeat(m.length))
@@ -396,7 +396,7 @@ function withoutProof(body: string): string {
  * quote and list marks are read through.
  */
 const DISCLAIMER_OPENING =
-  /^[\s>*_-]*(?:not a duplicate of\s+(?:[\w.-]+\/[\w.-]+)?#\d+|not covered by pr\s+(?:[\w.-]+\/[\w.-]+)?#\d+|not blocked\s*:)/i;
+  /^[\s>*_-]*(?:\d+[.)]\s+)?(?:not a duplicate of\b|not covered by pr\b|not blocked\s*:)/i;
 
 /**
  * The body without its disclaimer paragraphs (#4706): each runs from a line
