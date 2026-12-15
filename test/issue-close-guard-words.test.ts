@@ -435,6 +435,13 @@ describe("#4135: expansion and comment-first spellings", () => {
     ["a brace group", `{ gh issue $V 5 --repo a/b; }`],
     ["a wrapper and an expansion noun", `sudo gh iss$X close 5 --repo a/b`],
     ["a wrapper and an expansion head", `sudo $G issue close 5 --repo a/b`],
+    ["a wrapper, an env wrapper and an assignment", `sudo -E env V=close gh issue $V 5`],
+    ["a wrapper inside a subshell", `(sudo gh issue $V 5)`],
+    ["xargs with a placeholder", `echo x | xargs -I{} gh issue $V {}`],
+    ["a substitution head after a separator", `echo hi; $(echo gh) issue close 5 --repo a/b`],
+    ["a substitution head after then", `if true; then $(echo gh) issue close 5 --repo a/b; fi`],
+    ["a substitution head behind a wrapper", `sudo $(echo gh) issue close 5 --repo a/b`],
+    ["a close printed literally and piped to bash", `printf 'gh issue close 5' | bash`],
   ])("a wrapper before gh (%s) does not hide an expansion verb", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
   });
