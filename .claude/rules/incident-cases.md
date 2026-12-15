@@ -51,5 +51,13 @@ requires no approval of anything: CRC-H2 stays open while there is no
 **Exception (Jason, 2026-12-09, https://github.com/hornjason/rungate/issues/4087#issuecomment-7555656734):**
 an agent may re-apply a person's own confirmation commit with its author
 kept (case 2991, commit 619b03ba), and never writes a new `confirmedBy`
-itself. `confirmationProblems` in `lib/incident-cases.ts` refuses a
+itself: a value no person's record names is never an agent's to write. The
+widening below is the only other way an agent's commit may set one. `confirmationProblems` in `lib/incident-cases.ts` refuses a
 confirmed row without a GitHub-verified record of that person's commit.
+
+**Widened (Jason, 2026-12-15, https://github.com/hornjason/rungate/issues/4688#issuecomment-7742418938):**
+a later agent commit that re-applies that same value counts too, when its
+`cases.json` diff touches nothing but that row's `confirmedBy`
+(the last-writer walk #4688 adds judges it; 030368fb is one).
+Any other later write of the row's `confirmedBy`, or of its incident, where
+or fixKind, is refused.
