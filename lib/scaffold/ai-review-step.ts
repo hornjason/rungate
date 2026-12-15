@@ -15333,7 +15333,7 @@ if ! combined=\$(printf '%s\\n%s\\n' "\${prior}" "\${entry}" | jq -r --argjson k
     | (([(\$g | length) - \$keep, 0] | max)) as \$d
     | ((((\$pe.entries // []) + [\$g[:\$d][] | slim])
         | until(length == 0 or (tojson | utf8bytelength) <= \$maxb; .[1:]))) as \$kept
-    | ((\$pe.dropped // 0) + (\$pe.entries // [] | length) + \$d - (\$kept | length)) as \$sd
+    | ((if \$pe == null then (\$pt // 0) else \$pe.dropped end) + (\$pe.entries // [] | length) + \$d - (\$kept | length)) as \$sd
     | (\$d | tostring)
       + "\\n" + (if \$pt == null then "-" else ((\$pt + \$d) | tostring) end)
       + "\\n" + (if (\$kept | length) == 0 and \$sd == 0 then null else {dropped: \$sd, entries: \$kept} end | tojson)
@@ -15372,7 +15372,7 @@ esac
 # reason the eviction count is one.
 case "\${total_truncated}" in
   "-")
-    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson ev "\${evicted_doc}" '(if \$ev == null then {} else {${AI_REVIEW_LEDGER_EVICTED_FIELD}: \$ev} end) + {${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .}'); then
+    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson ev "\${evicted_doc}" '{${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .} + (if \$ev == null then {} else {${AI_REVIEW_LEDGER_EVICTED_FIELD}: \$ev} end)'); then
       ledger_note "the ledger document could not be assembled, so this round was not recorded."
       rm -f "\${body_file}"
       exit 0
@@ -15384,7 +15384,7 @@ case "\${total_truncated}" in
     exit 0
     ;;
   *)
-    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson t "\${total_truncated}" --argjson ev "\${evicted_doc}" '{${AI_REVIEW_LEDGER_TRUNCATED_FIELD}: \$t} + (if \$ev == null then {} else {${AI_REVIEW_LEDGER_EVICTED_FIELD}: \$ev} end) + {${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .}'); then
+    if ! doc=\$(printf '%s' "\${all}" | jq -c --argjson t "\${total_truncated}" --argjson ev "\${evicted_doc}" '{${AI_REVIEW_LEDGER_TRUNCATED_FIELD}: \$t, ${AI_REVIEW_LEDGER_ROUNDS_FIELD}: .} + (if \$ev == null then {} else {${AI_REVIEW_LEDGER_EVICTED_FIELD}: \$ev} end)'); then
       ledger_note "the ledger document could not be assembled, so this round was not recorded."
       rm -f "\${body_file}"
       exit 0

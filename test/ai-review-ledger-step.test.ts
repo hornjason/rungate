@@ -5160,7 +5160,7 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
   });
   // A prior holding many bulky slim entries passes one comment, so the write is
   // split: read the document back through the reader, as production does.
-  const persist = (priorDoc: Record<string, unknown>, script?: string) => {
+  const persist = (priorDoc: Record<string, unknown>, script?: string): any => {
     const list = [botComment(5, ledgerBody(priorDoc))];
     const r = runPersist({ list, payload: ONE_FINDING, script });
     if (r.status !== 0 || r.doc !== null && r.doc !== undefined) return r;
@@ -5225,10 +5225,33 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
     expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD], "truncated stopped counting every evicted round").toBe(41);
   });
 
-  test("a prior evicted field that is not the shape this step writes is replaced, not fatal", () => {
-    const r = persist({ truncated: 0, evicted: "garbage", rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+  test("a prior evicted field that is not the shape this step writes is replaced, and what it held is counted", () => {
+    // Nine rounds were evicted before, the field is unreadable: the slim entries it
+    // held are gone, so they are counted as dropped rather than silently forgotten.
+    const r = persist({ truncated: 9, evicted: "garbage", rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
     expect(r.status, r.stderr).toBe(0);
     expect(r.doc[EV].entries).toEqual([slimOf(0)]);
+    expect(r.doc[EV].dropped).toBe(9);
+    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(10);
+  });
+
+  test("a ledger truncated before #4676 has no slim entries for those rounds, and says so: truncated = entries + dropped", () => {
+    // The #4301 shape: truncated 9, no evicted field, 12 rounds, a 13th arrives.
+    const r = persist({ truncated: 9, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]).toBe(10);
+    expect(r.doc[EV].entries).toEqual([slimOf(0)]);
+    expect(r.doc[EV].dropped, "nine earlier rounds are neither in entries nor counted").toBe(9);
+    expect(r.doc[EV].entries.length + r.doc[EV].dropped).toBe(r.doc[AI_REVIEW_LEDGER_TRUNCATED_FIELD]);
+  });
+
+  test("MUTANT the seed from the prior truncated count removed: the earlier rounds go uncounted", () => {
+    const from = "(if $pe == null then ($pt // 0) else $pe.dropped end)";
+    expect(buildPersistScript().split(from).length - 1, "the mutation target moved").toBe(1);
+    const mutant = buildPersistScript().replace(from, "(if $pe == null then 0 else $pe.dropped end)");
+    const m = persist({ truncated: 9, rounds: fullRounds(AI_REVIEW_LEDGER_MAX_ROUNDS) }, mutant);
+    expect(m.status, m.stderr).toBe(0);
+    expect(m.doc[EV].dropped).not.toBe(9);
   });
 
   test("an unmeasured round (findings null) stays null in its slim record", () => {
@@ -5256,7 +5279,7 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
     ["the slim entry missing its digest", '"run", "digest", "verdict"', '"run", "verdict"'],
     [
       "the slim-drop counter not incremented",
-      "($pe.dropped // 0) + ($pe.entries // [] | length) + $d - ($kept | length)) as $sd",
+      "(if $pe == null then ($pt // 0) else $pe.dropped end) + ($pe.entries // [] | length) + $d - ($kept | length)) as $sd",
       "0) as $sd",
     ],
   ];
@@ -5284,6 +5307,10 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
       expect(c.digest).toBe("digest-0");
       expect(c.dropped).toBe(41 - c.kept!);
       expect(c.dropped).toBeGreaterThan(0);
+      // A mutant that broke the script would read all-undefined and so differ from the
+      // control for the wrong reason: require it ran and wrote a ledger.
+      expect(m.status, m.stderr).toBe(0);
+      expect(m.doc?.[EV], "the mutant wrote no evicted field at all").toBeDefined();
       expect(observe(m), `the mutant "${name}" read the same as the real script`).not.toEqual(c);
     });
   }
