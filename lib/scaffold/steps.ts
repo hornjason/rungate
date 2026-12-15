@@ -129,6 +129,7 @@ import {
 } from "./owned-files";
 import { readPreservedSection, type SectionSpec } from "../agents-md-sections";
 import { executedHookPath, hookRegistrationPath } from "../hook-trees";
+import { unpairedHooks } from "../hook-scopes";
 // #2597: the consumer's surface, measured by the one check this repository runs on itself.
 import { isSurfaceUnreadable, judgeConsumerBudget, measureConcurrentLoad, surfaceReport } from "../../scripts/check-instruction-surface";
 
@@ -5470,6 +5471,22 @@ export function deployHooksToConsumers(root: string, actions: string[]): void {
     return;
   }
 
+  // A hook that reserves something is not installed without the hook that gives
+  // it back (#4673): VerifyPhaseLock without FilingIntentRelease held a failed
+  // create's filing slot for 24 h. Said once, before any consumer, because it is
+  // a fact about the registry.
+  const unpaired = unpairedHooks(eligible);
+  for (const u of unpaired) {
+    actions.push(
+      `REFUSED: hook deployment — ${u.hook} reserves something only its partner gives back, ` +
+        `and ${u.missing.join(", ")} is not eligible with it (enabled, on that event, ` +
+        `deployToConsumers true). Not deployed to any consumer. Set deployToConsumers on the ` +
+        `partner, or drop it on ${u.hook}.`,
+    );
+  }
+  const refusedNames = new Set(unpaired.map(u => u.hook));
+  const deployable = eligible.filter((h: any) => !refusedNames.has(h.name));
+
   for (const consumer of harness.consumers) {
     // An absolute entry is the repository owner naming a tree outside this
     // one on purpose, and that is a supported declaration. A RELATIVE entry
@@ -5544,7 +5561,7 @@ export function deployHooksToConsumers(root: string, actions: string[]): void {
     const deployedNames: string[] = [];
     const repairedNames: string[] = [];
     let alreadyPresent = 0;
-    for (const hook of eligible) {
+    for (const hook of deployable) {
       const resolvedCommand = hook.command.replace("${RUNGATE_HOOKS_DIR}", dirs.command);
       const diskCommand = hook.command.replace("${RUNGATE_HOOKS_DIR}", dirs.disk);
       const hookType = hook.hookFor as string;
