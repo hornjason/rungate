@@ -263,6 +263,7 @@ describe("a Pre-PR review section that says what the review found", () => {
     expect(named({ body: withReview("<h2>Pre-PR review</h2>\n\nNothing to fix.\n") })).toEqual([]);
     expect(named({ body: withReview("<h2>Pre-PR review</h2>\n") })).toEqual([A2]);
     expect(named({ body: withReview("<h2>Other</h2>\n\nNothing to fix.\n") })).toEqual([A2]);
+    expect(named({ body: withReview('<h2 align="left">Pre-PR <b>review</b></h2>\n\nNothing to fix.\n') })).toEqual([]);
   });
 
   test("findings in a fenced block are content; a fence with nothing inside is not", () => {
