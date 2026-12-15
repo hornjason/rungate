@@ -655,13 +655,6 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     // its first word as a command head refused ordinary commands (#4617).
     // A call of a function whose body runs what it is given is such a command.
     const inner = runs && (runsItsArguments(words) || calls.some(runsItsArguments));
-    // A runner's own arguments, unquoted, are a command too (`eval gh issue $V 5`): read each suffix after a runner.
-    if (inner) {
-      for (let k = 0; k < words.length; k++) {
-        if (words[k].meta || !RUNNERS.has(words[k].text.split("/").pop() ?? "")) continue;
-        if (commandMentionsClose(words.slice(k + 1), runs, depth, true, funcs)) return true;
-      }
-    }
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -785,6 +778,11 @@ function withText(w: ShellWord, text: string): ShellWord {
 function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, textual = true, funcs?: Map<string, ShellWord[]>): boolean {
   if (textual && CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
   const texts = words.map(w => w.text);
+  // A runner's own arguments, unquoted, are a command too (`ssh h gh issue $V 5`): read each suffix after a runner.
+  for (let k = 0; k < words.length - 1; k++) {
+    if (words[k].meta || words[k].quoted || !RUNNERS.has(words[k].text.split("/").pop() ?? "")) continue;
+    if (commandMentionsClose(words.slice(k + 1), headRuns, depth, textual, funcs)) return true;
+  }
   // A substitution inside a word, double-quoted or not, runs: its body is a
   // command line, read as one, so a close spelled with quotes inside it
   // (`"$(gh issue c''lose 23)"`) is found. The body is shorter than the word.
