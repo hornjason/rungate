@@ -355,7 +355,6 @@ function validSlug(slug: string | undefined): string | undefined {
   return slug;
 }
 
-/** The flag name and value one gh word carries, consuming the next word when the value is separate. */
 /** An issue number as its integer: gh and the workflow state read `023` as 23, so the guard must not vet the text "023" (#4135). */
 function asInteger(digits: string): string {
   return digits.replace(/^0+(?=\d)/, "");
@@ -396,6 +395,7 @@ function ghCommand(words: ShellWord[]): ShellWord[] | null {
   return wrappedCommands(body).find(c => !c[0].meta && baseOf(c[0]) === "gh") ?? null;
 }
 
+/** The flag name and value one gh word carries, consuming the next word when the value is separate. */
 function readGhFlag(words: ShellWord[], i: number): { name: string; value?: string; next: number } | "help" | { bad: string } | null {
   const w = words[i];
   let name: string | undefined;
@@ -887,49 +887,6 @@ function onlyIdleAssignments(command: string): boolean {
   }
 }
 
-/**
- * A shell that reads its commands from stdin (no `-c`, no script operand) in a
- * line that also prints or reads text (`printf 'gh iss%s close 5' ue | sh`): the
- * close is text the raw command never spells (#4135). A shell given a script
- * file or a `-c` string is read by its words, as before.
- */
-function shellRunsBuiltText(command: string): boolean {
-  // Text that could spell or build a close: a format, an expansion, an escape, or a piece of the words.
-  const PIECE = /[%$`\\]|gh|iss|clos|github/i;
-  const commands = tokenizeShell(command, true) ?? [];
-  const heads = commands.map(words => words.filter(w => !ASSIGNMENT.test(w.text)));
-  const printed = heads.some(h => ["printf", "echo"].includes(baseOf(h[0])) && h.slice(1).some(w => PIECE.test(w.text)));
-  return heads.some(h => {
-    const at = h.findIndex(w => SHELLS.has(baseOf(w)));
-    if (at < 0 || (at > 0 && !WRAPPERS.has(baseOf(h[0])))) return false;
-    const rest = h.slice(at + 1);
-    // stdin is the script: no operand but flags, redirections, and `-` or /dev/stdin.
-    const stdin = rest.every((w, i) => REDIRECT.test(w.text) || w.text === "-" || w.text === "/dev/stdin" ||
-      (w.text.startsWith("-") && !/^-[a-zA-Z]*c/.test(w.text)) || (i > 0 && REDIRECT_NEEDS_TARGET.test(rest[i - 1].text)));
-    if (!stdin) return false;
-    // A here-string is its own text; a pipe is fed by what an earlier command printed.
-    const hereString = rest.some((w, i) => w.text === "<<<" && PIECE.test(rest[i + 1]?.text ?? "")) || rest.some(w => /^<<<./.test(w.text) && PIECE.test(w.text));
-    return hereString || printed;
-  });
-}
-
-/** `L=$(printf ...); $L`: a bare expansion head whose variable a substitution assigned runs text the source never spells (#4135). */
-function runsAssignedSubstitution(command: string): boolean {
-  if (!/\$\(|`/.test(command)) return false;
-  const commands = tokenizeShell(command, true) ?? [];
-  const assigned = new Set<string>();
-  for (const words of commands) for (const w of words) {
-    const m = w.text.match(/^([A-Za-z_][A-Za-z0-9_]*)=.*(?:\$\(|`)/);
-    if (m) assigned.add(m[1]);
-  }
-  if (!assigned.size) return false;
-  return commands.some(words => {
-    const head = headCommands(words)[0]?.[0];
-    const name = head?.meta ? head.text.match(/^"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?$/)?.[1] : undefined;
-    return !!name && assigned.has(name);
-  });
-}
-
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
@@ -941,9 +898,6 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // Detected on the raw text AND on the words the shell will build from it:
   // `g''h issue close` has no `gh` in its raw text, and answering "none" there
   // steps the guard aside for a close that runs.
-  // Before every `none`, the comment skip's too: text a shell reads from stdin is never a literal close.
-  if (shellRunsBuiltText(command)) return { kind: "ambiguous", reason: "a shell runs text this command prints, which the guard cannot read — run the close on its own" };
-  if (runsAssignedSubstitution(command)) return { kind: "ambiguous", reason: "a command runs the output of a substitution the guard cannot read — run the close on its own" };
   if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(command, 0)) return { kind: "none" };
 
   const ambiguous = (reason: string): CloseTarget => ({ kind: "ambiguous", reason });

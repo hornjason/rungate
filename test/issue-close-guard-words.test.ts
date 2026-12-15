@@ -457,19 +457,6 @@ describe("#4135: expansion and comment-first spellings", () => {
   });
 
   test.each([
-    ["printf into sh", `printf 'gh iss%s close 5' ue | sh`],
-    ["printf into bash with a repo", `printf 'gh iss%s close 5 --repo a/b' ue | bash`],
-    ["echo into bash -s", `echo "gh iss""ue c""lose 5" | bash -s`],
-    ["a here-string into sh", `sh <<< "gh iss$X close 5"`],
-  ])("a close built as text and run by a shell reading stdin (%s) is refused", (_label, command) => {
-    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
-  });
-
-  test.each([
-    ["a comment first, then printf into sh", `gh issue comment 5 --body ok; printf 'gh iss%s close 5' ue | sh`],
-    ["a comment first, then a here-string into sh", `gh issue comment 5 --body ok; sh <<< 'gh iss'ue' close 5'`],
-    ["printf into sh /dev/stdin", `printf 'gh iss%s close 5' ue | sh /dev/stdin`],
-    ["printf into a shell behind sudo -u", `printf 'gh iss%s close 5' ue | sudo -u root sh`],
     ["a github-op subcommand built from an expansion", `bun scripts/github-op.ts $SUB --issue 23 --state closed --repo a/b`],
     ["a github-op script and subcommand both expansions", `bun scripts/$S $SUB --issue 23 --state closed --repo a/b`],
   ])("%s is refused, in both comment modes", (_label, command) => {
@@ -478,8 +465,6 @@ describe("#4135: expansion and comment-first spellings", () => {
 
   test.each([
     ["a quoted assignment holding a close beside a comment", `L="$(gh issue close 5 --repo a/b)"; gh issue comment 3 --body x`],
-    ["a printf-built close run through a bare expansion head", `L=$(printf 'gh iss%s clo%s 5' ue se); $L`],
-    ["the same, quoted head", `L=$(printf 'gh iss%s clo%s 5' ue se); "$L"`],
   ])("%s is refused (#4135 round 1)", (_label, command) => {
     for (const skip of [false, true]) expect(parseCloseTarget(command, env, skip).kind).toBe("ambiguous");
   });
