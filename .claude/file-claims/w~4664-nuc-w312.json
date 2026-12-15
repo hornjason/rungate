@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4664-nuc-w312",
+      "paths": [
+        "lib/issue-extraction.ts",
+        "test/issue-extraction.test.ts"
+      ],
+      "issue": 4664
+    }
+  ]
+}
