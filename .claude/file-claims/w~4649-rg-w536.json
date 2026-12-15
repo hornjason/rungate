@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4649-rg-w536",
+      "paths": [
+        "scripts/claim-files.ts",
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md",
+        "lib/file-claims.ts"
+      ],
+      "issue": 4649
+    }
+  ]
+}
