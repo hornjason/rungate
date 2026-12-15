@@ -18,7 +18,11 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { PRE_PR_EVIDENCE_PREFIX, type PrePrEvidenceInput, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { spawnSync } from "child_process";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_REFUSES, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const A1 = "CRC-A1";
 const A2 = "CRC-A2";
@@ -306,5 +310,80 @@ describe("who owes no evidence", () => {
 
   test("no changed files is not an exemption", () => {
     expect(named({ body: BARE, changedPaths: [] })).toEqual([A1, A2]);
+  });
+});
+
+describe("ADR-053: which violations refuse", () => {
+  const BARE = "Fixes #9\n";
+  const adr = "docs/adr/ADR-901-a-fixture.md";
+  const refusals = (over: Partial<PrePrEvidenceInput> = {}) => prePrEvidenceRefusals(input(over));
+
+  test("a missing review section refuses, and only it: the missing test output stays an annotation", () => {
+    const r = refusals({ body: BARE });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain(A2);
+    expect(r[0]!.startsWith(PRE_PR_EVIDENCE_PREFIX)).toBe(true);
+    expect(refusals({ body: `Fixes #9\n${REVIEWED}` })).toEqual([]);
+    expect(named({ body: `Fixes #9\n${REVIEWED}` })).toEqual([A1]);
+    expect(refusals({ body: SHOWN })).toEqual([]);
+  });
+
+  test("a refusal is one of the violations, so the annotation count and the refusal agree", () => {
+    const all = prePrEvidenceViolations(input({ body: BARE }));
+    for (const r of refusals({ body: BARE })) expect(all).toContain(r);
+  });
+
+  test("whoever owes no evidence is not refused", () => {
+    expect(refusals({ body: BARE, changedPaths: ["project-state.json"] })).toEqual([]);
+    expect(refusals({ body: BARE, changedPaths: ["package.json"], author: RENOVATE })).toEqual([]);
+    expect(refusals({ body: BARE, changedPaths: [adr], filesTotal: 1 })).toEqual([]);
+  });
+
+  test("a docs/adr/-only list that is cut short, or has no total, or is empty, is annotated and never refused", () => {
+    for (const over of [{ filesTotal: 101 }, { filesTotal: null }] as const) {
+      expect(refusals({ body: BARE, changedPaths: [adr], ...over }), JSON.stringify(over)).toEqual([]);
+      expect(named({ body: BARE, changedPaths: [adr], ...over }), JSON.stringify(over)).toEqual([A1, A2]);
+    }
+    expect(refusals({ body: BARE, changedPaths: [], filesTotal: null })).toEqual([]);
+    expect(named({ body: BARE, changedPaths: [], filesTotal: null })).toEqual([A1, A2]);
+    // A list read in full that is empty is a reading, and no exemption.
+    expect(refusals({ body: BARE, changedPaths: [], filesTotal: 0 })).toHaveLength(1);
+  });
+
+  test("a cut-short list with one path outside docs/adr/ is refused: that path settles that it owes the review", () => {
+    expect(refusals({ body: BARE, changedPaths: [adr, "lib/x.ts"], filesTotal: 101 })).toHaveLength(1);
+    expect(refusals({ body: BARE, changedPaths: ["lib/x.ts"], filesTotal: null })).toHaveLength(1);
+  });
+
+  test("the switch is read at one site, and with it off the same body passes", () => {
+    expect(PRE_PR_REVIEW_REFUSES).toBe(true);
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "pre-pr-evidence.ts"), "utf-8");
+    const decl = "export const PRE_PR_REVIEW_REFUSES = true;";
+    expect(src.split(decl).length - 1).toBe(1);
+    expect(src.split("PRE_PR_REVIEW_REFUSES").filter(Boolean).length - 1).toBeGreaterThanOrEqual(2);
+    // The mutant has no relative import left to die on resolution.
+    const dir = mkdtempSync(join(tmpdir(), "rungate-pre-pr-switch-"));
+    try {
+      const relative = /from "\.\/closing-reference-audit"/;
+      expect(relative.test(src)).toBe(true);
+      const mutant = src
+        .replace(decl, "export const PRE_PR_REVIEW_REFUSES = false;")
+        .replace(relative, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", "closing-reference-audit.ts"))}`);
+      expect(/from "\.\.?\//.test(mutant)).toBe(false);
+      const file = join(dir, "pre-pr-evidence-mutant.ts");
+      writeFileSync(file, mutant);
+      const probe = `import { prePrEvidenceRefusals, prePrEvidenceViolations } from ${JSON.stringify(file)};
+const pr = { body: "Fixes #9\\n", changedPaths: ["lib/x.ts"], author: { login: "a-person", __typename: "User" }, testCommand: "bun test", filesTotal: 1 };
+console.log(JSON.stringify({ refusals: prePrEvidenceRefusals(pr).length, violations: prePrEvidenceViolations(pr).length }));`;
+      const probeFile = join(dir, "probe.ts");
+      writeFileSync(probeFile, probe);
+      const r = spawnSync(process.execPath, [probeFile], { encoding: "utf-8" });
+      expect(r.status, r.stderr).toBe(0);
+      // Off: the same body is annotated twice (A1 and A2) and refused never.
+      expect(JSON.parse(r.stdout)).toEqual({ refusals: 0, violations: 2 });
+      expect(refusals({ body: BARE })).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });

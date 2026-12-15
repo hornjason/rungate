@@ -3,10 +3,11 @@
  * (#3193, ADR-033 decisions 1 to 3).
  *
  * `scripts/audit-closing-references.ts` prints each violation as a warning
- * annotation. It never refuses on one: only 4 of 16 bodies carried test output
- * after #3124, so a refusal on its first day would turn most pull requests red
+ * annotation, except one: a body with no CRC-A2 review section is refused
+ * (ADR-053, `prePrEvidenceRefusals`, `PRE_PR_REVIEW_REFUSES`). CRC-A1's rule
+ * never refuses: only 4 of 16 bodies carried test output after #3124
  * (ADR-033 decision 2). Every violation starts with `PRE_PR_EVIDENCE_PREFIX`,
- * so the check-run annotations can be counted before anyone decides to refuse.
+ * so the check-run annotations can be counted.
  *
  * ## One rule per artefact
  *
@@ -56,8 +57,18 @@ export interface PrePrEvidenceInput {
   readonly filesTotal: number | null;
 }
 
+/**
+ * Whether a missing CRC-A2 review section is refused, not annotated (ADR-053
+ * decision 4). The one site the refusal reads, so a test can turn it off and
+ * watch the body pass (`.claude/rules/checks-must-be-able-to-fail.md`).
+ * CRC-A1's rule never refuses (ADR-053 decision 3).
+ */
+export const PRE_PR_REVIEW_REFUSES = true;
+
 interface PrePrEvidenceRule {
   readonly criterion: string;
+  /** Whether a missing artefact is refused rather than annotated. */
+  readonly refuses: () => boolean;
   /** What the body is missing, or `null` when it shows the artefact. */
   readonly missing: (pr: PrePrEvidenceInput & { readonly lines: readonly Reading[] }) => string | null;
 }
@@ -236,6 +247,7 @@ function showsReview(seen: readonly Reading[]): boolean {
 const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A1",
+    refuses: () => false,
     missing: pr =>
       pr.testCommand === null || showsTestOutput(pr.lines, pr.testCommand)
         ? null
@@ -244,6 +256,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   },
   {
     criterion: "CRC-A2",
+    refuses: () => PRE_PR_REVIEW_REFUSES,
     missing: pr =>
       showsReview(pr.lines)
         ? null
@@ -261,23 +274,60 @@ const RULES: readonly PrePrEvidenceRule[] = [
  */
 export const PRE_PR_RULE_CRITERIA: readonly string[] = RULES.map(rule => rule.criterion);
 
+
+/** One artefact the body is missing: its criterion, the annotation text, and whether it is refused. */
+interface PrePrFinding {
+  readonly criterion: string;
+  readonly text: string;
+  readonly refuses: boolean;
+}
+
 /**
- * Every artefact the body is missing, each starting with the prefix and naming
- * its criterion. Empty for a pull request that owes no closing reference, and
- * for one whose files are all under `docs/adr/`, because an ADR shows its dry
- * run instead (decision 3). No files is not an exemption, and neither is a
- * list GitHub cut short or whose total it did not send.
+ * The one judge: what the body is missing, and for each whether it refuses.
+ * Empty for a pull request that owes no closing reference, and for one whose
+ * files are all under `docs/adr/`, because an ADR shows its dry run instead
+ * (decision 3). No files is not an exemption, and neither is a list GitHub cut
+ * short or whose total it did not send.
+ *
+ * `unread` is true when that exemption might apply to files nobody read: every
+ * fetched path is under `docs/adr/` (an empty list included) and the list is
+ * not known complete. Such a reading is annotated and never refused (ADR-053
+ * decision 2). A fetched path outside `docs/adr/` settles that it owes the
+ * artefact, whatever the total says.
  */
-export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
+function findings(pr: PrePrEvidenceInput): PrePrFinding[] {
   if (owesNoClosingReference(pr.changedPaths, pr.author)) return [];
   const everyFileRead = pr.filesTotal === pr.changedPaths.length;
-  if (everyFileRead && pr.changedPaths.length > 0 && pr.changedPaths.every(p => p.startsWith("docs/adr/"))) return [];
+  const adrOnly = pr.changedPaths.every(p => p.startsWith("docs/adr/"));
+  if (everyFileRead && pr.changedPaths.length > 0 && adrOnly) return [];
+  const unread = !everyFileRead && adrOnly;
   // A body edited in GitHub's web form is stored with CRLF line ends, and a
   // fence marker or a heading followed by `\r` matches neither reader.
   // Both rules then read the one tokenization of the body, as rendered.
   const read = { ...pr, lines: readBody(pr.body.replace(/\r\n?/g, "\n")) };
   return RULES.flatMap(rule => {
     const missing = rule.missing(read);
-    return missing === null ? [] : [`${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`];
+    if (missing === null) return [];
+    return [
+      {
+        criterion: rule.criterion,
+        text: `${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`,
+        refuses: rule.refuses() && !unread,
+      },
+    ];
   });
+}
+
+/** Every artefact the body is missing, each starting with the prefix and naming its criterion. */
+export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
+  return findings(pr).map(f => f.text);
+}
+
+/**
+ * The violations that refuse (ADR-053): CRC-A2's, when `PRE_PR_REVIEW_REFUSES`
+ * is on and the reading is of every changed file or of a path outside
+ * `docs/adr/`. The rest of `prePrEvidenceViolations` stays an annotation.
+ */
+export function prePrEvidenceRefusals(pr: PrePrEvidenceInput): string[] {
+  return findings(pr).flatMap(f => (f.refuses ? [f.text] : []));
 }

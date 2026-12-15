@@ -69,14 +69,16 @@
  *     one (which skips the branch's own issue). It quotes each body phrase
  *     the closing-keyword pattern reads for #N, or names the Development panel.
  *
- * And one reading that never refuses (#3193, #3129, ADR-033 decision 2), taken
- * just before refusals 4 and 5 are decided: a body that does not show the
- * checkout's test command with its output, or has no `Pre-PR review` section
- * saying what the review found, gets a warning annotation for each under
- * `PRE_PR_EVIDENCE_PREFIX`, from `prePrEvidenceViolations`. A run refused
- * before that point, by refusals 1 to 3 or by a reading that could not be
- * taken (an UNMEASURED payload field or spec sweep), prints none. The exit
- * code is the same with or without it.
+ * And one reading taken just before refusals 4 and 5 are decided (#3193,
+ * #3129, ADR-033, ADR-053): a body that does not show the checkout's test
+ * command with its output gets a warning annotation under
+ * `PRE_PR_EVIDENCE_PREFIX`, from `prePrEvidenceViolations`, and never refuses.
+ * A body with no `Pre-PR review` section saying what the review found is
+ * REFUSED (`prePrEvidenceRefusals`, ADR-053), whatever the switch says, unless
+ * the changed-file list is unread and holds only `docs/adr/` paths, which is
+ * annotated. A run refused before that point, by refusals 1 to 3 or by a
+ * reading that could not be taken (an UNMEASURED payload field or spec sweep),
+ * prints none.
  *
  * A payload missing a field any of these reads is UNMEASURED and refused.
  *
@@ -124,7 +126,7 @@ import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { specFilesIn } from "../lib/board-mirror";
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
-import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 import { testCommandDecision } from "../lib/test-command";
 
 /** The one exit code every refusal travels through. */
@@ -674,10 +676,10 @@ async function main(): Promise<void> {
   }
 
   // ADR-033 decisions 1 to 3 (#3193, #3129): the body shows the checkout's
-  // test command with its output, and a `Pre-PR review` section. Annotated and
-  // never refused (decision 2), so nothing here reaches `refuse`: a config
-  // that cannot be read is reported UNMEASURED by name, not thrown, which would
-  // turn this required check red, and the review section is still read.
+  // test command with its output, and a `Pre-PR review` section. The test
+  // output is annotated only (decision 2); the missing review section refuses
+  // (ADR-053). A config that cannot be read is reported UNMEASURED by name, not
+  // thrown, which would turn this required check red, and the review section is still read.
   const evidenceWarning = (message: string) =>
     console.log(`::warning title=Pre-PR evidence (not enforced)::${message.replace(/\n/g, "%0A")}`);
   let testCommand: string | null = null;
@@ -690,9 +692,14 @@ async function main(): Promise<void> {
     );
   }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
-  for (const v of prePrEvidenceViolations({ body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted })) {
-    evidenceWarning(v);
+  const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted };
+  // ADR-053: a missing review section is refused, whatever the switch says; every other violation
+  // stays an annotation, and a refused one is not also printed as "not enforced".
+  const refusals = prePrEvidenceRefusals(evidence);
+  for (const v of prePrEvidenceViolations(evidence)) {
+    if (!refusals.includes(v)) evidenceWarning(v);
   }
+  if (refusals.length > 0) refuse(`PR #${prNumber}: ${refusals.join(" ")}`);
 
   const runId = process.env.GITHUB_RUN_ID;
   const rerun = `gh run rerun ${runId ? runId : "<run-id>"} --repo ${repoNameWithOwner}`;
