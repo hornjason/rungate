@@ -489,3 +489,47 @@ describe("#4135: expansion and comment-first spellings", () => {
     expect(parseRepoSlug(`sudo ${CLOSE} 23 --repo a/b`, env)).toBe("a/b");
   });
 });
+
+/**
+ * #4697: a shell function definition that names no issue verb, and a path
+ * argument that holds the word `close`, close nothing and read `none`.
+ * Covers SC-1, SC-2, SC-3, SC-4 of issue #4697 (the issue names no spec).
+ */
+describe("#4697: a function definition and a path argument close nothing", () => {
+  const WORD = ["clos", "e"].join("");
+
+  test.each([
+    ["a function that lists a path, then is called", `f() { ls "$1"; }; f /tmp`],
+    ["a function that only reads an issue, then is called", `f() { gh api repos/o/r/issues/$1 --jq .state; }; f 5`],
+    ["a function never called", `f() { ls "$1"; }`],
+    ["a function keyword definition", `function f { ls "$1"; }; f /tmp`],
+    ["a definition with a space before the parentheses", `f () { ls "$1"; }; f /tmp`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  test.each([
+    ["a --body-file path holding the word", `gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
+    ["the same inside a subshell, with a label", `(cd /x/rungate && gh issue create --title 'x' --label 'engine' --body-file /x/ops/rg-${WORD}-guard-shell-function.md)`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  test.each([
+    ["a function whose body runs the close, called", `f() { ${CLOSE} 5 --repo o/r; }; f`],
+    ["a function whose body runs the close, never called", `f() { ${CLOSE} 5 --repo o/r; }`],
+    ["a function whose body hands its arguments to gh", `f() { gh issue "$@"; }; f ${WORD} 5 --repo o/r`],
+    ["a function that runs its arguments, called with a close", `f() { "$@"; }; f gh issue ${WORD} 5 --repo o/r`],
+    ["the same, the verb an expansion", `f() { "$@"; }; f gh issue $V 5 --repo o/r`],
+    ["the same, the verb spelled with quotes", `f() { "$@"; }; f gh issue c''lose 5 --repo o/r`],
+    ["a function that evals its argument, called with a quoted close", `f() { eval "$1"; }; f "g''h issue ${WORD} 5 --repo o/r"`],
+    ["a function beside a real close", `f() { ls; }; f; ${CLOSE} 5 --repo o/r`],
+    ["a path argument beside a real close", `gh issue create --body-file /x/rg-${WORD}-guard.md; ${CLOSE} 5 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  test("a function that runs a real close is vetted down to its target", () => {
+    expect(parseCloseTarget(`${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
+  });
+});
