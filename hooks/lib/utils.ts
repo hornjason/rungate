@@ -797,7 +797,7 @@ function onlyIdleAssignments(command: string): boolean {
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
     // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
     // runs what the substitution printed, with or without arguments.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || runsItsArguments(words));
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(runsItsArguments));
     let depth = 0;
     let end = -1;
     // Quote-aware: a paren in quotes or after a backslash is text, so it
