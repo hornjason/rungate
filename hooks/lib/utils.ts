@@ -910,7 +910,26 @@ function onlyIdleAssignments(command: string): boolean {
   }
 }
 
+/**
+ * #4593: the whole command is one `cat <<'TAG'` (or `<<"TAG"`) heredoc and its body,
+ * terminated by the first line that is exactly TAG, with nothing after it but
+ * whitespace. A quoted tag makes the body literal (no expansion), `cat` runs
+ * nothing it prints, and with no redirect, pipe, argument or later command there
+ * is no file or process to carry the text to a shell: the body is data.
+ * `cat > f <<'T'` is not this (a script written now is run by a later call),
+ * nor `<<-`, an unquoted tag, or any text after the terminator: they read as before.
+ */
+const INERT_CAT_HEREDOC_HEAD = /^\s*cat <<(['"])([A-Za-z_][A-Za-z0-9_]*)\1[ \t]*$/;
+function isInertCatHeredoc(command: string): boolean {
+  const lines = command.split("\n");
+  const head = INERT_CAT_HEREDOC_HEAD.exec(lines[0]);
+  if (!head) return false;
+  const end = lines.findIndex((line, i) => i > 0 && line === head[2]);
+  return end > 0 && lines.slice(end + 1).every(line => /^[ \t]*$/.test(line));
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
+  if (isInertCatHeredoc(command)) return { kind: "none" };
   command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
