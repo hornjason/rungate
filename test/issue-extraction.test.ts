@@ -301,7 +301,7 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
   });
 
   test("#4664: CRLF blockquote and heading id-led lines are unread too", () => {
-    const body = "## Success Criteria\r\n\r\n- [ ] SC-1: a\r\n> SC-2: check B\r\n#### SC-3: check C\r\n";
+    const body = "## Success Criteria\r\n\r\n- [ ] SC-1: a\r\n> SC-2: check B\r\n#### SC-3: check C\r";
     expect(extractSuccessCriteria(body).unread).toEqual(["> SC-2: check B", "#### SC-3: check C"]);
   });
 

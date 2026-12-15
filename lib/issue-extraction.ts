@@ -293,7 +293,7 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   // all-capitals prefix (`SC-`, `AC-`, `CRC-`) is an id; a capitalised word is prose.
   const quotedIdHead = /^\**[A-Z][A-Z0-9]*-[A-Z]*\d+(?:\.\d+)*\b/;
   const quotedIdDeclaration = /^[ \t]*\**[A-Z][A-Z0-9]*-[A-Z]*\d+(?:\.\d+)*\**[ \t]*[:\-–—]/;
-  for (const raw of section.split(/\r?\n/)) {
+  for (const raw of section.split("\n").map((l) => l.replace(/\r$/, ""))) {
     const lm = listLine.exec(raw);
     if (!lm) {
       // A non-list line is prose unless an id opens it and a colon or dash follows
