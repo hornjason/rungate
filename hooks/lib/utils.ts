@@ -487,8 +487,23 @@ function allPlainSettledGh(command: string, env: NodeJS.ProcessEnv): boolean {
   const commands = tokenizeShell(command);
   if (!commands || commands.length === 0) return false;
   const plain = (w: ShellWord | undefined, text: string) => w !== undefined && !w.meta && !w.quoted && w.text === text;
-  return commands.every(words => plain(words[0], "gh") && plain(words[1], "issue") &&
-    words[2] !== undefined && !words[2].meta && !words[2].quoted && words[2].text !== "close" && isSettledGh(words, env));
+  return commands.every(raw => {
+    // A closing brace ends a definition's body; a definition is its body's first command, and none may be named gh (#4728).
+    if (raw.length === 1 && !raw[0].quoted && raw[0].text === "}") return true;
+    let words = raw;
+    const def = functionDefinition(raw);
+    if (def) {
+      if (def.name === "gh") return false;
+      words = def.body;
+      for (let d = functionDefinition(words); d; d = functionDefinition(words)) {
+        if (d.name === "gh") return false;
+        words = d.body;
+      }
+      if (!words.length) return true;
+    }
+    return plain(words[0], "gh") && plain(words[1], "issue") &&
+      words[2] !== undefined && !words[2].meta && !words[2].quoted && words[2].text !== "close" && isSettledGh(words, env);
+  });
 }
 
 /** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
@@ -528,16 +543,110 @@ function isOpScript(words: ShellWord[], i: number): boolean {
     (words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
 }
 
+/**
+ * A function definition read as the command its body begins with (#4728): `f() { ls "$1"` is `ls "$1"`, and the `{` that
+ * opens the body is no command word. The forms `f() {`, `f () {`, `f(){`, `function f {` and `function f () {`, behind any
+ * `then`, `{`, `do` or `else`. The rest of a one-line body is the next commands of the line, each read as it stands. A
+ * name or a form this does not place (`$f() {`, a quoted name) is no definition and is read word for word, as before.
+ */
+function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord[] } | null {
+  let i = 0;
+  while (i < words.length && !words[i].quoted && SHELL_KEYWORDS.has(words[i].text)) i++;
+  let keyword = false;
+  if (!words[i]?.quoted && words[i]?.text === "function") { keyword = true; i++; }
+  const head = words[i];
+  if (!head || head.quoted) return null;
+  const NAME = "([A-Za-z_][A-Za-z0-9_.:@+-]*)";
+  let name: string;
+  let rest: string; // what follows the parentheses inside the same word
+  let next: number;
+  const glued = head.text.match(new RegExp(`^${NAME}\\(\\)(.*)$`, "s"));
+  const bare = head.text.match(new RegExp(`^${NAME}$`));
+  if (glued) {
+    [, name, rest] = glued;
+    next = i + 1;
+  } else if (bare) {
+    name = bare[1];
+    const a = words[i + 1];
+    const parens = a && !a.quoted ? a.text.match(/^\(\s*\)(.*)$/s) : null;
+    if (parens) { rest = parens[1]; next = i + 2; }
+    else if (a && !a.quoted && a.text === "(" && !words[i + 2]?.quoted && /^\)/.test(words[i + 2]?.text ?? "")) { rest = words[i + 2].text.slice(1); next = i + 3; }
+    else if (keyword) { rest = ""; next = i + 1; }
+    else return null;
+  } else return null;
+  // The body's opening: a `{` glued to the parentheses, or a word of its own.
+  const body = words.slice(next);
+  if (rest !== "" && rest !== "{") body.unshift(withText(head, rest));
+  else if (rest === "" && body[0]?.text === "{" && !body[0].quoted) body.shift();
+  return { name, body: body.filter(w => w.text !== "" || w.quoted) };
+}
+
+/** The index of the word a simple command runs: past its leading assignments, redirections, `time` and shell keywords. */
+function callHead(words: ShellWord[]): number {
+  let i = 0;
+  for (; i < words.length; i++) {
+    const w = words[i];
+    if (w.quoted) break;
+    if (REDIRECT.test(w.text)) { if (REDIRECT_NEEDS_TARGET.test(w.text)) i++; continue; }
+    if (ASSIGNMENT.test(w.text) || SHELL_KEYWORDS.has(w.text) || w.text === "time") continue;
+    break;
+  }
+  return i;
+}
+
+/** Each name a command line defines as a function, with the command its body begins with. Nested definitions count. */
+function definedFunctions(commands: ShellWord[][]): Map<string, ShellWord[]> {
+  const funcs = new Map<string, ShellWord[]>();
+  for (const words of commands) {
+    for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) funcs.set(d.name, d.body);
+  }
+  return funcs;
+}
+
+/**
+ * A call of a function the line defines, read as its body followed by its arguments, so a close that the
+ * arguments complete (`f() { gh; }; f issue close 5`) is spelled in the words. A body that hands its
+ * arguments on (an expansion as head, a wrapper or a runner) runs them: each suffix of the arguments is
+ * a command too, which finds a close at a later argument (`f -x gh issue $V 5`). A function called from a
+ * body is expanded in turn, once each.
+ */
+function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>): ShellWord[][] {
+  const out: ShellWord[][] = [];
+  const seen = new Set<string>();
+  let cur = words;
+  for (;;) {
+    const at = callHead(cur);
+    const body = cur[at] ? funcs.get(cur[at].text) : undefined;
+    if (!body || seen.has(cur[at].text)) break;
+    seen.add(cur[at].text);
+    const args = cur.slice(at + 1);
+    const head = body.find(w => !ASSIGNMENT.test(w.text));
+    if (head && (head.meta || WRAPPERS.has(baseOf(head)) || RUNNERS.has(baseOf(head)))) {
+      for (let k = 0; k < args.length; k++) out.push(args.slice(k));
+    }
+    cur = [...body, ...args];
+    out.push(cur);
+  }
+  return out;
+}
+
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean): boolean {
   const commands = tokenizeShell(src, true) ?? [];
-  for (const words of commands) {
+  const funcs = definedFunctions(commands);
+  for (const raw of commands) {
+    // A definition is read as its body's first command; a call of one, as that body with its arguments.
+    let words = raw;
+    for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
+    const calls = words === raw && funcs.size ? functionCalls(raw, funcs) : [];
+    for (const call of calls) if (commandMentionsClose(call, runs, depth)) return true;
     if (skip?.(words)) continue;
     if (commandMentionsClose(words, runs, depth)) return true;
     // A string argument is a command only to a command that runs it. `echo`,
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
-    const inner = runs && runsItsArguments(words);
+    // A call of a function whose body runs what it is given is such a command.
+    const inner = runs && (runsItsArguments(words) || calls.some(runsItsArguments));
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -723,9 +832,10 @@ function collectCloses(
   const out = { closes: [] as CloseRead[], unresolved: 0, others: 0 };
   const commands = tokenizeShell(src);
   if (!commands) return { ...out, problem: "its quoting could not be read — run the close on its own" };
+  const funcs = definedFunctions(commands);
   for (const raw of commands) {
     // Leading assignments and redirections are not the command.
-    const words: ShellWord[] = [];
+    let words: ShellWord[] = [];
     let atHead = true;
     for (let i = 0; i < raw.length; i++) {
       const w = raw[i];
@@ -756,6 +866,26 @@ function collectCloses(
         if (["-C", "--chdir", "-P", "--path", "-u", "--unset"].includes(words[i].text)) i++;
       }
       words.splice(0, i);
+    }
+    if (!words.length) continue;
+    // A function definition is read as the command its body begins with (#4728), so a body that names no issue
+    // verb is no refusal. A body that closes is not a close: nothing runs until the call, so it is unresolved.
+    // A body that is a shell or github-op is left as the definition's own words, refused as before.
+    let defined = false;
+    const def = functionDefinition(words);
+    if (def) {
+      let body = def.body;
+      // A function named gh changes what a later `gh issue close` runs: the line is not read past it.
+      if (def.name === "gh") out.unresolved++;
+      for (let d = functionDefinition(body); d; d = functionDefinition(body)) {
+        if (d.name === "gh") out.unresolved++;
+        body = d.body;
+      }
+      if (!body.length) continue;
+      if (!SHELLS.has(baseOf(body[0])) && !body.some((_, i) => isOpScript(body, i))) { words = body; defined = true; }
+    } else if (funcs.size && functionCalls(words, funcs).some(call => commandMentionsClose(call, true, 0))) {
+      // A call of a function defined on this line: its body with its arguments spells a close this reader cannot place.
+      out.unresolved++;
     }
     if (!words.length) continue;
     const base = words[0].text.split("/").pop() ?? "";
@@ -790,7 +920,10 @@ function collectCloses(
       if (op >= 0 && words[op + 1]?.text === "issue-update") read = readOpClose(words, op);
     }
     if (read.kind === "ambiguous") return { ...out, problem: read.reason };
-    if (read.kind === "close") { out.closes.push(read); continue; }
+    if (read.kind === "close") {
+      if (defined) out.unresolved++; else out.closes.push(read);
+      continue;
+    }
     // `gh issue <verb other than close>`: a `close` in a path or a flag value is no verb (#4697), so the joined
     // text is not tested for one. A substitution or an expansion in its words is still read.
     const settled = base === "gh" && read.kind === "other" && read.settled === true;
