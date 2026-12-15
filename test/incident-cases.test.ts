@@ -37,6 +37,7 @@ import {
   type IncidentCase,
   type LabelPopulation,
 } from "../lib/incident-cases";
+import { trusting } from "./helpers/incident-case-records";
 import {
   LABELS,
   LIVE_SOURCES,
@@ -80,12 +81,12 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
   });
 
   test("a file that is not JSON is refused", () => {
-    const r = parseIncidentCases("{ cases: [");
+    const r = trusting("{ cases: [");
     expect(r.reading).toBe("REFUSED");
   });
 
   test("{} is refused: no `cases` array is a different fact from an empty one", () => {
-    const r = parseIncidentCases("{}");
+    const r = trusting("{}");
     expect(r.reading).toBe("REFUSED");
     if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("cases");
   });
@@ -95,7 +96,7 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
     test(`a row with no ${field} refuses the whole set, naming the row and the field`, () => {
       const broken = row();
       delete broken[field];
-      const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), broken));
+      const r = trusting(setOf(row({ confirmedBy: "a person" }), broken));
       expect(r.reading, `a set with a row missing ${field} was read`).toBe("REFUSED");
       if (r.reading === "REFUSED") {
         expect(r.problems.join("\n")).toContain("row 2");
@@ -115,17 +116,17 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
   ];
   for (const [what, over] of bad) {
     test(`${what} is refused`, () => {
-      expect(parseIncidentCases(setOf(row(over))).reading).toBe("REFUSED");
+      expect(trusting(setOf(row(over))).reading).toBe("REFUSED");
     });
   }
 
   // #3237: `issue` is optional, so an absent one keeps every existing row
   // valid, but a PRESENT one that names no issue refuses the set.
   test("a row with no issue field is read, so the rows already in the set keep their meaning", () => {
-    expect(parseIncidentCases(setOf(row())).reading).toBe("UNMEASURED");
+    expect(trusting(setOf(row())).reading).toBe("UNMEASURED");
   });
   test("a row naming an issue is read", () => {
-    expect(parseIncidentCases(setOf(row({ issue: 7 }))).reading).toBe("UNMEASURED");
+    expect(trusting(setOf(row({ issue: 7 }))).reading).toBe("UNMEASURED");
   });
   const badIssues: [string, unknown][] = [
     ["zero", 0],
@@ -136,7 +137,7 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
   ];
   for (const [what, issue] of badIssues) {
     test(`an issue that is ${what} refuses the set, naming the row and the field`, () => {
-      const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), row({ issue, fixedBy: 141 })));
+      const r = trusting(setOf(row({ confirmedBy: "a person" }), row({ issue, fixedBy: 141 })));
       expect(r.reading, `an issue of ${what} was read`).toBe("REFUSED");
       if (r.reading === "REFUSED") {
         expect(r.problems.join("\n")).toContain("row 2");
@@ -148,7 +149,7 @@ describe("#1658: the case set reader refuses what it cannot fully read", () => {
 
 describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass", () => {
   test("an empty set is UNMEASURED", () => {
-    const r = parseIncidentCases(setOf());
+    const r = trusting(setOf());
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") {
       expect(r.rows.length).toBe(0);
@@ -157,7 +158,7 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
   });
 
   test("rows nobody has confirmed are UNMEASURED, and still counted", () => {
-    const r = parseIncidentCases(setOf(row(), row({ fixedBy: 141 })));
+    const r = trusting(setOf(row(), row({ fixedBy: 141 })));
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") {
       expect(r.rows.length).toBe(2);
@@ -166,7 +167,7 @@ describe("#1658: a set with no confirmed row is UNMEASURED, never an empty pass"
   });
 
   test("one confirmed row makes the set MEASURED, and only that row is scorable", () => {
-    const r = parseIncidentCases(setOf(row({ confirmedBy: "a person" }), row({ fixedBy: 141 })));
+    const r = trusting(setOf(row({ confirmedBy: "a person" }), row({ fixedBy: 141 })));
     expect(r.reading).toBe("MEASURED");
     if (r.reading !== "REFUSED") {
       expect(r.rows.length).toBe(2);
@@ -264,7 +265,7 @@ describe("#3230: two rows for one incident refuse the set, so no case is scored 
   // their multiplicity, so a row entered twice weights its case double.
   // One incident is one causing pull request undone by one fixing one.
   const problems = (text: string): string => {
-    const r = parseIncidentCases(text);
+    const r = trusting(text);
     expect(r.reading, "a set holding one incident twice was read").toBe("REFUSED");
     return r.reading === "REFUSED" ? r.problems.join("\n") : "";
   };
@@ -306,14 +307,14 @@ describe("#3230: two rows for one incident refuse the set, so no case is scored 
 
   test("one cause fixed by two pull requests is two incidents", () => {
     // A fix that refuses on causedBy alone fails this.
-    const r = parseIncidentCases(setOf(row(), row({ fixedBy: 141, where: ["lib/tree.ts"] })));
+    const r = trusting(setOf(row(), row({ fixedBy: 141, where: ["lib/tree.ts"] })));
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") expect(r.rows.length).toBe(2);
   });
 
   test("one fix for two causes is two incidents", () => {
     // A fix that refuses on fixedBy alone fails this.
-    const r = parseIncidentCases(setOf(row(), row({ causedBy: 102 })));
+    const r = trusting(setOf(row(), row({ causedBy: 102 })));
     expect(r.reading).toBe("UNMEASURED");
     if (r.reading !== "REFUSED") expect(r.rows.length).toBe(2);
   });
@@ -1042,6 +1043,42 @@ describe("#4087: the production reader refuses a confirmed row its record does n
     const r = readIncidentCases(d);
     expect(r.reading).toBe("REFUSED");
     if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("has no record");
+  });
+});
+
+describe("#4559: every reader of the set runs the confirmation check", () => {
+  const confirmedSet = setOf(row({ confirmedBy: "hornjason" }));
+  const good = { causedBy: 101, fixedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+
+  test("CRC-M1: parseIncidentCases refuses a confirmed row with no matching record, and takes a proved one", () => {
+    const refused = parseIncidentCases(confirmedSet, []);
+    expect(refused.reading).toBe("REFUSED");
+    if (refused.reading === "REFUSED") expect(refused.problems.join("\n")).toContain("has no record");
+    expect(parseIncidentCases(confirmedSet, [good]).reading).toBe("MEASURED");
+  });
+
+  test("an agent-authored record is refused through parseIncidentCases, not only through readIncidentCases", () => {
+    const r = parseIncidentCases(confirmedSet, [{ ...good, authorLogin: "rungate-bot" }]);
+    expect(r.reading).toBe("REFUSED");
+  });
+
+  test("records that could not be read: REFUSED when the file is wrong, UNMEASURED when it is not there, never MEASURED", () => {
+    const wrong = parseIncidentCases(confirmedSet, { problem: "records file is not JSON" });
+    expect(wrong.reading).toBe("REFUSED");
+    const absent = parseIncidentCases(confirmedSet, { problem: "records file is absent at that commit", unmeasured: true });
+    expect(absent.reading).toBe("UNMEASURED");
+    if (absent.reading === "UNMEASURED") {
+      expect(absent.why).toContain("absent at that commit");
+      expect(absent.confirmed).toEqual([]);
+    }
+  });
+
+  test("a set with no confirmed row has nothing to prove, so unreadable records change nothing", () => {
+    expect(parseIncidentCases(setOf(row()), { problem: "gone" }).reading).toBe("UNMEASURED");
+  });
+
+  test("a set that is itself refused stays refused whatever the records say", () => {
+    expect(parseIncidentCases("{}", [good]).reading).toBe("REFUSED");
   });
 });
 
