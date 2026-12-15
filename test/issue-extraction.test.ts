@@ -205,6 +205,13 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(isPlaceholder("the <strong>tag</strong> renders")).toBe(false);
   });
 
+  test("stripCodeBlocks: an indented checkbox after a blank line inside a list is kept, and a paragraph ends the list", () => {
+    const kept = stripCodeBlocks("- [ ] SC-1: a\n\n    - [ ] SC-2: b");
+    expect(kept).toContain("SC-2: b");
+    const code = stripCodeBlocks("- [ ] SC-1: a\n\ntext\n\n    - [ ] SC-9: code");
+    expect(code).not.toContain("SC-9");
+  });
+
   test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
     expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
     expect(criterionEntry("SC-12: plain").id).toBe("SC-12");

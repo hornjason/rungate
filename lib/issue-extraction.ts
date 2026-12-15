@@ -164,7 +164,8 @@ export function stripCodeBlocks(body: string): string {
     }
 
     if (line.trim() === "") {
-      inList = false;
+      // A blank line does not close a list: an indented item after one is still
+      // nested (CommonMark). Only a non-indented, non-list line does (below).
       out.push(line);
       continue;
     }
@@ -184,6 +185,7 @@ export function stripCodeBlocks(body: string): string {
       continue;
     }
 
+    if (!/^\s/.test(line)) inList = false;
     out.push(line);
   }
 
