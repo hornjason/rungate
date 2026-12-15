@@ -18,6 +18,7 @@ import {
   AI_REVIEW_CARRY_PATH_VAR,
   AI_REVIEW_CHANGED_FILES_PATH_VAR,
   AI_REVIEW_CITED_FILES_BASENAME,
+  AI_REVIEW_SCOPE_FILES_BASENAME,
   AI_REVIEW_CONFINE_DENY_OUTPUT,
   AI_REVIEW_CONFINE_STEP_ID,
   AI_REVIEW_INTENT_BASENAME,
@@ -37,6 +38,9 @@ function sh(cwd: string, cmd: string): void {
 
 interface Run {
   deny: string;
+  /** The list as written: a top-level rule is `Read(//<checkout>/…)`, never `Read(./…)` (#4647). `deny` reads it back as `./` so the rows below stay about WHICH paths are refused. */
+  rawDeny: string;
+  repo: string;
   stderr: string;
   stdout: string;
   code: number;
@@ -52,7 +56,9 @@ function runConfine(opts: {
   intent?: string | null;
   /** A cited-file list an earlier attempt left in the prepare directory. */
   staleCited?: string | null;
-}): Run & { cited: string | null } {
+  /** GITHUB_WORKSPACE as the runner sets it; absent, the step reads its own directory. */
+  workspace?: string;
+}): Run & { cited: string | null; scopeFiles: string | null } {
   const root = mkdtempSync(join(tmpdir(), "confine-"));
   try {
     const repo = join(root, "repo");
@@ -67,6 +73,9 @@ function runConfine(opts: {
     const out = join(root, "output");
     writeFileSync(out, "");
     const env: Record<string, string> = { PATH: process.env.PATH ?? "", GITHUB_OUTPUT: out, RUNNER_TEMP: root };
+    // The runner sets it; defaulting to the checkout keeps the `//<repo>/` remap below
+    // exact where tmpdir() is a symlink (macOS), which `pwd -P` would otherwise resolve.
+    env.GITHUB_WORKSPACE = opts.workspace ?? repo;
     if (opts.scope !== null) {
       const carry = join(root, "carry.txt");
       const lines = [`review_scope=${opts.scope}`, ...(opts.carried ?? [])];
@@ -84,18 +93,23 @@ function runConfine(opts: {
       env[AI_REVIEW_INTENT_PATH_VAR] = it;
     }
     const citedPath = join(root, AI_REVIEW_CITED_FILES_BASENAME);
+    const scopePath = join(root, AI_REVIEW_SCOPE_FILES_BASENAME);
     if (opts.staleCited != null) writeFileSync(citedPath, opts.staleCited);
     // GitHub runs every step as `bash -e {0}`: drive the same shell, so a pipeline
     // that exits 1 on an empty match (grep) aborts here as it would there.
     const r = Bun.spawnSync(["bash", "-e", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
     const o = readFileSync(out, "utf8");
     const m = o.match(new RegExp(`^${AI_REVIEW_CONFINE_DENY_OUTPUT}=(.*)$`, "m"));
+    const rawDeny = m ? m[1] : "<<no output>>";
     return {
-      deny: m ? m[1] : "<<no output>>",
+      deny: rawDeny.split(`Read(//${repo.slice(1)}/`).join("Read(./"),
+      rawDeny,
+      repo,
       stderr: r.stderr.toString(),
       stdout: r.stdout.toString(),
       code: r.exitCode,
       cited: existsSync(citedPath) ? readFileSync(citedPath, "utf8") : null,
+      scopeFiles: existsSync(scopePath) ? readFileSync(scopePath, "utf8") : null,
     };
   } finally {
     rmSync(root, { recursive: true, force: true });
@@ -182,6 +196,10 @@ describe("CRC-N2 confine step: a diff round's reads", () => {
     expect(d).toContain("Read(./dir/d.ts)");
     expect(d).toContain("Read(./b.ts)");
     expect(r.cited?.split("\n").filter(Boolean).sort()).toEqual(["dir/c.ts", "other/e.ts"]);
+    // #4647: the whole kept scope is written for the persist step: changed, cited and conventions files
+    const kept = r.scopeFiles?.split("\n").filter(Boolean) ?? [];
+    expect(kept).toEqual(expect.arrayContaining(["a.ts", "dir/c.ts", "other/e.ts"]));
+    expect(kept).not.toContain("b.ts");
   });
 
   test("a cited path that is not tracked adds nothing", () => {
@@ -317,5 +335,80 @@ describe("CRC-N2 confine step: wiring", () => {
     // an em dash in the script would be matched as six ASCII characters.
     expect(/^[\x00-\x7f]*$/.test(buildConfineScript())).toBe(true);
     expect(buildConfineScript()).not.toContain("\\u");
+  });
+});
+
+/**
+ * #4647: the rule list must leave every scope file readable.
+ *
+ * Read on 2026-12-15 with Claude Code 2.1.337 (the reproduction is on the
+ * issue): a `./`-relative `Read` rule of ONE path segment, `./lib/**` or
+ * `./README.md`, matches at ANY depth, so it also refused `hooks/lib/utils.ts`
+ * and `sub/README.md`. A rule of two or more segments is anchored, and the
+ * `//<checkout>/…` form anchors a one-segment rule. PR #4643's round 3 carried
+ * `Read(./lib/**)` and could not read `hooks/lib/utils.ts`, the file it was
+ * there to review. `cliRefuses` is that matcher, written down from the
+ * reproduction: the CLI itself needs a model call, so it is not run here.
+ */
+function cliRefuses(rule: string, repo: string, rel: string): boolean {
+  const m = rule.match(/^Read\((.*)\)$/);
+  if (!m) return false;
+  let body = m[1];
+  const dir = body.endsWith("/**");
+  if (dir) body = body.slice(0, -3);
+  if (body.startsWith("//")) {
+    const abs = join(repo, rel);
+    return dir ? abs.startsWith(body.slice(1) + "/") : abs === body.slice(1);
+  }
+  if (!body.startsWith("./")) return false;
+  body = body.slice(2);
+  const parts = rel.split("/");
+  if (!body.includes("/")) return dir ? parts.slice(0, -1).includes(body) : parts[parts.length - 1] === body;
+  return dir ? rel.startsWith(body + "/") : rel === body;
+}
+
+describe("#4647: a scope file is never refused by a rule that matches at any depth", () => {
+  const files = [
+    "lib/x.ts",
+    "README.md",
+    "hooks/lib/utils.ts",
+    "hooks/lib/paths.ts",
+    "hooks/lib/comment-template.ts",
+    "docs/README.md",
+    "other/y.ts",
+  ];
+  const changed = ["hooks/lib/utils.ts", "docs/README.md"];
+
+  test("no generated rule refuses a scope file, and the rules still refuse what is out of scope", () => {
+    const r = runConfine({ scope: "diff", changed, files });
+    expect(r.code).toBe(0);
+    const d = rules(r.rawDeny);
+    for (const f of changed) {
+      expect(d.filter(x => cliRefuses(x, r.repo, f)), `rules refusing ${f}`).toEqual([]);
+    }
+    // not vacuous: the siblings and the top-level twins are refused
+    for (const f of ["lib/x.ts", "README.md", "hooks/lib/paths.ts", "hooks/lib/comment-template.ts", "other/y.ts"]) {
+      expect(d.some(x => cliRefuses(x, r.repo, f)), `a rule refusing ${f}`).toBe(true);
+    }
+  });
+
+  test("a rule of one path segment is written as an absolute path and none is `./`-relative", () => {
+    const r = runConfine({ scope: "diff", changed, files });
+    const d = rules(r.rawDeny);
+    const abs = `Read(/${r.repo}`;
+    expect(d).toContain(`${abs}/lib/**)`);
+    expect(d).toContain(`${abs}/README.md)`);
+    expect(d).toContain("Read(./other/**)".replace("./", `/${r.repo}/`));
+    expect(d).toContain("Read(./hooks/lib/paths.ts)");
+    const oneSegment = d.filter(x => x.startsWith("Read(./") && !x.slice(7, -1).replace(/\/\*\*$/, "").includes("/"));
+    // `.git/**` is the one `./` one-segment rule: no tracked file sits under a nested .git
+    expect(oneSegment).toEqual(["Read(./.git/**)"]);
+  });
+
+  test("a checkout path a rule cannot spell leaves the round unconfined, said aloud", () => {
+    const r = runConfine({ scope: "diff", changed, files, workspace: "/tmp/has space" });
+    expect(r.code).toBe(0);
+    expect(r.deny).toBe("");
+    expect(r.stderr).toContain("NOT confined");
   });
 });
