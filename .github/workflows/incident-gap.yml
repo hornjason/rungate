@@ -28,12 +28,14 @@ on:
     paths:
       - "evals/incident-cases/**"
       - "scripts/incident-confirmations-check.ts"
+      - "lib/incident-cases.ts"
+      - ".github/workflows/incident-gap.yml"
 
 permissions:
   contents: read
 
 concurrency:
-  group: incident-gap
+  group: incident-gap-${{ github.event.pull_request.number || 'daily' }}
   cancel-in-progress: false
 
 jobs:

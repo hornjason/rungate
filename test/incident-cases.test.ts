@@ -1131,10 +1131,14 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     expect(run(tempDir(), () => live()).code).toBe(UNMEASURED_EXIT);
   });
 
+  test("a recorded sha that is not a full 40-character one is UNMEASURED, not a misleading drift", () => {
+    expect(run(projectWith([recorded({ commit: "619b03b" })]), () => live({ commit: "619b03b" })).code).toBe(UNMEASURED_EXIT);
+  });
+
   test("a live commit sha that is not the recorded one is drift", () => {
     const r = run(projectWith([recorded()]), () => live({ commit: "0".repeat(40) }));
     expect(r.code).toBe(DRIFT_EXIT);
-    expect(r.err).toContain("commit");
+    expect(r.err).toContain("619b03ba: commit is");
   });
 
   test("the committed record for 619b03ba is the one the check reads", () => {
@@ -1149,6 +1153,10 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     const doc = Bun.YAML.parse(readFileSync(join(ROOT, ".github/workflows/incident-gap.yml"), "utf-8")) as any;
     expect(doc.on.pull_request?.paths).toContain("evals/incident-cases/**");
     const steps: any[] = Object.values<any>(doc.jobs).flatMap(j => j.steps);
+    const job = Object.values<any>(doc.jobs).find(j => (j.steps as any[]).some(s => typeof s.run === "string" && s.run.includes("scripts/incident-confirmations-check.ts")));
+    expect(job, "no job runs the confirmations check").toBeDefined();
+    // The job must run on a pull request: an `if:` that excludes it, or names only the schedule, would leave the check dark.
+    expect([undefined, "github.event_name != 'schedule'"]).toContain(job.if);
     const step = steps.find(s => typeof s.run === "string" && s.run.includes("scripts/incident-confirmations-check.ts"));
     expect(step, "no step runs the confirmations check").toBeDefined();
     expect(String(step.run)).not.toContain("continue-on-error");

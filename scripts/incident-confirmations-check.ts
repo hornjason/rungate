@@ -97,7 +97,7 @@ export function main(argv: string[] = [], root: string = process.cwd(), run: Run
     const parsed = JSON.parse(readFileSync(join(base, CONFIRMATIONS_PATH), "utf-8")) as { confirmations?: unknown };
     if (!Array.isArray(parsed.confirmations)) throw new Error("no `confirmations` array");
     recorded = parsed.confirmations as Reading[];
-    if (recorded.some(r => typeof r !== "object" || r === null || typeof r.commit !== "string" || !/^[0-9a-f]{7,40}$/.test(r.commit))) throw new Error("a record has no hex commit");
+    if (recorded.some(r => typeof r !== "object" || r === null || typeof r.commit !== "string" || !/^[0-9a-f]{40}$/.test(r.commit))) throw new Error("a record has no full 40-character commit sha");
   } catch (e) {
     console.error(`incident-confirmations-check: UNMEASURED — ${CONFIRMATIONS_PATH} could not be read (${(e as Error).message}). Nothing was compared.`);
     return UNMEASURED_EXIT;
