@@ -716,7 +716,11 @@ function collectCloses(
         if (REDIRECT_NEEDS_TARGET.test(w.text)) i++;
         continue;
       }
-      if (atHead && ASSIGNMENT.test(w.text)) continue; // `NAME="a b"` is one word and still an assignment
+      if (atHead && ASSIGNMENT.test(w.text)) {
+        // `NAME="a b"` is one word and still an assignment; a substitution in its value is a command this reader cannot place.
+        if (w.meta && /\$\(.*\)|`/.test(w.text) && !onlyIdleAssignments(w.text)) out.unresolved++;
+        continue;
+      }
       atHead = false;
       words.push(w);
     }
@@ -909,6 +913,23 @@ function shellRunsBuiltText(command: string): boolean {
   });
 }
 
+/** `L=$(printf ...); $L`: a bare expansion head whose variable a substitution assigned runs text the source never spells (#4135). */
+function runsAssignedSubstitution(command: string): boolean {
+  if (!/\$\(|`/.test(command)) return false;
+  const commands = tokenizeShell(command, true) ?? [];
+  const assigned = new Set<string>();
+  for (const words of commands) for (const w of words) {
+    const m = w.text.match(/^([A-Za-z_][A-Za-z0-9_]*)=.*(?:\$\(|`)/);
+    if (m) assigned.add(m[1]);
+  }
+  if (!assigned.size) return false;
+  return commands.some(words => {
+    const head = headCommands(words)[0]?.[0];
+    const name = head?.meta ? head.text.match(/^"?\$\{?([A-Za-z_][A-Za-z0-9_]*)\}?"?$/)?.[1] : undefined;
+    return !!name && assigned.has(name);
+  });
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
@@ -922,6 +943,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   // steps the guard aside for a close that runs.
   // Before every `none`, the comment skip's too: text a shell reads from stdin is never a literal close.
   if (shellRunsBuiltText(command)) return { kind: "ambiguous", reason: "a shell runs text this command prints, which the guard cannot read — run the close on its own" };
+  if (runsAssignedSubstitution(command)) return { kind: "ambiguous", reason: "a command runs the output of a substitution the guard cannot read — run the close on its own" };
   if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(command, 0)) return { kind: "none" };
 
   const ambiguous = (reason: string): CloseTarget => ({ kind: "ambiguous", reason });

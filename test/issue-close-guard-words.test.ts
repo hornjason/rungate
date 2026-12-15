@@ -477,6 +477,14 @@ describe("#4135: expansion and comment-first spellings", () => {
   });
 
   test.each([
+    ["a quoted assignment holding a close beside a comment", `L="$(gh issue close 5 --repo a/b)"; gh issue comment 3 --body x`],
+    ["a printf-built close run through a bare expansion head", `L=$(printf 'gh iss%s clo%s 5' ue se); $L`],
+    ["the same, quoted head", `L=$(printf 'gh iss%s clo%s 5' ue se); "$L"`],
+  ])("%s is refused (#4135 round 1)", (_label, command) => {
+    for (const skip of [false, true]) expect(parseCloseTarget(command, env, skip).kind).toBe("ambiguous");
+  });
+
+  test.each([
     ["a shell script file", `bash ./build.sh`],
     ["cat into a shell", `cat install.sh | bash`],
     ["echo of plain text into a shell", `echo hi | sudo sh`],
