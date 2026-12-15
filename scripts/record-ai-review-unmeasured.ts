@@ -75,14 +75,23 @@ import {
 } from "../lib/ai-review-unmeasured.ts";
 import {
   AI_REVIEW_LEDGER_ABSENT,
+  AI_REVIEW_LEDGER_BOT_LOGIN_NAME,
   AI_REVIEW_LEDGER_READ,
   AI_REVIEW_LEDGER_ROUNDS_KEY,
+  ledgerPartBodies,
+  ledgerPartOf,
+  ledgerPartsDeclared,
   ledgerUnreadable,
   readLedger,
   selectLedgerComment,
+  splitLedgerBodies,
   type LedgerCandidate,
   type LedgerSelection,
 } from "../lib/ai-review-rounds.ts";
+import {
+  AI_REVIEW_LEDGER_MAX_BODY,
+  AI_REVIEW_LEDGER_PART_CHUNK_BYTES,
+} from "../lib/scaffold/ai-review-step.ts";
 
 /** One exported exit code, so there is a single refusal path to mutate. */
 export const RECORD_UNMEASURED_FAILED = 1;
@@ -187,7 +196,16 @@ function resolvePullRequests(args: Args): number[] | { error: string } {
  * function's job is to produce candidates and to keep a failed read from
  * reading as an absent ledger.
  */
-function ledgerComment(repo: string, pr: number): LedgerSelection {
+function ledgerComment(
+  repo: string,
+  pr: number,
+): { selection: LedgerSelection; comments: LedgerCandidate[] } {
+  const none: LedgerCandidate[] = [];
+  const selection = ledgerSelection(repo, pr, none);
+  return { selection, comments: none };
+}
+
+function ledgerSelection(repo: string, pr: number, listOut: LedgerCandidate[]): LedgerSelection {
   const r = gh([
     "api", "--paginate", `repos/${repo}/issues/${pr}/comments`,
     // `?  // null` on both author fields, not a bare `.user.login`. A
@@ -221,6 +239,7 @@ function ledgerComment(repo: string, pr: number): LedgerSelection {
       unparseable++;
     }
   }
+  listOut.push(...candidates);
   const selection = selectLedgerComment(candidates);
   if (unparseable > 0 && selection.status === AI_REVIEW_LEDGER_ABSENT) {
     // A partial list that held no ledger is not a list that held no ledger.
@@ -261,6 +280,113 @@ function fetchJobLog(repo: string, run: unknown, attempt: unknown): JobLogReadin
   return { status: AI_REVIEW_JOB_LOG_READ, text: r.stdout };
 }
 
+/** One API write the recorder makes to a pull request's ledger comments. */
+export type LedgerWrite =
+  | { method: "PATCH"; id: number; body: string }
+  | { method: "POST"; body: string }
+  | { method: "DELETE"; id: number };
+
+function isContinuation(c: LedgerCandidate): boolean {
+  return (
+    c.type === "Bot" && c.login === AI_REVIEW_LEDGER_BOT_LOGIN_NAME && ledgerPartOf(c.body) !== null
+  );
+}
+
+/**
+ * The writes that put `nextBody` (the whole ledger, one-comment shape, rounds
+ * annotated) on the pull request, in the persist step's order, or why not.
+ *
+ * A one-comment ledger whose body fits is ONE PATCH. A ledger that was split,
+ * or whose body is over `AI_REVIEW_LEDGER_MAX_BODY`, is written across parts:
+ *  1. continuations of a total that is not the ledger's (orphans of an earlier
+ *     failed write) are deleted;
+ *  2. the new continuations are POSTed, under a total the old ledger does not
+ *     declare, so no reader finds a part of the new beside the old;
+ *  3. the ledger comment is PATCHed last, which flips the reader to the new;
+ *  4. the old continuations are deleted.
+ * Before anything is sent, the comment list as it would stand after EACH write
+ * is read back through `selectLedgerComment` and `readLedger`, and must hold
+ * the rounds `nextBody` holds: a plan no reader can read whole is not sent.
+ */
+export function ledgerWrites(
+  comments: readonly LedgerCandidate[],
+  selected: { id: number; body: string },
+  nextBody: string,
+): { writes: LedgerWrite[] } | { error: string } {
+  const raw = comments.find(c => c.id === selected.id);
+  const oldTotal = (raw === undefined ? null : ledgerPartsDeclared(raw.body)) ?? 0;
+  const fits = Buffer.byteLength(nextBody, "utf8") <= AI_REVIEW_LEDGER_MAX_BODY;
+  if (oldTotal === 0 && fits) {
+    return { writes: [{ method: "PATCH", id: selected.id, body: nextBody }] };
+  }
+
+  const open = nextBody.indexOf("\n```json\n");
+  const close = open === -1 ? -1 : nextBody.indexOf("\n```", open + "\n```json\n".length);
+  if (open === -1 || close === -1) return { error: "the rewritten ledger's json block could not be located" };
+  const chunks = splitLedgerBodies(
+    nextBody.slice(open + "\n```json\n".length, close),
+    AI_REVIEW_LEDGER_PART_CHUNK_BYTES,
+    oldTotal === 0 ? null : oldTotal,
+  );
+  if (chunks === null) return { error: "the ledger could not be cut into parts" };
+  const bodies = ledgerPartBodies(nextBody, chunks);
+  if (bodies === null) return { error: "the ledger's parts could not be built" };
+  const tooBig = bodies.findIndex(b => Buffer.byteLength(b, "utf8") > AI_REVIEW_LEDGER_MAX_BODY);
+  if (tooBig !== -1) return { error: `part ${tooBig + 1} of ${bodies.length} is over ${AI_REVIEW_LEDGER_MAX_BODY} bytes` };
+
+  const continuations = comments.filter(isContinuation);
+  const writes: LedgerWrite[] = [];
+  for (const c of continuations) {
+    if (ledgerPartOf(c.body)?.total !== oldTotal) writes.push({ method: "DELETE", id: c.id as number });
+  }
+  for (let k = 2; k <= bodies.length; k++) writes.push({ method: "POST", body: bodies[k - 1] });
+  writes.push({ method: "PATCH", id: selected.id, body: bodies[0] });
+  for (const c of continuations) {
+    if (ledgerPartOf(c.body)?.total === oldTotal) writes.push({ method: "DELETE", id: c.id as number });
+  }
+
+  // Replay, one write at a time: the ledger reads whole after each.
+  const want = readLedger(nextBody);
+  if (want.status !== AI_REVIEW_LEDGER_READ) return { error: "the rewritten ledger does not read" };
+  const wantRounds = JSON.stringify(want.rounds);
+  let list: LedgerCandidate[] = comments.map(c => ({ ...c }));
+  let nextId = Math.max(0, ...comments.map(c => (typeof c.id === "number" ? c.id : 0))) + 1;
+  // Before the PATCH the reader must still find the old ledger whole; from it on, the new.
+  const was = readLedger(selected.body);
+  if (was.status !== AI_REVIEW_LEDGER_READ) return { error: "the ledger being replaced does not read" };
+  const wasRounds = JSON.stringify(was.rounds);
+  let flipped = false;
+  for (const [i, w] of writes.entries()) {
+    if (w.method === "DELETE") list = list.filter(c => c.id !== w.id);
+    else if (w.method === "POST") {
+      list.push({ id: nextId++, body: w.body, login: AI_REVIEW_LEDGER_BOT_LOGIN_NAME, type: "Bot" });
+    } else {
+      list = list.map(c => (c.id === w.id ? { ...c, body: w.body } : c));
+      flipped = true;
+    }
+    const where = `write ${i + 1} of ${writes.length} (${w.method})`;
+    const sel = selectLedgerComment(list);
+    if (sel.status !== AI_REVIEW_LEDGER_READ) {
+      return { error: `after ${where} the ledger would not read whole (${sel.status})` };
+    }
+    const got = readLedger(sel.comment.body);
+    if (got.status !== AI_REVIEW_LEDGER_READ || JSON.stringify(got.rounds) !== (flipped ? wantRounds : wasRounds)) {
+      return { error: `after ${where} the ledger would not read as the rounds it holds` };
+    }
+  }
+  return { writes };
+}
+
+function runWrite(repo: string, pr: number, w: LedgerWrite) {
+  if (w.method === "POST") {
+    return gh(["api", "--method", "POST", `repos/${repo}/issues/${pr}/comments`, "-f", `body=${w.body}`]);
+  }
+  const url = `repos/${repo}/issues/comments/${w.id}`;
+  return w.method === "PATCH"
+    ? gh(["api", "--method", "PATCH", url, "-f", `body=${w.body}`])
+    : gh(["api", "--method", "DELETE", url]);
+}
+
 export function main(argv: readonly string[]): number {
   const parsed = parseArgs(argv);
   if ("error" in parsed) {
@@ -285,7 +411,7 @@ export function main(argv: readonly string[]): number {
   }
 
   for (const pr of prs) {
-    const selected = ledgerComment(parsed.repo, pr);
+    const { selection: selected } = ledgerComment(parsed.repo, pr);
     if (selected.status === AI_REVIEW_LEDGER_ABSENT) {
       console.log(`#${pr}: no ledger comment`);
       continue;
@@ -375,7 +501,7 @@ export function main(argv: readonly string[]): number {
     // moved is left alone: the run its persist step belongs to starts this
     // recorder again when it finishes, and that run reads every round.
     // An unreadable re-read is a refusal, as at the first read.
-    const again = ledgerComment(parsed.repo, pr);
+    const { selection: again, comments: againComments } = ledgerComment(parsed.repo, pr);
     if (again.status !== AI_REVIEW_LEDGER_READ) {
       const why = "reason" in again ? ` — ${again.reason}` : "";
       console.log(`#${pr}: ledger SKIPPED on the re-read before writing (${again.status})${why}`);
@@ -390,15 +516,19 @@ export function main(argv: readonly string[]): number {
       continue;
     }
 
-    const patch = spawnSync(
-      "gh",
-      ["api", "--method", "PATCH", `repos/${parsed.repo}/issues/comments/${comment.id}`,
-        "-f", `body=${nextBody}`],
-      { encoding: "utf8" },
-    );
-    if (patch.status !== 0) {
-      console.error(`#${pr}: PATCH failed: ${(patch.stderr ?? "").trim()}`);
+    const plan = ledgerWrites(againComments, again.comment, nextBody);
+    if ("error" in plan) {
+      console.error(`#${pr}: REFUSED to write — ${plan.error}`);
       skipped++;
+      continue;
+    }
+    for (const w of plan.writes) {
+      const r = runWrite(parsed.repo, pr, w);
+      if (r.status !== 0) {
+        console.error(`#${pr}: ${w.method} failed: ${(r.stderr ?? "").trim()}`);
+        skipped++;
+        break;
+      }
     }
   }
 
