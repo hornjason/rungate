@@ -17,7 +17,7 @@
  */
 import { applyHold, type HoldDeps, type HoldOutcome, type HoldTarget } from "../lib/board-hold";
 import { applyDispatch, parseDispatchComment } from "../lib/board-dispatch";
-import { applyEdge,parseEdgeComment, type EdgeDeps, type EdgeIssue, type EdgeOutcome } from "../lib/board-edge";
+import { applyEdge, parseEdgeComment, type EdgeDeps, type EdgeIssue, type EdgeOutcome } from "../lib/board-edge";
 import { moveToColumn } from "../lib/board-intake-move";
 import { tryLoadRungateConfig } from "../lib/config-loader";
 import { readBoardIdReading, readHoldLabels, readPipelineAccount } from "../lib/config-readers";
@@ -291,7 +291,8 @@ export async function main(
     }
     outcome = await applyHold({ ...who, holdLabels }, deps);
   }
-  if (outcome.status !== "applied" || outcome.wrote.length === 0) return out(outcome);
+  const wrote = outcome.status === "ignored" ? [] : (outcome.wrote ?? []);
+  if (outcome.status === "ignored" || wrote.length === 0) return out(outcome);
   // The writes are made. The marker is what lets the hand-edit reading tell them
   // from a person's under the owner's token, so a run that cannot leave it is red.
   const run = (env.RUN_ID ?? "").trim();
@@ -299,13 +300,13 @@ export async function main(
   const unmarked = (why: string): number =>
     out({
       status: "refused",
-      why: `${outcome.message}, but ${why}, so the hand-edit reading will count ${outcome.wrote.join(" and ")} as a hand edit`,
+      why: `${outcome.status === "applied" ? outcome.message : outcome.why}, but ${why}, so the hand-edit reading will count ${wrote.join(" and ")} as a hand edit`,
     });
   if (!/^\d+$/.test(run)) return unmarked(`RUN_ID ${JSON.stringify(env.RUN_ID)} is not a run number`);
   const poster = inject.poster ?? (token === "" ? null : livePoster(token));
   if (poster === null) return unmarked("MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set");
   try {
-    await poster(repo, issue, holdRunMarker(run, outcome.wrote));
+    await poster(repo, issue, holdRunMarker(run, wrote));
   } catch (e) {
     return unmarked(`its marker comment was not posted (${(e as Error).message})`);
   }

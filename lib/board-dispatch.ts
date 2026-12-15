@@ -78,16 +78,17 @@ export async function applyDispatch(input: DispatchInput, deps: HoldDeps): Promi
   if (target.labelId === null) {
     return { status: "refused", why: `the repository has no "${label}" label, so #${input.issue} was not changed` };
   }
+  const wrote: string[] = [];
   try {
     if (comment.kind === "undispatch") {
       if (!target.labeled) return { status: "applied", message: `#${input.issue} did not carry ${label}; nothing to remove`, wrote: [] };
       await deps.setLabel(target, false);
-      return { status: "applied", message: `removed ${label} from #${input.issue}`, wrote: [`unlabeled ${label}`] };
+      wrote.push(`unlabeled ${label}`);
+      return { status: "applied", message: `removed ${label} from #${input.issue}`, wrote };
     }
     if (target.closed) {
       return { status: "refused", why: `#${input.issue} is closed, so its card stays where it finished and nothing was dispatched` };
     }
-    const wrote: string[] = [];
     if (!target.labeled) {
       await deps.setLabel(target, true);
       wrote.push(`labeled ${label}`);
@@ -96,16 +97,17 @@ export async function applyDispatch(input: DispatchInput, deps: HoldDeps): Promi
       return {
         status: "refused",
         why: `#${input.issue} now carries ${label} but has no card on the configured board, so there was no card to move to ${DISPATCH_COLUMN}`,
+        wrote,
       };
     }
     const refused = await deps.move(target.itemId, DISPATCH_COLUMN);
     if (refused !== null) {
-      return { status: "refused", why: `#${input.issue} carries ${label} but its card did not move to ${DISPATCH_COLUMN}: ${refused}` };
+      return { status: "refused", why: `#${input.issue} carries ${label} but its card did not move to ${DISPATCH_COLUMN}: ${refused}`, wrote };
     }
     // Already in the column: the write leaves no timeline event, so the marker must not claim one.
     if (!same(target.column ?? "", DISPATCH_COLUMN)) wrote.push(`project status ${DISPATCH_COLUMN}`);
     return { status: "applied", message: `labelled #${input.issue} ${label} and moved its card to ${DISPATCH_COLUMN}`, wrote };
   } catch (e) {
-    return { status: "refused", why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}` };
+    return { status: "refused", why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}`, wrote };
   }
 }

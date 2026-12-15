@@ -315,9 +315,47 @@ describe("#4670: a Dispatch comment writes the worker label and the move, and le
     expect(errors[0]).toContain("labeled worker:rg-w540 and project status In progress");
   });
 
-  test("the workflow starts a run for a Dispatch and an Undispatch comment", () => {
+  test("a refusal after the label was written still posts the marker for it, and stays red", async () => {
+    const noCard = await applyDispatch(dinput("Dispatch: rg-w540"), fake(target({ itemId: null })).deps);
+    expect(noCard.status === "refused" && noCard.wrote).toEqual(["labeled worker:rg-w540"]);
+    const moveRefused: HoldDeps = { ...fake(target()).deps, move: async () => "the board said no" };
+    const r = await applyDispatch(dinput("Dispatch: rg-w540"), moveRefused);
+    expect(r.status === "refused" && r.wrote).toEqual(["labeled worker:rg-w540"]);
+    // Refused before any write: no `wrote`, so no marker is owed.
+    const nothing = await applyDispatch(dinput("Dispatch: rg-w540"), fake(target({ closed: true })).deps);
+    expect(nothing.status === "refused" && nothing.wrote).toBeUndefined();
+
+    const real = console.error;
+    console.error = () => {};
+    try {
+      for (const [name, deps] of [["no card", fake(target({ itemId: null })).deps], ["move refused", moveRefused]] as const) {
+        const posted: [number, string][] = [];
+        const code = await withRoot(root =>
+          main(denv("Dispatch: rg-w540"), root, { deps, poster: async (_r, i, b) => void posted.push([i, b]) }),
+        );
+        expect(code, name).toBe(EXIT_REFUSED);
+        expect(posted.map(([i, b]) => [i, parseHoldRunMarker(b)]), name).toEqual([[7, { run: "555", wrote: ["labeled worker:rg-w540"] }]]);
+      }
+    } finally {
+      console.error = real;
+    }
+  });
+
+  test("an Undispatch through the run posts a marker for the unlabel", async () => {
+    const posted: [number, string][] = [];
+    const code = await withRoot(root =>
+      main(denv("Undispatch: rg-w540"), root, { deps: fake(target({ labeled: true })).deps, poster: async (_r, i, b) => void posted.push([i, b]) }),
+    );
+    expect(code).toBe(0);
+    expect(posted.map(([i, b]) => [i, parseHoldRunMarker(b)])).toEqual([[7, { run: "555", wrote: ["unlabeled worker:rg-w540"] }]]);
+  });
+
+  test("the workflow's if: expression starts a run for a Dispatch and an Undispatch comment, and never for a pull request", () => {
     const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "board-hold.yml"), "utf-8");
-    expect(yml).toContain("startsWith(github.event.comment.body, 'Dispatch:')");
-    expect(yml).toContain("startsWith(github.event.comment.body, 'Undispatch:')");
+    const cond = /^ {4}if: (.*)$/m.exec(yml.slice(yml.indexOf("  hold:")))?.[1] ?? "";
+    expect(cond.startsWith("${{ !github.event.issue.pull_request && (")).toBe(true);
+    for (const word of ["Hold", "Unhold", "Blocked-by", "Unblocked-by", "Dispatch", "Undispatch"]) {
+      expect(cond, word).toContain(`startsWith(github.event.comment.body, '${word}:')`);
+    }
   });
 });
