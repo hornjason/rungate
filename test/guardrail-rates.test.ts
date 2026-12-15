@@ -123,7 +123,7 @@ function row(over: Partial<IncidentCase>): IncidentCase {
 }
 
 /** What GitHub says of the commit that wrote `confirmedBy: "hornjason"` on the fixture's case 3 / 4. */
-const RECORD = { causedBy: 3, fixedBy: 4, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+const RECORD = { causedBy: 3, fixedBy: 4, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
 
 const cases = (rows: IncidentCase[]) => trusting(JSON.stringify({ cases: rows }));
 const EMPTY_SET = cases([]);
