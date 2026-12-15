@@ -98,6 +98,7 @@ import {
 // The reader, imported here on purpose. The recorder's whole job is to hand
 // `carryForward` something it can tell apart, and asserting the shape without
 // running it through the consumer is how `text: ""` passed review twice.
+import { AI_REVIEW_CONFINE_REFUSAL_TEXT, AI_REVIEW_CONFINE_REFUSED_REASON } from "../lib/scaffold/ai-review-step";
 import { carryForward } from "../lib/ai-review-rounds";
 // #4397: the jury's own readers, which the votes the persist step writes are bound to.
 import {
@@ -4899,6 +4900,25 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
       denied: null,
     });
     expect(reads[1].outcome).toBe("CONFINED");
+  });
+
+  test("LS-3b (#4647): a confined round whose findings report a refused read is UNMEASURED, not CONFINED", () => {
+    const refused = {
+      findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: `lib/a.ts could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}; the carried findings are re-emitted unverified` }],
+    };
+    const r = runPersist({ ...base, payload: refused, everyRunList: [confined, widened], scope: diff() });
+    expect(r.status, r.stderr).toBe(0);
+    const [one, two] = r.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD];
+    expect(one).toEqual({
+      run: 1, outcome: "UNMEASURED", reasons: [AI_REVIEW_CONFINE_REFUSED_REASON],
+      outside_scope: [], outside_scope_count: 0, unresolved_calls: [], unresolved_calls_count: 0, denied: null,
+    });
+    // a run that read outside the scope stays WIDENED: that is the worse reading
+    expect(two.outcome).toBe("WIDENED");
+    expect(r.stdout).toContain(AI_REVIEW_CONFINE_REFUSAL_TEXT);
+    // negative control: the same round with a finding that does not say it stays CONFINED
+    const clean = runPersist({ ...base, payload: { findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: "a note" }] }, everyRunList: [confined], scope: diff() });
+    expect(clean.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
   });
 
   test("LS-4: a reader that printed no reading records UNMEASURED by its own reason, and warns", () => {

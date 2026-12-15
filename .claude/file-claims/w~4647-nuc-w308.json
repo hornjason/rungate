@@ -5,7 +5,8 @@
       "paths": [
         "lib/scaffold/ai-review-step.ts",
         ".github/workflows/ai-review.yml",
-        "test/ai-review-confine.test.ts"
+        "test/ai-review-confine.test.ts",
+        "test/ai-review-ledger-step.test.ts"
       ],
       "issue": 4647,
       "pruned": [
