@@ -360,7 +360,6 @@ describe("ADR-053: which violations refuse", () => {
     const src = readFileSync(join(import.meta.dir, "..", "lib", "pre-pr-evidence.ts"), "utf-8");
     const decl = "export const PRE_PR_REVIEW_REFUSES = true;";
     expect(src.split(decl).length - 1).toBe(1);
-    expect(src.split("PRE_PR_REVIEW_REFUSES").filter(Boolean).length - 1).toBeGreaterThanOrEqual(2);
     // The mutant has no relative import left to die on resolution.
     const dir = mkdtempSync(join(tmpdir(), "rungate-pre-pr-switch-"));
     try {

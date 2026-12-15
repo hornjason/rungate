@@ -74,7 +74,7 @@
  * command with its output gets a warning annotation under
  * `PRE_PR_EVIDENCE_PREFIX`, from `prePrEvidenceViolations`, and never refuses.
  * A body with no `Pre-PR review` section saying what the review found is
- * REFUSED (`prePrEvidenceRefusals`, ADR-053), whatever the switch says, unless
+ * REFUSED (`prePrEvidenceRefusals`, ADR-053), whatever `RUNGATE_REQUIRE_CLOSING_REF` says, unless
  * the changed-file list is unread and holds only `docs/adr/` paths, which is
  * annotated. A run refused before that point, by refusals 1 to 3 or by a
  * reading that could not be taken (an UNMEASURED payload field or spec sweep),
@@ -693,7 +693,7 @@ async function main(): Promise<void> {
   }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
   const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted };
-  // ADR-053: a missing review section is refused, whatever the switch says; every other violation
+  // ADR-053: a missing review section is refused, whatever RUNGATE_REQUIRE_CLOSING_REF says (it comes before refusals 4 and 5, so an author may meet the next refusal after fixing it); every other violation
   // stays an annotation, and a refused one is not also printed as "not enforced".
   const refusals = prePrEvidenceRefusals(evidence);
   for (const v of prePrEvidenceViolations(evidence)) {
