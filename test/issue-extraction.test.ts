@@ -30,6 +30,7 @@ import {
   extractSuccessCriteria,
   extractGoal,
   isPlaceholder,
+  criterionEntry,
   GOAL_REFUSE_EXIT,
   MIN_GOAL_CHARS,
 } from "../lib/issue-extraction";
@@ -202,6 +203,14 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(isPlaceholder("SC-702: lib/x.ts contains [assertMarkedBlockReachable]")).toBe(false);
     expect(isPlaceholder("SC-A1: no file outside lib/ reads the config")).toBe(false);
     expect(isPlaceholder("the <strong>tag</strong> renders")).toBe(false);
+  });
+
+  test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
+    expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
+    expect(criterionEntry("SC-12: plain").id).toBe("SC-12");
+    expect(criterionEntry("no id here").id).toBeNull();
+    // a second `ID:` clause still reads as no single id
+    expect(criterionEntry("SC-A1: x; SC-A2: y").id).toBeNull();
   });
 });
 

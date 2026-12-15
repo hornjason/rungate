@@ -297,8 +297,8 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
  * handing out the first would drop the rest from what is owed a PASS.
  */
 export function criterionEntry(text: string): CriterionEntry {
-  const head = /^\**([A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*)\**:/.exec(text);
-  const second = head && /[\s;,.(]\**[A-Za-z][A-Za-z0-9]*-\d+(?:\.\d+)*\**:/.test(text.slice(head[0].length));
+  const head = /^\**([A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*)\**:/.exec(text);
+  const second = head && /[\s;,.(]\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**:/.test(text.slice(head[0].length));
   return { id: head && !second ? head[1]! : null, text };
 }
 
