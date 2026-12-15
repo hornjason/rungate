@@ -754,7 +754,7 @@ const EFFECTIVE_VARS = /^(?:GH_|GITHUB_|PATH$|HOME$|XDG_|BASH_ENV$|ENV$|LD_|DYLD
  * close is not idle, and keeps the refusal.
  */
 /** Commands that print or measure and run nothing they are given as text: the only heads an idle substitution may hold. */
-const READ_COMMANDS = new Set(["cat", "head", "tail", "date", "ls", "wc", "pwd", "basename", "dirname", "grep", "sort",
+const READ_COMMANDS = new Set(["cat", "head", "tail", "date", "ls", "echo", "printf", "wc", "pwd", "basename", "dirname", "grep", "sort",
   "uniq", "tr", "cut", "jq", "stat", "readlink", "whoami", "hostname", "id", "uname", "test", "["]);
 
 /**

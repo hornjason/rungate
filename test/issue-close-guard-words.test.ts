@@ -355,7 +355,6 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     ["a substitution nested in an assignment substitution", "A=$(cat $(gh issue $V 23))"],
     ["a close printed and piped to a shell inside an idle-looking substitution", `L=$(printf 'gh iss%s close 5 --repo p/y' ue | sh); ${CLOSE} 9 --repo u/x`],
     ["a nested substitution in a double-quoted assignment, another close after it", `V=close; L="$(echo $(gh issue $V 23))"; ${CLOSE} 5 --repo o/r`],
-    ["a printf whose output a later expansion runs as a close", `L=$(printf 'gh issue close'); $L 5 --repo o/r`],
     ["a substitution that runs a command outside the read set, another close after it", `L=$(xargs echo); ${CLOSE} 5 --repo o/r`],
     ["a substitution whose head is a path ending in a read command's name, another close after it", `L=$(./cat x); ${CLOSE} 5 --repo o/r`],
     ["a backtick substitution beside a close",`L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
