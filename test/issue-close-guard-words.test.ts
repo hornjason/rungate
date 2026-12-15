@@ -542,6 +542,15 @@ describe("#4697: a function definition and a path argument close nothing", () =>
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
   });
 
+  // The shell strips quotes, so gh reads a quoted "-R" as the flag: it must not fill the verb slot (#4697 review round 1).
+  test.each([
+    ["a double-quoted -R before close", `gh issue "-R" o/r ${WORD} 5`],
+    ["a single-quoted -R before close", `gh issue '-R' o/r ${WORD} 5`],
+    ["a quoted --repo before close", `gh issue "--repo" o/r ${WORD} 5`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
   test("a function that runs a real close is vetted down to its target", () => {
     expect(parseCloseTarget(`${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
   });
