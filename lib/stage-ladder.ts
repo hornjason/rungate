@@ -490,9 +490,12 @@ function shortfallOf(why: string): string {
  * is not specific to one cause (an unmeasured board, a crash, a file the diff
  * added and a short board all exit non-zero), so the two are compared on the
  * SHORT readings alone: each reading's name and the issues it names. A reading
- * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved, or any other reading's row decides
+ * that is UNMEASURED at both ends (a reading main cannot read either), a count that moved without a new issue (fewer owed, #4667), or any other reading's row decides
  * nothing; a head UNMEASURED reading the merge base does not name at all is this diff's own and voids the excuse; a SHORT reading the other end does not read SHORT (UNMEASURED or
- * absent there) is a different short. A reading that names no issue cannot tell
+ * absent there) is a different short. A reading SHORT at both ends that owes a
+ * smaller count at the head, naming only issue lines the merge base names too, is
+ * the same short (#4667); a head naming a line the merge base does not stays its
+ * own. A reading that names no issue cannot tell
  * one shortfall from another, so a command whose stdout is empty or whose short
  * reading names no issue is never the same short.
  */
@@ -524,11 +527,26 @@ export function shortDifference(head: string | undefined, base: string | undefin
     const bOff = b.get(name);
     if (bOff === undefined) return `${name} is SHORT at the head and not SHORT at the merge base (unmeasured or met there)`;
     if (hOff.reportOnly !== bOff.reportOnly) return `${name} is counted at one end and report-only at the other (head ${hOff.reportOnly ? "report-only" : "counted"}, merge base ${bOff.reportOnly ? "report-only" : "counted"})`;
+    if (owesLess(hOff.shortfall, bOff.shortfall)) {
+      // Owes less: the same short only when every issue line the head names is one the merge base names.
+      const baseLines = new Set(bOff.offenders);
+      const extra = hOff.offenders.filter((o) => !baseLines.has(o));
+      if (extra.length > 0) return `${name} is ${hOff.shortfall} at the head and ${bOff.shortfall} at the merge base, but the head names ${extra.length === 1 ? "an issue line" : "issue lines"} the merge base does not: ${extra.join("; ")}`;
+      continue;
+    }
     if (hOff.shortfall !== bOff.shortfall) return `${name} is ${hOff.shortfall} at the head and ${bOff.shortfall} at the merge base: the shortfall moved`;
     if (hOff.offenders.join("\n") !== bOff.offenders.join("\n")) return `${name} names different issues: head ${hOff.offenders.join("; ")} | merge base ${bOff.offenders.join("; ")}`;
   }
   for (const name of b.keys()) if (!h.has(name)) return `${name} is SHORT at the merge base and not SHORT at the head (unmeasured or met there)`;
   return null;
+}
+
+/** True when both shortfalls are counts ("N short") and the head's is the smaller; any other shortfall text never owes less. */
+function owesLess(head: string, base: string): boolean {
+  const n = (s: string) => /^(\d+) short$/.exec(s)?.[1];
+  const h = n(head);
+  const b = n(base);
+  return h !== undefined && b !== undefined && Number(h) < Number(b);
 }
 
 export function sameShort(head: string | undefined, base: string | undefined): boolean {
@@ -611,7 +629,7 @@ export type MergeBaseExec = (cmd: string, dir: string) => { status: number | nul
  * base for a reason that is not the board, and is `unread`. A `short` is taken
  * twice and holds only when both takes are short, so one blip at the base does
  * not read as a short main. The comparison is per item and exact: a reading that
- * moved (a count, or a named criterion swapped for another) is the pull request's own.
+ * moved (a count that rose, or a named criterion swapped for another) is the pull request's own.
  */
 export function mergeBaseItemReader(o: {
   git: GitRun;
