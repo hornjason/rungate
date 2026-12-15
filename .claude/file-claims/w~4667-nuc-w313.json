@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4667-nuc-w313",
+      "paths": [
+        "lib/stage-ladder.ts",
+        "test/live-board-fewer-short.test.ts"
+      ],
+      "issue": 4667
+    }
+  ]
+}
