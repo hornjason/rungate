@@ -278,14 +278,25 @@ const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 
 // changes no exit: the full run decides those. The comparison is cheap, so it runs on any changed path, not only
 // an add or delete. `--print` does not run it.
 let mapStale = false;
+const MAP_STALE = "agent-test: FAILED — CODE-MAP.md is stale for this file set: its committed `scanned-files:` line differs from the tree's (a diff that adds, deletes or renames source files does this). Repair: `bun bin/rungate.ts generate-code-map .`, then commit CODE-MAP.md";
 if (!argv.includes("--print") && changedAny) {
   const mapPath = join(top, "CODE-MAP.md");
   const committed = existsSync(mapPath) ? readScannedFilesLine(readFileSync(mapPath, "utf8")) : null;
   if (committed === null) {
     console.error("agent-test: UNMEASURED — CODE-MAP.md is missing or has no `scanned-files:` line, so whether it is stale for this file set was NOT checked (the full run decides)");
-  } else if (committed !== scannedFilesLine(sourceFiles(top))) {
-    mapStale = true;
-    console.log("agent-test: FAILED — CODE-MAP.md is stale for this file set: its committed `scanned-files:` line differs from the tree's (a diff that adds, deletes or renames source files does this). Repair: `bun bin/rungate.ts generate-code-map .`, then commit CODE-MAP.md");
+  } else {
+    // The full run scaffolds a copy of `git ls-files`, so a gitignored scratch folder is not in its file set: the walk
+    // is narrowed to the tracked and the untracked-but-not-ignored paths (what a commit of this tree would hold).
+    const listed = Bun.spawnSync(["git", "-C", top, "ls-files", "-z", "--cached", "--others", "--exclude-standard"], { stdout: "pipe", stderr: "pipe" });
+    if (listed.exitCode !== 0) {
+      console.error("agent-test: UNMEASURED — `git ls-files` failed, so whether CODE-MAP.md is stale for this file set was NOT checked (the full run decides)");
+    } else {
+      const inCommit = new Set(nul(listed.stdout.toString()));
+      if (committed !== scannedFilesLine(sourceFiles(top).filter(f => inCommit.has(f)))) {
+        mapStale = true;
+        console.log(MAP_STALE);
+      }
+    }
   }
 }
 const mapExit = mapStale ? 1 : 0;
@@ -469,6 +480,7 @@ console.log(closingLine);
 if (textUnmeasured) console.log(`agent-test: UNMEASURED — ${textUnmeasured}`);
 if (regexUnmeasured) console.log(`agent-test: UNMEASURED — ${regexUnmeasured}`);
 if (regexFound) console.log(REGEX_FAILED);
+if (mapStale) console.log(MAP_STALE);
 if (typecheckUnmeasured) console.log(`agent-test: UNMEASURED — ${typecheckUnmeasured}`);
 if (typecheckFailed !== undefined) console.log(`agent-test: FAILED — \`bun run typecheck\` exited ${typecheckFailed} (output above); CI's test job runs it after the suite`);
 if (suites === 0) console.log(`agent-test: UNMEASURED — no suite line was read from bun's output, so these counts say nothing; read ${logPath}`);

@@ -115,10 +115,36 @@ describe("agent-test CODE-MAP.md staleness (#4690)", () => {
     expect(r.code).not.toBe(1);
   });
 
+  test("a real run that routes a suite, on a stale map, exits 1 with the finding repeated last and no fenced evidence block", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "lib", "b.ts"), "export const b = 2;\n");
+    writeFileSync(join(dir, "ok.test.ts"), 'import { expect, test } from "bun:test";\ntest("ok", () => expect(1).toBe(1));\n');
+    const r = run(dir);
+    expect(r.out).toContain("1 suites, 1 pass, 0 fail");
+    expect(r.out.trimEnd().split("\n").at(-1), "the finding closes the run").toContain(STALE);
+    expect(r.out).not.toContain("```");
+    expect(r.code).toBe(1);
+    const m = mutant(s => s.replace("process.exit(run.exitCode || regexExit || typecheckExit || mapExit);", "process.exit(run.exitCode || regexExit || typecheckExit);"));
+    expect(run(dir, m).code, "without the final mapExit the same run exits 0").toBe(0);
+  });
+
+  test("a source file in a gitignored folder is not in the file set, as in the full run", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, ".gitignore"), "scratch/\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "ignore");
+    mkdirSync(join(dir, "scratch"));
+    writeFileSync(join(dir, "scratch", "left.ts"), "export const x = 1;\n");
+    writeFileSync(join(dir, "lib", "a.ts"), "export const a = 3;\n");
+    const r = run(dir);
+    expect(r.out + r.err).not.toContain(STALE);
+    expect(r.code).not.toBe(1);
+  });
+
   test("mutant: the comparison skipped — the stale case goes green", () => {
     const dir = fixture();
     writeFileSync(join(dir, "lib", "b.ts"), "export const b = 2;\n");
-    const m = mutant(s => s.replace("} else if (committed !== scannedFilesLine(sourceFiles(top))) {", "} else if (false) {"));
+    const m = mutant(s => s.replace("if (committed !== scannedFilesLine(sourceFiles(top).filter(f => inCommit.has(f)))) {", "if (false) {"));
     const r = run(dir, m);
     expect(r.out).not.toContain(STALE);
     expect(run(dir).out, "the real script reads the same tree red").toContain(STALE);
