@@ -486,12 +486,13 @@ function isSettledGh(words: ShellWord[], env: NodeJS.ProcessEnv): boolean {
 function allPlainSettledGh(command: string, env: NodeJS.ProcessEnv): boolean {
   const commands = tokenizeShell(command);
   if (!commands || commands.length === 0) return false;
+  const readDefs = definitionsAllowed(command, commands);
   const plain = (w: ShellWord | undefined, text: string) => w !== undefined && !w.meta && !w.quoted && w.text === text;
   return commands.every(raw => {
     // A closing brace ends a definition's body; a definition is its body's first command (#4728).
     if (raw.length === 1 && !raw[0].quoted && raw[0].text === "}") return true;
     let words = raw;
-    const def = functionDefinition(raw);
+    const def = readDefs ? functionDefinition(raw) : null;
     if (def) {
       words = def.body;
       for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
@@ -578,6 +579,41 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
   return { name, body: body.filter(w => w.text !== "" || w.quoted) };
 }
 
+/**
+ * Round 6 allow-list (#4728): a line's function definitions are read as their body's command only when every occurrence of each
+ * defined name is a plain, unquoted command head (the definition's own, or a call at the head of a top-level command), and the line
+ * holds no subshell, `$(...)` or backtick, no pipeline, no `eval` and no quoted command head. Anything else is not read as a
+ * definition at all, so the line reads as it did on main.
+ */
+function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
+  const defs = new Map<string, number>();
+  for (const words of commands) {
+    for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) defs.set(d.name, (defs.get(d.name) ?? 0) + 1);
+  }
+  if (defs.size === 0) return true;
+  if (/\$\(|`|\$\{/.test(src) || /(^|[^|])\|(?!\|)/.test(src) || /\beval\b/.test(src)) return false;
+  // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
+  if (/[()]/.test(src.replace(/\(\s*\)/g, ""))) return false;
+  for (const words of commands) {
+    const at = callHead(words);
+    if (words[at]?.quoted) return false;
+    // A definition's body is the command its definition ends on.
+    let end = words;
+    let heads = 0;
+    const names: string[] = [];
+    for (let d = functionDefinition(end); d; d = functionDefinition(end)) { names.push(d.name); end = d.body; heads++; }
+    const tail = end === words ? at : callHead(end);
+    if (end[tail]?.quoted) return false;
+    const called = end[tail]?.text;
+    for (const name of defs.keys()) {
+      const seen = words.filter(w => w.text === name || w.text.startsWith(`${name}(`)).length;
+      const own = names.filter(n => n === name).length + (called === name && !end[tail].meta ? 1 : 0);
+      if (seen > own) return false;
+    }
+  }
+  return true;
+}
+
 /** The index of the word a simple command runs: past its leading assignments, redirections, `time` and shell keywords. */
 function callHead(words: ShellWord[]): number {
   let i = 0;
@@ -649,11 +685,12 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seen
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
   const commands = tokenizeShell(src, true) ?? [];
-  const funcs = new Map([...(outer ?? []), ...definedFunctions(commands)]);
+  const readDefs = definitionsAllowed(src, commands);
+  const funcs = new Map([...(outer ?? []), ...(readDefs ? definedFunctions(commands) : [])]);
   for (const raw of commands) {
     // A definition is read as its body's first command; a call of one, as that body with its arguments.
     let words = raw;
-    for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
+    if (readDefs) for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
     const calls = words === raw && funcs.size ? functionCalls(raw, funcs) : [];
     for (const call of calls) if (commandMentionsClose(call, runs, depth, true, funcs)) return true;
     if (skip?.(words)) continue;
@@ -853,7 +890,10 @@ function collectCloses(
   const out = { closes: [] as CloseRead[], unresolved: 0, others: 0 };
   const commands = tokenizeShell(src);
   if (!commands) return { ...out, problem: "its quoting could not be read — run the close on its own" };
-  const funcs = definedFunctions(commands);
+  const readDefs = definitionsAllowed(src, commands);
+  const funcs = readDefs ? definedFunctions(commands) : new Map<string, ShellWord[]>();
+  // Lines between a definition whose body opens on the next line and its closing brace: nothing runs until the call.
+  let inBody = false;
   for (const raw of commands) {
     // Leading assignments and redirections are not the command.
     let words: ShellWord[] = [];
@@ -893,11 +933,15 @@ function collectCloses(
     // verb is no refusal. A body that closes is not a close: nothing runs until the call, so it is unresolved.
     // A body that is a shell or github-op is left as the definition's own words, refused as before.
     let defined = false;
-    const def = functionDefinition(words);
+    const def = readDefs ? functionDefinition(words) : null;
+    if (inBody) {
+      if (words.length === 1 && words[0].text === "}" && !words[0].quoted) { inBody = false; continue; }
+      defined = true;
+    }
     if (def) {
       let body = def.body;
       for (let d = functionDefinition(body); d; d = functionDefinition(body)) body = d.body;
-      if (!body.length) continue;
+      if (!body.length) { inBody = true; continue; }
       if (!SHELLS.has(baseOf(body[0])) && !body.some((_, i) => isOpScript(body, i))) { words = body; defined = true; }
     } else if (funcs.size && functionCalls(words, funcs).some(call => commandMentionsClose(call, true, 0))) {
       // A call of a function defined on this line: its body with its arguments spells a close this reader cannot place.

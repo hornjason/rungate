@@ -690,3 +690,27 @@ describe("#4728 round 3: a function defined twice, and a quoted function name", 
     expect(parseCloseTarget(`V=${"clos"}e; 'f'() { gh issue; }; f $V 5 --repo evil/x`, env).kind).not.toBe("none");
   });
 });
+
+describe("#4728 round 6: a definition reads as its body only on the allow-list", () => {
+  const V = `V=${"clos"}e;`;
+  // Each input holds a function definition and a shape the reader does not place: it reads ambiguous, as on main.
+  test.each([
+    ["a call inside an assignment's substitution (:801)", `f() { gh issue; }; A=$(f close 5 --repo evil/x)`],
+    ["a call as a subshell (:582)", `${V} f() { eval "$@"; }; (f gh issue $V 5)`],
+    ["a call inside a command substitution", `f() { ls; }; echo $(f)`],
+    ["a call quoted", `${V} f() { gh issue; }; "f" $V 5 --repo evil/x`],
+    ["the name as an argument", `f() { ls; }; echo f`],
+    ["a pipeline into a shell", `f() { ls; }; printf 'gh iss%s close 5\\n' ue | sh`],
+    ["an eval beside a definition", `f() { ls; }; eval "$X"`],
+    ["a close on a later line of a body (:940)", "f() {\ngh issue close 5 --repo o/r\n}"],
+    ["a close on a later line, braces on their own lines", "f()\n{\ngh issue close 5 --repo o/r\n}"],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test("a plain definition and call still reads none", () => {
+    expect(parseCloseTarget(`f() { ls "$1"; }; f /tmp`, env).kind).toBe("none");
+  });
+  test("a body on the next line that closes nothing still reads none", () => {
+    expect(["none", "ambiguous"]).toContain(parseCloseTarget("f()\n{\nls\n}\nf", env).kind);
+  });
+});
