@@ -1056,7 +1056,7 @@ describe("#4087: a malformed confirmations file refuses, it does not throw", () 
 });
 
 // ── #4558: CI re-reads each confirmation commit live (CRC-M1) ─────────────
-import { DRIFT_EXIT, UNMEASURED_EXIT, confirmationDrift, main as confirmationsMain } from "../scripts/incident-confirmations-check";
+import { DRIFT_EXIT, UNMEASURED_EXIT, confirmationDrift, readLive, main as confirmationsMain } from "../scripts/incident-confirmations-check";
 
 describe("#4558: a CI step re-reads each confirmation commit and compares every field", () => {
   const recorded = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
@@ -1090,7 +1090,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
   };
 
   test("an unchanged record matches GitHub's reading and passes", () => {
-    expect(confirmationDrift([recorded()], () => live())).toEqual([]);
+    expect(confirmationDrift([recorded()], sha => readLive(sha, () => live()))).toEqual([]);
     expect(run(projectWith([recorded()]), () => live()).code).toBe(0);
   });
 
