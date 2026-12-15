@@ -228,8 +228,10 @@ export function confirmationProblems(
 
 /**
  * The confirmation records, or why they cannot be had. `unmeasured` marks a
- * file that is not there to read (a commit older than it, say), as against
- * one that is there and wrong: the first reads UNMEASURED, the second REFUSED.
+ * records file that is not there at a pinned commit older than it (`casesAt`
+ * sets it), which reads UNMEASURED. Every other failure reads REFUSED, a file
+ * that is there and wrong, and an absent file in the working tree
+ * (`readConfirmationRecords` never sets `unmeasured`) included.
  */
 export type ConfirmationRecords = ConfirmationRecord[] | { problem: string; unmeasured?: boolean };
 
