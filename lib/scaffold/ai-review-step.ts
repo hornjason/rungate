@@ -4644,8 +4644,8 @@ wait_for_earlier_rounds
 # when the ledger declares parts. One array per line, a page at a time: the parts
 # can total more than one argv string may hold.
 selected=""; page=1; complete=no; split=no
-parts_acc=$(mktemp) || finish "no temporary file for the ledger's parts, so this round runs in full."
-trap 'rm -f "@{parts_acc}"' EXIT
+parts_acc=$(mktemp) && body_f=$(mktemp) && asm_f=$(mktemp) || finish "no temporary file for the ledger's parts, so this round runs in full."
+trap 'rm -f "@{parts_acc}" "@{body_f}" "@{asm_f}"' EXIT
 while [ "@{page}" -le @MAXPAGES@ ]; do
   if ! body=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/comments?per_page=100&page=@{page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
   if ! printf '%s' "@{body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
@@ -4678,9 +4678,12 @@ if [ -z "@{selected}" ]; then skipped=0; finish ""; fi
 # be found, runs the round in full: it never reads as a shorter history.
 reading_src="@{selected}"
 if [ "@{split}" = yes ]; then
-  if ! selected_body=$(printf '%s' "@{selected}" | jq -r '.body') \
-    || ! assembled=$(jq -rn --arg body "@{selected_body}" --slurpfile parts_file "@{parts_acc}" --arg m '@MARKER@' --arg f '` + "```" + String.raw`' '@ASSEMBLE@' 2>/dev/null) \
-    || ! reading_src=$(printf '%s' "@{assembled}" | jq -Rsc '{body: .}'); then
+  # The bodies travel in files read with --rawfile, never through a pipe read with
+  # -Rs: jq 1.8.1 turns a multi-byte character that straddles its stdin buffer into
+  # U+FFFD, which would make a ledger with an em dash in a finding read as damaged.
+  if ! printf '%s' "@{selected}" | jq -j '.body' > "@{body_f}" \
+    || ! jq -jn --rawfile body "@{body_f}" --slurpfile parts_file "@{parts_acc}" --arg m '@MARKER@' --arg f '` + "```" + String.raw`' '@ASSEMBLE@' > "@{asm_f}" 2>/dev/null \
+    || ! reading_src=$(jq -nc --rawfile b "@{asm_f}" '{body: $b}'); then
     finish "the ledger is split across comments and a part could not be read, so this round runs in full."
   fi
 fi
@@ -4824,20 +4827,20 @@ write_next() {
     printf '%s' "@{selected}" | jq -r --arg c "@{fenced}" --rawfile n "@{doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "@{next}" 2>/dev/null
     return $?
   fi
-  last_part=$(printf '%s' "@{selected_body}" | jq -Rs --slurpfile parts_file "@{parts_acc}" --rawfile nd "@{doc}" --arg f '` + "```" + String.raw`' '
-      def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
-      . as $body
+  last_part=$(jq -n --rawfile body_in "@{body_f}" --slurpfile parts_file "@{parts_acc}" --rawfile nd "@{doc}" --arg f '` + "```" + String.raw`' '
+      def block_of: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+      $body_in as $body
       | ($body | gsub("\r"; "") | split("\n")[1] | capture("^@PARTSPREFIX@1/(?<n>[0-9]+) -->").n | tonumber) as $n
-      | [($parts_file | add // [])[] | . as $p | (.body | capture("^@PARTPREFIX@(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), body: $p.body, chunk: ($p.body | chunk)}] as $ps
+      | [($parts_file | add // [])[] | . as $p | (.body | capture("^@PARTPREFIX@(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), body: $p.body, chunk: ($p.body | block_of)}] as $ps
       | ([$ps[] | select(.n == $n and .k == $n)] | if length == 1 then .[0] else error("last") end) as $last
-      | (($body | chunk) + ([range(2; $n) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))) as $pre
+      | (($body | block_of) + ([range(2; $n) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))) as $pre
       | ($nd | rtrimstr("\n")) as $new
       | if ($new | startswith($pre)) then
           ($last.body | split($last.chunk)) as $bp
           | if ($bp | length) == 2 then {id: $last.id, body: ($bp[0] + $new[($pre | length):] + $bp[1])} else error("block") end
         else error("earlier") end' 2>/dev/null) || return 1
   cid=$(printf '%s' "@{last_part}" | jq -r '.id') || return 1
-  printf '%s' "@{last_part}" | jq -r '.body' > "@{next}" || return 1
+  printf '%s' "@{last_part}" | jq -j '.body' > "@{next}" || return 1
   case "@{cid}" in *[!0-9]*|"") return 1 ;; esac
 }
 if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "@{last_round}" '

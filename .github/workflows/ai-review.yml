@@ -1,4 +1,4 @@
-# generated-sha: 11da8dff25633ba8
+# generated-sha: 07b9a78cefe088fc
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -535,8 +535,8 @@ jobs:
           wait_for_earlier_rounds
 
           selected=""; page=1; complete=no; split=no
-          parts_acc=$(mktemp) || finish "no temporary file for the ledger's parts, so this round runs in full."
-          trap 'rm -f "${parts_acc}"' EXIT
+          parts_acc=$(mktemp) && body_f=$(mktemp) && asm_f=$(mktemp) || finish "no temporary file for the ledger's parts, so this round runs in full."
+          trap 'rm -f "${parts_acc}" "${body_f}" "${asm_f}"' EXIT
           while [ "${page}" -le 20 ]; do
             if ! body=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/comments?per_page=100&page=${page}"); then finish "the pull request's comments could not be read, so this round runs in full."; fi
             if ! printf '%s' "${body}" | jq -e 'type == "array"' >/dev/null 2>&1; then finish "the pull request's comments were not a list, so this round runs in full."; fi
@@ -564,8 +564,8 @@ jobs:
 
           reading_src="${selected}"
           if [ "${split}" = yes ]; then
-            if ! selected_body=$(printf '%s' "${selected}" | jq -r '.body') \
-              || ! assembled=$(jq -rn --arg body "${selected_body}" --slurpfile parts_file "${parts_acc}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
+            if ! printf '%s' "${selected}" | jq -j '.body' > "${body_f}" \
+              || ! jq -jn --rawfile body "${body_f}" --slurpfile parts_file "${parts_acc}" --arg m '<!-- rungate:ai-review-ledger:v1 -->' --arg f '```' '
                 def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
                 ($body | gsub("\r"; "") | split("\n")[1] // "" | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
                 | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), chunk: ($p.body | chunk)}] as $ps
@@ -574,8 +574,8 @@ jobs:
                     ($body | chunk) + ([range(2; $n + 1) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))
                     | $m + "\n" + $f + "json\n" + . + "\n" + $f + "\n"
                   else error("parts") end
-              ' 2>/dev/null) \
-              || ! reading_src=$(printf '%s' "${assembled}" | jq -Rsc '{body: .}'); then
+              ' > "${asm_f}" 2>/dev/null \
+              || ! reading_src=$(jq -nc --rawfile b "${asm_f}" '{body: $b}'); then
               finish "the ledger is split across comments and a part could not be read, so this round runs in full."
             fi
           fi
@@ -781,20 +781,20 @@ jobs:
               printf '%s' "${selected}" | jq -r --arg c "${fenced}" --rawfile n "${doc}" '(.body // "") | split($c) | if length == 2 then .[0] + ($n | rtrimstr("\n")) + .[1] else error("block") end' > "${next}" 2>/dev/null
               return $?
             fi
-            last_part=$(printf '%s' "${selected_body}" | jq -Rs --slurpfile parts_file "${parts_acc}" --rawfile nd "${doc}" --arg f '```' '
-                def chunk: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
-                . as $body
+            last_part=$(jq -n --rawfile body_in "${body_f}" --slurpfile parts_file "${parts_acc}" --rawfile nd "${doc}" --arg f '```' '
+                def block_of: split("\n" + $f + "json\n")[1] | split("\n" + $f)[0];
+                $body_in as $body
                 | ($body | gsub("\r"; "") | split("\n")[1] | capture("^<!-- rungate:ai-review-ledger-parts:v1 1/(?<n>[0-9]+) -->").n | tonumber) as $n
-                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), body: $p.body, chunk: ($p.body | chunk)}] as $ps
+                | [($parts_file | add // [])[] | . as $p | (.body | capture("^<!-- rungate:ai-review-ledger-part:v1 (?<k>[0-9]+)/(?<n>[0-9]+) -->")) as $h | {id: $p.id, k: ($h.k | tonumber), n: ($h.n | tonumber), body: $p.body, chunk: ($p.body | block_of)}] as $ps
                 | ([$ps[] | select(.n == $n and .k == $n)] | if length == 1 then .[0] else error("last") end) as $last
-                | (($body | chunk) + ([range(2; $n) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))) as $pre
+                | (($body | block_of) + ([range(2; $n) | . as $k | $ps[] | select(.k == $k and .n == $n) | .chunk] | join(""))) as $pre
                 | ($nd | rtrimstr("\n")) as $new
                 | if ($new | startswith($pre)) then
                     ($last.body | split($last.chunk)) as $bp
                     | if ($bp | length) == 2 then {id: $last.id, body: ($bp[0] + $new[($pre | length):] + $bp[1])} else error("block") end
                   else error("earlier") end' 2>/dev/null) || return 1
             cid=$(printf '%s' "${last_part}" | jq -r '.id') || return 1
-            printf '%s' "${last_part}" | jq -r '.body' > "${next}" || return 1
+            printf '%s' "${last_part}" | jq -j '.body' > "${next}" || return 1
             case "${cid}" in *[!0-9]*|"") return 1 ;; esac
           }
           if ! printf '%s' "${fenced}" | jq -c --arg run "${GITHUB_RUN_ID}" --argjson at "${last_round}" '

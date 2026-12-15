@@ -154,7 +154,33 @@ function makeRig(): Rig {
   return cached;
 }
 
-function round(n: number, digest: string, padBytes: number) {
+/**
+ * Findings with an em dash in them, in a unit whose length is not a divisor of jq's
+ * 64 KiB stdin buffer, so a character straddles it: jq 1.8.1 reads a multi-byte
+ * character cut by that buffer as U+FFFD when it slurps raw stdin (`-Rs`).
+ */
+const DASH_UNIT = "aaaaaaaaaaaaaaa—";
+
+/** The document cut into parts of at most AI_REVIEW_LEDGER_PART_CHUNK_BYTES bytes, never inside a character. */
+function chunksByBytes(doc: string): string[] {
+  const out: string[] = [];
+  let cur = "";
+  let bytes = 0;
+  for (const ch of doc) {
+    const b = Buffer.byteLength(ch);
+    if (bytes + b > AI_REVIEW_LEDGER_PART_CHUNK_BYTES) {
+      out.push(cur);
+      cur = "";
+      bytes = 0;
+    }
+    cur += ch;
+    bytes += b;
+  }
+  out.push(cur);
+  return out;
+}
+
+function round(n: number, digest: string, padBytes: number, unit = "x") {
   return {
     at: `2026-12-14T00:00:0${n}Z`,
     sha: `sha${n}`,
@@ -162,7 +188,7 @@ function round(n: number, digest: string, padBytes: number) {
     round: n,
     verdict: "PASS",
     digest,
-    padding: "x".repeat(padBytes),
+    padding: unit.repeat(Math.floor(padBytes / Buffer.byteLength(unit))),
     findings: [],
   };
 }
@@ -264,6 +290,27 @@ describe("#4651: the decide step reads a split ledger whole", () => {
     expect(doc.rounds.length).toBe(2);
     expect(doc.rounds[1]!.unchanged).toEqual([RUN_ID]);
     expect(doc.rounds[0]!.unchanged).toBeUndefined();
+  });
+
+  test("DS-8: a split ledger whose findings hold multi-byte characters is read and recorded whole", () => {
+    const rig = makeRig();
+    const doc = JSON.stringify({
+      rounds: [round(1, "0".repeat(40), 65_000, DASH_UNIT), round(2, rig.digest, 65_000, DASH_UNIT)],
+      truncated: 0,
+    });
+    const comments = splitLedger(chunksByBytes(doc));
+    expect(comments.length).toBe(3);
+    expect(doc).toContain("—");
+    page(rig, 1, comments);
+    const r = runScript(rig, buildUnchangedScript(PINNED));
+    expect(r.outputs).toMatchObject({ unchanged: "yes", of_round: "2", conclusion: "success" });
+    expect(patched(rig)).toEqual(["103"]);
+    const body = (JSON.parse(readFileSync(join(rig.dir, "patch-103.json"), "utf8")) as { body: string }).body;
+    expect(body).not.toContain("�");
+    comments[2]!.body = body;
+    const after = readDocument(comments);
+    expect(after.rounds[1]!.unchanged).toEqual([RUN_ID]);
+    expect(JSON.stringify({ rounds: after.rounds.map(x => ({ ...x, unchanged: undefined })), truncated: 0 })).toBe(doc);
   });
 
   test("DS-2: the ledger comment on page 1 beside 99 others, its parts on page 2", () => {
