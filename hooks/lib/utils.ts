@@ -707,7 +707,8 @@ function onlyIdleAssignments(command: string): boolean {
       else if (command[i] === ")" && --depth === 0) { end = i; break; }
     }
     if (end < 0) return false;
-    const before = command.slice(command.slice(0, at).search(/[^;|&\n]*$/), at);
+    const lead = command.slice(0, at);
+    const before = lead.slice(Math.max(...[";", "|", "&", "\n"].map(s => lead.lastIndexOf(s))) + 1);
     const after = command.slice(end + 1).match(/^[^;|&\n]*/)?.[0] ?? "";
     const name = before.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
     if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
