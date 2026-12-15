@@ -20,7 +20,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, dirname, join } from "path";
 
 import {
   FILE_CLAIMS_CONTROL_KEY,
@@ -1450,22 +1450,45 @@ process.stdout.write(JSON.stringify(rows));
     }
   });
 
-  test("(e) --claim --no-fetch says the remote refs were not fetched, and prunes nothing", () => {
+  test("(e) --claim --no-fetch says the remote refs were not fetched, lists no landed claim, and deletes nothing", () => {
     const { root, run, file } = setup();
     try {
       const r = run({ GH_STUB_MERGED: "5" }, "--claim", "lib/b.ts", "--owner", "w/8-b", "--no-fetch");
-      expect(r.stdout).toContain("UNMEASURED: no claim file was pruned, because the remote refs were not fetched.");
+      expect(r.stdout).toContain("UNMEASURED: no landed claim was listed, because the remote refs were not fetched.");
       expect(existsSync(file)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
   });
 
-  test("(f) --claim with a fetch prints no UNMEASURED line once the pass read everything", () => {
-    const { root, run, file } = setup();
+  // #4649: `--claim` writes its owner's file and nothing else; the landed claims it saw are named for `--prune`.
+  const readOwn = (project: string, owner: string) =>
+    JSON.parse(readFileSync(join(project, claimFilePath(owner)), "utf-8"))[FILE_CLAIMS_CONTROL_KEY][0];
+
+  test("(f) --claim beside another owner's landed claim file changes only its own file, and names the landed one", () => {
+    const { root, run, file, project } = setup();
     try {
+      const before = readFileSync(file, "utf-8");
       const r = run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
       expect(r.stdout).not.toContain("UNMEASURED");
+      expect(r.stdout).toContain(`landed claim(s) left for --prune: ${claimFilePath(OWNER)} (#7)`);
+      expect(r.stdout).not.toContain("pruned");
+      // The landed file is byte-identical, and the owner's own file is the only new one.
+      expect(readFileSync(file, "utf-8")).toBe(before);
+      expect(readOwn(project, "w/8-b").paths).toEqual(["lib/b.ts"]);
+      expect("pruned" in readOwn(project, "w/8-b")).toBe(false);
+      expect(readdirSync(dirname(file)).sort()).toEqual([basename(file), basename(claimFilePath("w/8-b"))].sort());
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("(h) --prune after a --claim is the route that deletes the landed file the claim left", () => {
+    const { root, run, file } = setup();
+    try {
+      run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
+      expect(existsSync(file)).toBe(true);
+      const r = run({ GH_STUB_MERGED: "2190" }, "--prune");
       expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
       expect(existsSync(file)).toBe(false);
     } finally {
@@ -1473,34 +1496,13 @@ process.stdout.write(JSON.stringify(rows));
     }
   });
 
-  // #4493: the prune says why in the diff that holds it.
-  const PRUNED_LINE = `${claimFilePath(OWNER)} (#7): its pull request merged`;
-  const readOwn = (project: string, owner: string) =>
-    JSON.parse(readFileSync(join(project, claimFilePath(owner)), "utf-8"))[FILE_CLAIMS_CONTROL_KEY][0];
-
-  test("(h) a prune writes `pruned` into the owner's claim, prints the body line, and a second --claim keeps it", () => {
-    const { root, run, file, project } = setup();
-    try {
-      const r = run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
-      expect(existsSync(file)).toBe(false);
-      expect(readOwn(project, "w/8-b").pruned).toEqual([PRUNED_LINE]);
-      expect(r.stdout).toContain(`For the pull request body: claim-files pruned 1 merged claim record(s) — ${PRUNED_LINE}.`);
-      // A later claim by the same owner prunes nothing new and keeps the list.
-      const again = run({ GH_STUB_MERGED: "2190" }, "--claim", "lib/c.ts", "--owner", "w/8-b");
-      expect(readOwn(project, "w/8-b").pruned).toEqual([PRUNED_LINE]);
-      expect(again.stdout).not.toContain("For the pull request body");
-    } finally {
-      rmSync(root, { recursive: true, force: true });
-    }
-  });
-
-  test("(i) a claim with nothing merged carries no `pruned` key and prints no body line", () => {
+  test("(i) a claim with nothing merged lists no landed claim and carries no `pruned` key", () => {
     const { root, run, file, project } = setup();
     try {
       const r = run({ GH_STUB_MERGED: "0" }, "--claim", "lib/b.ts", "--owner", "w/8-b");
       expect(existsSync(file)).toBe(true);
       expect("pruned" in readOwn(project, "w/8-b")).toBe(false);
-      expect(r.stdout).not.toContain("For the pull request body");
+      expect(r.stdout).not.toContain("landed claim(s)");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
