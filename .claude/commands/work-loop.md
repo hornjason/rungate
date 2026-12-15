@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 5be292f59c933138
+generated-sha: 753c5e8dc56339b6
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -58,7 +58,10 @@ remote.
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output (the one fenced block from step 4), and the review's findings under
    the heading `## Pre-PR review`, or a line under that heading saying it
-   found none. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
+   found none. `closing-references` refuses a body with no such section (ADR-053),
+   whatever its other contents: a pull request that owes the review and shows no
+   heading `Pre-PR review` (or `Fresh-context review`) with a line under it stays red until the
+   body is edited. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
    (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run that test file again, with the same command, and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
