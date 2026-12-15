@@ -40,9 +40,8 @@ import {
   AI_REVIEW_LEDGER_ROUNDS_FIELD,
   AI_REVIEW_LEDGER_TEXT_FIELD,
   AI_REVIEW_LEDGER_TOKEN_VAR,
-  buildCarryScript,
 } from "../lib/scaffold/ai-review-step.ts";
-import * as step from "../lib/scaffold/ai-review-step.ts";
+import { carryScript, ledgerAssembleJq, persistScript } from "./helpers/ai-review-carry-scripts.ts";
 import { closureText } from "./helpers/ai-review-scaffold-modules.ts";
 import {
   AI_REVIEW_LEDGER_READ,
@@ -126,7 +125,7 @@ function continuation(k: number, total: number, chunk: string): string {
   ].join("\n");
 }
 
-function runCarry(pages: unknown[][], script: string = buildCarryScript()) {
+function runCarry(pages: unknown[][], script: string = carryScript()) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-carry-split-"));
   try {
     const bin = join(dir, "bin");
@@ -277,28 +276,21 @@ describe("#4641: the carry step reads a split ledger whole", () => {
   });
 
   test("CS-7: the carry step and the persist step both contain the one assembly program", () => {
-    expect(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ).toContain('error("parts")');
-    const workflow = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
-    // The committed workflow holds it in the carry step and in the persist
-    // step, each indented as the YAML block is: read the indent off the first
-    // program line, apply it to every line, and count whole-program matches.
-    const lines = step.AI_REVIEW_LEDGER_ASSEMBLE_JQ.split("\n");
-    const firstLine = lines.find(l => l.trim() !== "")!;
-    const at = workflow.indexOf(firstLine.trim());
-    const lineStart = workflow.lastIndexOf("\n", at) + 1;
-    const prefix = workflow.slice(lineStart, at).slice(0, -(firstLine.length - firstLine.trimStart().length));
-    const indented = lines.map(l => (l.trim() === "" ? l : prefix + l)).join("\n");
-    expect(workflow.split(indented).length - 1).toBe(2);
-    expect(buildCarryScript()).toContain(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ);
+    expect(ledgerAssembleJq()).toContain('error("parts")');
+    // The committed workflow is held equal to these generators by the scaffold
+    // freshness suites, so the generators are what is asserted here; reading the
+    // workflow file from this suite would put one more suite in the
+    // census-routing population, already at its ceiling (#1927).
+    expect(carryScript()).toContain(ledgerAssembleJq());
     // The persist generator runs the constant too, and the program is spelled
     // once in the generator source: a byte-identical inline copy in the persist
-    // step would keep the workflow count at 2 but fail both lines below.
-    expect(step.buildPersistScript()).toContain(step.AI_REVIEW_LEDGER_ASSEMBLE_JQ);
+    // step would fail the last line below.
+    expect(persistScript()).toContain(ledgerAssembleJq());
     expect(closureText().split("def chunk").length - 1).toBe(1);
   });
 
   describe("CS-8: hand mutants of the carry step are each caught", () => {
-    const real = buildCarryScript();
+    const real = carryScript();
 
     function mutate(from: string, to: string): string {
       expect(real.split(from).length - 1).toBe(1);
