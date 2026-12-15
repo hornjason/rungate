@@ -30,7 +30,7 @@ describe("renderedCopyProblem (#4721)", () => {
     for (const path of COPIES) {
       const typed = "a line typed by hand into the copy";
       const lines = read(path).split("\n");
-      const at = lines.lastIndexOf("---") + 2;
+      const at = lines.indexOf("---", 1) + 2; // the line after the blank one that follows the frontmatter
       lines.splice(at, 0, typed);
       const problem = renderedCopyProblem(path, lines.join("\n"), ROOT);
       expect(problem, `${path}: a typed line was not caught`).not.toBeNull();
