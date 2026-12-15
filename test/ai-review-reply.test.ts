@@ -14,7 +14,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -23,10 +23,16 @@ import { readPipelineAccount } from "../lib/config-readers";
 import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
 import { parseArgs } from "../scripts/ai-review-reply";
 import { replyDisposition } from "../lib/finding-reply-disposition";
+import { productionSuppression } from "../lib/ai-review-suppression";
 import {
+  AI_REVIEW_FINDING_FIELDS,
+  AI_REVIEW_FINDINGS_KEY,
+  AI_REVIEW_SEVERITY_KEY,
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
+  AI_REVIEW_VERDICT_KEY,
   populationDeclared,
+  readAiReviewFindings,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 
@@ -58,7 +64,7 @@ interface Fixture {
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
 const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
@@ -1158,6 +1164,33 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).not.toContain("matches no finding");
       expect(r.posts).toBe(1);
       expect(r.body).toContain(`(finding ${listed})`);
+    });
+
+    test("#4689: the digest the ai-review gate prints on its `finding N (digest …)` line, pasted into --key, selects that finding, where its N would not", () => {
+      const root = mkdtempSync(join(tmpdir(), "ai-review-reply-gate-"));
+      try {
+        mkdirSync(join(root, "scripts"));
+        const lines = Array.from({ length: 69 }, () => "// filler");
+        writeFileSync(join(root, "scripts/install-hooks.ts"), [...lines, SPLIT_LINE_TEXT, ""].join("\n"));
+        const F = AI_REVIEW_FINDING_FIELDS;
+        const f = { [AI_REVIEW_SEVERITY_KEY]: "not-a-severity", [F.file]: "scripts/install-hooks.ts", [F.line]: 70, [F.summary]: SUMMARIES[0] };
+        const g = { ...f, [F.summary]: SUMMARIES[3] };
+        const gate = readAiReviewFindings(JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [f, g] }), undefined, null, productionSuppression(undefined, root).linesOf);
+        const digest = /^finding 1 \(digest ([0-9a-f]{12})\)/.exec(gate.detail[1] ?? "")?.[1];
+        expect(digest).toBe(findingId(keyFor(SUMMARIES[3]!)));
+        const r = run([...SPLIT, "--key", digest!], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+        expect(r.posts).toBe(1);
+        expect(r.body).toContain(`(finding ${digest})`);
+        // The gate's number for that finding, 1, read as a position, names the thread's first finding instead.
+        const wrong = run([...SPLIT, "--key", "1"], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+        expect(wrong.body).toContain(`(finding ${findingId(keyFor(SUMMARIES[0]!))})`);
+        expect(wrong.body).not.toContain(`(finding ${digest})`);
+        // The gate's own number, 0, is not a position: 0 is refused for what it is.
+        const bad = parseArgs(["--thread", "T0", "--word", "Intentional", "--reason", "x", "--repo", "o/r", "--pr", "7", "--split", "9", "--key", "0"]);
+        expect("error" in bad && bad.error).toContain("finding N (digest <hex>)");
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
     });
 
     test("a thread with more comments than the query returned is UNMEASURED, never a shorter list", () => {
