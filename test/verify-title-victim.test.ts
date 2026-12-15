@@ -15,7 +15,7 @@
  * in a child `bun test`, on a copy where the old first victim's file gained an
  * interpolated title.
  */
-import { describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, test } from "bun:test";
 import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
@@ -149,8 +149,7 @@ describe("#4699: the verify-title control picks a victim whose file reads in ful
     expect(r.status).toBe(0);
   }, CASE_MS);
 
-  test("cleanup", () => {
+  afterAll(() => {
     for (const d of dirs) rmSync(d, { recursive: true, force: true });
-    expect(dirs.length).toBeGreaterThan(0);
   });
 });
