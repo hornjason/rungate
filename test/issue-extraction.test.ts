@@ -296,7 +296,7 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
   test("#4664: blockquote and heading prose that merely names an id is not unread", () => {
     const body =
       "## Success Criteria\n\n- [ ] SC-1: a\n> SC-4 is not padding: it counts.\n> see SC-9 for background\n" +
-      "> - just a note\n> plain quote\n#### Notes on SC-2\n#### SC-7 is the one that matters\n####SC-2: no space, not a heading\n";
+      "> - just a note\n> plain quote\n### Part-1: Parser\n#### Phase-2 — setup\n> Re-2: see above\n> - Re-2 is covered elsewhere\n#### Notes on SC-2\n#### SC-7 is the one that matters\n####SC-2: no space, not a heading\n";
     expect(extractSuccessCriteria(body).unread).toEqual([]);
   });
 

@@ -288,8 +288,13 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
   // What follows the blockquote marks (`>`, nested or spaced) or the heading marks
   // (`#` to `######` and a space) that open a line, with the heading allowed inside a quote.
   const quoteOrHeadingBody = /^[ \t]*(?:(?:>[ \t]*)+(?:#{1,6}[ \t]+)?|#{1,6}[ \t]+)(.*)$/;
+  // Headings and quotes are ordinary structure in a section (`### Part-1: Parser`,
+  // `> Re-2: see above`), far more than bare lines are, so inside them only an
+  // all-capitals prefix (`SC-`, `AC-`, `CRC-`) is an id; a capitalised word is prose.
+  const quotedIdHead = /^\**[A-Z][A-Z0-9]*-[A-Z]*\d+(?:\.\d+)*\b/;
+  const quotedIdDeclaration = /^[ \t]*\**[A-Z][A-Z0-9]*-[A-Z]*\d+(?:\.\d+)*\**[ \t]*[:\-–—]/;
   for (const raw of section.split("\n")) {
-    const lm =listLine.exec(raw);
+    const lm = listLine.exec(raw);
     if (!lm) {
       // A non-list line is prose unless an id opens it and a colon or dash follows
       // at once (`SC-2: text`, `**SC-2** — text`): that is a criterion declaration.
@@ -301,7 +306,7 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
       if (inner) {
         const rest = inner[1]!;
         const innerList = listLine.exec(rest);
-        if (innerList ? idHead.test(innerList[1]!) : idDeclaration.test(rest)) unread.push(raw.trim());
+        if (innerList ? quotedIdHead.test(innerList[1]!) : quotedIdDeclaration.test(rest)) unread.push(raw.trim());
       }
       continue;
     }
