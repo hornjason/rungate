@@ -1508,12 +1508,12 @@ process.stdout.write(JSON.stringify(rows));
     }
   });
 
-  test("(j) --prune on its own writes no claim, so it prints no body line", () => {
-    const { root, run } = setup();
+  test("(j) --prune on its own writes no claim file", () => {
+    const { root, run, project } = setup();
     try {
       const r = run({ GH_STUB_MERGED: "2190" }, "--prune");
       expect(r.stdout).toContain(`pruned ${claimFilePath(OWNER)}`);
-      expect(r.stdout).not.toContain("For the pull request body");
+      expect(readdirSync(join(project, dirname(claimFilePath(OWNER))))).toEqual([]);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

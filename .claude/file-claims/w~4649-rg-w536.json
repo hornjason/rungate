@@ -4,13 +4,11 @@
       "owner": "w/4649-rg-w536",
       "paths": [
         "scripts/claim-files.ts",
-        "test/file-claims.test.ts"
+        "test/file-claims.test.ts",
+        ".claude/rules/parallel-sessions.md",
+        "lib/file-claims.ts"
       ],
-      "issue": 4649,
-      "pruned": [
-        ".claude/file-claims/w~4558-nuc-w307.json (#4558): its pull request merged",
-        ".claude/file-claims/w~4646-rg-w535.json (#4646): its pull request merged"
-      ]
+      "issue": 4649
     }
   ]
 }
