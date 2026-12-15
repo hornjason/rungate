@@ -198,6 +198,10 @@ interface ShellWord {
   meta: boolean;
   /** Any quote or backslash took part in the word. */
   quoted: boolean;
+  /** Parentheses the shell reads as grouping: unquoted ones, and a `$(` opened and closed inside double quotes. A quoted `(` is text and counts nothing (#4662). */
+  parens: number;
+  /** Index in `text` of the first `$(` the shell would open as a substitution, quoted with double quotes or not; -1 when none. */
+  open: number;
 }
 
 /**
@@ -218,16 +222,20 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   let has = false;
   let meta = false;
   let quoted = false;
+  let parens = 0;
+  let open = -1;
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
     // The one place expansion is decided (#4135): a `$` or backtick anywhere in
     // the word, quoted or not, makes it meta. Every reader tests only `meta`.
-    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted });
+    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open });
     text = "";
     has = false;
     meta = false;
     quoted = false;
+    parens = 0;
+    open = -1;
   };
   const endCommand = () => {
     endWord();
@@ -265,12 +273,24 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     if (c === '"') {
       let j = i + 1;
       let buf = "";
+      let inner = 0;
       while (j < src.length && src[j] !== '"') {
         if (src[j] === "\\" && j + 1 < src.length && '"\\$`'.includes(src[j + 1])) {
           buf += src[j + 1];
           j += 2;
         } else if (src[j] === "\\" && src[j + 1] === "\n") {
           j += 2;
+        } else if (src[j] === "$" && src[j + 1] === "(") {
+          if (open < 0) open = text.length + buf.length;
+          buf += "$(";
+          inner++;
+          parens++;
+          j += 2;
+        } else if (src[j] === ")" && inner > 0) {
+          buf += ")";
+          inner--;
+          parens--;
+          j++;
         } else {
           buf += src[j];
           j++;
@@ -295,6 +315,8 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
       quoted = true;
       continue;
     }
+    if (c === "(") { parens++; if (src[i - 1] === "$" && text.endsWith("$") && open < 0) open = text.length - 1; }
+    if (c === ")") parens--;
     if (/[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
     text += c;
     has = true;
@@ -478,7 +500,6 @@ function runsItsArguments(words: ShellWord[]): boolean {
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
 }
 
-const countOf = (s: string, ch: string) => s.split(ch).length - 1;
 
 /**
  * The words of a simple command that are the command itself (#4662). The
@@ -496,16 +517,24 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
   let i = 0;
   while (i < words.length && ASSIGNMENT.test(words[i].text)) {
     const w = words[i++];
-    const at = w.quoted ? -1 : w.text.indexOf("$(");
-    if (at < 0) continue;
-    const body: ShellWord[] = [];
-    let depth = 1;
-    let cur: ShellWord | undefined = withText(w, w.text.slice(at + 2));
-    while (cur) {
-      depth += countOf(cur.text, "(") - countOf(cur.text, ")");
+    // `open` is where the tokenizer saw the shell open a substitution, quoted
+    // with double quotes or not; `parens` counts only the parentheses the shell
+    // reads as grouping, so a quoted `(` never keeps a body open.
+    if (w.open < 0) continue;
+    let depth = w.parens;
+    if (depth <= 0) {
+      // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
+      // its text is a command line, read as one.
+      const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
+      for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
+      continue;
+    }
+    const body: ShellWord[] = [withText(w, w.text.slice(w.open + 2))];
+    let cur: ShellWord | undefined;
+    while ((cur = words[i++])) {
+      depth += cur.parens;
       if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
       body.push(cur);
-      cur = words[i++];
     }
     bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
@@ -723,9 +752,17 @@ function onlyIdleAssignments(command: string): boolean {
     if (at < 0) return true;
     let depth = 0;
     let end = -1;
+    // Quote-aware: a paren in quotes or after a backslash is text, so it
+    // neither ends the body early nor keeps it open.
+    let quote = "";
     for (let i = at + 1; i < command.length; i++) {
-      if (command[i] === "(") depth++;
-      else if (command[i] === ")" && --depth === 0) { end = i; break; }
+      const ch = command[i];
+      if (quote === "'") { if (ch === "'") quote = ""; continue; }
+      if (ch === "\\") { i++; continue; }
+      if (quote === '"') { if (ch === '"') quote = ""; continue; }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "(") depth++;
+      else if (ch === ")" && --depth === 0) { end = i; break; }
     }
     if (end < 0) return false;
     const lead = command.slice(0, at);
