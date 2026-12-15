@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4709-nuc-w328",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "scripts/audit-closing-references.ts",
+        "test/pre-pr-evidence.test.ts",
+        "test/audit-closing-references.test.ts",
+        ".claude/commands/work-loop.md"
+      ],
+      "issue": 4709
+    }
+  ]
+}
