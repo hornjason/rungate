@@ -372,31 +372,6 @@ function bareSyncBankViolations(flips: readonly string[], banked: readonly strin
  * change, so the bank cannot excuse its return.
  */
 const BARE_SYNC_BANKED: readonly string[] = [
-  // Built and claimed by a dedicated test; the tick was never run.
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2131",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2132",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2133",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2134",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2135",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2136",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2137",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2138",
-  "AGENT-BRIEF-TEMPLATE-SPEC.md::SC-2139",
-  "HARNESS-STANDARD.md::SC-2016",
-  "HARNESS-STANDARD.md::SC-2017",
-  "HARNESS-STANDARD.md::SC-2018",
-  "HARNESS-STANDARD.md::SC-2019",
-  "HARNESS-STANDARD.md::SC-2151",
-  "HARNESS-STANDARD.md::SC-2152",
-  "HARNESS-STANDARD.md::SC-2153",
-  "HARNESS-STANDARD.md::SC-2154",
-  "HARNESS-STANDARD.md::SC-2155",
-  "HARNESS-STANDARD.md::SC-2156",
-  "HARNESS-STANDARD.md::SC-2157",
-  "HARNESS-STANDARD.md::SC-2158",
-  "PARALLEL-AGENT-COORDINATION-SPEC.md::SC-2630",
-  "PARALLEL-AGENT-COORDINATION-SPEC.md::SC-2631",
-  "PARALLEL-AGENT-COORDINATION-SPEC.md::SC-2766",
   // Claimed on purpose by tests of partial work, while the spec's own entry
   // says the box stays open.
   "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-B4",
