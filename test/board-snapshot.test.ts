@@ -19,8 +19,21 @@
  * about a JSON shape by convention is the three-copy defect in miniature.
  * So the last case runs the producer's real output through the reader's
  * real parser and asserts a board comes out.
+ *
+ * ## And the budget, which is `GIT_TIMEOUT_MS` plus room (#4701)
+ *
+ * Most cases run the producer with no git runner, so every run asks git about
+ * the real checkout: an issue naming no criterion the fixture spec knows reads
+ * every spec at origin/main and at the merge base and checks every ADR, about
+ * 100 git processes a run, and a case that runs the producer four times spawns
+ * about 400. On a loaded machine that passes bun's 5,000 ms default, and a
+ * correct case is killed. Each layer must strictly outlive the one inside it
+ * (#550): the inner layer is one git call's own bound, `GIT_TIMEOUT_MS`, so the
+ * file's budget is that bound plus 30 s for the rest of the run.
+ * `test/board-snapshot-case-budget.test.ts` runs the slowest case with its
+ * first git call taking 6 s.
  */
-import { describe, expect, test } from "bun:test";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { Octokit } from "@octokit/rest";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "fs";
@@ -56,6 +69,8 @@ import { CONSUMER_LABEL, verdictMarker, type IssueComment } from "../lib/consume
 import { NAMES_NONE } from "../lib/board-mirror";
 import { oneScMentionPattern } from "../lib/sc-ids";
 import { PRODUCE_TIMEOUT_MS, READINGS, readSnapshotText, takeReading, takeReadings, type BoardSnapshot } from "../scripts/board-conformance";
+
+setDefaultTimeout(GIT_TIMEOUT_MS + 30_000);
 
 const ROOT = join(import.meta.dir, "..");
 const SOURCE = readFileSync(join(ROOT, "scripts/board-snapshot.ts"), "utf-8");
