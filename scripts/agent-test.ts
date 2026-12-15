@@ -278,7 +278,7 @@ const typecheckExit = typecheckFailed !== undefined ? 1 : typecheckUnmeasured ? 
 // changes no exit: the full run decides those. The comparison is cheap, so it runs on any changed path, not only
 // an add or delete. `--print` does not run it.
 let mapStale = false;
-const MAP_STALE = "agent-test: FAILED — CODE-MAP.md is stale for this file set: its committed `scanned-files:` line differs from the tree's (a diff that adds, deletes or renames source files does this). Repair: `bun bin/rungate.ts generate-code-map .`, then commit CODE-MAP.md (generate-code-map counts every source file in the tree, a gitignored scratch .ts included, while this check and CI count only the tracked ones: delete such a file first, or the check stays red)";
+const MAP_STALE = "agent-test: FAILED — CODE-MAP.md is stale for this file set: its committed `scanned-files:` line differs from the tree's (a diff that adds, deletes or renames source files does this). Repair: `bun bin/rungate.ts generate-code-map .`, then commit CODE-MAP.md";
 if (!argv.includes("--print") && changedAny) {
   const mapPath = join(top, "CODE-MAP.md");
   const committed = existsSync(mapPath) ? readScannedFilesLine(readFileSync(mapPath, "utf8")) : null;

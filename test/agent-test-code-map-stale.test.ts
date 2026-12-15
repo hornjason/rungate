@@ -141,6 +141,22 @@ describe("agent-test CODE-MAP.md staleness (#4690)", () => {
     expect(r.code).not.toBe(1);
   });
 
+  test("the printed repair, run on a tree with a gitignored source file, clears the check", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, ".gitignore"), "scratch/\n");
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "ignore");
+    mkdirSync(join(dir, "scratch"));
+    writeFileSync(join(dir, "scratch", "left.ts"), "export const x = 1;\n");
+    writeFileSync(join(dir, "lib", "b.ts"), "export const b = 2;\n");
+    expect(run(dir).out, "stale before the repair").toContain(STALE);
+    const gen = Bun.spawnSync(["bun", join(SCRIPTS, "generate-code-map.ts"), dir], { stdout: "pipe", stderr: "pipe", env: { ...process.env, CLAUDECODE: "1" } });
+    expect(gen.exitCode, gen.stderr.toString()).toBe(0);
+    const after = run(dir);
+    expect(after.out + after.err).not.toContain(STALE);
+    expect(after.code).not.toBe(1);
+  });
+
   test("mutant: the comparison skipped — the stale case goes green", () => {
     const dir = fixture();
     writeFileSync(join(dir, "lib", "b.ts"), "export const b = 2;\n");
