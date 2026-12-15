@@ -7,6 +7,7 @@ import { productionSuppression } from "../lib/ai-review-suppression";
 import {
   SAME_FINDING_BALLOT_DIR_VAR,
   SAME_FINDING_GROUP_SIZE,
+  findingFromThreadKey,
   findingId,
   listSameFindingPairs,
   quotesFileLine,
@@ -1225,5 +1226,44 @@ describe("#4416: a reworded re-raise at a line the push moved (fleetglass #783 r
     expect(denied.demote).toBe(false);
     expect(denied.reason).toContain("(not confirmed)");
     expect(gate({ verifier: (() => "yes") as never, reply }).demote).toBe(false);
+  });
+});
+
+describe("#4680: the reply for a thread posted on another file than its key's names the key's file, and the gate's replay demotes the key", () => {
+  const TEXT = "set -euo pipefail";
+  const offDiff = { file: "src/b.sh", line: 1, summary: "the bootstrap rule predates the diff" };
+  const key = carryKey(offDiff, TEXT) as string;
+  // The thread sits on test/a.test.ts:1 (#2855); the finding is about src/b.sh. The thread line is all a reply can quote, so the finding is raised at line 1.
+  const fromKey = findingFromThreadKey(key, "test/a.test.ts", 1);
+  const reply = (f: { file: string; line: number }) =>
+    replyBody(
+      { mode: "reply", repo: "o/r", pr: 1, thread: "T1", word: "Intentional", reason: "ruled out of this PR", population: null, split: 3876, key: null, again: false },
+      `${f.file}:${f.line}`,
+    );
+
+  function replay(body: string) {
+    const text = JSON.stringify([
+      {
+        id: "T1",
+        isResolved: true,
+        body: threadBody(offDiff, key),
+        replies: [{ body, bot: false, login: ACCOUNT }],
+        issues: { "3876": { state: "open", author: ACCOUNT, body: "The bootstrap rule." } },
+      },
+    ]);
+    return splitDemotionFromThreads(text, ACCOUNT, () => TEXT)(offDiff);
+  }
+
+  test("the finding read back carries the key's file, and a reply quoting it demotes the key", () => {
+    expect("finding" in fromKey).toBe(true);
+    if (!("finding" in fromKey)) return;
+    expect(fromKey.finding.file).toBe("src/b.sh");
+    const d = replay(reply(fromKey.finding));
+    expect(d.demote).toBe(true);
+    expect(d.reason).toContain("the reply quotes src/b.sh:1");
+  });
+
+  test("a reply quoting the thread's path instead (the refused shape) does not demote", () => {
+    expect(replay(reply({ file: "test/a.test.ts", line: 1 })).demote).toBe(false);
   });
 });

@@ -609,6 +609,10 @@ export function splitDemotionFromThreads(
  * about it. The key is read back through `carryKey` and must reproduce, or the
  * finding is not the thread's (a path the key lowercased differently). The
  * file keeps the path's own case, which a reply must quote as written.
+ * The thread's path is tried first, so every thread that reproduces keeps its
+ * finding; when it does not, the key's own file part is tried (#4680: an
+ * off-diff finding sits on the first changed file), and that file is the one
+ * the finding carries. A key that reproduces from neither is refused.
  */
 export function findingFromThreadKey(
   key: string,
@@ -623,7 +627,12 @@ export function findingFromThreadKey(
   if (anchor.startsWith("t:")) lineText = anchor.slice(2);
   else if (/^n:\d+$/.test(anchor)) cited = Number(anchor.slice(2));
   if (cited === null || !Number.isInteger(cited)) return { reason: "the thread cites no line to quote" };
-  const finding = { file: path, line: cited, summary };
-  if (carryKey(finding, lineText) !== key) return { reason: "the thread's path does not reproduce its key, so the gate would not find it" };
-  return { finding, lineText };
+  const byPath = { file: path, line: cited, summary };
+  if (carryKey(byPath, lineText) === key) return { finding: byPath, lineText };
+  // #4680: a finding about a file outside the diff is posted on the first changed file (#2855), so the
+  // thread's path is not the finding's. The key's own file part is, and the gate's carry reads that.
+  const keyFile = parts[0] as string;
+  const byKey = { file: keyFile, line: cited, summary };
+  if (keyFile !== "" && keyFile !== path && carryKey(byKey, lineText) === key) return { finding: byKey, lineText };
+  return { reason: "the thread's path does not reproduce its key, so the gate would not find it" };
 }
