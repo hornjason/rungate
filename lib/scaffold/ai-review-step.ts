@@ -5325,6 +5325,28 @@ export const AI_REVIEW_LEDGER_PART_MARKER_PREFIX = "<!-- rungate:ai-review-ledge
 export const AI_REVIEW_LEDGER_PART_CHUNK_BYTES = 60000;
 
 /**
+ * The jq program that joins a split ledger back into one document (#4641).
+ * The persist step and the carry step both run THIS text, so they cannot read
+ * one split ledger differently (two copies would be two deciders that agree,
+ * `.claude/rules/checks-must-be-able-to-fail.md`). Arguments: `--arg body` (the
+ * ledger comment's body), `--slurpfile parts_file` (one array per line of
+ * `{id, body}` continuation comments), `--arg m` (the ledger marker) and
+ * `--arg f` (the code fence). It prints the whole ledger body, or errors
+ * when a part is missing, repeated or of another total: a short read is never
+ * a shorter ledger.
+ */
+export const AI_REVIEW_LEDGER_ASSEMBLE_JQ = `
+      def chunk: split("\\n" + \$f + "json\\n")[1] | split("\\n" + \$f)[0];
+      (\$body | gsub("\\r"; "") | split("\\n")[1] // "" | capture("^${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber) as \$n
+      | [(\$parts_file | add // [])[] | . as \$p | (.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
+      | if \$n < 2 then error("count") else . end
+      | if ([range(2; \$n + 1)] | all(. as \$k | [\$ps[] | select(.k == \$k and .n == \$n)] | length == 1)) then
+          (\$body | chunk) + ([range(2; \$n + 1) | . as \$k | \$ps[] | select(.k == \$k and .n == \$n) | .chunk] | join(""))
+          | \$m + "\\n" + \$f + "json\\n" + . + "\\n" + \$f + "\\n"
+        else error("parts") end
+    `;
+
+/**
  * The identity rule this step records its finding anchors under.
  *
  * Stamped on every entry so a later round reads which rule produced the
@@ -7683,6 +7705,13 @@ api="\${${AI_REVIEW_LEDGER_API_VAR}:-https://api.github.com}"
 # issue comments oldest-first, so the earliest match is the ledger this job
 # created on round one and never an impersonator's later paste.
 selected=""
+carry_split=no
+# One array per line, a page at a time: a split ledger's parts can total more
+# than one argv string may hold (E2BIG), so they are never passed with --argjson.
+if ! carry_parts_acc=\$(mktemp); then
+  carry_unmeasured "no temporary file could be created for the ledger's parts."
+fi
+trap 'rm -f "\${carry_parts_acc}"' EXIT
 carry_page=1
 carry_read_complete=no
 while [ "\${carry_page}" -le ${AI_REVIEW_CARRY_MAX_PAGES} ]; do
@@ -7701,14 +7730,29 @@ while [ "\${carry_page}" -le ${AI_REVIEW_CARRY_MAX_PAGES} ]; do
   fi
 
   # No \`|| true\`. A jq failure here must not read as "nothing matched".
-  if ! page_selected=\$(printf '%s' "\${page_body}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null and (.body | contains(\$m)))] | first // empty'); then
+  # #4641: the author clause is written once, as the writer writes it. This
+  # page's bot comments are filtered here, then the ledger and the
+  # continuation comments of a split ledger (#4568) are picked out of THAT
+  # list. A comment that OPENS with the continuation marker is never the
+  # ledger, even when its chunk quotes the ledger marker.
+  if ! page_mine=\$(printf '%s' "\${page_body}" | jq -c --arg login '${AI_REVIEW_LEDGER_BOT_LOGIN}' '[.[] | select((.user.type? // "") == "Bot" and (.user.login? // "") == \$login and .body != null)]') \\
+    || ! page_selected=\$(printf '%s' "\${page_mine}" | jq -c --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select((.body | startswith(\$pm) | not) and (.body | contains(\$m)))] | first // empty') \\
+    || ! page_parts=\$(printf '%s' "\${page_mine}" | jq -c --arg pm '${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}' '[.[] | select(.body | startswith(\$pm)) | {id: .id, body: .body}]') \\
+    || ! printf '%s\\n' "\${page_parts}" >> "\${carry_parts_acc}"; then
     carry_unmeasured "the pull request's comments could not be searched for the ledger on page \${carry_page}."
   fi
 
-  if [ -n "\${page_selected}" ]; then
+  if [ -n "\${page_selected}" ] && [ -z "\${selected}" ]; then
     selected="\${page_selected}"
-    carry_read_complete=yes
-    break
+    # A split ledger declares it on line 2 of its first comment, and only then
+    # is the list read on past the match, to collect the rest. The marker is
+    # matched at its place, never anywhere in the body: a finding may quote it.
+    if printf '%s' "\${selected}" | jq -e --arg p '${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}' '(.body | gsub("\\r"; "") | split("\\n")[1] // "") | startswith(\$p)' >/dev/null 2>&1; then
+      carry_split=yes
+    else
+      carry_read_complete=yes
+      break
+    fi
   fi
 
   if ! page_count=\$(printf '%s' "\${page_body}" | jq -r 'length'); then
@@ -7724,7 +7768,23 @@ while [ "\${carry_page}" -le ${AI_REVIEW_CARRY_MAX_PAGES} ]; do
 done
 
 if [ "\${carry_read_complete}" != yes ]; then
+  if [ "\${carry_split}" = yes ]; then
+    carry_unmeasured "the ledger is split across comments and this pull request has more than ${AI_REVIEW_CARRY_MAX_PAGES} pages of comments, so its parts may lie past the bound this step stops at and the ledger is not whole."
+  fi
   carry_unmeasured "this pull request has more than ${AI_REVIEW_CARRY_MAX_PAGES} pages of comments and no ledger was found in them, so the history may be past the bound this step stops at."
+fi
+
+# A split ledger is joined into one document BEFORE anything reads it, by the
+# program the persist step runs (#4641: one program, never a second copy). A
+# part that is missing, repeated or of another total is UNMEASURED, never a
+# shorter history. The joined body goes back into \`selected\` as the comment
+# body, through a pipe: it can be longer than one argv string may hold.
+if [ "\${carry_split}" = yes ]; then
+  if ! selected_body=\$(printf '%s' "\${selected}" | jq -r '.body') \\
+    || ! assembled=\$(jq -rn --arg body "\${selected_body}" --slurpfile parts_file "\${carry_parts_acc}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '${AI_REVIEW_LEDGER_ASSEMBLE_JQ}' 2>/dev/null) \\
+    || ! selected=\$(printf '%s' "\${assembled}" | jq -Rsc '{body: .}'); then
+    carry_unmeasured "the ledger is split across comments and one of its parts is missing, repeated or of another total, so the ledger is not whole. It is not being read as a shorter history."
+  fi
 fi
 
 # No ledger on a list read to its end. ABSENT, and it is a complete reading:
@@ -15021,16 +15081,7 @@ if [ "\${ledger_split}" = yes ]; then
   fi
   # --slurpfile, never --argjson: a split ledger's parts can total more than the
   # 128 KiB one argv string may hold (E2BIG), and then no round could be read.
-  if ! assembled=\$(jq -rn --arg body "\${existing_body}" --slurpfile parts_file "\${parts_acc}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '
-      def chunk: split("\\n" + \$f + "json\\n")[1] | split("\\n" + \$f)[0];
-      (\$body | gsub("\\r"; "") | split("\\n")[1] // "" | capture("^${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/(?<n>[0-9]+) -->").n | tonumber) as \$n
-      | [(\$parts_file | add // [])[] | . as \$p | (.body | capture("^${AI_REVIEW_LEDGER_PART_MARKER_PREFIX}(?<k>[0-9]+)/(?<n>[0-9]+) -->")) as \$h | {id: \$p.id, k: (\$h.k | tonumber), n: (\$h.n | tonumber), chunk: (\$p.body | chunk)}] as \$ps
-      | if \$n < 2 then error("count") else . end
-      | if ([range(2; \$n + 1)] | all(. as \$k | [\$ps[] | select(.k == \$k and .n == \$n)] | length == 1)) then
-          (\$body | chunk) + ([range(2; \$n + 1) | . as \$k | \$ps[] | select(.k == \$k and .n == \$n) | .chunk] | join(""))
-          | \$m + "\\n" + \$f + "json\\n" + . + "\\n" + \$f + "\\n"
-        else error("parts") end
-    ' 2>/dev/null); then
+  if ! assembled=\$(jq -rn --arg body "\${existing_body}" --slurpfile parts_file "\${parts_acc}" --arg m '${AI_REVIEW_LEDGER_MARKER}' --arg f '${fence}' '${AI_REVIEW_LEDGER_ASSEMBLE_JQ}' 2>/dev/null); then
     ledger_note "the existing ledger is split across comments and one of its parts is missing, repeated or unreadable, so this round was NOT recorded. A ledger read short of a part would be a shorter round that nothing marks, and writing over it would orphan the rest."
     exit 0
   fi
