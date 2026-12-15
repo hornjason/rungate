@@ -364,6 +364,9 @@ describe("#4662: an assignment from a substitution, or a subshell, that names no
     ["a backtick assignment before an expansion verb", "X=`date`; gh issue $V 23"],
     ["a backtick body holding a close", `X=\`${CLOSE} 5 --repo o/r\`; true`],
     ["a backtick substitution beside a close",`L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
+    ["an idle assignment, its value piped to a stdin shell, another close after it", `L=$(cat x); echo "$L" | sh; ${CLOSE} 9 --repo o/r`],
+    ["an idle assignment, its value piped to bash -s, another close after it", `L=$(cat x); echo "$L" | bash -s; ${CLOSE} 9 --repo o/r`],
+    ["an idle assignment, its value piped to a bare shell, no argument", `L=$(date); printf %s "$L" | zsh; ${CLOSE} 9 --repo o/r`],
   ])("%s does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
     expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
