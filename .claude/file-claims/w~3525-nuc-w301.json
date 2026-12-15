@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/3525-nuc-w301",
+      "paths": [
+        "docs/adr/ADR-053-closing-references-refuses-a-body-with-no-pre-pr-review-section.md"
+      ],
+      "issue": 3525,
+      "pruned": [
+        ".claude/file-claims/w~4427-nuc-w297.json (#4427): its pull request merged",
+        ".claude/file-claims/w~4586-rg-w532.json (#4586): its pull request merged",
+        ".claude/file-claims/w~4622-nuc-w296.json (#4622): its pull request merged",
+        ".claude/file-claims/w~4631-nuc-w298.json (#4631): its pull request merged"
+      ]
+    }
+  ]
+}
