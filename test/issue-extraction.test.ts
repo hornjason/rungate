@@ -258,6 +258,48 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(prose.unread).toEqual([]);
   });
 
+  test("#4664: a blockquote line that opens with an id is unread, never dropped", () => {
+    const shapes = [
+      "> SC-2: check B",
+      ">SC-2: check B",
+      "> SC-2 — check B",
+      "> **SC-2** — check B",
+      "> > SC-2: check B",
+      "  > SC-2: check B",
+      "> - SC-2: check B",
+      "> - [ ] SC-2: check B",
+      "> 1. SC-2 — check B",
+    ];
+    for (const s of shapes) {
+      const r = extractSuccessCriteria(`## Success Criteria\n\n- [ ] SC-1: a\n${s}\n`);
+      expect(r.unread).toEqual([s.trim()]);
+    }
+  });
+
+  test("#4664: a heading that opens with an id and a colon or dash is unread, never dropped", () => {
+    const shapes = [
+      "#### SC-2: check B",
+      "### SC-2 — check B",
+      "###### **SC-2** - check B",
+      "### SC-2 – check B",
+      "> #### SC-2: check B",
+    ];
+    for (const s of shapes) {
+      const r = extractSuccessCriteria(`## Success Criteria\n\n- [ ] SC-1: a\n${s}\n`);
+      expect(r.unread).toEqual([s.trim()]);
+    }
+    // A heading at the section's own level or above ends the section, so it is not read here.
+    const ends = extractSuccessCriteria("## Success Criteria\n\n- [ ] SC-1: a\n## SC-2: not in the section\n");
+    expect(ends.unread).toEqual([]);
+  });
+
+  test("#4664: blockquote and heading prose that merely names an id is not unread", () => {
+    const body =
+      "## Success Criteria\n\n- [ ] SC-1: a\n> SC-4 is not padding: it counts.\n> see SC-9 for background\n" +
+      "> - just a note\n> plain quote\n#### Notes on SC-2\n#### SC-7 is the one that matters\n####SC-2: no space, not a heading\n";
+    expect(extractSuccessCriteria(body).unread).toEqual([]);
+  });
+
   test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
     expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
     expect(criterionEntry("SC-12: plain").id).toBe("SC-12");
