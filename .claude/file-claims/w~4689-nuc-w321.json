@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4689-nuc-w321",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts",
+        "test/ai-review-gate-finding-digest.test.ts"
+      ],
+      "issue": 4689
+    }
+  ]
+}
