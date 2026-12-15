@@ -753,6 +753,26 @@ const EFFECTIVE_VARS = /^(?:GH_|GITHUB_|PATH$|HOME$|XDG_|BASH_ENV$|ENV$|LD_|DYLD
  * unbalanced `$(`, a substitution in any other position, or one that holds a
  * close is not idle, and keeps the refusal.
  */
+/** Commands that print or measure and run nothing they are given as text: the only heads an idle substitution may hold. */
+const READ_COMMANDS = new Set(["cat", "head", "tail", "date", "ls", "echo", "printf", "wc", "pwd", "basename", "dirname", "grep", "sort",
+  "uniq", "tr", "cut", "jq", "stat", "readlink", "whoami", "hostname", "id", "uname", "test", "["]);
+
+/**
+ * The detector cannot see what a subprocess runs (`printf 'gh iss%s close 5' ue | sh`,
+ * a nested `$(...)`), so a substitution body is idle only when it is plain
+ * commands from READ_COMMANDS: no nested substitution, no shell or runner in
+ * the pipeline, no expansion in a command head (#4662).
+ */
+function onlyReadCommands(inner: string): boolean {
+  if (/`|\$\(|\$\{/.test(inner)) return false;
+  const commands = tokenizeShell(inner, false);
+  if (!commands) return false;
+  return commands.every(words => {
+    const head = words.find(w => !ASSIGNMENT.test(w.text));
+    return !!head && !head.meta && READ_COMMANDS.has(head.text.split("/").pop() ?? "");
+  });
+}
+
 function onlyIdleAssignments(command: string): boolean {
   if (/`|\$\{/.test(command)) return false;
   let from = 0;
@@ -781,6 +801,7 @@ function onlyIdleAssignments(command: string): boolean {
     if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
     const inner = command.slice(at + 2, end);
     if (CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) return false;
+    if (!onlyReadCommands(inner)) return false;
     from = end + 1;
   }
 }
