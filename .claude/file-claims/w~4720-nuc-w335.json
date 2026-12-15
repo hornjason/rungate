@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4720-nuc-w335",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 4720
+    }
+  ]
+}
