@@ -149,6 +149,8 @@ export interface ConfirmationRecord {
   causedBy: number;
   /** With `causedBy`, the incident the record proves: one cause fixed twice is two incidents. */
   fixedBy: number;
+  /** What the commit wrote into this row's `confirmedBy`. A record proves a row only when this is the row's own value, so an unrelated verified commit by the same person proves nothing (#4669). */
+  confirmedBy: string;
   commit: string;
   authorLogin: string | null;
   committerLogin: string | null;
@@ -166,6 +168,7 @@ export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLo
 export function readConfirmationRecord(
   causedBy: number,
   fixedBy: number,
+  confirmedBy: string,
   sha: string,
   run: (args: string[]) => string,
 ): ConfirmationRecord | null {
@@ -181,6 +184,7 @@ export function readConfirmationRecord(
   return {
     causedBy,
     fixedBy,
+    confirmedBy,
     commit: o.commit,
     authorLogin: login(o.authorLogin),
     committerLogin: login(o.committerLogin),
@@ -209,15 +213,21 @@ export function confirmationProblems(
       out.push(`${name}: confirmedBy "${who}" is not one of the named confirmers (${confirmers.join(", ")})`);
       continue;
     }
-    const rec = records.find(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
+    const ofRow = records.filter(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
+    const rec = ofRow.find(r => r.confirmedBy === who);
     if (!rec) {
-      out.push(`${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`);
+      out.push(ofRow.length === 0
+        ? `${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`
+        : `${name}: confirmedBy "${who}" has no record of the commit that wrote it: the record for this incident names commit ${ofRow[0]!.commit.slice(0, 8)}, which wrote "${String(ofRow[0]!.confirmedBy)}"`);
       continue;
     }
     if (rec.authorLogin !== who) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin ?? "no GitHub account"}, not by ${who}`);
     } else if (isAgentLogin(rec.authorLogin)) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin}, an agent account`);
+    }
+    if (rec.committerLogin !== null && isAgentLogin(rec.committerLogin)) {
+      out.push(`${name}: commit ${rec.commit.slice(0, 8)} was committed by ${rec.committerLogin}, an agent account`);
     }
     if (rec.verified !== true || rec.reason !== "valid") {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} is not GitHub-verified (${rec.reason || "no reason given"}), so its author field proves nothing`);

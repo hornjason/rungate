@@ -204,6 +204,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   const rec = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
     causedBy: 101,
     fixedBy: 140,
+    confirmedBy: "hornjason",
     commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
     authorLogin: "hornjason",
     committerLogin: "web-flow",
@@ -226,7 +227,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   });
 
   test("an agent account is refused even if it were on the list", () => {
-    const p = confirmationProblems([confirmed("rungate-bot")], [rec({ authorLogin: "rungate-bot" })], ["rungate-bot"]);
+    const p = confirmationProblems([confirmed("rungate-bot")], [rec({ authorLogin: "rungate-bot", confirmedBy: "rungate-bot" })], ["rungate-bot"]);
     expect(p.join("\n")).toContain("an agent account");
   });
 
@@ -249,14 +250,34 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     expect(confirmationProblems([confirmed("hornjason")], [rec({ causedBy: 999 })]).join("\n")).toContain("has no record");
   });
 
+  test("#4669: a record whose commit wrote another confirmedBy proves nothing, even for the same pair and person", () => {
+    // An unrelated verified commit by hornjason, or the record of an earlier state of this row.
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ confirmedBy: "someone-else" })]);
+    expect(p.join("\n")).toContain("has no record of the commit that wrote it");
+    expect(p.join("\n")).toContain('wrote "someone-else"');
+    const missing = confirmationProblems([confirmed("hornjason")], [{ ...rec(), confirmedBy: undefined } as unknown as ConfirmationRecord]);
+    expect(missing.join("\n")).toContain("has no record of the commit that wrote it");
+  });
+
+  test("#4669: an unrelated record ahead of the right one does not hide it", () => {
+    expect(confirmationProblems([confirmed("hornjason")], [rec({ confirmedBy: "someone-else", commit: "1".repeat(40) }), rec()])).toEqual([]);
+  });
+
+  test("#4669: a person-authored commit with an agent committer is refused", () => {
+    const p = confirmationProblems([confirmed("hornjason")], [rec({ authorLogin: "hornjason", committerLogin: "rungate-bot" })]);
+    expect(p.join("\n")).toContain("was committed by rungate-bot, an agent account");
+    const app = confirmationProblems([confirmed("hornjason")], [rec({ committerLogin: "claude[bot]" })]);
+    expect(app.join("\n")).toContain("an agent account");
+  });
+
   test("the record is read from GitHub's reply through an injected runner, and a failed read is null", () => {
     const calls: string[][] = [];
     const reply = JSON.stringify({ commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
-    const r = readConfirmationRecord(140, 150, "abc", args => { calls.push(args); return reply; });
-    expect(r).toEqual({ causedBy: 140, fixedBy: 150, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
+    const r = readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return reply; });
+    expect(r).toEqual({ causedBy: 140, fixedBy: 150, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
     expect(calls[0]?.[1]).toBe("repos/hornjason/rungate/commits/abc");
-    expect(readConfirmationRecord(140, 150, "abc", () => { throw new Error("no network"); })).toBeNull();
-    expect(readConfirmationRecord(140, 150, "abc", () => "not json")).toBeNull();
+    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => { throw new Error("no network"); })).toBeNull();
+    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => "not json")).toBeNull();
   });
 });
 
@@ -1023,7 +1044,7 @@ describe("#4087: the production reader refuses a confirmed row its record does n
     writeFileSync(join(dir, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
     if (recs) writeFileSync(join(dir, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: recs }));
   };
-  const good = { causedBy: 101, fixedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
 
   test("a confirmed row with no records file is REFUSED", () => {
     const d = tempDir();
@@ -1048,7 +1069,7 @@ describe("#4087: the production reader refuses a confirmed row its record does n
 
 describe("#4559: every reader of the set runs the confirmation check", () => {
   const confirmedSet = setOf(row({ confirmedBy: "hornjason" }));
-  const good = { causedBy: 101, fixedBy: 140, commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
 
   test("CRC-M1: parseIncidentCases refuses a confirmed row with no matching record, and takes a proved one", () => {
     const refused = parseIncidentCases(confirmedSet, []);
@@ -1099,6 +1120,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
   const recorded = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
     causedBy: 2991,
     fixedBy: 3255,
+    confirmedBy: "hornjason",
     commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
     authorLogin: "hornjason",
     committerLogin: "web-flow",
@@ -1115,12 +1137,22 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: records }));
     return d;
   };
-  const run = (root: string, reply: () => string): { code: number; err: string } => {
+  const PARENT = "c".repeat(40);
+  // `gh api` as the live check asks it: the commit reading goes to `reply`; the parent sha and the case set at a ref are answered here.
+  const casesAt = (atCommit: string | null, atParent: string | null) => (args: string[]): string | null => {
+    if (args.includes(".parents[0].sha")) return PARENT;
+    const url = args[1] ?? "";
+    if (!url.includes("/contents/")) return null;
+    const who = url.endsWith(`ref=${PARENT}`) ? atParent : atCommit;
+    return JSON.stringify({ cases: [{ causedBy: 2991, fixedBy: 3255, confirmedBy: who }] });
+  };
+  const gh = (reply: () => string, cases = casesAt("hornjason", null)) => (args: string[]): string => cases(args) ?? reply();
+  const run = (root: string, reply: () => string, cases?: ReturnType<typeof casesAt>): { code: number; err: string } => {
     const err: string[] = [];
     const orig = console.error;
     console.error = (...a: unknown[]) => { err.push(a.join(" ")); };
     try {
-      return { code: confirmationsMain([], root, reply), err: err.join("\n") };
+      return { code: confirmationsMain([], root, gh(reply, cases)), err: err.join("\n") };
     } finally {
       console.error = orig;
     }
@@ -1154,6 +1186,28 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     expect(r.code).toBe(DRIFT_EXIT);
   });
 
+  test("#4669: a commit that did not write the row's confirmedBy exits non-zero", () => {
+    // The row already read "hornjason" at the commit's parent: the commit touched other lines.
+    const already = run(projectWith([recorded()]), () => live(), casesAt("hornjason", "hornjason"));
+    expect(already.code).toBe(DRIFT_EXIT);
+    expect(already.err).toContain("did not write it");
+    // The row reads another value at the commit than the record names.
+    const other = run(projectWith([recorded()]), () => live(), casesAt(null, null));
+    expect(other.code).toBe(DRIFT_EXIT);
+    expect(other.err).toContain("not \"hornjason\"");
+    // The row is not in the set at the commit at all.
+    expect(run(projectWith([recorded()]), () => live(), (args: string[]) => (args.includes(".parents[0].sha") ? PARENT : (args[1] ?? "").includes("/contents/") ? JSON.stringify({ cases: [] }) : null)).code).toBe(DRIFT_EXIT);
+  });
+
+  test("#4669: a record that names no confirmedBy cannot be compared, and a failed contents read is UNMEASURED", () => {
+    const bare = { ...recorded(), confirmedBy: undefined } as unknown as ConfirmationRecord;
+    expect(run(projectWith([bare]), () => live()).code).toBe(DRIFT_EXIT);
+    const noRead = (args: string[]): string | null => { if (args.includes(".parents[0].sha")) return PARENT; if ((args[1] ?? "").includes("/contents/")) throw new Error("HTTP 502"); return null; };
+    const r = run(projectWith([recorded()]), () => live(), noRead);
+    expect(r.code).toBe(UNMEASURED_EXIT);
+    expect(r.err).toContain("UNMEASURED");
+  });
+
   test("a failed, empty or unparseable read is UNMEASURED, never a pass", () => {
     const root = projectWith([recorded()]);
     for (const reply of [() => { throw new Error("HTTP 502"); }, () => "", () => "not json", () => "{}"]) {
@@ -1180,7 +1234,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
 
   test("the committed record for 619b03ba is the one the check reads", () => {
     const calls: string[][] = [];
-    const code = confirmationsMain([], ROOT, args => { calls.push(args); return live(); });
+    const code = confirmationsMain([], ROOT, args => { calls.push(args); return gh(live)(args); });
     expect(code).toBe(0);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls[0]?.join(" ")).toContain("repos/hornjason/rungate/commits/619b03ba2db1d781938bcb4523cc235c0a4b08e1");
