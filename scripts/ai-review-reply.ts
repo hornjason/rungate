@@ -445,17 +445,42 @@ function readLedgerRounds(repo: string, pr: number): { rounds: LedgerRound[] } |
 }
 
 /**
+ * #4739: the text at a ledger finding's own line, at the PR's head, by the contents API (no checkout is needed). Every way of
+ * not knowing, a head not read included, is `undefined`, which keys the finding by line number.
+ */
+function ledgerLineText(repo: string, pr: number, ledger: { rounds: LedgerRound[] } | { reason: string }): (file: string, line: number) => string | undefined {
+  if (!("rounds" in ledger)) return () => undefined;
+  const files = new Map<string, string[] | null>();
+  let sha: string | null | undefined;
+  return (file, line) => {
+    if (sha === undefined) {
+      const head = gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".head.sha"]);
+      sha = head.status === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : null;
+    }
+    if (sha === null) return undefined;
+    if (!files.has(file)) {
+      const r = gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${file.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]);
+      files.set(file, r.status === 0 ? r.stdout.split("\n") : null);
+    }
+    return files.get(file)?.[line - 1];
+  };
+}
+
+/**
  * #4739: where the latest round that recorded this finding put it. The finding is matched by its carry key, the one the
  * thread and the replay share. A finding outside the diff is posted at line 1 (#2855) while the ledger keeps its real
  * line, and the replay quotes-checks the ledger's. `null` when no round holds the key.
  */
-function roundPlace(rounds: LedgerRound[], target: SplitTarget): { file: string; line: number } | null {
+function roundPlace(rounds: LedgerRound[], target: SplitTarget, textAt: (file: string, line: number) => string | undefined): { file: string; line: number } | null {
   const key = carryKey(target.finding, target.lineText);
   if (key === null) return null;
   const latestFirst = [...rounds].sort((a, b) => (b.round ?? -1) - (a.round ?? -1));
   for (const round of latestFirst) {
     for (const f of round.findings) {
-      if (typeof f.file === "string" && typeof f.line === "number" && Number.isInteger(f.line) && carryKey(f, target.lineText) === key) {
+      // The replay keys a ledger finding by the text at ITS OWN line at the head, never by the thread's text: a line
+      // that now reads differently is another finding there. An unreadable line keys by number, which matches only a
+      // thread keyed by number.
+      if (typeof f.file === "string" && typeof f.line === "number" && Number.isInteger(f.line) && carryKey(f, textAt(f.file, f.line)) === key) {
         return { file: f.file, line: f.line };
       }
     }
@@ -616,7 +641,8 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
   // #4739: and the line the latest round recorded it at in the ledger, which the replay judges: a finding outside
   // the diff is posted at line 1 while its round keeps the real line. The ledger is read whole, never from one comment.
   const ledger = readLedgerRounds(args.repo, args.pr);
-  const placed = targets.map(t => ("rounds" in ledger ? roundPlace(ledger.rounds, t) : null));
+  const textAt = ledgerLineText(args.repo, args.pr, ledger);
+  const placed = targets.map(t => ("rounds" in ledger ? roundPlace(ledger.rounds, t, textAt) : null));
   const quoted = [
     ...[thread.line, thread.originalLine]
       .filter((n): n is number => n !== null)

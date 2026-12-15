@@ -153,6 +153,8 @@ function run(
     noRound?: boolean;
     /** The call that lists the PR comments (the ledger) fails. */
     commentsFail?: boolean;
+    /** The file the contents API serves, for every path (#4739: a ledger finding is keyed by the text at its own line). */
+    contents?: string;
     /** The ledger's rounds, as written, in place of the one empty round (#4739). */
     ledgerRounds?: object[];
     /** The ledger comment's body as it is, in place of one built from the rounds (#4739). */
@@ -223,6 +225,7 @@ console.log(JSON.stringify(doc));
         ...(opts.ledgerParts ?? []).map((body, i) => ({ id: 2 + i, body, user: { login: "github-actions[bot]", type: "Bot" } })),
       ]),
     );
+    writeFileSync(join(dir, "contents.txt"), opts.contents ?? "const newLine = 2;\n");
     writeFileSync(join(dir, "commits.json"), JSON.stringify([{ sha: "a".repeat(40) }, { sha: REMOVER }]));
     writeFileSync(
       join(dir, "remover.json"),
@@ -253,7 +256,7 @@ case "$*" in
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
-  *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
+  *repos/o/r/contents/*) cat "$D/contents.txt" ;;
   *issues/7/comments*) ${opts.commentsFail ? "echo denied >&2; exit 1 ;;" : "cat \"$D/comments.json\" ;;"}
   *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *repos/o/r/issues/[0-9]*)
@@ -794,7 +797,7 @@ describe("ai-review-reply --split (#4305)", () => {
     ];
     const offDiff = (): Fixture => ({ ...thread(), line: 1 });
     const ledgerRun = (over: Parameters<typeof run>[1] = {}) =>
-      run(SPLIT, { threads: [offDiff()], issues: { "4299": openByPipeline }, echoPost: true, ledgerRounds: ROUNDS, ...over });
+      run(SPLIT, { threads: [offDiff()], issues: { "4299": openByPipeline }, echoPost: true, ledgerRounds: ROUNDS, contents: "\n".repeat(403) + SPLIT_LINE_TEXT + "\n", ...over });
     /** The replay: the same reply, judged at the line the ledger's round recorded. */
     const replayAt = (body: string, line: number) => {
       const keyMarker = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(SPLIT_KEY).toString("base64")} -->`;
@@ -811,6 +814,12 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.body).toContain("scripts/install-hooks.ts:404");
       expect(r.body).toContain("scripts/install-hooks.ts:1");
       expect(replayAt(r.body ?? "", 404).demote).toBe(true);
+    });
+
+    test("a ledger finding whose own line now reads other text is not this thread's finding: its line is not quoted (#4739)", () => {
+      const r = ledgerRun({ contents: "\n".repeat(403) + "something else entirely();\n" });
+      expect(r.code).toBe(0);
+      expect(r.body).not.toContain("scripts/install-hooks.ts:404");
     });
 
     test("the post-reply check judges the ledger's line: a reply quoting only line 1 is not reported demoted", () => {
