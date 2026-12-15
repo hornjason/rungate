@@ -304,3 +304,43 @@ describe("#4617: no issue verb in the words, so the guard steps aside", () => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
 });
+
+describe("#4662: an assignment from a substitution, or a subshell, that names no close reads none", () => {
+  test.each([
+    ["a substitution that takes an argument", "L=$(cat x)"],
+    ["head with an argument", "L=$(head x)"],
+    ["a lower-case name", "y=$(cat x)"],
+    ["a quoted substitution", 'L="$(cat x)"'],
+    ["before a read of the issues API", "L=$(cat x); gh api repos/o/r/issues/$L --jq .comments"],
+    ["before a pr view", "L=$(cat x); gh pr view 1"],
+    ["before ls", "L=$(cat x); ls"],
+    ["a one-word subshell with an argument", "(echo hi)"],
+    ["a subshell of two commands", "(cd ~ && ls)"],
+    ["the line-log read the Ops role file writes", "L=$(cat ~/.rungate/coord/line-log); gh issue comment 741 --repo o/r --body done"],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env, false)).toEqual({ kind: "none" });
+  });
+
+  test("a close after such an assignment is still read, and still vetted", () => {
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} $L`, env).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} 5 --repo o/r`, env)).toEqual(one("5", "o/r"));
+    // The assignment does not hide a second close, nor does it leave the close's own target to an expansion.
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} 5 --repo o/r; ${CLOSE} 6 --repo o/r`, env).kind).toBe("ambiguous");
+    expect(parseCloseTarget(`L=$(cat x); ${CLOSE} 5 --repo "$L"`, env).kind).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a close inside the substitution", `L=$(${CLOSE} 5 --repo o/r)`],
+    ["a close inside a subshell", `(${CLOSE} 5 --repo o/r)`],
+    ["a close after another command inside the substitution", `L=$(cat x; ${CLOSE} 5 --repo o/r)`],
+    ["a close spelled with an expansion verb inside a subshell", "(gh issue $V 23)"],
+    ["a close spelled with an expansion verb after an assignment", "L=$(cat x) gh issue $V 23"],
+    ["a close spelled with an expansion noun after an assignment", "L=$(cat x); gh iss$V close 23"],
+    ["an assignment that changes the account or the repository", `GH_TOKEN=$(cat x); ${CLOSE} 5 --repo o/r`],
+    ["a repository set from a substitution, the close naming none", `GH_REPO=$(cat x); ${CLOSE} 5`],
+    ["a backtick substitution beside a close", `L=\`cat x\`; ${CLOSE} 5 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+});

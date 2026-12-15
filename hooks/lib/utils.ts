@@ -478,6 +478,43 @@ function runsItsArguments(words: ShellWord[]): boolean {
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
 }
 
+const countOf = (s: string, ch: string) => s.split(ch).length - 1;
+
+/**
+ * The words of a simple command that are the command itself (#4662). The
+ * tokenizer does not group `$(...)` or `(...)`, so `L=$(cat x)` arrives as the
+ * words `L=$(cat` and `x)`, and `(echo hi)` as `(echo` and `hi)`. Read as a
+ * command head, the first is an expansion and the second an expansion argument,
+ * which refused commands that name no issue verb. Leading assignments, with any
+ * substitution they open, are not the command; a subshell's parentheses are not
+ * part of its words. Everything after the head is still read word for word.
+ */
+function commandProper(words: ShellWord[]): ShellWord[] {
+  let i = 0;
+  let depth = 0;
+  while (i < words.length && (depth > 0 || ASSIGNMENT.test(words[i].text))) {
+    depth += countOf(words[i].text, "(") - countOf(words[i].text, ")");
+    i++;
+  }
+  const out = words.slice(i);
+  let subshell = false;
+  while (out.length && /^\(+$/.test(out[0].text)) { out.shift(); subshell = true; }
+  if (out.length && /^\(+/.test(out[0].text)) {
+    subshell = true;
+    out[0] = unparen(out[0], /^\(+/);
+  }
+  if (subshell && out.length && /\)+$/.test(out[out.length - 1].text)) {
+    out[out.length - 1] = unparen(out[out.length - 1], /\)+$/);
+  }
+  return out.filter(w => w.text !== "" || w.quoted);
+}
+
+/** A word with the parentheses `strip` matches taken off; still an expansion only if what is left spells one. */
+function unparen(w: ShellWord, strip: RegExp): ShellWord {
+  const text = w.text.replace(strip, "");
+  return { ...w, text, meta: w.meta && (w.quoted || /[$`*?[{]|^[~#]/.test(text)) };
+}
+
 /**
  * Whether one command's words spell a close: the verb read from the words, or
  * a verb the shell expands (`$X$Y issue close`), which no text pattern can
@@ -491,21 +528,22 @@ function commandMentionsClose(words: ShellWord[], headRuns = true): boolean {
   // slot one after the noun `issue` (`gh issue $V 23`): flags before them are
   // stepped over, so `gh --repo a/b $V 23` is read too. A command word that is
   // an expansion and no path (`$G`) may be gh itself.
-  const head = texts[0] ?? "";
+  const cmd = commandProper(words);
+  const head = cmd[0]?.text ?? "";
   // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
   const headBase = head.split("/").pop() ?? "";
-  if (headRuns && (headBase === "gh" || (words[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
+  if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
     let noun: string | undefined;
-    for (let i = 1; i < words.length; i++) {
-      const f = readGhFlag(words, i);
+    for (let i = 1; i < cmd.length; i++) {
+      const f = readGhFlag(cmd, i);
       if (f === "help" || (f && "bad" in f)) continue;
       if (f) { i = f.next; continue; }
       if (noun === undefined) {
-        if (words[i].meta) return true;
-        noun = words[i].text;
+        if (cmd[i].meta) return true;
+        noun = cmd[i].text;
         continue;
       }
-      if (noun === "issue" && words[i].meta) return true;
+      if (noun === "issue" && cmd[i].meta) return true;
       break;
     }
   }
@@ -644,6 +682,41 @@ export function blankProseArguments(command: string): string {
       : whole);
 }
 
+/** Variables that change which account, repository or program a later `gh` uses, so no assignment to one is idle. */
+const EFFECTIVE_VARS = /^(?:GH_|GITHUB_|PATH$|HOME$|XDG_|BASH_ENV$|ENV$|LD_|DYLD_)/;
+
+/**
+ * #4662: every substitution in the command is the whole right-hand side of an
+ * assignment that stands alone (`L=$(cat x)`, `L="$(cat x)"`), holds no close,
+ * and assigns a variable that changes nothing gh reads. The close, if any, is
+ * then another command of the line, and the word reader places its target:
+ * a `$L` in it is refused there as not literal. A backtick, a `${`, an
+ * unbalanced `$(`, a substitution in any other position, or one that holds a
+ * close is not idle, and keeps the refusal.
+ */
+function onlyIdleAssignments(command: string): boolean {
+  if (/`|\$\{/.test(command)) return false;
+  let from = 0;
+  for (;;) {
+    const at = command.indexOf("$(", from);
+    if (at < 0) return true;
+    let depth = 0;
+    let end = -1;
+    for (let i = at + 1; i < command.length; i++) {
+      if (command[i] === "(") depth++;
+      else if (command[i] === ")" && --depth === 0) { end = i; break; }
+    }
+    if (end < 0) return false;
+    const before = command.slice(command.slice(0, at).search(/[^;|&\n]*$/), at);
+    const after = command.slice(end + 1).match(/^[^;|&\n]*/)?.[0] ?? "";
+    const name = before.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
+    if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
+    const inner = command.slice(at + 2, end);
+    if (CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) return false;
+    from = end + 1;
+  }
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
@@ -669,7 +742,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
-  if (/\$\(|`|\$\{/.test(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  if (/\$\(|`|\$\{/.test(command) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary
