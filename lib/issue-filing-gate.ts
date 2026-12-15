@@ -118,6 +118,7 @@ import {
 import { RELEASE_ISSUE_TITLE } from "./closing-reference-audit";
 import { closedIssueCounts, PLANNED_ISSUE_FOOTER, readPlannedIssue, SUCCESSOR_ISSUE_MARKER, trustedAuthored } from "./issue-decomposition";
 import { branchOf, toplevel } from "./launch-base";
+import { CLOSING_REFERENCE } from "./commit-subject";
 import { readWorktreeRemote, repoSlug, type RemoteReading } from "./worktree-repo";
 import {
   duplicateCollisions,
@@ -3154,7 +3155,11 @@ export async function openJasonAskComment(
  * sentence the agent actually reads.
  */
 export type CommentTarget =
-  | { reading: "PR"; number: number; branch: string }
+  /**
+   * `closingRefs` is how many closing references the PR's body carries
+   * (#4706); absent means it was not read, which never excuses a refusal.
+   */
+  | { reading: "PR"; number: number; branch: string; closingRefs?: number }
   | { reading: "NO_PR"; branch: string }
   | { reading: "UNMEASURED"; why: string };
 
@@ -3171,6 +3176,27 @@ export const UNRESOLVED_COMMENT_TARGET: CommentTarget = {
   reading: "UNMEASURED",
   why: "no comment-target reader was supplied, so no open PR was looked up",
 };
+
+/**
+ * Is this filing the origin issue of the open PR it would otherwise be a
+ * comment on (#4706)? True only when the target is the open PR for the branch,
+ * that PR's body has ZERO closing references (read, not assumed), and a line
+ * of the filing says `Closed by PR #<that number>`.
+ *
+ * Once the PR already closes an issue, or the filing names another PR or none,
+ * this is false and the `COMMENT_INSTEAD` refusal stands.
+ */
+export function isOriginCardOfOpenPr(text: string, target: CommentTarget): boolean {
+  if (target.reading !== "PR" || target.closingRefs !== 0) return false;
+  const line = new RegExp(`^[\\s>*_-]*closed by pr\\s+#${target.number}\\b(?!\\d)`, "im");
+  return line.test(text);
+}
+
+/** How many closing references a PR body carries, by the grammar `neutraliseClosingKeywords` reads. */
+export function closingReferenceCount(prBody: unknown): number {
+  const text = String(prBody ?? "");
+  return [...text.matchAll(new RegExp(CLOSING_REFERENCE.source, "gi"))].length;
+}
 
 /**
  * The alternative, in one sentence that names it and says which kind it is.
@@ -4309,13 +4335,26 @@ export async function adjudicateFiling(
   // **A declaration, never an inference.** There is no heuristic that reads
   // "this looks out of scope", because an inferred exception is exactly how a
   // filing default comes back — `Finding.outOfScope` says so in those words.
+  //
+  // **The one stated exception (#4706): the origin card of an open PR.** A pull
+  // request with zero closing references is refused `NO_ISSUE` by
+  // `closingRequirement`, so it needs an origin issue, and that issue's subject
+  // is the PR's own diff — which the three reasons below never cover. The
+  // exception is a READING, not an inference: the PR is the open one for this
+  // branch, the PR body carries no closing reference, and the issue body names
+  // that PR as the one that will close it. Anything unread leaves the refusal.
   if (declared === null) {
-    return {
-      ...base,
-      outcome: "REFUSE",
-      refusal: "COMMENT_INSTEAD",
-      reason: exemptionReason(await readTarget()),
-    };
+    const target = await readTarget();
+    if (isOriginCardOfOpenPr(`${attempt.title}\n${body ?? attempt.body}`, target)) {
+      // fall through to the stages below, as a declared filing does
+    } else {
+      return {
+        ...base,
+        outcome: "REFUSE",
+        refusal: "COMMENT_INSTEAD",
+        reason: exemptionReason(target),
+      };
+    }
   }
 
   // ── it belongs on the tracker. is it READABLE by the things that read it? ──
@@ -4380,7 +4419,9 @@ export async function adjudicateFiling(
       `no open issue shares this symptom, ${category} is not a dropped category, ` +
       `it names SUCCESS.md claim ${namedClaim(`${attempt.title}\n${body}`, claims)}, ` +
       serves +
-      `and it declares \`${declared}\` — ${COMMENT_EXEMPTIONS[declared]}`,
+      (declared !== null
+        ? `and it declares \`${declared}\` — ${COMMENT_EXEMPTIONS[declared]}`
+        : "and it is the origin issue of an open PR with no closing reference, which it names as its closer"),
   };
 }
 
@@ -4645,8 +4686,10 @@ export async function openPrForBranch(
       listPRs(createGitHubClient(), slug, { state: "open", head: `${owner}:${branch}`, per_page: 5 }),
       OPEN_ISSUE_TIMEOUT_MS,
     );
-    const number = prs.find(p => typeof p?.number === "number")?.number;
-    return number === undefined ? { reading: "NO_PR", branch } : { reading: "PR", number, branch };
+    const pr = prs.find(p => typeof p?.number === "number");
+    return pr === undefined
+      ? { reading: "NO_PR", branch }
+      : { reading: "PR", number: pr.number, branch, closingRefs: closingReferenceCount(pr.body) };
   } catch {
     return {
       reading: "UNMEASURED",

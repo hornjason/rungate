@@ -298,6 +298,10 @@ function quantitiesIn(body: string): string[] {
     // `.claude/rules/checks-must-be-able-to-fail.md` — a detector narrower
     // than what it detects, defeated by a reformat.
     .replace(/\*/g, " ")
+    // #4706: a count of open issues or open pull requests describes the
+    // tracker, not the symptom ("none of the 13 open issues ..."), so two
+    // cards written the same day agree on it without sharing a defect.
+    .replace(/\b\d[\d,]*[ -]+open[ -]+(?:issues?|pull[ -]+requests?|PRs?)\b/gi, m => " ".repeat(m.length))
     .replace(/#\d+/g, m => " ".repeat(m.length))
     .replace(/\b(?:SC|AC|PR|H|R)-?\d+/gi, m => " ".repeat(m.length))
     .replace(/\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?/g, m => " ".repeat(m.length))
@@ -387,6 +391,41 @@ function withoutProof(body: string): string {
 }
 
 /**
+ * A paragraph that opens by saying what the card is NOT: `Not a duplicate of
+ * #N`, `Not covered by PR #N` or `Not blocked:` (#4706). Leading emphasis,
+ * quote and list marks are read through.
+ */
+const DISCLAIMER_OPENING =
+  /^[\s>*_-]*(?:not a duplicate of\s+(?:[\w.-]+\/[\w.-]+)?#\d+|not covered by pr\s+(?:[\w.-]+\/[\w.-]+)?#\d+|not blocked\s*:)/i;
+
+/**
+ * The body without its disclaimer paragraphs (#4706): each runs from a line
+ * opening one of `DISCLAIMER_OPENING`'s forms to the next blank line.
+ *
+ * Such a paragraph names the SIBLING's files and counts to say they are not
+ * this card's, so two cards drafted together carried each other's `file:` and
+ * `qty:` keys and the second read DUPLICATE of the first. Only prose lines
+ * are cut, as `withoutProof` is fence-aware; every other paragraph is keyed
+ * as before, so the paths a card names in its own `## What happens today` still
+ * count.
+ */
+function withoutDisclaimers(body: string): string {
+  const lines = body.split("\n");
+  const { roles } = readFences(lines);
+  const kept: string[] = [];
+  let inDisclaimer = false;
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i]!;
+    if (roles[i] === "prose") {
+      if (line.trim() === "") inDisclaimer = false;
+      else if (!inDisclaimer && DISCLAIMER_OPENING.test(line)) inDisclaimer = true;
+    }
+    if (!inDisclaimer) kept.push(line);
+  }
+  return kept.join("\n");
+}
+
+/**
  * The keys a finding is deduplicated on.
  *
  * ## What the key set is FOR, and why quantities are no longer in it (#1536)
@@ -434,7 +473,7 @@ function withoutProof(body: string): string {
  */
 export function symptomKeys(finding: Finding): string[] {
   const keys = new Set<string>();
-  const symptom = withoutProof(finding.body);
+  const symptom = withoutDisclaimers(withoutProof(finding.body));
   for (const span of [...codeSpans(symptom), finding.title]) {
     for (const id of identifiersIn(span)) keys.add(`sym:${id}`);
   }
@@ -459,7 +498,7 @@ export function symptomKeys(finding: Finding): string[] {
  * reading reported in two places.
  */
 export function quantityKeys(finding: Finding): string[] {
-  return [...new Set(quantitiesIn(withoutProof(finding.body)).map(q => `qty:${q}`))].sort();
+  return [...new Set(quantitiesIn(withoutDisclaimers(withoutProof(finding.body))).map(q => `qty:${q}`))].sort();
 }
 
 /**

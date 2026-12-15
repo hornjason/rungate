@@ -2652,3 +2652,89 @@ describe("AR-40: the proof section names how a fix is checked, not what the symp
     expect(keys).toEqual(["file:lib/ledger-store.ts"]);
   });
 });
+
+describe("AR-41: a card's own disclaimer paragraphs key nothing (#4706)", () => {
+  const FILES_PIPE = [
+    "`plugins/fleetglass/src/steward/pipe-watch.sh`",
+    "`plugins/fleetglass/src/steward/mutation-battery.sh`",
+    "`test/steward/pipe-watch-readout.test.ts`",
+    "`test/battery-dead-rows.test.ts`",
+  ];
+  const FILES_RELINK = [
+    "`plugins/fleetglass/src/steward/relink.ts`",
+    "`test/steward/relink-path.test.ts`",
+    "`test/remote-guard.test.ts`",
+    "`plugins/fleetglass/src/steward/mutation-battery.sh`",
+  ];
+  const card = (id: string, title: string, own: string[], sibling: string[], side: "head" | "own") => {
+    const disclaimer = `Not a duplicate of #1453: that card changes ${sibling.join(", ")} and shares no file with this one.`;
+    const body =
+      side === "head"
+        ? [disclaimer, "", "## What happens today", "", `${own.join(" and ")} drift apart on this machine.`].join("\n")
+        : ["## What happens today", "", `${own.join(" and ")} and ${sibling.join(", ")} drift apart on this machine.`].join("\n");
+    return { id, title, body } as Finding;
+  };
+  const pipe = card("pipe", "pipe-watch step 2 reads a report's mtime", FILES_PIPE, FILES_RELINK, "head");
+  const relink = card("relink", "relink.ts reads the claude on PATH", FILES_RELINK, FILES_PIPE, "head");
+
+  test("two sibling cards that name each other's files in a Not a duplicate paragraph share no file key beyond their own", () => {
+    const shared = symptomKeys(pipe).filter(k => symptomKeys(relink).includes(k));
+    // The one file both really change, the battery, is the only legal overlap.
+    expect(shared).toEqual(["file:plugins/fleetglass/src/steward/mutation-battery.sh"]);
+    expect(symptomKeys(pipe)).not.toContain("file:plugins/fleetglass/src/steward/relink.ts");
+    expect(symptomKeys(relink)).not.toContain("file:plugins/fleetglass/src/steward/pipe-watch.sh");
+    expect(duplicateOverlap(pipe, relink).duplicate).toBe(false);
+  });
+
+  test("the same paths moved into each body's own symptom section read as before, so the cut is the paragraph", () => {
+    const a = card("pipe", pipe.title, FILES_PIPE, FILES_RELINK, "own");
+    const b = card("relink", relink.title, FILES_RELINK, FILES_PIPE, "own");
+    expect(symptomKeys(a)).toContain("file:plugins/fleetglass/src/steward/relink.ts");
+    expect(symptomKeys(b)).toContain("file:plugins/fleetglass/src/steward/pipe-watch.sh");
+    expect(symptomKeys(a).filter(k => k.startsWith("file:"))).toEqual(symptomKeys(b).filter(k => k.startsWith("file:")));
+    expect(duplicateOverlap(a, b).duplicate).toBe(true);
+  });
+
+  test("Not covered by PR and Not blocked paragraphs are cut too, and the paragraph ends at the blank line", () => {
+    const body = [
+      "`lib/own.ts` is wrong.",
+      "",
+      "**Not covered by PR #12**: that PR changes `lib/other.ts`.",
+      "still the same paragraph: `lib/other2.ts`",
+      "",
+      "Not blocked: `lib/other3.ts` is open elsewhere.",
+      "",
+      "`lib/after.ts` is also wrong.",
+    ].join("\n");
+    expect(symptomKeys({ id: "x", title: "t", body })).toEqual(["file:lib/after.ts", "file:lib/own.ts"]);
+  });
+
+  test("a disclaimer inside a code fence is not cut", () => {
+    const body = ["`lib/own.ts`", "", "```", "Not blocked: `lib/fenced.ts`", "```"].join("\n");
+    expect(symptomKeys({ id: "x", title: "t", body })).toContain("file:lib/fenced.ts");
+  });
+
+  test("a card that is only a disclaimer still keys its title", () => {
+    const f: Finding = {
+      id: "x",
+      title: "`zqxjLedger` drops a row",
+      body: "Not a duplicate of #7: that card changes `lib/other.ts`.",
+    };
+    expect(symptomKeys(f)).toEqual(["sym:zqxjLedger"]);
+  });
+
+  test("a count of open issues or open pull requests is no quantity key anywhere in the body", () => {
+    const a: Finding = {
+      id: "a",
+      title: "a",
+      body: "`lib/a.ts` is wrong. None of the 13 open issues' bodies names it. Nothing in the **14** open pull requests changes it.",
+    };
+    const b: Finding = {
+      id: "b",
+      title: "b",
+      body: "Not blocked: none of the 14 open pull requests changes it.\n\nBut the 13 open issues and 1,200 rows differ.",
+    };
+    expect(quantityKeys(a)).toEqual([]);
+    expect(quantityKeys(b)).toEqual(["qty:1200:rows"]);
+  });
+});
