@@ -76,6 +76,7 @@ import {
   declaredExemption,
   jasonAskCitation,
   jasonAskIdentity,
+  closingReferenceCount,
   exemptionReason,
   filingFinding,
   intentsInRun,
@@ -3347,6 +3348,41 @@ describe("FG-120..FG-135: a filing declares why it cannot be a comment", () => {
     expect(v.outcome).toBe("ALLOW");
     expect(v.refusal).toBeNull();
     expect(v.exemption).toBe("out-of-pr-diff");
+  });
+
+  describe("the origin card of an open PR with no closing reference (#4706)", () => {
+    const ORIGIN = `${UNDECLARED.slice(0, -1)}\n\nClosed by PR #1595"`;
+    const zeroRefs: CommentTarget = { ...onPr, closingRefs: 0 } as CommentTarget;
+    const adjudicateOn = (cmd: string, target: CommentTarget) =>
+      adjudicateFiling(filingAttempts(cmd)[0], allow, undefined, async () => target);
+
+    test("zero closing references and a `Closed by PR #N` line naming that PR: not COMMENT_INSTEAD", async () => {
+      const v = await adjudicateOn(ORIGIN, zeroRefs);
+      expect(v.refusal).toBeNull();
+      expect(v.outcome).toBe("ALLOW");
+    });
+
+    test("CONTROL: the PR already has a closing reference: still COMMENT_INSTEAD", async () => {
+      const v = await adjudicateOn(ORIGIN, { ...onPr, closingRefs: 1 } as CommentTarget);
+      expect(v.refusal).toBe("COMMENT_INSTEAD");
+    });
+
+    test("CONTROL: no `Closed by PR #N` line: still COMMENT_INSTEAD", async () => {
+      expect((await adjudicateOn(UNDECLARED, zeroRefs)).refusal).toBe("COMMENT_INSTEAD");
+    });
+
+    test("CONTROL: the line names another PR, or the closing references were not read: still COMMENT_INSTEAD", async () => {
+      expect((await adjudicateOn(ORIGIN.replace("#1595", "#1596"), zeroRefs)).refusal).toBe("COMMENT_INSTEAD");
+      expect((await adjudicateOn(ORIGIN, onPr)).refusal).toBe("COMMENT_INSTEAD");
+      expect((await adjudicateOn(ORIGIN, noPr)).refusal).toBe("COMMENT_INSTEAD");
+      expect((await adjudicateOn(ORIGIN, unknownTarget)).refusal).toBe("COMMENT_INSTEAD");
+    });
+
+    test("closingReferenceCount reads a PR body's closing references", () => {
+      expect(closingReferenceCount("Fixes #12")).toBe(1);
+      expect(closingReferenceCount("Refs #12, closing #13")).toBe(0);
+      expect(closingReferenceCount(null)).toBe(0);
+    });
   });
 
   test("FG-122: the refusal NAMES the comment target and says which", async () => {

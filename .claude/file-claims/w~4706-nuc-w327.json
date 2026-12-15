@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4706-nuc-w327",
+      "paths": [
+        "lib/finding-arbiter.ts",
+        "lib/issue-filing-gate.ts",
+        "test/finding-arbiter.test.ts"
+      ],
+      "issue": 4706
+    }
+  ]
+}
