@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/3555-nuc-w302",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts"
+      ],
+      "issue": 3555,
+      "pruned": [
+        ".claude/file-claims/w~4637-nuc-w303.json (#4637): its pull request merged"
+      ]
+    }
+  ]
+}
