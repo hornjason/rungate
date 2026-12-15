@@ -86,7 +86,7 @@ import { citedTextReader, readHead, readHeadReviewState, readThreads } from "./a
 
 /** What `--list` ends with after the threads, and what a refusal points at (#4305). */
 export const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;

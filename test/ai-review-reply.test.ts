@@ -64,7 +64,7 @@ interface Fixture {
 
 /** The one line `--list` ends with when it lists a thread (#4305). */
 const SPLIT_HINT =
-  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
+  'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
@@ -1130,13 +1130,18 @@ describe("ai-review-reply --split (#4305)", () => {
         const lines = Array.from({ length: 69 }, () => "// filler");
         writeFileSync(join(root, "scripts/install-hooks.ts"), [...lines, SPLIT_LINE_TEXT, ""].join("\n"));
         const F = AI_REVIEW_FINDING_FIELDS;
-        const f = { [AI_REVIEW_SEVERITY_KEY]: "not-a-severity", [F.file]: "scripts/install-hooks.ts", [F.line]: 70, [F.summary]: SUMMARIES[2] };
-        const gate = readAiReviewFindings(JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [f] }), undefined, null, productionSuppression(undefined, root).linesOf);
-        const digest = /^finding 0 \(digest ([0-9a-f]{12})\)/.exec(gate.detail[0] ?? "")?.[1];
-        expect(digest).toBe(findingId(keyFor(SUMMARIES[2]!)));
+        const f = { [AI_REVIEW_SEVERITY_KEY]: "not-a-severity", [F.file]: "scripts/install-hooks.ts", [F.line]: 70, [F.summary]: SUMMARIES[0] };
+        const g = { ...f, [F.summary]: SUMMARIES[3] };
+        const gate = readAiReviewFindings(JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [f, g] }), undefined, null, productionSuppression(undefined, root).linesOf);
+        const digest = /^finding 1 \(digest ([0-9a-f]{12})\)/.exec(gate.detail[1] ?? "")?.[1];
+        expect(digest).toBe(findingId(keyFor(SUMMARIES[3]!)));
         const r = run([...SPLIT, "--key", digest!], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
         expect(r.posts).toBe(1);
         expect(r.body).toContain(`(finding ${digest})`);
+        // The gate's number for that finding, 1, read as a position, names the thread's first finding instead.
+        const wrong = run([...SPLIT, "--key", "1"], { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true });
+        expect(wrong.body).toContain(`(finding ${findingId(keyFor(SUMMARIES[0]!))})`);
+        expect(wrong.body).not.toContain(`(finding ${digest})`);
         // The gate's own number, 0, is not a position: 0 is refused for what it is.
         const bad = parseArgs(["--thread", "T0", "--word", "Intentional", "--reason", "x", "--repo", "o/r", "--pr", "7", "--split", "9", "--key", "0"]);
         expect("error" in bad && bad.error).toContain("finding N (digest <hex>)");
