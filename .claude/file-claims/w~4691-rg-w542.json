@@ -19,7 +19,8 @@
         ".github/workflows/criterion-label.yml",
         ".github/workflows/gates.yml",
         ".github/workflows/intake.yml",
-        ".github/workflows/specs-placed.yml"
+        ".github/workflows/specs-placed.yml",
+        "test/board-mirror.test.ts"
       ],
       "issue": 4691
     }
