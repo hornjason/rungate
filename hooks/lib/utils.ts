@@ -769,7 +769,7 @@ function onlyReadCommands(inner: string): boolean {
   if (!commands) return false;
   return commands.every(words => {
     const head = words.find(w => !ASSIGNMENT.test(w.text));
-    return !!head && !head.meta && READ_COMMANDS.has(head.text.split("/").pop() ?? "");
+    return !!head && !head.meta && READ_COMMANDS.has(head.text);
   });
 }
 
