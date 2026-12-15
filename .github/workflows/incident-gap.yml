@@ -44,7 +44,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: incident-gap-${{ github.event.pull_request.number || 'daily' }}
+  group: incident-gap-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || 'daily' }}
   cancel-in-progress: false
 
 jobs:
@@ -70,7 +70,7 @@ jobs:
   read-the-gap:
     # The daily reading, not a pull request check: a PR run would score the
     # default branch's gap again for nothing.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     runs-on: "ubuntu-latest"
     timeout-minutes: 15
     steps:

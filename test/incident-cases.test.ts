@@ -1318,6 +1318,20 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
       expect(added.code).toBe(DRIFT_EXIT);
     });
 
+    test("a newer commit that changes only another row is walked past to the writer behind it", () => {
+      const X = "2".repeat(40);
+      const xRows = [caseRow("hornjason"), { ...OTHER_ROW, incident: "reworded later" }];
+      const viaReapply = reapplied([caseRow("hornjason"), OTHER_ROW]);
+      const w: World = { list: [{ sha: X, parent: L1 }, ...viaReapply.list], states: { ...viaReapply.states, [X]: xRows, main: xRows } };
+      expect(go(w, xRows).code).toBe(0);
+      const direct: World = { list: [{ sha: X, parent: REC }, { sha: REC, parent: PARENT }], states: { ...base, [X]: xRows, main: xRows } };
+      expect(go(direct, xRows).code).toBe(0);
+      // and it is the writer behind X that is judged: a re-write to another value there is still refused
+      const wrong = [caseRow("someone"), OTHER_ROW];
+      const bad: World = { list: [{ sha: X, parent: L1 }, { sha: L1, parent: REC }, { sha: REC, parent: PARENT }], states: { ...base, [L1]: wrong, [X]: [caseRow("someone"), { ...OTHER_ROW, incident: "reworded later" }], main: [caseRow("someone"), { ...OTHER_ROW, incident: "reworded later" }] } };
+      expect(go(bad, bad.states.main as unknown[]).code).toBe(DRIFT_EXIT);
+    });
+
     test("a tree that rewrites the row is the last writer, judged the same way", () => {
       // main has the row unconfirmed; the tree confirms it. The record's commit is on the branch, so the tree is the writer.
       const main: World = { list: [{ sha: A, parent: L0 }], states: { ...base, [A]: [caseRow(null), OTHER_ROW], main: [caseRow(null), OTHER_ROW] } };
