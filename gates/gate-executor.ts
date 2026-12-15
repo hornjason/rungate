@@ -14,6 +14,7 @@ import {
   type GateResult,
 } from "./orchestrator";
 import { signCensus, signStampedCensus, writeWitness } from "./witness";
+import { owedShortfall, readOwedCriteria } from "../lib/prove-owed-criteria";
 import { normalizeGitRefs } from "../lib/git-ref-normalizer";
 import { recordEvidenceRewrite } from "../lib/evidence-command-transport";
 import { GATE_SUITE_TIMEOUT_MS } from "../lib/gate-timeouts";
@@ -464,6 +465,13 @@ export interface ProveEvidenceContext {
   source?: string;
   /** Who observed the after-state. The reproducer unless the caller says otherwise (#2262). */
   afterObserver?: AfterObserver;
+  /**
+   * Why the criteria the issue owes a PASS row are not all met, read by code
+   * (lib/prove-owed-criteria.ts, #4352), or null when they are. Absent means the
+   * caller must say: absent is refused by the type, so no caller reads "not read"
+   * as "met" (#4352).
+   */
+  owedShortfall: string | null;
 }
 
 type AfterEvidence = {
@@ -558,6 +566,9 @@ export function buildProveEvidence(raw: Record<string, any>, ctx: ProveEvidenceC
       reported: "PROVEN",
       reason: `PROVEN with no criterion verified: ${criteriaResults.length} criteriaResults row(s), none PASS`,
     };
+  } else if (verdict === "PROVEN" && ctx.owedShortfall) {
+    verdict = "INCONCLUSIVE";
+    verdictDowngrade = { reported: "PROVEN", reason: `PROVEN with a criterion unmeasured: ${ctx.owedShortfall}` };
   }
 
   const afterEvidence: AfterEvidence = after.ok ? after.value : {
@@ -604,6 +615,7 @@ export function recordProveEvidence(
     schema?: ArtifactSchema;
     source?: string;
     afterObserver?: AfterObserver;
+    owedShortfall: string | null;
   },
 ): ProveEvidenceRecord {
   try {
@@ -614,6 +626,7 @@ export function recordProveEvidence(
       beforeReading: opts.beforeReading,
       source: opts.source,
       afterObserver: opts.afterObserver,
+      owedShortfall: opts.owedShortfall,
     });
     const violations = validateArtifactSchema(artifact, opts.schema ?? ProveEvidenceSchema);
     if (violations.length > 0) {
@@ -1771,6 +1784,11 @@ async function runProveReproducer(state: Record<string, any>, issue: number, iss
       const record = recordProveEvidence(parsed, {
         issueNumber: issue, workDir, beforeReading,
         readCommit: () => execSync("git rev-parse HEAD", { encoding: "utf-8", cwd: projectRoot || undefined }).trim(),
+        // #4352: the owed set is read by code from the issue body B3 already holds (Octokit, no gh).
+        owedShortfall: owedShortfall(
+          readOwedCriteria({ workDir, issue: String(issue), repo: issueRepo, readIssueBody: () => issueBody }),
+          parsed.criteriaResults,
+        ),
       });
       if (!record.written) {
         console.warn(`WARN: B3 prove-evidence.json NOT written — ${record.reason}; prove.test.ts will generate evidence`);
