@@ -508,7 +508,7 @@ export function splitDemotionFromThreads(
           // digest, unless a digest reply already named it (that failure keeps its own text, below).
           const digestRoute =
             thread.keys.length > 1 && (thread.keys.includes(key) || thread.repeatKeys.includes(key)) && thread.digested[ownDigest] === undefined
-              ? `; reply split to #${thread.named[0] ?? "<issue>"} (finding ${ownDigest}) on that thread to split this one key`
+              ? `; reply split to #${thread.named[0]} (finding ${ownDigest}) on that thread to split this one key`
               : "";
           notSelected.push(`thread ${thread.id ?? "(unnamed)"}: the same-finding check did not confirm this finding is ${thread.keys.length === 1 ? "the one finding the thread holds" : `the one the thread's other ${heldKeys.length} key(s) hold`} (not confirmed)${digestRoute}`);
         }

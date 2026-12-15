@@ -1272,12 +1272,41 @@ describe("#4720: the refusal on a shared thread names the digest reply that spli
     expect(three.map(f => outcome(text, f))).toEqual(["BLOCKED", "CLEAN", "BLOCKED"]);
   });
 
-  test("a single-key thread keeps its old text, with no digest suggestion", () => {
+  test("a single-key thread keeps its old text, with no digest suggestion, even for a key its repeat-finding reply recorded", () => {
     const only = three[0]!;
-    const d = decide(thread([only], [plain]), finding({ summary: "a reworded raise of the first", [F.defectClass]: "other" }));
+    const raised = finding({ summary: "a reworded raise of the first", [F.defectClass]: "other" });
+    // the thread's carry step recorded the raised key (#4589), so the digest of that key WOULD be accepted: only the one-key rule withholds it
+    const repeat = `<!-- rungate:repeat-finding:v1 head=${"a".repeat(40)} round=2 keys=${Buffer.from(keyOf(raised), "utf8").toString("base64")} -->\nRaised again`;
+    const text = JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: threadBody(only, keyOf(only)),
+        replies: [
+          { bot: false, login: "github-actions", body: repeat },
+          { bot: false, login: ACCOUNT, body: plain },
+        ],
+        issues,
+      },
+    ]);
+    const d = decide(text, raised);
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("the one finding the thread holds (not confirmed)");
     expect(d.reason).not.toContain("(finding ");
+  });
+
+  test("this key on the thread, its own digest reply already made but its issue closed: no second suggestion to post the same reply", () => {
+    const own = `Intentional: split to #1125 (finding ${findingId(keyOf(three[0]!))}) (${FILE}:${LINE}): ruled`;
+    const closed = JSON.parse(thread(three, [plain, own]));
+    closed[0].issues["1125"].state = "closed";
+    const d = decide(JSON.stringify(closed), three[0]!);
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("the same-finding check did not confirm");
+    expect(d.reason).not.toContain("on that thread to split this one key");
+    // control: with no digest reply made, the same thread and key do get the suggestion
+    const control = JSON.parse(thread(three, [plain]));
+    control[0].issues["1125"].state = "closed";
+    expect(decide(JSON.stringify(control), three[0]!).reason).toContain("on that thread to split this one key");
   });
 
   test("a digest that already named the key and failed keeps its own text, with no second suggestion", () => {
