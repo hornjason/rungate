@@ -195,7 +195,10 @@ function readBody(body: string): Reading[] {
     },
     html: children => {
       // In raw HTML an unclosed `<!--` is a comment to the end of the block.
-      const bare = withoutTags(children);
+      // GitHub renders a leading `<h2>Pre-PR review</h2>` as a heading, so it is one here too.
+      const h = /^\s*<h([1-6])>([^<]*)<\/h\1>/i.exec(children);
+      if (h) seen.push({ kind: "heading", level: Number(h[1]), text: withoutTags(h[2]!).trim() });
+      const bare = withoutTags(h ? children.slice(h[0].length) : children);
       const open = bare.indexOf("<!--");
       seen.push({ kind: "text", text: open === -1 ? bare : bare.slice(0, open) });
       return children;
