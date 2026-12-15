@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4736-rg-w554",
+      "paths": [
+        "specs/AGENT-BRIEF-TEMPLATE-SPEC.md",
+        "specs/HARNESS-STANDARD.md",
+        "specs/PARALLEL-AGENT-COORDINATION-SPEC.md",
+        "test/ticked-sc-cover.test.ts"
+      ],
+      "issue": 4736
+    }
+  ]
+}
