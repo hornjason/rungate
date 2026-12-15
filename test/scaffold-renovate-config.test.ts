@@ -250,6 +250,55 @@ describe("#3115, Renovate config (its OSV clause is #3521's): the evaluator and 
   });
 });
 
+/**
+ * #4646: Renovate refuses a `matchPackageNames` list that holds `*` or `**`
+ * beside another pattern ("Your input contains * or ** along with other
+ * patterns"), and stops every update pull request until the config is fixed
+ * (hornjason/asaCommandCenter#2977). "Everything but X" is negations alone.
+ * Serves SC-2823 (SCAFFOLD-DECOMPOSITION-SPEC.md); no criterion reading moves.
+ */
+function starBesideOthers(config: RenovateConfig): string[] {
+  // A walk of the whole config, not only packageRules, so a list nested under
+  // another key (lockFileMaintenance, a manager block) is read too.
+  const bad: string[] = [];
+  const walk = (node: unknown, path: string, label: string): void => {
+    if (Array.isArray(node)) return node.forEach((v, i) => walk(v, `${path}[${i}]`, path.endsWith("packageRules") ? String((v as Record<string, unknown>)?.description) : label));
+    if (node === null || typeof node !== "object") return;
+    for (const [k, v] of Object.entries(node)) {
+      if (k === "matchPackageNames" && Array.isArray(v) && v.length >= 2 && v.some(n => n === "*" || n === "**")) {
+        bad.push(`${path} (${label}): matchPackageNames ${JSON.stringify(v)}`);
+      } else walk(v, `${path}.${k}`, label);
+    }
+  };
+  walk(config, "config", "");
+  return bad;
+}
+
+describe("#4646: no matchPackageNames list holds * or ** beside another pattern, which Renovate refuses", () => {
+  for (const channel of ["latest", "next"] as const) {
+    test(`the ${channel} channel's config has none`, () => {
+      expect(starBesideOthers(buildRenovateConfig(channel))).toEqual([]);
+    });
+  }
+
+  test("the detector can fail: a star put back beside a negation is named by index and description", () => {
+    const mutant = structuredClone(buildRenovateConfig());
+    const rules = mutant.packageRules as Record<string, unknown>[];
+    rules[0]!.matchPackageNames = ["*", ...(rules[0]!.matchPackageNames as string[])];
+    const found = starBesideOthers(mutant);
+    expect(found).toHaveLength(1);
+    expect(found[0]).toStartWith("config.packageRules[0] (Patch and minor updates");
+  });
+
+  test("the detector reads a list nested outside packageRules too, and a lone * is allowed", () => {
+    const mutant = structuredClone(buildRenovateConfig("next"));
+    (mutant as Record<string, unknown>).lockFileMaintenance = { matchPackageNames: ["**", "!x"] };
+    expect(starBesideOthers(mutant)).toEqual(['config.lockFileMaintenance (): matchPackageNames ["**","!x"]']);
+    (mutant as Record<string, unknown>).lockFileMaintenance = { matchPackageNames: ["*"] };
+    expect(starBesideOthers(mutant)).toEqual([]);
+  });
+});
+
 describe("#3115, Renovate config (its OSV clause is #3521's): the file is owned, regenerated, and this repository holds the generated copy", () => {
   test("OWNED_FILES declares it as regenerate", () => {
     expect(OWNED_FILES.find(f => f.path === RENOVATE_CONFIG_PATH)?.strategy).toBe("regenerate");
