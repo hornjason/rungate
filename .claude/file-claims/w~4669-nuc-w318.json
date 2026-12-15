@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4669-nuc-w318",
+      "paths": [
+        "lib/incident-cases.ts",
+        "scripts/incident-confirmations-check.ts",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 4669
+    }
+  ]
+}
