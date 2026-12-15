@@ -30,6 +30,7 @@ import {
   extractSuccessCriteria,
   extractGoal,
   isPlaceholder,
+  criterionEntry,
   GOAL_REFUSE_EXIT,
   MIN_GOAL_CHARS,
 } from "../lib/issue-extraction";
@@ -203,6 +204,67 @@ describe("SC-1456: an acceptance list made of placeholders refuses", () => {
     expect(isPlaceholder("SC-A1: no file outside lib/ reads the config")).toBe(false);
     expect(isPlaceholder("the <strong>tag</strong> renders")).toBe(false);
   });
+
+  test("stripCodeBlocks: an indented checkbox after a blank line inside a list is kept, and a paragraph ends the list", () => {
+    const kept = stripCodeBlocks("- [ ] SC-1: a\n\n    - [ ] SC-2: b");
+    expect(kept).toContain("SC-2: b");
+    const code = stripCodeBlocks("- [ ] SC-1: a\n\ntext\n\n    - [ ] SC-9: code");
+    expect(code).not.toContain("SC-9");
+  });
+
+  test("extractSuccessCriteria owes '*' and '+' bulleted checkbox criteria, not only '-'", () => {
+    const body = "## Success Criteria\n\n- [ ] SC-1: a\n* [ ] SC-2: b\n+ [x] SC-3: c\n";
+    expect(extractSuccessCriteria(body).entries.map(e => e.id)).toEqual(["SC-1", "SC-2", "SC-3"]);
+  });
+
+  test("extractSuccessCriteria owes a plain bullet that opens with an id, beside checkboxes; prose bullets stay out", () => {
+    const body = "## Success Criteria\n\n- [ ] SC-1: a\n- SC-2: b\n* **SC-3**: c\n- just a note\n";
+    expect(extractSuccessCriteria(body).entries.map(e => e.id)).toEqual(["SC-1", "SC-2", "SC-3"]);
+  });
+
+
+  test("#4352: a list line that opens with an id and is not read as a criterion is unread, never dropped", () => {
+    const shapes = [
+      "- SC-2 — text",
+      "- **SC-2** — text",
+      "1. SC-2 — text",
+      "1. SC-2: text",
+      "-SC-2 text",
+      "2) SC-2: text",
+    ];
+    for (const s of shapes) {
+      const r = extractSuccessCriteria(`## Success Criteria\n\n- [ ] SC-1: a\n${s}\n`);
+      expect(r.unread).toEqual([s]);
+    }
+  });
+
+  test("#4352: the forms already read stay read, and prose and mid-sentence ids are not unread", () => {
+    const body =
+      "## Success Criteria\n\n- [ ] SC-1: a\n* [x] SC-2: b\n+ [ ] SC-3 no colon, but a checkbox\n- SC-4: plain\n* **SC-5**: bold\n" +
+      "- just a note\n- see SC-9 for background\nprose that names SC-8 — text\n## Next\n- SC-7 — outside the section\n";
+    const r = extractSuccessCriteria(body);
+    expect(r.entries.map(e => e.id)).toEqual(["SC-1", "SC-2", null, "SC-4", "SC-5"]);
+    expect(r.unread).toEqual([]);
+  });
+
+  test("#4352: a non-list line that opens with an id and a colon or dash is unread; prose that opens with an id is not", () => {
+    for (const s of ["SC-2: text", "SC-2 — text", "SC-2 - text", "SC-2 – text"]) {
+      const r = extractSuccessCriteria(`## Success Criteria\n\n- [ ] SC-1: a\n${s}\n`);
+      expect(r.unread).toEqual([s]);
+    }
+    const prose = extractSuccessCriteria(
+      "## Success Criteria\n\n- [ ] SC-1: a\nSC-4 is not padding: it counts.\nSC-7 is the one that matters. Read it.\n",
+    );
+    expect(prose.unread).toEqual([]);
+  });
+
+  test("criterionEntry reads a letter-led number id (SC-A1) as its id, not as unreadable", () => {
+    expect(criterionEntry("SC-A1: no file outside lib/ reads the config").id).toBe("SC-A1");
+    expect(criterionEntry("SC-12: plain").id).toBe("SC-12");
+    expect(criterionEntry("no id here").id).toBeNull();
+    // a second `ID:` clause still reads as no single id
+    expect(criterionEntry("SC-A1: x; SC-A2: y").id).toBeNull();
+  });
 });
 
 // ── SC-1457 ─────────────────────────────────────────────────────────────────
@@ -297,5 +359,51 @@ describe("SC-1458: a goal that is only metadata refuses instead of returning the
     expect((script.match(/process\.exit\(GOAL_REFUSE_EXIT\)/g) || []).length).toBe(2);
     expect(script, "a second refusal path would survive the mutation")
       .not.toMatch(/process\.exit\(3\)/);
+  });
+});
+
+/**
+ * #4344: each criterion leaves the reader with its id as a field, so nothing
+ * downstream reads one out of prose. A line the reader cannot give one id is
+ * `id: null` and stays in the list: prove.js reads it as unmeasured.
+ */
+describe("#4344: extractSuccessCriteria hands out a structured id with each criterion", () => {
+  const body = (lines: string[]) => ["## Success Criteria", "", ...lines].join("\n");
+  const entries = (lines: string[]) => extractSuccessCriteria(body(lines)).entries;
+
+  test("an id the line states for itself is the entry's id; text keeps the whole line", () => {
+    expect(entries(["- [ ] SC-12: first", "- [x] AC-2.1: dotted", "- [ ] **AC-3**: bold"])).toEqual([
+      { id: "SC-12", text: "SC-12: first" },
+      { id: "AC-2.1", text: "AC-2.1: dotted" },
+      { id: "AC-3", text: "**AC-3**: bold" },
+    ]);
+  });
+
+  test("a line with no single id keeps its place with id null, never dropped or shortened", () => {
+    expect(entries([
+      "- [ ] the thing works",
+      "- [ ] AC-1, 2, and 3: the three panels render",
+      "- [ ] AC-2: renders; AC-3: shows",
+    ])).toEqual([
+      { id: null, text: "the thing works" },
+      { id: null, text: "AC-1, 2, and 3: the three panels render" },
+      { id: null, text: "AC-2: renders; AC-3: shows" },
+    ]);
+  });
+
+  test("a second id clause after 'and', in parentheses or after a space still reads id null (#4344 review)", () => {
+    expect(entries([
+      "- [ ] AC-2: renders and AC-3: shows",
+      "- [ ] AC-2: renders (AC-3: shows)",
+      "- [ ] AC-2: renders AC-3: shows",
+    ]).map(e => e.id)).toEqual([null, null, null]);
+    // a colon-free mention of another id is not a second clause
+    expect(entries(["- [ ] AC-2: renders as AC-3 does"]).map(e => e.id)).toEqual(["AC-2"]);
+  });
+
+  test("entries and criteria are the same list, in the same order", () => {
+    const got = extractSuccessCriteria(body(["- [ ] SC-1: a", "- [ ] b", "- [ ] SC-3: c"]));
+    expect(got.entries.map(e => e.text)).toEqual(got.criteria);
+    expect(extractSuccessCriteria("no section").entries).toEqual([]);
   });
 });

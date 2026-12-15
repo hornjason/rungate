@@ -33,6 +33,7 @@ const CTX = {
   commitSHA: "a".repeat(40),
   capturedAt: "2026-11-15T20:00:00.000Z",
   beforeReading: readBeforeState({}),
+  owedShortfall: null,
 };
 
 const AFTER = {
@@ -176,7 +177,7 @@ describe("#1559 / SC-2770: validateArtifactSchema refuses a required field the w
 describe("#1559: recordProveEvidence writes only a valid artifact, and never crashes the gate", () => {
   const BEFORE = readBeforeState({});
   const opts = (dir: string, over: Record<string, unknown> = {}) => ({
-    issueNumber: 1559, workDir: dir, beforeReading: BEFORE, readCommit: () => "b".repeat(40), ...over,
+    issueNumber: 1559, workDir: dir, beforeReading: BEFORE, readCommit: () => "b".repeat(40), owedShortfall: null, ...over,
   });
   const freshDir = (name: string) => mkdtempSync(join(scratch, `${name}-`));
 

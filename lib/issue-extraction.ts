@@ -107,12 +107,30 @@ export interface GoalReading {
   skippedBanner: boolean;
 }
 
+/** One criterion with the id it states for itself, or `null` when it states no single one. */
+export interface CriterionEntry {
+  id: string | null;
+  text: string;
+}
+
 export interface CriteriaReading {
   criteria: string[];
+  /**
+   * The same list as `criteria`, each with its id as a field (#4344), so no
+   * later step reads an id out of the text. A line with no single id is kept
+   * with `id: null`, never dropped: prove.js reads it as unmeasured.
+   */
+  entries: CriterionEntry[];
   /** Where they came from, so "none found" can say which question it answered. */
   source: "success-criteria-section" | "none";
   /** Non-null when what was found cannot be briefed — see `isPlaceholder`. */
   refusal: string | null;
+  /**
+   * List lines in the section that open with a criterion id and were NOT read as
+   * a criterion (`- SC-2 — text`, `1. SC-2: text`). Each is owed and unreadable:
+   * a shape the reader does not know must never drop silently (#4352).
+   */
+  unread: string[];
 }
 
 /**
@@ -152,7 +170,8 @@ export function stripCodeBlocks(body: string): string {
     }
 
     if (line.trim() === "") {
-      inList = false;
+      // A blank line does not close a list: an indented item after one is still
+      // nested (CommonMark). Only a non-indented, non-list line does (below).
       out.push(line);
       continue;
     }
@@ -172,6 +191,7 @@ export function stripCodeBlocks(body: string): string {
       continue;
     }
 
+    if (!/^\s/.test(line)) inList = false;
     out.push(line);
   }
 
@@ -243,28 +263,53 @@ export function isPlaceholder(text: string): boolean {
 export function extractSuccessCriteria(body: string): CriteriaReading {
   const section = successCriteriaSection(stripCodeBlocks(body));
   if (section === null) {
-    return { criteria: [], source: "none", refusal: null };
+    return { criteria: [], entries: [], source: "none", refusal: null, unread: [] };
   }
 
   const criteria: string[] = [];
   // `SC-` is required, not decorative. The old pattern's `|.+` branch made
   // every `- [ ]` line qualify, so the prefix tested nothing.
-  const line = /^\s*-\s*\[[ xX]\]\s*(.+)$/gm;
+  // A bullet is a criterion when it is a checkbox, or when it opens with an id
+  // and a colon (`- SC-2: text`), so a plain bullet beside checkboxes is owed too.
+  const line = /^[ \t]*[-*+][ \t]*(?:\[[ xX]\][ \t]*|(?=\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**:))(\S.*)$/gm;
   let m: RegExpExecArray | null;
   while ((m = line.exec(section)) !== null) {
     const text = m[1]!.trim();
     if (text) criteria.push(text);
   }
+  // Fail closed: a list line that opens with an id and was not read above is owed
+  // and unreadable, never dropped. Only a line that OPENS with the id (after the
+  // marker, an optional checkbox and bold marks) counts, so a bullet that merely
+  // cites an id mid-sentence stays prose.
+  const unread: string[] = [];
+  const listLine = /^\s*(?:[-*+]\s*|\d+[.)]\s+)(?:\[[ xX]\]\s*)?(\S.*)$/;
+  const idHead = /^\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\b/;
+  const idDeclaration = /^[ \t]*\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**[ \t]*[:\-–—]/;
+  for (const raw of section.split("\n")) {
+    const lm = listLine.exec(raw);
+    if (!lm) {
+      // A non-list line is prose unless an id opens it and a colon or dash follows
+      // at once (`SC-2: text`, `**SC-2** — text`): that is a criterion declaration.
+      if (idDeclaration.test(raw)) unread.push(raw.trim());
+      continue;
+    }
+    if (!idHead.test(lm[1]!)) continue;
+    if (line.test(raw)) { line.lastIndex = 0; continue; }
+    line.lastIndex = 0;
+    unread.push(raw.trim());
+  }
 
   if (criteria.length === 0) {
-    return { criteria, source: "success-criteria-section", refusal: null };
+    return { criteria, entries: [], source: "success-criteria-section", refusal: null, unread };
   }
 
   const fake = criteria.filter(isPlaceholder);
   if (fake.length === criteria.length) {
     return {
       criteria: [],
+      entries: [],
       source: "success-criteria-section",
+      unread,
       refusal:
         `every acceptance criterion read from this issue is a placeholder — ` +
         `${JSON.stringify(fake)}. Briefing an agent with a criterion made of ` +
@@ -273,7 +318,20 @@ export function extractSuccessCriteria(body: string): CriteriaReading {
     };
   }
 
-  return { criteria, source: "success-criteria-section", refusal: null };
+  return { criteria, entries: criteria.map(criterionEntry), source: "success-criteria-section", refusal: null, unread };
+}
+
+/**
+ * The id a criterion line states for itself: its first token, whole
+ * (`SC-12`, `AC-2.1`), when that token is followed by a colon, with the
+ * author's bold markers allowed. A line that opens with a list of ids, or that
+ * carries a second `ID:` clause, states no single id and reads `null`:
+ * handing out the first would drop the rest from what is owed a PASS.
+ */
+export function criterionEntry(text: string): CriterionEntry {
+  const head = /^\**([A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*)\**:/.exec(text);
+  const second = head && /[\s;,.(]\**[A-Za-z][A-Za-z0-9]*-[A-Za-z]*\d+(?:\.\d+)*\**:/.test(text.slice(head[0].length));
+  return { id: head && !second ? head[1]! : null, text };
 }
 
 /** Does this blockquote carry a marker that makes it harness metadata? */
