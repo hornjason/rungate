@@ -475,6 +475,13 @@ function readGhClose(words: ShellWord[], env: NodeJS.ProcessEnv): CommandRead {
   return { kind: "close", issue: asInteger(num[1]), repo: repoFlag ?? validSlug(env.GH_REPO?.trim()), explicitRepo: sawRepoFlag };
 }
 
+/** A `gh issue <verb other than close>` command: a `close` in its paths or flag values is no verb (#4697). */
+function isSettledGh(words: ShellWord[], env: NodeJS.ProcessEnv): boolean {
+  if (words[0]?.meta || (words[0]?.text.split("/").pop() ?? "") !== "gh") return false;
+  const read = readGhClose(words, env);
+  return read.kind === "other" && read.settled === true;
+}
+
 /** `github-op.ts issue-update --flag value ...`, which is strictly `--flag value`. */
 function readOpClose(words: ShellWord[], at: number): CommandRead {
   const flags = new Map<string, string>();
@@ -513,11 +520,12 @@ function isOpScript(words: ShellWord[], i: number): boolean {
 }
 
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
-function wordsMentionClose(src: string, depth: number, runs = true): boolean {
+function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean): boolean {
   const commands = tokenizeShell(src, true) ?? [];
   // A function defined here may run the words it is called with (`f() { "$@"; }; f gh issue $V 5`).
   const funcs = new Set(commands.map(c => functionDefinition(c)?.name));
   for (const words of commands) {
+    if (skip?.(words)) continue;
     if (commandMentionsClose(words, runs, depth)) return true;
     // A call of such a function is read as the command it hands over to, and its
     // string arguments as commands (`f "g''h issue ..."` behind `eval "$1"`).
@@ -972,7 +980,10 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   const found = collectCloses(command, env, 0, skipComments);
   if (found.problem) return ambiguous(`${found.problem}`);
   // Every command that mentioned a close was a gh command reading as another subcommand (a path or a flag value holding the word): nothing closes (#4697).
-  if (found.closes.length === 0 && found.unresolved === 0 && found.others > 0) return { kind: "none" };
+  if (found.closes.length === 0 && found.unresolved === 0 && found.others > 0 &&
+    // The settled commands are the only ones that mention a close: a decoy beside a close the first gate reads
+    // inside a runner's string (`ssh h "g''h issue c''lose 5"`) must not switch the guard off.
+    !wordsMentionClose(command, 0, true, words => isSettledGh(words, env))) return { kind: "none" };
   if (found.closes.length !== 1 || found.unresolved > 0) {
     return ambiguous(
       found.closes.length > 1

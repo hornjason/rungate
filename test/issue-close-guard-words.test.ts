@@ -529,6 +529,19 @@ describe("#4697: a function definition and a path argument close nothing", () =>
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
   });
 
+  // The decoy is a settled command holding the word in a path; it must never switch the guard off for a
+  // close the first gate reads inside a runner's string, a pipe into a shell or a function call.
+  const DECOY = `gh issue create --title x --body-file /x/rg-${WORD}-guard.md`;
+  test.each([
+    ["a quoted close piped into bash", `${DECOY}; echo "gh issue c''lose 5 --repo o/r" | bash`],
+    ["a here-string into bash", `${DECOY}; bash <<< "gh issue c''lose 5 --repo o/r"`],
+    ["a close handed to ssh", `${DECOY}; ssh h "g''h issue c''lose 5"`],
+    ["a close behind sudo sh -c", `${DECOY}; sudo sh -c "g''h issue c''lose 5"`],
+    ["a function that runs its arguments, handed ssh", `${DECOY}; f() { "$@"; }; f ssh h "g''h issue c''lose 5"`],
+  ])("%s beside a path decoy does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
   test("a function that runs a real close is vetted down to its target", () => {
     expect(parseCloseTarget(`${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
   });
