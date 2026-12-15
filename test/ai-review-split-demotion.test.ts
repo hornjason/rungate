@@ -179,14 +179,14 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
     parsed[0].body = threadBody(finding(), carryKey(finding(), undefined)) + "\n" + threadBody(other, carryKey(other, undefined));
     const r = read(JSON.stringify(parsed));
     expect(r.outcome).toBe("BLOCKED");
-    expect(r.detail.join("\n")).toContain("finding 0 was not split: no thread carries this finding's key alone");
+    expect(r.detail.join("\n")).toContain("finding 0 (digest UNMEASURED) was not split: no thread carries this finding's key alone");
   });
 
   test("#4340: a split reply on an own thread whose issue does not quote the line prints that reason", () => {
     const r = read(threadsText({ issue: { state: "open", author: ACCOUNT, body: "no line here" } }));
     expect(r.outcome).toBe("BLOCKED");
     expect(r.detail.join("\n")).toContain(
-      "finding 0 was not split: no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
+      "finding 0 (digest UNMEASURED) was not split: no pipeline-account `split to #N` reply names an open issue that quotes this file:line",
     );
   });
 
