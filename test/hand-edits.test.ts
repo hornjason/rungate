@@ -520,3 +520,61 @@ describe("#4228: an edge a run wrote and left a marker for", () => {
     }
   });
 });
+
+/**
+ * #4670: dispatch's `worker:<name>` label and In progress move, signed by the
+ * pipeline account, are the pipeline's only when a run's marker lists them.
+ * Covers SC-2625 for the dispatch kinds (SPEC-TO-BOARD-PIPELINE-SPEC.md).
+ */
+describe("#4670: a dispatch start a run wrote and left a marker for", () => {
+  const ID = { account: BOT, since: "2026-12-05T05:19:29Z" };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const AS_BOT = { __typename: "User", login: BOT };
+  const labeled = (at: string) => ({ __typename: "LabeledEvent", createdAt: at, actor: AS_BOT, label: { name: "worker:rg-w540" } });
+  const moved = (at: string) => ({ __typename: "ProjectV2ItemStatusChangedEvent", createdAt: at, actor: AS_BOT, status: "In progress" });
+  const marker = (at: string, wrote: string[], by = { __typename: "Bot", login: "github-actions" }) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: by,
+    body: holdRunMarker("777", wrote),
+  });
+  const START = ["labeled worker:rg-w540", "project status In progress"];
+  const piped = write({ kind: "milestoned", at: "2026-12-10T00:00:00Z" }); // opens the window
+  const verdictOf = (nodes: unknown[]) => {
+    const r = boardWritesOf({ number: 9001, createdAt: "2026-12-01T00:00:00Z", userContentEdits: pageOf([]), timelineItems: pageOf(nodes) });
+    if (!("writes" in r)) throw new Error(r.why);
+    return handEditVerdict([piped, ...r.writes], ID, null);
+  };
+
+  test("the label and the move inside a marked run are not hand edits", () => {
+    const v = verdictOf([labeled("2026-12-14T10:00:00Z"), moved("2026-12-14T10:00:03Z"), marker("2026-12-14T10:00:06Z", START)]);
+    expect(v.status).toBe("met");
+  });
+
+  test("the same writes with no marker are counted, each named", () => {
+    const v = verdictOf([labeled("2026-12-14T10:00:00Z"), moved("2026-12-14T10:00:03Z")]);
+    expect(v.status === "short" && v.edits.map(e => e.split(" — ")[0])).toEqual([
+      "#9001 labeled worker:rg-w540",
+      "#9001 project status In progress",
+    ]);
+  });
+
+  test("a marker excuses only the kinds it names, and not a write outside its run's window", () => {
+    const onlyLabel = verdictOf([labeled("2026-12-14T10:00:00Z"), moved("2026-12-14T10:00:03Z"), marker("2026-12-14T10:00:06Z", ["labeled worker:rg-w540"])]);
+    expect(onlyLabel.status === "short" && onlyLabel.edits).toHaveLength(1);
+    expect(onlyLabel.status === "short" && onlyLabel.edits[0]).toContain("project status In progress");
+    const stale = verdictOf([labeled("2026-12-14T09:00:00Z"), moved("2026-12-14T09:00:03Z"), marker("2026-12-14T10:00:06Z", START)]);
+    expect(stale.status === "short" && stale.edits).toHaveLength(2);
+    // A milestone is not a kind a marker may excuse, even when a marker names it.
+    const ms = write({ issue: 9001, kind: "milestoned", detail: "X", at: "2026-12-14T10:00:00Z", holdRun: undefined });
+    const out = excuseHoldRunWrites([ms], [{ issue: 9001, run: "777", wrote: ["milestoned X"], at: "2026-12-14T10:00:05Z" }]);
+    expect(isPersonWrite(out[0]!, BOT)).toBe(true);
+  });
+
+  test("a person's marker, and another worker's label, excuse nothing", () => {
+    const forged = verdictOf([labeled("2026-12-14T10:00:00Z"), marker("2026-12-14T10:00:06Z", ["labeled worker:rg-w540"], { __typename: "User", login: BOT })]);
+    expect(forged.status).toBe("short");
+    const other = verdictOf([labeled("2026-12-14T10:00:00Z"), marker("2026-12-14T10:00:06Z", ["labeled worker:rg-w999"])]);
+    expect(other.status).toBe("short");
+  });
+});
