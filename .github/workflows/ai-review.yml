@@ -1,4 +1,4 @@
-# generated-sha: 8e9ae0db71a5cbc3
+# generated-sha: 837fe226216cba09
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5198,13 +5198,13 @@ jobs:
                 break
               fi
             done
-            scope_listed="$(cat "${AI_REVIEW_CHANGED_FILES_PATH:-/dev/null}" "${scope_cited_file:-/dev/null}" 2>/dev/null || true)"
-            if [ "${scope_reads}" != "null" ] && [ -n "${scope_listed}" ] && printf '%s' "${findings}" | jq -e --arg t 'denied by your permission settings' --arg s "${scope_listed}" '
+            scope_listed=""
+            if scope_listed=$(cat "${AI_REVIEW_CHANGED_FILES_PATH:-/dev/null}" "${scope_cited_file:-/dev/null}" 2>/dev/null | tr -d '\r'); then :; fi
+            if [ "${scope_reads}" != "null" ] && [ -n "${scope_listed}" ] && printf '%s' "${findings}" | jq -e --arg t 'denied by your permission settings' --rawfile s <(printf '%s\n' "${scope_listed}") '
                 (($s | split("\n")) | map(select(length > 0))) as $p
                 | any(.[]; . as $f
-                    | (((($f.summary // "") | tostring) + " " + (($f.failure_scenario // "") | tostring)) as $x
-                      | ($x | contains($t))
-                        and (any($p[]; . == $f.file) or any($p[]; . as $q | $x | contains($q)))))' >/dev/null 2>&1; then
+                    | (((($f.summary // "") | tostring) + " " + (($f.failure_scenario // "") | tostring)) | contains($t))
+                      and any($p[]; . == $f.file))' >/dev/null 2>&1; then
               if refused_reads=$(printf '%s' "${scope_reads}" | jq -c --arg r 'in-scope read refused: the findings say "denied by your permission settings"' 'map(if .outcome == "CONFINED" then .outcome = "UNMEASURED" | .reasons += [$r] | .denied = null else . end)'); then
                 scope_reads="${refused_reads}"
                 ledger_note "the reviewer's findings say a read was refused (denied by your permission settings), so this round's CONFINED scope readings are recorded as UNMEASURED."

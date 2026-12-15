@@ -4926,6 +4926,12 @@ describe("#3253: a diff-scoped round's ledger entry carries its scope reading", 
     const out = runPersist({ ...base, payload: outside, everyRunList: [confined], scope: diff() });
     expect(out.status, out.stderr).toBe(0);
     expect(out.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
+    // a path that merely CONTAINS a scope path is not in scope (docs/lib/a.ts vs lib/a.ts)
+    const nested = {
+      findings: [{ severity: "info", file: "docs/lib/a.ts", line: 1, summary: `docs/lib/a.ts could not be read: ${AI_REVIEW_CONFINE_REFUSAL_TEXT}` }],
+    };
+    const ne = runPersist({ ...base, payload: nested, everyRunList: [confined], scope: diff() });
+    expect(ne.rounds![0][AI_REVIEW_LEDGER_SCOPE_READS_FIELD][0].outcome).toBe("CONFINED");
     // only the finding's own words count: the phrase in a field the reading does not read changes nothing
     const elsewhere = {
       findings: [{ severity: "info", file: "lib/a.ts", line: 1, summary: "a note", remedy: AI_REVIEW_CONFINE_REFUSAL_TEXT }],
