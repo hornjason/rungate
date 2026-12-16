@@ -59,6 +59,6 @@ confirmed row without a GitHub-verified record of that person's commit.
 **Widened (Jason, 2026-12-15, https://github.com/hornjason/rungate/issues/4688#issuecomment-7742418938):**
 a later agent commit that re-applies that same value counts too, when its
 `cases.json` diff touches nothing but that row's `confirmedBy`
-(the last-writer walk #4688 adds judges it; 030368fb is one).
-Any other later write of the row's `confirmedBy`, or of its `incident`, `where`
-or `fixKind`, is refused once the last-writer walk #4688 adds is on main.
+(`scripts/incident-confirmations-check.ts` judges it; 030368fb is one).
+Any other later write of the row's `confirmedBy`, or of its incident, where
+or fixKind, is refused.

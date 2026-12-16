@@ -24,7 +24,16 @@ on:
   workflow_dispatch:
   # #4558, CRC-M1: a change to the case set or its confirmation records is
   # re-read against GitHub (job `confirmations-match-github` below).
+  # #4688: the row's last writer on main is only known once a change has
+  # landed, so main's own pushes run the check too.
   pull_request:
+    paths:
+      - "evals/incident-cases/**"
+      - "scripts/incident-confirmations-check.ts"
+      - "lib/incident-cases.ts"
+      - ".github/workflows/incident-gap.yml"
+  push:
+    branches: [main]
     paths:
       - "evals/incident-cases/**"
       - "scripts/incident-confirmations-check.ts"
@@ -35,7 +44,7 @@ permissions:
   contents: read
 
 concurrency:
-  group: incident-gap-${{ github.event.pull_request.number || 'daily' }}
+  group: incident-gap-${{ github.event.pull_request.number || (github.event_name == 'push' && github.sha) || 'daily' }}
   cancel-in-progress: false
 
 jobs:
@@ -61,7 +70,7 @@ jobs:
   read-the-gap:
     # The daily reading, not a pull request check: a PR run would score the
     # default branch's gap again for nothing.
-    if: github.event_name != 'pull_request'
+    if: github.event_name != 'pull_request' && github.event_name != 'push'
     runs-on: "ubuntu-latest"
     timeout-minutes: 15
     steps:
