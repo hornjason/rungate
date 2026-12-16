@@ -1362,7 +1362,7 @@ describe("ai-review-reply --split (#4305)", () => {
         const status = answeredStatus({
           trigger: "review",
           threads: round4().map((f, i) => ({ id: `T${i}`, body: `${f.title}\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(f.key!).toString("base64")} -->`, replies: [] })),
-          head: { completedConclusions: ["success"], roundMeasured: true, ledgerUnread: null },
+          head: { completedConclusions: ["success"], roundMeasured: true },
           headSha: HEAD,
         });
         expect(status.write && status.description).toContain("3 thread(s) owe a reply.");
