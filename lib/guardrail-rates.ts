@@ -60,7 +60,8 @@ import {
   CONFIRMATIONS_PATH,
   INCIDENT_CASES_PATH,
   parseConfirmationRecords,
-  parseIncidentCases,
+  gitRowWriters,
+  readIncidentCasesFrom,
   type ConfirmationRecords,
   type IncidentCase,
   type IncidentCaseReading,
@@ -319,7 +320,10 @@ function casesAt(root: string, sha: string, git: GitRunner, commands: string[]):
           problem: `${CONFIRMATIONS_PATH} could not be read at ${sha} (${recordsShown.err || `git exited ${recordsShown.status}`})`,
           unmeasured: true,
         };
-  return parseIncidentCases(shown.out, records);
+  // Each confirmed row is bound to the commit that last wrote it AT the pinned
+  // sha, as the live reader binds it on the tree (#4796). History that cannot
+  // be read is UNMEASURED, never a clean set.
+  return readIncidentCasesFrom(shown.out, records, confirmed => gitRowWriters(root, confirmed, sha, args => commands.push(printed(root, args))));
 }
 
 /**

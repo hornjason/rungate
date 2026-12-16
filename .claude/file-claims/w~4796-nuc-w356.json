@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4796-nuc-w356",
+      "paths": [
+        "lib/guardrail-rates.ts",
+        "lib/incident-cases.ts",
+        "test/guardrail-rates.test.ts",
+        "test/incident-cases.test.ts",
+        "test/helpers/incident-case-records.ts"
+      ],
+      "issue": 4796
+    }
+  ]
+}
