@@ -502,10 +502,10 @@ function bothZones(at: Date): string {
  * could not read them, as a string, when `gh` fails or answers in no known
  * shape: a day written from a partial reading would list too few and look right.
  */
-function prClosedIssues(pr: number): number[] | string {
-  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "url,closingIssuesReferences"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
+function prClosedIssues(pr: number): { issues: number[]; mergedAt: Date | null } | string {
+  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "url,closingIssuesReferences,mergedAt"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
   if (r.status !== 0 || r.error) return `gh could not say which issues PR #${pr} closed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`;
-  let read: { url?: unknown; closingIssuesReferences?: unknown };
+  let read: { url?: unknown; closingIssuesReferences?: unknown; mergedAt?: unknown };
   try { read = JSON.parse(r.stdout); } catch { return `gh answered for PR #${pr} in no JSON`; }
   if (typeof read.url !== "string" || !Array.isArray(read.closingIssuesReferences)) return `gh's answer for PR #${pr} has no url or closingIssuesReferences`;
   const repoUrl = read.url.replace(/\/pull\/\d+$/, "");
@@ -514,7 +514,9 @@ function prClosedIssues(pr: number): number[] | string {
     if (typeof ref?.number !== "number" || typeof ref.url !== "string") return `gh's answer for PR #${pr} holds a closing reference with no number or url`;
     if (ref.url === `${repoUrl}/issues/${ref.number}` && ref.number > 0) issues.push(ref.number);
   }
-  return issues;
+  // #4797: GitHub's own merge time, from the same read. A missing or unparseable one is null, never the commit's date.
+  const at = typeof read.mergedAt === "string" ? new Date(read.mergedAt) : null;
+  return { issues, mergedAt: at !== null && !Number.isNaN(at.getTime()) ? at : null };
 }
 
 /**
@@ -548,6 +550,8 @@ let newSessionLeftOut: string[] = [];
 const newSessionMergeCommits: string[] = [];
 /** #4683: issues a PR's merge closed that are OPEN again, left out of `issues_closed` and named in the output. */
 const newSessionReopened: string[] = [];
+/** #4797: PRs whose GitHub mergedAt could not be read; their MERGED entry says so and no time is guessed. */
+const newSessionUnread: string[] = [];
 
 /**
  * `--new-session` (#4092): append session N+1 to `state`, or return why it
@@ -580,14 +584,14 @@ function startNewSession(state: ProjectState, today: string): string | null {
   const origin = git("rev-parse", "--verify", "--quiet", "refs/remotes/origin/main^{commit}");
   if (origin.status !== 0 || origin.error) return "origin/main does not resolve, so there is nothing to list merges from";
   // %x1f between fields and %x1e after each commit: a message may hold any other character.
-  const log = git("log", "--first-parent", "--reverse", "--format=%H%x1f%cI%x1f%B%x1e", `${prev.base}..refs/remotes/origin/main`);
+  const log = git("log", "--first-parent", "--reverse", "--format=%H%x1f%B%x1e", `${prev.base}..refs/remotes/origin/main`);
   if (log.status !== 0 || log.error) return `git could not list the commits after ${prev.base.slice(0, 8)}: ${(log.stderr ?? "").trim() || log.error?.message}`;
   const commits = log.stdout
     .split("\x1e")
     .map(r => r.replace(/^\n/, ""))
     .filter(r => r.trim() !== "")
     .map(r => {
-      const [sha, at, message] = r.split("\x1f");
+      const [sha, message] = r.split("\x1f");
       const lines = (message ?? "").split("\n");
       const subject = lines[0]!;
       const squash = /\(#(\d+)\)\s*$/.exec(subject);
@@ -597,7 +601,6 @@ function startNewSession(state: ProjectState, today: string): string | null {
       return {
         sha: sha!,
         message: message ?? "",
-        at: new Date(at!),
         pr: pr && Number(pr[1]) > 0 ? Number(pr[1]) : null, // "(#0)" is no pull request number
         subject: squash ? subject.replace(/\s*\(#\d+\)\s*$/, "") : mergeForm ? (lines.slice(1).find(l => l.trim() !== "") ?? "").trim() : subject,
         merge: !squash && mergeForm !== null,
@@ -607,7 +610,7 @@ function startNewSession(state: ProjectState, today: string): string | null {
   newSessionLeftOut = commits.filter(c => c.pr === null).map(c => `${c.sha.slice(0, 8)} ${c.subject}`);
   // One entry per PR number: two first-parent commits ending "(#N)" must not write N twice into prs_merged.
   const seenPrs = new Set<number>();
-  const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
+  const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number; at: Date | null })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
   if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
   // #4160: what GitHub records each PR closed, never a keyword read from a squash subject or commit list.
   const closed: number[] = [];
@@ -615,7 +618,9 @@ function startNewSession(state: ProjectState, today: string): string | null {
   for (const m of merges) {
     const r = prClosedIssues(m.pr);
     if (typeof r === "string") return r;
-    for (const n of r) {
+    m.at = r.mergedAt;
+    if (r.mergedAt === null) newSessionUnread.push(`#${m.pr}`);
+    for (const n of r.issues) {
       if (closed.includes(n) || seenIssues.has(n)) continue;
       seenIssues.add(n);
       // #4683: closed by this PR's merge, but what is it now? Left out, never silently, when it was reopened.
@@ -630,9 +635,13 @@ function startNewSession(state: ProjectState, today: string): string | null {
     }
   }
 
+  // #4797: a merge whose time is unread has no day; it is named, not placed.
+  const timed = merges.filter(c => c.at !== null) as (typeof merges[number] & { at: Date })[];
   const day = (c: { at: Date }) => localCalendarDay(c.at, MERGE_DAY_ZONE);
-  const first = merges.find(c => day(c) === today);
-  const earlier = merges.filter(c => day(c) < today);
+  const time = (c: { at: Date | null }) => (c.at === null ? "(merge time unread)" : bothZones(c.at));
+  const first = timed.find(c => day(c) === today);
+  const earlier = timed.filter(c => day(c) < today);
+  const unreadClause = newSessionUnread.length > 0 ? `; the merge time of ${newSessionUnread.join(", ")} could not be read from GitHub, so a merge listed here may not be the first or the last` : "";
   const last = earlier[earlier.length - 1];
   const lastClause = last
     ? `the last merge of ${day(last)} is PR #${last.pr} at ${bothZones(last.at)}`
@@ -642,8 +651,8 @@ function startNewSession(state: ProjectState, today: string): string | null {
     : `no merge on ${today} yet`;
   const items = [
     `MERGED: every pull request in prs_merged, the first-parent commits on main after session ${prev.number}'s base (${prev.base.slice(0, 8)}), oldest first: ` +
-      `${merges.map(c => `#${c.pr} ${bothZones(c.at)}`).join("; ")}; ${merges.length} PR${merges.length === 1 ? "" : "s"}.`,
-    `FIRST MERGE: ${firstClause}; ${lastClause}.`,
+      `${merges.map(c => `#${c.pr} ${time(c)}`).join("; ")}; ${merges.length} PR${merges.length === 1 ? "" : "s"}.`,
+    `FIRST MERGE: ${firstClause}; ${lastClause}${unreadClause}.`,
   ];
   state.session = { number, date: today, summary: SESSION_PLACEHOLDER, suite: SESSION_PLACEHOLDER, issues_closed: closed, prs_merged: merges.map(c => c.pr) };
   state.sessions.unshift({ date: `${today} session ${number} (${SESSION_PLACEHOLDER})`, items });
@@ -805,6 +814,7 @@ if (NEW_SESSION) {
     `project-state: --new-session wrote session ${state.session?.number} (${state.session?.prs_merged?.length ?? 0} PRs, ${state.session?.issues_closed?.length ?? 0} issues closed). ` +
     `Write its heading's summary clause, summary, suite and narrative items: \`--check\` refuses while "${SESSION_PLACEHOLDER}" remains.` +
     (newSessionMergeCommits.length > 0 ? `\nproject-state: merged with a merge commit, read from the commit body or the PR title: ${newSessionMergeCommits.join("; ")}.` : "") +
+    (newSessionUnread.length > 0 ? `\nproject-state: GitHub gave no mergedAt for ${newSessionUnread.join(", ")}: their merge time is written as unread.` : "") +
     (newSessionReopened.length > 0 ? `\nproject-state: reopened since the merge, so left out of issues_closed: ${newSessionReopened.join("; ")}.` : "") +
     (newSessionLeftOut.length > 0 ? `\nproject-state: ${newSessionLeftOut.length} first-parent commit(s) are neither "(#N)" nor "Merge pull request #N" and are left out of prs_merged: ${newSessionLeftOut.join("; ")}.` : "");
 }
