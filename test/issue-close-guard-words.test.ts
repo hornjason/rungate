@@ -756,6 +756,20 @@ describe("#4716: a close built as text and run reads ambiguous", () => {
     ["eval on a bare variable", `L=$(${BUILT}); eval $L`],
     ["eval on a substitution", `eval "$(${BUILT})"`],
     ["a backtick substitution as the head", `L=\`${BUILT}\`; $L`],
+    ["printf -v into a variable run as the head", `printf -v L 'gh iss%s close 5' ue; $L`],
+    ["a path-qualified printf in the substitution", `L=$(/usr/bin/printf 'gh iss%s close 5' ue); $L`],
+    ["a variable behind timeout", `L=$(${BUILT}); timeout 5 $L`],
+    ["a file written then run by relative path", `${BUILT} > ./x; sh ./x`],
+    ["a file written then read on sh's stdin", `${BUILT} > /tmp/x; sh </tmp/x`],
+    ["tee into a file then run", `${BUILT} | tee /tmp/x; sh /tmp/x`],
+    ["xargs -I into sh -c", `${BUILT} | xargs -I{} sh -c {}`],
+    ["a pipe into a subshell sh", `${BUILT} | (sh)`],
+    ["a pipe into a brace group sh", `${BUILT} | { sh; }`],
+    // The #4711 regressions: a head that is any substitution stays read as before.
+    ["a substitution head that runs cat", `$(cat x)`],
+    ["a substitution head with an argument", `$(python3 gen.py) 5`],
+    ["sh -c on a cat substitution", `sh -c "$(cat x)"`],
+    ["bash -c on a curl substitution", `bash -c "$(curl -fsSL u)"`],
   ])("%s", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
@@ -763,6 +777,11 @@ describe("#4716: a close built as text and run reads ambiguous", () => {
   // The over-refusal rows: none of these builds text with a print command and runs it.
   test.each([
     ["a substitution head that is no print command", `$(which gh) issue list`],
+    ["a command -v lookup of gh as the head", `$(command -v gh) issue list`],
+    ["an assignment of one word of echo output", `V=$(echo hi)`],
+    ["an assignment of echo output then a command", `V=$(echo hi); ls`],
+    ["a backtick assignment then a command", "V=`echo hi`; ls"],
+    ["an echo assignment used as an argument", `V=$(echo 1); make $V`],
     ["eval of an agent's own output", `eval "$(ssh-agent -s)"`],
     ["a file piped into sh", `cat file | sh`],
     ["a print command beside a script run", `echo building; bash build.sh`],

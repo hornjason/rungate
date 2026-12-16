@@ -854,11 +854,14 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
       // and `$CC -c x.c` carry none of them (`-c` and `-r` are everyone's).
       if (cmd[0]?.meta && cmd.some((w, k) => k > 0 && !w.meta && (/^--(?:repo|reason|comment)(?:=|$)/.test(w.text)
         || (w.text === "-R" && /^[\w.-]+\/[\w.-]+$/.test(cmd[k + 1]?.text ?? ""))))) return true;
-      // A head that opens a substitution (`$(which gh) issue list`) runs to the word that closes it; those words are its body, read above, no arguments.
+      // A head that is a lookup of gh itself (`$(which gh) issue list`, `$(command -v gh)`) runs to the word that closes it; those words are its body, no arguments. Any other substitution head stays read as before (`$(cat x)`, `$(python3 gen.py) 5`).
       let first = 1;
-      if (cmd[0]?.meta && cmd[0].parens > 0 && cmd[0].text.startsWith("$(")) {
+      if (cmd[0]?.meta && cmd[0].parens > 0 && /^\$\((?:which|command)$/.test(cmd[0].text)) {
         let depth = cmd[0].parens;
-        while (depth > 0 && first < cmd.length) depth += cmd[first++].parens;
+        let end = 1;
+        while (depth > 0 && end < cmd.length) depth += cmd[end++].parens;
+        const body = [cmd[0].text.slice(2), ...cmd.slice(1, end).map(w => w.text.replace(/\)$/, ""))];
+        if (depth === 0 && /^(?:which gh|command -v gh)$/.test(body.join(" "))) first = end;
       }
       for (let i = first; i < cmd.length; i++) {
         const f = readGhFlag(cmd, i);
@@ -941,7 +944,8 @@ function stageWords(text: string): ShellWord[] {
 /** The command a stage runs: keywords, wrappers and the wrappers' flags stepped over. */
 function stageCommand(words: ShellWord[]): ShellWord[] {
   let i = 0;
-  while (i < words.length && !words[i].meta && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))) {
+  // The tokenizer marks a bare `{` meta (brace expansion); as a group opener it is no expansion.
+  while (i < words.length && (!words[i].meta || (words[i].text === "{" && !words[i].quoted)) && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))) {
     i++;
     while (i < words.length && /^-/.test(words[i].text)) i++;
   }
