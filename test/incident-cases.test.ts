@@ -1174,24 +1174,32 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
   const live = (over: Record<string, unknown> = {}): string =>
     JSON.stringify({ commit: REC, authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid", ...over });
   // The tree's own cases.json is what a pull request would merge; `treeRows` defaults to the row as the live set holds it.
-  const projectWith = (records: unknown, treeRows: unknown[] = [caseRow("hornjason")]): string => {
+  const projectWith = (records: unknown, treeRows: unknown[] = [caseRow("hornjason")], topLevel: Record<string, unknown> = {}): string => {
     const d = tempDir();
     mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
     writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: records }));
-    writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: treeRows }));
+    writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ ...topLevel, cases: treeRows }));
     return d;
   };
   const PARENT = "c".repeat(40);
-  // A history of cases.json on main, newest first. `states` is the case set at each ref the check may read; `main` is the tip.
-  interface World { list: { sha: string; parent: string | null }[]; states: Record<string, unknown[]> }
+  // #4779: the sha the compare reading answers as the PR's merge base with main, and the head the check is run at.
+  const MERGE_BASE = "b".repeat(40);
+  const HEAD = "d".repeat(40);
+  // A history of cases.json on main, newest first. `states` is the file at each ref the check may read: a case list, or a
+  // whole document when a top-level key matters. `main` is the tip; MERGE_BASE falls back to it, so a world that sets
+  // only `main` has a tip and a merge base that read the same.
+  type State = unknown[] | { cases: unknown[]; [k: string]: unknown };
+  interface World { list: { sha: string; parent: string | null }[]; states: Record<string, State> }
   const worldRun = (w: World) => (args: string[]): string | null => {
     if (args.some(a => a.includes(".parents"))) return PARENT;
     const url = args[1] ?? "";
+    if (url.includes("/compare/")) return MERGE_BASE;
     if (url.includes("/commits?")) return JSON.stringify(w.list);
     if (!url.includes("/contents/")) return null;
-    const s = w.states[url.split("ref=")[1] ?? ""];
+    const ref = url.split("ref=")[1] ?? "";
+    const s = w.states[ref] ?? (ref === MERGE_BASE ? w.states.main : undefined);
     if (s === undefined) throw new Error("HTTP 404");
-    return JSON.stringify({ cases: s });
+    return JSON.stringify(Array.isArray(s) ? { cases: s } : s);
   };
   // `gh api` as the live check asks it: the commit reading goes to `reply`; the parent sha, the case set at a ref and main's history are answered here.
   const casesAt = (atCommit: string | null, atParent: string | null) =>
@@ -1202,7 +1210,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     const orig = console.error;
     console.error = (...a: unknown[]) => { err.push(a.join(" ")); };
     try {
-      return { code: confirmationsMain([], root, gh(reply, cases)), err: err.join("\n") };
+      return { code: confirmationsMain(["--head", HEAD], root, gh(reply, cases)), err: err.join("\n") };
     } finally {
       console.error = orig;
     }
@@ -1345,6 +1353,74 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
       expect(go(main, [caseRow("someone"), OTHER_ROW]).code).toBe(DRIFT_EXIT);
     });
 
+    describe("#4779: the tree is judged against the PR's merge base with main, and the whole file is compared", () => {
+      const TIP_OTHER = { ...OTHER_ROW, incident: "reworded on main after this branch was cut" };
+      // main's tip moved on with a change to another row; the merge base (where the branch was cut) did not.
+      const moved = (mergeBase: State = [caseRow(null), OTHER_ROW]): World => ({
+        list: [{ sha: A, parent: L0 }],
+        states: { ...base, [A]: [caseRow(null), TIP_OTHER], [MERGE_BASE]: mergeBase, main: [caseRow(null), TIP_OTHER] },
+      });
+
+      test("an unrelated cases.json change on main's tip after the merge base reads clean", () => {
+        const r = go(moved(), [caseRow("hornjason"), OTHER_ROW]);
+        expect(r.err).toBe("");
+        expect(r.code).toBe(0);
+      });
+
+      test("the merge base is read from GitHub for the head it is run at, and an unreadable one is UNMEASURED", () => {
+        const urls: string[] = [];
+        const w = moved();
+        const spy = (args: string[]): string | null => { urls.push(args.join(" ")); return worldRun(w)(args); };
+        expect(run(projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW]), () => live(), spy).code).toBe(0);
+        expect(urls.some(u => u.includes(`/compare/main...${HEAD}`))).toBe(true);
+        for (const bad of ["", "not a sha", "main"]) {
+          const noBase = (args: string[]): string | null => ((args[1] ?? "").includes("/compare/") ? bad : worldRun(w)(args));
+          const r = run(projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW]), () => live(), noBase);
+          expect(r.code, bad).toBe(UNMEASURED_EXIT);
+          expect(r.err).toContain("UNMEASURED");
+        }
+        const down = (args: string[]): string | null => { if ((args[1] ?? "").includes("/compare/")) throw new Error("HTTP 502"); return worldRun(w)(args); };
+        expect(run(projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW]), () => live(), down).code).toBe(UNMEASURED_EXIT);
+      });
+
+      test("the tree's own change to another row, or to this row's other fields, is still refused against the merge base", () => {
+        const r = go(moved(), [caseRow("hornjason"), { ...OTHER_ROW, where: ["lib/b.ts"] }]);
+        expect(r.code).toBe(DRIFT_EXIT);
+        expect(r.err).toContain("this tree");
+        expect(r.err).toContain("changes more than");
+      });
+
+      test("a dropped entry, or a changed or added top-level key, counts as a change to the whole file", () => {
+        const tree = [caseRow("hornjason"), OTHER_ROW];
+        const doc = (extra: Record<string, unknown>, cases: unknown[] = [caseRow(null), OTHER_ROW]): World => ({ ...moved(), states: { ...moved().states, [MERGE_BASE]: { cases, ...extra } } });
+        const at = (w: World, rows: unknown[], top: Record<string, unknown>) => run(projectWith([recorded()], rows, top), () => live(), worldRun(w));
+        // same top-level key on both sides: clean
+        expect(at(doc({ version: 1 }), tree, { version: 1 }).code).toBe(0);
+        // a top-level key the merge base does not hold, changed, or dropped
+        for (const [label, w, top] of [["added", doc({}), { version: 2 }], ["changed", doc({ version: 1 }), { version: 2 }], ["dropped", doc({ version: 1 }), {}]] as const) {
+          const r = at(w, tree, top);
+          expect(r.code, label).toBe(DRIFT_EXIT);
+          expect(r.err, label).toContain("changes more than");
+        }
+        // an entry dropped from the list, whether a row or not an object at all
+        const dropRow = at(doc({}), [caseRow("hornjason")], {});
+        expect(dropRow.code).toBe(DRIFT_EXIT);
+        expect(dropRow.err).toContain("changes more than");
+        const dropOther = at(doc({}, [caseRow(null), OTHER_ROW, "a note"]), tree, {});
+        expect(dropOther.code).toBe(DRIFT_EXIT);
+        expect(dropOther.err).toContain("changes more than");
+      });
+
+      test("a later re-application on main that also changes a top-level key is refused", () => {
+        const l1: State = { cases: [caseRow("hornjason"), OTHER_ROW], version: 2 };
+        const w = reapplied([]);
+        const world: World = { ...w, states: { ...w.states, [L1]: l1, main: l1 } };
+        const r = run(projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW], { version: 2 }), () => live(), worldRun(world));
+        expect(r.code).toBe(DRIFT_EXIT);
+        expect(r.err).toContain("changes more than");
+      });
+    });
+
     test("a history with no commit that wrote the row, or one that cannot be read, is UNMEASURED", () => {
       const rows = [caseRow("hornjason"), OTHER_ROW];
       const none: World = { list: [{ sha: L1, parent: A }], states: { ...base, [L1]: rows, [A]: rows, main: rows } };
@@ -1384,7 +1460,7 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
 
   test("the committed record for 619b03ba is the one the check reads", () => {
     const calls: string[][] = [];
-    const code = confirmationsMain([], ROOT, args => { calls.push(args); return gh(live)(args); });
+    const code = confirmationsMain(["--head", HEAD], ROOT, args => { calls.push(args); return gh(live)(args); });
     expect(code).toBe(0);
     expect(calls.length).toBeGreaterThan(0);
     expect(calls[0]?.join(" ")).toContain("repos/hornjason/rungate/commits/619b03ba2db1d781938bcb4523cc235c0a4b08e1");
