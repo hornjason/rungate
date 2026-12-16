@@ -209,7 +209,7 @@ when it is one of four kinds:
 
 Everything else is `medium`, `low` or `info`, and is tagged `Nit`: an edge case
 the diff's callers do not reach, a pre-existing quirk, a narrow input nobody
-sends. The author answers a `Nit` with one word, **Noted**, and it goes on the
+sends. The one exception is a quoted convention break (the last row of the table above), which stays `high`. The author answers a `Nit` with one word, **Noted**, and it goes on the
 notes list (`docs/review-notes.md`); it files no issue and costs no push
 (#4815, CRC-M6). So rank an edge case by whether real use reaches it, and when
 you cannot name the real input that reaches it, it is not `high`.

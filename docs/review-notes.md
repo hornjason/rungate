@@ -13,6 +13,6 @@ the file and line, and one sentence. A `Noted` reply files no issue, adds no
 `## Follow-ups` line and needs no push; `bun bin/rungate.ts ai-review-reply`
 appends the line here.
 
-The weekly review reads this list. A line that recurs, or that turns out to
+The weekly review is meant to read this list; that reader is not built yet (#4815 follow-up). A line that recurs, or that turns out to
 matter, becomes a card there by a person's choice, never automatically.
 
