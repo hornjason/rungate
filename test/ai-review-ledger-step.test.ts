@@ -5453,7 +5453,15 @@ describe("PROBE #4751: the runner's reading", () => {
     const files = { "scripts/ai-review-reply.ts": filler, "test/ai-review-reply.test.ts": filler };
     P("e3-readLedger", JSON.stringify((readLedger(e3) as any).status), "e3-has-bad-escape", e3.includes("\\^@") );
     for (const [name, prior] of [["prior-e4-good", e4], ["prior-e3-bad", e3]] as const) {
-      const r = runPersist({ list: [botComment(5, prior)], files, payload, round: name === "prior-e4-good" ? "2" : "3" });
+      const mk = (k: number) => JSON.stringify({
+        ballots: payload.findings.map((f: any) => ({
+          file: f.file, summary: f.summary,
+          votes: [{ verifier: `verifier-${k}`, real: true, reason: "quotes a.ts\\^@t:Y\\^@S and \\0 and a trailing \\" }],
+        })),
+      }).replaceAll("\\\\^@", "\\^@");
+      const ballots: Record<string, string> = {};
+      for (const k of [1, 2, 3]) ballots[`verifier-${k}/${AI_REVIEW_BALLOT_BASENAME}`] = mk(k);
+      const r = runPersist({ list: [botComment(5, prior)], files, payload, ballots, round: name === "prior-e4-good" ? "2" : "3" });
       P(name, "status", r.status, "stdout", JSON.stringify(r.stdout.slice(0, 600)), "stderr", JSON.stringify(r.stderr.slice(0, 300)));
       P(name, "writes", r.writes.length, "sentRaw", r.sentRaw === null ? "null" : r.sentRaw.length);
       if (r.sentRaw !== null) {
