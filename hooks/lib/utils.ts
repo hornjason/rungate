@@ -849,13 +849,26 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
     const headBase = head.split("/").pop() ?? "";
     if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
       let noun: string | undefined;
-      for (let i = 1; i < cmd.length; i++) {
+      // An expansion head may be `gh issue` or `gh issue close` (#4716): a tail
+      // that spells gh's own flags reads as gh's (`$X 5 --repo o/r`). `$EDITOR 5`
+      // and `$CC -c x.c` carry none of them (`-c` and `-r` are everyone's).
+      if (cmd[0]?.meta && cmd.some((w, k) => k > 0 && !w.meta && (/^--(?:repo|reason|comment)(?:=|$)/.test(w.text)
+        || (w.text === "-R" && /^[\w.-]+\/[\w.-]+$/.test(cmd[k + 1]?.text ?? ""))))) return true;
+      // A head that opens a substitution (`$(which gh) issue list`) runs to the word that closes it; those words are its body, read above, no arguments.
+      let first = 1;
+      if (cmd[0]?.meta && cmd[0].parens > 0 && cmd[0].text.startsWith("$(")) {
+        let depth = cmd[0].parens;
+        while (depth > 0 && first < cmd.length) depth += cmd[first++].parens;
+      }
+      for (let i = first; i < cmd.length; i++) {
         const f = readGhFlag(cmd, i);
         if (f === "help" || (f && "bad" in f)) continue;
         if (f) { i = f.next; continue; }
         if (noun === undefined) {
           if (cmd[i].meta) return true;
           noun = cmd[i].text;
+          // `$X close 5`: the verb sits in the noun slot after an expansion head.
+          if (cmd[0]?.meta && noun === "close") return true;
           continue;
         }
         if (noun === "issue" && cmd[i].meta) return true;
@@ -866,6 +879,100 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
   // github-op's --state (or any value) supplied by an expansion, quoted or not.
   // The subcommand slot an expansion (`github-op.ts $SUB --state closed`) is read too.
   return words.some((_, i) => isOpScript(words, i) && (words[i + 1]?.meta === true || (texts.includes("issue-update") && words.some(w => w.meta))));
+}
+
+/**
+ * #4716: one coarse rule for a close built as text and run. The detector reads
+ * what is typed; `printf 'gh iss%s close 5' ue | sh` holds no `close` until the
+ * shell runs it. So a line is refused (`ambiguous`) when a PRINT command
+ * (`printf`, `echo`) builds text and the same line runs text it did not type:
+ *   1. a pipe from it into a shell reading stdin (`| sh`, `| sh -s x`, `| xargs sh -c`, `| . /dev/stdin`);
+ *   2. a redirect from it into a file, then a shell or `.` of that file;
+ *   3. a process substitution of it, read by a shell or `.` (`bash <(printf ...)`);
+ *   4. a substitution of it (`$(printf ...)`, backticks) with an expansion as a command
+ *      head, or as the operand of `eval` or a shell's `-c`, on the same line, whatever the variable.
+ * A substitution whose body is no print command (`$(which gh) issue list`,
+ * `eval "$(ssh-agent -s)"`) and `cat file | sh` are not read by this rule.
+ */
+const PRINTERS = new Set(["printf", "echo"]);
+const PRINT_SUBSTITUTION = /(?:\$\(|`)\s*(?:(?:command|builtin)\s+)?(?:printf|echo)\b/;
+const PRINT_PROCESS_SUBSTITUTION = /<\(\s*(?:(?:command|builtin)\s+)?(?:printf|echo)\b/;
+const TEXT_RUNNERS = new Set([...SHELLS, ".", "source"]);
+
+/** The command's stages with the separator in front of each: `|` only for a single pipe. */
+function commandStages(command: string): { text: string; piped: boolean }[] {
+  const stages: { text: string; piped: boolean }[] = [];
+  let quote = "";
+  let from = 0;
+  let piped = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote === "'") { if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { i++; continue; }
+    if (quote === '"') { if (ch === '"') quote = ""; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch !== ";" && ch !== "&" && ch !== "|" && ch !== "\n") continue;
+    // `2>&1` and `&>` are redirections, not separators.
+    if (ch === "&" && (command[i - 1] === ">" || command[i - 1] === "<" || command[i + 1] === ">")) continue;
+    const double = (ch === "&" || ch === "|") && command[i + 1] === ch;
+    stages.push({ text: command.slice(from, i), piped });
+    piped = ch === "|" && !double;
+    if (double || (ch === "|" && command[i + 1] === "&")) i++;
+    from = i + 1;
+  }
+  stages.push({ text: command.slice(from), piped });
+  return stages;
+}
+
+/** A stage's command: assignments, keywords and wrappers (and the wrapper's flags) stepped over. */
+function stageCommand(text: string): ShellWord[] {
+  const words = (tokenizeShell(text, true) ?? []).flat();
+  let i = 0;
+  while (i < words.length && (ASSIGNMENT.test(words[i].text) || (!words[i].meta && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))))) {
+    const wrapper = !ASSIGNMENT.test(words[i].text);
+    i++;
+    while (wrapper && i < words.length && /^-/.test(words[i].text)) i++;
+  }
+  return words.slice(i);
+}
+
+function readsStdin(cmd: ShellWord[]): boolean {
+  const base = baseOf(cmd[0]);
+  const operands = cmd.slice(1).filter(w => !/^-./.test(w.text));
+  if (base === "xargs") return cmd.some((w, i) => i > 0 && !w.meta && (TEXT_RUNNERS.has(baseOf(w)) || baseOf(w) === "eval"));
+  if (SHELLS.has(base)) {
+    return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-");
+  }
+  if (base === "." || base === "source") return operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0|-)$/.test(w.text));
+  return false;
+}
+
+function runsBuiltText(command: string): boolean {
+  const stages = commandStages(command).map(s => ({ ...s, cmd: stageCommand(s.text) }));
+  // A print command that can spell a close: a format, an escape, an expansion, or a fragment of one. `echo hi | sh` builds none.
+  const printer = (i: number) => PRINTERS.has(baseOf(stages[i].cmd[0])) && stages[i].cmd.slice(1).some(w => !/^-/.test(w.text) && /[%\\$`]|gh|iss|clo/i.test(w.text));
+  const textRunner = (i: number) => TEXT_RUNNERS.has(baseOf(stages[i].cmd[0]));
+  for (let i = 0; i < stages.length; i++) {
+    if (!printer(i)) continue;
+    for (let j = i + 1; j < stages.length && stages[j].piped; j++) if (readsStdin(stages[j].cmd)) return true;
+    const target = stages[i].text.match(/(?<![&\d])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
+    const file = target?.[1] ?? target?.[2] ?? target?.[3];
+    if (file) {
+      for (let j = i + 1; j < stages.length; j++) {
+        if (stages[j].cmd[0]?.text === file || (textRunner(j) && stages[j].cmd.some((w, k) => k > 0 && w.text === file))) return true;
+      }
+    }
+  }
+  if (PRINT_PROCESS_SUBSTITUTION.test(command) && stages.some((_, i) => textRunner(i))) return true;
+  if (!PRINT_SUBSTITUTION.test(command)) return false;
+  return stages.some(({ cmd }) => {
+    const head = cmd[0];
+    if (!head) return false;
+    // A path-qualified head (`$HOME/bin/x`) is a path; an expansion in its basename is not.
+    if (head.meta) return !head.text.includes("/") || /[$`]/.test(baseOf(head));
+    const base = baseOf(head);
+    return (base === "eval" || SHELLS.has(base)) && cmd.slice(1).some(w => w.meta);
+  });
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
@@ -1124,6 +1231,8 @@ function isInertCatHeredoc(command: string): boolean {
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   if (isInertCatHeredoc(command)) return { kind: "none" };
   command = blankProseArguments(command);
+  // A close built as text and run holds no close to detect (#4716).
+  if (runsBuiltText(command)) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned

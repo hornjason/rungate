@@ -732,3 +732,62 @@ describe("#4714: a comment's own text builds no close", () => {
     expect(hook(command).kind).not.toBe("none");
   });
 });
+
+describe("#4716: a close built as text and run reads ambiguous", () => {
+  // The text a close is built from: no literal `close` word survives in the command.
+  const BUILT = `printf 'gh iss%s close 5' ue`;
+  test.each([
+    ["a pipe into sh", `${BUILT} | sh`],
+    ["a pipe into sh -s", `${BUILT} | sh -s x`],
+    ["a pipe through xargs into sh -c", `${BUILT} | xargs -0 sh -c`],
+    ["a pipe into . /dev/stdin", `${BUILT} | . /dev/stdin`],
+    ["a file written then run", `${BUILT} > /tmp/x; sh /tmp/x`],
+    ["a process substitution read by bash", `bash <(${BUILT})`],
+    ["a substitution as the whole command", `$(${BUILT})`],
+    ["a variable as the head", `L=$(${BUILT}); $L`],
+    ["a variable behind sudo", `L=$(${BUILT}); sudo $L`],
+    ["a variable behind time", `L=$(${BUILT}); time $L`],
+    ["a variable behind if/then", `L=$(${BUILT}); if true; then $L; fi`],
+    ["a variable copied, then the head", `L=$(${BUILT}); X=$L; $X`],
+    ["sh -c on a substitution", `sh -c "$(${BUILT})"`],
+    ["sh -c on a variable", `L=$(${BUILT}); sh -c "$L"`],
+    ["bash -c on a variable", `L=$(${BUILT}); bash -c "$L"`],
+    ["eval on a quoted variable", `L=$(${BUILT}); eval "$L"`],
+    ["eval on a bare variable", `L=$(${BUILT}); eval $L`],
+    ["eval on a substitution", `eval "$(${BUILT})"`],
+    ["a backtick substitution as the head", `L=\`${BUILT}\`; $L`],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+
+  // The over-refusal rows: none of these builds text with a print command and runs it.
+  test.each([
+    ["a substitution head that is no print command", `$(which gh) issue list`],
+    ["eval of an agent's own output", `eval "$(ssh-agent -s)"`],
+    ["a file piped into sh", `cat file | sh`],
+    ["a print command beside a script run", `echo building; bash build.sh`],
+    ["a print command piped into a pager", `echo hi | less`],
+    ["a variable head with no print substitution", `L=$(date); $HOME/bin/tool $L`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
+
+describe("#4716: an expansion head reads as gh when its tail does", () => {
+  test.each([
+    ["the verb in the noun slot", `$X close 5`],
+    ["gh's own flags after a number", `$X 5 --repo o/r`],
+    ["gh's short repo flag", `$X 5 -R o/r`],
+    ["a reason flag", `$X 5 --reason completed`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+  test.each([
+    ["an editor and a number", `$EDITOR 5`],
+    ["an editor and a path", `$EDITOR /x/notes.md`],
+    ["a compiler with -c", `$CC -c main.c`],
+    ["a copy with -R and a path", `$CP -R src dst`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
