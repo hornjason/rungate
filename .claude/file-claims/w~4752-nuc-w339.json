@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4752-nuc-w339",
+      "paths": [
+        "lib/ci-reading.ts",
+        "scripts/ci-reading.ts",
+        "test/ci-reading-merge-started-runs.test.ts",
+        "test/ticked-sc-cover.test.ts",
+        "specs/HARNESS-STANDARD.md"
+      ],
+      "issue": 4752
+    }
+  ]
+}

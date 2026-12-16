@@ -378,7 +378,6 @@ const BARE_SYNC_BANKED: readonly string[] = [
   "CODE-REVIEW-CONVERGENCE-SPEC.md::CRC-N2",
   // A claim or a conformity pass that may say less than the criterion asks.
   "GATE-CONTRACTS-SPEC.md::SC-2770",
-  "HARNESS-STANDARD.md::SC-2767",
   // The conformity engine passes it although #1256 unticked it: the fields it
   // names appear in no file but a ratchet's own JSON. No test title to reword.
   "bootstrap-data-flow/success-criteria.md::SC-237",
