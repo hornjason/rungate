@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4745-nuc-w338",
+      "paths": [
+        "test/evidence-portability.test.ts",
+        "test/fixtures/evidence-portability-corpus.json"
+      ],
+      "issue": 4745
+    }
+  ]
+}
