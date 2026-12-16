@@ -946,13 +946,29 @@ function stageWords(text: string): ShellWord[] {
   return commandProper(words.slice(i));
 }
 
+const WRAPPER_FLAG_VALUES: Record<string, Set<string>> = {
+  sudo: new Set(["-u", "-g", "-C", "-h", "-p"]), doas: new Set(["-u", "-C"]), env: new Set(["-u", "-C", "-S"]),
+  timeout: new Set(["-s", "-k"]), nice: new Set(["-n"]), ionice: new Set(["-c", "-n", "-p"]), chrt: new Set(["-p"]),
+};
+
 /** The command a stage runs: keywords, wrappers and the wrappers' flags stepped over. */
 function stageCommand(words: ShellWord[]): ShellWord[] {
   let i = 0;
   // The tokenizer marks a bare `{` meta (brace expansion); as a group opener it is no expansion.
   while (i < words.length && (!words[i].meta || (words[i].text === "{" && !words[i].quoted)) && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))) {
+    const wrapper = baseOf(words[i]);
     i++;
-    while (i < words.length && /^-/.test(words[i].text)) i++;
+    if (SHELL_KEYWORDS.has(wrapper) || wrapper === "xargs" || /^[({]+$/.test(words[i - 1].text)) {
+      while (i < words.length && /^-/.test(words[i].text)) i++;
+      continue;
+    }
+    // A wrapper's own operands: its flags (and the value a flag takes), a duration or priority, `NAME=value`.
+    while (i < words.length && !words[i].meta) {
+      const t = words[i].text;
+      if (WRAPPER_FLAG_VALUES[wrapper]?.has(t) && i + 1 < words.length) i += 2;
+      else if (/^-/.test(t) || ASSIGNMENT.test(t) || /^\d+(?:\.\d+)?[smhd]?$/.test(t)) i++;
+      else break;
+    }
   }
   return words.slice(i);
 }
@@ -1003,9 +1019,25 @@ function runsBuiltText(command: string): boolean {
   for (let i = 0; i < stages.length; i++) {
     if (!printer(i)) continue;
     const files = new Set<string>();
-    const target = stages[i].text.match(/(?<![&\d])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
-    const written = target?.[1] ?? target?.[2] ?? target?.[3];
-    if (written) files.add(name(written));
+    // A file any stage from this one on writes: the text is in it by the time a later stage runs it.
+    for (let j = i; j < stages.length; j++) {
+      const target = stages[j].text.match(/(?<![&\d])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
+      const written = target?.[1] ?? target?.[2] ?? target?.[3];
+      if (written) files.add(name(written));
+    }
+    // A variable a print command fills (`printf -v`), and a later pipe that starts from it, its file, or a here-string.
+    const vars = new Set<string>();
+    const vi = stages[i].cmd.findIndex(w => w.text === "-v");
+    if (baseOf(stages[i].cmd[0]) === "printf" && vi > 0 && stages[i].cmd[vi + 1]) vars.add(stages[i].cmd[vi + 1].text);
+    const startsFromText = (h: number) =>
+      stages[h].raw.some(w => files.has(name(w.text)) || [...vars].some(v => w.text.includes("$" + v) || w.text.includes("${" + v))) ||
+      (vars.size > 0 && /<<</.test(stages[h].text));
+    for (let j = i + 1; j < stages.length; j++) {
+      if (!stages[j].piped || !readsStdin(stages[j].raw)) continue;
+      let h = j;
+      while (h > i && stages[h].piped) h--;
+      if (h === i || startsFromText(h)) return true;
+    }
     for (let j = i + 1; j < stages.length && stages[j].piped; j++) {
       if (readsStdin(stages[j].raw)) return true;
       if (baseOf(stages[j].cmd[0]) === "tee") for (const w of stages[j].cmd.slice(1)) if (!/^-/.test(w.text)) files.add(name(w.text));

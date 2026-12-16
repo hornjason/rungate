@@ -823,3 +823,24 @@ describe("#4716: an expansion head reads as gh when its tail does", () => {
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
 });
+
+describe("#4716 review round 1: wrapped shells, later-stage writes, indirect pipes", () => {
+  test.each([
+    ["timeout before a stdin shell", `printf 'gh issue close %s' 5 | timeout 5 sh`],
+    ["nice -n before a stdin shell", `printf 'gh issue close %s' 5 | nice -n 5 sh`],
+    ["sudo -u before a stdin shell", `printf 'gh issue close %s' 5 | sudo -u root sh`],
+    ["env assignment before a stdin shell", `printf 'gh issue close %s' 5 | env FOO=1 sh`],
+    ["a file written by a later stage then run", `printf 'gh issue close %s' 5 | tee /dev/null > /x/c.sh; sh /x/c.sh`],
+    ["a file written after a pipe stage then run", `echo 'gh issue close 5' | cat > /x/c.sh && sh /x/c.sh`],
+    ["a printed file through cat into a shell", `printf 'gh issue close %s' 5 > /x/c.sh; cat /x/c.sh | sh`],
+    ["a printf -v variable through cat into a shell", `printf -v L 'gh issue close %s' 5; cat <<< "$L" | sh`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test.each([
+    ["a wrapped command that is no shell", `printf 'x %s' 5 | timeout 5 cat`],
+    ["sudo -n with a plain command", `echo hi | sudo -n tee /dev/null`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
