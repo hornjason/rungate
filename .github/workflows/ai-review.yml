@@ -1,4 +1,4 @@
-# generated-sha: db85ceab379319af
+# generated-sha: dbfabb39e1ff654e
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -6500,6 +6500,9 @@ jobs:
           AI_REVIEW_DISARM_PR: ${{ github.event.pull_request.number }}
           AI_REVIEW_DISARM_REPO: ${{ github.repository }}
           AI_REVIEW_DISARM_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          AI_REVIEW_DISARM_HEAD: ${{ github.event.pull_request.head.sha }}
+          AI_REVIEW_DISARM_BASE: ${{ github.event.pull_request.base.ref }}
+          AI_REVIEW_DISARM_LAND_FINDINGS: ${{ steps.ai-review-run.outputs.land_findings }}
           AI_REVIEW_DISARM_CLI_PATH: ${{ steps.ai-review-prepare.outputs.cli }}
         run: |
           set -uo pipefail
@@ -6560,5 +6563,162 @@ jobs:
             exit 0
           fi
 
-          echo "::error title=AI review waiver: AUTO-MERGE ARMED::$(escape_annotation "The AI review on this pull request was WAIVED by the 'ai-review-override' label, and auto-merge is ARMED, so it would land on a review nobody read. This step cannot turn auto-merge off, so it holds this required check red instead. Turn auto-merge off, re-run this job, read the diff, and merge by hand. This is a reading taken at one moment, as it stood when this step read it, and this step never changes auto-merge: the Actions token cannot disable it (#1571). Arming is refused earlier instead: verify-merge-ref will not pin a pull request carrying 'ai-review-override', and a person who arms it anyway, or re-arms it after this run, is choosing to merge it (CRC-F6).")" >&2
+          bt=$'\x60'
+          land_reasons=""
+
+          land_shut() {
+            land_reasons="${land_reasons} ${bt}${1}${bt}: ${2}."
+          }
+
+          land_route_open() {
+            land_reasons=""
+
+            if [ "${AI_REVIEW_DISARM_LAND_FINDINGS:-}" != "true" ]; then
+              land_shut findings "no reading says every blocking finding is main's code with a ruling"
+            fi
+
+            tip=""
+            if [ -n "${AI_REVIEW_DISARM_BASE:-}" ]; then
+              if ! tip=$("${cli}" api "repos/${AI_REVIEW_DISARM_REPO}/git/ref/heads/${AI_REVIEW_DISARM_BASE}" --jq .object.sha 2>/dev/null); then
+                tip=""
+              fi
+            fi
+
+            rows=""
+            if ! rows=$("${cli}" api --paginate "repos/${AI_REVIEW_DISARM_REPO}/issues/${AI_REVIEW_DISARM_PR}/comments" --jq '.[] | ((.body // "") | split("\n") | map(rtrimstr("\r"))) as $l | select(($l[0] // "") | startswith("ops pre-merge:")) | [.created_at, (.id | tostring), .updated_at, (.user.login // ""), ($l[0] // ""), ($l[1] // ""), ($l[2] // ""), ($l[3] // ""), ($l[4] // "")] | map("_" + (. // "")) | @tsv' 2>/dev/null); then
+              land_shut comment "the pull request's comments could not be read"
+              return 1
+            fi
+
+            best=""
+            unreadable=0
+            while IFS=$'\t' read -r f_created f_id f_updated f_login f_l1 f_l2 f_l3 f_l4 f_l5; do
+              if [ -z "${f_created}" ]; then
+                continue
+              fi
+              f_created="${f_created#_}"; f_id="${f_id#_}"; f_updated="${f_updated#_}"; f_login="${f_login#_}"
+              f_l1="${f_l1#_}"; f_l2="${f_l2#_}"; f_l3="${f_l3#_}"; f_l4="${f_l4#_}"; f_l5="${f_l5#_}"
+              if ! [[ "${f_created}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+                unreadable=1
+                continue
+              fi
+              case "${f_id}" in
+                ''|*[!0123456789]*) unreadable=1; continue ;;
+              esac
+              if [ "${#f_id}" -gt 15 ]; then
+                unreadable=1
+                continue
+              fi
+              take=0
+              if [ -z "${best}" ]; then
+                take=1
+              elif [[ "${f_created}" > "${b_created}" ]]; then
+                take=1
+              elif [ "${f_created}" = "${b_created}" ] && [ "${f_id}" -ge "${b_id}" ]; then
+                take=1
+              fi
+              if [ "${take}" = "1" ]; then
+                best="yes"
+                b_created="${f_created}"; b_id="${f_id}"; b_updated="${f_updated}"; b_login="${f_login}"
+                b_l1="${f_l1}"; b_l2="${f_l2}"; b_l3="${f_l3}"; b_l4="${f_l4}"; b_l5="${f_l5}"
+              fi
+            done <<< "${rows}"
+
+            if [ "${unreadable}" = "1" ]; then
+              land_shut comment "a comment opening with ops pre-merge: has a timestamp or id that cannot be read, so which is latest is unknown"
+              return 1
+            fi
+            if [ -z "${best}" ]; then
+              land_shut comment "no comment opens with ops pre-merge:"
+              return 1
+            fi
+
+            if [ "${b_login}" != "rungate-bot" ]; then
+              land_shut author "the latest Ops comment was posted by ${b_login:-an unreadable account}, not rungate-bot"
+              return 1
+            fi
+            if [ -z "${b_updated}" ] || [ "${b_created}" != "${b_updated}" ]; then
+              land_shut edited "the latest Ops comment was edited after it was posted, or its timestamps are unreadable"
+              return 1
+            fi
+            if [ "${b_l1}" = "ops pre-merge: FAIL" ]; then
+              land_shut fail "the latest Ops comment records a FAIL"
+              return 1
+            fi
+            if [ "${b_l1}" != "ops pre-merge: PASS" ]; then
+              land_shut opener "the first line is not exactly ops pre-merge: PASS"
+              return 1
+            fi
+
+            sha_ok='^[0123456789abcdef]{40}$'
+            c_head=""
+            case "${b_l2}" in
+              "head: "*) c_head="${b_l2#head: }" ;;
+            esac
+            if ! [[ "${c_head}" =~ ${sha_ok} ]]; then
+              land_shut head "head: is not a 40-hex sha on the second line"
+              return 1
+            fi
+            if [ -z "${AI_REVIEW_DISARM_HEAD:-}" ]; then
+              land_shut head "the pull request's head was not read"
+              return 1
+            fi
+            if [ "${c_head}" != "${AI_REVIEW_DISARM_HEAD}" ]; then
+              land_shut head "the run is of ${c_head}, the head is ${AI_REVIEW_DISARM_HEAD}"
+              return 1
+            fi
+
+            c_main=""
+            case "${b_l3}" in
+              "main: "*) c_main="${b_l3#main: }" ;;
+            esac
+            if ! [[ "${c_main}" =~ ${sha_ok} ]]; then
+              land_shut main "main: is not a 40-hex sha on the third line"
+              return 1
+            fi
+            if ! [[ "${tip}" =~ ${sha_ok} ]]; then
+              land_shut main "main's tip was not read"
+              return 1
+            fi
+            if [ "${c_main}" != "${tip}" ]; then
+              land_shut main "the run is over main ${c_main}, main's tip is ${tip}"
+              return 1
+            fi
+
+            if [ "${b_l4}" != "command: bu""n test" ]; then
+              land_shut command "command: is not exactly bu""n test"
+              return 1
+            fi
+
+            c_pass=""
+            c_fail=""
+            case "${b_l5}" in
+              "pass: "*" fail: "*)
+                c_rest="${b_l5#pass: }"
+                c_pass="${c_rest%% fail: *}"
+                c_fail="${c_rest#* fail: }"
+                ;;
+            esac
+            count_ok='^[0123456789]{1,9}$'
+            if ! [[ "${c_fail}" =~ ${count_ok} ]] || [ "$((10#${c_fail}))" -ne 0 ]; then
+              land_shut fail "fail: is missing or not 0"
+              return 1
+            fi
+            if ! [[ "${c_pass}" =~ ${count_ok} ]] || [ "$((10#${c_pass}))" -eq 0 ]; then
+              land_shut pass "pass: is missing or 0"
+              return 1
+            fi
+
+            if [ -n "${land_reasons}" ]; then
+              return 1
+            fi
+            return 0
+          }
+
+          if land_route_open; then
+            echo "::notice title=AI review waiver: land route cleared::$(escape_annotation "The AI review on this pull request was WAIVED and auto-merge is ARMED, and this pull request's land route is open: every blocking finding is main's code with a ruling, and the latest Ops pre-merge comment records a pass of the full test command on this head merged into main's tip. This is a reading taken at one moment, as it stood when this step read it, and this step never changes auto-merge: the Actions token cannot disable it (#1571). Arming is refused earlier instead: verify-merge-ref will not pin a pull request carrying 'ai-review-override', and a person who arms it anyway, or re-arms it after this run, is choosing to merge it (CRC-F6).")"
+            exit 0
+          fi
+
+          echo "::error title=AI review waiver: AUTO-MERGE ARMED::$(escape_annotation "The AI review on this pull request was WAIVED by the 'ai-review-override' label, and auto-merge is ARMED, so it would land on a review nobody read. This step cannot turn auto-merge off, so it holds this required check red instead. Turn auto-merge off, re-run this job, read the diff, and merge by hand. This is a reading taken at one moment, as it stood when this step read it, and this step never changes auto-merge: the Actions token cannot disable it (#1571). Arming is refused earlier instead: verify-merge-ref will not pin a pull request carrying 'ai-review-override', and a person who arms it anyway, or re-arms it after this run, is choosing to merge it (CRC-F6).${land_reasons:+ The land route is shut:${land_reasons}}")" >&2
           exit 1

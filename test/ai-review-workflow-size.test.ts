@@ -125,8 +125,14 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  *
  * Moved from 436_000 to 440_000 by #4651 on top of #4647: both changes land in the same
  * generated file, which measured 437_495 bytes after the merge of origin/main.
+ *
+ * Moved from 440_000 to 450_000 by #4789 (CRC-N9): the disarm step reads the land route
+ * itself (main's tip, the Ops comment, the A3 fields), 7_284 bytes over main's 439_907
+ * (`git show origin/main:.github/workflows/ai-review.yml | wc -c`). The shell is the part
+ * that cannot shrink: the step has no published command to call the reader through, and
+ * test/ai-review-waiver-disarm.test.ts holds it to `readPremergeRun` row by row.
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 440_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 450_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
