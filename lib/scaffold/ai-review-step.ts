@@ -4859,7 +4859,7 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! write_next \
   || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ] \
-  || { [ "@{split}" != yes ] && ! jq -e -Rs --arg f '` + "```" + String.raw`' 'split("\n" + $f + "json\n")[1] | split("\n" + $f)[0] | fromjson | type | IN("array", "object")' "@{next}" >/dev/null 2>&1; }; then
+  || { [ "@{split}" != yes ] && ! jq -e -Rs --arg f '` + "```" + String.raw`' 'gsub("\r"; "") | split("\n" + $f + "json\n")[1] | split("\n" + $f)[0] | fromjson | type | IN("array", "object")' "@{next}" >/dev/null 2>&1; }; then
   # #4744: the rewritten body is read back before it is sent; a body whose JSON block does
   # not parse is not posted (a split ledger's last part holds only a piece of the document,
   # and the document it was cut from was just written by jq above).
