@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4815-nuc-w360",
+      "paths": [
+        "REVIEW.md",
+        "lib/finding-reply-disposition.ts",
+        "scripts/ai-review-reply.ts",
+        "lib/cli-commands.ts",
+        ".claude/commands/work-loop.md",
+        "docs/review-notes.md",
+        "test/finding-reply-disposition.test.ts"
+      ],
+      "issue": 4815
+    }
+  ]
+}
