@@ -1231,6 +1231,7 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(lines).toEqual([
         "T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply",
         ...SUMMARIES.map((s, i) => `  ${i + 1}: ${findingId(keyFor(s))} ${s}`),
+        "ai-review-reply: 1 thread(s) owe a reply, 0 more open to resolve; 4 finding(s) across the listed threads.",
         SPLIT_HINT,
       ]);
     });
@@ -1560,6 +1561,12 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
   test("--help names --split", () => {
     const c = (CLI_COMMANDS as Record<string, { usage: string }>)["ai-review-reply"];
     expect(c?.usage).toContain("--split <N>");
+  });
+
+  test("#4792: the usage says when to use --population and --key, one clause each", () => {
+    const c = (CLI_COMMANDS as Record<string, { usage: string }>)["ai-review-reply"];
+    expect(c?.usage).toContain("use it when --list prints indented choice lines");
+    expect(c?.usage).toContain("a defect at M of N sites");
   });
 
   test("a list that has threads names --split, the form a split finding takes", () => {

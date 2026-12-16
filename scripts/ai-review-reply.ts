@@ -9,7 +9,8 @@
  *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
- *     [--population <N>,<M> --search "<text>"]
+ *     [--population <N>,<M> --search "<text>"]    (#4792: when the finding names a defect at M of N sites;
+ *                                                  --search is how the next reader counts them again)
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Intentional --split <N> [--key <position|digest>] --reason "<text>"
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> --again \
@@ -23,7 +24,8 @@
  * `--list`; after the post it reads the threads again and exits non-zero unless the thread
  * holds one more person's reply with exactly that body and owes none.
  *
- * `--key` (#4521) is for a thread that holds several distinct findings at one
+ * `--key` (#4792: use it when `--list` prints indented choice lines under the thread; it takes no plain
+ * Fixed, Wrong or Unimportant, which answer the whole thread) (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
  * The ai-review gate's `finding N (digest <hex>)` (#4689): N is the gate's own 0-based

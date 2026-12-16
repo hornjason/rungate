@@ -5,7 +5,8 @@
       "paths": [
         "lib/cli-commands.ts",
         "scripts/ai-review-reply.ts",
-        "test/ai-review-reply.test.ts"
+        "test/ai-review-reply.test.ts",
+        "scripts/ai-review-answered.ts"
       ],
       "issue": 4792
     }
