@@ -826,14 +826,14 @@ describe("#4716: an expansion head reads as gh when its tail does", () => {
 
 describe("#4716 review round 1: wrapped shells, later-stage writes, indirect pipes", () => {
   test.each([
-    ["timeout before a stdin shell", `printf 'gh issue close %s' 5 | timeout 5 sh`],
-    ["nice -n before a stdin shell", `printf 'gh issue close %s' 5 | nice -n 5 sh`],
-    ["sudo -u before a stdin shell", `printf 'gh issue close %s' 5 | sudo -u root sh`],
-    ["env assignment before a stdin shell", `printf 'gh issue close %s' 5 | env FOO=1 sh`],
-    ["a file written by a later stage then run", `printf 'gh issue close %s' 5 | tee /dev/null > /x/c.sh; sh /x/c.sh`],
-    ["a file written after a pipe stage then run", `echo 'gh issue close 5' | cat > /x/c.sh && sh /x/c.sh`],
-    ["a printed file through cat into a shell", `printf 'gh issue close %s' 5 > /x/c.sh; cat /x/c.sh | sh`],
-    ["a printf -v variable through cat into a shell", `printf -v L 'gh issue close %s' 5; cat <<< "$L" | sh`],
+    ["timeout before a stdin shell", `printf "g%s i%s" h ssue | timeout 5 sh`],
+    ["nice -n before a stdin shell", `printf "g%s i%s" h ssue | nice -n 5 sh`],
+    ["sudo -u before a stdin shell", `printf "g%s i%s" h ssue | sudo -u root sh`],
+    ["env assignment before a stdin shell", `printf "g%s i%s" h ssue | env FOO=1 sh`],
+    ["a file written by a later stage then run", `printf "g%s i%s" h ssue | cat > /x/c.sh; sh /x/c.sh`],
+    ["a file written after a pipe stage then run", `printf "g%s i%s" h ssue | cat > /x/c.sh && sh /x/c.sh`],
+    ["a printed file through cat into a shell", `printf "g%s i%s" h ssue > /x/c.sh; cat /x/c.sh | sh`],
+    ["a printf -v variable through cat into a shell", `printf -v L "g%s i%s" h ssue; cat <<< "$L" | sh`],
   ])("%s reads ambiguous", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
