@@ -352,7 +352,7 @@ interface Rig {
    * #4744: puts a `jq` in front of the real one that plants a raw `\^@` in the ledger
    * document as it is assembled: the state of a body the merge gate cannot read.
    */
-  corruptDoc?: boolean;
+  corruptDoc?: boolean | "nan";
   /** #4568: make only the Nth write (1-based) fail; it is still recorded, as a failed one. */
   writeFailsAt?: number;
   /**
@@ -604,7 +604,7 @@ function runPersist(rig: Rig = {}) {
       const shim = [
         "#!/usr/bin/env bash",
         `case " $* " in`,
-        `  *" --argjson ev "*) ${JSON.stringify(realJq)} "$@" | sed 's/old-0/bad\\\\^@end/' ;;`,
+        `  *" --argjson ev "*) ${JSON.stringify(realJq)} "$@" | sed '${rig.corruptDoc === "nan" ? "s/\"round\":1/\"round\":NaN/" : "s/old-0/bad\\\\^@end/"}' ;;`,
         `  *) exec ${JSON.stringify(realJq)} "$@" ;;`,
         "esac",
       ].join("\n");
@@ -5388,6 +5388,13 @@ describe("#4744: the ledger is written so it always parses", () => {
     expect(r.writes, "a body that does not parse was sent").toHaveLength(0);
     expect(r.sentRaw).toBeNull();
     expect(r.stdout).toContain("does not parse as JSON");
+    expect(r.stdout).toContain("NOT recorded");
+  });
+
+  test("#4744d: a body jq accepts and JSON.parse refuses (a bare NaN) is never posted either", () => {
+    const r = runPersist(rig4744({ corruptDoc: "nan" }));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.writes, "a body the gate's reader refuses was sent").toHaveLength(0);
     expect(r.stdout).toContain("NOT recorded");
   });
 

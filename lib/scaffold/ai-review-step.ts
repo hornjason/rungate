@@ -4859,7 +4859,7 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! write_next \
   || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ] \
-  || { [ "@{split}" != yes ] && ! jq -e -Rs --arg f '` + "```" + String.raw`' 'gsub("\r"; "") | split("\n" + $f + "json\n")[1] | split("\n" + $f)[0] | fromjson | type | IN("array", "object")' "@{next}" >/dev/null 2>&1; }; then
+  || { [ "@{split}" != yes ] && ! { tr -d '\r' < "@{next}" | sed -n '/^` + "```" + String.raw`json$/,/^` + "```" + String.raw`$/p' | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
   # #4744: the rewritten body is read back before it is sent; a body whose JSON block does
   # not parse is not posted (a split ledger's last part holds only a piece of the document,
   # and the document it was cut from was just written by jq above).
@@ -15417,9 +15417,8 @@ esac
 # the required check errored). So the fenced block of the body about to be sent is
 # parsed here, with the same fence extraction the read above uses. A body that does
 # not parse is never posted: the previous ledger stays, and the round says it was
-# not recorded. \`jq\` rejects an invalid escape exactly as the gate's reader does;
-# it is the one strict JSON reader this step has on the runner.
-if ! tr -d '\\r' < "\${body_file}" | sed -n '/^${fence}json\$/,/^${fence}\$/p' | sed '1d;\$d' | jq -e . >/dev/null 2>&1; then
+# not recorded. The block is read with \`JSON.parse\` on the runner's bun, the reader \`readLedger\` itself uses: \`jq -e .\` also accepts \`NaN\` and two documents in a row, which the gate refuses.
+if ! tr -d '\\r' < "\${body_file}" | sed -n '/^${fence}json\$/,/^${fence}\$/p' | sed '1d;\$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; then
   ledger_note "the ledger body this round rendered does not parse as JSON, so this round was NOT recorded and the existing ledger is unchanged. Posting it would leave a ledger the merge gate cannot read (#4744)."
   rm -f "\${body_file}"
   exit 0
