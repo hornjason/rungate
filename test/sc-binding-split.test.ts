@@ -780,7 +780,10 @@ const UNCLAIMED_RATCHET = 150;
 // 264 -> 265 (#4762): SC-1948 ticked by `sync-sc-status --only SC-1948` — a hand-edited rule file
 // surviving a re-scaffold and an extract-constraints apply run and being named, which no registered
 // pattern expresses; test/rule-hand-edits-preserved.test.ts names it.
-const CLAIMED_UNBINDABLE = 265;
+// 265 -> 266 (#4763): SC-1942 ticked by `sync-sc-status --only SC-1942` — an import walk and a
+// planted eval reading showing retention reads no eval, which no registered pattern expresses;
+// test/rule-retention-eval-disabled.test.ts names it.
+const CLAIMED_UNBINDABLE = 266;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
