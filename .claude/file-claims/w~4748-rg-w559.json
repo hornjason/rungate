@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4748-rg-w559",
+      "paths": [
+        "lib/doc-scan-targets.ts",
+        "test/doc-scan-code-map-excluded.test.ts",
+        "test/rule-lifecycle-spec.test.ts",
+        "test/sync-sc-todo-outranks-comment.test.ts",
+        "test/sc-binding-split.test.ts",
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md"
+      ],
+      "issue": 4748
+    }
+  ]
+}
