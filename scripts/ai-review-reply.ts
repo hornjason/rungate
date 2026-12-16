@@ -24,8 +24,9 @@
  * `--list`; after the post it reads the threads again and exits non-zero unless the thread
  * holds one more person's reply with exactly that body and owes none.
  *
- * `--key` (#4792: use it when `--list` prints indented choice lines under the thread; it takes no plain
- * Fixed, Wrong or Unimportant, which answer the whole thread) (#4521) is for a thread that holds several distinct findings at one
+ * (#4792) Use `--key` when `--list` prints indented choice lines under the thread; it takes no plain
+ * Fixed, Wrong or Unimportant, which answer the whole thread.
+ * `--key` (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
  * The ai-review gate's `finding N (digest <hex>)` (#4689): N is the gate's own 0-based
@@ -325,9 +326,9 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     console.log(e.line);
     for (const line of choices(e.thread.id ?? null)) console.log(line);
   }
-  // #4792: one row per finding key is printed above (the indented choices), so the count says how many threads
-  // owe a reply, the number `ai-review-answered` gives, and how many findings those rows are. Only when a thread
-  // holds more than one: a list of one-finding threads is its own count.
+  // #4792: the count says how many threads owe a reply, the number `ai-review-answered` gives, and how many
+  // findings the listed threads' bodies hold (a repeat-finding key recorded in a reply is a choice row, not
+  // counted here). Only when a thread holds more than one: a list of one-finding threads is its own count.
   const keyCounts = open.map(e => Math.max(1, threadKeysFrom(e.thread.body).length));
   if (keyCounts.some(n => n > 1)) {
     const owes = open.filter(e => e.state === "owes").length;

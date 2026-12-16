@@ -1418,7 +1418,8 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(reply.posts).toBe(1);
     });
     test("every gh call runs with GH_NO_UPDATE_NOTIFIER set", () => {
-      const r = run(["--list"]);
+      // An empty outer value reads as unset in the stub, so an exported variable in the runner cannot make this pass.
+      const r = run(["--list"], { env: { GH_NO_UPDATE_NOTIFIER: "" } });
       expect(r.envSeen.length).toBeGreaterThan(0);
       expect(r.envSeen.every(v => v !== "unset")).toBe(true);
     });
