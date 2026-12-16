@@ -1546,9 +1546,14 @@ describe("ai-review-reply reads the pipeline account from the checkout --repo na
     expect(r.out).toContain("this token posts as someone-else");
   });
 
-  test("--list from another repository's checkout says its choices are UNMEASURED and names the directory", () => {
+  test("--list from another repository's checkout says a replied thread's choices are UNMEASURED and names the directory", () => {
     const other = checkout("owner/b", PIPELINE);
-    const r = run(["--list"], { threads: [T0], cwd: other });
+    const r = run(["--list"], { threads: [{ ...T0, replies: [{ body: "Raised again", login: "github-actions" }] }], cwd: other });
     expect(r.out).toMatch(/^ {2}choices UNMEASURED: the directory .* holds a checkout of owner\/b/m);
+  });
+
+  test("--list from a directory that is no checkout prints a one-key thread with no reply as before", () => {
+    const r = run(["--list"], { threads: [T0], cwd: bareDir() });
+    expect(r.out).not.toContain("UNMEASURED");
   });
 });

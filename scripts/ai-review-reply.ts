@@ -62,7 +62,6 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { statSync } from "node:fs";
 import { join } from "node:path";
 
 import {
@@ -345,7 +344,7 @@ function pipelineAccountOf(repo: string): { account: string | null; config: stri
   if ("refusal" in at) return at;
   const where = configLocation(at.root);
   // The directory layout is located by its folder; the account sits in the folder's config.json.
-  const config = where === null ? join(at.root, RUNGATE_CONFIG_RELATIVE_PATH) : statSync(where).isDirectory() ? join(where, "config.json") : where;
+  const config = where === null ? join(at.root, RUNGATE_CONFIG_RELATIVE_PATH) : where.endsWith(".json") ? where : join(where, "config.json");
   return { account: readPipelineAccount(at.root), config };
 }
 
@@ -354,9 +353,8 @@ function choicesReader(args: { repo: string; pr: number }): (threadId: string | 
   let split: { threads: SplitReadThread[] } | { reason: string } | undefined;
   const read = pipelineAccountOf(args.repo);
   return threadId => {
-    if ("refusal" in read) return [`  choices UNMEASURED: ${read.refusal}`];
     split ??= readSplitThreads(args.repo, args.pr);
-    return choiceLines(threadId, split, read.account);
+    return "refusal" in read ? choiceLines(threadId, split, null, read.refusal) : choiceLines(threadId, split, read.account);
   };
 }
 
@@ -564,6 +562,8 @@ function choiceLines(
   threadId: string | null,
   split: { threads: SplitReadThread[] } | { reason: string },
   account: string | null,
+  /** Why there is no account, when the directory was not a checkout of the repository (#4768). */
+  noAccount = "board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart",
 ): string[] {
   if (!("threads" in split)) return [`  choices UNMEASURED: the replies were not read (${split.reason})`];
   const thread = split.threads.find(t => t.id === threadId);
@@ -571,7 +571,7 @@ function choiceLines(
   // Without the pipeline account no reply can be told from a repeat-finding marker, so only a thread with no
   // reply at all has choices that are known: its body's keys.
   if (account === null && thread.replies.length > 0) {
-    return ["  choices UNMEASURED: board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart"];
+    return [`  choices UNMEASURED: ${noAccount}`];
   }
   const found = findingChoices(thread, account ?? "");
   // A thread whose own key does not reproduce is refused by `--split` whatever `--key` says: it offers no choice to list.

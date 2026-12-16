@@ -134,7 +134,9 @@ esac
     const co = join(dir, "checkout");
     mkdirSync(join(co, ".claude/rungate"), { recursive: true });
     writeFileSync(join(co, ".claude/rungate/config.json"), JSON.stringify({ board: { pipelineAccount: PIPELINE } }));
-    for (const g of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/r.git"]]) spawnSync("git", ["-C", co, ...g]);
+    for (const g of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/r.git"]]) {
+      if (spawnSync("git", ["-C", co, ...g]).status !== 0) throw new Error(`git ${g.join(" ")} failed in ${co}`);
+    }
     const r = spawnSync(
       "bun",
       [join(ROOT, "scripts/ai-review-reply.ts"), "--repo", "o/r", "--pr", "7", "--thread", "T0", "--word", "Intentional", "--split", "4352", "--reason", "Decisions ruling", ...extra],
