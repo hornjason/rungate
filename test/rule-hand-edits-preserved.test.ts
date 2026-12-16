@@ -104,9 +104,11 @@ describe("SC-1948: hand-edited rule files are preserved across the lifecycle and
     for (const f of EDITED) {
       expect(afterEdit.get(f), `${f} was not changed by the setup, so the edit proves nothing`).not.toBe(before.get(f));
     }
+    // The scan's own reading, "DOC-RULES: <n> candidate rule(s) in <n> docs": the
+    // UNMEASURED and "no docs to scan" lines also start with `DOC-RULES:` and mean it did not run.
     expect(
-      report.split("\n").some(l => l.trim().startsWith("DOC-RULES:")),
-      "the re-scaffold printed no DOC-RULES reading, so the doc-rule scan did not run",
+      report.split("\n").some(l => /^DOC-RULES: \d+ candidate rules? in \d+ docs/.test(l.trim())),
+      "the re-scaffold printed no DOC-RULES count reading, so the doc-rule scan did not run",
     ).toBe(true);
     const untouched = [...before.keys()].filter(f => !EDITED.includes(f)).sort();
     expect(named(reportLines(report, "UPDATED")), "the re-scaffold did not rewrite exactly the untouched rules").toEqual(untouched);
