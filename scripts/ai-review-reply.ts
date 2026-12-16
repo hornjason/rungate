@@ -62,6 +62,7 @@
  */
 
 import { spawnSync } from "node:child_process";
+import { join } from "node:path";
 
 import {
   SAME_FINDING_BALLOT_DIR_VAR,
@@ -83,6 +84,7 @@ import {
   selectLedgerComment,
 } from "../lib/ai-review-rounds";
 import { threadKeysFrom } from "../lib/ai-review-threads";
+import { configLocation, RUNGATE_CONFIG_RELATIVE_PATH } from "../lib/config-loader";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
 import { replyDisposition } from "../lib/finding-reply-disposition";
@@ -315,13 +317,44 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   return uncovered === null ? 0 : refuse(uncovered);
 }
 
+/** `owner/name` from a GitHub remote URL, or null. */
+function remoteRepoOf(url: string): string | null {
+  return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1] ?? null;
+}
+
+/**
+ * #4768: the checkout `--repo` names, or why the current directory is not one. The pipeline account is read
+ * from that checkout's config and from no other directory's: a run from another repository's checkout read
+ * that repository's account (or none). A mismatch is refused rather than searched for on disk: the refusal
+ * tells the caller where to run, and a search could pick a stale clone.
+ */
+export function checkoutOf(repo: string, cwd: string = process.cwd()): { root: string } | { refusal: string } {
+  const top = spawnSync("git", ["-C", cwd, "rev-parse", "--show-toplevel"], { encoding: "utf8" });
+  const root = top.status === 0 ? top.stdout.trim() : "";
+  const url = root === "" ? null : spawnSync("git", ["-C", root, "remote", "get-url", "origin"], { encoding: "utf8" });
+  const found = url !== null && url.status === 0 ? remoteRepoOf(url.stdout) : null;
+  if (root !== "" && found !== null && found.toLowerCase() === repo.toLowerCase()) return { root };
+  const what = root === "" ? "no checkout" : found === null ? `a checkout with no GitHub origin (${root})` : `a checkout of ${found}`;
+  return { refusal: `the directory ${cwd} holds ${what}, but --repo is ${repo}: run from a checkout of ${repo}, so its board.pipelineAccount is the one read` };
+}
+
+/** The pipeline account of the checkout `--repo` names, with the config file the reading was made from. */
+function pipelineAccountOf(repo: string): { account: string | null; config: string } | { refusal: string } {
+  const at = checkoutOf(repo);
+  if ("refusal" in at) return at;
+  const where = configLocation(at.root);
+  // The directory layout is located by its folder; the account sits in the folder's config.json.
+  const config = where === null ? join(at.root, RUNGATE_CONFIG_RELATIVE_PATH) : where.endsWith(".json") ? where : join(where, "config.json");
+  return { account: readPipelineAccount(at.root), config };
+}
+
 /** #4625: the `--key` choice lines for a thread id; the replies are read on the first call and only then. */
 function choicesReader(args: { repo: string; pr: number }): (threadId: string | null) => string[] {
   let split: { threads: SplitReadThread[] } | { reason: string } | undefined;
-  const account = readPipelineAccount(process.cwd());
+  const read = pipelineAccountOf(args.repo);
   return threadId => {
     split ??= readSplitThreads(args.repo, args.pr);
-    return choiceLines(threadId, split, account);
+    return "refusal" in read ? choiceLines(threadId, split, null, read.refusal) : choiceLines(threadId, split, read.account);
   };
 }
 
@@ -529,6 +562,8 @@ function choiceLines(
   threadId: string | null,
   split: { threads: SplitReadThread[] } | { reason: string },
   account: string | null,
+  /** Why there is no account, when the directory was not a checkout of the repository (#4768). */
+  noAccount = "board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart",
 ): string[] {
   if (!("threads" in split)) return [`  choices UNMEASURED: the replies were not read (${split.reason})`];
   const thread = split.threads.find(t => t.id === threadId);
@@ -536,7 +571,7 @@ function choiceLines(
   // Without the pipeline account no reply can be told from a repeat-finding marker, so only a thread with no
   // reply at all has choices that are known: its body's keys.
   if (account === null && thread.replies.length > 0) {
-    return ["  choices UNMEASURED: board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart"];
+    return [`  choices UNMEASURED: ${noAccount}`];
   }
   const found = findingChoices(thread, account ?? "");
   // A thread whose own key does not reproduce is refused by `--split` whatever `--key` says: it offers no choice to list.
@@ -557,11 +592,19 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
   let args = given;
   const foreign = foreignThreadUrl(args.thread, args.repo, args.pr);
   if (foreign !== null) return refuse(foreign);
-  const account = readPipelineAccount(process.cwd());
-  if (account === null) return refuse("board.pipelineAccount is not configured, so no reply is trusted as a split and none is posted");
+  // #4768: the token is read before the config, so a caller with the wrong token and the wrong directory learns both in one run.
   const who = gh(["api", "user", "--jq", ".login"]);
   const login = who.stdout.trim();
-  if (who.status !== 0 || login === "") return refuse("the account this token posts as was not read, so nothing is posted");
+  const tokenUnread = who.status !== 0 || login === "";
+  const acct = pipelineAccountOf(args.repo);
+  if ("refusal" in acct) {
+    return refuse(`${acct.refusal}; ${tokenUnread ? "the account this token posts as was not read" : `this token posts as ${login}`}, and nothing is posted`);
+  }
+  const account = acct.account;
+  if (account === null) {
+    return refuse(`board.pipelineAccount is not configured in ${acct.config}, so no reply is trusted as a split and none is posted${tokenUnread ? "; the account this token posts as was not read either" : ""}`);
+  }
+  if (tokenUnread) return refuse("the account this token posts as was not read, so nothing is posted");
   if (login.toLowerCase() !== account.toLowerCase()) {
     return refuse(`this token posts as ${login}, and the split gate trusts only ${account}'s reply: nothing is posted. Post as ${account}.`);
   }
