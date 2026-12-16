@@ -124,6 +124,7 @@ import { readAiReviewFindings } from "../lib/scaffold/ai-review-findings";
 // and the only honest place is where both can be run against each other.
 import {
   AI_REVIEW_LEDGER_READ,
+  AI_REVIEW_LEDGER_UNREADABLE,
   AI_REVIEW_LEDGER_ROUNDS_KEY,
   AI_REVIEW_LEDGER_TRUNCATED_KEY,
   AI_REVIEW_TRUNCATION_STATED,
@@ -347,6 +348,11 @@ interface Rig {
   everyRunList?: unknown[];
   /** Make the write (POST/PATCH) fail. */
   writeFails?: boolean;
+  /**
+   * #4744: puts a `jq` in front of the real one that plants a raw `\^@` in the ledger
+   * document as it is assembled: the state of a body the merge gate cannot read.
+   */
+  corruptDoc?: boolean | "nan";
   /** #4568: make only the Nth write (1-based) fail; it is still recorded, as a failed one. */
   writeFailsAt?: number;
   /**
@@ -591,6 +597,19 @@ function runPersist(rig: Rig = {}) {
           : ["exit 127"]),
     ].join("\n");
     writeFileSync(join(bin, "bunx"), `${bunx}\n`, { mode: 0o755 });
+    if (rig.corruptDoc) {
+      const realJq = spawnSync("sh", ["-c", "command -v jq"], { encoding: "utf8" }).stdout.trim();
+      // The document is assembled by the one jq call that takes `--argjson ev`; its output
+      // goes through sed, which turns the prior round's run id into text holding `\^@`.
+      const shim = [
+        "#!/usr/bin/env bash",
+        `case " $* " in`,
+        `  *" --argjson ev "*) ${JSON.stringify(realJq)} "$@" | sed '${rig.corruptDoc === "nan" ? "s/\"round\":1/\"round\":NaN/" : "s/old-0/bad\\\\^@end/"}' ;;`,
+        `  *) exec ${JSON.stringify(realJq)} "$@" ;;`,
+        "esac",
+      ].join("\n");
+      writeFileSync(join(bin, "jq"), `${shim}\n`, { mode: 0o755 });
+    }
 
     // #4397. The ballot directory, and the jury's reading of it, taken here
     // because the directory leaves with the case.
@@ -5315,4 +5334,74 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
       expect(observe(m), `the mutant "${name}" read the same as the real script`).not.toEqual(c);
     });
   }
+});
+
+/**
+ * #4744: finding text that holds a backslash is stored as a JSON string that
+ * parses, and a body the gate's own reader could not read is never posted.
+ */
+const BACKSLASH_TEXTS = ["key a.ts\u0000t:Y\u0000S", "key is a.ts\\^@t:Y\\^@S", "NUL is \\0 here", "ends with a lone backslash \\"];
+
+describe("#4744: the ledger is written so it always parses", () => {
+  test("#4744a: backslashes in finding text survive the write and read back intact", () => {
+    const payload = {
+      findings: BACKSLASH_TEXTS.map((t, i) => ({
+        severity: "high",
+        file: "lib/a.ts",
+        line: 4 + i,
+        summary: t,
+        failure_scenario: t,
+      })),
+    };
+    const prior = [{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }];
+    const r = runPersist({
+      list: [botComment(5, windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\nconst k = `${f}\\0${t}\\^@${s}` + \"\\\\\";\nfive\nsix\nseven\n" },
+      payload,
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.sentRaw, "nothing was written").toBeTruthy();
+    const body = JSON.parse(r.sentRaw!).body as string;
+    const reading = readLedger(body) as any;
+    expect(reading.status, JSON.stringify(reading)).toBe(AI_REVIEW_LEDGER_READ);
+    const text = JSON.stringify(reading);
+    for (const t of BACKSLASH_TEXTS) expect(text).toContain(JSON.stringify(t).slice(1, -1));
+  });
+
+  const rig4744 = (over: Partial<Rig> = {}): Rig => ({
+    list: [
+      botComment(5, windowBody([{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }], { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 })),
+    ],
+    files: { "lib/a.ts": "one\ntwo\nthree\nfour\n" },
+    payload: { findings: [{ severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: "f" }] },
+    ...over,
+  });
+
+  test("#4744b: a body the gate's reader could not read is never posted, and the round says so", () => {
+    // Control: the same round, uncorrupted, is written. Without it a refusal could be a rig fault.
+    const ok = runPersist(rig4744());
+    expect(ok.status, ok.stderr).toBe(0);
+    expect(ok.writes.length, "the control round wrote nothing").toBe(1);
+
+    const r = runPersist(rig4744({ corruptDoc: true }));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.writes, "a body that does not parse was sent").toHaveLength(0);
+    expect(r.sentRaw).toBeNull();
+    expect(r.stdout).toContain("does not parse as JSON");
+    expect(r.stdout).toContain("NOT recorded");
+  });
+
+  test("#4744d: a body jq accepts and JSON.parse refuses (a bare NaN) is never posted either", () => {
+    const r = runPersist(rig4744({ corruptDoc: "nan" }));
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.writes, "a body the gate's reader refuses was sent").toHaveLength(0);
+    expect(r.stdout).toContain("NOT recorded");
+  });
+
+  test("#4744c: a ledger that already holds a bare backslash escape still reads unreadable", () => {
+    const body = windowBody([{ round: 1, findings: [] }]).replace("[]", '[{"summary":"a.ts\\^@t"}]');
+    const reading = readLedger(body) as any;
+    expect(reading.status).toBe(AI_REVIEW_LEDGER_UNREADABLE);
+    expect(JSON.stringify(reading)).toContain("Invalid escape");
+  });
 });
