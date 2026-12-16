@@ -423,6 +423,8 @@ describe("#3231 guardrail: whether either rate rose", () => {
     expect(g.incident.current.unmeasuredReasons.join(" ")).toContain(CASE_SET_REFUSED);
     expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("changes more than that row's confirmedBy");
     expect(g.incident.current.rate).toBeNull();
+    // The history read that produced the refusal is printed with the other commands, so the reading re-runs as printed.
+    expect(g.commands.some(c => c.includes(" log ") && c.includes("--format=%H%x09%P") && c.includes("evals/incident-cases/cases.json"))).toBe(true);
     // The live reader on the same tree agrees.
     const live = readIncidentCases(dir);
     expect(live.reading).toBe("REFUSED");
@@ -437,7 +439,7 @@ describe("#3231 guardrail: whether either rate rose", () => {
     expect(readIncidentCases(dir).reading).toBe("MEASURED");
   }, CASE_TIMEOUT);
 
-  test("GR-24c: the writer is read at the pinned sha, so a later commit that widens the write does not move an earlier pin", () => {
+  test("GR-24c: the writer is read at the pinned sha, so a later commit that clears the row does not move an earlier pin", () => {
     const dir = fourMerges("cases-at-sha-pin-before-wide");
     commitCaseSet(dir, [CONFIRMED, OTHER], [RECORD]);
     const pin = reapplied(dir, OTHER);

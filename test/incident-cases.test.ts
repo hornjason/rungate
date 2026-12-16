@@ -41,10 +41,6 @@ import {
   type LabelPopulation,
 } from "../lib/incident-cases";
 import { confirmedContent, matchingWriters, parseWithMatchingWriters, trusting } from "./helpers/incident-case-records";
-
-/** `confirmationProblems` for a test about something other than the last-writer binding (#4796): each confirmed row was last written by its record's commit. */
-const problemsOf = (rows: readonly IncidentCase[], records: readonly ConfirmationRecord[], confirmers?: readonly string[]): string[] =>
-  confirmationProblems(rows, records, matchingWriters(rows, records), confirmers);
 import {
   LABELS,
   LIVE_SOURCES,
@@ -54,6 +50,10 @@ import {
   readPullRequestBodies,
   type CandidateSources,
 } from "../scripts/incident-candidates";
+
+/** `confirmationProblems` for a test about something other than the last-writer binding (#4796): each confirmed row was last written by its record's commit. */
+const problemsOf = (rows: readonly IncidentCase[], records: readonly ConfirmationRecord[], confirmers?: readonly string[]): string[] =>
+  confirmationProblems(rows, records, matchingWriters(rows, records), confirmers);
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -1528,6 +1528,13 @@ describe("#4776 (CRC-M1): confirmationProblems binds a confirmed row to its last
   }) as ConfirmationRecord;
   const writer = (over: Partial<RowWriter> = {}): RowWriter => ({ causedBy: 101, fixedBy: 140, commit: RECORD_COMMIT, confirmedBy: "hornjason", onlyThisRow: true, ...over });
   const problems = (writers: RowWriter[]): string => confirmationProblems([confirmed()], [rec()], writers, ["hornjason"]).join("\n");
+
+  test("#4796: writers are required, so none read is a refusal of each confirmed row, never a silent skip", () => {
+    expect(problems([])).toContain("there is no reading of the commit that last wrote confirmedBy");
+    // The omitted argument is a type error, not a skipped check.
+    // @ts-expect-error writers is a required parameter
+    expect(() => confirmationProblems([confirmed()], [rec()])).toThrow();
+  });
 
   test("the record's own commit as the row's last writer reads clean", () => {
     expect(problems([writer()])).toBe("");

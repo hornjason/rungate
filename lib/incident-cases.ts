@@ -268,11 +268,12 @@ const WRITER_HISTORY = 100;
  * read: a missing repository, a shallow cut, a merge commit in the way or a row
  * older than the newest {@link WRITER_HISTORY} commits is a `problem`.
  */
-export function gitRowWriters(root: string, rows: readonly IncidentCase[], ref?: string): RowWriters {
+export function gitRowWriters(root: string, rows: readonly IncidentCase[], ref?: string, onGit?: (args: string[]) => void): RowWriters {
   if (rows.length === 0) return [];
   // At a pinned `ref` (#4796) there is no working tree to compare: the set is the commit's, and history is read from it.
   const tip = ref ?? "HEAD";
   const git = (args: string[]): string => {
+    onGit?.(args); // a caller that prints the commands behind a reading (the guardrail) names these too
     const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`git ${args[0]} failed (${(r.stderr || `exit ${r.status}`).trim().slice(0, 200)})`);
     return r.stdout;
