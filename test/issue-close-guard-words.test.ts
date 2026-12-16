@@ -771,6 +771,9 @@ describe("#4714: text that builds no close reads none", () => {
     ["a script written by a heredoc, its close spelled with an escape, then run", `cat > f.sh <<'EOF'\ngh issue c\\lose 6 -R o/r\nEOF\nbash f.sh`],
     ["a script written by a heredoc, its verb in a variable, then run", `cat > f.sh <<'EOF'\nc=close; gh issue $c 6 -R o/r\nEOF\nbash f.sh`],
     ["a script piped to tee by a heredoc, its verb split by quotes, then run", `cat <<'EOF' | tee f.sh\ngh issue "clo"se 6\nEOF\nbash f.sh`],
+    ["a quoted heredoc to node whose body names a close", `node - <<'EOF'\nrequire("child_process").execSync(["gh","issue","close","6"].join(" "))\nEOF`],
+    ["a tag followed by more word characters", `cat <<'EOF'x\n${CLOSE} 6 -R o/r\nEOF\nEOFx`],
+    ["a script written by a heredoc, its verb built from expansions, then run", `cat > f.sh <<'EOF'\n$G $I $C 6 -R o/r # gh issue close\nEOF\nbash f.sh`],
     ["a close on a backslash-continued line, before the body", `cat <<'EOF' \\\n && gh issue c''lose 6 -R o/r\nx\nEOF`],
     ["an unreadable number on a backslash-continued line", `cat <<'EOF' \\\n && gh issue c''lose $(cat n) -R o/r\nx\nEOF`],
   ])("%s is not none", (_label, command) => {

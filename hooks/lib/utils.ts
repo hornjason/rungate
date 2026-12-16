@@ -1162,7 +1162,10 @@ export function dropQuotedHeredocBodies(command: string): string {
       if (c !== "<" || line[k + 1] !== "<" || line[k + 2] === "<" || line[k - 1] === "<") continue;
       const m = /^<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/.exec(line.slice(k));
       if (m) {
-        pending.push({ tag: m[2] ?? m[3] ?? m[4] ?? m[5], strip: m[1] === "-", quoted: m[5] === undefined });
+        // A tag the shell reads as longer (<<'EOF'x ends at EOFx) is not the tag matched: keep that body.
+        const after = line[k + m[0].length];
+        const whole = after === undefined || /[\s;&|<>()]/.test(after);
+        pending.push({ tag: m[2] ?? m[3] ?? m[4] ?? m[5], strip: m[1] === "-", quoted: m[5] === undefined && whole });
         k += m[0].length - 1;
       } else k++;
     }
@@ -1177,9 +1180,12 @@ export function dropQuotedHeredocBodies(command: string): string {
       // A body only written out is read as a script when it also names gh (however spelled): its code is not a command line.
       const runsBody = (tokenizeShell(line, true) ?? []).some(runsItsArguments);
       const writesBody = /[>|]|\btee\b/.test(line.replace(/<<-?\s*(?:'[^']*'|"[^"]*"|\\?\w+)/g, ""));
+      // A program run by an interpreter (python3, node, perl...) can build its close in code the word reader cannot see.
+      const interpreter = /(?:^|[\s;&|(])(?:python[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua|awk|gawk|osascript|pwsh|powershell|Rscript|tclsh)(?=[\s;&|)]|$)/.test(line);
+      const carriesBody = writesBody || interpreter;
       const spellsClose = CLOSE_INVOCATION.test(body)
         || (runsBody && wordsMentionClose(body, 0))
-        || (writesBody && /\bg['"\\]*h['"\\]*[ \t]+\S|github-op/.test(body) && wordsMentionClose(body, 0));
+        || (carriesBody && /\bg['"\\]*h['"\\]*[ \t$]|github|\bissues?\b|\bapi\b/i.test(body) && (wordsMentionClose(body, 0) || /close/i.test(body)));
       if (!doc.quoted || spellsClose) out.push(...lines.slice(i + 1, end));
       out.push(lines[end]);
       i = end;
