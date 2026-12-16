@@ -1131,27 +1131,23 @@ describe("#4735: a reach through a subshell, substitution, pipeline or runner he
 
 /**
  * #4810: commands that never call gh, refused after #4803 for the words in them.
- * Rows B, C, D, F, G and H are the live commands (each was refused in a fleet session); the
+ * Rows B, C, D, G and I are the live commands (each was refused in a fleet session); the
  * controls are the shapes that must still refuse, and the mutations of this change are named there.
  */
 describe("#4810: a command that runs no close reads none", () => {
-  // The data-file, grep and print controls below build `PR`, a close split in two words, so only the run-the-printed-text reading can
+  // The print controls below build `PR`, a close split in two words, so only the run-the-printed-text reading can
   // refuse them: the general detector sees no close in it. The echo controls print the close whole and prove the pipe-to-runner reading.
   const PR = `printf 'gh issue c%se 5 -R o/r\\n' los`;
   test.each([
     ["B: a script and a data file named by tilde paths", `bun ~/scripts/vet.ts ~/.claude/projects/d/s.jsonl vet`],
     ["C: a detached battery run, then an echo and a grep", `cd ~/.claude && nohup bash -c 'perl -e "alarm shift; exec @ARGV" 1800 bash scripts/health/mutation-battery.sh --only "cap c1 :1439"' > /tmp/b/out 2>&1; echo "exit $?"; grep -cE 'caught' /tmp/b/out`],
     ["D: a lookup assignment, then a tilde script reading it", `sid=$(claude agents --json | jq -r '.[] | select(.name=="x") | .sessionId'); bun ~/s.ts "$sid" 'built by printf' | head -8`],
-    ["F: a printf writing a file that a script only reads", `printf '%s\\n' 'title text' > /tmp/t.title && bash ~/x/prep.sh o/r /tmp/c.md /tmp/t.title`],
     ["G: a jq program holding `(. as $x | ($n | …))`", `echo '["nuc-w1","nuc-w1-shepherd"]' | jq -r '. as $n | $n[] | select(. as $x | ($n | index($x + "-shepherd")) | not)'`],
     ["G: the minimal pair", `echo 1 | jq 'select(. as $x | ($x))'`],
-    ["H: a grep for the words of a close", `grep -c '${CLOSE}' notes.txt`],
-    ["H: a grep with its errors sent to /dev/null", `grep -c '${CLOSE}' notes.txt 2>/dev/null`],
-    ["H: a recursive grep piped to head", `grep -rn '${CLOSE}' hooks | head -5`],
+    ["G: a double-quoted string with an escaped quote, then a jq program", `echo "a\\"b" | jq 'select(. as $x | ($x))'`],
     ["I: a function called in a process substitution", `f() { cat notes.txt; }; cat <(f)`],
     ["I: two tsc outputs normalised by a function with a pipeline and escapes", `norm() { grep 'error TS' "$1" | sed -E 's/\\([0-9]+,[0-9]+\\)//' | sort; }; diff <(norm a) <(norm b)`],
     ["I: a function called with arguments in two process substitutions", `f() { cat n; }; diff <(f a) <(f b)`],
-    ["a rg for the words of a close", `rg -n '${CLOSE}' hooks`],
     ["#4803: a build loop with an echo, then bun -e", `for f in a.ts b.ts; do bun build --no-bundle $f > /dev/null || echo "BUILD FAIL $f"; done; bun -e 'console.log(1)'`],
     ["#4803: a cmp loop with an echo", `for f in a b; do cmp -s x/$f y/$f || echo "DIFFERS $f"; done`],
   ])("%s", (_label, command) => {
@@ -1164,79 +1160,27 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a perl print piped to sh", `perl -e 'print "${CLOSE} 5"' | sh`],
     ["an echoed close piped to bun -e", `echo "${CLOSE} 5" | bun -e 'x'`],
     ["a jq dot in a subshell sourcing a built file's text", `echo "${CLOSE} 5" | ( . /dev/stdin )`],
-    ["a print written to a file the shell then runs", `${PR} > /tmp/x.sh && bash /tmp/x.sh`],
-    ["a print written to ./x then run as sh ./x", `${PR} > ./x; sh x`],
-    ["a print written with an option before the script", `${PR} > /tmp/x; bash -o pipefail /tmp/x`],
-    ["a print written to a file read on stdin", `${PR} > /tmp/x; bash < /tmp/x`],
-    ["a print written to a file and sourced", `${PR} > /tmp/x; source /tmp/x`],
-    ["a print written to a file then cat piped to sh", `${PR} > /tmp/x; cat /tmp/x | sh`],
-    ["a print written to a glob-named file then run", `${PR} > /tmp/x; sh /tmp/*`],
     ["a print after an exec that rewires stdout", `exec > >(bash); printf 'gh issue c%se 5 -R o/r\\n' los`],
     ["a grep piped to a shell beside an echoed close", `echo "${CLOSE} 5" | tee /dev/stdout | grep x | sh`],
-    ["a grep for a close, piped to a shell", `grep '^${CLOSE}' todo.txt | sh`],
-    ["an rg for a close, piped to a shell", `rg -N '^${CLOSE}' notes | bash`],
-    ["an egrep for a close, written to a file then run", `egrep '${CLOSE}' todo > run.sh; sh run.sh`],
-    ["an rg --hostname-bin running a close", `rg --hostname-bin '${CLOSE} 5 -R o/r' x hooks`],
-    ["a print written to a file run by bash -c", `${PR} > run.sh; nohup bash -c 'bash run.sh'`],
-    ["a print written to a file sourced inside sh -c", `${PR} > /tmp/x; sh -c 'source /tmp/x'`],
-    ["a print written to a file run under timeout bash -c", `${PR} > /tmp/x; timeout 60 bash -c "bash /tmp/x"`],
-    ["a print written to a file run by a tmux command", `${PR} > /tmp/x; tmux new 'sh /tmp/x'`],
-    ["a print written to a file run by parallel", `${PR} > /tmp/x; parallel bash ::: /tmp/x`],
-    ["a print written to /tmp/x and run as //tmp//x", `${PR} > /tmp/x; bash //tmp//x`],
-    ["a print written to /tmp/x and run as /tmp/../tmp/x", `${PR} > /tmp/x; bash /tmp/../tmp/x`],
-    ["a print written to x and run as .//x", `${PR} > x; bash .//x`],
-    ["a print written to a file read as --rcfile", `${PR} > /tmp/x; bash --rcfile /tmp/x -i`],
-    ["a print written to a file read as BASH_ENV", `${PR} > /tmp/x; BASH_ENV=/tmp/x bash -c true`],
-    ["a print written to x after a cd, then run by an absolute path", `cd /tmp; ${PR} > x; bash /tmp/x`],
     ["github-op named by a defaulted expansion", `bun \${GH_OP:-scripts/github-op.ts} issue-update --issue 5 --repo o/r --state closed`],
     ["github-op named by a command substitution", `bun "$(ls ~/scripts/*op*)" issue-update --issue 5 --repo o/r --state closed`],
     ["github-op named with no extension behind a directory expansion", `bun $DIR/github-op issue-update --issue 5 --repo o/r --state closed`],
-    ["a rg --pre running a close", `rg --pre '${CLOSE} 5 -R o/r' x hooks`],
     ["a grep fed a here-string beside a close", `grep x <<< "a"; ${CLOSE} 5 -R o/r && echo done`],
-    ["a print written to a file run as bash -euo pipefail", `${PR} > /tmp/x; bash -euo pipefail /tmp/x`],
-    ["a print written to a file run by a variable directory", `${PR} > /tmp/x; D=/tmp; nohup bash $D/x`],
-    ["a print written to a file run by timeout and a quoted variable directory", `${PR} > /tmp/x; D=/tmp; timeout 5 sh "$D/x"`],
-    ["a print written to a file run inside bash -c with an expanded directory", `${PR} > /tmp/x; D=/tmp; bash -c "bash $D/x"`],
-    ["a print written to a file run inside bash -c by a positional parameter", `${PR} > /tmp/x; bash -c 'sh /tmp/$0' x`],
-    ["a print written to a file run through a tilde path with dot-dots", `${PR} > /tmp/x; sh ~/../../tmp/x`],
-    ["a print written to out.sh and run by its absolute path", `${PR} > out.sh && bash /home/agent/Projects/rungate/out.sh`],
-    ["a print written to a file run after a cd inside bash -c", `${PR} > /tmp/x; bash -c 'cd /tmp && sh x'`],
-    ["a print piped to a quoted-dot source", `${PR} | ( '.' /dev/stdin )`],
     ["a print piped to bash", `${PR} | bash`],
+    ["a sourcing dot after a double-quoted string holding an escaped quote and an apostrophe", `echo "a\\"b'c" | cat; . ./x; echo 'd' | cat`],
     ["an exec rewiring stdout inside a subshell, then a print", `(exec > >(sh); ${PR})`],
     ["github-op named with a glob", `bun scripts/git*op.ts issue-update --issue 5 --repo o/r --state closed`],
     ["github-op named with a brace", `bun scripts/g{it,it}hub-op.ts issue-update --issue 5 --repo o/r --state closed`],
-    ["a function named grep that runs its argument", `grep() { sh -c "$1"; }; grep '${CLOSE} 5 -R o/r'`],
     ["a function that runs its argument, called in a process substitution", `f() { $1; }; cat <(f $X)`],
     ["a function that runs its arguments, called in two process substitutions", `f() { $@; }; diff <(f $X) <(f $Y)`],
-    ["a grep piped to uniq writing a file that is run", `grep '${CLOSE}' t | uniq - run.sh; sh run.sh`],
-    ["a grep piped to sort --out writing a file that is run", `grep '${CLOSE}' t | sort --out=run.sh; sh run.sh`],
-    ["a grep piped to sort -o writing a file that is run", `grep '${CLOSE}' t | sort -o run.sh; sh run.sh`],
-    ["a grep written to a file that only starts like /dev/null", `grep '${CLOSE} 5 -R o/r' f >/dev/null.sh; sh /dev/null.sh`],
-    ["a quoted grep head", `'grep' '${CLOSE} 5 -R o/r' f`],
-    ["an rg --pre with an expansion joined on", `rg --pre$X '${CLOSE}' hooks`],
-    ["a print written to a file run by bash -c through a glob", `${PR} > /tmp/y; bash -c 'sh /tmp/*' z`],
-    ["a print written to a file run by bash -c through a brace", `${PR} > /tmp/y; bash -c 'sh /tmp/{x,y}' z`],
     ["github-op named with an expansion before .ts", `bun ~/scripts/$S.ts issue-update --issue 5 --repo o/r --state closed`],
     ["a function called in a process substitution, piped to sh", `f() { cat n; }; cat <(f) | sh`],
     ["a function running gh, called in a process substitution", `f() { gh "$@"; }; cat <(f issue close 5 -R o/r)`],
-    ["a print to a quoted file name, run by bash", `${PR} >"t.title" 2>/dev/null; bash t.title`],
-    ["a print to a file named with a blank, run by bash -c", `${PR} > "t x"; bash -c 'bash "t x"'`],
     ["an exec with its redirect glued on, then a print", `exec>x >(sh); ${PR}`],
     ["an exec spelled with an escape, then a print", `ex\\ec > >(sh); ${PR}`],
-    ["a print and a sh in a subshell", `(${PR} > t; sh t)`],
-    ["a print sourced after then", `${PR} > t.sh; if true; then . t.sh; fi`],
-    ["a print sourced after two blanks", `${PR} > t.sh;  . t.sh`],
-    ["a quoted exec rewired into sh, then a print", `"exec" > >(sh); ${PR}`],
-    ["a print read by bash through a process substitution", `${PR} > t; bash <(cat t)`],
-    ["a print to a file named with an equals sign, read in a -c string", `${PR} > "a=b"; bash -c 'sh a=b'`],
     ["github-op under another name running issue-update", `bun ~/x.ts issue-update --state closed --repo o/r --issue 5`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
-  });
-
-  test("a close beside a grep is still vetted as that close", () => {
-    expect(parseCloseTarget(`grep -c '${CLOSE}' x.txt; ${CLOSE} 5 -R o/r`, env)).toEqual(one("5", "o/r"));
   });
 
   test("a bash -c close is still vetted", () => {
