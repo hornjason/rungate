@@ -1512,7 +1512,9 @@ export interface RunReading {
  *
  * **Every directory that is not a checkout is ONE run, `NON_CHECKOUT_RUN`.**
  * (Since #4756 it is one run PER SESSION, `NON_CHECKOUT:<session>`, where a session
- * id is set; read the last paragraph of this block first.)
+ * id is set, and the paragraph below that the filer may not choose the
+ * cap's denominator no longer holds for a filer that sets its own session
+ * id on the github-op door; read the last paragraph of this block first.)
  * This read `resolve(projectRoot)` first, so each non-checkout directory was
  * its own run — and that made the allowance keyable by the filer: `mkdir
  * /tmp/x && cd /tmp/x && gh issue create` mints a fresh one, every time, at
@@ -1558,13 +1560,20 @@ export interface RunReading {
  * shared bucket made one lane's filings spend every other lane's per-run
  * cap: coord-ddb-91 was refused a release card at 24 of 24 that it had not
  * spent. The bucket is now keyed by the session, `NON_CHECKOUT:<session id>`,
- * read from `LEDGER_SESSION_ENV`. This does NOT reopen what FG-160 closed: the
- * filer still cannot mint allowance by choosing a directory, and the
- * ceiling that bounds the total is the repository budget (`budgetKeyFor`,
- * ADR-038), which counts rows by their TARGET repository whatever run wrote
- * them. A session id the filer sets itself buys a fresh PER-RUN allowance
- * and nothing past the repository's. With no session id the shared bucket
- * is unchanged, and `repo` stays `NON_CHECKOUT_RUN` either way.
+ * read from `LEDGER_SESSION_ENV`. The filer still cannot mint allowance by
+ * choosing a DIRECTORY, but this DOES partly reverse FG-160 for a filer that
+ * sets its own session id: on the `scripts/github-op.ts` door, which reads
+ * `process.env`, `CLAUDE_CODE_SESSION_ID=<new> bun scripts/github-op.ts …`
+ * is a fresh per-run key on every call, so outside a checkout the per-run
+ * cap is a unit the filer can choose there. Only the repository budget
+ * (`budgetKeyFor`, ADR-038), which counts rows by their TARGET repository
+ * whatever run wrote them, bounds that door. That is the trade #4756
+ * requirement 2 asks for, chosen over the observed harm of one lane's
+ * filings starving every other lane. The `gh issue create` hook reads its
+ * own env and is not affected. The same bucket serves a git toplevel with no
+ * origin, not only a directory that is not a checkout. With no session id
+ * the shared bucket is unchanged, and `repo` stays `NON_CHECKOUT_RUN` either
+ * way.
  */
 export function runIdFor(
   projectRoot: string,
