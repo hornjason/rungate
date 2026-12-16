@@ -5422,7 +5422,7 @@ describe("#4744: the ledger is written so it always parses", () => {
     expect(r.writes, "a body that does not parse was sent").toHaveLength(0);
     expect(r.stdout).toContain("Where it breaks (#4751)");
     expect(r.stdout).toContain("JSON.parse said:");
-    expect(r.stdout).toMatch(/first bad escape at offset \d+ of the block: \[[^\]]*bad\\\^@end/);
+    expect(r.stdout).toMatch(/first bad escape at offset \d+ of the block: \[[^\]]{30}\\\^@end/);
     expect(r.stdout).toContain("the same text in the findings payload: [");
     expect(r.stdout).toContain("zz^@enzz");
 
