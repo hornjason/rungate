@@ -353,8 +353,9 @@ retire.
 
 ### Idempotency
 
-- [ ] SC-1946: Running scaffold twice over the golden fixture produces byte-identical rules directories
+- [x] SC-1946: Running scaffold twice over the golden fixture produces byte-identical rules directories
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-rules-idempotent.test.ts "SC-1946: scaffolding the golden fixture twice is byte-identical"
 - [x] SC-1947: Constraint extraction runs as part of scaffold and re-scaffold, not only as a separate command
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-1948: Hand-edited rule files are preserved across all of the above and reported, not silently regenerated

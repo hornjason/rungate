@@ -171,6 +171,13 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `test/rendered-surface.test.ts` over both fixture renders and planted
     // copies, with a seven-mutation battery recorded on its pull request.
     //
+    // The idempotency criterion, 1946, joins them (#4749): two fresh scaffolds
+    // of the golden fixture, and a second scaffold over one of them, write
+    // byte-identical `.claude/rules` folders, driven by
+    // `test/scaffold-rules-idempotent.test.ts` through the real
+    // `scaffold-project.ts --fix`, with a two-mutation battery recorded on its
+    // pull request.
+    //
     // SC-2805 joins them (#2606): `rungate prompt-audit` runs the surface
     // lints plus pressure-density and dangling-path on a consumer, labels each
     // finding by owner and drafts rungate's without filing them, driven by
@@ -182,7 +189,7 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // over the guard's table of starting states, with a failing run recorded
     // before the guard moved.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1944, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
+      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1944, 1946, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
     ]);
   });
 
@@ -235,7 +242,6 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   test.todo("SC-1942: eval-gated retention stays disabled until its measurement can fail");
   test.todo("SC-1943: Makefile, package.json scripts and CI workflows are scanned");
   test.todo("SC-1945: a consumer with zero mined rules is reported as such");
-  test.todo("SC-1946: scaffolding the golden fixture twice is byte-identical");
   // The extraction-runs-in-scaffold criterion is implemented and covered in
   // `test/scaffold-extract-constraints.test.ts` (#2274). Its todo is deleted
   // for the reason SC-1941's was: a todo outranks the real claim (#810).
