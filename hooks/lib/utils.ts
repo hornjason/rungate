@@ -1226,13 +1226,19 @@ function writtenFiles(words: ShellWord[], from: number): string[] | null {
     // `>"t.title"` tokenises as one quoted word: whether the operator or the name was quoted is not known, so the statement stays.
     if (words[k].quoted) return null;
     const target = m[1] === "" ? words[++k] : { text: m[1], meta: /[$`*?[{~]/.test(m[1]) };
-    if (!target || target.meta) return null;
+    // #4814: a `~/…` target is a literal home path (live sessions write their title and body files there); `~user` and a `..` climb stay.
+    if (!target || (target.meta && !homePath(target.text))) return null;
     if (target.text === "/dev/null" || /^&\d+$/.test(target.text)) continue;
     if (target.text.startsWith("&")) return null;
     targets.push(normPath(target.text));
   }
   // A name with a blank is split by `names_in`: it can never match a use, so the statement stays.
   return targets.some(t => /[\s=;|&<>()"'`]/.test(t)) ? null : targets;
+}
+
+/** A `~/…` path with no expansion and no `..`: a literal file under the home folder. */
+function homePath(t: string): boolean {
+  return t.startsWith("~/") && !/[$`*?[{]/.test(t) && !t.split("/").includes("..");
 }
 
 /** The words of `ws` with every redirection (`> f`, `2>&1`) taken out: a write names a file, it does not use it. */
@@ -1255,12 +1261,12 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   // Each statement is compared with every other: a very long line keeps its prints, as it did on main (the hook runs on every command).
   if (ctx.all.length > 100) return false;
   // A relative name means something else after a `cd`; an absolute one does not.
-  const absolute = targets.every(t => t.startsWith("/"));
+  const absolute = targets.every(t => t.startsWith("/") || t.startsWith("~/"));
   // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
   const names = new Set(targets.map(t => posix.basename(t)));
   // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
   // that an expansion, a tilde or a glob could turn into one (`bash $D/x`, `sh "$D/x"`, `sh /tmp/$0`).
-  const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~|\{|[*?[]/.test(t)))
+  const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~(?!\/)|~\/\S*\.\.|\{|[*?[]/.test(t)))
     || /`/.test(w.text) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
   for (const other of ctx.all) {
     if (other === s) continue;
