@@ -878,8 +878,10 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
   if (textual && CLOSE_INVOCATION.test(words.map(w => w.text).join(" "))) return true;
   const texts = words.map(w => w.text);
   // A runner's own arguments, unquoted, are a command too (`ssh h gh issue $V 5`): read each suffix after a runner.
+  // A quoted word is a runner only as the command's head (`"eval" gh issue $V 5`, #4735): beyond it, it is an argument.
+  const headAt = words.findIndex(w => !ASSIGNMENT.test(w.text));
   for (let k = 0; k < words.length - 1; k++) {
-    if (words[k].meta || words[k].quoted || !RUNNERS.has(words[k].text.split("/").pop() ?? "")) continue;
+    if (words[k].meta || (words[k].quoted && k !== headAt) || !RUNNERS.has(words[k].text.split("/").pop() ?? "")) continue;
     if (commandMentionsClose(words.slice(k + 1), headRuns, depth, textual, funcs)) return true;
   }
   // A substitution inside a word, double-quoted or not, runs: its body is a
