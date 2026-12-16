@@ -1460,7 +1460,7 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(merged, "the commit's date is not a fallback").not.toContain(bPair());
     expect(merged, "the other PRs keep their times").toContain(`#103 ${cPair()}`);
     const first: string = s.sessions[0].items.find((i: string) => i.startsWith("FIRST MERGE:"));
-    expect(first, "the unread PR is named where the first merge would be").toContain("#102");
+    expect(first, "the unread PR is named by the clause, since the first timed merge is #103").toContain("#102");
     expect(first).toContain("could not be read from GitHub");
     expect(r.out, "the run's output says it too").toContain("#102");
   });

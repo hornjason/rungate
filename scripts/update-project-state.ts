@@ -501,6 +501,8 @@ function bothZones(at: Date): string {
  * not this one's: it is told apart by the PR's own address. Returns why it
  * could not read them, as a string, when `gh` fails or answers in no known
  * shape: a day written from a partial reading would list too few and look right.
+ * #4797: it also returns the PR's `mergedAt` (GitHub's merge time, from the same
+ * read), null when GitHub gave none or one that is no ISO time.
  */
 function prClosedIssues(pr: number): { issues: number[]; mergedAt: Date | null } | string {
   const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "url,closingIssuesReferences,mergedAt"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
@@ -515,7 +517,7 @@ function prClosedIssues(pr: number): { issues: number[]; mergedAt: Date | null }
     if (ref.url === `${repoUrl}/issues/${ref.number}` && ref.number > 0) issues.push(ref.number);
   }
   // #4797: GitHub's own merge time, from the same read. A missing or unparseable one is null, never the commit's date.
-  const at = typeof read.mergedAt === "string" ? new Date(read.mergedAt) : null;
+  const at = typeof read.mergedAt === "string" && /^\d{4}-\d\d-\d\dT/.test(read.mergedAt) ? new Date(read.mergedAt) : null;
   return { issues, mergedAt: at !== null && !Number.isNaN(at.getTime()) ? at : null };
 }
 
