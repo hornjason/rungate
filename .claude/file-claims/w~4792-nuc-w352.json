@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4792-nuc-w352",
+      "paths": [
+        "lib/cli-commands.ts",
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts",
+        "scripts/ai-review-answered.ts"
+      ],
+      "issue": 4792
+    }
+  ]
+}

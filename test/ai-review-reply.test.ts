@@ -31,6 +31,7 @@ import {
   AI_REVIEW_THREAD_POPULATION_MARKER,
   AI_REVIEW_THREAD_SEVERITY_MARKER,
   AI_REVIEW_VERDICT_KEY,
+  answeredStatus,
   populationDeclared,
   readAiReviewFindings,
 } from "../lib/scaffold/ai-review-findings";
@@ -194,6 +195,8 @@ function run(
     echoPost?: boolean;
     /** Extra environment for the script (#4356: the ballot directory). */
     env?: Record<string, string>;
+    /** Every gh call prints a `hint:` block on stderr, as gh 2.106 does after `gh pr view` of an open PR (#4792). */
+    hint?: boolean;
   } = {},
 ) {
   const dir = mkdtempSync(join(tmpdir(), "ai-review-reply-"));
@@ -258,6 +261,8 @@ console.log(JSON.stringify(doc));
     );
     const stub = `#!/bin/bash
 D="${dir}"
+${opts.hint ? `printf 'hint: run gh event listen to follow this pull request\\nhint: 1 of 3 checks pending\\n' >&2` : ":"}
+echo "\${GH_NO_UPDATE_NOTIFIER:-unset}" >> "$D/env.log"
 case "$*" in
   *mutation*)
     ${opts.mutationFails ? 'echo denied >&2; exit 1' : ""}
@@ -300,7 +305,8 @@ esac
     const posts = existsSync(join(dir, "posts.log")) ? readFileSync(join(dir, "posts.log"), "utf8").trim().split("\n").length : 0;
     const body = existsSync(join(dir, "body.txt")) ? readFileSync(join(dir, "body.txt"), "utf8") : null;
     const id = existsSync(join(dir, "id.txt")) ? readFileSync(join(dir, "id.txt"), "utf8") : null;
-    return { code: r.status, out: `${r.stdout}${r.stderr}`, posts, body, id };
+    const envSeen = existsSync(join(dir, "env.log")) ? readFileSync(join(dir, "env.log"), "utf8").trim().split("\n") : [];
+    return { code: r.status, out: `${r.stdout}${r.stderr}`, posts, body, id, envSeen };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -1225,6 +1231,7 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(lines).toEqual([
         "T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply",
         ...SUMMARIES.map((s, i) => `  ${i + 1}: ${findingId(keyFor(s))} ${s}`),
+        "ai-review-reply: 1 thread(s) owe a reply, 0 more open to resolve; 4 finding(s) across the listed threads.",
         SPLIT_HINT,
       ]);
     });
@@ -1330,6 +1337,91 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).toContain("UNMEASURED");
       expect(r.out).toMatch(/^ {2}choices UNMEASURED: /m);
       expect(choiceLines(r.out)).toEqual([]);
+    });
+
+    // #4792 item 1: PR #1656's round 4 was three advisory threads, one holding two findings.
+    describe("--list counts findings as well as threads (#4792)", () => {
+      const round4 = (replies: Fixture["replies"] = []): Fixture[] => [
+        { ...thread(replies), title: "medium one", key: keyFor("medium one"), severity: "medium" },
+        { ...thread(replies), title: "info two", key: keyFor("info two"), extraKeys: [keyFor("info three")], severity: "info" },
+        { ...thread(replies), title: "low four", key: keyFor("low four"), severity: "low" },
+      ];
+
+      test("one row per finding key, and a count line whose thread count is the one the status's `N thread(s) owe a reply` gives", () => {
+        const r = run(["--list"], { threads: round4() });
+        expect(r.code).toBe(0);
+        expect(r.out.trim().split("\n")).toEqual([
+          "T0 scripts/install-hooks.ts:70 medium one reply",
+          "T1 scripts/install-hooks.ts:70 info two reply",
+          `  1: ${findingId(keyFor("info two"))} info two`,
+          `  2: ${findingId(keyFor("info three"))} info three`,
+          "T2 scripts/install-hooks.ts:70 low four reply",
+          "ai-review-reply: 3 thread(s) owe a reply, 0 more open to resolve; 4 finding(s) across the listed threads.",
+          SPLIT_HINT,
+        ]);
+        const status = answeredStatus({
+          trigger: "review",
+          threads: round4().map((f, i) => ({ id: `T${i}`, body: `${f.title}\n<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(f.key!).toString("base64")} -->`, replies: [] })),
+          head: { completedConclusions: ["success"], roundMeasured: true },
+          headSha: HEAD,
+        });
+        expect(status.write && status.description).toContain("3 thread(s) owe a reply.");
+      });
+
+      test("a list in which every thread holds one finding prints no count line, as before", () => {
+        const r = run(["--list"], { threads: [{ ...thread(), key: keyFor("only") }] });
+        expect(r.out).not.toContain("finding(s) across");
+      });
+
+      test("a thread with replies and no pipeline account still lists its body's keys, then says the rest is UNMEASURED", () => {
+        const empty = checkout("o/r", null);
+        const r = run(["--list"], { threads: [{ ...shared([{ body: "Raised again", login: "github-actions" }]) }], cwd: empty });
+        expect(choiceLines(r.out).length).toBe(4);
+        expect(r.out).toMatch(/^ {2}choices UNMEASURED: board\.pipelineAccount is not configured/m);
+        expect(r.out).toContain("4 finding(s) across the listed threads");
+      });
+    });
+
+    // #4792 item 2: a plain reply answers the whole thread; the refusal for --key and --split names the form that works.
+    describe("--key and --split with a word other than Intentional name the form that works (#4792)", () => {
+      const base = ["--repo", "o/r", "--pr", "7", "--thread", "T0", "--reason", "x"];
+      test("--word Fixed --key <digest> is refused with the plain form named, and posts nothing", () => {
+        const r = run(["--thread", "T0", "--word", "Fixed", "--key", findingId(keyFor("one")), "--reason", "fixed in abc1234"], { threads: [shared()] });
+        expect(r.code).toBe(1);
+        expect(r.posts).toBe(0);
+        expect(r.out).toContain("--word Fixed");
+        expect(r.out).toContain("answers every finding on the thread");
+        expect(r.out).toContain("--split <N> --word Intentional");
+      });
+      test("--split with --word Fixed is refused with the same two forms", () => {
+        const e = parseArgs([...base, "--word", "Fixed", "--split", "9"]);
+        expect("error" in e && e.error).toContain("answers every finding on the thread");
+        expect("error" in e && e.error).toContain("--word Intentional");
+      });
+      test("control: the plain Fixed reply on the same shared thread posts", () => {
+        const r = run(["--thread", "T0", "--word", "Fixed", "--reason", "fixed in abc1234"], { threads: [shared()] });
+        expect(r.code).toBe(0);
+        expect(r.posts).toBe(1);
+      });
+    });
+  });
+
+  // #4792 item 4: a gh hint on stderr is never part of what the tool parses.
+  describe("a gh hint block on stderr changes no parse (#4792)", () => {
+    test("--list prints what it printed with no hint, and the post reads the same", () => {
+      const clean = run(["--list"]);
+      const hinted = run(["--list"], { hint: true });
+      expect(hinted.out).toBe(clean.out);
+      expect(hinted.code).toBe(clean.code);
+      const reply = run(["--thread", "T0", "--word", "Fixed", "--reason", "r"], { hint: true });
+      expect(reply.code).toBe(0);
+      expect(reply.posts).toBe(1);
+    });
+    test("every gh call runs with GH_NO_UPDATE_NOTIFIER set", () => {
+      // An empty outer value reads as unset in the stub, so an exported variable in the runner cannot make this pass.
+      const r = run(["--list"], { env: { GH_NO_UPDATE_NOTIFIER: "" } });
+      expect(r.envSeen.length).toBeGreaterThan(0);
+      expect(r.envSeen.every(v => v !== "unset")).toBe(true);
     });
   });
 
@@ -1470,6 +1562,12 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
   test("--help names --split", () => {
     const c = (CLI_COMMANDS as Record<string, { usage: string }>)["ai-review-reply"];
     expect(c?.usage).toContain("--split <N>");
+  });
+
+  test("#4792: the usage says when to use --population and --key, one clause each", () => {
+    const c = (CLI_COMMANDS as Record<string, { usage: string }>)["ai-review-reply"];
+    expect(c?.usage).toContain("use it when --list prints indented choice lines");
+    expect(c?.usage).toContain("a defect at M of N sites");
   });
 
   test("a list that has threads names --split, the form a split finding takes", () => {
