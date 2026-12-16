@@ -1,4 +1,4 @@
-# generated-sha: 61dd8ea529d59d19
+# generated-sha: 5401d908b1024668
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -804,7 +804,8 @@ jobs:
                   else $a | .[$i].unchanged = ((((.[$i].unchanged | if type == "array" then . else [] end) + [$run])) | unique) end;
               if type == "array" then bump else .rounds |= bump end' > "${doc}" 2>/dev/null \
             || ! write_next \
-            || [ "$(wc -c < "${next}")" -gt 65536 ]; then
+            || [ "$(wc -c < "${next}")" -gt 65536 ] \
+            || { [ "${split}" != yes ] && ! { fo='```json'; fc='```'; tr -d '\r' < "${next}" | sed -n "/^$fo\$/,/^$fc\$/p" | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
             rm -f "${doc}" "${next}"; finish "this push could not be written onto round ${last_round}'s ledger entry, so this round runs in full."
           fi
           if ! jq -n --rawfile b "${next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" --data-binary @- "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/comments/${cid}" >/dev/null 2>&1; then
@@ -5645,6 +5646,12 @@ jobs:
             printf '%s\n' '```'
             printf '%s\n' '</details>'
           } > "${body_file}"
+
+          if ! tr -d '\r' < "${body_file}" | sed -n '/^```json$/,/^```$/p' | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; then
+            ledger_note "the ledger body this round rendered does not parse as JSON, so this round was NOT recorded and the existing ledger is unchanged. Posting it would leave a ledger the merge gate cannot read (#4744)."
+            rm -f "${body_file}"
+            exit 0
+          fi
 
           if ! body_bytes=$(wc -c < "${body_file}" | tr -d '[:space:]'); then
             ledger_note "the rendered ledger body's size could not be measured, so this round was NOT recorded. Refusing rather than sending a body that may be over GitHub's 65536 character limit: a rejected write records nothing and says so only in a curl status."
