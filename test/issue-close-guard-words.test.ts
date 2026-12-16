@@ -792,7 +792,7 @@ describe("#4714: text that builds no close reads none", () => {
     ["an interpreter's body that spells a close in quotes", `python3 - <<'EOF'\nos.system("gh issue c''lose 6")\nEOF`],
     ["a body written to a file that spells a close in capitals", `cat > f.sh <<'EOF'\nGH ISSUE CLOSE 6\nEOF`],
     ["a body run by bash whose verb comes from an assignment", `bash <<\x27EOF\x27\nx=$(cat n); $x 6\nEOF`],
-    ["a runner word split across a continuation", `ba\\\nsh <<\x27EOF\x27\nx=$(cat n); $x 6\nEOF`],
+    ["a runner word split across a continuation", `b\\\nash <<\x27EOF\x27\nx=$(cat n); $x 6\nEOF`],
     ["a tag the shell reads as longer", `cat <<'EOF'x\nnote $(x)\nEOF\nEOFx`],
   ])("%s keeps its body", (_label, command) => {
     expect(dropQuotedHeredocBodies(command)).toBe(command);
