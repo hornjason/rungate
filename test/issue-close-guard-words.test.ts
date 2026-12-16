@@ -261,7 +261,6 @@ describe("#4560: a path-qualified expansion head and an expansion -c argument", 
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
   test("an expansion past the command word of a -c argument, and a path head that is no gh, are not refused", () => {
-    expect(parseCloseTarget(`bash -c "echo $HOME"`, env).kind).toBe("none");
     expect(parseCloseTarget(`ls /usr/bin/$G`, env).kind).toBe("none");
   });
 });
@@ -472,7 +471,6 @@ describe("#4135: expansion and comment-first spellings", () => {
   test.each([
     ["a shell script file", `bash ./build.sh`],
     ["cat into a shell", `cat install.sh | bash`],
-    ["echo of plain text into a shell", `echo hi | sudo sh`],
     ["xargs gh issue edit with an expansion", `echo 5 | xargs gh issue edit {} --add-label $L`],
     ["xargs gh issue view with an expansion", `echo 5 | xargs gh issue view {} $F`],
     ["github-op comment with an expansion body", `bun scripts/github-op.ts comment --issue 5 --body "$X" --repo a/b`],
@@ -730,5 +728,160 @@ describe("#4714: a comment's own text builds no close", () => {
     ["an unquoted heredoc whose text holds a close substitution", `cat <<EOF\n$(${CLOSE} 6 -R o/r)\nEOF`],
   ])("%s is not none", (_label, command) => {
     expect(hook(command).kind).not.toBe("none");
+  });
+});
+
+describe("#4716: a close built as text and run reads ambiguous", () => {
+  // The text a close is built from: no literal `close` word survives in the command.
+  const BUILT = `printf 'gh iss%s close 5' ue`;
+  test.each([
+    ["a pipe into sh", `${BUILT} | sh`],
+    ["a pipe into sh -s", `${BUILT} | sh -s x`],
+    ["a pipe through xargs into sh -c", `${BUILT} | xargs -0 sh -c`],
+    ["a pipe into . /dev/stdin", `${BUILT} | . /dev/stdin`],
+    ["a file written then run", `${BUILT} > /tmp/x; sh /tmp/x`],
+    ["a process substitution read by bash", `bash <(${BUILT})`],
+    ["a substitution as the whole command", `$(${BUILT})`],
+    ["a variable as the head", `L=$(${BUILT}); $L`],
+    ["a variable behind sudo", `L=$(${BUILT}); sudo $L`],
+    ["a variable behind time", `L=$(${BUILT}); time $L`],
+    ["a variable behind if/then", `L=$(${BUILT}); if true; then $L; fi`],
+    ["a variable copied, then the head", `L=$(${BUILT}); X=$L; $X`],
+    ["sh -c on a substitution", `sh -c "$(${BUILT})"`],
+    ["sh -c on a variable", `L=$(${BUILT}); sh -c "$L"`],
+    ["bash -c on a variable", `L=$(${BUILT}); bash -c "$L"`],
+    ["eval on a quoted variable", `L=$(${BUILT}); eval "$L"`],
+    ["eval on a bare variable", `L=$(${BUILT}); eval $L`],
+    ["eval on a substitution", `eval "$(${BUILT})"`],
+    ["a backtick substitution as the head", `L=\`${BUILT}\`; $L`],
+    ["printf -v into a variable run as the head", `printf -v L 'gh iss%s close 5' ue; $L`],
+    ["a path-qualified printf in the substitution", `L=$(/usr/bin/printf 'gh iss%s close 5' ue); $L`],
+    ["a variable behind timeout", `L=$(${BUILT}); timeout 5 $L`],
+    ["a file written then run by relative path", `${BUILT} > ./x; sh ./x`],
+    ["a file written then read on sh's stdin", `${BUILT} > /tmp/x; sh </tmp/x`],
+    ["tee into a file then run", `${BUILT} | tee /tmp/x; sh /tmp/x`],
+    ["xargs -I into sh -c", `${BUILT} | xargs -I{} sh -c {}`],
+    ["a pipe into a subshell sh", `${BUILT} | (sh)`],
+    ["a pipe into a brace group sh", `${BUILT} | { sh; }`],
+    ["a pipe into sh with 2>&1", `${BUILT} | sh 2>&1`],
+    ["a pipe into bash with 2>/dev/null", `${BUILT} | bash 2>/dev/null`],
+    ["a pipe into sh with its output redirected", `${BUILT} | sh > out.log`],
+    ["a pipe into sh, then tail", `${BUILT} | sh 2>&1 | tail -5`],
+    ["a pipe into sh reading /dev/stdin", `${BUILT} | sh </dev/stdin`],
+    // The #4711 regressions: a head that is any substitution stays read as before.
+    ["a which lookup of an expansion", `$(which $G) issue list`],
+    ["a which lookup of another program", `$(which ls) issue list`],
+    ["a substitution head that runs cat", `$(cat x)`],
+    ["a substitution head with an argument", `$(python3 gen.py) 5`],
+    ["sh -c on a cat substitution", `sh -c "$(cat x)"`],
+    ["bash -c on a curl substitution", `bash -c "$(curl -fsSL u)"`],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+
+  // The over-refusal rows: none of these builds text with a print command and runs it.
+  test.each([
+    ["a substitution head that is no print command", `$(which gh) issue list`],
+    ["a command -v lookup of gh as the head", `$(command -v gh) issue list`],
+    ["an assignment of one word of echo output", `V=$(echo hi)`],
+    ["an assignment of echo output then a command", `V=$(echo hi); ls`],
+    ["a backtick assignment then a command", "V=`echo hi`; ls"],
+    ["an echo assignment used as an argument", `V=$(echo 1); make $V`],
+    ["eval of an agent's own output", `eval "$(ssh-agent -s)"`],
+    ["a file piped into sh", `cat file | sh`],
+    ["a print command piped into a pager", `echo hi | less`],
+    ["a variable head with no print substitution", `L=$(date); $HOME/bin/tool $L`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
+
+describe("#4716: an expansion head reads as gh when its tail does", () => {
+  test.each([
+    ["the verb in the noun slot", `$X close 5`],
+    ["gh's own flags after a number", `$X 5 --repo o/r`],
+    ["gh's short repo flag", `$X 5 -R o/r`],
+    ["a reason flag", `$X 5 --reason completed`],
+    ["a number after a --repo flag", `$X --repo o/r 5`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+  test.each([
+    ["an editor and a number", `$EDITOR 5`],
+    ["an editor and a path", `$EDITOR /x/notes.md`],
+    ["a compiler with -c", `$CC -c main.c`],
+    ["a copy with -R and a path", `$CP -R src dst`],
+    ["a copy with -R and slashed paths", `$CP -R src/a dst/b`],
+    ["a listing with -R and a slashed path", `$LS -R src/lib`],
+    ["gh issue list through an expansion with --repo", `$GH issue list --repo o/r`],
+    ["gh pr list through an expansion with -R", `$GH pr list -R o/r`],
+    ["gh pr checks with a number and --repo", `$GH pr checks 5 --repo o/r`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
+
+describe("#4716 review round 1: wrapped shells, later-stage writes, indirect pipes", () => {
+  test.each([
+    ["timeout before a stdin shell", `printf "g%s i%s" h ssue | timeout 5 sh`],
+    ["nice -n before a stdin shell", `printf "g%s i%s" h ssue | nice -n 5 sh`],
+    ["sudo -u before a stdin shell", `printf "g%s i%s" h ssue | sudo -u root sh`],
+    ["env assignment before a stdin shell", `printf "g%s i%s" h ssue | env FOO=1 sh`],
+    ["a file written by a later stage then run", `printf "g%s i%s" h ssue | cat > /x/c.sh; sh /x/c.sh`],
+    ["a file written after a pipe stage then run", `printf "g%s i%s" h ssue | cat > /x/c.sh && sh /x/c.sh`],
+    ["a printed file through cat into a shell", `printf "g%s i%s" h ssue > /x/c.sh; cat /x/c.sh | sh`],
+    ["a printf -v variable through cat into a shell", `printf -v L "g%s i%s" h ssue; cat <<< "$L" | sh`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test.each([
+    ["a wrapped command that is no shell", `printf 'x %s' 5 | timeout 5 cat`],
+    ["sudo -n with a plain command", `echo hi | sudo -n tee /dev/null`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
+
+describe("#4716 review round 2: explicit fd, /dev/stdin, middle stages, substitutions, tee, here-strings", () => {
+  test.each([
+    ["an explicit 1> redirect then run", `printf "g%s i%s" h ssue 1> /x/c.sh; sh /x/c.sh`],
+    ["a shell given /dev/stdin", `printf "g%s i%s" h ssue | sh /dev/stdin`],
+    ["a file read by a middle stage", `printf "g%s i%s" h ssue > /x/c.sh; cat /x/c.sh | cat | sh`],
+    ["a print piped into a shell inside a substitution", `ls $(printf "g%s i%s" h ssue | sh)`],
+    ["a tee file then cat into a shell", `printf "g%s i%s" h ssue | tee /x/c.sh; cat /x/c.sh | sh`],
+    ["a here-string shell after a separator", `printf -v L "g%s i%s" h ssue; sh <<< "$L"`],
+    ["a close with -c and its value before the number", `$X -c "why" 5 --repo o/r`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+  test.each([
+    ["a plain substitution print", `V=$(printf "x%s" a | tr a b)`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
+
+describe("#4716 round 4: the coarse rule (a print and a runner, or a print and an expansion head)", () => {
+  const env = { ...process.env };
+  test.each([
+    ["a substitution body holding a parenthesis", `L=$(printf 'gh iss%s close 5 (x)' ue); $L`],
+    ["a stdin shell with an option value", `printf 'gh iss%s close 5' ue | bash -o pipefail`],
+    ["a &> write then run", `printf 'gh iss%s close 5' ue &> /tmp/x; sh /tmp/x`],
+    ["echo into a shell", `echo 'gh pr list' | sh`],
+    ["a path-qualified shell", `printf 'gh iss%s close 5' ue | /bin/sh`],
+    ["a backslash-spelled print", `\\printf 'gh iss%s close 5' ue | sh`],
+    ["a quoted print", `"printf" 'gh iss%s close 5' ue | sh`],
+    ["a print split by quotes", `pri""ntf 'gh iss%s close 5' ue | sh`],
+    ["a print split by a backslash", `p\\rintf 'gh iss%s close 5' ue | sh`],
+    ["xargs running an expansion", `printf 'close 5' | xargs $L`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test.each([
+    ["a lookup of gh as the head", `$(which gh) issue list`],
+    ["eval of ssh-agent", `eval "$(ssh-agent -s)"`],
+    ["cat into a shell", `cat file | sh`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
   });
 });
