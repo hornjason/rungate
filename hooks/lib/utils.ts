@@ -1123,6 +1123,13 @@ function isInertCatHeredoc(command: string): boolean {
   return end > 0 && lines.slice(end + 1).every(line => /^[ \t]*$/.test(line));
 }
 
+/** True when the line ends in an odd run of backslashes: the shell joins it with the next line. A character walk, not a regex (it backtracks). */
+function endsInOddBackslashes(line: string): boolean {
+  let n = 0;
+  for (let k = line.length - 1; k >= 0 && line[k] === "\\"; k--) n++;
+  return n % 2 === 1;
+}
+
 /**
  * #4714: the body of a heredoc opened with a quoted tag (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) is
  * literal text: nothing in it expands, so a `$(`, a backtick or a `${` there builds no close.
@@ -1140,7 +1147,7 @@ export function dropQuotedHeredocBodies(command: string): string {
     // heredoc's body starts after the last joined line (a close carried on a continuation is no body text).
     let line = lines[i];
     out.push(line);
-    while (quote !== "'" && /(?:^|[^\\])(?:\\\\)*\\$/.test(line) && i + 1 < lines.length) {
+    while (quote !== "'" && endsInOddBackslashes(line) && i + 1 < lines.length) {
       line = line.slice(0, -1) + " " + lines[++i];
       out.push(lines[i]);
     }
