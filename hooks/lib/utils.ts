@@ -1131,7 +1131,8 @@ function withoutSearches(raw: string): string {
 function scriptOperand(ws: ShellWord[]): ShellWord | undefined {
   for (let k = 0; k < ws.length; k++) {
     const t = ws[k].text;
-    if (/^[-+][oO]$/.test(t) || t === "--rcfile" || t === "--init-file") { k++; continue; }
+    // `-o NAME` takes a value, and so does the last letter of a cluster: `-euo pipefail`, `+eo pipefail`.
+    if (/^[-+][a-zA-Z]*[oO]$/.test(t) || t === "--rcfile" || t === "--init-file") { k++; continue; }
     if (t === "--") return ws[k + 1];
     if (/^[-+]./.test(t) && !ws[k].meta) continue;
     return ws[k];
@@ -1166,9 +1167,12 @@ function withoutDataFileWrites(raw: string): string {
       targets.push(normPath(target.text));
     }
     if (targets.length === 0) return false;
-    const names = new Set(targets);
-    // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`).
-    const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && names.has(normPath(t))) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
+    // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
+    const names = new Set(targets.map(t => posix.basename(t)));
+    // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
+    // that an expansion, a tilde or a glob could turn into one (`bash $D/x`, `sh "$D/x"`, `sh /tmp/$0`).
+    const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~|\{/.test(t)))
+      || /`/.test(w.text) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
     for (const other of ctx.all) {
       if (other === s) continue;
       const { words: ws, head: oh, at: oat } = ctx.read(other);
@@ -1182,9 +1186,10 @@ function withoutDataFileWrites(raw: string): string {
         if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text))) { if (names_in(ws)) return false; continue; }
         const script = scriptOperand(rest);
         if (names_in(ws.slice(0, oat))) return false;
-        if (script && /[$`*?[{]/.test(script.text)) return false;
+        // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
+        if (script && (/[$`*?[{]/.test(script.text) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
         // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
-        if (names_in(rest.slice(0, script ? rest.indexOf(script) + 1 : rest.length))) return false;
+        if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text))))) return false;
         continue;
       }
       if (names_in(ws)) return false;
@@ -1204,7 +1209,8 @@ function blankSingleQuoted(raw: string): string {
     if (c === "'" && !dq) {
       const j = raw.indexOf("'", i + 1);
       if (j < 0) { out += raw.slice(i); break; }
-      out += "''";
+      // A quoted `.` is a command word (`'.' /dev/stdin` sources), never a program: keep it.
+      out += raw.slice(i + 1, j) === "." ? "'.'" : "''";
       i = j;
       continue;
     }
