@@ -1128,3 +1128,66 @@ describe("#4735: a reach through a subshell, substitution, pipeline or runner he
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
 });
+
+/**
+ * #4810: commands that never call gh, refused after #4803 for the words in them.
+ * Rows B, C, D, G and I are the live commands (each was refused in a fleet session); the
+ * controls are the shapes that must still refuse, and the mutations of this change are named there.
+ */
+describe("#4810: a command that runs no close reads none", () => {
+  // The print controls below build `PR`, a close split in two words, so only the run-the-printed-text reading can
+  // refuse them: the general detector sees no close in it. The echo controls print the close whole and prove the pipe-to-runner reading.
+  const PR = `printf 'gh issue c%se 5 -R o/r\\n' los`;
+  test.each([
+    ["B: a script and a data file named by tilde paths", `bun ~/scripts/vet.ts ~/.claude/projects/d/s.jsonl vet`],
+    ["C: a detached battery run, then an echo and a grep", `cd ~/.claude && nohup bash -c 'perl -e "alarm shift; exec @ARGV" 1800 bash scripts/health/mutation-battery.sh --only "cap c1 :1439"' > /tmp/b/out 2>&1; echo "exit $?"; grep -cE 'caught' /tmp/b/out`],
+    ["D: a lookup assignment, then a tilde script reading it", `sid=$(claude agents --json | jq -r '.[] | select(.name=="x") | .sessionId'); bun ~/s.ts "$sid" 'built by printf' | head -8`],
+    ["G: a jq program holding `(. as $x | ($n | …))`", `echo '["nuc-w1","nuc-w1-shepherd"]' | jq -r '. as $n | $n[] | select(. as $x | ($n | index($x + "-shepherd")) | not)'`],
+    ["G: the minimal pair", `echo 1 | jq 'select(. as $x | ($x))'`],
+    ["G: a double-quoted string with an escaped quote, then a jq program", `echo "a\\"b" | jq 'select(. as $x | ($x))'`],
+    ["I: a function called in a process substitution", `f() { cat notes.txt; }; cat <(f)`],
+    ["I: two tsc outputs normalised by a function with a pipeline and escapes", `norm() { grep 'error TS' "$1" | sed -E 's/\\([0-9]+,[0-9]+\\)//' | sort; }; diff <(norm a) <(norm b)`],
+    ["I: a function called with arguments in two process substitutions", `f() { cat n; }; diff <(f a) <(f b)`],
+    ["#4803: a build loop with an echo, then bun -e", `for f in a.ts b.ts; do bun build --no-bundle $f > /dev/null || echo "BUILD FAIL $f"; done; bun -e 'console.log(1)'`],
+    ["#4803: a cmp loop with an echo", `for f in a b; do cmp -s x/$f y/$f || echo "DIFFERS $f"; done`],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  // Each of these closes or builds a close and runs it: it stays refused or vetted.
+  test.each([
+    ["an echoed close piped to bash", `echo "${CLOSE} 5" | bash`],
+    ["a perl print piped to sh", `perl -e 'print "${CLOSE} 5"' | sh`],
+    ["an echoed close piped to bun -e", `echo "${CLOSE} 5" | bun -e 'x'`],
+    ["a jq dot in a subshell sourcing a built file's text", `echo "${CLOSE} 5" | ( . /dev/stdin )`],
+    ["a print after an exec that rewires stdout", `exec > >(bash); printf 'gh issue c%se 5 -R o/r\\n' los`],
+    ["a grep piped to a shell beside an echoed close", `echo "${CLOSE} 5" | tee /dev/stdout | grep x | sh`],
+    ["github-op named by a defaulted expansion", `bun \${GH_OP:-scripts/github-op.ts} issue-update --issue 5 --repo o/r --state closed`],
+    ["github-op named by a command substitution", `bun "$(ls ~/scripts/*op*)" issue-update --issue 5 --repo o/r --state closed`],
+    ["github-op named with no extension behind a directory expansion", `bun $DIR/github-op issue-update --issue 5 --repo o/r --state closed`],
+    ["a grep fed a here-string beside a close", `grep x <<< "a"; ${CLOSE} 5 -R o/r && echo done`],
+    ["a print piped to bash", `${PR} | bash`],
+    ["a sourcing dot after a double-quoted string holding an escaped quote and an apostrophe", `echo "a\\"b'c" | cat; . ./x; echo 'd' | cat`],
+    ["an exec rewiring stdout inside a subshell, then a print", `(exec > >(sh); ${PR})`],
+    ["github-op named with a glob", `bun scripts/git*op.ts issue-update --issue 5 --repo o/r --state closed`],
+    ["github-op named with a brace", `bun scripts/g{it,it}hub-op.ts issue-update --issue 5 --repo o/r --state closed`],
+    ["a function that runs its argument, called in a process substitution", `f() { $1; }; cat <(f $X)`],
+    ["a function that runs its arguments, called in two process substitutions", `f() { $@; }; diff <(f $X) <(f $Y)`],
+    ["github-op named with an expansion before .ts", `bun ~/scripts/$S.ts issue-update --issue 5 --repo o/r --state closed`],
+    ["a function called in a process substitution, piped to sh", `f() { cat n; }; cat <(f) | sh`],
+    ["a function running gh, called in a process substitution", `f() { gh "$@"; }; cat <(f issue close 5 -R o/r)`],
+    ["an exec with its redirect glued on, then a print", `exec>x >(sh); ${PR}`],
+    ["an exec spelled with an escape, then a print", `ex\\ec > >(sh); ${PR}`],
+    ["github-op under another name running issue-update", `bun ~/x.ts issue-update --state closed --repo o/r --issue 5`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test("a bash -c close is still vetted", () => {
+    expect(parseCloseTarget(`bash -c '${CLOSE} 5 -R o/r'`, env)).toEqual(one("5", "o/r"));
+  });
+
+  test("a github-op script named by an expansion, and a subcommand, is still read", () => {
+    expect(parseCloseTarget(`bun scripts/$S issue-update --issue 5 --repo o/r --state closed`, env).kind).not.toBe("none");
+  });
+});

@@ -549,11 +549,44 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
   return { kind: "close", issue: asInteger(issue), repo, explicitRepo: true };
 }
 
+/** The text with each balanced `${…}` and `$(…)` span (and backtick pair) replaced by one NUL: the spans may hold any `/`. */
+function withoutExpansionSpans(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "$" && (text[i + 1] === "{" || text[i + 1] === "(")) {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        if (text[j] === "{" || text[j] === "(") depth++;
+        else if (text[j] === "}" || text[j] === ")") { depth--; if (depth === 0) break; }
+      }
+      out += "\0";
+      i = j;
+      continue;
+    }
+    if (c === "`") {
+      const j = text.indexOf("`", i + 1);
+      out += "\0";
+      if (j < 0) break;
+      i = j;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
 /** The word is github-op's script, or an expansion in its place: `bun scripts/$S issue-update` (#4135). */
 function isOpScript(words: ShellWord[], i: number): boolean {
+  // #4810: a `~` or a `$DIR/` ahead of a literal file name is a directory, not the script's name: `bun ~/s.ts ~/data vet` is no github-op.
+  // A `${…}` or `$(…)` span is one unknown (its own `/` hides nothing), and a name with no extension (`$DIR/github-op`) is unknown too.
+  const base = withoutExpansionSpans(words[i].text).split("/").pop() ?? "";
+  const nameIsExpansion = /[$`\0*?[{]/.test(base) || !/\.[A-Za-z0-9]+$/.test(base);
+  // The `issue-update` subcommand names github-op whatever the script is called (`bun ~/x.ts issue-update --state closed`).
   return words[i].text.endsWith("github-op.ts") || (words[i].meta && (words[i + 1]?.text === "issue-update" ||
     // Script and subcommand both expansions: only as an argument of a script runner.
-    (words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
+    (nameIsExpansion && words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
 }
 
 /**
@@ -607,9 +640,18 @@ function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
     for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) defs.set(d.name, (defs.get(d.name) ?? 0) + 1);
   }
   if (defs.size === 0) return true;
-  if (/\$\(|`|\$\{/.test(src) || /(^|[^|])\|(?!\|)/.test(src) || /\beval\b/.test(src)) return false;
+  if (/\$\(|`|\$\{/.test(src) || /\beval\b/.test(src)) return false;
+  // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
+  // `<( … )` / `>( … )` (no nesting) are read like any command's: `norm() { grep x "$1" | sort; }; diff <(norm a) <(norm b)`.
+  const words = src.split(/[^\w.\/-]+/);
+  const inert = !words.some(w => RUNNERS.has(w) || WRAPPERS.has(w) || w === "gh" || w === "exec" || w === "eval");
+  // An unread header would make a function name the head of an expansion, which reads as an unreadable word.
+  if (!inert && /(^|[^|])\|(?!\|)/.test(src)) return false;
+  // A body that runs an expansion (`f() { $1; }; cat <(f $X)`) runs what its caller passes: a call inside `<( )` is not followed, so that line stays unread.
+  if (inert && commands.some(ws => { for (let d = functionDefinition(ws); d; d = functionDefinition(d.body)) { if (d.body[callHead(d.body)]?.meta) return true; } return false; })) return false;
   // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
-  if (/[()]/.test(src.replace(/\(\s*\)/g, ""))) return false;
+  const parens = inert ? src.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : src;
+  if (/[()]/.test(parens.replace(/\(\s*\)/g, ""))) return false;
   for (const words of commands) {
     const at = callHead(words);
     if (words[at]?.quoted) return false;
@@ -958,7 +1000,8 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
  * `eval "$(ssh-agent -s)"` and `cat file | sh` stay `none`.
  */
 const PRINT_STAGE = /(?:^|[\s;&|(`{/\\'"])(?:printf|echo|print)(?=[\s;&|)`}'"]|$)/;
-const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|csh|tcsh|yash|eval|source)(?=[\s;&|)`}'"]|$)|(?:^|[;&|\n(`{])\s?\.\s/;
+const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|csh|tcsh|yash|eval|source)(?=[\s;&|)`}'"]|$)/;
+const DOT_SOURCE = /(?:^|[;&|\n(`{]|\b(?:then|do|else|elif|if|while|until)\b)\s*\.\s/;
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {
@@ -988,10 +1031,27 @@ function commandWords(words: ShellWord[]): ShellWord[] {
  * Returns the line with the inert statements cut out.
  */
 function withoutInertPrints(raw: string): string {
+  return cutStatements(raw, (s, ctx) => {
+    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    const { words, head, at } = ctx.read(s);
+    if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
+    // `printf -v VAR` stores its output: a `-v` word, however quoted, and an expansion in the option position, could be one.
+    if (words.slice(at + 1).some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-")) return false;
+    return !(head.text !== "echo" && words[at + 1]?.meta);
+  });
+}
+
+type Stmt = { start: number; end: number; bare: string; subst: boolean; pipeBefore: boolean; pipeAfter: boolean };
+type StmtWords = { words: ShellWord[]; head: ShellWord | undefined; at: number };
+
+/**
+ * The line with every statement `cuttable` accepts replaced by a space, or the
+ * line as it is when its statements cannot be listed (a heredoc, an open quote,
+ * a group closed into a pipe or a redirect, an `exec` that rewires output).
+ * `ctx.read` gives a statement's command words and the index of its head.
+ */
+function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }) => boolean): string {
   if (raw.includes("<<")) return raw;
-  // An `exec` with a redirect rewires every later print (`exec > >(bash); printf …`): keep them all.
-  if (/\bexec\b[^;&|\n]*[<>]/.test(raw)) return raw;
-  type Stmt = { start: number; end: number; bare: string; subst: boolean; pipeBefore: boolean; pipeAfter: boolean };
   const stmts: Stmt[] = [];
   let cur: Stmt = { start: 0, end: 0, bare: "", subst: false, pipeBefore: false, pipeAfter: false };
   let quote = "";
@@ -1032,25 +1092,52 @@ function withoutInertPrints(raw: string): string {
   // A closer ends a group, subshell or loop: a `)` or `}` anywhere in a statement's bare text (`(printf x; cat) | sh`), or a `done`, `fi`, `esac` word.
   const closer = (s: Stmt) => /[})]|(?:^|\s)(?:done|fi|esac)\b/.test(s.bare);
   if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
-  const inert = (s: Stmt): boolean => {
-    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+  // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
+  // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
+  // `exec>x` has its redirect glued to it, and `ex\ec` spells it with an escape: both are read.
+  if (stmts.some(s => (/(?:^|[\s({`])exec(?=[\s<>&|;)]|$)/.test(s.bare) || /^[\s({`]*exec(?=[\s<>&|;)]|$)/.test(raw.slice(s.start, s.end).replace(/[\\"']/g, ""))) &&(s.subst || /[<>]/.test(s.bare)))) return raw;
+  // Each statement is tokenised once: a cut that looks at every other statement per print would be quadratic.
+  const memo = new Map<Stmt, StmtWords>();
+  const read = (s: Stmt): StmtWords => {
+    const seen = memo.get(s);
+    if (seen) return seen;
     const words = commandProper((tokenizeShell(raw.slice(s.start, s.end), true) ?? []).flat());
-    let i = 0;
-    while (i < words.length && !words[i].meta && (SHELL_KEYWORDS.has(words[i].text) || ASSIGNMENT.test(words[i].text))) i++;
-    const head = words[i];
-    if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
-    // `printf -v VAR` stores its output: a `-v` word, however quoted, and an expansion in the option position, could be one.
-    if (words.slice(i + 1).some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-")) return false;
-    return !(head.text !== "echo" && words[i + 1]?.meta);
+    let at = 0;
+    while (at < words.length && !words[at].meta && (SHELL_KEYWORDS.has(words[at].text) || ASSIGNMENT.test(words[at].text))) at++;
+    const result = { words, head: words[at], at };
+    memo.set(s, result);
+    return result;
   };
+  const ctx = { read, all: stmts };
   let out = "";
-  let at = 0;
+  let from = 0;
   for (const s of stmts) {
-    if (!inert(s)) continue;
-    out += raw.slice(at, s.start) + " ";
-    at = s.end;
+    if (!cuttable(s, ctx)) continue;
+    out += raw.slice(from, s.start) + " ";
+    from = s.end;
   }
-  return out + raw.slice(at);
+  return out + raw.slice(from);
+}
+
+/** The text with the contents of its single-quoted strings removed: a jq or perl program is one argument, not shell syntax. */
+function blankSingleQuoted(raw: string): string {
+  let out = "";
+  let dq = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "\\") { out += c + (raw[i + 1] ?? ""); i++; continue; }
+    if (c === '"') dq = !dq;
+    if (c === "'" && !dq) {
+      const j = raw.indexOf("'", i + 1);
+      if (j < 0) { out += raw.slice(i); break; }
+      // A quoted `.` is a command word (`'.' /dev/stdin` sources), never a program: keep it.
+      out += raw.slice(i + 1, j) === "." ? "'.'" : "''";
+      i = j;
+      continue;
+    }
+    out += c;
+  }
+  return out;
 }
 
 function runsBuiltText(text: string): boolean {
@@ -1059,6 +1146,8 @@ function runsBuiltText(text: string): boolean {
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
   if (TEXT_RUNNER.test(flat)) return true;
+  // `source` spelled `.` is read outside single quotes: `jq 'select(. as $x | …)'` holds a jq dot, not a sourcing one (#4810).
+  if (DOT_SOURCE.test(blankSingleQuoted(raw).replace(/["'\\]/g, ""))) return true;
   return (tokenizeShell(raw, true) ?? []).some(cmd => {
     const words = commandWords([...cmd]);
     let i = 0;
