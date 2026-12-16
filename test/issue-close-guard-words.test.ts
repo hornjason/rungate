@@ -1075,6 +1075,13 @@ describe("#4794: a command that closes nothing reads none", () => {
     ["a gh api whose substitution holds a close", `n=$(gh api repos/o/r/issues/$(${CLOSE} 5 -R o/r))`],
     ["a gh api whose substitution holds a spelled close", `n=$(gh api repos/o/r/issues/$(gh iss$V close 5))`],
     ["a gh api piped to a close", `n=$(gh api repos/o/r/issues/$(cat x) | ${CLOSE} 5)`],
+    // ai-review round 2: a subshell closes mid-statement, an expansion head after `do`, a shell the runner list lacked.
+    ["a subshell whose paren ends a later statement, piped to sh", `(printf 'gh iss%s close 5' ue; cat) | sh`],
+    ["a subshell ending on true, piped to sh", `(printf 'gh iss%s close 5' ue; true) | sh`],
+    ["a subshell of an echo piped to a while-read loop", `(echo gh issue close 5; true) | while read c; do $c; done`],
+    ["a subshell ending on true, redirected, then the file run", `(printf 'gh iss%s close 5' ue; true) > /tmp/x; sh /tmp/x`],
+    ["an expansion wrapper after do", `for V in close; do $W gh issue $V 23; done`],
+    ["an echoed close piped to fish", `echo gh issu\\e close 5 | fish`],
     // The pre-PR review's bypasses: each read none before the fix.
     ["a printf whose single-quoted text ends in a backslash, piped to bash", `printf 'gh issue c%se 5 -R o/r #\\' los | bash #'`],
     ["an echo of a trailing backslash piped to bash", `echo 'x\\' | bash #'`],

@@ -384,8 +384,18 @@ function wrappedCommands(words: ShellWord[]): ShellWord[][] {
   if (!WRAPPERS.has(baseOf(words[0]))) return out;
   // #4794: a shell keyword (`do`, `then`, `!`) takes no operands, so what follows it IS the command. Reading every expansion after it as a possible head refused `do jq 'a $b' "$f"`.
   if (!words[0].meta && SHELL_KEYWORDS.has(words[0].text)) {
-    return [...out, ...headCommands(words.slice(1)).flatMap(wrappedCommands)];
+    const rest = words.slice(1);
+    // An expansion head (`do $W gh issue $V 23`) may itself be a wrapper: scan what follows it for the wrapped gh, as before.
+    const viaExpansion = rest[0]?.meta && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
+    return [...out, ...viaExpansion, ...headCommands(rest).flatMap(wrappedCommands)];
   }
+  out.push(...wrappedViaExpansion(words));
+  return out;
+}
+
+/** Every word after the head that could start the wrapped command: the first literal `gh`, and each expansion that is no path. */
+function wrappedViaExpansion(words: ShellWord[]): ShellWord[][] {
+  const out: ShellWord[][] = [];
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
     if ((!w.meta && baseOf(w) === "gh") || (w.meta && !w.text.includes("/"))) out.push(words.slice(i));
@@ -946,7 +956,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
  * `eval "$(ssh-agent -s)"` and `cat file | sh` stay `none`.
  */
 const PRINT_STAGE = /(?:^|[\s;&|(`{/\\'"])(?:printf|echo|print)(?=[\s;&|)`}'"]|$)/;
-const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|eval|source)(?=[\s;&|)`}'"]|$)|(?:^|[;&|\n(`{])\s?\.\s/;
+const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|csh|tcsh|yash|eval|source)(?=[\s;&|)`}'"]|$)|(?:^|[;&|\n(`{])\s?\.\s/;
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {
@@ -1017,7 +1027,8 @@ function withoutInertPrints(raw: string): string {
   if (quote || paren > 0) return raw;
   cur.end = raw.length;
   stmts.push(cur);
-  const closer = (s: Stmt) => /^\s*(?:[})]|(?:done|fi|esac)\b)/.test(s.bare);
+  // A closer ends a group, subshell or loop: a `)` or `}` anywhere in a statement's bare text (`(printf x; cat) | sh`), or a `done`, `fi`, `esac` word.
+  const closer = (s: Stmt) => /[})]|(?:^|\s)(?:done|fi|esac)\b/.test(s.bare);
   if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
   const inert = (s: Stmt): boolean => {
     if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
