@@ -27,7 +27,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
-import { isAbsolute, join, relative, resolve } from "path";
+import { basename, isAbsolute, join, relative, resolve } from "path";
 
 /**
  * Directory names never descended into, wherever they appear.
@@ -272,7 +272,6 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
   for (const entry of entries) {
     const path = join(dir, entry);
     const isMarkdown = entry.endsWith(".md");
-    if (isMarkdown && isExcludedScanFile(entry)) continue;
     let isDir: boolean;
     try {
       isDir = statSync(path).isDirectory();
@@ -280,6 +279,7 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
       continue;
     }
     if (!isDir && !isMarkdown) continue;
+    if (!isDir && isExcludedScanFile(entry)) continue;
 
     const real = containedReal(st.rootReal, path);
     if (real === null) {
@@ -290,6 +290,9 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
       st.refused.push(real);
       continue;
     }
+    // The RESOLVED name too: a symlink `docs/map.md -> ../CODE-MAP.md` is
+    // the generated file under another name.
+    if (!isDir && isExcludedScanFile(basename(real))) continue;
     if (st.seen.has(real)) continue;
     st.seen.add(real);
     if (!isDir && st.files.length >= MAX_SCAN_FILES) { st.truncatedFiles++; continue; }
@@ -409,6 +412,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
       const path = join(projectPath, f);
       const real = containedReal(st.rootReal, path);
       if (real === null) { st.refused.push(path); continue; }
+      if (isExcludedScanFile(basename(real))) continue;
       if (st.seen.has(real)) continue;
       st.seen.add(real);
       // A name is not a file type. `walkMarkdown` asks `statSync` before it

@@ -9,7 +9,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
-import { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync } from "fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join, relative } from "path";
 import { planDocScan } from "../lib/doc-scan-targets";
@@ -59,6 +59,19 @@ describe("SC-1944: CODE-MAP.md is excluded from constraint sources", () => {
     const files = scanned();
     expect(files).toContain("CONTROL-MAP.md");
     expect(files.filter(f => f.toLowerCase().endsWith("code-map.md"))).toEqual([]);
+  });
+
+  test("a symlink to the map, under another name, is left out; a folder named like it is still walked", () => {
+    doc("CODE-MAP.md");
+    mkdirSync(join(root, "docs"), { recursive: true });
+    symlinkSync(join(root, "CODE-MAP.md"), join(root, "docs", "map.md"));
+    symlinkSync(join(root, "CODE-MAP.md"), join(root, "alias.md"));
+    doc("docs/CODE-MAP.md/inner.md");
+    const files = scanned();
+    expect(files).not.toContain("alias.md");
+    expect(files).not.toContain(join("docs", "map.md"));
+    expect(files).not.toContain("CODE-MAP.md");
+    expect(files).toContain(join("docs", "CODE-MAP.md", "inner.md"));
   });
 
   test("extractConstraints mines nothing from the map and still mines the control", async () => {

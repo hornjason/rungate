@@ -64,7 +64,7 @@
  * **AC-4 reads B1-B5 through `--only` since #4129.** Re-run on 2026-12-08 at
  * that change: B1, B2, B4 and B5 are red in AC-4, and B3 is not (AC-4 was never
  * its witness: the table names AC-2 and SC-1959). B1 and B2 now red it by
- * flipping the four, so the `missing` refusal never prints; B5 reds the
+ * flipping the ids (four then, three since #4748), so the `missing` refusal never prints; B5 reds the
  * positive half (the intent line is gone); B4 is the pre-#810 script, which has
  * no `--only` at all.
  *
