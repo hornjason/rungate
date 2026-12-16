@@ -856,7 +856,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
       if (cmd[0]?.meta && cmd.some((w, k) => k > 0 && !w.meta && (/^--(?:repo|reason|comment)(?:=|$)/.test(w.text)
         || (w.text === "-R" && /^[\w.-]+\/[\w.-]+$/.test(cmd[k + 1]?.text ?? ""))))) {
         let k = 1;
-        while (k < cmd.length && (/^-/.test(cmd[k].text))) k += /^(?:--(?:repo|reason|comment)|-R)$/.test(cmd[k].text) ? 2 : 1;
+        while (k < cmd.length && (/^-/.test(cmd[k].text))) k += /^(?:--(?:repo|reason|comment)|-R|-c|-r)$/.test(cmd[k].text) ? 2 : 1;
         if (k < cmd.length && /^(?:#?\d+|close|https?:\/\/\S+\/issues\/\d+)$/.test(cmd[k].text)) return true;
       }
       // A head that is a lookup of gh itself (`$(which gh) issue list`, `$(command -v gh)`) runs to the word that closes it; those words are its body, no arguments. Any other substitution head stays read as before (`$(cat x)`, `$(python3 gen.py) 5`).
@@ -1005,12 +1005,17 @@ function readsStdin(raw: ShellWord[]): boolean {
     if (!w.quoted && REDIRECT.test(w.text)) { if (REDIRECT_NEEDS_TARGET.test(w.text)) k++; continue; }
     if (!/^-./.test(w.text)) operands.push(w);
   }
-  if (SHELLS.has(base)) return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-");
+  if (SHELLS.has(base)) return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-") || operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0)$/.test(w.text));
   if (base === "." || base === "source") return operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0|-)$/.test(w.text));
   return false;
 }
 
 function runsBuiltText(command: string): boolean {
+  // A substitution's body is a command line of its own: a print piped into a stdin shell inside it runs.
+  for (const m of command.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) {
+    const body = m[1] ?? m[2];
+    if (body && body.length < command.length && runsBuiltText(body)) return true;
+  }
   const stages = commandStages(command).map(s => { const raw = stageWords(s.text); return { ...s, raw, cmd: stageCommand(raw) }; });
   // A print command that can spell a close: a format, an escape, an expansion, or a fragment of one. `echo hi | sh` builds none.
   const printer = (i: number) => PRINTERS.has(baseOf(stages[i].cmd[0])) && stages[i].cmd.slice(1).some(w => !/^-/.test(w.text) && /[%\\$`]|gh|iss|clo/i.test(w.text));
@@ -1021,9 +1026,10 @@ function runsBuiltText(command: string): boolean {
     const files = new Set<string>();
     // A file any stage from this one on writes: the text is in it by the time a later stage runs it.
     for (let j = i; j < stages.length; j++) {
-      const target = stages[j].text.match(/(?<![&\d])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
+      const target = stages[j].text.match(/(?<![&02-9])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
       const written = target?.[1] ?? target?.[2] ?? target?.[3];
       if (written) files.add(name(written));
+      if (baseOf(stages[j].cmd[0]) === "tee") for (const w of stages[j].cmd.slice(1)) if (!/^-/.test(w.text)) files.add(name(w.text));
     }
     // A variable a print command fills (`printf -v`), and a later pipe that starts from it, its file, or a here-string.
     const vars = new Set<string>();
@@ -1036,11 +1042,13 @@ function runsBuiltText(command: string): boolean {
       if (!stages[j].piped || !readsStdin(stages[j].raw)) continue;
       let h = j;
       while (h > i && stages[h].piped) h--;
-      if (h === i || startsFromText(h)) return true;
+      if (h === i) return true;
+      for (let m = h; m < j; m++) if (startsFromText(m)) return true;
     }
-    for (let j = i + 1; j < stages.length && stages[j].piped; j++) {
-      if (readsStdin(stages[j].raw)) return true;
-      if (baseOf(stages[j].cmd[0]) === "tee") for (const w of stages[j].cmd.slice(1)) if (!/^-/.test(w.text)) files.add(name(w.text));
+    for (let j = i + 1; j < stages.length; j++) {
+      if (stages[j].piped && readsStdin(stages[j].raw)) return true;
+      if (vars.size && readsStdin(stages[j].raw) && [...vars].some(v => new RegExp("<<<\\s*[\"']?\\$\\{?" + v + "\\b").test(stages[j].text))) return true;
+      if (!stages[j].piped && !vars.size) break;
     }
     for (let j = i + 1; j < stages.length && files.size; j++) {
       const read = stages[j].text.match(/<\s*(?!\()(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
