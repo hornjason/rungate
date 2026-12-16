@@ -639,9 +639,16 @@ function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
     for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) defs.set(d.name, (defs.get(d.name) ?? 0) + 1);
   }
   if (defs.size === 0) return true;
-  if (/\$\(|`|\$\{/.test(src) || /(^|[^|])\|(?!\|)/.test(src) || /\beval\b/.test(src)) return false;
+  if (/\$\(|`|\$\{/.test(src) || /\beval\b/.test(src)) return false;
+  // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
+  // `<( … )` / `>( … )` (no nesting) are read like any command's: `norm() { grep x "$1" | sort; }; diff <(norm a) <(norm b)`.
+  const words = src.split(/[^\w.\/-]+/);
+  const inert = !words.some(w => RUNNERS.has(w) || WRAPPERS.has(w) || w === "gh" || w === "exec" || w === "eval");
+  // An unread header would make a function name the head of an expansion, which reads as an unreadable word.
+  if (!inert && /(^|[^|])\|(?!\|)/.test(src)) return false;
   // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
-  if (/[()]/.test(src.replace(/\(\s*\)/g, ""))) return false;
+  const parens = inert ? src.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : src;
+  if (/[()]/.test(parens.replace(/\(\s*\)/g, ""))) return false;
   for (const words of commands) {
     const at = callHead(words);
     if (words[at]?.quoted) return false;
@@ -1119,7 +1126,16 @@ function withoutSearches(raw: string): string {
   if (!/\b(?:e|f)?grep\b|\brg\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
     // A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
-    if (s.subst || s.pipeBefore || s.pipeAfter || /[<>]/.test(s.bare)) return false;
+    // `2>/dev/null`, `2>&1` and `&>/dev/null` send the matches nowhere a shell reads; a pipe into `head`, `wc` and the like only counts them.
+    const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null|\d*>&\d+/g, " ");
+    if (s.subst || s.pipeBefore || /[<>]/.test(bare)) return false;
+    for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
+      const next = ctx.all[n + 1];
+      const { words: nextWords, head: nextHead } = ctx.read(next);
+      // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
+      if (next.subst || /[<>]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return false;
+      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--output/.test(w.text))) return false;
+    }
     const { words, head } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:grep|egrep|fgrep|rg)$/.test(head.text)) return false;
     // rg runs the command of `--pre` and of `--hostname-bin` (also with a value joined by `=` or an expansion).

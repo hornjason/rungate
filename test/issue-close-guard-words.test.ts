@@ -1135,7 +1135,8 @@ describe("#4735: a reach through a subshell, substitution, pipeline or runner he
  * controls are the shapes that must still refuse, and the mutations of this change are named there.
  */
 describe("#4810: a command that runs no close reads none", () => {
-  // The controls print a close split in two words, so only the run-the-printed-text reading can refuse them: the general detector sees no close in it.
+  // The data-file, grep and print controls below build `PR`, a close split in two words, so only the run-the-printed-text reading can
+  // refuse them: the general detector sees no close in it. The echo controls print the close whole and prove the pipe-to-runner reading.
   const PR = `printf 'gh issue c%se 5 -R o/r\\n' los`;
   test.each([
     ["B: a script and a data file named by tilde paths", `bun ~/scripts/vet.ts ~/.claude/projects/d/s.jsonl vet`],
@@ -1145,6 +1146,11 @@ describe("#4810: a command that runs no close reads none", () => {
     ["G: a jq program holding `(. as $x | ($n | …))`", `echo '["nuc-w1","nuc-w1-shepherd"]' | jq -r '. as $n | $n[] | select(. as $x | ($n | index($x + "-shepherd")) | not)'`],
     ["G: the minimal pair", `echo 1 | jq 'select(. as $x | ($x))'`],
     ["H: a grep for the words of a close", `grep -c '${CLOSE}' notes.txt`],
+    ["H: a grep with its errors sent to /dev/null", `grep -c '${CLOSE}' notes.txt 2>/dev/null`],
+    ["H: a recursive grep piped to head", `grep -rn '${CLOSE}' hooks | head -5`],
+    ["I: a function called in a process substitution", `f() { cat notes.txt; }; cat <(f)`],
+    ["I: two tsc outputs normalised by a function with a pipeline and escapes", `norm() { grep 'error TS' "$1" | sed -E 's/\\([0-9]+,[0-9]+\\)//' | sort; }; diff <(norm a) <(norm b)`],
+    ["I: a function called with arguments in two process substitutions", `f() { cat n; }; diff <(f a) <(f b)`],
     ["a rg for the words of a close", `rg -n '${CLOSE}' hooks`],
     ["#4803: a build loop with an echo, then bun -e", `for f in a.ts b.ts; do bun build --no-bundle $f > /dev/null || echo "BUILD FAIL $f"; done; bun -e 'console.log(1)'`],
     ["#4803: a cmp loop with an echo", `for f in a b; do cmp -s x/$f y/$f || echo "DIFFERS $f"; done`],
@@ -1187,6 +1193,18 @@ describe("#4810: a command that runs no close reads none", () => {
     ["github-op named with no extension behind a directory expansion", `bun $DIR/github-op issue-update --issue 5 --repo o/r --state closed`],
     ["a rg --pre running a close", `rg --pre '${CLOSE} 5 -R o/r' x hooks`],
     ["a grep fed a here-string beside a close", `grep x <<< "a"; ${CLOSE} 5 -R o/r && echo done`],
+    ["a print written to a file run as bash -euo pipefail", `${PR} > /tmp/x; bash -euo pipefail /tmp/x`],
+    ["a print written to a file run by a variable directory", `${PR} > /tmp/x; D=/tmp; nohup bash $D/x`],
+    ["a print written to a file run by timeout and a quoted variable directory", `${PR} > /tmp/x; D=/tmp; timeout 5 sh "$D/x"`],
+    ["a print written to a file run inside bash -c with an expanded directory", `${PR} > /tmp/x; D=/tmp; bash -c "bash $D/x"`],
+    ["a print written to a file run inside bash -c by a positional parameter", `${PR} > /tmp/x; bash -c 'sh /tmp/$0' x`],
+    ["a print written to a file run through a tilde path with dot-dots", `${PR} > /tmp/x; sh ~/../../tmp/x`],
+    ["a print written to out.sh and run by its absolute path", `${PR} > out.sh && bash /home/agent/Projects/rungate/out.sh`],
+    ["a print written to a file run after a cd inside bash -c", `${PR} > /tmp/x; bash -c 'cd /tmp && sh x'`],
+    ["a print piped to a quoted-dot source", `${PR} | ( '.' /dev/stdin )`],
+    ["a print piped to bash", `${PR} | bash`],
+    ["a function called in a process substitution, piped to sh", `f() { cat n; }; cat <(f) | sh`],
+    ["a function running gh, called in a process substitution", `f() { gh "$@"; }; cat <(f issue close 5 -R o/r)`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
