@@ -774,7 +774,10 @@ const UNCLAIMED_RATCHET = 150;
 // 262 -> 263 (#4748): SC-1944 ticked by `sync-sc-status --only SC-1944` — the constraint scan
 // leaving a generated file out by name, which no registered pattern expresses;
 // test/doc-scan-code-map-excluded.test.ts names it.
-const CLAIMED_UNBINDABLE = 263;
+// 263 -> 264 (#4749): SC-1946 ticked by `sync-sc-status --only SC-1946` — two scaffolds of the golden
+// fixture writing byte-identical rules folders, which no registered pattern expresses;
+// test/scaffold-rules-idempotent.test.ts names it.
+const CLAIMED_UNBINDABLE = 264;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

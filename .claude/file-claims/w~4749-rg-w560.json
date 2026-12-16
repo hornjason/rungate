@@ -6,7 +6,8 @@
         "test/scaffold-rules-idempotent.test.ts",
         "test/rule-lifecycle-spec.test.ts",
         "test/sc-binding-split.test.ts",
-        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md"
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
+        "test/conformity-sc-binding.test.ts"
       ],
       "issue": 4749
     }
