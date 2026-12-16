@@ -11,7 +11,7 @@
  * None may return a different target.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
+import { dropQuotedHeredocBodies, parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
 
@@ -782,5 +782,17 @@ describe("#4714: text that builds no close reads none", () => {
 
   test("a quoted heredoc to bash that names a close is still read as that close", () => {
     expect(hook(`bash <<'EOF'\n${CLOSE} 6 -R o/r\nEOF`)).toEqual(one("6", "o/r"));
+  });
+
+  // The drop itself, read directly: a close the word reader cannot yet see must still reach it.
+  test.each([
+    ["an interpreter's body that spells a close in quotes", `python3 - <<'EOF'\nos.system("gh issue c''lose 6")\nEOF`],
+    ["a body written to a file that spells a close in capitals", `cat > f.sh <<'EOF'\nGH ISSUE CLOSE 6\nEOF`],
+    ["a tag the shell reads as longer", `cat <<'EOF'x\nnote $(x)\nEOF\nEOFx`],
+  ])("%s keeps its body", (_label, command) => {
+    expect(dropQuotedHeredocBodies(command)).toBe(command);
+  });
+  test("a body of plain data to an interpreter is still dropped", () => {
+    expect(dropQuotedHeredocBodies(`python3 - <<'EOF'\nprint('$(x) fix')\nEOF`)).not.toContain("print");
   });
 });
