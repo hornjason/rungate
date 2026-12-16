@@ -70,6 +70,7 @@ beforeAll(() => {
 
 afterAll(() => {
   if (SCRATCH) rmSync(SCRATCH, { recursive: true, force: true });
+  rmSync(MUTANT, { force: true });
 });
 
 /** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
@@ -97,7 +98,9 @@ test("#4802: setup removes a mutant a killed run left, and git never lists one",
   expect(existsSync(MUTANT), "a stale mutant from a killed run survived setup").toBe(false);
   // The mutant a run writes mid-test must not show in `git status`.
   writeFileSync(MUTANT, "// this run's mutant\n");
-  const status = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" }).stdout ?? "";
+  const gitStatus = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
+    const status = gitStatus.stdout;
   expect(status.split("\n").filter(l => l.includes(".tree-under-test-mutant"))).toEqual([]);
 });
 

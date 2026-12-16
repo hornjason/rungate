@@ -39,7 +39,7 @@
  * SIXTH of six. AC-2c is that row: four present paths and an absent one last.
  */
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -80,13 +80,21 @@ beforeAll(() => {
   sweepStaleMutants();
 });
 
+// Written at import, so removed even when every test is filtered out and no
+// beforeAll ran to sweep it. The sweep removes every file of this name shape,
+// so two runs in one checkout at once can delete each other's live mutant:
+// the other three files already share fixed names, and nobody runs two.
+afterAll(() => rmSync(STALE_PROBE, { force: true }));
+
 test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
   expect(existsSync(STALE_PROBE), "a stale mutant from a killed run survived setup").toBe(false);
   // A mutant this file writes mid-run must not show in `git status`.
   const fresh = join(ROOT, "lib", `zz-mutant-1544-${process.pid}-fresh.ts`);
   try {
     writeFileSync(fresh, "// this run's mutant\n");
-    const status = spawnSync("git", ["-C", ROOT, "status", "--porcelain"], { encoding: "utf-8" }).stdout ?? "";
+    const gitStatus = spawnSync("git", ["-C", ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
+    const status = gitStatus.stdout;
     expect(status.split("\n").filter(l => l.includes("zz-mutant-1544"))).toEqual([]);
   } finally {
     rmSync(fresh, { force: true });
