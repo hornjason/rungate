@@ -5,7 +5,8 @@
       "paths": [
         "lib/scaffold/ai-review-step.ts",
         ".github/workflows/ai-review.yml",
-        "test/ai-review-waiver-disarm.test.ts"
+        "test/ai-review-waiver-disarm.test.ts",
+        "test/ai-review-workflow-size.test.ts"
       ],
       "issue": 4789
     }
