@@ -1227,6 +1227,10 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a print and a sh in a subshell", `(${PR} > t; sh t)`],
     ["a print sourced after then", `${PR} > t.sh; if true; then . t.sh; fi`],
     ["a print sourced after two blanks", `${PR} > t.sh;  . t.sh`],
+    ["a quoted exec rewired into sh, then a print", `"exec" > >(sh); ${PR}`],
+    ["a print read by bash through a process substitution", `${PR} > t; bash <(cat t)`],
+    ["a print to a file named with an equals sign, read in a -c string", `${PR} > "a=b"; bash -c 'sh a=b'`],
+    ["github-op under another name running issue-update", `bun ~/x.ts issue-update --state closed --repo o/r --issue 5`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });

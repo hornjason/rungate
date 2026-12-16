@@ -583,9 +583,10 @@ function isOpScript(words: ShellWord[], i: number): boolean {
   // A `${…}` or `$(…)` span is one unknown (its own `/` hides nothing), and a name with no extension (`$DIR/github-op`) is unknown too.
   const base = withoutExpansionSpans(words[i].text).split("/").pop() ?? "";
   const nameIsExpansion = /[$`\0*?[{]/.test(base) || !/\.[A-Za-z0-9]+$/.test(base);
-  return words[i].text.endsWith("github-op.ts") || (words[i].meta && nameIsExpansion && (words[i + 1]?.text === "issue-update" ||
+  // The `issue-update` subcommand names github-op whatever the script is called (`bun ~/x.ts issue-update --state closed`).
+  return words[i].text.endsWith("github-op.ts") || (words[i].meta && (words[i + 1]?.text === "issue-update" ||
     // Script and subcommand both expansions: only as an argument of a script runner.
-    (words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
+    (nameIsExpansion && words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
 }
 
 /**
@@ -1094,7 +1095,7 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
   // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
   // `exec>x` has its redirect glued to it, and `ex\ec` spells it with an escape: both are read.
-  if (stmts.some(s => (/(?:^|[\s({`])exec(?=[\s<>&|;)]|$)/.test(s.bare) || /^[\s({`]*exec(?=[\s<>&|;)]|$)/.test(raw.slice(s.start, s.end).replace(/\\/g, ""))) &&(s.subst || /[<>]/.test(s.bare)))) return raw;
+  if (stmts.some(s => (/(?:^|[\s({`])exec(?=[\s<>&|;)]|$)/.test(s.bare) || /^[\s({`]*exec(?=[\s<>&|;)]|$)/.test(raw.slice(s.start, s.end).replace(/[\\"']/g, ""))) &&(s.subst || /[<>]/.test(s.bare)))) return raw;
   // Each statement is tokenised once: a cut that looks at every other statement per print would be quadratic.
   const memo = new Map<Stmt, StmtWords>();
   const read = (s: Stmt): StmtWords => {
@@ -1194,7 +1195,7 @@ function withoutDataFileWrites(raw: string): string {
       targets.push(normPath(target.text));
     }
     // A name with a blank is split by `names_in`: it can never match a use, so the print stays.
-    if (targets.length === 0 || targets.some(t => /\s/.test(t))) return false;
+    if (targets.length === 0 || targets.some(t => /[\s=;|&<>()"'`]/.test(t))) return false;
     // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
     const names = new Set(targets.map(t => posix.basename(t)));
     // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
@@ -1212,6 +1213,8 @@ function withoutDataFileWrites(raw: string): string {
         const rest = ws.slice(oat + 1);
         // `-c` text is a script of its own: any name it holds is a use.
         if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text))) { if (names_in(ws)) return false; continue; }
+        // A process substitution reads the file through another command (`bash <(cat t)`): the print stays.
+        if (rest.some(w => /^[<>]\(/.test(w.text))) return false;
         const script = scriptOperand(rest);
         if (names_in(ws.slice(0, oat))) return false;
         // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
