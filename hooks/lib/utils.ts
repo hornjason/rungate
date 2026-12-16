@@ -849,13 +849,34 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
     const headBase = head.split("/").pop() ?? "";
     if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
       let noun: string | undefined;
-      for (let i = 1; i < cmd.length; i++) {
+      // An expansion head may be `gh issue` or `gh issue close` (#4716): a tail
+      // that spells gh's own flags reads as gh's (`$X 5 --repo o/r`). `$EDITOR 5`
+      // and `$CC -c x.c` carry none of them (`-c` and `-r` are everyone's).
+      // The first tail word that is no flag and no flag's value must be gh's close argument (a number, `close`, an issue URL): `$GH pr list --repo o/r` and `$LS -R src/lib` are not.
+      if (cmd[0]?.meta && cmd.some((w, k) => k > 0 && !w.meta && (/^--(?:repo|reason|comment)(?:=|$)/.test(w.text)
+        || (w.text === "-R" && /^[\w.-]+\/[\w.-]+$/.test(cmd[k + 1]?.text ?? ""))))) {
+        let k = 1;
+        while (k < cmd.length && (/^-/.test(cmd[k].text))) k += /^(?:--(?:repo|reason|comment)|-R|-c|-r)$/.test(cmd[k].text) ? 2 : 1;
+        if (k < cmd.length && /^(?:#?\d+|close|https?:\/\/\S+\/issues\/\d+)$/.test(cmd[k].text)) return true;
+      }
+      // A head that is a lookup of gh itself (`$(which gh) issue list`, `$(command -v gh)`) runs to the word that closes it; those words are its body, no arguments. Any other substitution head stays read as before (`$(cat x)`, `$(python3 gen.py) 5`).
+      let first = 1;
+      if (cmd[0]?.meta && cmd[0].parens > 0 && /^\$\((?:which|command)$/.test(cmd[0].text)) {
+        let depth = cmd[0].parens;
+        let end = 1;
+        while (depth > 0 && end < cmd.length) depth += cmd[end++].parens;
+        const body = [cmd[0].text.slice(2), ...cmd.slice(1, end).map(w => w.text.replace(/\)$/, ""))];
+        if (depth === 0 && /^(?:which gh|command -v gh)$/.test(body.join(" "))) first = end;
+      }
+      for (let i = first; i < cmd.length; i++) {
         const f = readGhFlag(cmd, i);
         if (f === "help" || (f && "bad" in f)) continue;
         if (f) { i = f.next; continue; }
         if (noun === undefined) {
           if (cmd[i].meta) return true;
           noun = cmd[i].text;
+          // `$X close 5`: the verb sits in the noun slot after an expansion head.
+          if (cmd[0]?.meta && noun === "close") return true;
           continue;
         }
         if (noun === "issue" && cmd[i].meta) return true;
@@ -866,6 +887,50 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
   // github-op's --state (or any value) supplied by an expansion, quoted or not.
   // The subcommand slot an expansion (`github-op.ts $SUB --state closed`) is read too.
   return words.some((_, i) => isOpScript(words, i) && (words[i + 1]?.meta === true || (texts.includes("issue-update") && words.some(w => w.meta))));
+}
+
+/**
+ * #4716: one coarse rule for a close built as text and run. The detector reads
+ * what is typed; `printf 'gh iss%s close 5' ue | sh` holds no `close` until the
+ * shell runs it. A line reads `ambiguous` when it holds a print (`printf`,
+ * `echo`, `print`, in a stage or a `$(`/backtick substitution) and, anywhere on
+ * the same line, either a stage that runs text (`sh`, `bash`, `zsh`, `dash`,
+ * `ksh`, `eval`, `source`, `.`; `xargs … sh` holds one) or a stage whose head
+ * is an expansion (`$L`). No wrapper, redirect spelling or option value is read:
+ * a rule needing `&>`, `-o` or a parenthesis count is the old method again.
+ * No print on the line, no reading: `$(which gh) issue list`,
+ * `eval "$(ssh-agent -s)"` and `cat file | sh` stay `none`.
+ */
+const PRINT_STAGE = /(?:^|[\s;&|(`{/\\'"])(?:printf|echo|print)(?=[\s;&|)`}'"]|$)/;
+const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|eval|source)(?=[\s;&|)`}'"]|$)|(?:^|[;&|\n(`{])\s?\.\s/;
+
+/** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
+function stageWords(text: string): ShellWord[] {
+  const words = (tokenizeShell(text, true) ?? []).flat();
+  let i = 0;
+  while (i < words.length && ASSIGNMENT.test(words[i].text)) {
+    const w = words[i++];
+    let depth = w.parens;
+    while (depth > 0 && i < words.length) depth += words[i++].parens;
+    let ticks = (w.text.match(/`/g) ?? []).length;
+    while (ticks % 2 === 1 && i < words.length) ticks += (words[i++].text.match(/`/g) ?? []).length;
+  }
+  return commandProper(words.slice(i));
+}
+
+function runsBuiltText(raw: string): boolean {
+  // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
+  const flat = raw.replace(/["'\\]/g, "");
+  if (!PRINT_STAGE.test(flat)) return false;
+  if (TEXT_RUNNER.test(flat)) return true;
+  return raw.split(/[;&|\n]+/).some(stage => {
+    const words = stageWords(stage);
+    let i = 0;
+    while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
+    const head = words[i];
+    if (head && !head.meta && WRAPPERS.has(baseOf(head))) { const wrapped = words.slice(i + 1).find(w => !/^-/.test(w.text) && w.text !== "{}" && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text)); return !!wrapped?.meta && !wrapped.text.includes("/"); }
+    return !!head?.meta && (!head.text.includes("/") || /[$`]/.test(baseOf(head)));
+  });
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
@@ -1124,6 +1189,8 @@ function isInertCatHeredoc(command: string): boolean {
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   if (isInertCatHeredoc(command)) return { kind: "none" };
   command = blankProseArguments(command);
+  // A close built as text and run holds no close to detect (#4716).
+  if (runsBuiltText(command)) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned
