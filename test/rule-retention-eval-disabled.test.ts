@@ -9,8 +9,8 @@
  *   1. no module that decides or acts on retention reaches an eval module at
  *      runtime, by static or dynamic import, read by PARSING imports and
  *      never by a text search (`test/helpers/import-specifiers.ts`);
- *   2. an eval reading planted on disk, failing every candidate by hash and by
- *      source, moves nothing the real `extractConstraints` keeps or promotes.
+ *   2. an eval reading planted on disk, failing every candidate by hash, by
+ *      source and by SC id, moves nothing the real `extractConstraints` keeps or promotes.
  *      This catches a module that reads the cache by path without importing it.
  *
  * Both are preceded by controls, since a walk that stops short and an
@@ -29,6 +29,7 @@ import { join, resolve } from "path";
 import { extractConstraints } from "../scripts/extract-constraints";
 import { behavioralCachePath, type BehavioralCache } from "../lib/behavioral-cache";
 import { parseImports } from "./helpers/import-specifiers";
+import { readImports } from "../lib/package-build";
 
 setDefaultTimeout(30_000);
 
@@ -51,7 +52,7 @@ const RETENTION_MODULES = [
 ] as const;
 
 function fileOf(modulePath: string): string | null {
-  for (const ext of [".ts", ".tsx", ".js", ".mjs"]) {
+  for (const ext of [".ts", ".tsx", ".js", ".mjs", ".cjs", "/index.ts", "/index.js"]) {
     const p = join(REPO, modulePath + ext);
     if (existsSync(p)) return modulePath + ext;
   }
@@ -71,10 +72,17 @@ function runtimeClosure(entry: string): Map<string, string> {
     const mod = queue.shift()!;
     const file = fileOf(mod);
     if (!file) throw new Error(`UNMEASURED: no source file for ${mod}`);
-    const imports = parseImports(readFileSync(join(REPO, file), "utf-8"), file);
+    const source = readFileSync(join(REPO, file), "utf-8");
+    // An import( or require( whose specifier is not a plain literal cannot be walked: UNMEASURED, never "no import".
+    const unread = readImports(source).unread;
+    if (unread > 0) throw new Error(`UNMEASURED: ${file} has ${unread} import or require call(s) with a non-literal specifier`);
+    const imports = parseImports(source, file);
     for (const imp of imports) {
       if (imp.typeOnly || imp.resolved === null || reached.has(imp.resolved)) continue;
-      if (!fileOf(imp.resolved)) continue; // a json or asset, not a module
+      if (!fileOf(imp.resolved)) {
+        if (/\.(json|txt|md)$/.test(imp.specifier)) continue; // a data file, not a module
+        throw new Error(`UNMEASURED: ${file} imports ${imp.specifier}, which resolves to no source file`);
+      }
       reached.set(imp.resolved, mod);
       queue.push(imp.resolved);
     }
@@ -168,6 +176,8 @@ describe("SC-1942: eval-gated retention is disabled, by reading", () => {
       cache[c.hash] = failing;
       cache[c.source] = failing;
     }
+    // The cache is documented as keyed by SC id: fail every id a reader could ask for.
+    for (let n = 1; n <= 4000; n++) cache[`SC-${n}`] = failing;
     mkdirSync(join(dir, ".rungate"), { recursive: true });
     writeFileSync(behavioralCachePath(dir), JSON.stringify(cache));
 
