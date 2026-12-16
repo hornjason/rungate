@@ -672,7 +672,9 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate ai-review-reply --repo <owner/name> --pr <n> (--list | --thread <id> " +
       "--word <Fixed|Wrong|Intentional|Unimportant> --reason <text> [--population <N>,<M> --search <text>]), or " +
       "--thread <id> --word Intentional --split <N> [--key <position|digest>] --reason <text> for a finding a Decisions ruling split into open issue #N " +
-      "(--key names which finding of a shared thread it split), or " +
+      "(--key names which finding of a shared thread it split: use it when --list prints indented choice lines under the thread; " +
+      "--population <N>,<M> --search <text> goes with a finding that names a defect at M of N sites, the search being how to count them again; " +
+      "a plain Fixed, Wrong or Unimportant answers the whole thread and takes no --key or --split), or " +
       "--thread <id> --again --word <Fixed|Wrong|Intentional|Unimportant> --reason <text> for one more reply on a thread that is answered and still open",
   },
   // #4187: run by the generated `ai-review` job in a consumer's repository,

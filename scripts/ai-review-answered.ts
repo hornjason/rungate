@@ -93,7 +93,8 @@ function parseArgs(argv: string[]): Args | { error: string } {
 }
 
 function gh(args: string[]) {
-  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024 });
+  // #4792: gh 2.106 prints a `hint:` block on stderr unless this is set; an explicit env, since Bun does not hand a late process.env write to a child.
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 256 * 1024 * 1024, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
 }
 
 const THREADS_QUERY =
