@@ -106,12 +106,43 @@ export const REFUSE_EXIT = 1;
  */
 export const WAIVED_REVIEW_LABEL = "ai-review-override";
 
+/**
+ * The facts that open the land route for a labelled pull request (CRC-N9, ADR-052
+ * Amendment A4), each one a reading that either holds or names why it does not:
+ *
+ * - `findings` (A2): every blocking finding on the head is main's code and carries
+ *   an accepted Decisions ruling. No reader of it exists yet: `scripts/ai-review-waiver.ts`
+ *   does not pass `decideWaiver` the merge-base reading, so `main` supplies it
+ *   as unmeasured and the route stays shut until a later row builds one.
+ * - `premerge` (A3): `readPremergeRun`'s verdict on the latest Ops comment.
+ *
+ * A reading nobody passed is a reading nobody took, and it refuses.
+ */
+export type LandFact = { ok: true } | { ok: false; reason: string };
+export type LandFacts = { findings?: LandFact; premerge?: LandFact };
+export type LandReading = { ok: true } | { ok: false; reasons: string[] };
+
+/** Both facts hold, or every one that does not is named. The one place the land route opens. */
+export function landClearance(facts: LandFacts): LandReading {
+  const reasons: string[] = [];
+  const need: Array<[string, LandFact | undefined]> = [
+    ["every blocking finding is main's code with a ruling (A2)", facts.findings],
+    ["the latest Ops pre-merge comment is a fresh pass (A3)", facts.premerge],
+  ];
+  for (const [what, fact] of need) {
+    if (fact === undefined) reasons.push(`${what}: not read`);
+    else if (!fact.ok) reasons.push(`${what}: ${fact.reason}`);
+  }
+  return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
+}
+
 export type Reading =
   /** The branch holds exactly the head the pull request reports. Armable. */
   | "CLEAR"
   /**
    * OPEN and labelled `WAIVED_REVIEW_LABEL`: nothing automated has read it, so
-   * it is never armed. A person merges it by hand, pinned via `--by-hand`
+   * it is not armed, unless the land route's facts both hold (`landClearance`,
+   * CRC-N9). Otherwise a person merges it by hand, pinned via `--by-hand`
    * (#1571, CRC-F6).
    */
   | "WAIVED_REVIEW"
@@ -160,6 +191,12 @@ export interface RefInputs {
    * none to give (#1571).
    */
   labels?: string[];
+  /**
+   * `landClearance`'s reading, taken by the caller for a labelled pull request
+   * only. Absent = the route was not asked, which keeps the labelled pull
+   * request at `WAIVED_REVIEW` as before (CRC-N9, ADR-052 Amendment A4).
+   */
+  land?: LandReading;
 }
 
 /**
@@ -279,13 +316,19 @@ export function mergeRefReading(input: RefInputs): RefVerdict {
   // landed, not who may land it, so only an OPEN pull request is asked. AFTER
   // the staleness comparison, so `--by-hand` is never handed a head the branch
   // has moved past (review, #2286).
-  if ((input.labels ?? []).includes(WAIVED_REVIEW_LABEL)) {
+  // CRC-N9 (ADR-052 Amendment A4): the one exception is a pull request whose
+  // every blocking finding is main's code with a ruling AND whose latest Ops
+  // comment is a fresh pass. `land.ok` is true only then.
+  if ((input.labels ?? []).includes(WAIVED_REVIEW_LABEL) && input.land?.ok !== true) {
     return {
       reading: "WAIVED_REVIEW",
       detail:
         `the pull request carries '${WAIVED_REVIEW_LABEL}': its AI review was waived, so nothing automated has read it, ` +
         `and auto-merge is never armed on it. A person reads the diff and merges by hand: ` +
-        `\`--by-hand\` prints the head to pin with \`gh pr merge --squash --match-head-commit\` (no \`--auto\`).`,
+        `\`--by-hand\` prints the head to pin with \`gh pr merge --squash --match-head-commit\` (no \`--auto\`).` +
+        (input.land !== undefined && !input.land.ok
+          ? ` The land route (ADR-052 Amendment A) is shut: ${input.land.reasons.join("; ")}.`
+          : ""),
     };
   }
 
@@ -555,13 +598,20 @@ export function timeoutReading(raw: string | undefined): TimeoutReading {
   return { ok: true, ms };
 }
 
-function run(cmd: string[], timeoutMs: number): { out: string; ok: boolean; timedOut: boolean } {
-  const r = Bun.spawnSync(cmd, {
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-  });
+function run(cmd: string[], timeoutMs: number, stdin?: string): { out: string; ok: boolean; timedOut: boolean } {
+  let r: ReturnType<typeof Bun.spawnSync>;
+  try {
+    r = Bun.spawnSync(cmd, {
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(stdin === undefined ? {} : { stdin: new TextEncoder().encode(stdin) }),
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+    });
+  } catch {
+    // A command that cannot be started (an oversized argument, a missing binary) is a reading that failed, never an uncaught throw.
+    return { out: "", ok: false, timedOut: false };
+  }
   // A killed process reports a signal and no exit code. That is a different
   // fact from a command that ran and failed, and the caller says so — "it
   // did not succeed" sends somebody looking for the wrong thing.
@@ -613,6 +663,83 @@ function breakerFloor(
   } catch {
     return null;
   }
+}
+
+/**
+ * A2, every blocking finding is main's code with a ruling. Nothing reads it yet:
+ * the waiver script gathers the ledger, blobs and ruling, but does not hand
+ * `decideWaiver` a merge-base reading, and no other row of ADR-052 Amendment A
+ * produces one. Unmeasured, so the route stays shut; never a guess.
+ */
+function findingsFact(): LandFact {
+  return {
+    ok: false,
+    reason: "UNMEASURED: no reader of the merge-base reading of the findings exists yet (scripts/ai-review-waiver.ts does not pass it to decideWaiver)",
+  };
+}
+
+/** The subprocess body: `readPremergeRun` over the comments and shas handed in as JSON. */
+const PREMERGE_READER =
+  "const m = await import(process.argv[1]);" +
+  "const a = JSON.parse(await Bun.stdin.text());" +
+  "console.log(JSON.stringify(m.readPremergeRun(a.comments, a.ctx)));";
+
+/**
+ * A3, the latest Ops pre-merge comment, read by `lib/ai-review-premerge-run.ts`
+ * (spawned, like the breaker, so this file stays import-free). The pull
+ * request's comments and main's tip are read live; one that cannot be read is
+ * passed on as unread and the reader refuses it as unmeasured.
+ */
+function premergeFact(
+  repo: string | undefined,
+  pr: string,
+  head: string | undefined,
+  base: string | undefined,
+  remote: string,
+  timeoutMs: number,
+): LandFact {
+  const lib = Bun.fileURLToPath(new URL("../lib/ai-review-premerge-run.ts", import.meta.url));
+  const listed = repo
+    ? run(["gh", "api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`], timeoutMs)
+    : { out: "", ok: false, timedOut: false };
+  let comments: unknown[] | null = null;
+  if (listed.ok) {
+    try {
+      const pages: unknown = JSON.parse(listed.out);
+      if (Array.isArray(pages) && pages.every(Array.isArray)) comments = (pages as unknown[][]).flat();
+    } catch {
+      comments = null;
+    }
+  }
+  if (comments === null) {
+    return { ok: false, reason: `UNMEASURED: the pull request's comments could not be listed, so no Ops pre-merge comment was read` };
+  }
+  const mapped = comments.map((c) => {
+    const x = (c ?? {}) as { id?: number; user?: { login?: string } | null; body?: string; created_at?: string; updated_at?: string };
+    return {
+      id: x.id ?? null,
+      author: x.user?.login ?? null,
+      body: String(x.body ?? ""),
+      createdAt: String(x.created_at ?? ""),
+      updatedAt: String(x.updated_at ?? ""),
+    };
+  });
+  const tip = base ? run(["git", "ls-remote", remote, `refs/heads/${base}`], timeoutMs) : { out: "", ok: false, timedOut: false };
+  const mainTip = tip.ok && tip.out !== "" ? tip.out.split(/\s+/)[0] : null;
+  const r = run(
+    ["bun", "-e", PREMERGE_READER, lib],
+    Math.max(timeoutMs, 120_000),
+    // On stdin, not argv: a long comment list over the argument limit would not start the reader.
+    JSON.stringify({ comments: mapped, ctx: { head: head ?? null, mainTip } }),
+  );
+  try {
+    const v = JSON.parse(r.out) as { ok?: boolean; field?: string; kind?: string; reason?: string };
+    if (v.ok === true) return { ok: true };
+    if (v.ok === false) return { ok: false, reason: `\`${v.field}\` ${v.kind}: ${v.reason}` };
+  } catch {
+    // falls through to unmeasured
+  }
+  return { ok: false, reason: "UNMEASURED: lib/ai-review-premerge-run.ts returned nothing readable" };
 }
 
 export function main(argv: string[]): number {
@@ -719,7 +846,18 @@ export function main(argv: string[]): number {
   // #1909's review found.
   const remoteHead = ls.ok && ls.out !== "" ? ls.out.split(/\s+/)[0] : undefined;
 
+  // CRC-N9 (ADR-052 Amendment A4): the land route is asked only where a pin
+  // could be printed for a labelled, open pull request.
+  const land =
+    mode === "arming" && pj.state === "OPEN" && labels.includes(WAIVED_REVIEW_LABEL)
+      ? landClearance({
+          findings: findingsFact(),
+          premerge: premergeFact(repo ?? expected, pr, pj.headRefOid, pj.baseRefName, remote, timeoutMs),
+        })
+      : undefined;
+
   const verdict = mergeRefReading({
+    land,
     prState: pj.state,
     prHead: pj.headRefOid,
     remoteRead: ls.ok,
