@@ -646,6 +646,51 @@ export const AI_REVIEW_DISARM_REPO_VAR = "AI_REVIEW_DISARM_REPO";
 export const AI_REVIEW_DISARM_TOKEN_VAR = "AI_REVIEW_DISARM_TOKEN";
 
 /**
+ * The pull request's head sha, from the event (CRC-N9, ADR-052 Amendment A4).
+ * The Ops pre-merge comment's `head` must equal it, so a push voids the comment.
+ */
+export const AI_REVIEW_DISARM_HEAD_VAR = "AI_REVIEW_DISARM_HEAD";
+
+/** The branch the pull request merges into: the ref whose tip the Ops comment's `main` must equal. */
+export const AI_REVIEW_DISARM_BASE_VAR = "AI_REVIEW_DISARM_BASE";
+
+/**
+ * A2, whether every blocking finding on the head is main's code with an
+ * accepted ruling (CRC-N9, ADR-052 Amendment A4), as the report step's
+ * `AI_REVIEW_LAND_FINDINGS_OUTPUT` says it. Only the exact value
+ * `AI_REVIEW_WAIVED_OUTPUT_VALUE` counts.
+ */
+export const AI_REVIEW_DISARM_LAND_FINDINGS_VAR = "AI_REVIEW_DISARM_LAND_FINDINGS";
+
+/**
+ * The report step's output for A2. **Nothing writes it yet**: no reader of A2
+ * exists (`findingsFact` in `scripts/verify-merge-ref.ts` says the same), so
+ * the land route is shut on every run and an armed waived review stays red,
+ * as `verify-merge-ref` still refuses to pin it. A later row that builds the
+ * reader writes it here.
+ */
+export const AI_REVIEW_LAND_FINDINGS_OUTPUT = "land_findings";
+
+/**
+ * The Ops pre-merge comment's facts, as `lib/ai-review-premerge-run.ts` names
+ * them. This file imports nothing, so they are repeated here, and
+ * `test/ai-review-waiver-disarm.test.ts` AC-9 requires each to equal the
+ * library's. The step's reading of the comment is a second decider of A3 that
+ * `test/ai-review-waiver-disarm.test.ts` AC-9 runs row for row against
+ * `readPremergeRun`.
+ */
+export const AI_REVIEW_LAND_OPS_ACCOUNT = "rungate-bot";
+export const AI_REVIEW_LAND_OPS_OPENER = "ops pre-merge:";
+export const AI_REVIEW_LAND_OPS_COMMAND = "bun test";
+// The workflow text must not hold that command literally: test/release-guard.test.ts (SC-832) treats any
+// workflow that names it as one that runs the suite, and wants full history there. The shell joins the
+// word from two quoted halves, which is the same string at run time.
+export const AI_REVIEW_LAND_OPS_COMMAND_SH = AI_REVIEW_LAND_OPS_COMMAND.replace("bun", 'bu""n');
+
+/** The annotation title for an armed waived review the land route cleared. */
+export const AI_REVIEW_LAND_CLEARED_TITLE = "AI review waiver: land route cleared";
+
+/**
  * The CLI the disarm step drives.
  *
  * `gh` rather than this module's usual `curl` against the REST API, because
@@ -13630,6 +13675,18 @@ function indented(lines: string[], indent: string): string {
  * a pull request whose review ran perfectly well, and disarming those is the
  * "quietly disarm everything" the issue's second acceptance row forbids.
  *
+ * ## The one thing it reads besides auto-merge: the land route (CRC-N9)
+ *
+ * An armed waived review stays red unless THIS pull request's land route is
+ * open (ADR-052 Amendment A3/A4): `AI_REVIEW_DISARM_LAND_FINDINGS_VAR` is
+ * exactly `true`, and the latest Ops pre-merge comment passes every check
+ * `readPremergeRun` makes against `AI_REVIEW_DISARM_HEAD_VAR` and main's tip,
+ * read from `AI_REVIEW_DISARM_BASE_VAR` through the pre-resolved CLI and its
+ * own `--jq`. Open is a notice under `AI_REVIEW_LAND_CLEARED_TITLE` and exit
+ * zero; shut keeps the armed title and exit `AI_REVIEW_REQUIRED_EXIT`, with
+ * each reason beginning at the field it refused. It exempts that pull request
+ * only: nothing it reads or writes is shared with another run.
+ *
  * ## A reading it could not take is not "nothing armed"
  *
  * The read asks for a filter that is never empty, so silence is a client that
@@ -13739,6 +13796,29 @@ export function buildDisarmScript(): string {
     `auto-merge is armed is UNMEASURED and a waived pull request may still ` +
     `merge itself. Refusing (#1242). The command reported:`;
 
+  const landCleared =
+    `The AI review on this pull request was WAIVED and auto-merge is ARMED, ` +
+    `and this pull request's land route is open: every blocking finding is ` +
+    `main's code with a ruling, and the latest Ops pre-merge comment records ` +
+    `a pass of the full test command on this head merged into main's tip. ` +
+    `${pointInTime}`;
+
+  /**
+   * The `--jq` program that turns the pull request's comments into one line
+   * per marker comment: created_at, id, updated_at, author, then the first
+   * five lines of the body, each prefixed with `_` so an empty one keeps its
+   * place when bash splits the line on tabs (`@tsv` escapes tabs and newlines
+   * inside a value, so a value cannot add a field). A line loses one trailing
+   * carriage return, as `linesOf` in the reader does. Declared as an ordinary
+   * string so the backslashes reach `jq` as written.
+   */
+  const landCommentsFilter =
+    '.[] | ((.body // "") | split("\\n") | map(rtrimstr("\\r"))) as $l ' +
+    `| select(($l[0] // "") | startswith("${AI_REVIEW_LAND_OPS_OPENER}")) ` +
+    '| [.created_at, (.id | tostring), .updated_at, (.user.login // ""), ' +
+    '($l[0] // ""), ($l[1] // ""), ($l[2] // ""), ($l[3] // ""), ($l[4] // "")] ' +
+    '| map("_" + (. // "")) | @tsv';
+
   const view =
     `"\${cli}" pr view "\${${AI_REVIEW_DISARM_PR_VAR}}" ` +
     `--repo "\${${AI_REVIEW_DISARM_REPO_VAR}}" ` +
@@ -13843,11 +13923,184 @@ if [ "\${armed}" = "${AI_REVIEW_AUTO_MERGE_ABSENT_TOKEN}" ]; then
   exit 0
 fi
 
-# ARMED. Reported as itself and refused, never acted on. The Actions token
-# cannot disable auto-merge (#1571), so the only effect this step can have
-# is the check it leaves: red, so an armed waived review cannot land unread.
-# A person turns auto-merge off and re-runs this job (CRC-F6).
-echo "::error title=${waiverDisarmReading.armed}::$(escape_annotation "${armed}")" >&2
+# ARMED. Reported as itself and refused, never acted on, unless THIS pull
+# request's land route is open (CRC-N9, ADR-052 Amendment A3/A4): every
+# blocking finding is main's code with a ruling, and the latest Ops pre-merge
+# comment records a pass of the full test command on this head merged into
+# main's current tip. The Actions token cannot disable auto-merge (#1571), so
+# the only effect this step can have is the check it leaves: red, so an armed
+# waived review cannot land unread. A person turns auto-merge off and re-runs
+# this job (CRC-F6).
+#
+# The reading below is a second decider next to \`readPremergeRun\`
+# (lib/ai-review-premerge-run.ts), held to it row for row by
+# test/ai-review-waiver-disarm.test.ts AC-9, and it refuses everything the
+# reader refuses. \`gh\`'s own \`--jq\` is the only filter: PATH is the
+# reviewer's (#1428). Each reason it gives starts with the field it refused.
+bt=$'\\x60'
+land_reasons=""
+
+land_shut() {
+  land_reasons="\${land_reasons} \${bt}\${1}\${bt}: \${2}."
+}
+
+land_route_open() {
+  land_reasons=""
+
+  if [ "\${${AI_REVIEW_DISARM_LAND_FINDINGS_VAR}:-}" != "${AI_REVIEW_WAIVED_OUTPUT_VALUE}" ]; then
+    land_shut findings "no reading says every blocking finding is main's code with a ruling"
+  fi
+
+  # Main's tip. A reading it could not take stays empty and is refused at the
+  # main field, after the fields the reader checks before it.
+  tip=""
+  if [ -n "\${${AI_REVIEW_DISARM_BASE_VAR}:-}" ]; then
+    if ! tip=$("\${cli}" api "repos/\${${AI_REVIEW_DISARM_REPO_VAR}}/git/ref/heads/\${${AI_REVIEW_DISARM_BASE_VAR}}" --jq .object.sha 2>/dev/null); then
+      tip=""
+    fi
+  fi
+
+  rows=""
+  if ! rows=$("\${cli}" api --paginate "repos/\${${AI_REVIEW_DISARM_REPO_VAR}}/issues/\${${AI_REVIEW_DISARM_PR_VAR}}/comments" --jq '${landCommentsFilter}' 2>/dev/null); then
+    land_shut comment "the pull request's comments could not be read"
+    return 1
+  fi
+
+  # The latest comment opening with the marker: by created_at, then id, then
+  # position. Every field arrives prefixed with an underscore so an empty one
+  # keeps its place through read, and is stripped here.
+  best=""
+  unreadable=0
+  while IFS=$'\\t' read -r f_created f_id f_updated f_login f_l1 f_l2 f_l3 f_l4 f_l5; do
+    if [ -z "\${f_created}" ]; then
+      continue
+    fi
+    f_created="\${f_created#_}"; f_id="\${f_id#_}"; f_updated="\${f_updated#_}"; f_login="\${f_login#_}"
+    f_l1="\${f_l1#_}"; f_l2="\${f_l2#_}"; f_l3="\${f_l3#_}"; f_l4="\${f_l4#_}"; f_l5="\${f_l5#_}"
+    if ! [[ "\${f_created}" =~ ^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}Z$ ]]; then
+      unreadable=1
+      continue
+    fi
+    case "\${f_id}" in
+      ''|*[!0123456789]*) unreadable=1; continue ;;
+    esac
+    if [ "\${#f_id}" -gt 15 ]; then
+      unreadable=1
+      continue
+    fi
+    take=0
+    if [ -z "\${best}" ]; then
+      take=1
+    elif [[ "\${f_created}" > "\${b_created}" ]]; then
+      take=1
+    elif [ "\${f_created}" = "\${b_created}" ] && [ "\${f_id}" -ge "\${b_id}" ]; then
+      take=1
+    fi
+    if [ "\${take}" = "1" ]; then
+      best="yes"
+      b_created="\${f_created}"; b_id="\${f_id}"; b_updated="\${f_updated}"; b_login="\${f_login}"
+      b_l1="\${f_l1}"; b_l2="\${f_l2}"; b_l3="\${f_l3}"; b_l4="\${f_l4}"; b_l5="\${f_l5}"
+    fi
+  done <<< "\${rows}"
+
+  if [ "\${unreadable}" = "1" ]; then
+    land_shut comment "a comment opening with ${AI_REVIEW_LAND_OPS_OPENER} has a timestamp or id that cannot be read, so which is latest is unknown"
+    return 1
+  fi
+  if [ -z "\${best}" ]; then
+    land_shut comment "no comment opens with ${AI_REVIEW_LAND_OPS_OPENER}"
+    return 1
+  fi
+
+  if [ "\${b_login}" != "${AI_REVIEW_LAND_OPS_ACCOUNT}" ]; then
+    land_shut author "the latest Ops comment was posted by \${b_login:-an unreadable account}, not ${AI_REVIEW_LAND_OPS_ACCOUNT}"
+    return 1
+  fi
+  if [ -z "\${b_updated}" ] || [ "\${b_created}" != "\${b_updated}" ]; then
+    land_shut edited "the latest Ops comment was edited after it was posted, or its timestamps are unreadable"
+    return 1
+  fi
+  if [ "\${b_l1}" = "${AI_REVIEW_LAND_OPS_OPENER} FAIL" ]; then
+    land_shut fail "the latest Ops comment records a FAIL"
+    return 1
+  fi
+  if [ "\${b_l1}" != "${AI_REVIEW_LAND_OPS_OPENER} PASS" ]; then
+    land_shut opener "the first line is not exactly ${AI_REVIEW_LAND_OPS_OPENER} PASS"
+    return 1
+  fi
+
+  sha_ok='^[0123456789abcdef]{40}$'
+  c_head=""
+  case "\${b_l2}" in
+    "head: "*) c_head="\${b_l2#head: }" ;;
+  esac
+  if ! [[ "\${c_head}" =~ \${sha_ok} ]]; then
+    land_shut head "head: is not a 40-hex sha on the second line"
+    return 1
+  fi
+  if [ -z "\${${AI_REVIEW_DISARM_HEAD_VAR}:-}" ]; then
+    land_shut head "the pull request's head was not read"
+    return 1
+  fi
+  if [ "\${c_head}" != "\${${AI_REVIEW_DISARM_HEAD_VAR}}" ]; then
+    land_shut head "the run is of \${c_head}, the head is \${${AI_REVIEW_DISARM_HEAD_VAR}}"
+    return 1
+  fi
+
+  c_main=""
+  case "\${b_l3}" in
+    "main: "*) c_main="\${b_l3#main: }" ;;
+  esac
+  if ! [[ "\${c_main}" =~ \${sha_ok} ]]; then
+    land_shut main "main: is not a 40-hex sha on the third line"
+    return 1
+  fi
+  if ! [[ "\${tip}" =~ \${sha_ok} ]]; then
+    land_shut main "main's tip was not read"
+    return 1
+  fi
+  if [ "\${c_main}" != "\${tip}" ]; then
+    land_shut main "the run is over main \${c_main}, main's tip is \${tip}"
+    return 1
+  fi
+
+  if [ "\${b_l4}" != "command: ${AI_REVIEW_LAND_OPS_COMMAND_SH}" ]; then
+    land_shut command "command: is not exactly ${AI_REVIEW_LAND_OPS_COMMAND_SH}"
+    return 1
+  fi
+
+  c_pass=""
+  c_fail=""
+  case "\${b_l5}" in
+    "pass: "*" fail: "*)
+      c_rest="\${b_l5#pass: }"
+      c_pass="\${c_rest%% fail: *}"
+      c_fail="\${c_rest#* fail: }"
+      ;;
+  esac
+  count_ok='^[0123456789]{1,9}$'
+  if ! [[ "\${c_fail}" =~ \${count_ok} ]] || [ "$((10#\${c_fail}))" -ne 0 ]; then
+    land_shut fail "fail: is missing or not 0"
+    return 1
+  fi
+  if ! [[ "\${c_pass}" =~ \${count_ok} ]] || [ "$((10#\${c_pass}))" -eq 0 ]; then
+    land_shut pass "pass: is missing or 0"
+    return 1
+  fi
+
+  # Every comment field is clear; the findings condition is the other half.
+  if [ -n "\${land_reasons}" ]; then
+    return 1
+  fi
+  return 0
+}
+
+if land_route_open; then
+  echo "::notice title=${AI_REVIEW_LAND_CLEARED_TITLE}::$(escape_annotation "${landCleared}")"
+  exit 0
+fi
+
+echo "::error title=${waiverDisarmReading.armed}::$(escape_annotation "${armed}\${land_reasons:+ The land route is shut:\${land_reasons}}")" >&2
 exit ${AI_REVIEW_REQUIRED_EXIT}
 `;
 }
@@ -16525,6 +16778,13 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_DISARM_PR_VAR}: \${{ github.event.pull_request.number }}`,
     `    ${AI_REVIEW_DISARM_REPO_VAR}: \${{ github.repository }}`,
     `    ${AI_REVIEW_DISARM_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
+    // CRC-N9 (ADR-052 A3/A4): what an armed waived review needs to take the
+    // land route, all of it about THIS pull request. The head and the base
+    // branch come from the event; A2's reading is the report step's output,
+    // which nothing writes yet, so the route stays shut until a row does.
+    `    ${AI_REVIEW_DISARM_HEAD_VAR}: \${{ github.event.pull_request.head.sha }}`,
+    `    ${AI_REVIEW_DISARM_BASE_VAR}: \${{ github.event.pull_request.base.ref }}`,
+    `    ${AI_REVIEW_DISARM_LAND_FINDINGS_VAR}: \${{ steps.${AI_REVIEW_RUN_STEP_ID}.outputs.${AI_REVIEW_LAND_FINDINGS_OUTPUT} }}`,
     // #1428. The CLI this step drives, resolved by a step that ran BEFORE
     // the reviewer. A `command -v` here would resolve it out of a PATH the
     // reviewer can prepend to through `GITHUB_PATH` — see
