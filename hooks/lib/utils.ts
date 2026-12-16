@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, existsSync, statSync } from 'fs';
-import { join } from 'path';
+import { join, posix } from 'path';
 import { isRunDirectory } from '../../lib/active-workflow';
 
 // One binding for "where is the work directory", in `./paths` (#1668). This
@@ -549,10 +549,40 @@ function readOpClose(words: ShellWord[], at: number): CommandRead {
   return { kind: "close", issue: asInteger(issue), repo, explicitRepo: true };
 }
 
+/** The text with each balanced `${…}` and `$(…)` span (and backtick pair) replaced by one NUL: the spans may hold any `/`. */
+function withoutExpansionSpans(text: string): string {
+  let out = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (c === "$" && (text[i + 1] === "{" || text[i + 1] === "(")) {
+      let depth = 0;
+      let j = i + 1;
+      for (; j < text.length; j++) {
+        if (text[j] === "{" || text[j] === "(") depth++;
+        else if (text[j] === "}" || text[j] === ")") { depth--; if (depth === 0) break; }
+      }
+      out += "\0";
+      i = j;
+      continue;
+    }
+    if (c === "`") {
+      const j = text.indexOf("`", i + 1);
+      out += "\0";
+      if (j < 0) break;
+      i = j;
+      continue;
+    }
+    out += c;
+  }
+  return out;
+}
+
 /** The word is github-op's script, or an expansion in its place: `bun scripts/$S issue-update` (#4135). */
 function isOpScript(words: ShellWord[], i: number): boolean {
   // #4810: a `~` or a `$DIR/` ahead of a literal file name is a directory, not the script's name: `bun ~/s.ts ~/data vet` is no github-op.
-  const nameIsExpansion = /[$`]/.test(words[i].text.split("/").pop() ?? "");
+  // A `${…}` or `$(…)` span is one unknown (its own `/` hides nothing), and a name with no extension (`$DIR/github-op`) is unknown too.
+  const base = withoutExpansionSpans(words[i].text).split("/").pop() ?? "";
+  const nameIsExpansion = /[$`\0]/.test(base) || !/\.[A-Za-z0-9]+$/.test(base);
   return words[i].text.endsWith("github-op.ts") || (words[i].meta && nameIsExpansion && (words[i + 1]?.text === "issue-update" ||
     // Script and subcommand both expansions: only as an argument of a script runner.
     (words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
@@ -1055,11 +1085,17 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
   // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
   if (stmts.some(s => /(?:^|\s)exec(?:\s|$)/.test(s.bare) && (s.subst || /[<>]/.test(s.bare)))) return raw;
+  // Each statement is tokenised once: a cut that looks at every other statement per print would be quadratic.
+  const memo = new Map<Stmt, StmtWords>();
   const read = (s: Stmt): StmtWords => {
+    const seen = memo.get(s);
+    if (seen) return seen;
     const words = commandProper((tokenizeShell(raw.slice(s.start, s.end), true) ?? []).flat());
     let at = 0;
     while (at < words.length && !words[at].meta && (SHELL_KEYWORDS.has(words[at].text) || ASSIGNMENT.test(words[at].text))) at++;
-    return { words, head: words[at], at };
+    const result = { words, head: words[at], at };
+    memo.set(s, result);
+    return result;
   };
   const ctx = { read, all: stmts };
   let out = "";
@@ -1082,10 +1118,12 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
 function withoutSearches(raw: string): string {
   if (!/\b(?:e|f)?grep\b|\brg\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    if (s.subst || /</.test(s.bare)) return false;
+    // A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
+    if (s.subst || s.pipeBefore || s.pipeAfter || /[<>]/.test(s.bare)) return false;
     const { words, head } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:grep|egrep|fgrep|rg)$/.test(head.text)) return false;
-    return !words.some(w => /^--pre(?:=|$)/.test(w.text) || w.meta && /^--pre/.test(w.text));
+    // rg runs the command of `--pre` and of `--hostname-bin` (also with a value joined by `=` or an expansion).
+    return !words.some(w => /^--(?:pre|hostname-bin)(?:=|$)/.test(w.text) || w.meta && /^--(?:pre|hostname-bin)/.test(w.text));
   });
 }
 
@@ -1101,7 +1139,8 @@ function scriptOperand(ws: ShellWord[]): ShellWord | undefined {
   return undefined;
 }
 
-const stripDot = (p: string) => p.replace(/^(?:\.\/)+/, "");
+/** A path as a file system reads it: `/tmp//x`, `/tmp/../tmp/x` and `.//x` are the names `/tmp/x`, `/tmp/x` and `x`. */
+const normPath = (p: string) => (p === "" ? p : posix.normalize(p));
 
 /**
  * #4810: a print whose output goes to a file (`printf … > t.title`) hands no
@@ -1124,20 +1163,31 @@ function withoutDataFileWrites(raw: string): string {
       if (!m || words[k].quoted) continue;
       const target = m[1] === "" ? words[++k] : { text: m[1], meta: /[$`*?[{~]/.test(m[1]) };
       if (!target || target.meta || target.text.startsWith("&")) return false;
-      targets.push(stripDot(target.text));
+      targets.push(normPath(target.text));
     }
     if (targets.length === 0) return false;
+    const names = new Set(targets);
+    // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`).
+    const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && names.has(normPath(t))) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
     for (const other of ctx.all) {
       if (other === s) continue;
-      const { words: ws } = ctx.read(other);
-      const k = ws.findIndex(w => !w.meta && (SHELLS.has(baseOf(w)) || /^(?:eval|source|\.)$/.test(w.text)));
-      if (k >= 0) {
+      const { words: ws, head: oh, at: oat } = ctx.read(other);
+      // A `cd` moves what a relative name means: the print stays.
+      if (oh && /^(?:cd|pushd|popd)$/.test(oh.text)) return false;
+      const shellHead = oh && !oh.meta && (SHELLS.has(baseOf(oh)) || /^(?:eval|source|\.)$/.test(oh.text));
+      if (shellHead) {
         if (/</.test(other.bare)) return false;
-        const script = scriptOperand(ws.slice(k + 1));
-        if (script && (/[$`*?[{]/.test(script.text) || targets.includes(stripDot(script.text)))) return false;
+        const rest = ws.slice(oat + 1);
+        // `-c` text is a script of its own: any name it holds is a use.
+        if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text))) { if (names_in(ws)) return false; continue; }
+        const script = scriptOperand(rest);
+        if (names_in(ws.slice(0, oat))) return false;
+        if (script && /[$`*?[{]/.test(script.text)) return false;
+        // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
+        if (names_in(rest.slice(0, script ? rest.indexOf(script) + 1 : rest.length))) return false;
         continue;
       }
-      if (ws.some(w => targets.includes(stripDot(w.text)) || (w.meta && !w.quoted && /[*?[]/.test(w.text)))) return false;
+      if (names_in(ws)) return false;
     }
     return true;
   });
