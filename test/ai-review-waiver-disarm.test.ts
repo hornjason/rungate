@@ -3,6 +3,10 @@
  * stops carrying the landing with it (#1242).
  *
  * Covers AC-1, AC-2, AC-3, AC-4, AC-5, AC-6 (#1242).
+ * Covers CRC-N9 (CODE-REVIEW-CONVERGENCE-SPEC.md) — AC-9, the land route: an
+ * armed waived review stays red unless the latest Ops pre-merge comment and
+ * the findings reading clear it, and the step is never looser than
+ * `readPremergeRun` (#4789).
  * Covers AC-7 (#1428) — the step does not resolve its own tool out of an
  * environment the reviewed content can write.
  *
@@ -129,6 +133,14 @@ import { join } from "path";
 import {
   AI_REVIEW_AUTO_MERGE_FIELD,
   AI_REVIEW_CLI_ABSENT_TOKEN,
+  AI_REVIEW_DISARM_BASE_VAR,
+  AI_REVIEW_DISARM_HEAD_VAR,
+  AI_REVIEW_DISARM_LAND_FINDINGS_VAR,
+  AI_REVIEW_LAND_CLEARED_TITLE,
+  AI_REVIEW_LAND_FINDINGS_OUTPUT,
+  AI_REVIEW_LAND_OPS_ACCOUNT,
+  AI_REVIEW_LAND_OPS_COMMAND,
+  AI_REVIEW_LAND_OPS_OPENER,
   AI_REVIEW_DISARM_CLI,
   AI_REVIEW_DISARM_CLI_OUTPUT,
   AI_REVIEW_DISARM_CLI_PATH_VAR,
@@ -167,6 +179,12 @@ import {
   buildPrepareScript,
   buildReviewRunScript,
 } from "../lib/scaffold/ai-review-step";
+import {
+  OPS_PREMERGE_ACCOUNT,
+  OPS_PREMERGE_COMMAND,
+  OPS_PREMERGE_OPENER,
+  readPremergeRun,
+} from "../lib/ai-review-premerge-run";
 import { stubBunx, stubBunxAbsent } from "./helpers/stub-bunx";
 
 /** The shell GitHub supplies for a `run:` step, declared so the parity scan can see it. */
@@ -1210,5 +1228,225 @@ describe("AC-8 (#4187): a blocked read is waived only on the CLI's WAIVE", () =>
     for (const [v, expr] of bound) {
       expect(yml, `${v} is not bound to ${expr}`).toContain(`${v}: \${{ ${expr} }}`);
     }
+  });
+});
+
+// ── AC-9: the land route (CRC-N9, ADR-052 Amendment A3/A4, #4789) ────────
+
+/**
+ * A pull request labelled `ai-review-override` whose review was waived and whose
+ * auto-merge is armed stays red, unless THIS pull request's land route is open:
+ * every blocking finding is main's code with a ruling (A2), and the latest Ops
+ * comment records a pass of the full test command on the head merged into main's
+ * current tip (A3). The step reads the comment itself, in bash through the
+ * pre-resolved `gh`, so it is a second decider next to `readPremergeRun`; every
+ * row below is therefore run through both, and the step is never looser.
+ */
+const LAND_HEAD = "1111111111111111111111111111111111111111";
+const LAND_TIP = "2222222222222222222222222222222222222222";
+const LAND_STALE = "3333333333333333333333333333333333333333";
+const LAND_T0 = "2026-12-16T19:00:00Z";
+const LAND_T1 = "2026-12-16T19:05:00Z";
+
+interface LandComment {
+  id: number;
+  login: string | null;
+  created: string;
+  updated: string;
+  body: string;
+}
+
+function passBody(over: { head?: string; main?: string; command?: string; counts?: string; opener?: string; eol?: string } = {}): string {
+  const eol = over.eol ?? "\n";
+  return [
+    over.opener ?? "ops pre-merge: PASS",
+    `head: ${over.head ?? LAND_HEAD}`,
+    `main: ${over.main ?? LAND_TIP}`,
+    `command: ${over.command ?? "bun test"}`,
+    over.counts ?? "pass: 12 fail: 0",
+  ].join(eol);
+}
+
+function landComment(over: Partial<LandComment> = {}): LandComment {
+  return { id: 100, login: AI_REVIEW_LAND_OPS_ACCOUNT, created: LAND_T0, updated: LAND_T0, body: passBody(), ...over };
+}
+
+/** The comments the REST API returns, from the shape `readPremergeRun` reads. */
+function apiComments(cs: LandComment[]): string {
+  return JSON.stringify(
+    cs.map((c) => ({ id: c.id, user: c.login === null ? null : { login: c.login }, body: c.body, created_at: c.created, updated_at: c.updated })),
+  );
+}
+
+interface LandFixture {
+  comments: LandComment[] | "unreadable";
+  tip: string | "unreadable";
+  head?: string;
+  findings?: string;
+}
+
+interface LandRun extends Run {
+  calls: string[];
+}
+
+/**
+ * Run the step on an ARMED waived review, with a `gh` that answers `pr view` as
+ * armed and answers the two `api` reads by running the real `jq` over fixture
+ * JSON with the very `--jq` expression the step passed. `pr merge` exits 1.
+ */
+function runLand(fx: LandFixture, script = buildDisarmScript()): LandRun {
+  const dir = scratchDir();
+  const log = join(dir, "calls");
+  const refFile = join(dir, "ref.json");
+  const commentsFile = join(dir, "comments.json");
+  writeFileSync(log, "");
+  if (fx.tip !== "unreadable") writeFileSync(refFile, JSON.stringify({ ref: "refs/heads/main", object: { sha: fx.tip, type: "commit" } }));
+  if (fx.comments !== "unreadable") writeFileSync(commentsFile, apiComments(fx.comments));
+  const bin = join(dir, AI_REVIEW_DISARM_CLI);
+  writeFileSync(
+    bin,
+    `#!/bin/sh
+printf '%s\\n' "$*" >> ${JSON.stringify(log)}
+expr=""; prev=""
+for a in "$@"; do
+  if [ "$prev" = "--jq" ]; then expr="$a"; fi
+  prev="$a"
+done
+if [ "$1" = "pr" ] && [ "$2" = "view" ]; then
+  printf '%s\\n' '${ARMED}'
+  exit 0
+fi
+if [ "$1" = "pr" ] && [ "$2" = "merge" ]; then
+  echo "stub-gh: pr merge must never be called (#1571)" >&2
+  exit 1
+fi
+if [ "$1" = "api" ]; then
+  case "$*" in
+    *git/ref/heads/*)
+      [ -f ${JSON.stringify(refFile)} ] || { echo "stub-gh: ref unreadable" >&2; exit 1; }
+      /usr/bin/jq -r "$expr" ${JSON.stringify(refFile)} ;;
+    */comments*)
+      [ -f ${JSON.stringify(commentsFile)} ] || { echo "stub-gh: comments unreadable" >&2; exit 1; }
+      /usr/bin/jq -r "$expr" ${JSON.stringify(commentsFile)} ;;
+    *) echo "stub-gh: unstubbed api: $*" >&2; exit 1 ;;
+  esac
+  exit $?
+fi
+echo "stub-gh: unstubbed command: $*" >&2
+exit 1
+`,
+  );
+  chmodSync(bin, 0o755);
+  const r = runDisarm(
+    { [AI_REVIEW_WAIVED_OUTPUT]: AI_REVIEW_WAIVED_OUTPUT_VALUE },
+    { path: `${dir}:${process.env.PATH ?? "/usr/bin:/bin"}`, bin },
+    script,
+    {
+      [AI_REVIEW_DISARM_HEAD_VAR]: fx.head ?? LAND_HEAD,
+      [AI_REVIEW_DISARM_BASE_VAR]: "main",
+      [AI_REVIEW_DISARM_LAND_FINDINGS_VAR]: fx.findings ?? AI_REVIEW_WAIVED_OUTPUT_VALUE,
+    },
+  );
+  return { ...r, calls: readFileSync(log, "utf-8").split("\n").filter((l) => l !== "") };
+}
+
+/** What `readPremergeRun` says about the same comments, head and tip. */
+function reader(fx: LandFixture) {
+  const cs = fx.comments === "unreadable" ? [] : fx.comments;
+  return readPremergeRun(
+    cs.map((c) => ({ id: c.id, author: c.login, body: c.body, createdAt: c.created, updatedAt: c.updated })),
+    { head: fx.head ?? LAND_HEAD, mainTip: fx.tip === "unreadable" ? null : fx.tip },
+  );
+}
+
+interface LandRow {
+  name: string;
+  fx: LandFixture;
+  /** The field the shut route names; none = the route clears. */
+  field?: string;
+}
+
+const LAND_ROWS: LandRow[] = [
+  { name: "a fresh PASS on this head and main's tip", fx: { comments: [landComment()], tip: LAND_TIP } },
+  { name: "CRLF line ends and trailing lines", fx: { comments: [landComment({ body: `${passBody({ eol: "\r\n" })}\r\nextra: line` })], tip: LAND_TIP } },
+  { name: "a newer PASS over an older FAIL", fx: { comments: [landComment({ id: 1, body: passBody({ opener: "ops pre-merge: FAIL" }) }), landComment({ id: 2, created: LAND_T1, updated: LAND_T1 })], tip: LAND_TIP } },
+  { name: "equal times, the higher id wins", fx: { comments: [landComment({ id: 7, body: passBody({ opener: "ops pre-merge: FAIL" }) }), landComment({ id: 9 })], tip: LAND_TIP } },
+  { name: "no Ops comment", fx: { comments: [], tip: LAND_TIP }, field: "comment" },
+  { name: "only an unrelated comment", fx: { comments: [landComment({ body: "looks good" })], tip: LAND_TIP }, field: "comment" },
+  { name: "an unreadable timestamp on a marker comment", fx: { comments: [landComment({ created: "yesterday", updated: "yesterday" })], tip: LAND_TIP }, field: "comment" },
+  { name: "the comments call fails", fx: { comments: "unreadable", tip: LAND_TIP }, field: "comment" },
+  { name: "a comment from another account", fx: { comments: [landComment({ login: "someone-else" })], tip: LAND_TIP }, field: "author" },
+  { name: "a newer comment from another account shadowing a PASS", fx: { comments: [landComment({ id: 1 }), landComment({ id: 2, login: "someone-else", created: LAND_T1, updated: LAND_T1 })], tip: LAND_TIP }, field: "author" },
+  { name: "an edited comment", fx: { comments: [landComment({ updated: LAND_T1 })], tip: LAND_TIP }, field: "edited" },
+  { name: "a FAIL", fx: { comments: [landComment({ body: passBody({ opener: "ops pre-merge: FAIL" }) })], tip: LAND_TIP }, field: "fail" },
+  { name: "a newer FAIL over an older PASS", fx: { comments: [landComment({ id: 1 }), landComment({ id: 2, created: LAND_T1, updated: LAND_T1, body: passBody({ opener: "ops pre-merge: FAIL" }) })], tip: LAND_TIP }, field: "fail" },
+  { name: "an opener that is not exactly PASS", fx: { comments: [landComment({ body: passBody({ opener: "ops pre-merge: PASS (maybe)" }) })], tip: LAND_TIP }, field: "opener" },
+  { name: "a malformed head", fx: { comments: [landComment({ body: passBody({ head: "abc" }) })], tip: LAND_TIP }, field: "head" },
+  { name: "a stale head", fx: { comments: [landComment({ body: passBody({ head: LAND_STALE }) })], tip: LAND_TIP }, field: "head" },
+  { name: "the step was handed no head", fx: { comments: [landComment()], tip: LAND_TIP, head: "" }, field: "head" },
+  { name: "a stale main", fx: { comments: [landComment({ body: passBody({ main: LAND_STALE }) })], tip: LAND_TIP }, field: "main" },
+  { name: "main's tip cannot be read", fx: { comments: [landComment()], tip: "unreadable" }, field: "main" },
+  { name: "another command", fx: { comments: [landComment({ body: passBody({ command: "bun test test/x.test.ts" }) })], tip: LAND_TIP }, field: "command" },
+  { name: "fail above 0", fx: { comments: [landComment({ body: passBody({ counts: "pass: 12 fail: 1" }) })], tip: LAND_TIP }, field: "fail" },
+  { name: "a count line with no fail", fx: { comments: [landComment({ body: passBody({ counts: "pass: 12" }) })], tip: LAND_TIP }, field: "fail" },
+  { name: "pass 0", fx: { comments: [landComment({ body: passBody({ counts: "pass: 0 fail: 0" }) })], tip: LAND_TIP }, field: "pass" },
+  { name: "a pass count that is not a number", fx: { comments: [landComment({ body: passBody({ counts: "pass: x fail: 0" }) })], tip: LAND_TIP }, field: "pass" },
+  { name: "every blocking finding is not main's code with a ruling", fx: { comments: [landComment()], tip: LAND_TIP, findings: "" }, field: "findings" },
+  { name: "the findings reading is not exactly true", fx: { comments: [landComment()], tip: LAND_TIP, findings: "TRUE" }, field: "findings" },
+];
+
+describe("AC-9 (CRC-N9, #4789): a waived, armed review lands only through an open land route", () => {
+  for (const row of LAND_ROWS) {
+    test(`AC-9a: ${row.name} ${row.field ? `shuts the route at \`${row.field}\`` : "clears it"}`, () => {
+      const r = runLand(row.fx);
+      expect(r.calls.filter((c) => c.startsWith("pr merge")), "the step must never ask to change auto-merge").toEqual([]);
+      if (row.field === undefined) {
+        expect(r.code, `${r.out}${r.err}`).toBe(0);
+        expect(r.out).toContain(`::notice title=${AI_REVIEW_LAND_CLEARED_TITLE}`);
+        expect(r.err).not.toContain(`title=${waiverDisarmReading.armed}`);
+      } else {
+        expect(r.code, `${r.out}${r.err}`).toBe(AI_REVIEW_REQUIRED_EXIT);
+        expect(r.err).toContain(`::error title=${waiverDisarmReading.armed}`);
+        expect(r.out).not.toContain(AI_REVIEW_LAND_CLEARED_TITLE);
+        expect(r.err, `the reason does not name \`${row.field}\``).toContain(`\`${row.field}\``);
+      }
+    });
+
+    test(`AC-9b: ${row.name}: the step is never looser than readPremergeRun`, () => {
+      const verdict = reader(row.fx);
+      const r = runLand(row.fx);
+      const findingsOk = (row.fx.findings ?? AI_REVIEW_WAIVED_OUTPUT_VALUE) === AI_REVIEW_WAIVED_OUTPUT_VALUE;
+      // The reader decides the comment; the step adds the findings condition.
+      expect(r.code === 0, `step ${r.code === 0 ? "cleared" : "shut"}, reader ${verdict.ok ? "ok" : verdict.field}`).toBe(verdict.ok && findingsOk);
+      if (!verdict.ok) expect(r.err, `reader refused at \`${verdict.field}\``).toContain(`\`${verdict.field}\``);
+    });
+  }
+
+  test("AC-9c: the step's constants for the Ops comment equal the library's", () => {
+    expect(AI_REVIEW_LAND_OPS_ACCOUNT).toBe(OPS_PREMERGE_ACCOUNT);
+    expect(AI_REVIEW_LAND_OPS_OPENER).toBe(OPS_PREMERGE_OPENER);
+    expect(AI_REVIEW_LAND_OPS_COMMAND).toBe(OPS_PREMERGE_COMMAND);
+  });
+
+  test("AC-9d: the committed workflow binds the land route's facts to the runner's contexts", () => {
+    const yml = readFileSync(COMMITTED, "utf-8");
+    expect(yml).toContain(`${AI_REVIEW_DISARM_HEAD_VAR}: \${{ github.event.pull_request.head.sha }}`);
+    expect(yml).toContain(`${AI_REVIEW_DISARM_BASE_VAR}: \${{ github.event.pull_request.base.ref }}`);
+    expect(yml).toContain(
+      `${AI_REVIEW_DISARM_LAND_FINDINGS_VAR}: \${{ steps.${AI_REVIEW_RUN_STEP_ID}.outputs.${AI_REVIEW_LAND_FINDINGS_OUTPUT} }}`,
+    );
+  });
+
+  test("AC-9e: nothing writes the findings output yet, so the committed step cannot clear in production", () => {
+    // The report step must not write `land_findings` until A2's reader exists;
+    // when it does, this row changes with it.
+    expect(buildReviewRunScript(FIXTURE_VERSION)).not.toContain(AI_REVIEW_LAND_FINDINGS_OUTPUT);
+  });
+
+  test("AC-9f: a not-armed waived review is untouched by the land route (no api read is made)", () => {
+    const gh = stubGh("not-armed");
+    const r = runDisarm({ [AI_REVIEW_WAIVED_OUTPUT]: AI_REVIEW_WAIVED_OUTPUT_VALUE }, gh);
+    expect(r.code).toBe(0);
+    expect(gh.calls().filter((c) => c.startsWith("api"))).toEqual([]);
   });
 });
