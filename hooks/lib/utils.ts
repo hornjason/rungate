@@ -1123,10 +1123,19 @@ function isInertCatHeredoc(command: string): boolean {
   return end > 0 && lines.slice(end + 1).every(line => /^[ \t]*$/.test(line));
 }
 
-/** True when the line ends in an odd run of backslashes: the shell joins it with the next line. A character walk, not a regex (it backtracks). */
-/** A body line that opens with an expansion in a command position builds its command word at run time: nothing textual names the verb. */
-const EXPANDED_COMMAND = /(?:^|[;&|(])[ \t]*\$[\w{(]/m;
+/** True when a body has a command position (a line start, or after `;` `&` `|` `(`) that opens with an expansion: it builds its command word at run time, so nothing textual names the verb. A walk, not a regex (a leading repeat backtracks). */
+function expandedCommand(body: string): boolean {
+  for (const line of body.split("\n")) {
+    for (const part of line.split(/[;&|(]/)) {
+      let k = 0;
+      while (k < part.length && (part[k] === " " || part[k] === "\t")) k++;
+      if (part[k] === "$" && k + 1 < part.length && /[\w{(]/.test(part[k + 1])) return true;
+    }
+  }
+  return false;
+}
 
+/** True when the line ends in an odd run of backslashes: the shell joins it with the next line. A character walk, not a regex (it backtracks). */
 function endsInOddBackslashes(line: string): boolean {
   let n = 0;
   for (let k = line.length - 1; k >= 0 && line[k] === "\\"; k--) n++;
@@ -1188,7 +1197,7 @@ export function dropQuotedHeredocBodies(command: string): string {
       const carriesBody = writesBody || interpreter;
       const spellsClose = CLOSE_INVOCATION.test(body)
         || runsBody
-        || (carriesBody && (EXPANDED_COMMAND.test(body) || /\bg['"\\]*h['"\\]*[ \t$]|github|\bissues?\b|\bapi\b/i.test(body) && (wordsMentionClose(body, 0) || /close/i.test(body))));
+        || (carriesBody && (expandedCommand(body) || /\bg['"\\]*h['"\\]*[ \t$]|github|\bissues?\b|\bapi\b/i.test(body) && (wordsMentionClose(body, 0) || /close/i.test(body))));
       if (!doc.quoted || spellsClose) out.push(...lines.slice(i + 1, end));
       out.push(lines[end]);
       i = end;
