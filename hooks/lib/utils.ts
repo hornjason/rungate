@@ -1343,14 +1343,15 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   if (isInertCatHeredoc(command)) return { kind: "none" };
   const { command: shellText, spelled } = dropDataHeredocBodies(command);
-  const read = parseShellText(shellText, env, skipComments);
+  // A dropped body leaves no `<` for blankProseArguments to stop at, so it blanks nothing then (#4105 finding 6).
+  const read = parseShellText(shellText, env, skipComments, shellText === command);
   // A body kept out of the shell reading spells a close the tokenizer could not place.
   if (spelled && read.kind === "none") return { kind: "ambiguous", reason: "a heredoc body handed to a program spells an issue close the guard cannot place — run the close on its own" };
   return read;
 }
 
-function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean): CloseTarget {
-  command = blankProseArguments(command);
+function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
+  if (blankProse) command = blankProseArguments(command);
   // A close built as text and run holds no close to detect (#4716).
   if (runsBuiltText(command)) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
