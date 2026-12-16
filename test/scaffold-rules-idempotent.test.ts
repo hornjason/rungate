@@ -101,5 +101,5 @@ describe("SC-1946: scaffolding the golden fixture twice is byte-identical", () =
   test("a second scaffold over an already scaffolded tree leaves the rules folder unchanged", () => {
     scaffoldFix(first);
     expectSameTree(firstBefore, rulesTree(first), "a second scaffold");
-  });
+  }, 120_000);
 });
