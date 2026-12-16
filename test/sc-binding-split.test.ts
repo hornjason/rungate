@@ -777,7 +777,10 @@ const UNCLAIMED_RATCHET = 150;
 // 263 -> 264 (#4749): SC-1946 ticked by `sync-sc-status --only SC-1946` — two scaffolds of the golden
 // fixture writing byte-identical rules folders, which no registered pattern expresses;
 // test/scaffold-rules-idempotent.test.ts names it.
-const CLAIMED_UNBINDABLE = 264;
+// 264 -> 265 (#4762): SC-1948 ticked by `sync-sc-status --only SC-1948` — a hand-edited rule file
+// surviving a re-scaffold and an extract-constraints apply run and being named, which no registered
+// pattern expresses; test/rule-hand-edits-preserved.test.ts names it.
+const CLAIMED_UNBINDABLE = 265;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
