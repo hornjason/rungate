@@ -85,6 +85,17 @@ function runSplit(replies: Reply[], extra: string[] = []) {
   try {
     writeFileSync(join(dir, "before.json"), JSON.stringify(threadsJson(replies)));
     writeFileSync(join(dir, "issue-4352.json"), JSON.stringify(OPEN_ISSUE));
+    // #4739: --split reads the PR's ledger whole; an unreadable one posts and exits UNMEASURED. One round, no findings.
+    writeFileSync(
+      join(dir, "comments.json"),
+      JSON.stringify([
+        {
+          id: 1,
+          body: "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" + JSON.stringify({ rounds: [{ round: 1, sha: "a".repeat(40), findings: [], verdict: "pass" }] }) + "\n```",
+          user: { login: "github-actions[bot]", type: "Bot" },
+        },
+      ]),
+    );
     // After a post, the same thread with the posted body appended, as the pipeline account.
     writeFileSync(
       join(dir, "echo.ts"),
@@ -110,6 +121,7 @@ case "$*" in
   *graphql*)
     if [ -f "$D/posts.log" ]; then bun "$D/echo.ts" "$D" "${PIPELINE}"; else cat "$D/before.json"; fi ;;
   *user\\ --jq*) echo ${PIPELINE} ;;
+  *issues/7/comments*) cat "$D/comments.json" ;;
   *repos/o/r/issues/[0-9]*)
     all="$*"; n="\${all##*issues/}"; n="\${n%% *}"
     if [ -f "$D/issue-$n.json" ]; then cat "$D/issue-$n.json"; else echo "HTTP 404" >&2; exit 1; fi ;;

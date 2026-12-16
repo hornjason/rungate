@@ -71,7 +71,17 @@ import {
   sameFindingVerifierFromBallots,
   splitDemotionFromThreads,
 } from "../lib/ai-review-split";
-import { anchorOnlyKey, isRepeatMarkerAuthor, repeatKeysFromReplies } from "../lib/ai-review-rounds";
+import {
+  AI_REVIEW_LEDGER_ABSENT,
+  AI_REVIEW_LEDGER_READ,
+  type LedgerRound,
+  anchorOnlyKey,
+  carryKey,
+  isRepeatMarkerAuthor,
+  readLedger,
+  repeatKeysFromReplies,
+  selectLedgerComment,
+} from "../lib/ai-review-rounds";
 import { threadKeysFrom } from "../lib/ai-review-threads";
 import { readPipelineAccount } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -83,7 +93,7 @@ import {
   owedReplies,
   populationDeclared,
 } from "../lib/scaffold/ai-review-findings";
-import { citedTextReader, readHead, readHeadReviewState, readThreads } from "./ai-review-answered";
+import { citedTextReader, jsonValues, readHead, readHeadReviewState, readThreads } from "./ai-review-answered";
 
 /** What `--list` ends with after the threads, and what a refusal points at (#4305). */
 export const SPLIT_HINT =
@@ -411,6 +421,74 @@ function readSplitThreads(repo: string, pr: number): { threads: SplitReadThread[
 type SplitTarget = { finding: { file: string; line: number; summary: string }; lineText: string | undefined };
 
 /**
+ * #4739: the ledger's rounds, read whole the way the carry step reads them (`selectLedgerComment` joins a ledger split
+ * across comments, #4568; `readLedger` reads the joined body), never from one comment. A ledger that is absent, ambiguous
+ * or unreadable is a `reason`, never an empty list.
+ */
+function readLedgerRounds(repo: string, pr: number): { rounds: LedgerRound[] } | { reason: string } {
+  const c = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/comments`]);
+  if (c.status !== 0) return { reason: `the PR's comments could not be listed (exit ${c.status})` };
+  try {
+    const sel = selectLedgerComment(
+      jsonValues(c.stdout)
+        .flat(2)
+        .map((x: any) => ({ id: x?.id, body: x?.body, login: x?.user?.login, type: x?.user?.type })),
+    );
+    if (sel.status === AI_REVIEW_LEDGER_ABSENT) return { reason: "the PR has no ledger comment" };
+    if (sel.status !== AI_REVIEW_LEDGER_READ) return { reason: "which comment is the ledger could not be established" };
+    const ledger = readLedger(sel.comment.body);
+    if (ledger.status !== AI_REVIEW_LEDGER_READ) return { reason: "the ledger comment is unreadable" };
+    return { rounds: ledger.rounds };
+  } catch {
+    return { reason: "the comments were not readable JSON" };
+  }
+}
+
+/**
+ * #4739: the text at a ledger finding's own line, at the PR's head, by the contents API (no checkout is needed). Every way of
+ * not knowing, a head not read included, is `undefined`, which keys the finding by line number.
+ */
+function ledgerLineText(repo: string, pr: number, ledger: { rounds: LedgerRound[] } | { reason: string }): (file: string, line: number) => string | undefined {
+  if (!("rounds" in ledger)) return () => undefined;
+  const files = new Map<string, string[] | null>();
+  let sha: string | null | undefined;
+  return (file, line) => {
+    if (sha === undefined) {
+      const head = gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".head.sha"]);
+      sha = head.status === 0 && /^[0-9a-f]{40}$/.test(head.stdout.trim()) ? head.stdout.trim() : null;
+    }
+    if (sha === null) return undefined;
+    if (!files.has(file)) {
+      const r = gh(["api", "-H", "Accept: application/vnd.github.raw", `repos/${repo}/contents/${file.split("/").map(encodeURIComponent).join("/")}?ref=${sha}`]);
+      files.set(file, r.status === 0 ? r.stdout.split("\n") : null);
+    }
+    return files.get(file)?.[line - 1];
+  };
+}
+
+/**
+ * #4739: where the latest round that recorded this finding put it. The finding is matched by its carry key, the one the
+ * thread and the replay share. A finding outside the diff is posted at line 1 (#2855) while the ledger keeps its real
+ * line, and the replay quotes-checks the ledger's. `null` when no round holds the key.
+ */
+function roundPlace(rounds: LedgerRound[], target: SplitTarget, textAt: (file: string, line: number) => string | undefined): { file: string; line: number } | null {
+  const key = carryKey(target.finding, target.lineText);
+  if (key === null) return null;
+  const latestFirst = [...rounds].sort((a, b) => (b.round ?? -1) - (a.round ?? -1));
+  for (const round of latestFirst) {
+    for (const f of round.findings) {
+      // The replay keys a ledger finding by the text at ITS OWN line at the head, never by the thread's text: a line
+      // that now reads differently is another finding there. An unreadable line keys by number, which matches only a
+      // thread keyed by number.
+      if (typeof f.file === "string" && typeof f.line === "number" && Number.isInteger(f.line) && carryKey(f, textAt(f.file, f.line)) === key) {
+        return { file: f.file, line: f.line };
+      }
+    }
+  }
+  return null;
+}
+
+/**
  * #4625: the one place the findings a thread offers to `--key` are decided, so `--list` and the `--key` refusal
  * cannot disagree. `keys` are the thread body's own, `choices` are those plus (#4589) the keys a pipeline-account
  * repeat-finding reply recorded, in that order, and `targets[i]` is the finding `choices[i]` stands for. A body key
@@ -560,10 +638,24 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
 
   // A push may have moved the line since the thread was posted, and the gate judges the finding at whichever
   // line its round cites: quote the current line and the line it was posted on (`quotesFileLine` reads either).
-  const quoted = [thread.line, thread.originalLine]
-    .filter((n, i, all): n is number => n !== null && all.indexOf(n) === i)
-    .map(n => `${finding.file}:${n}`)
+  // #4739: and the line the latest round recorded it at in the ledger, which the replay judges: a finding outside
+  // the diff is posted at line 1 while its round keeps the real line. The ledger is read whole, never from one comment.
+  const ledger = readLedgerRounds(args.repo, args.pr);
+  const textAt = ledgerLineText(args.repo, args.pr, ledger);
+  const placed = targets.map(t => ("rounds" in ledger ? roundPlace(ledger.rounds, t, textAt) : null));
+  const quoted = [
+    ...[thread.line, thread.originalLine]
+      .filter((n): n is number => n !== null)
+      .map(n => `${finding.file}:${n}`),
+    ...targets.map(t => `${t.finding.file}:${t.finding.line}`),
+    ...placed.flatMap(p => (p === null ? [] : [`${p.file}:${p.line}`])),
+  ]
+    .filter((q, i, all) => all.indexOf(q) === i)
     .join(", ");
+  // The gate check judges each finding at the ledger's line, so it reads demoted only where the replay would.
+  placed.forEach((p, i) => {
+    if (p !== null) targets[i] = { ...targets[i]!, finding: { ...targets[i]!.finding, file: p.file, line: p.line } };
+  });
   const body = replyBody(args, quoted === "" ? `${finding.file}:${finding.line}` : quoted, digest);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 
@@ -609,6 +701,13 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
 
   const reread = readSplitThreads(args.repo, args.pr);
   if (!("threads" in reread)) return refuse(`reply posted, but the threads could not be read again: ${reread.reason}`);
+  // #4739: the replay judges the line the round recorded. Where the ledger could not be read, the check above ran at the
+  // thread's line only, so it is not the replay's reading: say so, and never print the finding as demoted.
+  if ("reason" in ledger) {
+    return refuse(
+      `reply posted, but the round's line for this finding could not be checked (UNMEASURED: ${ledger.reason}), so whether the replay demotes it is not known here`,
+    );
+  }
   if (shared) {
     const verifier = sameFindingVerifierFromBallots(process.env[SAME_FINDING_BALLOT_DIR_VAR]);
     const verdicts = targets.map(t => ({ t, d: gateOver(reread.threads, t, verifier) }));

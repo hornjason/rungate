@@ -111,7 +111,8 @@ describe.skipIf(!READ.run)("it runs the board and planning commands a consumer w
         number: 7,
         headRefName: "fix/a-thing", // names no issue; without it the command refuses before the closing-reference check (#4136)
         title: "fix: a thing",
-        body: "a change with no closing reference",
+        // ADR-053 refuses a body with no review section, so carry one: the case reads the closes-no-issue refusal and nothing else (#4742)
+        body: "a change with no closing reference\n\n## Pre-PR review\n\nfresh-context review found nothing\n",
         files: [{ path: "src/a.ts" }],
         closingIssuesReferences: [],
         closingIssuesTotal: 0,
