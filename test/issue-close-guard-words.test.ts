@@ -11,7 +11,7 @@
  * None may return a different target.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { dropQuotedHeredocBodies, parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
+import { parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
 
@@ -715,89 +715,20 @@ describe("#4728 round 6: a definition reads as its body only on the allow-list",
   });
 });
 
-describe("#4714: text that builds no close reads none", () => {
+describe("#4714: a comment's own text builds no close", () => {
   const hook = (command: string) => parseCloseTarget(command, env, /gh\s+issue\s+comment/.test(command));
-  const ISSUE = "issue";
-  // A quoted heredoc tag makes its body literal: no `$(`, backtick or `${` in it expands.
-  test.each([
-    ["a quoted heredoc whose body names a close beside a substitution", "python3 - <<'EOF'\nprint('$(x) close')\nEOF"],
-    ["a double-quoted tag", 'python3 - <<"EOF"\nprint(\'$(x) close\')\nEOF'],
-    ["a backslash tag", "python3 - <<\\EOF\nprint('$(x) close')\nEOF"],
-    ["a dash tag, its terminator tab-indented", "python3 - <<-'EOF'\n\tprint('$(x) close')\n\tEOF"],
-    ["a file-writing heredoc with a backtick span and the word fix", "cat >> notes.md <<'EOF'\n- **APPROVED abc** (the fix for CHANGES def; `gh(READ_PATHS[0])` only)\nEOF"],
-    ["a TypeScript body with a template literal and --fix", "cat >> lib/x.ts <<'EOF'\n/** `--fix` rewrites it */\nconst m = `${path} is generated from ${template}, fix it there`;\nEOF"],
-    ["a commit message body", "git commit -F - <<'EOF'\nthe fix for close of $(x) and `y`\nEOF"],
-    ["a heredoc, then a plain command after its terminator", "cat > f.py <<'EOF'\nprint('$(x) close')\nEOF\npython3 f.py && git diff --stat"],
-    ["two heredocs on one line", "cat <<'A' <<'B'\n$(x) close\nA\n`y` fix\nB"],
-  ])("%s", (_label, command) => {
-    expect(hook(command).kind).toBe("none");
-  });
-
   test("a comment's own text may hold a substitution and the word close", () => {
-    expect(hook(`gh ${ISSUE} comment 741 -R o/r --body "open and close rate at $(date -u +%H:%MZ)"`).kind).toBe("none");
+    expect(hook(`gh issue comment 741 -R o/r --body "open and close rate at $(date -u +%H:%MZ)"`).kind).toBe("none");
   });
-
-  // `[` and `[[` are the test builtin, not a glob head.
-  test.each([
-    ["a test of a substituted variable", `s=$(date); [ "$s" = x ]`],
-    ["a substitution inside the bracket", `[ "$(date)" = x ]`],
-    ["a non-empty test of a variable", `s=$(date); [ -n "$s" ]`],
-    ["the release guide's clean-tree check", `[ -z "$(git status --porcelain)" ]`],
-    ["a wait loop on a run's status", `until s=$(gh run view 5 --json status --jq .status) && [ "$s" = completed ]; do sleep 60; done`],
-    ["a quoted variable inside a size test", `[ -s "$X/f" ]`],
-    ["an if", `if [ -s "$X" ]; then echo y; fi`],
-    ["a while", `while [ -s "$X" ]; do sleep 1; done`],
-    ["a log wait", `until [ -s "$J/tmp/agent-test.log" ] && grep -q "agent-test:" "$J/tmp/agent-test.log"; do sleep 20; done; tail -8 "$J/tmp/agent-test.log" | cut -c1-250`],
-    ["a double bracket", `[[ "$(date)" == x ]] && echo ok`],
-  ])("%s", (_label, command) => {
-    expect(hook(command).kind).toBe("none");
+  test("a comment that says close, with no substitution, reads none", () => {
+    expect(hook(`gh issue comment 741 -R o/r --body "open and close rate"`).kind).toBe("none");
   });
-
   // Still caught: the same shapes with a real close in them.
   test.each([
-    ["a close built inside a comment's substitution", `gh ${ISSUE} comment 5 --body "$(${CLOSE} 6 -R o/r)"`],
-    ["a comment, then a close of an unreadable number", `gh ${ISSUE} comment 5 --body ok && ${CLOSE} $(cat n) -R o/r`],
+    ["a close built inside a comment's substitution", `gh issue comment 5 --body "$(${CLOSE} 6 -R o/r)"`],
+    ["a comment, then a close of an unreadable number", `gh issue comment 5 --body ok && ${CLOSE} $(cat n) -R o/r`],
     ["an unquoted heredoc whose text holds a close substitution", `cat <<EOF\n$(${CLOSE} 6 -R o/r)\nEOF`],
-    ["an unquoted heredoc to python", `python3 - <<EOF\n$(${CLOSE} 6 -R o/r)\nEOF`],
-    ["a quoted heredoc to python that names a close", `python3 - <<'EOF'\nimport os; os.system("${CLOSE} 6 -R o/r")\nEOF`],
-    ["a bracket test, then a close of an unreadable number", `[ -n x ] && ${CLOSE} $(cat n) -R o/r`],
-    ["a close inside the bracket", `[ "$(${CLOSE} 6 -R o/r)" = x ]`],
-    ["a close behind a bracket test", `s=$(date); [ "$s" = x ] && ${CLOSE} 6 -R o/r`],
-    ["a heredoc operator inside a quote", `echo "<<'EOF'"\n${CLOSE} $(cat n) -R o/r\nEOF`],
-    ["a heredoc operator inside a comment", `# <<'EOF'\n${CLOSE} $(cat n) -R o/r\nEOF`],
-    ["a close after the heredoc terminator", `cat <<'EOF'\nx\nEOF\n${CLOSE} $(cat n) -R o/r`],
-    ["a close on the heredoc's own line", `cat <<'EOF' && ${CLOSE} $(cat n) -R o/r\nx\nEOF`],
-    ["a shell that runs its heredoc body, spelled with quotes", `bash <<'EOF'\ngh issue c''lose $(cat n) -R o/r\nEOF`],
-    ["a script written by a heredoc, its close spelled with an escape, then run", `cat > f.sh <<'EOF'\ngh issue c\\lose 6 -R o/r\nEOF\nbash f.sh`],
-    ["a script written by a heredoc, its verb in a variable, then run", `cat > f.sh <<'EOF'\nc=close; gh issue $c 6 -R o/r\nEOF\nbash f.sh`],
-    ["a script piped to tee by a heredoc, its verb split by quotes, then run", `cat <<'EOF' | tee f.sh\ngh issue "clo"se 6\nEOF\nbash f.sh`],
-    ["a quoted heredoc to node whose body names a close", `node - <<'EOF'\nrequire("child_process").execSync(["gh","issue","close","6"].join(" "))\nEOF`],
-    ["a tag followed by more word characters", `cat <<'EOF'x\n${CLOSE} 6 -R o/r\nEOF\nEOFx`],
-    ["a script written by a heredoc, its verb built from expansions, then run", `cat > f.sh <<'EOF'\n$G $I $C 6 -R o/r # gh issue close\nEOF\nbash f.sh`],
-    ["a body run by bash that builds its verb from expansions", `bash <<'EOF'\n$G $I $C 6 -R o/r\nEOF`],
-    ["a body written to a file that builds its verb from expansions", `cat > f.sh <<'EOF'\n$G $I $C 6 -R o/r\nEOF`],
-    ["a runner word split across a continuation", `ba\\\nsh <<'EOF'\n$G $I $C 6 -R o/r\nEOF`],
-    ["a close on a backslash-continued line, before the body", `cat <<'EOF' \\\n && gh issue c''lose 6 -R o/r\nx\nEOF`],
-    ["an unreadable number on a backslash-continued line", `cat <<'EOF' \\\n && gh issue c''lose $(cat n) -R o/r\nx\nEOF`],
   ])("%s is not none", (_label, command) => {
     expect(hook(command).kind).not.toBe("none");
-  });
-
-  test("a quoted heredoc to bash that names a close is still read as that close", () => {
-    expect(hook(`bash <<'EOF'\n${CLOSE} 6 -R o/r\nEOF`)).toEqual(one("6", "o/r"));
-  });
-
-  // The drop itself, read directly: a close the word reader cannot yet see must still reach it.
-  test.each([
-    ["an interpreter's body that spells a close in quotes", `python3 - <<'EOF'\nos.system("gh issue c''lose 6")\nEOF`],
-    ["a body written to a file that spells a close in capitals", `cat > f.sh <<'EOF'\nGH ISSUE CLOSE 6\nEOF`],
-    ["a body run by bash whose verb comes from an assignment", `bash <<\x27EOF\x27\nx=$(cat n); $x 6\nEOF`],
-    ["a runner word split across a continuation", `b\\\nash <<\x27EOF\x27\nx=$(cat n); $x 6\nEOF`],
-    ["a tag the shell reads as longer", `cat <<'EOF'x\nnote $(x)\nEOF\nEOFx`],
-  ])("%s keeps its body", (_label, command) => {
-    expect(dropQuotedHeredocBodies(command)).toBe(command);
-  });
-  test("a body of plain data to an interpreter is still dropped", () => {
-    expect(dropQuotedHeredocBodies(`python3 - <<'EOF'\nprint('$(x) fix')\nEOF`)).not.toContain("print");
   });
 });

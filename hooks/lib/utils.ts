@@ -229,9 +229,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     // start a shell comment the guard does not model.
     // The one place expansion is decided (#4135): a `$` or backtick anywhere in
     // the word, quoted or not, makes it meta. Every reader tests only `meta`.
-    // A whole unquoted word `[`, `[[`, `]` or `]]` is the test builtin's own bracket, not a glob (a glob needs a
-    // bracket pair inside one word), so it is no expansion (#4714). `[` was read as a glob head and refused every test.
-    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && (/^#\d+$/.test(text) || /^(?:\[\[?|\]\]?)$/.test(text))), quoted, parens, open });
+    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open });
     text = "";
     has = false;
     meta = false;
@@ -1123,92 +1121,9 @@ function isInertCatHeredoc(command: string): boolean {
   return end > 0 && lines.slice(end + 1).every(line => /^[ \t]*$/.test(line));
 }
 
-/** True when a body has a command position (a line start, or after `;` `&` `|` `(`) that opens with an expansion: it builds its command word at run time, so nothing textual names the verb. A walk, not a regex (a leading repeat backtracks). */
-function expandedCommand(body: string): boolean {
-  for (const line of body.split("\n")) {
-    for (const part of line.split(/[;&|(]/)) {
-      let k = 0;
-      while (k < part.length && (part[k] === " " || part[k] === "\t")) k++;
-      if (part[k] === "$" && k + 1 < part.length && /[\w{(]/.test(part[k + 1])) return true;
-    }
-  }
-  return false;
-}
-
-/** True when the line ends in an odd run of backslashes: the shell joins it with the next line. A character walk, not a regex (it backtracks). */
-function endsInOddBackslashes(line: string): boolean {
-  let n = 0;
-  for (let k = line.length - 1; k >= 0 && line[k] === "\\"; k--) n++;
-  return n % 2 === 1;
-}
-
-/**
- * #4714: the body of a heredoc opened with a quoted tag (`<<'EOF'`, `<<"EOF"`, `<<\EOF`) is
- * literal text: nothing in it expands, so a `$(`, a backtick or a `${` there builds no close.
- * Such a body is dropped before the command is read, unless it itself spells a close (a `gh issue close`,
- * or words that build one: `bash <<'EOF'` runs its body), in which case it is read as before. An unquoted
- * tag expands its body, so it is never dropped. A heredoc operator inside a quote, a comment or a
- * backslash escape is no heredoc, a body with no terminator line is left alone, and a `<<<` here-string is no heredoc.
- */
-export function dropQuotedHeredocBodies(command: string): string {
-  const lines = command.split("\n");
-  const out: string[] = [];
-  let quote = "";
-  for (let i = 0; i < lines.length; i++) {
-    // The shell joins a line that ends in a backslash with the next before it reads any operator, so a
-    // heredoc's body starts after the last joined line (a close carried on a continuation is no body text).
-    let line = lines[i];
-    out.push(line);
-    while (quote !== "'" && endsInOddBackslashes(line) && i + 1 < lines.length) {
-      line = line.slice(0, -1) + lines[++i];
-      out.push(lines[i]);
-    }
-    const pending: { tag: string; strip: boolean; quoted: boolean }[] = [];
-    for (let k = 0; k < line.length; k++) {
-      const c = line[k];
-      if (quote === "'") { if (c === "'") quote = ""; continue; }
-      if (c === "\\") { k++; continue; }
-      if (quote === '"') { if (c === '"') quote = ""; continue; }
-      if (c === "'" || c === '"') { quote = c; continue; }
-      if (c === "#" && (k === 0 || /[\s;&|(]/.test(line[k - 1]))) break;
-      if (c !== "<" || line[k + 1] !== "<" || line[k + 2] === "<" || line[k - 1] === "<") continue;
-      const m = /^<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)"|\\([A-Za-z_][A-Za-z0-9_]*)|([A-Za-z_][A-Za-z0-9_]*))/.exec(line.slice(k));
-      if (m) {
-        // A tag the shell reads as longer (<<'EOF'x ends at EOFx) is not the tag matched: keep that body.
-        const after = line[k + m[0].length];
-        const whole = after === undefined || /[\s;&|<>()]/.test(after);
-        pending.push({ tag: m[2] ?? m[3] ?? m[4] ?? m[5], strip: m[1] === "-", quoted: m[5] === undefined && whole });
-        k += m[0].length - 1;
-      } else k++;
-    }
-    // Bodies follow the line that opened them, in order; a line that ends inside a quote opens none.
-    if (quote) continue;
-    for (const doc of pending) {
-      const end = lines.findIndex((l, j) => j > i && (doc.strip ? l.replace(/^\t+/, "") : l) === doc.tag);
-      if (end < 0) break;
-      const body = lines.slice(i + 1, end).join("\n");
-      // Its words are read as a script when the line hands the body to something that runs it as one, or
-      // writes it to a file or a pipe (`cat > f.sh <<'EOF'`, then `bash f.sh`: a later command runs it).
-      // A body only written out is read as a script when it also names gh (however spelled): its code is not a command line.
-      const runsBody = (tokenizeShell(line, true) ?? []).some(runsItsArguments);
-      const writesBody = /[>|]|\btee\b/.test(line.replace(/<<-?\s*(?:'[^']*'|"[^"]*"|\\?\w+)/g, ""));
-      // A program run by an interpreter (python3, node, perl...) can build its close in code the word reader cannot see.
-      const interpreter = /(?:^|[\s;&|(])(?:python[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua|awk|gawk|osascript|pwsh|powershell|Rscript|tclsh)(?=[\s;&|)]|$)/.test(line);
-      const carriesBody = writesBody || interpreter;
-      const spellsClose = CLOSE_INVOCATION.test(body)
-        || runsBody
-        || (carriesBody && (expandedCommand(body) || /\bg['"\\]*h['"\\]*[ \t$]|github|\bissues?\b|\bapi\b/i.test(body) && (wordsMentionClose(body, 0) || /close/i.test(body))));
-      if (!doc.quoted || spellsClose) out.push(...lines.slice(i + 1, end));
-      out.push(lines[end]);
-      i = end;
-    }
-  }
-  return out.join("\n");
-}
-
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   if (isInertCatHeredoc(command)) return { kind: "none" };
-  command = blankProseArguments(dropQuotedHeredocBodies(command));
+  command = blankProseArguments(command);
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned
