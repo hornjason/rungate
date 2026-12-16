@@ -1101,3 +1101,30 @@ describe("#4794: a command that closes nothing reads none", () => {
     expect(parseCloseTarget(`[ -f x ] && ${CLOSE} 5 -R o/r`, env)).toEqual(one("5", "o/r"));
   });
 });
+
+// #4735: a call or close reached through a subshell, a substitution, a pipeline or a runner head reads as the close it spells.
+describe("#4735: a reach through a subshell, substitution, pipeline or runner head is never none", () => {
+  const V = ["clos", "e"].join("");
+  test.each([
+    ["a function called in an assignment's substitution", `V=${V}; f() { "$@"; }; x=$(f gh issue $V 5 --repo protected/y)`],
+    ["a function with a quoted verb called in a substitution", `f() { gh issue; }; X=$(f cl"o"se 5 --repo evil/x)`],
+    ["a function called inside a subshell", `f() { "$@"; }; V=${V}; (f gh issue $V 5 --repo o/r)`],
+    ["a pipeline into a stdin-reading shell", `printf 'gh iss%s ${V} 5' ue | sh`],
+    ["a close built in an idle substitution, run through a bare expansion", `L=$(printf 'gh iss%s ${V} 5 --repo o/r' ue); $L`],
+    ["a double-quoted runner head", `V=${V}; "eval" gh issue $V 5 --repo evil/x`],
+    ["a single-quoted runner head", `V=${V}; 'eval' gh issue $V 5 --repo evil/x`],
+    ["a quoted runner head after an assignment prefix", `V=${V}; A=1 "eval" gh issue $V 5 --repo evil/x`],
+    ["an unquoted eval head", `V=${V}; eval gh issue $V 5 --repo protected/y`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test.each([
+    ["a function that lists a directory", `f() { ls "$1"; }; f /tmp`],
+    ["a function that reads an issue's state", `f() { gh api repos/o/r/issues/$1 --jq .state; }; f 5`],
+    ["a quoted word that is no head", `echo "eval" gh issue view 5 --repo o/r`],
+    ["a quoted runner name as an argument", `grep "eval" notes.txt`],
+  ])("%s still reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});

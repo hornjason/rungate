@@ -1,6 +1,6 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { readSuiteMeasurement, suiteMeasurementSha } from "../lib/suite-measurement";
@@ -45,6 +45,27 @@ let PROJECT = "";
 let HEAD_SHA = "";
 /** Every mutant copy written into scripts/ by this file, cleaned in afterEach. */
 let MUTANTS: string[] = [];
+
+/**
+ * Remove every `.record-suite-measurement*.mutant.ts` in scripts/ (#4802).
+ *
+ * A run killed between the write and afterEach leaves its mutant in the tree,
+ * where `git add -A` commits it. `.gitignore` now stops that, and this sweep
+ * removes the leftover so the stray check below reads only this run's files.
+ */
+function sweepStaleMutants(): void {
+  const dir = join(REPO_ROOT, "scripts");
+  for (const f of readdirSync(dir)) {
+    if (f.startsWith(".record-suite-measurement") && f.endsWith(".mutant.ts")) rmSync(join(dir, f), { force: true });
+  }
+}
+
+/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
+const STALE_PROBE = join(REPO_ROOT, "scripts", ".record-suite-measurement.stale-probe.mutant.ts");
+writeFileSync(STALE_PROBE, "// left by a killed run\n");
+// Written at import, so removed even when every test is filtered out and no
+// beforeEach ran to sweep it.
+afterAll(() => rmSync(STALE_PROBE, { force: true }));
 
 /**
  * Captured runner output, which is what the recorder reads since #469/#490.
@@ -109,6 +130,7 @@ function stateWith(measurement: unknown) {
 }
 
 beforeEach(() => {
+  sweepStaleMutants();
   DIR = mkdtempSync(join(tmpdir(), "record-suite-measurement-"));
   STATE = join(DIR, "workflow-state.json");
   writeFileSync(STATE, JSON.stringify(baseState(), null, 2));
@@ -575,6 +597,18 @@ describe("#224: the properties the mutant depends on", () => {
     const r = run(["--state", STATE, "--project", PROJECT, "--output", OUT.oneFailure], MUTANT);
     expect(r.code).toBe(0);
     expect((readState().suiteMeasurement as any)).toMatchObject({ verdict: "FAIL", failures: 1, measuredSha: HEAD_SHA });
+  });
+
+  test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
+    // STALE_PROBE was written at module load, before any hook ran, under a
+    // name this file's setup does not itself write. Only the sweep removes it.
+    expect(existsSync(STALE_PROBE), "a stale mutant from a killed run survived setup").toBe(false);
+    // This run's own mutants exist right now; none may show in `git status`.
+    expect(MUTANTS.length).toBeGreaterThan(0);
+    const gitStatus = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
+    const status = gitStatus.stdout;
+    expect(status.split("\n").filter(l => l.includes(".record-suite-measurement"))).toEqual([]);
   });
 
   test("no mutant is left behind", () => {
