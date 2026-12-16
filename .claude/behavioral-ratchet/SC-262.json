@@ -1,0 +1,7 @@
+{
+  "id": "SC-262",
+  "issue": 4771,
+  "date": "2026-12-16",
+  "unmeasured": true,
+  "reason": "is ticked by test/agents-md-rule-count.test.ts, which renders AGENTS.md with generateAgentsMd over an empty temp root, for a consumer and for this repository under each of the three test-rule forms, and counts the list items of its Rules section (under 16); it does not run an agent against the rules, so the follow rate itself is not measured, and it counts neither the .claude/rules/ files nor config/universal-rules.yaml."
+}
