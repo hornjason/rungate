@@ -1233,46 +1233,46 @@ function withoutRedirects(ws: ShellWord[]): ShellWord[] {
  * the file stays a use, unless it is a plain reader whose output goes nowhere (`tail -1 out`).
  */
 function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }, targets: string[]): boolean {
-    // Each statement is compared with every other: a very long line keeps its prints, as it did on main (the hook runs on every command).
-    if (ctx.all.length > 100) return false;
-    // A relative name means something else after a `cd`; an absolute one does not.
-    const absolute = targets.every(t => t.startsWith("/"));
-    // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
-    const names = new Set(targets.map(t => posix.basename(t)));
-    // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
-    // that an expansion, a tilde or a glob could turn into one (`bash $D/x`, `sh "$D/x"`, `sh /tmp/$0`).
-    const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~|\{|[*?[]/.test(t)))
-      || /`/.test(w.text) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
-    for (const other of ctx.all) {
-      if (other === s) continue;
-      const { words: ws, head: oh, at: oat } = ctx.read(other);
-      // A `cd` moves what a relative name means: the statement stays. An absolute name is the same after it, and a `cd` runs nothing.
-      if (oh && /^(?:cd|pushd|popd)$/.test(oh.text)) { if (absolute) continue; return false; }
-      const shellHead = oh && !oh.meta && (SHELLS.has(baseOf(oh)) || /^(?:eval|source|\.)$/.test(oh.text));
-      if (shellHead) {
-        if (/</.test(other.bare)) return false;
-        const rest = ws.slice(oat + 1);
-        // `-c` text is a script of its own: any name it holds is a use.
-        if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text))) { if (names_in(ws)) return false; continue; }
-        // A process substitution reads the file through another command (`bash <(cat t)`): the print stays.
-        if (rest.some(w => /^[<>]\(/.test(w.text))) return false;
-        const script = scriptOperand(rest);
-        if (names_in(ws.slice(0, oat))) return false;
-        // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
-        if (script && (/[$`*?[{]/.test(script.text) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
-        // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
-        if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
-        continue;
-      }
-      // A statement that only writes the file (`perl … > out 2>&1`) does not use it.
-      const used = withoutRedirects(ws);
-      if (!names_in(used)) continue;
-      // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
-      const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|less|more|file|diff|cmp)$/.test(oh.text);
-      if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta)) continue;
-      return false;
+  // Each statement is compared with every other: a very long line keeps its prints, as it did on main (the hook runs on every command).
+  if (ctx.all.length > 100) return false;
+  // A relative name means something else after a `cd`; an absolute one does not.
+  const absolute = targets.every(t => t.startsWith("/"));
+  // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
+  const names = new Set(targets.map(t => posix.basename(t)));
+  // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
+  // that an expansion, a tilde or a glob could turn into one (`bash $D/x`, `sh "$D/x"`, `sh /tmp/$0`).
+  const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~|\{|[*?[]/.test(t)))
+    || /`/.test(w.text) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
+  for (const other of ctx.all) {
+    if (other === s) continue;
+    const { words: ws, head: oh, at: oat } = ctx.read(other);
+    // A `cd` moves what a relative name means: the statement stays. An absolute name is the same after it, and a `cd` runs nothing.
+    if (oh && /^(?:cd|pushd|popd)$/.test(oh.text)) { if (absolute) continue; return false; }
+    const shellHead = oh && !oh.meta && (SHELLS.has(baseOf(oh)) || /^(?:eval|source|\.)$/.test(oh.text));
+    if (shellHead) {
+      if (/</.test(other.bare)) return false;
+      const rest = ws.slice(oat + 1);
+      // `-c` text is a script of its own: any name it holds is a use.
+      if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text))) { if (names_in(ws)) return false; continue; }
+      // A process substitution reads the file through another command (`bash <(cat t)`): the print stays.
+      if (rest.some(w => /^[<>]\(/.test(w.text))) return false;
+      const script = scriptOperand(rest);
+      if (names_in(ws.slice(0, oat))) return false;
+      // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
+      if (script && (/[$`*?[{]/.test(script.text) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
+      // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
+      if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
+      continue;
     }
-    return true;
+    // A statement that only writes the file (`perl … > out 2>&1`) does not use it.
+    const used = withoutRedirects(ws);
+    if (!names_in(used)) continue;
+    // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
+    const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|less|more|file|diff|cmp)$/.test(oh.text);
+    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta)) continue;
+    return false;
+  }
+  return true;
 }
 
 /** The text with the contents of its single-quoted strings removed: a jq or perl program is one argument, not shell syntax. */
