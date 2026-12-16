@@ -895,7 +895,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
  * `eval "$(ssh-agent -s)"`) and `cat file | sh` are not read by this rule.
  */
 const PRINTERS = new Set(["printf", "echo"]);
-const PRINT_SUBSTITUTION = /(?:\$\(|`)\s*(?:(?:command|builtin)\s+)?(?:printf|echo)\b/;
+const PRINT_SUBSTITUTION = /(?:\$\(|`)[^)`]*?(?<![\w.-])(?:printf|echo)\b/;
 const PRINT_PROCESS_SUBSTITUTION = /<\(\s*(?:(?:command|builtin)\s+)?(?:printf|echo)\b/;
 const TEXT_RUNNERS = new Set([...SHELLS, ".", "source"]);
 
@@ -924,55 +924,87 @@ function commandStages(command: string): { text: string; piped: boolean }[] {
   return stages;
 }
 
-/** A stage's command: assignments, keywords and wrappers (and the wrapper's flags) stepped over. */
-function stageCommand(text: string): ShellWord[] {
+/** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
+function stageWords(text: string): ShellWord[] {
   const words = (tokenizeShell(text, true) ?? []).flat();
   let i = 0;
-  while (i < words.length && (ASSIGNMENT.test(words[i].text) || (!words[i].meta && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))))) {
-    const wrapper = !ASSIGNMENT.test(words[i].text);
+  while (i < words.length && ASSIGNMENT.test(words[i].text)) {
+    const w = words[i++];
+    let depth = w.parens;
+    while (depth > 0 && i < words.length) depth += words[i++].parens;
+    let ticks = (w.text.match(/`/g) ?? []).length;
+    while (ticks % 2 === 1 && i < words.length) ticks += (words[i++].text.match(/`/g) ?? []).length;
+  }
+  return commandProper(words.slice(i));
+}
+
+/** The command a stage runs: keywords, wrappers and the wrappers' flags stepped over. */
+function stageCommand(words: ShellWord[]): ShellWord[] {
+  let i = 0;
+  while (i < words.length && !words[i].meta && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))) {
     i++;
-    while (wrapper && i < words.length && /^-/.test(words[i].text)) i++;
+    while (i < words.length && /^-/.test(words[i].text)) i++;
   }
   return words.slice(i);
 }
 
-function readsStdin(cmd: ShellWord[]): boolean {
+/** Whether a stage runs an expansion: as its head, as the command a wrapper starts, or as what a runner is handed. */
+function runsAnExpansion(raw: ShellWord[]): boolean {
+  let i = 0;
+  while (i < raw.length && !raw[i].meta && SHELL_KEYWORDS.has(raw[i].text)) i++;
+  const head = raw[i];
+  if (!head) return false;
+  // A path-qualified head (`$HOME/bin/x`) is a path; an expansion in its basename is not.
+  if (head.meta) return !head.text.includes("/") || /[$`]/.test(baseOf(head));
+  const base = baseOf(head);
+  const rest = raw.slice(i + 1);
+  if (base === "eval" || base === "ssh" || base === "watch" || base === "xargs") return rest.some(w => w.meta);
+  if (SHELLS.has(base)) return rest.some(w => w.meta) && rest.some(w => /^-[a-z]*c/.test(w.text));
+  if (WRAPPERS.has(base)) {
+    // The wrapped command is the first word that is no flag, no number and no assignment.
+    const wrapped = rest.find(w => !/^-/.test(w.text) && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text));
+    return !!wrapped?.meta && !wrapped.text.includes("/");
+  }
+  return false;
+}
+
+function readsStdin(raw: ShellWord[]): boolean {
+  const cmd = stageCommand(raw);
+  if (raw.some(w => !w.meta && baseOf(w) === "xargs")) return raw.some(w => !w.meta && (TEXT_RUNNERS.has(baseOf(w)) || baseOf(w) === "eval"));
   const base = baseOf(cmd[0]);
   const operands = cmd.slice(1).filter(w => !/^-./.test(w.text));
-  if (base === "xargs") return cmd.some((w, i) => i > 0 && !w.meta && (TEXT_RUNNERS.has(baseOf(w)) || baseOf(w) === "eval"));
-  if (SHELLS.has(base)) {
-    return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-");
-  }
+  if (SHELLS.has(base)) return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-");
   if (base === "." || base === "source") return operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0|-)$/.test(w.text));
   return false;
 }
 
 function runsBuiltText(command: string): boolean {
-  const stages = commandStages(command).map(s => ({ ...s, cmd: stageCommand(s.text) }));
+  const stages = commandStages(command).map(s => { const raw = stageWords(s.text); return { ...s, raw, cmd: stageCommand(raw) }; });
   // A print command that can spell a close: a format, an escape, an expansion, or a fragment of one. `echo hi | sh` builds none.
   const printer = (i: number) => PRINTERS.has(baseOf(stages[i].cmd[0])) && stages[i].cmd.slice(1).some(w => !/^-/.test(w.text) && /[%\\$`]|gh|iss|clo/i.test(w.text));
   const textRunner = (i: number) => TEXT_RUNNERS.has(baseOf(stages[i].cmd[0]));
+  const name = (p: string) => p.split("/").pop() ?? p;
   for (let i = 0; i < stages.length; i++) {
     if (!printer(i)) continue;
-    for (let j = i + 1; j < stages.length && stages[j].piped; j++) if (readsStdin(stages[j].cmd)) return true;
+    const files = new Set<string>();
     const target = stages[i].text.match(/(?<![&\d])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
-    const file = target?.[1] ?? target?.[2] ?? target?.[3];
-    if (file) {
-      for (let j = i + 1; j < stages.length; j++) {
-        if (stages[j].cmd[0]?.text === file || (textRunner(j) && stages[j].cmd.some((w, k) => k > 0 && w.text === file))) return true;
-      }
+    const written = target?.[1] ?? target?.[2] ?? target?.[3];
+    if (written) files.add(name(written));
+    for (let j = i + 1; j < stages.length && stages[j].piped; j++) {
+      if (readsStdin(stages[j].raw)) return true;
+      if (baseOf(stages[j].cmd[0]) === "tee") for (const w of stages[j].cmd.slice(1)) if (!/^-/.test(w.text)) files.add(name(w.text));
+    }
+    for (let j = i + 1; j < stages.length && files.size; j++) {
+      const read = stages[j].text.match(/<\s*(?!\()(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
+      const ran = stages[j].cmd[0] && !stages[j].cmd[0].meta && files.has(name(stages[j].cmd[0].text));
+      const named = textRunner(j) && (stages[j].cmd.some((w, k) => k > 0 && files.has(name(w.text))) || (read && files.has(name(read[1] ?? read[2] ?? read[3]))));
+      if (ran || named) return true;
     }
   }
   if (PRINT_PROCESS_SUBSTITUTION.test(command) && stages.some((_, i) => textRunner(i))) return true;
-  if (!PRINT_SUBSTITUTION.test(command)) return false;
-  return stages.some(({ cmd }) => {
-    const head = cmd[0];
-    if (!head) return false;
-    // A path-qualified head (`$HOME/bin/x`) is a path; an expansion in its basename is not.
-    if (head.meta) return !head.text.includes("/") || /[$`]/.test(baseOf(head));
-    const base = baseOf(head);
-    return (base === "eval" || SHELLS.has(base)) && cmd.slice(1).some(w => w.meta);
-  });
+  const printsIntoVariable = stages.some(s => baseOf(s.cmd[0]) === "printf" && s.cmd.some(w => w.text === "-v"));
+  if (!PRINT_SUBSTITUTION.test(command) && !printsIntoVariable) return false;
+  return stages.some(({ raw }) => runsAnExpansion(raw));
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */
