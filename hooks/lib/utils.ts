@@ -582,7 +582,7 @@ function isOpScript(words: ShellWord[], i: number): boolean {
   // #4810: a `~` or a `$DIR/` ahead of a literal file name is a directory, not the script's name: `bun ~/s.ts ~/data vet` is no github-op.
   // A `${…}` or `$(…)` span is one unknown (its own `/` hides nothing), and a name with no extension (`$DIR/github-op`) is unknown too.
   const base = withoutExpansionSpans(words[i].text).split("/").pop() ?? "";
-  const nameIsExpansion = /[$`\0]/.test(base) || !/\.[A-Za-z0-9]+$/.test(base);
+  const nameIsExpansion = /[$`\0*?[{]/.test(base) || !/\.[A-Za-z0-9]+$/.test(base);
   return words[i].text.endsWith("github-op.ts") || (words[i].meta && nameIsExpansion && (words[i + 1]?.text === "issue-update" ||
     // Script and subcommand both expansions: only as an argument of a script runner.
     (words[i + 1]?.meta === true && ["bun", "node", "tsx", "deno"].includes(baseOf(words[i - 1])))));
@@ -646,6 +646,8 @@ function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
   const inert = !words.some(w => RUNNERS.has(w) || WRAPPERS.has(w) || w === "gh" || w === "exec" || w === "eval");
   // An unread header would make a function name the head of an expansion, which reads as an unreadable word.
   if (!inert && /(^|[^|])\|(?!\|)/.test(src)) return false;
+  // A body that runs an expansion (`f() { $1; }; cat <(f $X)`) runs what its caller passes: a call inside `<( )` is not followed, so that line stays unread.
+  if (inert && commands.some(ws => { for (let d = functionDefinition(ws); d; d = functionDefinition(d.body)) { if (d.body[callHead(d.body)]?.meta) return true; } return false; })) return false;
   // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
   const parens = inert ? src.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : src;
   if (/[()]/.test(parens.replace(/\(\s*\)/g, ""))) return false;
@@ -1091,7 +1093,7 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
   // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
   // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
-  if (stmts.some(s => /(?:^|\s)exec(?:\s|$)/.test(s.bare) && (s.subst || /[<>]/.test(s.bare)))) return raw;
+  if (stmts.some(s => /(?:^|[\s({`])exec(?:\s|$)/.test(s.bare) && (s.subst || /[<>]/.test(s.bare)))) return raw;
   // Each statement is tokenised once: a cut that looks at every other statement per print would be quadratic.
   const memo = new Map<Stmt, StmtWords>();
   const read = (s: Stmt): StmtWords => {
@@ -1124,17 +1126,21 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
  */
 function withoutSearches(raw: string): string {
   if (!/\b(?:e|f)?grep\b|\brg\b/.test(raw)) return raw;
+  // A function or alias named like a search (`grep() { sh -c "$1"; }; grep 'gh issue close 5'`) runs its argument: nothing is a search.
+  if (/\b(?:e|f)?grep\s*\(|\brg\s*\(|\bfunction\s+(?:(?:e|f)?grep|rg)\b|\balias\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
     // A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
     // `2>/dev/null`, `2>&1` and `&>/dev/null` send the matches nowhere a shell reads; a pipe into `head`, `wc` and the like only counts them.
-    const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null|\d*>&\d+/g, " ");
+    const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ");
     if (s.subst || s.pipeBefore || /[<>]/.test(bare)) return false;
     for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
       const next = ctx.all[n + 1];
       const { words: nextWords, head: nextHead } = ctx.read(next);
       // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
       if (next.subst || /[<>]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return false;
-      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--output/.test(w.text))) return false;
+      // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
+      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--o/.test(w.text))) return false;
+      if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return false;
     }
     const { words, head } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:grep|egrep|fgrep|rg)$/.test(head.text)) return false;
@@ -1169,6 +1175,8 @@ const normPath = (p: string) => (p === "" ? p : posix.normalize(p));
 function withoutDataFileWrites(raw: string): string {
   if (!/>/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
+    // Each print is compared with every other statement: a very long line keeps its prints, as it did on main (the hook runs on every command).
+    if (ctx.all.length > 100) return false;
     if (s.pipeBefore || s.pipeAfter || s.subst || /</.test(s.bare)) return false;
     const { words, head, at } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
@@ -1187,7 +1195,7 @@ function withoutDataFileWrites(raw: string): string {
     const names = new Set(targets.map(t => posix.basename(t)));
     // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
     // that an expansion, a tilde or a glob could turn into one (`bash $D/x`, `sh "$D/x"`, `sh /tmp/$0`).
-    const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~|\{/.test(t)))
+    const names_in = (ws: ShellWord[]) => ws.some(w => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && (names.has(posix.basename(normPath(t))) || /\$[A-Za-z_{(@*0-9]|~|\{|[*?[]/.test(t)))
       || /`/.test(w.text) || (w.meta && !w.quoted && /[*?[]/.test(w.text)));
     for (const other of ctx.all) {
       if (other === s) continue;
