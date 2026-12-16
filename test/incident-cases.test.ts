@@ -1377,7 +1377,19 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
           const noBase = (args: string[]): string | null => ((args[1] ?? "").includes("/compare/") ? bad : worldRun(w)(args));
           const r = run(projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW]), () => live(), noBase);
           expect(r.code, bad).toBe(UNMEASURED_EXIT);
-          expect(r.err).toContain("UNMEASURED");
+          expect(r.err).toContain("could not be found (no merge base");
+        }
+        // a `--head` with no value, or a head that is not a full sha, is UNMEASURED too, never a fall-through to another commit
+        for (const argv of [["--head"], ["--head", "main"]]) {
+          const err: string[] = [];
+          const orig = console.error;
+          console.error = (...a: unknown[]) => { err.push(a.join(" ")); };
+          try {
+            expect(confirmationsMain(argv, projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW]), worldRun(w) as never), argv.join(" ")).toBe(UNMEASURED_EXIT);
+          } finally {
+            console.error = orig;
+          }
+          expect(err.join("\n")).toContain("no commit to judge the tree at");
         }
         const down = (args: string[]): string | null => { if ((args[1] ?? "").includes("/compare/")) throw new Error("HTTP 502"); return worldRun(w)(args); };
         expect(run(projectWith([recorded()], [caseRow("hornjason"), OTHER_ROW]), () => live(), down).code).toBe(UNMEASURED_EXIT);

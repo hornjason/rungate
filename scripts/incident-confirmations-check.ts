@@ -243,11 +243,26 @@ export function confirmationWriteProblems(recorded: readonly Reading[], run: Run
   return out;
 }
 
-/** The commit the tree is at: `--head <sha>`, else the job's GITHUB_SHA, else `git rev-parse HEAD` in `base`; null when none is a full sha. */
+/**
+ * The commit the tree is at: `--head <sha>`, else the job's GITHUB_SHA, else
+ * `git rev-parse HEAD` in `base`; null when none is a full sha, or git cannot
+ * run. On a pull_request job GITHUB_SHA is the merge commit, whose merge base
+ * with main is main's tip when it was made, so the merge-base read matters most
+ * for a head-only checkout; either way the tree is judged against the sha GitHub
+ * names, never a later tip.
+ */
 function headSha(argv: readonly string[], base: string): string | null {
   const i = argv.indexOf("--head");
-  const named = i === -1 ? process.env.GITHUB_SHA : argv[i + 1];
-  const sha = (named ?? Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: base }).stdout.toString()).trim();
+  let sha = i === -1 ? process.env.GITHUB_SHA : argv[i + 1];
+  if (i !== -1 && sha === undefined) return null; // `--head` with no value is a refusal, not a fall-through
+  if (sha === undefined) {
+    try {
+      sha = Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: base }).stdout.toString();
+    } catch {
+      return null;
+    }
+  }
+  sha = sha.trim();
   return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
