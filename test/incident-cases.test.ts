@@ -37,7 +37,7 @@ import {
   type IncidentCase,
   type LabelPopulation,
 } from "../lib/incident-cases";
-import { trusting } from "./helpers/incident-case-records";
+import { confirmedContent, trusting } from "./helpers/incident-case-records";
 import {
   LABELS,
   LIVE_SOURCES,
@@ -205,12 +205,40 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     causedBy: 101,
     fixedBy: 140,
     confirmedBy: "hornjason",
+    ...confirmedContent(row()),
     commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
     authorLogin: "hornjason",
     committerLogin: "web-flow",
     verified: true,
     reason: "valid",
     ...over,
+  }) as ConfirmationRecord;
+
+  test("#4688 item 2: the row's incident, where and fixKind are bound to what the record confirmed", () => {
+    expect(confirmationProblems([confirmed("hornjason")], [rec()])).toEqual([]);
+    const changes: [string, Record<string, unknown>][] = [
+      ["incident", { incident: "the sweep read a different list" }],
+      ["where", { where: ["lib/sweep.ts", "lib/other.ts"] }],
+      ["fixKind", { fixKind: "revert" }],
+    ];
+    for (const [field, change] of changes) {
+      const p = confirmationProblems([{ ...confirmed("hornjason"), ...change } as unknown as IncidentCase], [rec()]);
+      expect(p.length, `a changed ${field} must be refused`).toBe(1);
+      expect(p[0]).toContain(field);
+      expect(p[0]).toContain("changed after");
+    }
+  });
+
+  test("#4688 item 2: a record that carries none of the content it confirmed proves nothing", () => {
+    const bare = { ...rec(), incident: undefined, where: undefined, fixKind: undefined } as unknown as ConfirmationRecord;
+    const p = confirmationProblems([confirmed("hornjason")], [bare]).join("\n");
+    for (const field of ["incident", "where", "fixKind"]) expect(p).toContain(`names no ${field}`);
+  });
+
+  test("#4688 item 2: the reader refuses a confirmed row whose content changed, through parseIncidentCases", () => {
+    const text = setOf(row({ confirmedBy: "hornjason", fixKind: "revert" }));
+    expect(parseIncidentCases(text, [rec()]).reading).toBe("REFUSED");
+    expect(parseIncidentCases(setOf(row({ confirmedBy: "hornjason" })), [rec()]).reading).toBe("MEASURED");
   });
 
   test("a verified commit by a named confirmer is accepted", () => {
@@ -1049,7 +1077,7 @@ describe("#4087: the production reader refuses a confirmed row its record does n
     writeFileSync(join(dir, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
     if (recs) writeFileSync(join(dir, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: recs }));
   };
-  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", ...confirmedContent(row()), commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
 
   test("a confirmed row with no records file is REFUSED", () => {
     const d = tempDir();
@@ -1074,7 +1102,7 @@ describe("#4087: the production reader refuses a confirmed row its record does n
 
 describe("#4559: every reader of the set runs the confirmation check", () => {
   const confirmedSet = setOf(row({ confirmedBy: "hornjason" }));
-  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+  const good = { causedBy: 101, fixedBy: 140, confirmedBy: "hornjason", ...confirmedContent(row()), commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
 
   test("CRC-M1: parseIncidentCases refuses a confirmed row with no matching record, and takes a proved one", () => {
     const refused = parseIncidentCases(confirmedSet, []);
@@ -1122,35 +1150,49 @@ describe("#4087: a malformed confirmations file refuses, it does not throw", () 
 import { DRIFT_EXIT, UNMEASURED_EXIT, confirmationDrift, readLive, main as confirmationsMain } from "../scripts/incident-confirmations-check";
 
 describe("#4558: a CI step re-reads each confirmation commit and compares every field", () => {
+  const REC = "619b03ba2db1d781938bcb4523cc235c0a4b08e1";
+  // The live row's content, as cases.json holds it (the committed record carries the same).
+  const ROWC = { incident: "board-init --write refused on the first read of the board's items after its adds; GitHub lists them a moment late, so a whole board read UNMEASURED and its ids were not written into the config", where: ["lib/board-init.ts"], fixKind: "fix-forward" };
+  const caseRow = (who: string | null, over: Record<string, unknown> = {}) => ({ causedBy: 2991, fixedBy: 3255, ...ROWC, confirmedBy: who, ...over });
+  const OTHER_ROW = { causedBy: 1, fixedBy: 2, incident: "another defect", where: ["lib/a.ts"], fixKind: "revert", confirmedBy: null };
   const recorded = (over: Partial<ConfirmationRecord> = {}): ConfirmationRecord => ({
     causedBy: 2991,
     fixedBy: 3255,
     confirmedBy: "hornjason",
-    commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1",
+    ...ROWC,
+    commit: REC,
     authorLogin: "hornjason",
     committerLogin: "web-flow",
     verified: true,
     reason: "valid",
     ...over,
-  });
+  }) as ConfirmationRecord;
   // GitHub's reply as the jq filter shapes it.
   const live = (over: Record<string, unknown> = {}): string =>
-    JSON.stringify({ commit: "619b03ba2db1d781938bcb4523cc235c0a4b08e1", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid", ...over });
-  const projectWith = (records: unknown): string => {
+    JSON.stringify({ commit: REC, authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid", ...over });
+  // The tree's own cases.json is what a pull request would merge; `treeRows` defaults to the row as the live set holds it.
+  const projectWith = (records: unknown, treeRows: unknown[] = [caseRow("hornjason")]): string => {
     const d = tempDir();
     mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
     writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: records }));
+    writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: treeRows }));
     return d;
   };
   const PARENT = "c".repeat(40);
-  // `gh api` as the live check asks it: the commit reading goes to `reply`; the parent sha and the case set at a ref are answered here.
-  const casesAt = (atCommit: string | null, atParent: string | null) => (args: string[]): string | null => {
+  // A history of cases.json on main, newest first. `states` is the case set at each ref the check may read; `main` is the tip.
+  interface World { list: { sha: string; parent: string | null }[]; states: Record<string, unknown[]> }
+  const worldRun = (w: World) => (args: string[]): string | null => {
     if (args.some(a => a.includes(".parents"))) return PARENT;
     const url = args[1] ?? "";
+    if (url.includes("/commits?")) return JSON.stringify(w.list);
     if (!url.includes("/contents/")) return null;
-    const who = url.endsWith(`ref=${PARENT}`) ? atParent : atCommit;
-    return JSON.stringify({ cases: [{ causedBy: 2991, fixedBy: 3255, confirmedBy: who }] });
+    const s = w.states[url.split("ref=")[1] ?? ""];
+    if (s === undefined) throw new Error("HTTP 404");
+    return JSON.stringify({ cases: s });
   };
+  // `gh api` as the live check asks it: the commit reading goes to `reply`; the parent sha, the case set at a ref and main's history are answered here.
+  const casesAt = (atCommit: string | null, atParent: string | null) =>
+    worldRun({ list: [{ sha: REC, parent: PARENT }], states: { [REC]: [caseRow(atCommit)], [PARENT]: [caseRow(atParent)], main: [caseRow(atCommit)] } });
   const gh = (reply: () => string, cases = casesAt("hornjason", null)) => (args: string[]): string => cases(args) ?? reply();
   const run = (root: string, reply: () => string, cases?: ReturnType<typeof casesAt>): { code: number; err: string } => {
     const err: string[] = [];
@@ -1237,6 +1279,106 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     expect(r.err).toContain("619b03ba: commit is");
   });
 
+  describe("#4688 item 1: the row's current confirmedBy is bound to its last writer on main", () => {
+    const L1 = "1".repeat(40);
+    const L0 = "0".repeat(40);
+    const A = "a".repeat(40);
+    const go = (w: World, tree: unknown[] = [caseRow("hornjason")], rec: ConfirmationRecord = recorded()) => run(projectWith([rec], tree), () => live(), worldRun(w));
+    const base = { [REC]: [caseRow("hornjason"), OTHER_ROW], [PARENT]: [caseRow(null), OTHER_ROW] };
+    // REC wrote the value, L0 took it away, L1 put it back.
+    const reapplied = (l1Rows: unknown[]): World => ({
+      list: [{ sha: L1, parent: L0 }, { sha: L0, parent: REC }, { sha: REC, parent: PARENT }],
+      states: { ...base, [L0]: [caseRow(null), OTHER_ROW], [L1]: l1Rows, main: l1Rows },
+    });
+
+    test("the record's own commit as the last writer passes", () => {
+      expect(go({ list: [{ sha: REC, parent: PARENT }], states: { ...base, main: base[REC] } }, [caseRow("hornjason"), OTHER_ROW]).code).toBe(0);
+    });
+
+    test("a later commit that rewrites confirmedBy to another value is refused, and named", () => {
+      const rows = [caseRow("someone"), OTHER_ROW];
+      const r = go({ list: [{ sha: L1, parent: REC }, { sha: REC, parent: PARENT }], states: { ...base, [L1]: rows, main: rows } }, rows);
+      expect(r.code).toBe(DRIFT_EXIT);
+      expect(r.err).toContain("last written by commit 11111111");
+      expect(r.err).toContain('"someone"');
+    });
+
+    test("a later re-application of the recorded value that changes only that row is accepted (Jason, 2026-12-15, option 1)", () => {
+      expect(go(reapplied([caseRow("hornjason"), OTHER_ROW]), [caseRow("hornjason"), OTHER_ROW]).code).toBe(0);
+    });
+
+    test("a later re-application that also changes another row, or another field of this row, is refused", () => {
+      const other = go(reapplied([caseRow("hornjason"), { ...OTHER_ROW, incident: "edited" }]), [caseRow("hornjason"), { ...OTHER_ROW, incident: "edited" }]);
+      expect(other.code).toBe(DRIFT_EXIT);
+      expect(other.err).toContain("changes more than");
+      const field = go(reapplied([caseRow("hornjason", { fixKind: "revert" }), OTHER_ROW]), [caseRow("hornjason", { fixKind: "revert" }), OTHER_ROW]);
+      expect(field.code).toBe(DRIFT_EXIT);
+      expect(field.err).toContain("changes more than");
+      const added = go(reapplied([caseRow("hornjason"), OTHER_ROW, { ...OTHER_ROW, causedBy: 9 }]), [caseRow("hornjason"), OTHER_ROW, { ...OTHER_ROW, causedBy: 9 }]);
+      expect(added.code).toBe(DRIFT_EXIT);
+    });
+
+    test("a newer commit that changes only another row is walked past to the writer behind it", () => {
+      const X = "2".repeat(40);
+      const xRows = [caseRow("hornjason"), { ...OTHER_ROW, incident: "reworded later" }];
+      const viaReapply = reapplied([caseRow("hornjason"), OTHER_ROW]);
+      const w: World = { list: [{ sha: X, parent: L1 }, ...viaReapply.list], states: { ...viaReapply.states, [X]: xRows, main: xRows } };
+      expect(go(w, xRows).code).toBe(0);
+      const direct: World = { list: [{ sha: X, parent: REC }, { sha: REC, parent: PARENT }], states: { ...base, [X]: xRows, main: xRows } };
+      expect(go(direct, xRows).code).toBe(0);
+      // and it is the writer behind X that is judged: a re-write to another value there is still refused
+      const wrong = [caseRow("someone"), OTHER_ROW];
+      const bad: World = { list: [{ sha: X, parent: L1 }, { sha: L1, parent: REC }, { sha: REC, parent: PARENT }], states: { ...base, [L1]: wrong, [X]: [caseRow("someone"), { ...OTHER_ROW, incident: "reworded later" }], main: [caseRow("someone"), { ...OTHER_ROW, incident: "reworded later" }] } };
+      expect(go(bad, bad.states.main as unknown[]).code).toBe(DRIFT_EXIT);
+    });
+
+    test("a tree that rewrites the row is the last writer, judged the same way", () => {
+      // main has the row unconfirmed; the tree confirms it. The record's commit is on the branch, so the tree is the writer.
+      const main: World = { list: [{ sha: A, parent: L0 }], states: { ...base, [A]: [caseRow(null), OTHER_ROW], main: [caseRow(null), OTHER_ROW] } };
+      expect(go(main, [caseRow("hornjason"), OTHER_ROW]).code).toBe(0);
+      const more = go(main, [caseRow("hornjason"), { ...OTHER_ROW, where: ["lib/b.ts"] }]);
+      expect(more.code).toBe(DRIFT_EXIT);
+      expect(more.err).toContain("this tree");
+      expect(go(main, [caseRow("someone"), OTHER_ROW]).code).toBe(DRIFT_EXIT);
+    });
+
+    test("a history with no commit that wrote the row, or one that cannot be read, is UNMEASURED", () => {
+      const rows = [caseRow("hornjason"), OTHER_ROW];
+      const none: World = { list: [{ sha: L1, parent: A }], states: { ...base, [L1]: rows, [A]: rows, main: rows } };
+      expect(go(none, rows).code).toBe(UNMEASURED_EXIT);
+      const merge: World = { list: [{ sha: L1, parent: null }], states: { ...base, [L1]: rows, main: rows } };
+      expect(go(merge, rows).code).toBe(UNMEASURED_EXIT);
+      const noList = (args: string[]): string | null => ((args[1] ?? "").includes("/commits?") ? (() => { throw new Error("HTTP 502"); })() : worldRun({ list: [], states: { ...base, main: rows } })(args));
+      const r = run(projectWith([recorded()], rows), () => live(), noList);
+      expect(r.code).toBe(UNMEASURED_EXIT);
+      expect(r.err).toContain("UNMEASURED");
+    });
+
+    test("a tree whose cases.json cannot be read is UNMEASURED", () => {
+      const d = projectWith([recorded()]);
+      rmSync(join(d, "evals/incident-cases/cases.json"));
+      expect(run(d, () => live(), casesAt("hornjason", null)).code).toBe(UNMEASURED_EXIT);
+    });
+  });
+
+  describe("#4688 item 2: the record's content is what GitHub reads at its commit", () => {
+    test("a record whose incident, where or fixKind is not the row's at that commit is refused", () => {
+      for (const [field, change] of [["incident", { incident: "reworded" }], ["where", { where: ["lib/elsewhere.ts"] }], ["fixKind", { fixKind: "revert" }]] as const) {
+        const r = run(projectWith([recorded(change as Partial<ConfirmationRecord>)]), () => live(), casesAt("hornjason", null));
+        expect(r.code, field).toBe(DRIFT_EXIT);
+        expect(r.err).toContain(field);
+        expect(r.err).toContain("confirmed");
+      }
+    });
+
+    test("a record that names no content cannot be compared", () => {
+      const bare = { ...recorded(), incident: undefined } as unknown as ConfirmationRecord;
+      const r = run(projectWith([bare]), () => live(), casesAt("hornjason", null));
+      expect(r.code).toBe(DRIFT_EXIT);
+      expect(r.err).toContain("names no incident, where and fixKind");
+    });
+  });
+
   test("the committed record for 619b03ba is the one the check reads", () => {
     const calls: string[][] = [];
     const code = confirmationsMain([], ROOT, args => { calls.push(args); return gh(live)(args); });
@@ -1248,6 +1390,9 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
   test("the workflow runs the check on a pull request that changes evals/incident-cases/", () => {
     const doc = Bun.YAML.parse(readFileSync(join(ROOT, ".github/workflows/incident-gap.yml"), "utf-8")) as any;
     expect(doc.on.pull_request?.paths).toContain("evals/incident-cases/**");
+    // #4688: the row's last writer on main is only known once a change has landed, so the check runs on main's own pushes too.
+    expect(doc.on.push?.branches).toContain("main");
+    expect(doc.on.push?.paths).toContain("evals/incident-cases/**");
     const steps: any[] = Object.values<any>(doc.jobs).flatMap(j => j.steps);
     const job = Object.values<any>(doc.jobs).find(j => (j.steps as any[]).some(s => typeof s.run === "string" && s.run.includes("scripts/incident-confirmations-check.ts")));
     expect(job, "no job runs the confirmations check").toBeDefined();

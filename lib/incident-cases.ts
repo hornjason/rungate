@@ -151,12 +151,19 @@ export interface ConfirmationRecord {
   fixedBy: number;
   /** What the commit wrote into this row's `confirmedBy`. A record proves a row only when this is the row's own value, so an unrelated verified commit by the same person proves nothing (#4669). */
   confirmedBy: string;
+  /** The row's incident, where and fixKind as the person confirmed them (#4688). A record proves a row only while the row still reads these, so a row reworded after confirmation proves nothing. */
+  incident: string;
+  where: string[];
+  fixKind: string;
   commit: string;
   authorLogin: string | null;
   committerLogin: string | null;
   verified: boolean;
   reason: string;
 }
+
+/** The fields of a row, besides who confirmed it, that a record binds (#4688). */
+export const CONFIRMED_CONTENT = ["incident", "where", "fixKind"] as const;
 
 /** An account an agent runs as: a GitHub App (`x[bot]`) or a `-bot` user. */
 export const isAgentLogin = (login: string): boolean => /\[bot\]$|-bot$/i.test(login);
@@ -171,7 +178,7 @@ export function readConfirmationRecord(
   confirmedBy: string,
   sha: string,
   run: (args: string[]) => string,
-): ConfirmationRecord | null {
+): Omit<ConfirmationRecord, (typeof CONFIRMED_CONTENT)[number]> | null {
   let raw: unknown;
   try {
     raw = JSON.parse(run(["api", `repos/hornjason/rungate/commits/${sha}`, "--jq", COMMIT_JQ]));
@@ -220,6 +227,10 @@ export function confirmationProblems(
         ? `${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`
         : `${name}: confirmedBy "${who}" has no record of the commit that wrote it: the record for this incident names commit ${ofRow[0]!.commit.slice(0, 8)}, which wrote "${String(ofRow[0]!.confirmedBy)}"`);
       continue;
+    }
+    for (const field of CONFIRMED_CONTENT) {
+      if (rec[field] === undefined) out.push(`${name}: the record names no ${field}, so what the person confirmed of this row cannot be compared`);
+      else if (JSON.stringify(rec[field]) !== JSON.stringify(row[field])) out.push(`${name}: ${field} changed after confirmation: the record confirmed ${JSON.stringify(rec[field])}, the row now reads ${JSON.stringify(row[field])}`);
     }
     if (rec.authorLogin !== who) {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} was authored by ${rec.authorLogin ?? "no GitHub account"}, not by ${who}`);
