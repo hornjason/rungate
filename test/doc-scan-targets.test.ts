@@ -143,7 +143,7 @@ describe("SC-1622: scan targets come from the project's routing table", () => {
 
   test("the parser reads a table of backticked directory tokens", () => {
     expect(routedDirectories("| x | `docs/` |\n| y | `docs/adr/` |")).toEqual(["docs", "docs/adr"]);
-    // Single files are already caught by the flat root scan.
+    // Single files are caught by the flat root scan, except SCAN_EXCLUDE_FILES (CODE-MAP.md).
     expect(routedDirectories("| x | `CODE-MAP.md` |")).toEqual([]);
     // Prose in backticks is not a path.
     expect(routedDirectories("read `the docs/ directory/`")).toEqual([]);

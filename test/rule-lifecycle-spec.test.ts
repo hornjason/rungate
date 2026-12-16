@@ -121,6 +121,11 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // real `--depth 1` clone, with its own eight-mutation battery recorded
     // in the spec.
     //
+    // SC-1944 joins them (#4748): the generated `CODE-MAP.md` is left out of
+    // the constraint scan, at the root and in a walked folder, driven by
+    // `test/doc-scan-code-map-excluded.test.ts` with a three-mutation battery
+    // recorded on its pull request.
+    //
     // SC-1947 joins them (#2274): scaffold runs the doc-rule scan in report
     // mode, driven end to end by `test/scaffold-extract-constraints.test.ts`
     // with an eight-mutation battery recorded on its pull request.
@@ -177,7 +182,7 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // over the guard's table of starting states, with a failing run recorded
     // before the guard moved.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
+      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1944, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
     ]);
   });
 
@@ -229,7 +234,6 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // criterion.
   test.todo("SC-1942: eval-gated retention stays disabled until its measurement can fail");
   test.todo("SC-1943: Makefile, package.json scripts and CI workflows are scanned");
-  test.todo("SC-1944: CODE-MAP.md is excluded from constraint sources");
   test.todo("SC-1945: a consumer with zero mined rules is reported as such");
   test.todo("SC-1946: scaffolding the golden fixture twice is byte-identical");
   // The extraction-runs-in-scaffold criterion is implemented and covered in
