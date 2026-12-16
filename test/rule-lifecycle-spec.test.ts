@@ -178,6 +178,12 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `scaffold-project.ts --fix`, with a two-mutation battery recorded on its
     // pull request.
     //
+    // SC-1948 joins them (#4762): a hand-edited rule file survives a re-scaffold
+    // and an `extract-constraints --apply` run byte for byte, and the re-scaffold
+    // names it once with its reason, driven by `test/rule-hand-edits-preserved.test.ts`
+    // through the real scripts over a committed golden fixture, with a
+    // three-mutation battery recorded on its pull request.
+    //
     // SC-2805 joins them (#2606): `rungate prompt-audit` runs the surface
     // lints plus pressure-density and dangling-path on a consumer, labels each
     // finding by owner and drafts rungate's without filing them, driven by
@@ -189,7 +195,7 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // over the guard's table of starting states, with a failing run recorded
     // before the guard moved.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1944, 1946, 1947, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
+      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
     ]);
   });
 
@@ -245,5 +251,4 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // The extraction-runs-in-scaffold criterion is implemented and covered in
   // `test/scaffold-extract-constraints.test.ts` (#2274). Its todo is deleted
   // for the reason SC-1941's was: a todo outranks the real claim (#810).
-  test.todo("SC-1948: hand-edited rule files are preserved and reported");
 });
