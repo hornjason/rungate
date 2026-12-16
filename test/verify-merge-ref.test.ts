@@ -1382,6 +1382,15 @@ describe("CRC-N9: the land route over a labelled pull request", () => {
       expect(err, "a fresh pass was read as a refusal").not.toContain("(A3)");
     });
 
+    test("a comment list over the argument limit is still read, not an uncaught throw", () => {
+      const head = tip();
+      const big = { ...comment(head, head), id: 2, body: "unrelated review text\n".repeat(20_000) };
+      expect(big.body.length).toBeGreaterThan(300_000);
+      const { err } = ask("land-big", JSON.stringify([[big, comment(head, head)]]));
+      expect(err).toContain("(A2): UNMEASURED");
+      expect(err, "a large list was read as an unreadable reader").not.toContain("(A3)");
+    });
+
     test("a pass over another head is stale and names the field", () => {
       const { err } = ask("land-stale", JSON.stringify([[comment(LATER, tip())]]));
       expect(err).toContain("(A3): `head` stale");

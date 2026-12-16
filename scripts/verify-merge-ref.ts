@@ -141,7 +141,8 @@ export type Reading =
   | "CLEAR"
   /**
    * OPEN and labelled `WAIVED_REVIEW_LABEL`: nothing automated has read it, so
-   * it is never armed. A person merges it by hand, pinned via `--by-hand`
+   * it is not armed, unless the land route's facts both hold (`landClearance`,
+   * CRC-N9). Otherwise a person merges it by hand, pinned via `--by-hand`
    * (#1571, CRC-F6).
    */
   | "WAIVED_REVIEW"
@@ -597,13 +598,20 @@ export function timeoutReading(raw: string | undefined): TimeoutReading {
   return { ok: true, ms };
 }
 
-function run(cmd: string[], timeoutMs: number): { out: string; ok: boolean; timedOut: boolean } {
-  const r = Bun.spawnSync(cmd, {
-    stdout: "pipe",
-    stderr: "pipe",
-    timeout: timeoutMs,
-    killSignal: "SIGKILL",
-  });
+function run(cmd: string[], timeoutMs: number, stdin?: string): { out: string; ok: boolean; timedOut: boolean } {
+  let r: ReturnType<typeof Bun.spawnSync>;
+  try {
+    r = Bun.spawnSync(cmd, {
+      stdout: "pipe",
+      stderr: "pipe",
+      ...(stdin === undefined ? {} : { stdin: new TextEncoder().encode(stdin) }),
+      timeout: timeoutMs,
+      killSignal: "SIGKILL",
+    });
+  } catch {
+    // A command that cannot be started (an oversized argument, a missing binary) is a reading that failed, never an uncaught throw.
+    return { out: "", ok: false, timedOut: false };
+  }
   // A killed process reports a signal and no exit code. That is a different
   // fact from a command that ran and failed, and the caller says so — "it
   // did not succeed" sends somebody looking for the wrong thing.
@@ -673,7 +681,7 @@ function findingsFact(): LandFact {
 /** The subprocess body: `readPremergeRun` over the comments and shas handed in as JSON. */
 const PREMERGE_READER =
   "const m = await import(process.argv[1]);" +
-  "const a = JSON.parse(process.argv[2]);" +
+  "const a = JSON.parse(await Bun.stdin.text());" +
   "console.log(JSON.stringify(m.readPremergeRun(a.comments, a.ctx)));";
 
 /**
@@ -719,8 +727,10 @@ function premergeFact(
   const tip = base ? run(["git", "ls-remote", remote, `refs/heads/${base}`], timeoutMs) : { out: "", ok: false, timedOut: false };
   const mainTip = tip.ok && tip.out !== "" ? tip.out.split(/\s+/)[0] : null;
   const r = run(
-    ["bun", "-e", PREMERGE_READER, lib, JSON.stringify({ comments: mapped, ctx: { head: head ?? null, mainTip } })],
+    ["bun", "-e", PREMERGE_READER, lib],
     Math.max(timeoutMs, 120_000),
+    // On stdin, not argv: a long comment list over the argument limit would not start the reader.
+    JSON.stringify({ comments: mapped, ctx: { head: head ?? null, mainTip } }),
   );
   try {
     const v = JSON.parse(r.out) as { ok?: boolean; field?: string; kind?: string; reason?: string };
