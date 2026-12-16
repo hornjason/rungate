@@ -62,6 +62,14 @@
  * not checked: the Decisions agent posts as the same account as the shepherd
  * (ADR-052 Decision 4), so the link stands in for an allow-list.
  *
+ * The merge-base reading (ADR-052 Amendment A1) widens the same repeat for a function the diff
+ * DOES edit. With `WaiverInput.mergeBase` supplied, a repeat that the function reading refused is
+ * let through when every blocking finding of the last round is main's code: its cited line lies
+ * outside every hunk of the merge-base..head `git diff -U0`, maps to a merge-base line shifted by
+ * the hunks above it, and reads the same there and at the head (`mainsCode`). One finding that is
+ * not main's code, or a line the diff cannot map (binary, mode change, added, deleted or renamed
+ * file, CRLF, an unreadable blob), keeps the refusal. The ruling, successor and cap limits hold.
+ *
  * The waiver covers the ai-review check only. `test` and every other required
  * check are not read here. A waived pull request never auto-merges:
  * `verify-merge-ref` refuses to pin a labelled one (CRC-F6).
@@ -160,6 +168,16 @@ export interface WaiverRuling {
   body: string;
 }
 
+/** The pull request's merge base and head, and the one file's diff between them. */
+export interface MergeBaseReading {
+  /** The merge base of the pull request and main. */
+  base: string;
+  /** The pull request's head. */
+  head: string;
+  /** `git diff -U0 --no-renames --no-ext-diff <base> <head> -- <file>`, or null when it cannot be run. */
+  diff: (file: string) => string | null;
+}
+
 export interface WaiverInput {
   /** Oldest first; the last entry is the round being decided. */
   rounds: WaiverRound[];
@@ -188,6 +206,12 @@ export interface WaiverInput {
    * repository (another repository's included), or `null` when the lookup failed.
    */
   ruling?: (link: CitedRuling) => WaiverRuling | "missing" | null;
+  /**
+   * The merge-base reading (CRC-N9, ADR-052 Amendment A1). Absent = off, and a repeat on a
+   * function the diff edits refuses as Decision 1 says. Present, such a repeat is let through
+   * only when every blocking finding of the last round is main's code on it.
+   */
+  mergeBase?: MergeBaseReading;
   pr: number;
   now: Date;
 }
@@ -777,6 +801,73 @@ function citedLine(f: ReviewFinding, source: string | null): { text: string } | 
   return text === "" ? { why: `line ${f.line ?? "?"} is absent or blank there, so it identifies nothing` } : { text };
 }
 
+/** One hunk header of `git diff -U0`: the old and new start and length. */
+interface Hunk {
+  newStart: number;
+  newCount: number;
+  oldCount: number;
+}
+
+/** Header lines of a diff the line mapping cannot read through: a binary, a mode change, an added, deleted or renamed file. */
+const UNMAPPABLE_HEADER = /^(?:Binary files |GIT binary patch|old mode |new mode |new file mode |deleted file mode |rename |copy |similarity index |dissimilarity index |--- \/dev\/null|\+\+\+ \/dev\/null)/;
+
+const HUNK_HEADER = /^@@ -\d+(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+
+/** The hunks of one file's `git diff -U0 --no-renames --no-ext-diff`, or why they cannot be mapped. An empty diff is no hunks. */
+function parseHunks(diff: string): Hunk[] | { why: string } {
+  const hunks: Hunk[] = [];
+  for (const raw of diff.split("\n")) {
+    if (raw.startsWith("@@")) {
+      const m = HUNK_HEADER.exec(raw);
+      if (m === null) return { why: `a hunk header it cannot read (${raw.slice(0, 40)})` };
+      hunks.push({ oldCount: m[1] === undefined ? 1 : Number(m[1]), newStart: Number(m[2]), newCount: m[3] === undefined ? 1 : Number(m[3]) });
+    } else if (hunks.length === 0 && UNMAPPABLE_HEADER.test(raw)) {
+      return { why: `the diff is not a line-for-line edit of an existing file (${raw.slice(0, 40)})` };
+    }
+  }
+  return hunks;
+}
+
+/**
+ * Whether the finding's cited line is main's code (ADR-052 Amendment A1): the head's line lies
+ * outside every hunk of the merge-base..head diff, maps to a merge-base line shifted by the net
+ * length of the hunks above it, and reads the same there and at the head. Position decides, and the
+ * text equality checks the mapping. The head's text must also be the text the reviewer cited, so the
+ * line NUMBER means the same at the head as where the finding was read. Anything it cannot map refuses.
+ */
+function mainsCode(
+  mb: MergeBaseReading,
+  f: ReviewFinding,
+  citedText: string,
+  readBlob: WaiverInput["readBlob"],
+): { ok: true } | { ok: false; unmeasured: boolean; why: string } {
+  const no = (why: string, unmeasured = false) => ({ ok: false as const, unmeasured, why });
+  const file = asText(f.file);
+  const line = typeof f.line === "number" ? f.line : NaN;
+  if (file === "" || !Number.isInteger(line) || line < 1) return no("the finding names no file or line");
+  const diff = mb.diff(file);
+  if (diff === null) return no(`the diff ${mb.base.slice(0, 8)}..${mb.head.slice(0, 8)} of ${file} could not be read`, true);
+  const hunks = parseHunks(diff);
+  if ("why" in hunks) return no(hunks.why);
+  const baseSrc = readBlob(mb.base, file);
+  const headSrc = readBlob(mb.head, file);
+  if (baseSrc === null || headSrc === null) return no(`${file} could not be read at ${baseSrc === null ? "the merge base" : "the head"}`, true);
+  if (baseSrc.includes("\r") || headSrc.includes("\r")) return no("the file has CRLF line ends at the merge base or the head");
+  let shift = 0;
+  for (const h of hunks) {
+    if (h.newCount > 0 && line >= h.newStart && line < h.newStart + h.newCount) return no("a hunk of the diff adds or changes that line");
+    // A hunk of length 0 sits after line newStart, so it is above this line when newStart < line.
+    if (h.newCount > 0 ? h.newStart + h.newCount <= line : h.newStart < line) shift += h.newCount - h.oldCount;
+  }
+  const baseLine = line - shift;
+  const text = (src: string, n: number) => normaliseLineText(src.split("\n")[n - 1] ?? "");
+  const atHead = text(headSrc, line);
+  const atBase = text(baseSrc, baseLine);
+  if (atHead === "" || atHead !== citedText) return no(`line ${line} at the head is not the text the reviewer cited`);
+  if (atBase !== atHead) return no(`the diff maps it to merge-base line ${baseLine}, which reads differently`);
+  return { ok: true };
+}
+
 export function decideWaiver(input: WaiverInput): WaiverDecision {
   const last = input.rounds.slice(-AI_REVIEW_WAIVER_ROUNDS);
   if (last.length < AI_REVIEW_WAIVER_ROUNDS) {
@@ -881,6 +972,33 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
     }
     repeats.add(key);
   }
+  // The merge-base reading of every blocking finding on the head: null when each is main's code, else
+  // the first refusal. Read once, and only for a repeat the function reading refused.
+  let widenedMemo: string | null | undefined;
+  const widened = (): string | null => {
+    if (widenedMemo !== undefined) return widenedMemo;
+    const mb = input.mergeBase as MergeBaseReading;
+    const lastRound = last[last.length - 1];
+    widenedMemo = null;
+    for (const f of lastRound.findings.filter(BLOCKING)) {
+      const file = asText(f.file);
+      const cited = citedLine(f, blob(lastRound, file));
+      const at = `${file || "a finding with no file"}:${f.line ?? "?"}`;
+      if ("why" in cited) {
+        widenedMemo = `UNMEASURED: whether ${at} is main's code cannot be shown: ${cited.why}`;
+        break;
+      }
+      const reading = mainsCode(mb, f, cited.text, input.readBlob);
+      if (!reading.ok) {
+        widenedMemo = reading.unmeasured
+          ? `UNMEASURED: whether ${at} is main's code cannot be read: ${reading.why}`
+          : `${at} is not main's code on the merge-base reading: ${reading.why}`;
+        break;
+      }
+    }
+    return widenedMemo;
+  };
+
   if (repeats.size > 0) {
     // The ruling route widens b for these findings only, so every other limit holds here.
     for (const [key, hits] of roundsOf) {
@@ -930,13 +1048,23 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       const now = blob(last[lastAt], file);
       const before = then === null ? null : functionAt(asText(raised.finding.file), then, typeof raised.finding.line === "number" ? raised.finding.line : NaN);
       const after = now === null ? null : functionAt(file, now, typeof lastF.line === "number" ? lastF.line : NaN);
-      if (then === null || now === null || before === null || after === null || before.status !== "in" || after.status !== "in") {
-        return refuse("b", `UNMEASURED: whether the function around ${at} is unchanged between the raising commit and the head cannot be read`);
+      const unreadable = then === null || now === null || before === null || after === null || before.status !== "in" || after.status !== "in";
+      let functionWhy: string | null = null;
+      if (unreadable) {
+        functionWhy = `UNMEASURED: whether the function around ${at} is unchanged between the raising commit and the head cannot be read`;
+      } else {
+        const bodyThen = then.split("\n").slice(before.start - 1, before.end).join("\n");
+        const bodyNow = now.split("\n").slice(after.start - 1, after.end).join("\n");
+        if (before.id !== after.id || bodyThen !== bodyNow) {
+          functionWhy = `the function ${after.id} around ${at} changed between the commit that first raised the finding and the head, so it is not a finding on code nobody touched`;
+        }
       }
-      const bodyThen = then.split("\n").slice(before.start - 1, before.end).join("\n");
-      const bodyNow = now.split("\n").slice(after.start - 1, after.end).join("\n");
-      if (before.id !== after.id || bodyThen !== bodyNow) {
-        return refuse("b", `the function ${after.id} around ${at} changed between the commit that first raised the finding and the head, so it is not a finding on code nobody touched`);
+      if (functionWhy !== null) {
+        // The merge-base reading (ADR-052 Amendment A1) rescues a repeat Decision 1's reading refused,
+        // only when every blocking finding on the head is main's code on it; one that is not keeps this refusal.
+        if (input.mergeBase === undefined) return refuse("b", functionWhy);
+        const widenedWhy = widened();
+        if (widenedWhy !== null) return refuse("b", `${functionWhy}; the merge-base reading does not clear it: ${widenedWhy}`);
       }
     }
   }
