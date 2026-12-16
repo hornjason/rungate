@@ -1,5 +1,6 @@
 import { test, expect, describe, beforeAll } from "bun:test";
-import { chmodSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { execSync } from "child_process";
 
@@ -53,8 +54,7 @@ const GATES_DIR = join(import.meta.dir, "..", "gates");
 // a laptop with gh logged in that answers, and the 404 above turned into a
 // refusal that CI never saw. A fake `gh` that holds no login is first on PATH,
 // so the gate's only route to a token is the one CI has.
-const NO_GH_BIN = join(TEST_BASE, "no-gh-bin");
-mkdirSync(NO_GH_BIN, { recursive: true });
+const NO_GH_BIN = mkdtempSync(join(tmpdir(), "rungate-contract-no-gh-"));
 writeFileSync(join(NO_GH_BIN, "gh"), "#!/bin/sh\nexit 1\n");
 chmodSync(join(NO_GH_BIN, "gh"), 0o755);
 const NO_TOKEN = { ...process.env, PATH: `${NO_GH_BIN}:${process.env.PATH ?? ""}`, GITHUB_TOKEN: "", GH_TOKEN: "" };
