@@ -766,6 +766,8 @@ describe("#4716: a close built as text and run reads ambiguous", () => {
     ["a pipe into a subshell sh", `${BUILT} | (sh)`],
     ["a pipe into a brace group sh", `${BUILT} | { sh; }`],
     // The #4711 regressions: a head that is any substitution stays read as before.
+    ["a which lookup of an expansion", `$(which $G) issue list`],
+    ["a which lookup of another program", `$(which ls) issue list`],
     ["a substitution head that runs cat", `$(cat x)`],
     ["a substitution head with an argument", `$(python3 gen.py) 5`],
     ["sh -c on a cat substitution", `sh -c "$(cat x)"`],
