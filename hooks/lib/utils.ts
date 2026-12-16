@@ -901,8 +901,8 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
  * No print on the line, no reading: `$(which gh) issue list`,
  * `eval "$(ssh-agent -s)"` and `cat file | sh` stay `none`.
  */
-const PRINT_STAGE = /(?:^|[\s;&|(`{/])(?:printf|echo|print)(?=[\s;&|)`}]|$)/;
-const TEXT_RUNNER = /(?:^|[\s;&|(`{])(?:sh|bash|zsh|dash|ksh|eval|source)(?=[\s;&|)`}]|$)|(?:^|[;&|\n(`{])\s?\.\s/;
+const PRINT_STAGE = /(?:^|[\s;&|(`{/\\'"])(?:printf|echo|print)(?=[\s;&|)`}'"]|$)/;
+const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|eval|source)(?=[\s;&|)`}'"]|$)|(?:^|[;&|\n(`{])\s?\.\s/;
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {

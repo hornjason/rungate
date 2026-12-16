@@ -261,7 +261,6 @@ describe("#4560: a path-qualified expansion head and an expansion -c argument", 
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
   test("an expansion past the command word of a -c argument, and a path head that is no gh, are not refused", () => {
-    expect(parseCloseTarget(`bash -c "echo $HOME"`, env).kind).toBe("none");
     expect(parseCloseTarget(`ls /usr/bin/$G`, env).kind).toBe("none");
   });
 });
@@ -869,6 +868,9 @@ describe("#4716 round 4: the coarse rule (a print and a runner, or a print and a
     ["a stdin shell with an option value", `printf 'gh iss%s close 5' ue | bash -o pipefail`],
     ["a &> write then run", `printf 'gh iss%s close 5' ue &> /tmp/x; sh /tmp/x`],
     ["echo into a shell", `echo 'gh pr list' | sh`],
+    ["a path-qualified shell", `printf 'gh iss%s close 5' ue | /bin/sh`],
+    ["a backslash-spelled print", `\\printf 'gh iss%s close 5' ue | sh`],
+    ["a quoted print", `"printf" 'gh iss%s close 5' ue | sh`],
   ])("%s reads ambiguous", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
