@@ -24,6 +24,8 @@ import { describe, test, expect } from "bun:test";
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 
+import { isSuperseded } from "../lib/sc-cover";
+
 const ROOT = join(import.meta.dir, "..");
 const SPEC_REL = "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md";
 const SPEC = join(ROOT, SPEC_REL);
@@ -88,6 +90,19 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
       n => !SC_RANGES.some(r => n >= r.lo && n <= r.hi),
     );
     expect(out, `ids outside every reserved block: ${SC_RANGES.map(r => `${r.lo}-${r.hi} (${r.owner})`).join(", ")}`).toEqual([]);
+  });
+
+  test("SC-1930 is retired as superseded, citing the owner, #4266, SC-1932 and SC-1936 (#4772)", () => {
+    const line = specBody().split("\n").find(l => /^- \[[xX]\] SC-1930:/.test(l)) ?? "";
+    expect(line, "SC-1930 must be a ticked line in the spec").not.toBe("");
+    const statement = line.replace(/^- \[[xX]\] SC-1930:\s*/, "");
+    expect(isSuperseded(statement), `not read as retired by isSuperseded: ${statement.slice(0, 80)}`).toBe(true);
+    for (const cite of ["#4266", "SC-1932", "SC-1936", "https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078"]) {
+      expect(line, `the retirement must cite ${cite}`).toContain(cite);
+    }
+    // No other criterion's text changed: SC-1931 and SC-1932 stay open and as written.
+    expect(specBody()).toContain("- [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier");
+    expect(specBody()).toContain("- [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs");
   });
 
   test("exactly the implemented criteria are checked, and no others", () => {
@@ -196,12 +211,16 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `test/prompt-audit-command.test.ts` over a rendered fixture consumer,
     // with an eleven-mutation battery recorded on its pull request.
     //
+    // SC-1930 is checked because it is retired, not because it is proved (#4772):
+    // it is marked SUPERSEDED, the form `isSuperseded` in `lib/sc-cover.ts` reads,
+    // and the test below pins that form and its three citations.
+    //
     // SC-2804 joins them (#3361): every eval scaffold runs under the harness
     // through one shared guard, driven by `test/eval-scaffold-guard.test.ts`
     // over the guard's table of starting states, with a failing run recorded
     // before the guard moved.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
+      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
     ]);
   });
 
@@ -226,7 +245,6 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
 describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", () => {
   // One todo per criterion. These become real tests in the implementation PR;
   // until then they are visible as outstanding rather than silently absent.
-  test.todo("SC-1930: baseline rules carry no `paths:` key in frontmatter");
   test.todo("SC-1931: baseline rule bodies contain no repo-specific identifier");
   test.todo("SC-1932: every mined rule carries a `paths:` list scoped to the code it governs");
   // SC-1933..SC-1937 are implemented and covered in
