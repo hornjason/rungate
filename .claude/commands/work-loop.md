@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 753c5e8dc56339b6
+generated-sha: 85d6bf3ff2b5abb1
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -76,9 +76,11 @@ remote.
    the ai-review run. A blocking finding: disarm, push the fix, arm again, then reply and resolve. An advisory
    finding: reply, then resolve the thread, and never push only for it, because every push starts another
    ai-review round. Every reply starts with one word, **Fixed** (only when the fix rode on a push made for a
-   blocking finding), **Intentional**, **Wrong** or **Unimportant**, then the reason; a reply that defers a true
-   finding starts with **Intentional** (leaving it for now is meant, and it is not noise) and names its line
-   under `## Follow-ups` in the PR body, which you add.
+   blocking finding), **Intentional**, **Wrong**, **Unimportant** or **Noted**, then the reason; a reply that defers a
+   true, high-impact finding starts with **Intentional** (leaving it for now is meant, and it is not noise) and names
+   its line under `## Follow-ups` in the PR body, which you add. An edge case or low finding is **Noted**: reply,
+   resolve, and `ai-review-reply` appends one line to the notes list, docs/review-notes.md, created on first use; it files no issue, adds no
+   `## Follow-ups` line and needs no push of its own (commit the line with the next push you make anyway).
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, disarm with `gh pr merge <PR> --disable-auto`, push,
