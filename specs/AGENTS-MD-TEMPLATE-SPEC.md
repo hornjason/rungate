@@ -164,7 +164,8 @@ agent-registration plumbing the AGENTS.md template emits.
 
 - [x] SC-303: lib/scaffold/steps.ts contains [/bin/sh, --diff-filter=A] — two corrections. The token was `.sh`, which the POSIX hook never contains; `/bin/sh` is the shebang it actually emits. And the target was `.git/hooks/pre-commit`, which git never tracks, so the assertion was about one machine's local state rather than about the repository
 - [x] SC-304: hooks/CommitEnforcement.hook.ts contains [code, agent] and has no [=== "marcus"]
-- [ ] SC-305: Hook registrations contain RUNGATE_HOOKS_DIR variable (behavioral)
+- [x] SC-305: Hook registrations contain RUNGATE_HOOKS_DIR variable (behavioral)
+      proved-by: test/hook-registrations-hooks-dir.test.ts "SC-305: hook registrations contain the RUNGATE_HOOKS_DIR variable"
 - [ ] SC-306: codeAgent() wrapper in workflows auto-adds isolation: worktree for code agents (behavioral)
 - [x] SC-307: SC checkboxes in spec files auto-flip from [ ] to [x] when their named test passes
 
