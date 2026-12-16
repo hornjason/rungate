@@ -1136,8 +1136,14 @@ export function dropQuotedHeredocBodies(command: string): string {
   const out: string[] = [];
   let quote = "";
   for (let i = 0; i < lines.length; i++) {
-    const line = lines[i];
+    // The shell joins a line that ends in a backslash with the next before it reads any operator, so a
+    // heredoc's body starts after the last joined line (a close carried on a continuation is no body text).
+    let line = lines[i];
     out.push(line);
+    while (quote !== "'" && /(?:^|[^\\])(?:\\\\)*\\$/.test(line) && i + 1 < lines.length) {
+      line = line.slice(0, -1) + " " + lines[++i];
+      out.push(lines[i]);
+    }
     const pending: { tag: string; strip: boolean; quoted: boolean }[] = [];
     for (let k = 0; k < line.length; k++) {
       const c = line[k];
@@ -1159,9 +1165,14 @@ export function dropQuotedHeredocBodies(command: string): string {
       const end = lines.findIndex((l, j) => j > i && (doc.strip ? l.replace(/^\t+/, "") : l) === doc.tag);
       if (end < 0) break;
       const body = lines.slice(i + 1, end).join("\n");
-      // Its words are read as a script only when the line hands the body to something that runs it as one.
+      // Its words are read as a script when the line hands the body to something that runs it as one, or
+      // writes it to a file or a pipe (`cat > f.sh <<'EOF'`, then `bash f.sh`: a later command runs it).
+      // A body only written out is read as a script when it also names gh (however spelled): its code is not a command line.
       const runsBody = (tokenizeShell(line, true) ?? []).some(runsItsArguments);
-      const spellsClose = CLOSE_INVOCATION.test(body) || (runsBody && wordsMentionClose(body, 0));
+      const writesBody = /[>|]|\btee\b/.test(line.replace(/<<-?\s*(?:'[^']*'|"[^"]*"|\\?\w+)/g, ""));
+      const spellsClose = CLOSE_INVOCATION.test(body)
+        || (runsBody && wordsMentionClose(body, 0))
+        || (writesBody && /\bg['"\\]*h['"\\]*[ \t]+\S|github-op/.test(body) && wordsMentionClose(body, 0));
       if (!doc.quoted || spellsClose) out.push(...lines.slice(i + 1, end));
       out.push(lines[end]);
       i = end;

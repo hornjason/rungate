@@ -768,6 +768,11 @@ describe("#4714: text that builds no close reads none", () => {
     ["a close after the heredoc terminator", `cat <<'EOF'\nx\nEOF\n${CLOSE} $(cat n) -R o/r`],
     ["a close on the heredoc's own line", `cat <<'EOF' && ${CLOSE} $(cat n) -R o/r\nx\nEOF`],
     ["a shell that runs its heredoc body, spelled with quotes", `bash <<'EOF'\ngh issue c''lose $(cat n) -R o/r\nEOF`],
+    ["a script written by a heredoc, its close spelled with an escape, then run", `cat > f.sh <<'EOF'\ngh issue c\\lose 6 -R o/r\nEOF\nbash f.sh`],
+    ["a script written by a heredoc, its verb in a variable, then run", `cat > f.sh <<'EOF'\nc=close; gh issue $c 6 -R o/r\nEOF\nbash f.sh`],
+    ["a script piped to tee by a heredoc, its verb split by quotes, then run", `cat <<'EOF' | tee f.sh\ngh issue "clo"se 6\nEOF\nbash f.sh`],
+    ["a close on a backslash-continued line, before the body", `cat <<'EOF' \\\n && gh issue c''lose 6 -R o/r\nx\nEOF`],
+    ["an unreadable number on a backslash-continued line", `cat <<'EOF' \\\n && gh issue c''lose $(cat n) -R o/r\nx\nEOF`],
   ])("%s is not none", (_label, command) => {
     expect(hook(command).kind).not.toBe("none");
   });
