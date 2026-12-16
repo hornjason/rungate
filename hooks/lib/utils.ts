@@ -1001,7 +1001,25 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
  */
 const PRINT_STAGE = /(?:^|[\s;&|(`{/\\'"])(?:printf|echo|print)(?=[\s;&|)`}'"]|$)/;
 const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|csh|tcsh|yash|eval|source)(?=[\s;&|)`}'"]|$)/;
-const DOT_SOURCE = /(?:^|[;&|\n(`{]|\b(?:then|do|else|elif|if|while|until)\b)\s*(?:[A-Za-z_][A-Za-z0-9_]*=\S*\s+)*\.\s/;
+/** Where a command can begin: the heads a sourcing dot may follow (read by `sourcesWithDot`, a character walk, not one pattern). */
+const DOT_HEAD = /(?:^|[;&|\n(`{]|\b(?:then|do|else|elif|if|while|until)\b)/g;
+const ASSIGNMENT_WORD = /[A-Za-z_][A-Za-z0-9_]*=\S*/y;
+
+/** Whether a command begins with `.` and a blank, after any blanks and `VAR=x` assignments (`X=1 . ./env.sh`). */
+function sourcesWithDot(text: string): boolean {
+  for (const m of text.matchAll(DOT_HEAD)) {
+    let i = m.index + m[0].length;
+    for (;;) {
+      while (i < text.length && /\s/.test(text[i])) i++;
+      ASSIGNMENT_WORD.lastIndex = i;
+      const w = ASSIGNMENT_WORD.exec(text);
+      if (!w || i + w[0].length >= text.length || !/\s/.test(text[i + w[0].length])) break;
+      i += w[0].length;
+    }
+    if (text[i] === "." && i + 1 < text.length && /\s/.test(text[i + 1])) return true;
+  }
+  return false;
+}
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {
@@ -1304,7 +1322,7 @@ function runsBuiltText(text: string): boolean {
   if (TEXT_RUNNER.test(flat)) return true;
   // `source` spelled `.` is read outside single quotes: `jq 'select(. as $x | …)'` holds a jq dot, not a sourcing one (#4810).
   // An escaped backtick is a literal one (a markdown code span in a heredoc body), and a backslash pair is one backslash: neither heads a command.
-  if (DOT_SOURCE.test(blankSingleQuoted(raw).replace(/\\([\\`])/g, " ").replace(/["'\\]/g, ""))) return true;
+  if (sourcesWithDot(blankSingleQuoted(raw).replace(/\\([\\`])/g, " ").replace(/["'\\]/g, ""))) return true;
   return (tokenizeShell(raw, true) ?? []).some(cmd => {
     const words = commandWords([...cmd]);
     let i = 0;
