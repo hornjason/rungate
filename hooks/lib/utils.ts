@@ -1256,8 +1256,6 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   if (ctx.all.length > 100) return false;
   // A relative name means something else after a `cd`; an absolute one does not.
   const absolute = targets.every(t => t.startsWith("/"));
-  // A file a tool reads without being named (`make` reads Makefile, a shell its rc file, `just` its justfile): the write is a use.
-  if (targets.some(t => /^\.|^(?:Makefile|makefile|GNUmakefile|justfile|Justfile|package\.json)$/.test(posix.basename(t)))) return false;
   // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
   const names = new Set(targets.map(t => posix.basename(t)));
   // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
@@ -1285,8 +1283,6 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
       if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
       continue;
     }
-    // `ls | xargs sh`, `find . | parallel sh` run a file without naming it.
-    if (oh && !oh.meta && /^(?:xargs|parallel|find|fd)$/.test(baseOf(oh))) return false;
     // A statement that only writes the file (`perl … > out 2>&1`) does not use it.
     const used = withoutRedirects(ws);
     if (!names_in(used)) continue;
@@ -1295,7 +1291,14 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta)) continue;
     return false;
   }
-  return true;
+  // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
+  // `rake`, `ls | env xargs sh`): it is data only when every other statement is a plain reader, a print or a no-op.
+  if (ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
+  return ctx.all.every(o => {
+    if (o === s) return true;
+    const h = ctx.read(o).head;
+    return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut)$/.test(h.text);
+  });
 }
 
 /**

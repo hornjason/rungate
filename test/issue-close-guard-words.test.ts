@@ -1266,6 +1266,11 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a grep written to a profile, read by a login shell", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.profile; HOME=/tmp/h sh -l`],
     ["a grep written to a justfile, then just", `grep '${CLOSE} 5 -R o/r' t > justfile; just`],
     ["a grep written to a file that less runs through LESSOPEN", `grep '${CLOSE} 5 -R o/r' t > r.sh; LESSOPEN='|sh %s' less r.sh`],
+    ["a grep written to a file, run by xargs behind env", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | env xargs sh`],
+    ["a grep written to a file, run by xargs behind timeout", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | timeout 5 xargs sh`],
+    ["a grep written to a Rakefile, then rake", `grep '${CLOSE} 5 -R o/r' t > Rakefile; rake`],
+    ["a grep written to a git hook, then a commit", `grep '${CLOSE} 5 -R o/r' t > .git/hooks/pre-commit; chmod -R +x .git; git commit -m x`],
+    ["a grep written to a conftest, then pytest", `grep '${CLOSE} 5 -R o/r' t > conftest.py; pytest`],
     ["a heredoc body with a real command substitution that closes", "cat > /tmp/f.md <<EOF\na `" + CLOSE + " 5 -R o/r`. b\nEOF\necho ok"],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
