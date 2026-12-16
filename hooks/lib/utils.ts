@@ -852,8 +852,13 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
       // An expansion head may be `gh issue` or `gh issue close` (#4716): a tail
       // that spells gh's own flags reads as gh's (`$X 5 --repo o/r`). `$EDITOR 5`
       // and `$CC -c x.c` carry none of them (`-c` and `-r` are everyone's).
+      // The first tail word that is no flag and no flag's value must be gh's close argument (a number, `close`, an issue URL): `$GH pr list --repo o/r` and `$LS -R src/lib` are not.
       if (cmd[0]?.meta && cmd.some((w, k) => k > 0 && !w.meta && (/^--(?:repo|reason|comment)(?:=|$)/.test(w.text)
-        || (w.text === "-R" && /^[\w.-]+\/[\w.-]+$/.test(cmd[k + 1]?.text ?? ""))))) return true;
+        || (w.text === "-R" && /^[\w.-]+\/[\w.-]+$/.test(cmd[k + 1]?.text ?? ""))))) {
+        let k = 1;
+        while (k < cmd.length && (/^-/.test(cmd[k].text))) k += /^(?:--(?:repo|reason|comment)|-R)$/.test(cmd[k].text) ? 2 : 1;
+        if (k < cmd.length && /^(?:#?\d+|close|https?:\/\/\S+\/issues\/\d+)$/.test(cmd[k].text)) return true;
+      }
       // A head that is a lookup of gh itself (`$(which gh) issue list`, `$(command -v gh)`) runs to the word that closes it; those words are its body, no arguments. Any other substitution head stays read as before (`$(cat x)`, `$(python3 gen.py) 5`).
       let first = 1;
       if (cmd[0]?.meta && cmd[0].parens > 0 && /^\$\((?:which|command)$/.test(cmd[0].text)) {
@@ -976,7 +981,14 @@ function readsStdin(raw: ShellWord[]): boolean {
   const cmd = stageCommand(raw);
   if (raw.some(w => !w.meta && baseOf(w) === "xargs")) return raw.some(w => !w.meta && (TEXT_RUNNERS.has(baseOf(w)) || baseOf(w) === "eval"));
   const base = baseOf(cmd[0]);
-  const operands = cmd.slice(1).filter(w => !/^-./.test(w.text));
+  // Redirections are no operands: `| sh 2>&1`, `| sh > out.log` and `| sh </dev/stdin` still read stdin.
+  const operands: ShellWord[] = [];
+  const tail = cmd.slice(1);
+  for (let k = 0; k < tail.length; k++) {
+    const w = tail[k];
+    if (!w.quoted && REDIRECT.test(w.text)) { if (REDIRECT_NEEDS_TARGET.test(w.text)) k++; continue; }
+    if (!/^-./.test(w.text)) operands.push(w);
+  }
   if (SHELLS.has(base)) return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-");
   if (base === "." || base === "source") return operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0|-)$/.test(w.text));
   return false;

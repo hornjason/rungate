@@ -765,6 +765,11 @@ describe("#4716: a close built as text and run reads ambiguous", () => {
     ["xargs -I into sh -c", `${BUILT} | xargs -I{} sh -c {}`],
     ["a pipe into a subshell sh", `${BUILT} | (sh)`],
     ["a pipe into a brace group sh", `${BUILT} | { sh; }`],
+    ["a pipe into sh with 2>&1", `${BUILT} | sh 2>&1`],
+    ["a pipe into bash with 2>/dev/null", `${BUILT} | bash 2>/dev/null`],
+    ["a pipe into sh with its output redirected", `${BUILT} | sh > out.log`],
+    ["a pipe into sh, then tail", `${BUILT} | sh 2>&1 | tail -5`],
+    ["a pipe into sh reading /dev/stdin", `${BUILT} | sh </dev/stdin`],
     // The #4711 regressions: a head that is any substitution stays read as before.
     ["a which lookup of an expansion", `$(which $G) issue list`],
     ["a which lookup of another program", `$(which ls) issue list`],
@@ -800,6 +805,7 @@ describe("#4716: an expansion head reads as gh when its tail does", () => {
     ["gh's own flags after a number", `$X 5 --repo o/r`],
     ["gh's short repo flag", `$X 5 -R o/r`],
     ["a reason flag", `$X 5 --reason completed`],
+    ["a number after a --repo flag", `$X --repo o/r 5`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
@@ -808,6 +814,11 @@ describe("#4716: an expansion head reads as gh when its tail does", () => {
     ["an editor and a path", `$EDITOR /x/notes.md`],
     ["a compiler with -c", `$CC -c main.c`],
     ["a copy with -R and a path", `$CP -R src dst`],
+    ["a copy with -R and slashed paths", `$CP -R src/a dst/b`],
+    ["a listing with -R and a slashed path", `$LS -R src/lib`],
+    ["gh issue list through an expansion with --repo", `$GH issue list --repo o/r`],
+    ["gh pr list through an expansion with -R", `$GH pr list -R o/r`],
+    ["gh pr checks with a number and --repo", `$GH pr checks 5 --repo o/r`],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
