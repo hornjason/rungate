@@ -154,7 +154,8 @@ board-scope: deferred
 - [ ] SC-187: No secrets/credentials in agent instruction files — wrap ctxlint content-secrets
 - [ ] SC-188: Conformity wraps ctxlint dead-hook — settings.json hook command paths resolve to present files
 - [ ] SC-189: No machine-specific absolute paths in instruction files — wrap agentsmd/agnix
-- [ ] SC-190: Total instruction count across always-loaded files under 150 (distinct from SC-17 line count and SC-139 word count — this counts discrete instructions)
+- [x] SC-190: Total instruction count across always-loaded files under 150 (distinct from SC-17 line count and SC-139 word count — this counts discrete instructions)
+      proved-by: test/always-loaded-instruction-count.test.ts "SC-190: the always-loaded instructions count under 150"
 - [ ] SC-191: Agent briefs reference AGENTS.md — never duplicate Hard Constraints inline
 - [ ] SC-192: Conformity flags >70% token overlap between brief and AGENTS.md as SPRAWL-DUPLICATE
 - [ ] SC-193: AGENTS.md workflow section references .rungate/conformity-findings.json
