@@ -950,7 +950,10 @@ const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|eval|source)(?
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {
-  const words = (tokenizeShell(text, true) ?? []).flat();
+  return commandWords((tokenizeShell(text, true) ?? []).flat());
+}
+
+function commandWords(words: ShellWord[]): ShellWord[] {
   let i = 0;
   while (i < words.length && ASSIGNMENT.test(words[i].text)) {
     const w = words[i++];
@@ -1043,8 +1046,8 @@ function runsBuiltText(text: string): boolean {
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
   if (TEXT_RUNNER.test(flat)) return true;
-  return raw.split(/[;&|\n]+/).some(stage => {
-    const words = stageWords(stage);
+  return (tokenizeShell(raw, true) ?? []).some(cmd => {
+    const words = commandWords([...cmd]);
     let i = 0;
     while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
     const head = words[i];

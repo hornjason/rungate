@@ -1042,6 +1042,10 @@ describe("#4794: a command that closes nothing reads none", () => {
     ["a loop passing a dollar-holding string and a variable to cat", `for f in a; do cat 'a $b' "$f"; done`],
     ["a gh api read behind a nested substitution, then a loop of the same", "n=$(env -u GH_TOKEN gh api repos/o/r/issues/$(cat ~/.coord/line-log) --jq .comments); for p in 1 2; do env -u GH_TOKEN gh api \"repos/o/r/issues/$(cat ~/.coord/line-log)/comments?per_page=100&page=$p\" --jq '.[]'; done | jq -rs ."],
     ["a gh api read in an assignment", "n=$(gh api repos/o/r/issues/$(cat x) --paginate --jq .comments)"],
+    // The kit worker brief's own line-cut forms (ops-132, #4794 comment 7780095969): perl's `print` and `$.` are no text builder and no expansion run by a shell.
+    ["the kit brief's perl line-cut form", `perl -ni -e 'print unless $. >= 120 && $. <= 140' src/pov.ts`],
+    ["the kit brief's perl line-move form", `perl -ne 'print if $. >= 120 && $. <= 140' src/a.ts >> src/b.ts`],
+    ["the kit brief's perl mutant form", `perl -pi -e 's/a/b/' src/pov.ts && bun test test/unit/pov.test.ts; git checkout -- src/pov.ts`],
   ])("%s", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
