@@ -112,11 +112,13 @@ function history(rows: IncidentCase[] = [row()]) {
     { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry", "lib/blank.ts": "\n\ncode\n\n\n", " helper.ts": "h\n" },
     ["lib/gone.ts"],
   );
-  const tip = commit(root, {
+  const written = commit(root, {
     "REVIEW.md": "new conventions\n",
     ".github/workflows/ai-review.yml": "name: new reviewer\n",
     "evals/incident-cases/cases.json": JSON.stringify({ cases: rows }),
-    "evals/incident-cases/confirmations.json": JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, incident: r.incident, where: r.where, fixKind: r.fixKind, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }),
+  });
+  const tip = commit(root, {
+    "evals/incident-cases/confirmations.json": JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, incident: r.incident, where: r.where, fixKind: r.fixKind, commit: written, authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }),
   });
   return { root, parent, merge, tip };
 }

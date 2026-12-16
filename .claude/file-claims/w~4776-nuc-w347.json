@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4776-nuc-w347",
+      "paths": [
+        "lib/incident-cases.ts",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 4776
+    }
+  ]
+}

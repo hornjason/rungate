@@ -28,6 +28,7 @@
  * reader takes the root from its caller rather than finding one from this
  * file's location.
  */
+import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { join } from "path";
 
@@ -200,16 +201,155 @@ export function readConfirmationRecord(
   };
 }
 
+
+// ── Who last wrote the row (#4776) ────────────────────────────────────────
+//
+// A record proves that SOME commit wrote this value. It does not prove the
+// commit that wrote the row as it stands now is that one: a later commit can
+// rewrite the row, and the record still names the value. So the scorer reads
+// the row's last writer too and binds the two. Jason's rule (2026-12-15,
+// https://github.com/hornjason/rungate/issues/4688#issuecomment-7742418938):
+// the record's own commit, or a later writer of the same value whose diff
+// touches only that row. No author is read here: the record carries it.
+
+/** The commit that last changed one row's `confirmedBy`, and what it wrote. */
+export interface RowWriter {
+  causedBy: number;
+  fixedBy: number;
+  /** The commit, or `null` for an edit not yet committed. */
+  commit: string | null;
+  /** The value that commit left in the row. */
+  confirmedBy: string | null;
+  /** Its diff of the case file changed nothing but this row's `confirmedBy`. */
+  onlyThisRow: boolean;
+}
+
+/** The last writers, or why they cannot be had. `unmeasured` marks history that is not there to read (no repository, a shallow cut). */
+export type RowWriters = RowWriter[] | { problem: string; unmeasured?: boolean };
+
+type JsonRow = Record<string, unknown>;
+
+/** Sorted-key JSON, so two readings of one value compare equal whatever their key order. */
+function canonical(v: unknown): string {
+  if (Array.isArray(v)) return `[${v.map(canonical).join(",")}]`;
+  if (typeof v === "object" && v !== null) {
+    const o = v as JsonRow;
+    return `{${Object.keys(o).sort().map(k => `${JSON.stringify(k)}:${canonical(o[k])}`).join(",")}}`;
+  }
+  return JSON.stringify(v) ?? "null";
+}
+
+function parseSet(text: string): JsonRow[] {
+  const cases = (JSON.parse(text) as { cases?: unknown } | null)?.cases;
+  if (!Array.isArray(cases)) throw new Error("no `cases` array");
+  return cases.filter((c): c is JsonRow => typeof c === "object" && c !== null);
+}
+
+const findRow = (set: readonly JsonRow[], causedBy: number, fixedBy: number): JsonRow | undefined => set.find(c => c.causedBy === causedBy && c.fixedBy === fixedBy);
+const valueOf = (r: JsonRow | undefined): string | null => (r !== undefined && typeof r.confirmedBy === "string" ? r.confirmedBy : null);
+
+/** The same set once this row's `confirmedBy` is set aside: equal, and the write touched nothing else (a dropped row or a top-level key counts). */
+function otherwiseSame(before: string, after: string, causedBy: number, fixedBy: number): boolean {
+  const strip = (text: string): string => {
+    const o = JSON.parse(text) as JsonRow;
+    const cases = Array.isArray(o.cases) ? o.cases.map(c => (typeof c === "object" && c !== null && (c as JsonRow).causedBy === causedBy && (c as JsonRow).fixedBy === fixedBy ? { ...(c as JsonRow), confirmedBy: null } : c)) : o.cases;
+    return canonical({ ...o, cases });
+  };
+  return strip(before) === strip(after);
+}
+
+/** How many commits of the case file's history are read for one row before it is called unfound. */
+const WRITER_HISTORY = 100;
+
+/**
+ * The last writer of each row's `confirmedBy`, from the local git history of
+ * the case file: the working tree when its value differs from HEAD's, else the
+ * newest commit that changed it. Never an empty list for a row it could not
+ * read: a missing repository, a shallow cut, a merge commit in the way or a row
+ * older than the newest {@link WRITER_HISTORY} commits is a `problem`.
+ */
+export function gitRowWriters(root: string, rows: readonly IncidentCase[]): RowWriters {
+  if (rows.length === 0) return [];
+  const git = (args: string[]): string => {
+    const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
+    if (r.status !== 0) throw new Error(`git ${args[0]} failed (${(r.stderr || `exit ${r.status}`).trim().slice(0, 200)})`);
+    return r.stdout;
+  };
+  try {
+    const shallow = git(["rev-parse", "--is-shallow-repository"]).trim();
+    if (shallow === "true") throw new Error("the clone is shallow, so the commit that last wrote a row may lie past the cut");
+    const tree = readFileSync(join(root, INCIDENT_CASES_PATH), "utf-8");
+    const head = git(["show", `HEAD:${INCIDENT_CASES_PATH}`]);
+    const log = git(["log", "--format=%H%x09%P", `-n${WRITER_HISTORY}`, "HEAD", "--", INCIDENT_CASES_PATH]).split("\n").filter(l => l !== "");
+    const memo = new Map<string, string>();
+    const at = (sha: string): string => {
+      let t = memo.get(sha);
+      if (t === undefined) {
+        // Only a path the commit lacks reads as no rows (the commit that added the file has nothing before it); any other git failure throws.
+        const present = git(["ls-tree", "--name-only", sha, "--", INCIDENT_CASES_PATH]).trim() !== "";
+        t = present ? git(["show", `${sha}:${INCIDENT_CASES_PATH}`]) : `{"cases": []}`;
+        memo.set(sha, t);
+      }
+      return t;
+    };
+    const out: RowWriter[] = [];
+    for (const row of rows) {
+      const { causedBy, fixedBy } = row;
+      const read = (text: string): string | null => valueOf(findRow(parseSet(text), causedBy, fixedBy));
+      if (read(tree) !== read(head)) {
+        out.push({ causedBy, fixedBy, commit: null, confirmedBy: read(tree), onlyThisRow: otherwiseSame(head, tree, causedBy, fixedBy) });
+        continue;
+      }
+      let found = false;
+      for (const line of log) {
+        const [sha = "", parents = ""] = line.split("\t");
+        const parent = parents.split(" ").filter(p => p !== "");
+        if (parent.length > 1) throw new Error(`commit ${sha.slice(0, 8)} has ${parent.length} parents, so what it changed in the row cannot be read`);
+        const after = at(sha);
+        const before = parent.length === 0 ? `{"cases": []}` : at(parent[0]!); // a root commit has nothing before it
+        if (read(after) === read(before)) continue;
+        out.push({ causedBy, fixedBy, commit: sha, confirmedBy: read(after), onlyThisRow: otherwiseSame(before, after, causedBy, fixedBy) });
+        found = true;
+        break;
+      }
+      if (!found) throw new Error(`no commit among the newest ${WRITER_HISTORY} that touched the case file wrote case ${causedBy}'s confirmedBy`);
+    }
+    return out;
+  } catch (e) {
+    return { problem: `who last wrote a confirmed row could not be read (${(e as Error).message})`, unmeasured: true };
+  }
+}
+
+/** One problem for each confirmed row whose last writer is neither the record's commit nor a value-identical write of only that row. */
+function writerProblems(row: IncidentCase, rec: ConfirmationRecord, writers: readonly RowWriter[]): string[] {
+  const name = `case ${row.causedBy}`;
+  const w = writers.find(x => x.causedBy === row.causedBy && x.fixedBy === row.fixedBy);
+  if (w === undefined) return [`${name}: there is no reading of the commit that last wrote confirmedBy, so the record's commit ${rec.commit.slice(0, 8)} is not shown to be it`];
+  if (w.commit !== null && w.commit === rec.commit) return [];
+  const label = w.commit === null ? "an uncommitted edit" : `commit ${w.commit.slice(0, 8)}`;
+  const prefix = `${name}: confirmedBy was last written by ${label}, not by the confirmation commit ${rec.commit.slice(0, 8)}`;
+  if (w.confirmedBy !== rec.confirmedBy) return [`${prefix}, and it sets ${JSON.stringify(w.confirmedBy)}, not the recorded ${JSON.stringify(rec.confirmedBy)}`];
+  if (!w.onlyThisRow) return [`${prefix}, and it changes more than that row's confirmedBy, so it is not a re-application of the confirmation`];
+  return [];
+}
+
 /**
  * One problem per confirmed row whose confirmation a person did not
  * demonstrably write. A row with no `confirmedBy` has nothing to prove.
  * Every test below can fail: an agent-authored commit, an unsigned one, a
  * name off the list, and a record for another row each name themselves.
+ *
+ * With `writers` (#4776) each confirmed row is also bound to the commit that
+ * last wrote its `confirmedBy`: the record's own, or a later write of the same
+ * value that changed only that row. Without them the row is not bound: a
+ * caller that cannot read the history passes none, and `readIncidentCases`,
+ * the live reader, never does.
  */
 export function confirmationProblems(
   rows: readonly IncidentCase[],
   records: readonly ConfirmationRecord[],
   confirmers: readonly string[] = CONFIRMERS,
+  writers?: readonly RowWriter[],
 ): string[] {
   const out: string[] = [];
   for (const row of rows) {
@@ -221,7 +361,9 @@ export function confirmationProblems(
       continue;
     }
     const ofRow = records.filter(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
-    const rec = ofRow.find(r => r.confirmedBy === who);
+    const ofValue = ofRow.filter(r => r.confirmedBy === who);
+    const lastWriter = writers?.find(x => x.causedBy === row.causedBy && x.fixedBy === row.fixedBy);
+    const rec = ofValue.find(r => lastWriter?.commit != null && r.commit === lastWriter.commit) ?? ofValue[0];
     if (!rec) {
       out.push(ofRow.length === 0
         ? `${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`
@@ -245,6 +387,7 @@ export function confirmationProblems(
     if (rec.verified !== true || rec.reason !== "valid") {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} is not GitHub-verified (${rec.reason || "no reason given"}), so its author field proves nothing`);
     }
+    if (writers !== undefined) out.push(...writerProblems(row, rec, writers));
   }
   return out;
 }
@@ -291,6 +434,7 @@ export function parseIncidentCases(
   text: string,
   records: ConfirmationRecords,
   confirmers: readonly string[] = CONFIRMERS,
+  writers?: RowWriters,
 ): IncidentCaseReading {
   const read = parseCaseShape(text);
   if (read.reading !== "MEASURED") return read;
@@ -299,7 +443,12 @@ export function parseIncidentCases(
       ? { reading: "UNMEASURED", rows: read.rows, confirmed: [], why: records.problem }
       : { reading: "REFUSED", problems: [records.problem] };
   }
-  const problems = confirmationProblems(read.confirmed, records, confirmers);
+  if (writers !== undefined && !Array.isArray(writers)) {
+    return writers.unmeasured
+      ? { reading: "UNMEASURED", rows: read.rows, confirmed: [], why: writers.problem }
+      : { reading: "REFUSED", problems: [writers.problem] };
+  }
+  const problems = confirmationProblems(read.confirmed, records, confirmers, writers);
   return problems.length > 0 ? { reading: "REFUSED", problems } : read;
 }
 
@@ -325,14 +474,20 @@ function parseCaseShape(text: string): IncidentCaseReading {
 }
 
 /** Read the set under a project root. An absent file is refused, not empty, and so is a confirmed row with no passing record (#4087). */
-export function readIncidentCases(root: string): IncidentCaseReading {
+export function readIncidentCases(
+  root: string,
+  readWriters: (root: string, confirmed: readonly IncidentCase[]) => RowWriters = gitRowWriters,
+): IncidentCaseReading {
   let text: string;
   try {
     text = readFileSync(join(root, INCIDENT_CASES_PATH), "utf-8");
   } catch (e) {
     return { reading: "REFUSED", problems: [`${INCIDENT_CASES_PATH} could not be read (${(e as Error).message})`] };
   }
-  return parseIncidentCases(text, readConfirmationRecords(root));
+  // The last writers are read only for a set that has a confirmed row, and only once its shape holds.
+  const shape = parseCaseShape(text);
+  const writers = shape.reading === "MEASURED" ? readWriters(root, shape.confirmed) : undefined;
+  return parseIncidentCases(text, readConfirmationRecords(root), CONFIRMERS, writers);
 }
 
 // ── Candidates ────────────────────────────────────────────────────────────

@@ -25,6 +25,7 @@ import {
   CONFIRMATIONS_PATH,
   INCIDENT_CASES_PATH,
   confirmationProblems,
+  gitRowWriters,
   incidentCandidates,
   parseIncidentCases,
   readConfirmationRecord,
@@ -32,6 +33,8 @@ import {
   readIncidentCases,
   revertOf,
   type ConfirmationRecord,
+  type RowWriter,
+  type RowWriters,
   type CandidateInput,
   type CandidateReading,
   type IncidentCase,
@@ -1088,13 +1091,13 @@ describe("#4087: the production reader refuses a confirmed row its record does n
   test("a confirmed row with a passing record is MEASURED", () => {
     const d = tempDir();
     write(d, [row({ confirmedBy: "hornjason" })], [good]);
-    expect(readIncidentCases(d).reading).toBe("MEASURED");
+    expect(readIncidentCases(d, () => [{ causedBy: 101, fixedBy: 140, commit: "abc", confirmedBy: "hornjason", onlyThisRow: true }]).reading).toBe("MEASURED");
   });
 
   test("a second confirmed row for the same cause is not proved by the first row's record", () => {
     const d = tempDir();
     write(d, [row({ confirmedBy: "hornjason" }), row({ confirmedBy: "hornjason", fixedBy: 141 })], [good]);
-    const r = readIncidentCases(d);
+    const r = readIncidentCases(d, (_root, confirmed) => confirmed.map(c => ({ causedBy: c.causedBy, fixedBy: c.fixedBy, commit: "abc", confirmedBy: "hornjason", onlyThisRow: true })));
     expect(r.reading).toBe("REFUSED");
     if (r.reading === "REFUSED") expect(r.problems.join("\n")).toContain("has no record");
   });
@@ -1402,5 +1405,160 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
     expect(step, "no step runs the confirmations check").toBeDefined();
     expect(String(step.run)).not.toContain("continue-on-error");
     expect(step["continue-on-error"]).toBeUndefined();
+  });
+});
+
+// ── #4776: a confirmed row is bound to the commit that last wrote it ──────
+
+describe("#4776 (CRC-M1): confirmationProblems binds a confirmed row to its last writer", () => {
+  const RECORD_COMMIT = "619b03ba2db1d781938bcb4523cc235c0a4b08e1";
+  const LATER_COMMIT = "030368fba2709bf2c4b71153f985ecd31f474478";
+  const confirmed = (): IncidentCase => ({ ...row(), confirmedBy: "hornjason" }) as unknown as IncidentCase;
+  const rec = (): ConfirmationRecord => ({
+    causedBy: 101,
+    fixedBy: 140,
+    confirmedBy: "hornjason",
+    ...confirmedContent(row()),
+    commit: RECORD_COMMIT,
+    authorLogin: "hornjason",
+    committerLogin: "web-flow",
+    verified: true,
+    reason: "valid",
+  }) as ConfirmationRecord;
+  const writer = (over: Partial<RowWriter> = {}): RowWriter => ({ causedBy: 101, fixedBy: 140, commit: RECORD_COMMIT, confirmedBy: "hornjason", onlyThisRow: true, ...over });
+  const problems = (writers: RowWriter[]): string => confirmationProblems([confirmed()], [rec()], ["hornjason"], writers).join("\n");
+
+  test("the record's own commit as the row's last writer reads clean", () => {
+    expect(problems([writer()])).toBe("");
+  });
+
+  test("a later writer of the same value whose diff touches only that row reads clean (Jason's widened rule)", () => {
+    expect(problems([writer({ commit: LATER_COMMIT })])).toBe("");
+    expect(problems([writer({ commit: null })]), "an uncommitted re-application is judged the same way").toBe("");
+  });
+
+  test("two records of the same value: the one whose commit is the last writer is the record, even when it is not first", () => {
+    const first = { ...rec(), commit: RECORD_COMMIT };
+    const second = { ...rec(), commit: LATER_COMMIT };
+    const p = confirmationProblems([confirmed()], [first, second], ["hornjason"], [writer({ commit: LATER_COMMIT, onlyThisRow: false })]).join("\n");
+    expect(p).toBe("");
+  });
+
+  test("a later writer of the same value that touches more than the row is refused", () => {
+    const p = problems([writer({ commit: LATER_COMMIT, onlyThisRow: false })]);
+    expect(p).toContain("last written by");
+    expect(p).toContain("030368fb");
+    expect(p).toContain("more than that row");
+  });
+
+  test("a later writer of a different value is refused, even when it touched only the row", () => {
+    const p = problems([writer({ commit: LATER_COMMIT, confirmedBy: "someone-else" })]);
+    expect(p).toContain("last written by");
+    expect(p).toContain("someone-else");
+  });
+
+  test("a confirmed row with no last writer read is refused, never taken as unwritten", () => {
+    expect(problems([])).toContain("no reading of the commit that last wrote");
+    expect(problems([writer({ causedBy: 999 })])).toContain("no reading of the commit that last wrote");
+  });
+
+  test("the binding is carried through parseIncidentCases: refused, and UNMEASURED when the history could not be read", () => {
+    const text = setOf(row({ confirmedBy: "hornjason" }));
+    expect(parseIncidentCases(text, [rec()], ["hornjason"], [writer()]).reading).toBe("MEASURED");
+    const bad = parseIncidentCases(text, [rec()], ["hornjason"], [writer({ commit: LATER_COMMIT, onlyThisRow: false })]);
+    expect(bad.reading).toBe("REFUSED");
+    const unread = parseIncidentCases(text, [rec()], ["hornjason"], { problem: "history unreadable", unmeasured: true });
+    expect(unread.reading).toBe("UNMEASURED");
+    if (unread.reading === "UNMEASURED") expect(unread.why).toContain("history unreadable");
+    expect(parseIncidentCases(setOf(row()), [], ["hornjason"], { problem: "history unreadable", unmeasured: true }).reading, "a set with no confirmed row stays UNMEASURED whatever the writers say").toBe("UNMEASURED");
+  });
+
+  test("readIncidentCases reads the writers through the reader it is given, and refuses what that reader shows", () => {
+    const d = tempDir();
+    mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
+    writeFileSync(join(d, "evals/incident-cases/cases.json"), setOf(row({ confirmedBy: "hornjason" })));
+    writeFileSync(join(d, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: [rec()] }));
+    expect(readIncidentCases(d, () => [writer()]).reading).toBe("MEASURED");
+    expect(readIncidentCases(d, () => [writer({ commit: LATER_COMMIT, onlyThisRow: false })]).reading).toBe("REFUSED");
+    expect(readIncidentCases(d).reading, "a directory that is no git repository cannot show who wrote the row").toBe("UNMEASURED");
+  });
+
+  describe("gitRowWriters reads the history of a real repository", () => {
+    const gitIn = (d: string, ...args: string[]): string => {
+      const r = spawnSync("git", ["-C", d, ...args], { encoding: "utf-8" });
+      expect(r.status, `${args.join(" ")}: ${r.stderr}`).toBe(0);
+      return r.stdout.trim();
+    };
+    const other = (extra: unknown = {}) => row({ causedBy: 202, fixedBy: 240, incident: "another", ...(extra as object) });
+    const save = (d: string, rows: unknown[], message: string): string => {
+      mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
+      writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }, null, 2));
+      gitIn(d, "add", "-A");
+      gitIn(d, "commit", "-q", "-m", message);
+      return gitIn(d, "rev-parse", "HEAD");
+    };
+    const repo = (): string => {
+      const d = tempDir();
+      gitIn(d, "init", "-q", "-b", "main");
+      gitIn(d, "config", "user.email", "t@example.invalid");
+      gitIn(d, "config", "user.name", "t");
+      return d;
+    };
+    const rows = (): IncidentCase[] => [{ ...row(), confirmedBy: "hornjason" } as unknown as IncidentCase];
+    const mine = (w: RowWriters): RowWriter | undefined => (Array.isArray(w) ? w.find(x => x.causedBy === 101 && x.fixedBy === 140) : undefined);
+
+    test("the last writer is the newest commit that changed the row's confirmedBy; a commit touching another row does not displace it", () => {
+      const d = repo();
+      save(d, [row(), other()], "add rows");
+      const wrote = save(d, [row({ confirmedBy: "hornjason" }), other()], "confirm");
+      save(d, [row({ confirmedBy: "hornjason" }), other({ incident: "reworded" })], "touch another row");
+      const w = mine(gitRowWriters(d, rows()));
+      expect(w?.commit).toBe(wrote);
+      expect(w?.confirmedBy).toBe("hornjason");
+    });
+
+    test("a later commit that sets the same value changing only that row is onlyThisRow; one that also edits another row is not", () => {
+      const d = repo();
+      save(d, [row({ confirmedBy: "hornjason" }), other()], "confirm");
+      save(d, [row({ confirmedBy: null }), other()], "clear");
+      const clean = save(d, [row({ confirmedBy: "hornjason" }), other()], "re-apply");
+      let w = mine(gitRowWriters(d, rows()));
+      expect(w).toMatchObject({ commit: clean, onlyThisRow: true });
+      save(d, [row({ confirmedBy: null }), other()], "clear again");
+      const wide = save(d, [row({ confirmedBy: "hornjason" }), other({ incident: "slipped in" })], "re-apply and more");
+      w = mine(gitRowWriters(d, rows()));
+      expect(w).toMatchObject({ commit: wide, onlyThisRow: false });
+    });
+
+    test("an uncommitted edit of the row is the writer, with no commit", () => {
+      const d = repo();
+      save(d, [row(), other()], "unconfirmed");
+      mkdirSync(join(d, "evals/incident-cases"), { recursive: true });
+      writeFileSync(join(d, "evals/incident-cases/cases.json"), JSON.stringify({ cases: [row({ confirmedBy: "hornjason" }), other()] }));
+      expect(mine(gitRowWriters(d, rows()))).toMatchObject({ commit: null, confirmedBy: "hornjason", onlyThisRow: true });
+    });
+
+    test("a directory with no history, or a shallow clone, is a problem marked unmeasured, never an empty list", () => {
+      const none = gitRowWriters(tempDir(), rows());
+      expect(Array.isArray(none)).toBe(false);
+      if (!Array.isArray(none)) expect(none.unmeasured).toBe(true);
+      const d = repo();
+      save(d, [row({ confirmedBy: "hornjason" })], "confirm");
+      save(d, [row({ confirmedBy: "hornjason" }), other()], "later");
+      const shallow = tempDir();
+      rmSync(shallow, { recursive: true, force: true });
+      expect(spawnSync("git", ["clone", "-q", "--depth", "1", `file://${d}`, shallow], { encoding: "utf-8" }).status).toBe(0);
+      const cut = gitRowWriters(shallow, rows());
+      expect(Array.isArray(cut)).toBe(false);
+    });
+
+    test("the committed row's last writer on this branch is a value-identical one-row write, so the live row reads clean", () => {
+      const r = readIncidentCases(ROOT);
+      expect(r.reading, "evals/incident-cases/cases.json").toBe("MEASURED");
+      const recs = readConfirmationRecords(ROOT);
+      const writers = gitRowWriters(ROOT, r.reading === "REFUSED" ? [] : r.rows.filter(c => c.confirmedBy !== null));
+      expect(Array.isArray(writers) ? "" : writers.problem).toBe("");
+      expect(Array.isArray(recs) && Array.isArray(writers) && r.reading !== "REFUSED" ? confirmationProblems(r.rows, recs, ["hornjason"], writers) : ["not read"]).toEqual([]);
+    });
   });
 });
