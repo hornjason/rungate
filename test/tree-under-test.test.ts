@@ -1,6 +1,6 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { join } from "path";
 
 /**
@@ -72,7 +72,11 @@ afterAll(() => {
   if (SCRATCH) rmSync(SCRATCH, { recursive: true, force: true });
 });
 
+/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
+writeFileSync(MUTANT, "// left by a killed run\n");
+
 beforeEach(() => {
+  rmSync(MUTANT, { force: true });
   rmSync(SCRATCH, { recursive: true, force: true });
   WORK = join(SCRATCH, "work");
   CONFIG_TREE = join(SCRATCH, "main-checkout");
@@ -85,6 +89,16 @@ beforeEach(() => {
 afterEach(() => {
   rmSync(SCRATCH, { recursive: true, force: true });
   rmSync(MUTANT, { force: true });
+});
+
+test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
+  // The file was written at module load, before any hook ran. Only the
+  // setup's removal makes it absent here.
+  expect(existsSync(MUTANT), "a stale mutant from a killed run survived setup").toBe(false);
+  // The mutant a run writes mid-test must not show in `git status`.
+  writeFileSync(MUTANT, "// this run's mutant\n");
+  const status = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" }).stdout ?? "";
+  expect(status.split("\n").filter(l => l.includes(".tree-under-test-mutant"))).toEqual([]);
 });
 
 /** A project tsc will actually compile, clean or with one real type error. */
