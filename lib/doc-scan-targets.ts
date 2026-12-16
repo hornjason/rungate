@@ -27,7 +27,7 @@
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
-import { isAbsolute, join, relative, resolve } from "path";
+import { basename, isAbsolute, join, relative, resolve } from "path";
 
 /**
  * Directory names never descended into, wherever they appear.
@@ -41,6 +41,22 @@ import { isAbsolute, join, relative, resolve } from "path";
 export const SCAN_EXCLUDE_DIRS: readonly string[] = [
   "archive", "node_modules", ".git", "worktrees", "dist", "build", "coverage",
 ];
+
+/**
+ * File names the scan never plans, at the root or in a walked folder.
+ *
+ * `CODE-MAP.md` is generated: a sentence in it describes the tree at one sha,
+ * so a rule mined from it would cite a generated line as the repository's own
+ * constraint (SC-1944). Matched on the name, without regard to case, as
+ * `SCAN_EXCLUDE_DIRS` is; the generator's frontmatter is not read.
+ */
+export const SCAN_EXCLUDE_FILES: readonly string[] = ["CODE-MAP.md"];
+
+/** True when `name` (a bare file name) is one the scan leaves out. */
+export function isExcludedScanFile(name: string): boolean {
+  const lowered = name.toLowerCase();
+  return SCAN_EXCLUDE_FILES.some(f => f.toLowerCase() === lowered);
+}
 
 /**
  * How deep recursion goes beneath a named root.
@@ -184,8 +200,8 @@ const CREATE_SECTION = /^##\s+Where to Create Things\s*$/m;
 /**
  * The directories a routing table names as places documentation is READ from.
  *
- * Tokens ending in `/` are directories; `CODE-MAP.md` and friends are single
- * files already caught by the flat root scan.
+ * Tokens ending in `/` are directories; single files are caught by the flat
+ * root scan, except those in `SCAN_EXCLUDE_FILES` (`CODE-MAP.md`: generated).
  */
 export function routedDirectories(routingText: string): string[] {
   const cut = CREATE_SECTION.exec(routingText);
@@ -263,6 +279,7 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
       continue;
     }
     if (!isDir && !isMarkdown) continue;
+    if (!isDir && isExcludedScanFile(entry)) continue;
 
     const real = containedReal(st.rootReal, path);
     if (real === null) {
@@ -273,6 +290,9 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
       st.refused.push(real);
       continue;
     }
+    // The RESOLVED name too: a symlink `docs/map.md -> ../CODE-MAP.md` is
+    // the generated file under another name.
+    if (!isDir && isExcludedScanFile(basename(real))) continue;
     if (st.seen.has(real)) continue;
     st.seen.add(real);
     if (!isDir && st.files.length >= MAX_SCAN_FILES) { st.truncatedFiles++; continue; }
@@ -388,9 +408,11 @@ export function planDocScan(projectPath: string): DocScanPlan {
   try {
     for (const f of readdirSync(projectPath)) {
       if (!f.endsWith(".md")) continue;
+      if (isExcludedScanFile(f)) continue;
       const path = join(projectPath, f);
       const real = containedReal(st.rootReal, path);
       if (real === null) { st.refused.push(path); continue; }
+      if (isExcludedScanFile(basename(real))) continue;
       if (st.seen.has(real)) continue;
       st.seen.add(real);
       // A name is not a file type. `walkMarkdown` asks `statSync` before it

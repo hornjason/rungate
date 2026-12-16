@@ -3,8 +3,9 @@
  * `rungate ci-reading --pr <N> [--repo owner/name] [--format text|markdown]`
  * — a merged pull request's CI breakdown (#2273, the command half of #1046).
  *
- * Reads the pull request, every workflow run for its head commit (every
- * attempt of a re-run, not only the last), and each attempt's jobs, then
+ * Reads the pull request, every workflow run for its head commit created
+ * before the merge (every attempt of a re-run, not only the last; a run the
+ * merge started is left out, #4752), and each attempt's jobs, then
  * prints `ciReadingFor`'s reading: per-check duration, queue time, the
  * critical path, re-runs and the three spans. `--format markdown` prints the
  * same reading as a table a workflow appends to `$GITHUB_STEP_SUMMARY`.
@@ -20,7 +21,7 @@
  * characters is UNMEASURED rather than queried.
  */
 import { createGitHubClient, parseOwnerRepo } from "../lib/github";
-import { ciReadingFor, type CiReading, type JobShape, type Reading, type WorkflowRunShape } from "../lib/ci-reading";
+import { ciReadingFor, createdBeforeMerge, type CiReading, type JobShape, type Reading, type WorkflowRunShape } from "../lib/ci-reading";
 
 /** The one non-zero exit: the command line, not the reading. */
 export const EXIT_USAGE = 2;
@@ -110,7 +111,11 @@ export async function readCi(request: Request, repoSlug: string, prNumber: numbe
   const shape = { number: prNumber, created_at: pr.created_at, merged_at: pr.merged_at ?? null };
   if (!shape.merged_at) return ciReadingFor({ pr: shape, runs: [], jobs: [] });
 
-  const latest = await getAll(request, "/repos/{owner}/{repo}/actions/runs", { owner, repo, head_sha: sha }, "workflow_runs");
+  const listed = await getAll(request, "/repos/{owner}/{repo}/actions/runs", { owner, repo, head_sha: sha }, "workflow_runs");
+  // Runs the merge started are not CI the pull request waited on: leave them
+  // out before any attempt or job read, so their state never refuses the reading.
+  const latest = listed.filter((r: WorkflowRunShape) => createdBeforeMerge(r, shape.merged_at));
+  if (latest.length === 0 && listed.length > 0) return ciReadingFor({ pr: shape, runs: listed, jobs: [] });
   const runs: WorkflowRunShape[] = [];
   for (const r of latest) {
     // The list carries only the latest attempt; earlier ones are read by number.

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4739-rg-w555",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4739
+    }
+  ]
+}

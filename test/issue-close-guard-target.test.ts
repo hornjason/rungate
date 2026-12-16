@@ -29,7 +29,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { parseCloseTarget } from "../hooks/lib/utils";
+import { parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
 import { structuralCut } from "../lib/source-slice";
 
 const CLOSE = `gh issue ${["clos", "e"].join("")}`;
@@ -167,5 +167,72 @@ describe("#143: the block text does not teach the bypass", () => {
     );
     expect(message).toContain("--repo owner/name");
     expect(message).not.toContain("GH_REPO");
+  });
+});
+
+/**
+ * #4557: the six raw-text scans PR #4117's round 6 cited. Each case hides a
+ * decoy (`--repo`, `--issue N`, `close N`, a separator) inside another flag's
+ * quoted value and asserts the guard vets the target the command really names.
+ * The issue, repository and flags come from the shell's words. Two raw-text
+ * reads remain on purpose, and both fail closed: the closing-segment split in
+ * `parseCloseTarget` only counts closes (it can refuse more, never name a
+ * target), and the open-quote fallback in `parseRepoSlug` serves a fragment
+ * whose quotes cannot be read (no production caller; `parseCloseTarget`
+ * refuses such a command, asserted below).
+ */
+describe("#4557: a decoy inside another flag's quoted value never picks the target", () => {
+  const OP = `bun scripts/github-op.ts issue-update`;
+
+  test("a separator inside a quoted --comment does not cut the close from its --repo", () => {
+    const r = parseCloseTarget(`${CLOSE} 23 --comment "done; see notes" --repo real/target`, env({ GH_REPO: "env/decoy" }));
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("a pipe and an ampersand inside a quoted --comment do not cut it either", () => {
+    const r = parseCloseTarget(`${CLOSE} 23 --comment "a | b && c" --repo real/target`, env());
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("a --repo inside a quoted --comment does not override the real --repo", () => {
+    const r = parseCloseTarget(`${CLOSE} 23 --repo real/target --comment "moved: --repo decoy/x"`, env());
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("a -R inside a quoted --comment, after the real --repo, does not win", () => {
+    const r = parseCloseTarget(`${CLOSE} 23 --repo real/target --comment "use -R decoy/x"`, env());
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("a close N inside a quoted --comment, after the positional number, is no second target (regression guard)", () => {
+    const r = parseCloseTarget(`${CLOSE} 23 --repo real/target --comment "will close 99 next"`, env());
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("a close N inside a quoted --comment, before the positional number, does not win", () => {
+    const r = parseCloseTarget(`${CLOSE} --comment "dup, close 99" 23 --repo real/target`, env());
+    expect(r.kind === "one" ? r.issue : r.kind).toBe("23");
+  });
+
+  test("github-op: an --issue inside another flag's quoted value is not the issue", () => {
+    const r = parseCloseTarget(`${OP} --repo real/target --issue 23 --body "also --issue 99" --state closed`, env());
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("github-op: a --repo inside a quoted value is not the repository", () => {
+    const r = parseCloseTarget(`${OP} --repo real/target --issue 23 --body "see --repo decoy/x" --state closed`, env());
+    expect(r).toEqual({ kind: "one", issue: "23", repo: "real/target" });
+  });
+
+  test("parseRepoSlug: a --repo or -R inside a quoted value is not the repository", () => {
+    expect(parseRepoSlug(`${CLOSE} 23 --repo real/target --comment "moved: --repo decoy/x"`, env())).toBe("real/target");
+    expect(parseRepoSlug(`${CLOSE} 23 -R real/target --comment "use -R decoy/x"`, env())).toBe("real/target");
+    expect(parseRepoSlug(`${CLOSE} 23 --comment "see --repo decoy/x"`, env({ GH_REPO: "env/real" }))).toBe("env/real");
+  });
+
+  test("an unterminated quote is never read as naming the decoy repository", () => {
+    const r = parseCloseTarget(`${CLOSE} 23 --repo real/target --comment "--repo decoy/x`, env());
+    // Refused, not vetted: the words cannot be read, so no repository is named.
+    expect(r.kind).toBe("ambiguous");
   });
 });

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4729-rg-w550",
+      "paths": [
+        "lib/install-integrity.ts",
+        "test/install-integrity.test.ts"
+      ],
+      "issue": 4729
+    }
+  ]
+}

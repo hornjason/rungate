@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4767-nuc-w342",
+      "paths": [
+        "lib/sc-claim-forms.ts",
+        "test/sc-claim-forms.test.ts"
+      ],
+      "issue": 4767
+    }
+  ]
+}

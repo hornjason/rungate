@@ -11073,10 +11073,12 @@ compiled throws rather than passing.
 
 ### Success Criteria
 
-- [ ] SC-2016: test/sc-id-cross-tree.test.ts contains [the registry argument is required] — a two-argument probe is compiled by the pinned tsc and must be refused; a three-argument probe is compiled FIRST and must be clean, or an error from an unrelated cause reads exactly like the refusal
-- [ ] SC-2017: test/sc-id-cross-tree.test.ts contains [an explicit undefined registry is rejected too] — the cheapest repair for SC-2016 is to type `undefined` at every call site, which satisfies the arity and restores the defect
-- [ ] SC-2018: test/sc-id-cross-tree.test.ts contains [the registry leg changes the answer] — driven by an id only the registry knows, asserted as a relation against the no-registry answer rather than as a literal, so the case survives the tree moving
-- [ ] SC-2019: test/sc-id-cross-tree.test.ts contains [the reading names the legs consulted] — every composed width is a source with the count it contributed, and `describeReading` names them, because a caller cannot print the number without printing which widths produced it
+- [x] SC-2016: test/sc-id-cross-tree.test.ts contains [the registry argument is required] — a two-argument probe is compiled by the pinned tsc and must be refused; a three-argument probe is compiled FIRST and must be clean, or an error from an unrelated cause reads exactly like the refusal
+      proved-by: test/sc-id-cross-tree.test.ts
+- [x] SC-2017: test/sc-id-cross-tree.test.ts contains [an explicit undefined registry is rejected too] — the cheapest repair for SC-2016 is to type `undefined` at every call site, which satisfies the arity and restores the defect
+- [x] SC-2018: test/sc-id-cross-tree.test.ts contains [the registry leg changes the answer] — driven by an id only the registry knows, asserted as a relation against the no-registry answer rather than as a literal, so the case survives the tree moving
+- [x] SC-2019: test/sc-id-cross-tree.test.ts contains [the reading names the legs consulted] — every composed width is a source with the count it contributed, and `describeReading` names them, because a caller cannot print the number without printing which widths produced it
+      proved-by: test/sc-id-cross-tree.test.ts
 
 ## The three legs that reported `read` without probing anything (#606)
 
@@ -11202,14 +11204,22 @@ other row in this table.
 
 ### Success Criteria
 
-- [ ] SC-2151: test/sc-allocator-leg-provenance.test.ts contains [no source directories and four empty ones differ on more than found] — the equal-`found` premise is asserted BEFORE the verdict, because a case built on the count is green under the repair that only reads the count
-- [ ] SC-2152: test/sc-allocator-leg-provenance.test.ts contains [every source directory that could not be walked is named in unmeasured] — by NAME and not by list length, since `unmeasured` is never empty on any reading and a non-empty list is therefore not evidence
-- [ ] SC-2153: test/sc-allocator-leg-provenance.test.ts contains [a partial walk is read, contributes its ids, and still names what it missed] — the mixed tree, which is the fixture every all-or-nothing battery leaves outside its reach (#492)
-- [ ] SC-2154: test/sc-allocator-leg-provenance.test.ts contains [an unenumerated registry is not a registry that declares nothing] — both registries hold zero declarations and the two readings must still differ
-- [ ] SC-2155: test/sc-allocator-leg-provenance.test.ts contains [readScRegistry reports an absent specs/ as unenumerated] — the producing side, because a reading that faithfully reports a flag nobody sets wrong is a reading of nothing (#235)
-- [ ] SC-2156: test/sc-allocator-leg-provenance.test.ts contains [describeReading says a leg was skipped] — the CLI prints that one binding and the unmeasured list, so a distinction that stops at the data structure never reaches an operator
-- [ ] SC-2157: test/sc-allocator-leg-provenance.test.ts contains [the spec-content leg stays read in the worst reading there is] — a CONTROL against a uniform rewrite of all three legs, green on the defective source and named as such rather than counted as coverage
-- [ ] SC-2158: test/sc-allocator-leg-provenance.test.ts contains [the walk's own reading separates an opened directory from a refused one] — the unit beneath SC-2151, because the `catch` is the only position that knows which directory it refused
+- [x] SC-2151: test/sc-allocator-leg-provenance.test.ts contains [no source directories and four empty ones differ on more than found] — the equal-`found` premise is asserted BEFORE the verdict, because a case built on the count is green under the repair that only reads the count
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2151: no source directories and four empty ones differ on more than found"
+- [x] SC-2152: test/sc-allocator-leg-provenance.test.ts contains [every source directory that could not be walked is named in unmeasured] — by NAME and not by list length, since `unmeasured` is never empty on any reading and a non-empty list is therefore not evidence
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2152: every source directory that could not be walked is named in unmeasured"
+- [x] SC-2153: test/sc-allocator-leg-provenance.test.ts contains [a partial walk is read, contributes its ids, and still names what it missed] — the mixed tree, which is the fixture every all-or-nothing battery leaves outside its reach (#492)
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2153: a partial walk is read, contributes its ids, and still names what it missed"
+- [x] SC-2154: test/sc-allocator-leg-provenance.test.ts contains [an unenumerated registry is not a registry that declares nothing] — both registries hold zero declarations and the two readings must still differ
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2154: an unenumerated registry is not a registry that declares nothing"
+- [x] SC-2155: test/sc-allocator-leg-provenance.test.ts contains [readScRegistry reports an absent specs/ as unenumerated] — the producing side, because a reading that faithfully reports a flag nobody sets wrong is a reading of nothing (#235)
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2155: readScRegistry reports an absent specs/ as unenumerated"
+- [x] SC-2156: test/sc-allocator-leg-provenance.test.ts contains [describeReading says a leg was skipped] — the CLI prints that one binding and the unmeasured list, so a distinction that stops at the data structure never reaches an operator
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2156: describeReading says a leg was skipped, because that is what a caller prints"
+- [x] SC-2157: test/sc-allocator-leg-provenance.test.ts contains [the spec-content leg stays read in the worst reading there is] — a CONTROL against a uniform rewrite of all three legs, green on the defective source and named as such rather than counted as coverage
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2157: the spec-content leg stays read in the worst reading there is"
+- [x] SC-2158: test/sc-allocator-leg-provenance.test.ts contains [the walk's own reading separates an opened directory from a refused one] — the unit beneath SC-2151, because the `catch` is the only position that knows which directory it refused
+      proved-by: test/sc-allocator-leg-provenance.test.ts "SC-2158: the walk's own reading separates an opened directory from a refused one"
 
 ## A containment decision taken on the half of the population it covered (#497)
 
@@ -12585,7 +12595,8 @@ built deliberately NOT to meet the precondition every other run now asserts
 past.
 
 - [ ] SC-2184: test/unit/launch-base-wiring.test.ts contains [with no reading injected the real script refuses] — the seam the rest of the suite needs is proved not to be a bypass by executing the real script without it, with a control varying only the injected reading so the pair is a measurement of the seam rather than of a script that refuses everything
-- [ ] SC-2767: lib/ci-reading.ts contains [ciReadingFor] — Every merged pull request carries a CI reading — per-check duration, queue time, and open → first check → last check → merge — and a check that did not run reads UNMEASURED, never 0.
+- [x] SC-2767: lib/ci-reading.ts contains [ciReadingFor] — Every merged pull request carries a CI reading — per-check duration, queue time, and open → first check → last check → merge — and a check that did not run reads UNMEASURED, never 0.
+      proved-by: test/ci-reading-merge-started-runs.test.ts "SC-2767: every merged pull request carries a CI reading, read from the runs it waited on"
 
 ### What was broken to prove the cases fail
 

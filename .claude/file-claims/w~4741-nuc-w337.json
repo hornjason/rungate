@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4741-nuc-w337",
+      "paths": [
+        "package.json",
+        "SUCCESS.md",
+        ".github/workflows/closing-references.yml",
+        ".github/workflows/ai-review.yml",
+        ".github/workflows/ai-review-answered.yml"
+      ],
+      "issue": 4741
+    }
+  ]
+}

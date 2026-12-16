@@ -338,26 +338,30 @@ Retirement happens at the generator. A retired candidate is not emitted on the
 next run, so the rule stops being written. Nothing deletes a `.claude/rules/*.md`
 file, and a hand-edited one is preserved by #370 and is not the generator's to
 retire.
-- [ ] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
+- [x] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rule-retention-eval-disabled.test.ts "SC-1942: eval-gated retention is disabled, by import"
 
 ### Sources
 
 - [ ] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1944: `CODE-MAP.md` is excluded from constraint sources
+- [x] SC-1944: `CODE-MAP.md` is excluded from constraint sources
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/doc-scan-code-map-excluded.test.ts "SC-1944: CODE-MAP.md is excluded from constraint sources"
 - [ ] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 
 ### Idempotency
 
-- [ ] SC-1946: Running scaffold twice over the golden fixture produces byte-identical rules directories
+- [x] SC-1946: Running scaffold twice over the golden fixture produces byte-identical rules directories
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-rules-idempotent.test.ts "SC-1946: scaffolding the golden fixture twice is byte-identical"
 - [x] SC-1947: Constraint extraction runs as part of scaffold and re-scaffold, not only as a separate command
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1948: Hand-edited rule files are preserved across all of the above and reported, not silently regenerated
+- [x] SC-1948: Hand-edited rule files are preserved across all of the above and reported, not silently regenerated
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rule-hand-edits-preserved.test.ts "SC-1948: hand-edited rule files are preserved across the lifecycle and reported"
 - [x] SC-2769: lib/scaffold/marked-section.ts contains [carryMarkedSection] — Every scaffold-owned file that allows hand edits carries a marked section for them; re-scaffold rewrites everything outside the marked section and carries the section forward verbatim, so a hand edit never freezes the rest of the file. First target: `.claude/rules/*.md`.
 
 ### What a consumer loads is checked before it ships (ADR-024, #2568)
