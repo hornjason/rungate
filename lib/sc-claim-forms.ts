@@ -112,7 +112,7 @@ const COVERS_NEAR = /\b(?:covers?|covered|covering|coverage)\b(?:(?![.;?!]\s)[^\
  * Every entry was taken from a real citation in this tree.
  */
 const SENTENCE_TAIL =
-  /^(?:'s|’s)?\s+(?:was|were|is|are|says?|said|below|above|asked|exists?|existed|had|has|became|names?|named|declares?|declared|turns?|would|will|means?|refers?)\b/i;
+  /^(?:'s|’s)?\s+(?:was|were|is|are|says?|said|below|above|asked|exists?|existed|joins?|joined|had|has|became|names?|named|declares?|declared|turns?|would|will|means?|refers?)\b/i;
 const SPEC_REF_LINE = /^[\s*\/|─—-]*SPEC-REF\b/i;
 
 /**

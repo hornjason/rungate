@@ -91,7 +91,8 @@ claim text are unchanged, so their existing cover still counts.
 - [x] SC-296: scripts/update-project-state.ts exists and runs with --skip-tests in under 2 seconds
 - [x] SC-297: lib/scaffold/steps.ts contains [update-project-state] — asserts the generator, not `.git/hooks/pre-commit`. The installed hook is untracked, so the old target passed on a developer machine and could never pass in CI; #209 made checked SCs bind and the gap surfaced immediately
 - [ ] SC-298: scripts/update-project-state.ts contains [scanSpecSCStatus, frontmatter]
-- [ ] SC-299: Phase headers auto-flip based on SC completion within each phase (behavioral)
+- [x] SC-299: Phase headers auto-flip based on SC completion within each phase (behavioral)
+      proved-by: test/phase-header-flip.test.ts "SC-299: phase headers follow the spec boxes of their criteria"
 - [x] SC-300: PROJECT-STATE.md is under [200] lines
 - [x] SC-301: docs/session-log/ directory exists
 - [x] SC-302: scaffold output PROJECT-STATE.md exists

@@ -338,8 +338,9 @@ Retirement happens at the generator. A retired candidate is not emitted on the
 next run, so the rule stops being written. Nothing deletes a `.claude/rules/*.md`
 file, and a hand-edited one is preserved by #370 and is not the generator's to
 retire.
-- [ ] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
+- [x] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rule-retention-eval-disabled.test.ts "SC-1942: eval-gated retention is disabled, by import"
 
 ### Sources
 
@@ -358,8 +359,9 @@ retire.
       proved-by: test/scaffold-rules-idempotent.test.ts "SC-1946: scaffolding the golden fixture twice is byte-identical"
 - [x] SC-1947: Constraint extraction runs as part of scaffold and re-scaffold, not only as a separate command
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1948: Hand-edited rule files are preserved across all of the above and reported, not silently regenerated
+- [x] SC-1948: Hand-edited rule files are preserved across all of the above and reported, not silently regenerated
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rule-hand-edits-preserved.test.ts "SC-1948: hand-edited rule files are preserved across the lifecycle and reported"
 - [x] SC-2769: lib/scaffold/marked-section.ts contains [carryMarkedSection] — Every scaffold-owned file that allows hand edits carries a marked section for them; re-scaffold rewrites everything outside the marked section and carries the section forward verbatim, so a hand edit never freezes the rest of the file. First target: `.claude/rules/*.md`.
 
 ### What a consumer loads is checked before it ships (ADR-024, #2568)

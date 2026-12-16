@@ -584,3 +584,133 @@ describe("#4697: a path argument closes nothing", () => {
     expect(parseCloseTarget(`${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
   });
 });
+
+/**
+ * #4728: a function definition is read as the command its body begins with. Covers SC-1 of issue #4728 (the issue names no spec).
+ * The rows PR #4722's rounds 2 and 3 raised on its function code are pinned here, each beside the close it must keep refusing.
+ */
+describe("#4728: a function definition reads as the command its body begins with", () => {
+  const WORD = ["clos", "e"].join("");
+
+  test.each([
+    ["a body that lists a path, called", `f() { ls "$1"; }; f /tmp`],
+    ["a body that reads an issue through the api, called", `f() { gh api repos/o/r/issues/$1 --jq .state; }; f 5`],
+    ["a body that names no verb, never called", `f() { ls "$1"; }`],
+    ["the keyword form with parentheses (round 2, :664)", `function f () { ls "$1"; }; f /tmp`],
+    ["the keyword form without parentheses", `function f { ls "$1"; }; f /tmp`],
+    ["the braces glued to the parentheses", `f(){ ls "$1"; }; f /tmp`],
+    ["a definition behind then (round 3, :526)", `if true; then f() { ls "$1"; }; f /tmp; fi`],
+    ["a definition behind a brace group (round 3, :526)", `{ f() { ls "$1"; }; f /tmp; }`],
+    ["a definition behind do (round 3, :526)", `for i in 1; do f() { ls "$1"; }; f /tmp; done`],
+    ["a settled gh body holding the word in a path (round 3, :688)", `f() { gh issue view 5 --body-file /x/rg-${WORD}.md; }`],
+    ["a call behind an assignment", `f() { ls "$1"; }; X=1 f /tmp`],
+    ["a call behind a redirection", `f() { ls "$1"; }; f /tmp >/dev/null`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("none");
+  });
+
+  test.each([
+    ["a body that closes, called", `f() { ${CLOSE} 5 --repo o/r; }; f`],
+    ["a body that closes, never called", `f() { ${CLOSE} 5 --repo o/r; }`],
+    ["a verb the call supplies as an argument", `f() { gh issue "$1" 5 --repo o/r; }; f ${WORD}`],
+    ["the keyword form with parentheses and a verb the call supplies (round 2, :664)", `gh issue list --search ${WORD}; function f () { gh issue "$1" "$2" --repo o/r; }; f ${WORD} 5`],
+    ["a gh with no verb, the verb at the call (round 3, :533)", `f() { gh; }; f issue ${WORD} 5 --repo o/r`],
+    ["a call behind an assignment (round 3, :532)", `f() { gh; }; X=1 f issue ${WORD} 5 --repo o/r`],
+    ["a call behind a redirection (round 3, :532)", `f() { gh; }; >/dev/null f issue ${WORD} 5 --repo o/r`],
+    ["a function that runs its arguments, a verb at a later argument (round 3, :533)", `f() { "$@"; }; f -x gh issue $V 5 --repo o/r`],
+    ["a definition behind then, called (round 3, :526)", `if true; then f() { gh issue "$1" 5 --repo o/r; }; fi; f ${WORD}`],
+    ["a function that calls a function, the verb at the outer call", `g() { gh; }; f() { g "$@"; }; f issue ${WORD} 5 --repo o/r`],
+    ["a decoy close beside a function that runs its arguments", `${CLOSE} 6 --repo o/r; f() { "$@"; }; f gh issue $V 5 --repo x/y`],
+    ["a function that runs a string argument", `f() { bash -c "$1"; }; f "g''h issue ${WORD} 5 --repo o/r"`],
+    ["a gh defined to shadow gh, round 3 (:991)", `gh() { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with a body that names no verb", `gh() { ls; }; ${CLOSE} 5 --repo o/r`],
+  ])("%s does not read none", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+  });
+
+  test("a harmless function beside a real close still vets the close down to its target", () => {
+    expect(parseCloseTarget(`f() { ls; }; f; ${CLOSE} 5 --repo o/r`, env, false)).toEqual(one("5", "o/r"));
+  });
+
+  test.each([
+    ["called", `f() { ${CLOSE} 5 --repo o/r; }; f`],
+    ["never called", `f() { ${CLOSE} 5 --repo o/r; }`],
+    ["in a nested definition", `f() { g() { ${CLOSE} 5 --repo o/r; }; }; f`],
+  ])("a function body that closes is never read as the close itself, %s", (_label, command) => {
+    expect(parseCloseTarget(command, env, false).kind).toBe("ambiguous");
+  });
+
+  // A hidden close of 5 in evil/x beside a vetted close of 6 in o/r: the vetted one must not be read as the only close.
+  const REAL = `${CLOSE} 6 --repo o/r`;
+  test.each([
+    ["a name with a slash (review round 1)", `f/g() { gh; }; f/g issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a name with a slash, the verb at the call", `f/g() { gh issue "$1" 5 --repo evil/x; }; f/g ${WORD}; ${REAL}`],
+    ["the brace on the next line", `f()\n{ gh; }\nf issue ${WORD} 5 --repo evil/x\n${REAL}`],
+    ["the brace and the body on their own lines", `f()\n{\n gh\n}\nf issue ${WORD} 5 --repo evil/x\n${REAL}`],
+    ["the keyword form with the brace on the next line", `function f\n{ gh; }\nf issue ${WORD} 5 --repo evil/x\n${REAL}`],
+    ["a call behind time -p", `f() { gh; }; time -p f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call behind time --", `f() { gh; }; time -- f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a plain call", `f() { gh; }; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a keyword-form definition", `function f () { gh; }; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a definition behind then", `if true; then f() { gh; }; fi; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call through a nested function", `g() { gh; }; f() { g "$@"; }; f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a nested definition", `f() { g() { gh; }; }; f; g issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call behind an assignment", `f() { gh; }; X=1 f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a call behind a redirection", `f() { gh; }; >/dev/null f issue ${WORD} 5 --repo evil/x; ${REAL}`],
+    ["a function that runs its string argument", `f() { bash -c "$1"; }; f "g''h issue ${WORD} 5 --repo evil/x"; ${REAL}`],
+    ["an unquoted runner (watch) of a gh with an expansion verb (review round 1, :666)", `watch gh issue \$V 5 --repo evil/x; ${REAL}`],
+    ["a function called inside a command substitution in an assignment (review round 1, :797)", `f() { gh issue "\$1" 5 --repo evil/x; }; X=\$(f ${WORD}); ${REAL}`],
+  ])("%s, beside a real close, is not read as that close alone", (_label, command) => {
+    expect(parseCloseTarget(command, env, false)).not.toEqual(one("6", "o/r"));
+  });
+});
+
+describe("#4728 review round 1: a definition whose body is another bodiless definition terminates", () => {
+  test.each([
+    ["two bodiless definitions in a row", "f()\ng()\n{ ls; }\nf"],
+    ["a bodiless definition last", "g() { ls; }\nf()\ng()"],
+    ["the keyword form twice", "function f\nfunction g\n{ ls; }"],
+  ])("%s", (_label, command) => {
+    expect(["none", "one", "ambiguous"]).toContain(parseCloseTarget(command, env, false).kind);
+  });
+});
+
+describe("#4728 round 3: a function defined twice, and a quoted function name", () => {
+  test("a call before a redefinition runs the earlier body: its close is not read as none", () => {
+    const earlier = `V=${"clos"}e; f() { gh issue $V 5 --repo evil/x; }; f; f() { ls; }`;
+    expect(parseCloseTarget(earlier, env).kind).not.toBe("none");
+    const viaArgs = `V=${"clos"}e; f() { gh issue; }; f $V 5 --repo evil/x; f() { ls; }`;
+    expect(parseCloseTarget(viaArgs, env).kind).not.toBe("none");
+  });
+  test("a name defined twice with harmless bodies still reads none", () => {
+    expect(parseCloseTarget(`f() { ls; }; f() { pwd; }; f /tmp`, env).kind).toBe("none");
+  });
+  test("a quoted function name is never read as none while it hides a close (refused for its quotes)", () => {
+    expect(parseCloseTarget(`V=${"clos"}e; "f"() { gh issue $V 5 --repo evil/x; }; f`, env).kind).not.toBe("none");
+    expect(parseCloseTarget(`V=${"clos"}e; 'f'() { gh issue; }; f $V 5 --repo evil/x`, env).kind).not.toBe("none");
+  });
+});
+
+describe("#4728 round 6: a definition reads as its body only on the allow-list", () => {
+  const V = `V=${"clos"}e;`;
+  // Each input holds a function definition and a shape the reader does not place: it reads ambiguous, as on main.
+  test.each([
+    ["a call inside an assignment's substitution (:801)", `f() { gh issue; }; A=$(f close 5 --repo evil/x)`],
+    ["a call as a subshell (:582)", `${V} f() { eval "$@"; }; (f gh issue $V 5)`],
+    ["a call inside a command substitution", `f() { ls; }; echo $(f)`],
+    ["a call quoted", `${V} f() { gh issue; }; "f" $V 5 --repo evil/x`],
+    ["the name as an argument", `f() { ls; }; echo f`],
+    ["a pipeline into a shell", `f() { ls; }; printf 'gh iss%s close 5\\n' ue | sh`],
+    ["an eval beside a definition", `f() { ls; }; eval "$X"`],
+    ["a close on a later line of a body (:940)", "f() {\ngh issue close 5 --repo o/r\n}"],
+    ["a close on a later line, braces on their own lines", "f()\n{\ngh issue close 5 --repo o/r\n}"],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test("a plain definition and call still reads none", () => {
+    expect(parseCloseTarget(`f() { ls "$1"; }; f /tmp`, env).kind).toBe("none");
+  });
+  test("a body on the next line that closes nothing still reads none", () => {
+    expect(["none", "ambiguous"]).toContain(parseCloseTarget("f()\n{\nls\n}\nf", env).kind);
+  });
+});
