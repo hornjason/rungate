@@ -1020,3 +1020,62 @@ describe("#4780: a quoted heredoc handed to a data sink or an interpreter builds
     expect(hook(`${REAL}\ncat > t.ts <<'EOF'\n$(x) close\nEOF`)).toEqual(one("6", "o/r"));
   });
 });
+
+describe("#4794: a command that closes nothing reads none", () => {
+  // Rows read through the hook at 6d2ec9636. The test-command rows (the first group) were already answered by #4780; the echo, jq-loop and gh api rows fail without #4794.
+  test.each([
+    ["a [ test holding a quoted variable", `[ "$x" = y ]`],
+    ["a [ -n test", `[ -n "$x" ]`],
+    ["an unquoted [ test", `[ $x = y ]`],
+    ["a [[ test", `[[ "$x" = y ]]`],
+    ["an until loop on a [ test", `until [ "$s" = x ]; do sleep 9; done`],
+    ["an if on a [ -f test holding a variable path", `if [ -f test/$f.ts ]; then cp a b; fi`],
+    ["an if [ test with an echo in its body", `if [ "$x" = y ]; then echo a; fi`],
+    ["a [ test then an echo", `[ -f $f ] && echo y`],
+    ["a [ -n test then an echo", `[ -n "$x" ] && echo yes`],
+    ["a [ test holding a parameter expansion", `[ "\${s%% *}" = finished ]`],
+    ["an echo, then a shell running a file, as two commands", `echo hi; bash ./x.sh`],
+    ["an echo and a printf before a shell running a file", `echo hi; printf '%s\\n' yo; bash ./x.sh`],
+    ["an echo in an && list before a shell", `echo a && bash ./x.sh || echo b`],
+    ["a jq loop passing its variable to --arg and interpolating it", `for f in *.json; do jq -r --arg f "$f" '"\\($f) en=\\(.enabled)"' "$f"; done`],
+    ["the same loop followed by an echo and a tail", `for f in *.json; do jq -r --arg f "$f" '"\\($f) en=\\(.enabled)"' "$f"; done; echo ----; tail -15 watchdog.log`],
+    ["a loop passing a dollar-holding string and a variable to cat", `for f in a; do cat 'a $b' "$f"; done`],
+    ["a gh api read behind a nested substitution, then a loop of the same", "n=$(env -u GH_TOKEN gh api repos/o/r/issues/$(cat ~/.coord/line-log) --jq .comments); for p in 1 2; do env -u GH_TOKEN gh api \"repos/o/r/issues/$(cat ~/.coord/line-log)/comments?per_page=100&page=$p\" --jq '.[]'; done | jq -rs ."],
+    ["a gh api read in an assignment", "n=$(gh api repos/o/r/issues/$(cat x) --paginate --jq .comments)"],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  // Each of these closes, builds a close, or could: it stays refused or vetted as before.
+  test.each([
+    ["a [ test guarding a close with an unquoted expansion", `[ -n "$n" ] && ${CLOSE} "$n" -R o/r`],
+    ["a [ test beside a close spelled with an expansion", `[ x ] && gh iss$V close 5`],
+    ["an echoed close piped to bash", `echo "${CLOSE} 5" | bash`],
+    ["a print written to a file, then the file run", `echo "${CLOSE} 5" > x; sh x`],
+    ["a print written with &> then run", `echo gh issue c &> x; sh x`],
+    ["a printf -v variable run as the head", `printf -v L 'gh iss%s close 5' ue; $L`],
+    ["a group of prints piped to a shell", `{ echo gh; } | sh`],
+    ["a loop of prints piped to a shell", `for f in a; do echo $f; done | sh`],
+    ["a subshell of prints piped to a shell", `(echo hi; echo yo) | sh`],
+    ["a print piped with |& to a shell", `echo hi |& bash`],
+    ["a print in a heredoc fed to a shell", `cat <<EOF | sh\necho x\nEOF`],
+    ["a loop whose do runs an expansion head", `for f in a; do $G issue close 5 -R o/r; done`],
+    ["a loop whose do runs a spelled verb", `for f in a; do gh iss$V close 5; done`],
+    ["a loop whose do runs a variable verb behind sudo", `for f in a; do sudo gh issue $V 23; done`],
+    ["an assignment after then with an expansion verb", `if true; then X=1 gh issue $V 23; fi`],
+    ["a gh api PATCH closing an issue behind a substitution", `n=$(gh api repos/o/r/issues/$(cat x) -X PATCH -f state=closed)`],
+    ["a gh api with --method behind a substitution", `n=$(gh api repos/o/r/issues/$(cat x) --method=PATCH)`],
+    ["a gh api with a glued field flag", `n=$(gh api repos/o/r/issues/$(cat x) -fstate=closed)`],
+    ["a gh api with --input", `n=$(gh api repos/o/r/issues/$(cat x) --input -)`],
+    ["a gh api whose extra argument is an expansion", `n=$(gh api repos/o/r/issues/$(cat x) $F)`],
+    ["a gh api whose substitution holds a close", `n=$(gh api repos/o/r/issues/$(${CLOSE} 5 -R o/r))`],
+    ["a gh api whose substitution holds a spelled close", `n=$(gh api repos/o/r/issues/$(gh iss$V close 5))`],
+    ["a gh api piped to a close", `n=$(gh api repos/o/r/issues/$(cat x) | ${CLOSE} 5)`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test("a [ test beside a close is still vetted as that close", () => {
+    expect(parseCloseTarget(`[ -f x ] && ${CLOSE} 5 -R o/r`, env)).toEqual(one("5", "o/r"));
+  });
+});

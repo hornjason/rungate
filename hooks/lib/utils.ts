@@ -382,6 +382,10 @@ const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ??
 function wrappedCommands(words: ShellWord[]): ShellWord[][] {
   const out: ShellWord[][] = [words];
   if (!WRAPPERS.has(baseOf(words[0]))) return out;
+  // #4794: a shell keyword (`do`, `then`, `!`) takes no operands, so what follows it IS the command. Reading every expansion after it as a possible head refused `do jq 'a $b' "$f"`.
+  if (!words[0].meta && SHELL_KEYWORDS.has(words[0].text)) {
+    return [...out, ...headCommands(words.slice(1)).flatMap(wrappedCommands)];
+  }
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
     if ((!w.meta && baseOf(w) === "gh") || (w.meta && !w.text.includes("/"))) out.push(words.slice(i));
@@ -767,7 +771,7 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
       // its text is a command line, read as one.
       const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
-      if (/`|\$\(/.test(inner)) unreadable = true;
+      if (/`|\$\(/.test(inner) && !ghApiRead(inner)) unreadable = true;
       for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
       continue;
     }
@@ -778,12 +782,47 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
       body.push(cur);
     }
-    if (body.some(b => /`|\$\(/.test(b.text))) unreadable = true;
+    if (body.some(b => /`|\$\(/.test(b.text)) && !ghApiRead(body.map(b => b.text).join(" "))) unreadable = true;
     bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
   // Two expansion words read as an expansion head and noun: the caller refuses.
   if (unreadable) bodies.push([{ text: "$X", meta: true, quoted: false, parens: 0, open: -1 }, { text: "$X", meta: true, quoted: false, parens: 0, open: -1 }]);
   return [commandProper(words.slice(i)), ...bodies];
+}
+
+/**
+ * #4794: one command that is a `gh api` call with no method flag and no field flag,
+ * whatever its path holds, with nothing inside it that mentions a close. gh sends a
+ * GET unless a method, a field or `--input` is given, so the call writes nothing:
+ * its nested substitution (`issues/$(cat n)`) no longer makes the head unreadable.
+ */
+const GH_API_WRITE = /^(?:-[a-zA-Z]*[XfF]|--(?:method|field|raw-field|input)(?:=|$))/;
+function ghApiRead(text: string): boolean {
+  if (/`/.test(text) || CLOSE_INVOCATION.test(text) || /\beval\b/.test(text)) return false;
+  // Each nested `$( )` body must be plain read commands holding no close; its text is then stood in for by one word.
+  let flat = "";
+  for (let i = 0; i < text.length; i++) {
+    if (text[i] !== "$" || text[i + 1] !== "(") { flat += text[i]; continue; }
+    let depth = 0;
+    let end = -1;
+    for (let j = i + 1; j < text.length && end < 0; j++) {
+      if (text[j] === "(") depth++;
+      else if (text[j] === ")" && --depth === 0) end = j;
+    }
+    // A substitution that is a whole word (or starts one) could expand to `-X DELETE`: only one inside a path is read.
+    if (end < 0 || i === 0 || /[\s"'=]/.test(text[i - 1])) return false;
+    const body = text.slice(i + 2, end);
+    if (!onlyReadCommands(body) || CLOSE_INVOCATION.test(body) || wordsMentionClose(body, 0)) return false;
+    flat += "X";
+    i = end;
+  }
+  const commands = tokenizeShell(flat, true) ?? [];
+  if (commands.length !== 1) return false;
+  const cmd = ghCommand(commands[0]);
+  if (!cmd || cmd[1]?.text !== "api" || cmd[1].meta) return false;
+  // An argument that is wholly an expansion could be `-X DELETE` or `-f state=closed`: not read.
+  if (cmd.slice(2).some(w => GH_API_WRITE.test(w.text) || (w.meta && /^[$`]/.test(w.text)))) return false;
+  return !wordsMentionClose(flat, 0);
 }
 
 /** `NAME=\`cmd\`` or `NAME="\`cmd\`"` whose body is plain read commands holding no close and no expansion. */
@@ -920,7 +959,75 @@ function stageWords(text: string): ShellWord[] {
   return commandProper(words.slice(i));
 }
 
-function runsBuiltText(raw: string): boolean {
+/**
+ * #4794: the statements of a line that print to the terminal and nowhere else.
+ * A statement is a command between `;`, `&&`, `||`, `&`, a newline or a pipe
+ * (quotes and `$( )` do not split). One is inert when nothing reads its output:
+ * not piped in or out, no redirect, no `-v`, no substitution, and its head is
+ * `echo`, `printf` or `print`. `echo hi; bash ./x.sh` hands the shell no text, so
+ * the echo says nothing about what the shell runs. A heredoc, or a group or loop
+ * closed into a pipe or a redirect (`{ echo x; } | sh`), keeps every print.
+ * Returns the line with the inert statements cut out.
+ */
+function withoutInertPrints(raw: string): string {
+  if (raw.includes("<<")) return raw;
+  type Stmt = { start: number; end: number; bare: string; subst: boolean; pipeBefore: boolean; pipeAfter: boolean };
+  const stmts: Stmt[] = [];
+  let cur: Stmt = { start: 0, end: 0, bare: "", subst: false, pipeBefore: false, pipeAfter: false };
+  let quote = "";
+  let paren = 0;
+  const cut = (at: number, len: number, pipe: boolean) => {
+    cur.end = at;
+    cur.pipeAfter = pipe;
+    stmts.push(cur);
+    cur = { start: at + len, end: 0, bare: "", subst: false, pipeBefore: pipe, pipeAfter: false };
+  };
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "\\") { cur.bare += " "; i++; continue; }
+    if (quote === "'") { if (c === "'") quote = ""; continue; }
+    if (c === "`") { cur.subst = true; continue; }
+    if (c === "$" && raw[i + 1] === "(") { cur.subst = true; paren++; i++; continue; }
+    if (quote === '"') { if (c === '"') quote = ""; continue; }
+    if (c === "'" || c === '"') { quote = c; continue; }
+    if (paren > 0) { if (c === "(") paren++; else if (c === ")") paren--; continue; }
+    if (c === "\n" || c === ";") { cut(i, 1, false); continue; }
+    if (c === "&" && (raw[i + 1] === ">" || /[<>]/.test(raw[i - 1] ?? ""))) { cur.bare += c; continue; }
+    if (c === "&" || c === "|") {
+      const two = raw[i + 1] === c;
+      const pipe = c === "|" && !two;
+      const amp = pipe && raw[i + 1] === "&";
+      cut(i, two || amp ? 2 : 1, pipe);
+      if (two || amp) i++;
+      continue;
+    }
+    cur.bare += c;
+  }
+  if (quote || paren > 0) return raw;
+  cur.end = raw.length;
+  stmts.push(cur);
+  const closer = (s: Stmt) => /^\s*(?:[})]|(?:done|fi|esac)\b)/.test(s.bare);
+  if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
+  const inert = (s: Stmt): boolean => {
+    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    const words = commandProper((tokenizeShell(raw.slice(s.start, s.end), true) ?? []).flat());
+    let i = 0;
+    while (i < words.length && !words[i].meta && (SHELL_KEYWORDS.has(words[i].text) || ASSIGNMENT.test(words[i].text))) i++;
+    const head = words[i];
+    return !!head && !head.meta && !head.quoted && /^(?:echo|printf|print)$/.test(head.text) && !words.some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-" && !w.quoted);
+  };
+  let out = "";
+  let at = 0;
+  for (const s of stmts) {
+    if (!inert(s)) continue;
+    out += raw.slice(at, s.start) + " ";
+    at = s.end;
+  }
+  return out + raw.slice(at);
+}
+
+function runsBuiltText(text: string): boolean {
+  const raw = withoutInertPrints(text);
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
