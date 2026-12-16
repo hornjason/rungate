@@ -14,7 +14,9 @@
  * `confirmedBy`; the record's incident, where and fixKind must be what the row
  * read at that commit; and the row's last writer on main (or this tree, when
  * it changes the value) must be that commit, or a later one that restores the
- * recorded value and touches nothing but that row's `confirmedBy`.
+ * recorded value and touches nothing but that row's `confirmedBy`. "This tree"
+ * is judged against the PR's merge base with main, not main's tip, and "touches
+ * nothing but" compares the whole parsed file, top-level keys included (#4779).
  *
  * A read that fails, comes back empty or cannot be parsed is UNMEASURED and
  * exits non-zero: a failed read is a refusal, never a pass. So is a file with
