@@ -345,8 +345,9 @@ retire.
 
 - [ ] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1944: `CODE-MAP.md` is excluded from constraint sources
+- [x] SC-1944: `CODE-MAP.md` is excluded from constraint sources
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/doc-scan-code-map-excluded.test.ts "SC-1944: CODE-MAP.md is excluded from constraint sources"
 - [ ] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 
