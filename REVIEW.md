@@ -200,16 +200,18 @@ back into a drip.
 ## Only a high-impact finding blocks
 
 A finding is `high` (and so tagged `Important`, which blocks the merge) only
-when it is one of four kinds:
+when it is the failure that matters for its area in the table above (every
+row of it, a quoted convention break and a check that passes on an input it
+never looked at included), or one of four kinds:
 
 - wrong behaviour on a path that real use reaches;
 - data loss;
 - a security hole;
 - a gate that lets a bad merge through.
 
-Everything else is `medium`, `low` or `info`, and is tagged `Nit`: an edge case
+Everything that is neither is `medium`, `low` or `info`, and is tagged `Nit`: an edge case
 the diff's callers do not reach, a pre-existing quirk, a narrow input nobody
-sends. The one exception is a quoted convention break (the last row of the table above), which stays `high`. The author answers a `Nit` with one word, **Noted**, and it goes on the
+sends. The author answers a `Nit` with one word, **Noted**, and it goes on the
 notes list (`docs/review-notes.md`); it files no issue and costs no push
 (#4815, CRC-M6). So rank an edge case by whether real use reaches it, and when
 you cannot name the real input that reaches it, it is not `high`.
