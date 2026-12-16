@@ -871,6 +871,9 @@ describe("#4716 round 4: the coarse rule (a print and a runner, or a print and a
     ["a path-qualified shell", `printf 'gh iss%s close 5' ue | /bin/sh`],
     ["a backslash-spelled print", `\\printf 'gh iss%s close 5' ue | sh`],
     ["a quoted print", `"printf" 'gh iss%s close 5' ue | sh`],
+    ["a print split by quotes", `pri""ntf 'gh iss%s close 5' ue | sh`],
+    ["a print split by a backslash", `p\\rintf 'gh iss%s close 5' ue | sh`],
+    ["xargs running an expansion", `printf 'close 5' | xargs $L`],
   ])("%s reads ambiguous", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });

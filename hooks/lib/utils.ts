@@ -918,15 +918,17 @@ function stageWords(text: string): ShellWord[] {
   return commandProper(words.slice(i));
 }
 
-function runsBuiltText(command: string): boolean {
-  if (!PRINT_STAGE.test(command)) return false;
-  if (TEXT_RUNNER.test(command)) return true;
-  return command.split(/[;&|\n]+/).some(stage => {
+function runsBuiltText(raw: string): boolean {
+  // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
+  const flat = raw.replace(/["'\\]/g, "");
+  if (!PRINT_STAGE.test(flat)) return false;
+  if (TEXT_RUNNER.test(flat)) return true;
+  return raw.split(/[;&|\n]+/).some(stage => {
     const words = stageWords(stage);
     let i = 0;
     while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
     const head = words[i];
-    if (head && !head.meta && baseOf(head) !== "xargs" && WRAPPERS.has(baseOf(head))) { const wrapped = words.slice(i + 1).find(w => !/^-/.test(w.text) && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text)); return !!wrapped?.meta && !wrapped.text.includes("/"); }
+    if (head && !head.meta && WRAPPERS.has(baseOf(head))) { const wrapped = words.slice(i + 1).find(w => !/^-/.test(w.text) && w.text !== "{}" && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text)); return !!wrapped?.meta && !wrapped.text.includes("/"); }
     return !!head?.meta && (!head.text.includes("/") || /[$`]/.test(baseOf(head)));
   });
 }
