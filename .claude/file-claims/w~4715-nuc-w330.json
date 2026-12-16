@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4715-nuc-w330",
+      "paths": [
+        "docs/adr/ADR-052-a-repeated-finding-past-the-round-cap-goes-to-a-ruling.md"
+      ],
+      "issue": 4715
+    }
+  ]
+}
