@@ -771,7 +771,10 @@ const UNCLAIMED_RATCHET = 150;
 // the group's own deviation; no registered pattern expresses it;
 // test/crc-b6-filter-ab.test.ts names it.
 // 261 -> 262 (#4087): CRC-M1 ticked by `sync-sc-status --only CRC-M1`.
-const CLAIMED_UNBINDABLE = 262;
+// 262 -> 263 (#4748): SC-1944 ticked by `sync-sc-status --only SC-1944` — the constraint scan
+// leaving a generated file out by name, which no registered pattern expresses;
+// test/doc-scan-code-map-excluded.test.ts names it.
+const CLAIMED_UNBINDABLE = 263;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
