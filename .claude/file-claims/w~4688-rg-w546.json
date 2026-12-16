@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4688-rg-w546",
+      "paths": [
+        "scripts/incident-confirmations-check.ts",
+        "lib/incident-cases.ts",
+        "evals/incident-cases/confirmations.json",
+        "test/incident-cases.test.ts"
+      ],
+      "issue": 4688
+    }
+  ]
+}
