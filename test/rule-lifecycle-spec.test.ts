@@ -171,11 +171,12 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `test/rendered-surface.test.ts` over both fixture renders and planted
     // copies, with a seven-mutation battery recorded on its pull request.
     //
-    // SC-1946 joins them (#4749): two fresh scaffolds of the golden fixture,
-    // and a second scaffold over one of them, write byte-identical
-    // `.claude/rules` folders, driven by `test/scaffold-rules-idempotent.test.ts`
-    // through the real `scaffold-project.ts --fix`, with a two-mutation
-    // battery recorded on its pull request.
+    // The idempotency criterion, 1946, joins them (#4749): two fresh scaffolds
+    // of the golden fixture, and a second scaffold over one of them, write
+    // byte-identical `.claude/rules` folders, driven by
+    // `test/scaffold-rules-idempotent.test.ts` through the real
+    // `scaffold-project.ts --fix`, with a two-mutation battery recorded on its
+    // pull request.
     //
     // SC-2805 joins them (#2606): `rungate prompt-audit` runs the surface
     // lints plus pressure-density and dangling-path on a consumer, labels each
