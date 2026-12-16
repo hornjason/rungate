@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4747-rg-w558",
+      "paths": [
+        "test/bash-write-guard.test.ts",
+        "test/contract.test.ts",
+        "test/prove-label-gate.test.ts"
+      ],
+      "issue": 4747
+    }
+  ]
+}
