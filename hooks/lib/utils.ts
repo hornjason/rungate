@@ -1215,7 +1215,8 @@ function dataConsumerStage(stage: string): boolean {
   const words = (tokenizeShell(stage, true) ?? []).flat();
   let i = 0;
   while (i < words.length) {
-    if (!words[i].quoted && ASSIGNMENT.test(words[i].text)) i++;
+    // Words that only front a command: `do`, `then`, `{`, `env A=1`, `sudo`...
+    if (!words[i].quoted && (ASSIGNMENT.test(words[i].text) || /^(?:do|then|else|elif|\{|!|env|sudo|exec|command|time|nohup)$/.test(words[i].text))) i++;
     else if (!words[i].quoted && REDIRECT.test(words[i].text)) i += REDIRECT_NEEDS_TARGET.test(words[i].text) ? 2 : 1;
     else break;
   }
@@ -1228,7 +1229,7 @@ function dataConsumerStage(stage: string): boolean {
     while (j < words.length && words[j].text.startsWith("-")) j += skipOpts.test(words[j].text) ? 2 : 1;
     return j < words.length ? j : -1;
   };
-  if (name === "git") return ["commit", "tag", "apply", "am", "notes"].includes(words[arg(i + 1, /^-[Cc]$/)]?.text ?? "");
+  if (name === "git") return ["commit", "tag", "apply", "am", "notes"].includes(words[arg(i + 1, /^(?:-[Cc]|--git-dir|--work-tree)$/)]?.text ?? "");
   if (name === "gh") {
     const n = arg(i + 1, /^(?:-R|--repo)$/);
     const v = n < 0 ? -1 : arg(n + 1, /^(?:-R|--repo)$/);
@@ -1253,6 +1254,15 @@ function heredocOps(line: string): HeredocOp[] | null {
     if (q === '"') { if (c === q) q = ""; continue; }
     if (c === "'" || c === '"') { q = c; continue; }
     if (c === "#" && (i === 0 || /[\s;&|(]/.test(line[i - 1]))) break;
+    // `$((1<<3))` is arithmetic, whose `<<` is no heredoc.
+    if (c === "(" && line[i - 1] === "$" && line[i + 1] === "(") {
+      const close = line.indexOf("))", i + 2);
+      if (close < 0) return null;
+      i = close + 1;
+      continue;
+    }
+    // `2>&1`, `>&2` and `&>f` are redirections, not the end of a stage.
+    if (c === "&" && (/[<>]/.test(line[i - 1] ?? "") || /[<>]/.test(line[i + 1] ?? ""))) continue;
     if (c === ";" || c === "|" || c === "&" || c === "(" || c === "`") { stage = i + 1; continue; }
     if (c !== "<" || line[i + 1] !== "<" || line[i - 1] === "<") continue;
     if (line[i + 2] === "<") { i += 2; continue; }
@@ -1287,7 +1297,11 @@ function heredocOps(line: string): HeredocOp[] | null {
 function bodySpellsClose(body: string): boolean {
   const flat = body.replace(/["'`\\+]/g, "").replace(/[^\w./:=-]+/g, " ");
   if (CLOSE_INVOCATION.test(flat)) return true;
-  return /ghissueclose|githubopts?issueupdate.*stateclosed/i.test(body.replace(/[^A-Za-z0-9]/g, ""));
+  // Squashed, `ghissueclose` must start at a `gh` word, never inside prose ("the high issue closed").
+  for (const m of body.matchAll(/\bgh\b/g)) {
+    if (/^ghissueclose/i.test(body.slice(m.index, m.index + 120).replace(/[^A-Za-z0-9]/g, ""))) return true;
+  }
+  return /githubopts?issueupdate.*stateclosed/i.test(body.replace(/[^A-Za-z0-9]/g, ""));
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {

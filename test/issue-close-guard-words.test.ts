@@ -969,10 +969,36 @@ describe("#4780: a quoted heredoc handed to a data sink or an interpreter builds
     ["a close built from joined strings in an interpreter body", `python3 - <<'EOF'\nimport os\nos.system("gh iss" + "ue clo" + "se 6 -R o/r")\nEOF`],
     ["a script written by a quoted heredoc then run", `cat > /tmp/x.sh <<'EOF'\n${REAL}\nEOF\nbash /tmp/x.sh`],
     ["a script written by tee then run", `tee /tmp/x.sh <<'EOF'\n${REAL}\nEOF\nsh /tmp/x.sh`],
-    ["a close on a line after the heredoc", `cat > t.ts <<'EOF'\nbody\nEOF\n${REAL}$(cat n)`],
-    ["a close in a comment-looking heredoc head", `# <<'EOF'\n${REAL}$(cat n)\nEOF`],
+    ["a mixed line: one heredoc dropped, one kept for bash", `cat <<'A'; bash <<'B'\n${sub}\nA\n${REAL}\nB`],
   ])("%s is not none", (_label, command) => {
     expect(hook(command).kind).not.toBe("none");
+  });
+  test("a close on a line after the heredoc reads as that close", () => {
+    expect(hook(`cat > t.ts <<'EOF'\nbody\nEOF\n${REAL}`)).toEqual(one("6", "o/r"));
+  });
+  test("a close in a comment-looking heredoc head reads as that close", () => {
+    expect(hook(`# <<'EOF'\n${REAL}\nEOF`)).toEqual(one("6", "o/r"));
+  });
+  test("a mixed line keeps the bash body's close as that close", () => {
+    expect(hook(`cat <<'A'; bash <<'B'\n${sub}\nA\n${REAL}\nB`)).toEqual(one("6", "o/r"));
+  });
+
+  // Review round 1 rows.
+  test.each([
+    ["two heredocs on one line", `cat <<'A' <<'B'\n${sub}\nA\n${sub}\nB`],
+    ["a stderr redirect before the heredoc", `python3 - 2>&1 <<'EOF'\n${sub}\nEOF`],
+    ["a >&2 redirect before the heredoc", `cat >&2 <<'EOF'\n${sub}\nEOF`],
+    ["a &> redirect before the heredoc", `cat &>f <<'EOF'\n${sub}\nEOF`],
+    ["a heredoc after $((1<<3))", `echo $((1<<3)); cat <<'EOF'\n${sub}\nEOF`],
+    ["a for loop's do", `for f in a; do cat > $f <<'EOF'\n${sub}\nEOF\ndone`],
+    ["env before the interpreter", `env A=1 python3 - <<'EOF'\n${sub}\nEOF`],
+    ["git --git-dir before commit", `git --git-dir d commit -F - <<'EOF'\n${sub}\nEOF`],
+    ["prose that squashes to a close", `cat > n.md <<'EOF'\nthe high issue closed by this ${sub}\nEOF`],
+  ])("%s reads none", (_label, command) => {
+    expect(hook(command).kind).toBe("none");
+  });
+  test("a <<- heredoc to bash keeps its close", () => {
+    expect(hook(`bash <<-'EOF'\n\t${REAL}\n\tEOF`)).toEqual(one("6", "o/r"));
   });
   test("a close on a plain line before a dropped heredoc still reads as that close", () => {
     expect(hook(`${REAL}\ncat > t.ts <<'EOF'\n$(x) close\nEOF`)).toEqual(one("6", "o/r"));
