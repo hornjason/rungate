@@ -1048,9 +1048,6 @@ export function decideWaiver(input: WaiverInput): WaiverDecision {
       const now = blob(last[lastAt], file);
       const before = then === null ? null : functionAt(asText(raised.finding.file), then, typeof raised.finding.line === "number" ? raised.finding.line : NaN);
       const after = now === null ? null : functionAt(file, now, typeof lastF.line === "number" ? lastF.line : NaN);
-      if (then === null || now === null || before === null || after === null || before.status !== "in" || after.status !== "in") {
-        return refuse("b", `UNMEASURED: whether the function around ${at} is unchanged between the raising commit and the head cannot be read`);
-      }
       const unreadable = then === null || now === null || before === null || after === null || before.status !== "in" || after.status !== "in";
       let functionWhy: string | null = null;
       if (unreadable) {

@@ -651,7 +651,7 @@ describe("CRC-N9: the waiver reads a finding as main's code when the cited line 
 });
 
 describe("functionAt (the span scanner)", () => {
-  const at =(src: string, line: number, file = "lib/x.ts") => functionAt(file, src, line);
+  const at = (src: string, line: number, file = "lib/x.ts") => functionAt(file, src, line);
 
   test("finds the named function a line sits in, and says outside for top-level code", () => {
     expect(at(SOURCE, 7)).toMatchObject({ status: "in", name: "buildReviewRunScript" });
