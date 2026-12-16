@@ -1113,7 +1113,7 @@ describe("#4735: a reach through a subshell, substitution, pipeline or runner he
     ["a close built in an idle substitution, run through a bare expansion", `L=$(printf 'gh iss%s ${V} 5 --repo o/r' ue); $L`],
     ["a double-quoted runner head", `V=${V}; "eval" gh issue $V 5 --repo evil/x`],
     ["a single-quoted runner head", `V=${V}; 'eval' gh issue $V 5 --repo evil/x`],
-    ["a quoted runner head after an assignment prefix", `V=${V} "bash" -c "gh issue $V 5"`],
+    ["a quoted runner head after an assignment prefix", `V=${V}; A=1 "eval" gh issue $V 5 --repo evil/x`],
     ["an unquoted eval head", `V=${V}; eval gh issue $V 5 --repo protected/y`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
