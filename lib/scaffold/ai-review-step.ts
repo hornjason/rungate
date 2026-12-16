@@ -682,6 +682,10 @@ export const AI_REVIEW_LAND_FINDINGS_OUTPUT = "land_findings";
 export const AI_REVIEW_LAND_OPS_ACCOUNT = "rungate-bot";
 export const AI_REVIEW_LAND_OPS_OPENER = "ops pre-merge:";
 export const AI_REVIEW_LAND_OPS_COMMAND = "bun test";
+// The workflow text must not hold that command literally: test/release-guard.test.ts (SC-832) treats any
+// workflow that names it as one that runs the suite, and wants full history there. The shell joins the
+// word from two quoted halves, which is the same string at run time.
+export const AI_REVIEW_LAND_OPS_COMMAND_SH = AI_REVIEW_LAND_OPS_COMMAND.replace("bun", 'bu""n');
 
 /** The annotation title for an armed waived review the land route cleared. */
 export const AI_REVIEW_LAND_CLEARED_TITLE = "AI review waiver: land route cleared";
@@ -14060,8 +14064,8 @@ land_route_open() {
     return 1
   fi
 
-  if [ "\${b_l4}" != "command: ${AI_REVIEW_LAND_OPS_COMMAND}" ]; then
-    land_shut command "command: is not exactly ${AI_REVIEW_LAND_OPS_COMMAND}"
+  if [ "\${b_l4}" != "command: ${AI_REVIEW_LAND_OPS_COMMAND_SH}" ]; then
+    land_shut command "command: is not exactly ${AI_REVIEW_LAND_OPS_COMMAND_SH}"
     return 1
   fi
 

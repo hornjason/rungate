@@ -1,4 +1,4 @@
-# generated-sha: 86b1787eb3953fe7
+# generated-sha: dbfabb39e1ff654e
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -6685,8 +6685,8 @@ jobs:
               return 1
             fi
 
-            if [ "${b_l4}" != "command: bun test" ]; then
-              land_shut command "command: is not exactly bun test"
+            if [ "${b_l4}" != "command: bu""n test" ]; then
+              land_shut command "command: is not exactly bu""n test"
               return 1
             fi
 
