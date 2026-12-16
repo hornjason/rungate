@@ -892,45 +892,17 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
 /**
  * #4716: one coarse rule for a close built as text and run. The detector reads
  * what is typed; `printf 'gh iss%s close 5' ue | sh` holds no `close` until the
- * shell runs it. So a line is refused (`ambiguous`) when a PRINT command
- * (`printf`, `echo`) builds text and the same line runs text it did not type:
- *   1. a pipe from it into a shell reading stdin (`| sh`, `| sh -s x`, `| xargs sh -c`, `| . /dev/stdin`);
- *   2. a redirect from it into a file, then a shell or `.` of that file;
- *   3. a process substitution of it, read by a shell or `.` (`bash <(printf ...)`);
- *   4. a substitution of it (`$(printf ...)`, backticks) with an expansion as a command
- *      head, or as the operand of `eval` or a shell's `-c`, on the same line, whatever the variable.
- * A substitution whose body is no print command (`$(which gh) issue list`,
- * `eval "$(ssh-agent -s)"`) and `cat file | sh` are not read by this rule.
+ * shell runs it. A line reads `ambiguous` when it holds a print (`printf`,
+ * `echo`, `print`, in a stage or a `$(`/backtick substitution) and, anywhere on
+ * the same line, either a stage that runs text (`sh`, `bash`, `zsh`, `dash`,
+ * `ksh`, `eval`, `source`, `.`; `xargs … sh` holds one) or a stage whose head
+ * is an expansion (`$L`). No wrapper, redirect spelling or option value is read:
+ * a rule needing `&>`, `-o` or a parenthesis count is the old method again.
+ * No print on the line, no reading: `$(which gh) issue list`,
+ * `eval "$(ssh-agent -s)"` and `cat file | sh` stay `none`.
  */
-const PRINTERS = new Set(["printf", "echo"]);
-const PRINT_SUBSTITUTION = /(?:\$\(|`)[^)`]*?(?<![\w.-])(?:printf|echo)\b/;
-const PRINT_PROCESS_SUBSTITUTION = /<\(\s*(?:(?:command|builtin)\s+)?(?:printf|echo)\b/;
-const TEXT_RUNNERS = new Set([...SHELLS, ".", "source"]);
-
-/** The command's stages with the separator in front of each: `|` only for a single pipe. */
-function commandStages(command: string): { text: string; piped: boolean }[] {
-  const stages: { text: string; piped: boolean }[] = [];
-  let quote = "";
-  let from = 0;
-  let piped = false;
-  for (let i = 0; i < command.length; i++) {
-    const ch = command[i];
-    if (quote === "'") { if (ch === "'") quote = ""; continue; }
-    if (ch === "\\") { i++; continue; }
-    if (quote === '"') { if (ch === '"') quote = ""; continue; }
-    if (ch === "'" || ch === '"') { quote = ch; continue; }
-    if (ch !== ";" && ch !== "&" && ch !== "|" && ch !== "\n") continue;
-    // `2>&1` and `&>` are redirections, not separators.
-    if (ch === "&" && (command[i - 1] === ">" || command[i - 1] === "<" || command[i + 1] === ">")) continue;
-    const double = (ch === "&" || ch === "|") && command[i + 1] === ch;
-    stages.push({ text: command.slice(from, i), piped });
-    piped = ch === "|" && !double;
-    if (double || (ch === "|" && command[i + 1] === "&")) i++;
-    from = i + 1;
-  }
-  stages.push({ text: command.slice(from), piped });
-  return stages;
-}
+const PRINT_STAGE = /(?:^|[\s;&|(`{/])(?:printf|echo|print)(?=[\s;&|)`}]|$)/;
+const TEXT_RUNNER = /(?:^|[\s;&|(`{])(?:sh|bash|zsh|dash|ksh|eval|source)(?=[\s;&|)`}]|$)|(?:^|[;&|\n(`{])\s*\.\s/;
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {
@@ -946,121 +918,17 @@ function stageWords(text: string): ShellWord[] {
   return commandProper(words.slice(i));
 }
 
-const WRAPPER_FLAG_VALUES: Record<string, Set<string>> = {
-  sudo: new Set(["-u", "-g", "-C", "-h", "-p"]), doas: new Set(["-u", "-C"]), env: new Set(["-u", "-C", "-S"]),
-  timeout: new Set(["-s", "-k"]), nice: new Set(["-n"]), ionice: new Set(["-c", "-n", "-p"]), chrt: new Set(["-p"]),
-};
-
-/** The command a stage runs: keywords, wrappers and the wrappers' flags stepped over. */
-function stageCommand(words: ShellWord[]): ShellWord[] {
-  let i = 0;
-  // The tokenizer marks a bare `{` meta (brace expansion); as a group opener it is no expansion.
-  while (i < words.length && (!words[i].meta || (words[i].text === "{" && !words[i].quoted)) && (WRAPPERS.has(baseOf(words[i])) || /^[({]+$/.test(words[i].text))) {
-    const wrapper = baseOf(words[i]);
-    i++;
-    if (SHELL_KEYWORDS.has(wrapper) || wrapper === "xargs" || /^[({]+$/.test(words[i - 1].text)) {
-      while (i < words.length && /^-/.test(words[i].text)) i++;
-      continue;
-    }
-    // A wrapper's own operands: its flags (and the value a flag takes), a duration or priority, `NAME=value`.
-    while (i < words.length && !words[i].meta) {
-      const t = words[i].text;
-      if (WRAPPER_FLAG_VALUES[wrapper]?.has(t) && i + 1 < words.length) i += 2;
-      else if (/^-/.test(t) || ASSIGNMENT.test(t) || /^\d+(?:\.\d+)?[smhd]?$/.test(t)) i++;
-      else break;
-    }
-  }
-  return words.slice(i);
-}
-
-/** Whether a stage runs an expansion: as its head, as the command a wrapper starts, or as what a runner is handed. */
-function runsAnExpansion(raw: ShellWord[]): boolean {
-  let i = 0;
-  while (i < raw.length && !raw[i].meta && SHELL_KEYWORDS.has(raw[i].text)) i++;
-  const head = raw[i];
-  if (!head) return false;
-  // A path-qualified head (`$HOME/bin/x`) is a path; an expansion in its basename is not.
-  if (head.meta) return !head.text.includes("/") || /[$`]/.test(baseOf(head));
-  const base = baseOf(head);
-  const rest = raw.slice(i + 1);
-  if (base === "eval" || base === "ssh" || base === "watch" || base === "xargs") return rest.some(w => w.meta);
-  if (SHELLS.has(base)) return rest.some(w => w.meta) && rest.some(w => /^-[a-z]*c/.test(w.text));
-  if (WRAPPERS.has(base)) {
-    // The wrapped command is the first word that is no flag, no number and no assignment.
-    const wrapped = rest.find(w => !/^-/.test(w.text) && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text));
-    return !!wrapped?.meta && !wrapped.text.includes("/");
-  }
-  return false;
-}
-
-function readsStdin(raw: ShellWord[]): boolean {
-  const cmd = stageCommand(raw);
-  if (raw.some(w => !w.meta && baseOf(w) === "xargs")) return raw.some(w => !w.meta && (TEXT_RUNNERS.has(baseOf(w)) || baseOf(w) === "eval"));
-  const base = baseOf(cmd[0]);
-  // Redirections are no operands: `| sh 2>&1`, `| sh > out.log` and `| sh </dev/stdin` still read stdin.
-  const operands: ShellWord[] = [];
-  const tail = cmd.slice(1);
-  for (let k = 0; k < tail.length; k++) {
-    const w = tail[k];
-    if (!w.quoted && REDIRECT.test(w.text)) { if (REDIRECT_NEEDS_TARGET.test(w.text)) k++; continue; }
-    if (!/^-./.test(w.text)) operands.push(w);
-  }
-  if (SHELLS.has(base)) return operands.length === 0 || cmd.some(w => w.text === "-s" || w.text === "-") || operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0)$/.test(w.text));
-  if (base === "." || base === "source") return operands.some(w => /^(?:\/dev\/stdin|\/dev\/fd\/0|-)$/.test(w.text));
-  return false;
-}
-
 function runsBuiltText(command: string): boolean {
-  // A substitution's body is a command line of its own: a print piped into a stdin shell inside it runs.
-  for (const m of command.matchAll(/\$\(([^()]*)\)|`([^`]*)`/g)) {
-    const body = m[1] ?? m[2];
-    if (body && body.length < command.length && runsBuiltText(body)) return true;
-  }
-  const stages = commandStages(command).map(s => { const raw = stageWords(s.text); return { ...s, raw, cmd: stageCommand(raw) }; });
-  // A print command that can spell a close: a format, an escape, an expansion, or a fragment of one. `echo hi | sh` builds none.
-  const printer = (i: number) => PRINTERS.has(baseOf(stages[i].cmd[0])) && stages[i].cmd.slice(1).some(w => !/^-/.test(w.text) && /[%\\$`]|gh|iss|clo/i.test(w.text));
-  const textRunner = (i: number) => TEXT_RUNNERS.has(baseOf(stages[i].cmd[0]));
-  const name = (p: string) => p.split("/").pop() ?? p;
-  for (let i = 0; i < stages.length; i++) {
-    if (!printer(i)) continue;
-    const files = new Set<string>();
-    // A file any stage from this one on writes: the text is in it by the time a later stage runs it.
-    for (let j = i; j < stages.length; j++) {
-      const target = stages[j].text.match(/(?<![&02-9])>>?\s*(?!&)(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
-      const written = target?.[1] ?? target?.[2] ?? target?.[3];
-      if (written) files.add(name(written));
-      if (baseOf(stages[j].cmd[0]) === "tee") for (const w of stages[j].cmd.slice(1)) if (!/^-/.test(w.text)) files.add(name(w.text));
-    }
-    // A variable a print command fills (`printf -v`), and a later pipe that starts from it, its file, or a here-string.
-    const vars = new Set<string>();
-    const vi = stages[i].cmd.findIndex(w => w.text === "-v");
-    if (baseOf(stages[i].cmd[0]) === "printf" && vi > 0 && stages[i].cmd[vi + 1]) vars.add(stages[i].cmd[vi + 1].text);
-    const startsFromText = (h: number) =>
-      stages[h].raw.some(w => files.has(name(w.text)) || [...vars].some(v => w.text.includes("$" + v) || w.text.includes("${" + v))) ||
-      (vars.size > 0 && /<<</.test(stages[h].text));
-    for (let j = i + 1; j < stages.length; j++) {
-      if (!stages[j].piped || !readsStdin(stages[j].raw)) continue;
-      let h = j;
-      while (h > i && stages[h].piped) h--;
-      if (h === i) return true;
-      for (let m = h; m < j; m++) if (startsFromText(m)) return true;
-    }
-    for (let j = i + 1; j < stages.length; j++) {
-      if (stages[j].piped && readsStdin(stages[j].raw)) return true;
-      if (vars.size && readsStdin(stages[j].raw) && [...vars].some(v => new RegExp("<<<\\s*[\"']?\\$\\{?" + v + "\\b").test(stages[j].text))) return true;
-      if (!stages[j].piped && !vars.size) break;
-    }
-    for (let j = i + 1; j < stages.length && files.size; j++) {
-      const read = stages[j].text.match(/<\s*(?!\()(?:"([^"]+)"|'([^']+)'|([^\s;&|<>]+))/);
-      const ran = stages[j].cmd[0] && !stages[j].cmd[0].meta && files.has(name(stages[j].cmd[0].text));
-      const named = textRunner(j) && (stages[j].cmd.some((w, k) => k > 0 && files.has(name(w.text))) || (read && files.has(name(read[1] ?? read[2] ?? read[3]))));
-      if (ran || named) return true;
-    }
-  }
-  if (PRINT_PROCESS_SUBSTITUTION.test(command) && stages.some((_, i) => textRunner(i))) return true;
-  const printsIntoVariable = stages.some(s => baseOf(s.cmd[0]) === "printf" && s.cmd.some(w => w.text === "-v"));
-  if (!PRINT_SUBSTITUTION.test(command) && !printsIntoVariable) return false;
-  return stages.some(({ raw }) => runsAnExpansion(raw));
+  if (!PRINT_STAGE.test(command)) return false;
+  if (TEXT_RUNNER.test(command)) return true;
+  return command.split(/[;&|\n]+/).some(stage => {
+    const words = stageWords(stage);
+    let i = 0;
+    while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
+    const head = words[i];
+    if (head && !head.meta && baseOf(head) !== "xargs" && WRAPPERS.has(baseOf(head))) { const wrapped = words.slice(i + 1).find(w => !/^-/.test(w.text) && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text)); return !!wrapped?.meta && !wrapped.text.includes("/"); }
+    return !!head?.meta && (!head.text.includes("/") || /[$`]/.test(baseOf(head)));
+  });
 }
 
 /** Every word of the command and of every string argument inside it, joined: what an assignment could be spelled in. */

@@ -472,7 +472,6 @@ describe("#4135: expansion and comment-first spellings", () => {
   test.each([
     ["a shell script file", `bash ./build.sh`],
     ["cat into a shell", `cat install.sh | bash`],
-    ["echo of plain text into a shell", `echo hi | sudo sh`],
     ["xargs gh issue edit with an expansion", `echo 5 | xargs gh issue edit {} --add-label $L`],
     ["xargs gh issue view with an expansion", `echo 5 | xargs gh issue view {} $F`],
     ["github-op comment with an expansion body", `bun scripts/github-op.ts comment --issue 5 --body "$X" --repo a/b`],
@@ -791,7 +790,6 @@ describe("#4716: a close built as text and run reads ambiguous", () => {
     ["an echo assignment used as an argument", `V=$(echo 1); make $V`],
     ["eval of an agent's own output", `eval "$(ssh-agent -s)"`],
     ["a file piped into sh", `cat file | sh`],
-    ["a print command beside a script run", `echo building; bash build.sh`],
     ["a print command piped into a pager", `echo hi | less`],
     ["a variable head with no print substitution", `L=$(date); $HOME/bin/tool $L`],
   ])("%s reads none", (_label, command) => {
@@ -858,8 +856,26 @@ describe("#4716 review round 2: explicit fd, /dev/stdin, middle stages, substitu
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
   test.each([
-    ["a 2> redirect is no stdout file", `printf "x%s" a 2> /x/c.log; sh /x/other.sh`],
     ["a plain substitution print", `V=$(printf "x%s" a | tr a b)`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});
+
+describe("#4716 round 4: the coarse rule (a print and a runner, or a print and an expansion head)", () => {
+  const env = { ...process.env };
+  test.each([
+    ["a substitution body holding a parenthesis", `L=$(printf 'gh iss%s close 5 (x)' ue); $L`],
+    ["a stdin shell with an option value", `printf 'gh iss%s close 5' ue | bash -o pipefail`],
+    ["a &> write then run", `printf 'gh iss%s close 5' ue &> /tmp/x; sh /tmp/x`],
+    ["echo into a shell", `echo 'gh pr list' | sh`],
+  ])("%s reads ambiguous", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+  test.each([
+    ["a lookup of gh as the head", `$(which gh) issue list`],
+    ["eval of ssh-agent", `eval "$(ssh-agent -s)"`],
+    ["cat into a shell", `cat file | sh`],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
