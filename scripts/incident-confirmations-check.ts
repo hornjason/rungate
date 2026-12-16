@@ -112,38 +112,59 @@ function canon(v: unknown): string {
   return JSON.stringify(v) ?? "null";
 }
 
-/** `cases.json` at `ref` as GitHub holds it. Throws when the reply cannot be read as the set. */
-function casesAtRef(ref: string, run: Run): Row[] {
-  const text = run(["api", `repos/${REPO}/contents/${CASES_PATH}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"]);
-  const cases = (JSON.parse(text) as { cases?: unknown }).cases;
-  if (!Array.isArray(cases)) throw new Error("no `cases` array");
-  return cases.filter((c): c is Row => typeof c === "object" && c !== null);
+/** The whole parsed `cases.json`: its `cases` list and every other top-level key (#4779). */
+export type CasesDoc = Row & { cases: unknown[] };
+
+/** Reads `text` as a `cases.json` document. Throws when it is not an object with a `cases` array. */
+function parseDoc(text: string): CasesDoc {
+  const doc: unknown = JSON.parse(text);
+  if (typeof doc !== "object" || doc === null || Array.isArray(doc) || !Array.isArray((doc as Row).cases)) throw new Error("no `cases` array");
+  return doc as CasesDoc;
 }
 
-const rowOf = (cases: readonly Row[], causedBy: number, fixedBy: number): Row | undefined => cases.find(c => c.causedBy === causedBy && c.fixedBy === fixedBy);
+/** `cases.json` at `ref` as GitHub holds it, whole. Throws when the reply cannot be read as the set. */
+function casesAtRef(ref: string, run: Run): CasesDoc {
+  return parseDoc(run(["api", `repos/${REPO}/contents/${CASES_PATH}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"]));
+}
+
+const rowsOf = (doc: CasesDoc): Row[] => doc.cases.filter((c): c is Row => typeof c === "object" && c !== null);
+const rowOf = (doc: CasesDoc, causedBy: number, fixedBy: number): Row | undefined => rowsOf(doc).find(c => c.causedBy === causedBy && c.fixedBy === fixedBy);
+
+/** The commit `head` and main last shared, as GitHub's compare reads it: the PR's merge base (#4779). Throws unless it is a full sha. */
+function mergeBaseOf(head: string, run: Run): string {
+  const sha = run(["api", `repos/${REPO}/compare/main...${head}`, "--jq", ".merge_base_commit.sha"]).trim();
+  if (!/^[0-9a-f]{40}$/.test(sha)) throw new Error(`no merge base for ${head.slice(0, 8)}`);
+  return sha;
+}
 /** A row's `confirmedBy`: a string, null, or `undefined` when the row is absent. */
 const confirmedOf = (row: Row | undefined): string | null | undefined => (row === undefined ? undefined : typeof row.confirmedBy === "string" ? row.confirmedBy : null);
 
-/** True when `before` and `after` are the same set once this row's `confirmedBy` is set aside. */
-function onlyConfirmedByChanged(before: readonly Row[], after: readonly Row[], causedBy: number, fixedBy: number): boolean {
-  const strip = (cases: readonly Row[]): string => canon(cases.map(c => (c.causedBy === causedBy && c.fixedBy === fixedBy ? { ...c, confirmedBy: null } : c)));
+/**
+ * True when `before` and `after` are the same whole document, every top-level
+ * key and every entry of `cases` included, once this row's `confirmedBy` is set
+ * aside (#4779).
+ */
+function onlyConfirmedByChanged(before: CasesDoc, after: CasesDoc, causedBy: number, fixedBy: number): boolean {
+  const strip = (doc: CasesDoc): string => canon({ ...doc, cases: doc.cases.map(c => (typeof c === "object" && c !== null && (c as Row).causedBy === causedBy && (c as Row).fixedBy === fixedBy ? { ...(c as Row), confirmedBy: null } : c)) });
   return strip(before) === strip(after);
 }
 
-interface Writer { label: string; sha: string | null; before: Row[]; after: Row[] }
+interface Writer { label: string; sha: string | null; before: CasesDoc; after: CasesDoc }
 
 /**
  * Who wrote the row's `confirmedBy` as it stands (#4688): this tree when its
- * value differs from main's tip, else the newest commit on main whose reading of
- * the row's `confirmedBy` differs from its parent's. Throws when the history
- * cannot be read, a commit in it has no single parent, or no commit in the
- * newest 100 wrote the row.
+ * value differs from the PR's merge base with main (#4779: not main's tip, which
+ * an unrelated later change moves), else the newest commit on main, from that
+ * merge base back, whose reading of the row's `confirmedBy` differs from its
+ * parent's. Throws when the merge base or the history cannot be read, a commit
+ * in it has no single parent, or no commit in the newest 100 wrote the row.
  */
-function lastWriter(causedBy: number, fixedBy: number, run: Run, tree: readonly Row[]): Writer {
-  const tip = casesAtRef("main", run);
-  if (confirmedOf(rowOf(tree, causedBy, fixedBy)) !== confirmedOf(rowOf(tip, causedBy, fixedBy))) return { label: "this tree", sha: null, before: tip, after: [...tree] };
+function lastWriter(causedBy: number, fixedBy: number, run: Run, tree: CasesDoc, head: string): Writer {
+  const mergeBase = mergeBaseOf(head, run);
+  const atBase = casesAtRef(mergeBase, run);
+  if (confirmedOf(rowOf(tree, causedBy, fixedBy)) !== confirmedOf(rowOf(atBase, causedBy, fixedBy))) return { label: "this tree", sha: null, before: atBase, after: tree };
   const jq = "[.[] | {sha: .sha, parent: (if (.[\"parents\"] | length) == 1 then .[\"parents\"][0].sha else null end)}]";
-  const list = JSON.parse(run(["api", `repos/${REPO}/commits?sha=main&path=${CASES_PATH}&per_page=100`, "--jq", jq])) as { sha: string; parent: string | null }[];
+  const list = JSON.parse(run(["api", `repos/${REPO}/commits?sha=${mergeBase}&path=${CASES_PATH}&per_page=100`, "--jq", jq])) as { sha: string; parent: string | null }[];
   if (!Array.isArray(list)) throw new Error("the history is not a list");
   for (const c of list) {
     if (typeof c.sha !== "string" || typeof c.parent !== "string") throw new Error(`commit ${String(c.sha).slice(0, 8)} has no single parent`);
@@ -163,7 +184,7 @@ function lastWriter(causedBy: number, fixedBy: number, run: Run, tree: readonly 
  * the recorded value and changes nothing else (Jason, 2026-12-15, #4688). A
  * read that fails is an `UNMEASURED` line.
  */
-export function confirmationWriteProblems(recorded: readonly Reading[], run: Run, tree: readonly Row[]): string[] {
+export function confirmationWriteProblems(recorded: readonly Reading[], run: Run, tree: CasesDoc, head: string): string[] {
   const out: string[] = [];
   for (const rec of recorded) {
     const at = rec.commit.slice(0, 8);
@@ -206,7 +227,7 @@ export function confirmationWriteProblems(recorded: readonly Reading[], run: Run
     if (contentBad) continue;
     let writer: Writer;
     try {
-      writer = lastWriter(rec.causedBy, rec.fixedBy, run, tree);
+      writer = lastWriter(rec.causedBy, rec.fixedBy, run, tree, head);
     } catch (e) {
       out.push(`UNMEASURED: the last writer of row ${id}'s confirmedBy on main could not be found (${(e as Error).message.slice(0, 200)})`);
       continue;
@@ -218,6 +239,14 @@ export function confirmationWriteProblems(recorded: readonly Reading[], run: Run
     else if (!onlyConfirmedByChanged(writer.before, writer.after, rec.causedBy, rec.fixedBy)) out.push(`${prefix}, and it changes more than that row's confirmedBy, so it is not a re-application of the confirmation`);
   }
   return out;
+}
+
+/** The commit the tree is at: `--head <sha>`, else the job's GITHUB_SHA, else `git rev-parse HEAD` in `base`; null when none is a full sha. */
+function headSha(argv: readonly string[], base: string): string | null {
+  const i = argv.indexOf("--head");
+  const named = i === -1 ? process.env.GITHUB_SHA : argv[i + 1];
+  const sha = (named ?? Bun.spawnSync(["git", "rev-parse", "HEAD"], { cwd: base }).stdout.toString()).trim();
+  return /^[0-9a-f]{40}$/.test(sha) ? sha : null;
 }
 
 export function main(argv: string[] = [], root: string = process.cwd(), run: Run = liveRun): number {
@@ -237,16 +266,19 @@ export function main(argv: string[] = [], root: string = process.cwd(), run: Run
     console.error(`incident-confirmations-check: UNMEASURED — ${CONFIRMATIONS_PATH} holds no records. Nothing was compared.`);
     return UNMEASURED_EXIT;
   }
-  let tree: Row[];
+  let tree: CasesDoc;
   try {
-    const cases = (JSON.parse(readFileSync(join(base, CASES_PATH), "utf-8")) as { cases?: unknown }).cases;
-    if (!Array.isArray(cases)) throw new Error("no `cases` array");
-    tree = cases.filter((c): c is Row => typeof c === "object" && c !== null);
+    tree = parseDoc(readFileSync(join(base, CASES_PATH), "utf-8"));
   } catch (e) {
     console.error(`incident-confirmations-check: UNMEASURED — ${CASES_PATH} could not be read (${(e as Error).message}). The row's last writer cannot be judged.`);
     return UNMEASURED_EXIT;
   }
-  const problems = [...confirmationDrift(recorded, sha => readLive(sha, run)), ...confirmationWriteProblems(recorded, run, tree)];
+  const head = headSha(argv, base);
+  if (head === null) {
+    console.error("incident-confirmations-check: UNMEASURED — no commit to judge the tree at (--head, GITHUB_SHA, or a git checkout). The PR's merge base cannot be found.");
+    return UNMEASURED_EXIT;
+  }
+  const problems = [...confirmationDrift(recorded, sha => readLive(sha, run)), ...confirmationWriteProblems(recorded, run, tree, head)];
   if (problems.length === 0) {
     console.log(`incident-confirmations-check: ${recorded.length} record(s) match GitHub's live reading.`);
     return 0;
