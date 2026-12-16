@@ -210,7 +210,7 @@ does. See `.claude/rules/claiming-sc-coverage.md`.
 
 ### Tiers and ownership
 
-- [ ] SC-1930: Baseline rules carry no `paths:` key in frontmatter
+- [x] SC-1930: SUPERSEDED by SC-1932 and SC-1936 (#4772) - was "Baseline rules carry no `paths:` key in frontmatter". Retired by Jason, 2026-12-16: "Retire it (Recommended)" (https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078). #4266 cut workers' start context by scoping the template rules, so 10 of the 11 now carry `paths:`; as written the criterion could not pass, and SC-1932 and SC-1936 already say which rules are scoped
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier — no issue number, date, file path or incident from a single project
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
