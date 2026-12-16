@@ -1463,7 +1463,7 @@ describe("#4776 (CRC-M1): confirmationProblems binds a confirmed row to its last
     const unread = parseIncidentCases(text, [rec()], ["hornjason"], { problem: "history unreadable", unmeasured: true });
     expect(unread.reading).toBe("UNMEASURED");
     if (unread.reading === "UNMEASURED") expect(unread.why).toContain("history unreadable");
-    expect(parseIncidentCases(setOf(row()), [], ["hornjason"], { problem: "history unreadable", unmeasured: true }).reading, "no confirmed row, nothing to bind").toBe("UNMEASURED");
+    expect(parseIncidentCases(setOf(row()), [], ["hornjason"], { problem: "history unreadable", unmeasured: true }).reading, "a set with no confirmed row stays UNMEASURED whatever the writers say").toBe("UNMEASURED");
   });
 
   test("readIncidentCases reads the writers through the reader it is given, and refuses what that reader shows", () => {

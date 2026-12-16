@@ -285,11 +285,9 @@ export function gitRowWriters(root: string, rows: readonly IncidentCase[]): RowW
     const at = (sha: string): string => {
       let t = memo.get(sha);
       if (t === undefined) {
-        try {
-          t = git(["show", `${sha}:${INCIDENT_CASES_PATH}`]);
-        } catch {
-          t = `{"cases": []}`; // the commit that added the file: nothing before it
-        }
+        // Only a path the commit lacks reads as no rows (the commit that added the file has nothing before it); any other git failure throws.
+        const present = git(["ls-tree", "--name-only", sha, "--", INCIDENT_CASES_PATH]).trim() !== "";
+        t = present ? git(["show", `${sha}:${INCIDENT_CASES_PATH}`]) : `{"cases": []}`;
         memo.set(sha, t);
       }
       return t;
@@ -306,9 +304,9 @@ export function gitRowWriters(root: string, rows: readonly IncidentCase[]): RowW
       for (const line of log) {
         const [sha = "", parents = ""] = line.split("\t");
         const parent = parents.split(" ").filter(p => p !== "");
-        if (parent.length !== 1) throw new Error(`commit ${sha.slice(0, 8)} has ${parent.length} parents, so what it changed in the row cannot be read`);
+        if (parent.length > 1) throw new Error(`commit ${sha.slice(0, 8)} has ${parent.length} parents, so what it changed in the row cannot be read`);
         const after = at(sha);
-        const before = at(parent[0]!);
+        const before = parent.length === 0 ? `{"cases": []}` : at(parent[0]!); // a root commit has nothing before it
         if (read(after) === read(before)) continue;
         out.push({ causedBy, fixedBy, commit: sha, confirmedBy: read(after), onlyThisRow: otherwiseSame(before, after, causedBy, fixedBy) });
         found = true;
