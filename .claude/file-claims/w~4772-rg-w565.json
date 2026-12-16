@@ -4,7 +4,8 @@
       "owner": "w/4772-rg-w565",
       "paths": [
         "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
-        "test/rule-lifecycle-spec.test.ts"
+        "test/rule-lifecycle-spec.test.ts",
+        "test/sync-sc-todo-outranks-comment.test.ts"
       ],
       "issue": 4772
     }

@@ -92,7 +92,7 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     expect(out, `ids outside every reserved block: ${SC_RANGES.map(r => `${r.lo}-${r.hi} (${r.owner})`).join(", ")}`).toEqual([]);
   });
 
-  test("SC-1930 is retired as superseded, citing the owner, #4266, SC-1932 and SC-1936 (#4772)", () => {
+  test("SC-1930 is retired as superseded and cites its owner and what replaced it (#4772)", () => {
     const line = specBody().split("\n").find(l => /^- \[[xX]\] SC-1930:/.test(l)) ?? "";
     expect(line, "SC-1930 must be a ticked line in the spec").not.toBe("");
     const statement = line.replace(/^- \[[xX]\] SC-1930:\s*/, "");
