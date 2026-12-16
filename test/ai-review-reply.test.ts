@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
 import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
-import { parseArgs } from "../scripts/ai-review-reply";
+import { appendReviewNote, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine } from "../scripts/ai-review-reply";
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import { productionSuppression } from "../lib/ai-review-suppression";
 import {
@@ -532,6 +532,34 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(r.code).toBe(0);
     expect(r.posts).toBe(1);
     expect(r.body).toBe("Intentional: the cap is meant");
+  });
+
+  test("#4815: a Noted reply posts, and appends one line to docs/review-notes.md naming the PR, the place and the reason", () => {
+    const cwd = checkout("o/r", PIPELINE);
+    const r = run(["--thread", "T0", "--word", "noted", "--reason", "an empty body\nis an edge case no caller sends"], { cwd });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.body).toBe("Noted: an empty body\nis an edge case no caller sends");
+    const notes = readFileSync(join(cwd, "docs/review-notes.md"), "utf8");
+    expect(notes).toBe("- PR #7 lib/x.ts:10 — an empty body is an edge case no caller sends\n");
+  });
+
+  test("#4815: a Fixed reply writes no note, and a refused Noted reply writes none either", () => {
+    const cwd = checkout("o/r", PIPELINE);
+    expect(run(["--thread", "T0", ...fixed], { cwd }).code).toBe(0);
+    expect(existsSync(join(cwd, "docs/review-notes.md"))).toBe(false);
+    expect(run(["--thread", "T0", "--word", "Noted", "--reason", "  "], { cwd }).code).not.toBe(0);
+    expect(existsSync(join(cwd, "docs/review-notes.md"))).toBe(false);
+  });
+
+  test("#4815: reviewNoteLine and appendReviewNote keep one line per note and never duplicate it", () => {
+    const cwd = checkout("o/r", PIPELINE);
+    const line = reviewNoteLine(7, null, null, "  a\n b ");
+    expect(line).toBe("- PR #7 (no file) — a b");
+    expect(reviewNoteLine(7, "a.ts", null, "x")).toBe("- PR #7 a.ts — x");
+    expect(appendReviewNote(cwd, line)).toBe(true);
+    expect(appendReviewNote(cwd, line)).toBe(false);
+    expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe(`${line}\n`);
   });
 
   test("an advisory population thread takes a plain reply, as the status already allows", () => {

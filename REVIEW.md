@@ -197,6 +197,23 @@ unpaginated REST reads and two unpaginated GraphQL selections in one file are
 them in one edit. A class named narrower than the defect is how a sweep turns
 back into a drip.
 
+## Only a high-impact finding blocks
+
+A finding is `high` (and so tagged `Important`, which blocks the merge) only
+when it is one of four kinds:
+
+- wrong behaviour on a path that real use reaches;
+- data loss;
+- a security hole;
+- a gate that lets a bad merge through.
+
+Everything else is `medium`, `low` or `info`, and is tagged `Nit`: an edge case
+the diff's callers do not reach, a pre-existing quirk, a narrow input nobody
+sends. The author answers a `Nit` with one word, **Noted**, and it goes on the
+notes list (`docs/review-notes.md`); it files no issue and costs no push
+(#4815, CRC-M6). So rank an edge case by whether real use reaches it, and when
+you cannot name the real input that reaches it, it is not `high`.
+
 ## Cap the nits
 
 At most **three** non-blocking *classes* (`medium`, `low`, `info`) on a pull

@@ -62,6 +62,9 @@ const BUCKET_WORDS: Readonly<Record<string, ReplyDisposition>> = {
   wrong: "wrong",
   intentional: "intentional",
   unimportant: "didnt-matter",
+  // #4815: an edge case with no real impact, answered and put on the notes list. A person decided it
+  // didn't matter, so it is the same bucket: CRC-M6's four stay four.
+  noted: "didnt-matter",
 };
 
 /**
@@ -71,7 +74,8 @@ const BUCKET_WORDS: Readonly<Record<string, ReplyDisposition>> = {
  */
 export const REPLY_CONVENTION =
   "_Start your reply with one word: **Fixed**, **Wrong** (the finding's premise is false), " +
-  "**Intentional** (the behaviour is meant), or **Unimportant** (true, and not worth acting on). " +
+  "**Intentional** (the behaviour is meant), **Unimportant** (true, and not worth acting on), " +
+  "or **Noted** (a low-impact edge case: answered, put on the notes list, and nothing filed). " +
   "Then give your reason. The first word is how this review's noise is counted._";
 
 /**

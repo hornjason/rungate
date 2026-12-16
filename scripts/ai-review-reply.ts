@@ -8,13 +8,13 @@
  * PR URL for this repo and PR, as a PR page link shows it: #4449, #4607):
  *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
- *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>" \
+ *     --word Fixed|Wrong|Intentional|Unimportant|Noted --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]    (#4792: when the finding names a defect at M of N sites;
  *                                                  --search is how the next reader counts them again)
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Intentional --split <N> [--key <position|digest>] --reason "<text>"
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> --again \
- *     --word Fixed|Wrong|Intentional|Unimportant --reason "<text>"
+ *     --word Fixed|Wrong|Intentional|Unimportant|Noted --reason "<text>"
  *
  * `--again` (#4455) posts one more reply, `<Word>: <reason>`, on an open finding thread that owes
  * none, answered or not (a finding whose cited line a commit removed owes none, so its first reply takes
@@ -25,7 +25,7 @@
  * holds one more person's reply with exactly that body and owes none.
  *
  * (#4792) Use `--key` when `--list` prints indented choice lines under the thread; it takes no plain
- * Fixed, Wrong or Unimportant, which answer the whole thread.
+ * Fixed, Wrong, Unimportant or Noted, which answer the whole thread.
  * `--key` (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
@@ -65,7 +65,8 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { join } from "node:path";
+import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
 
 import {
   SAME_FINDING_BALLOT_DIR_VAR,
@@ -107,7 +108,27 @@ export const SPLIT_HINT =
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
 
-const WORDS = ["Fixed", "Wrong", "Intentional", "Unimportant"] as const;
+const WORDS = ["Fixed", "Wrong", "Intentional", "Unimportant", "Noted"] as const;
+
+/** #4815: the notes list a `Noted` reply appends one line to. */
+export const REVIEW_NOTES_PATH = "docs/review-notes.md";
+
+/** One notes-list line: `- PR #N path:line — one sentence`, the reason folded to one line. */
+export function reviewNoteLine(pr: number, path: string | null, line: number | null, reason: string): string {
+  const place = path === null || path === "" ? "(no file)" : line === null ? path : `${path}:${line}`;
+  const sentence = reason.replace(/\s+/g, " ").trim();
+  return `- PR #${pr} ${place} — ${sentence}`;
+}
+
+/** Appends `line` to the notes list under `root`, creating it; false when that exact line is already there. */
+export function appendReviewNote(root: string, line: string): boolean {
+  const file = join(root, REVIEW_NOTES_PATH);
+  const had = existsSync(file) ? readFileSync(file, "utf8") : "";
+  if (had.split("\n").includes(line)) return false;
+  mkdirSync(dirname(file), { recursive: true });
+  appendFileSync(file, `${had === "" || had.endsWith("\n") ? "" : "\n"}${line}\n`);
+  return true;
+}
 
 const POST_REPLY_MUTATION =
   "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
@@ -230,7 +251,7 @@ const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
  * demotes a finding only on a `split to #N` reply, so `--key` has no Fixed form; a plain reply answers the thread.
  */
 const PLAIN_FORM =
-  "To answer a shared thread Fixed, Wrong or Unimportant, drop --key and --split: one plain `--thread <id> --word Fixed --reason <text>` " +
+  "To answer a shared thread Fixed, Wrong, Unimportant or Noted, drop --key and --split: one plain `--thread <id> --word Fixed --reason <text>` " +
   "answers every finding on the thread (name the finding's digest in the reason if only one was fixed). " +
   "A single finding is singled out only by `--split <N> --word Intentional --key <position|digest>`.";
 
@@ -919,6 +940,17 @@ export function main(argv: string[]): number {
     );
   }
   console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
+  if (args.word === "Noted") {
+    // #4815: the reply is posted and read back; the notes-list line is the one thing left, and a failure to write it is said.
+    const at = checkoutOf(args.repo);
+    if ("refusal" in at) return refuse(`reply posted, but the notes-list line was not written: ${at.refusal}`);
+    const t = reread.threads.find(x => x.id === args.thread) ?? read.threads[target.index]!;
+    const written = appendReviewNote(at.root, reviewNoteLine(args.pr, t.path ?? null, t.line ?? null, args.reason));
+    console.log(
+      `ai-review-reply: ${written ? "added a line to" : "already on"} ${REVIEW_NOTES_PATH}. It files no issue and adds no Follow-ups line; ` +
+        "commit it with the next push you make for another reason, and never push only for it.",
+    );
+  }
   return 0;
 }
 

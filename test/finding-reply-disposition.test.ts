@@ -31,6 +31,7 @@ describe("#3137: the first word of a reply names its bucket", () => {
     ["Wrong: `parse()` refuses an empty body at line 40, so the null cannot arrive here.", "wrong"],
     ["Intentional. The default is documented in the README's config table.", "intentional"],
     ["Unimportant: a typo in a comment nobody reads, and the file is deleted next week.", "didnt-matter"],
+    ["Noted: an empty body is an edge case no caller sends; one line on the notes list.", "didnt-matter"],
   ] as const)("%s → %s", (body, bucket) => {
     expect(replyDisposition(body)).toBe(bucket);
   });
@@ -50,6 +51,8 @@ describe("#3137: the first word of a reply names its bucket", () => {
       "Not reachable: the caller filters nulls first.",
       "population: 3 sites, 3 defective — search: `grep -n resolve(`",
       "Agreed on the diagnosis, and declined here (round 4, AGENTS.md rule 5).",
+      "Notedly an edge case, and a word that only starts with Noted is not the word.",
+      "Noting the edge case here.",
     ]) {
       expect(replyDisposition(body), body).toBe("UNDECLARED");
     }
@@ -126,12 +129,14 @@ describe("#3137: which reply decides a thread", () => {
 });
 
 describe("#3137: the convention a thread states is the one the decider reads", () => {
-  test("every word the convention names decides a different bucket, and every bucket has one", () => {
+  test("every word the convention names decides a bucket, and every bucket has a word (#4815: Noted shares didnt-matter)", () => {
     const words = [...REPLY_CONVENTION.matchAll(/\*\*([A-Za-z]+)\*\*/g)].map(m => m[1]!);
     const buckets = words.map(w => replyDisposition(`${w}: because.`));
     expect(words.length, "the convention names no word in bold").toBeGreaterThan(0);
     const all: ReplyDisposition[] = ["fixed", "wrong", "intentional", "didnt-matter"];
-    expect([...buckets].sort()).toEqual([...all].sort());
+    expect([...new Set(buckets)].sort()).toEqual([...all].sort());
+    expect(words).toContain("Noted");
+    expect(replyDisposition("Noted: edge case")).toBe("didnt-matter");
   });
 });
 
