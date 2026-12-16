@@ -234,7 +234,15 @@ export function confirmationWriteProblems(recorded: readonly Reading[], run: Run
       out.push(`UNMEASURED: the last writer of row ${id}'s confirmedBy on main could not be found (${(e as Error).message.slice(0, 200)})`);
       continue;
     }
-    if (writer.sha === rec.commit) continue;
+    if (writer.sha === rec.commit) {
+      // The recorded commit is still the last writer of confirmedBy, but a later
+      // edit may have changed what the person confirmed: compare the tree's row.
+      const now = rowOf(tree, rec.causedBy, rec.fixedBy);
+      for (const f of ["incident", "where", "fixKind"] as const) {
+        if (canon(rec[f]) !== canon(now?.[f])) out.push(`row ${id}: the record says the person confirmed ${f} ${canon(rec[f])}, but this tree's row reads ${canon(now?.[f])}`);
+      }
+      continue;
+    }
     const value = confirmedOf(rowOf(writer.after, rec.causedBy, rec.fixedBy));
     const prefix = `row ${id}'s confirmedBy was last written by ${writer.label}, not by the confirmation commit ${at}`;
     if (value !== rec.confirmedBy) out.push(`${prefix}, and it sets ${JSON.stringify(value ?? null)}, not the recorded ${JSON.stringify(rec.confirmedBy)}`);

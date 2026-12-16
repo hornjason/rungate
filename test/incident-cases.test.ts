@@ -1306,6 +1306,15 @@ describe("#4558: a CI step re-reads each confirmation commit and compares every 
       expect(go({ list: [{ sha: REC, parent: PARENT }], states: { ...base, main: base[REC] } }, [caseRow("hornjason"), OTHER_ROW]).code).toBe(0);
     });
 
+    test("the record's own commit as the last writer, but a tree that edits incident, where or fixKind, is refused (#4779)", () => {
+      const w: World = { list: [{ sha: REC, parent: PARENT }], states: { ...base, main: base[REC] } };
+      for (const edit of [{ incident: "edited" }, { where: "edited" }, { fixKind: "revert" }]) {
+        const r = go(w, [caseRow("hornjason", edit), OTHER_ROW]);
+        expect(r.code, JSON.stringify(edit)).toBe(DRIFT_EXIT);
+        expect(r.err).toContain(`this tree's row reads`);
+      }
+    });
+
     test("a later commit that rewrites confirmedBy to another value is refused, and named", () => {
       const rows = [caseRow("someone"), OTHER_ROW];
       const r = go({ list: [{ sha: L1, parent: REC }, { sha: REC, parent: PARENT }], states: { ...base, [L1]: rows, main: rows } }, rows);
