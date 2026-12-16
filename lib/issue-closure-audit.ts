@@ -380,7 +380,15 @@ export function report(findings: ClosureFinding[], scanned: number): string {
  */
 export interface MergedCloser {
   pull: number;
-  closes: { number: number; state: string }[] | null;
+  /** When the pull request merged; `null` when the node carried no usable time (#4732). */
+  mergedAt: string | null;
+  /**
+   * `reopenedAt` is the newest reopen of the linked issue: a time, `null` when
+   * its timeline was read and holds none, `undefined` when it cannot be placed
+   * (timeline not read, or a reopen with no time). Only a time can excuse an
+   * open issue (#4732).
+   */
+  closes: { number: number; state: string; reopenedAt?: string | null }[] | null;
   /** GitHub's own count, so a cut-short list is visible as one. */
   closesTotal: number;
 }
@@ -396,7 +404,18 @@ export interface MergedCloser {
  */
 export function toMergedCloser(node: any, repo?: string): MergedCloser {
   const refs = node?.closingIssuesReferences;
-  if (!refs || !Array.isArray(refs.nodes)) return { pull: Number(node?.number), closes: null, closesTotal: 0 };
+  const mergedAt = typeof node?.mergedAt === "string" ? node.mergedAt : null;
+  if (!refs || !Array.isArray(refs.nodes)) return { pull: Number(node?.number), mergedAt, closes: null, closesTotal: 0 };
+  // The newest reopen, as close-merged-references reads it (`timelineItems(itemTypes:
+  // [REOPENED_EVENT], last: 1)`). A timeline that was not read, or a reopen with no
+  // time, is `undefined`: unplaced, so the issue stays a finding.
+  const reopenedAt = (n: any): string | null | undefined => {
+    const nodes = n?.timelineItems?.nodes;
+    if (!Array.isArray(nodes)) return undefined;
+    if (nodes.length === 0) return null;
+    const at = nodes[nodes.length - 1]?.createdAt;
+    return typeof at === "string" ? at : undefined;
+  };
   const here = (n: any): boolean => {
     const r = n?.repository;
     if (!repo || !r) return true;
@@ -406,7 +425,8 @@ export function toMergedCloser(node: any, repo?: string): MergedCloser {
   const kept = all.filter(here);
   return {
     pull: Number(node.number),
-    closes: kept.map((n: any) => ({ number: Number(n?.number), state: String(n?.state ?? "") })),
+    mergedAt,
+    closes: kept.map((n: any) => ({ number: Number(n?.number), state: String(n?.state ?? ""), reopenedAt: reopenedAt(n) })),
     // The cut is judged on GitHub's count against what was RETURNED, before the
     // cross-repo filter, so a filtered reference never reads as a truncation.
     closesTotal: Number(refs.totalCount ?? all.length) - (all.length - kept.length),
@@ -416,6 +436,12 @@ export function toMergedCloser(node: any, repo?: string): MergedCloser {
 export interface OpenCloserReading {
   /** Each issue still OPEN while a merged pull request names it as closed. */
   open: { pull: number; issue: number }[];
+  /**
+   * Each issue still OPEN because a person reopened it after the pull request
+   * merged: GitHub closed it at the merge, so this is a decision, not a missed
+   * close, and it is no finding (#4732).
+   */
+  reopened: { pull: number; issue: number; reopenedAt: string }[];
   /** Pull requests whose closing list could not be read whole. */
   unmeasured: number[];
 }
@@ -430,26 +456,45 @@ export interface OpenCloserReading {
  * correct response is to report it: the tracker otherwise says shipped work
  * is outstanding. A list GitHub cut short, or a node with no list, is
  * UNMEASURED rather than clean — the missing reference may be the open one.
+ *
+ * #4732: an OPEN issue reopened strictly after the pull request merged goes to
+ * `reopened`, not `open`: GitHub did close it at the merge and a person decided
+ * it is not done, the reading `mergedReferencesToClose` already applies. A
+ * reopen that cannot be placed keeps it a finding.
  */
 export function openWithMergedCloser(pulls: readonly MergedCloser[]): OpenCloserReading {
   const open: OpenCloserReading["open"] = [];
+  const reopened: OpenCloserReading["reopened"] = [];
   const unmeasured: number[] = [];
   for (const p of pulls) {
     if (p.closes === null || p.closesTotal > p.closes.length) unmeasured.push(p.pull);
+    const merged = p.mergedAt === null ? NaN : Date.parse(p.mergedAt);
     for (const issue of p.closes ?? []) {
-      if (issue.state === "OPEN") open.push({ pull: p.pull, issue: issue.number });
+      if (issue.state !== "OPEN") continue;
+      // The rule `mergedReferencesToClose` applies (ADR-022 decision 4): a reopen
+      // strictly after the merge is a person's decision. One that cannot be
+      // placed leaves the issue a finding (#4732).
+      const at = typeof issue.reopenedAt === "string" ? Date.parse(issue.reopenedAt) : NaN;
+      if (!Number.isNaN(merged) && !Number.isNaN(at) && at > merged) {
+        reopened.push({ pull: p.pull, issue: issue.number, reopenedAt: issue.reopenedAt as string });
+      } else {
+        open.push({ pull: p.pull, issue: issue.number });
+      }
     }
   }
-  return { open, unmeasured };
+  return { open, reopened, unmeasured };
 }
 
 /** The reading as text, naming both numbers in every finding. Empty says so. */
 export function openCloserReport(reading: OpenCloserReading, scanned: number): string {
   const lines = [`Merged-closer audit: ${scanned} merged pull requests scanned.`];
-  if (reading.open.length === 0 && reading.unmeasured.length === 0) {
+  if (reading.open.length === 0 && reading.reopened.length === 0 && reading.unmeasured.length === 0) {
     lines.push("none: every issue a merged pull request closes is closed.");
   }
   for (const f of reading.open) lines.push(`- #${f.issue} is OPEN, but #${f.pull} merged closing it`);
+  for (const f of reading.reopened) {
+    lines.push(`- #${f.issue} was reopened at ${f.reopenedAt}, after #${f.pull} merged closing it: a decision, not a finding`);
+  }
   for (const n of reading.unmeasured) {
     lines.push(`- UNMEASURED: #${n}'s closing references could not be read whole, so an open one may be missing`);
   }

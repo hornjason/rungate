@@ -126,7 +126,14 @@ query($owner: String!, $name: String!, $limit: Int!) {
     pullRequests(states: MERGED, first: $limit, orderBy: {field: UPDATED_AT, direction: DESC}) {
       nodes {
         number
-        closingIssuesReferences(first: 50) { totalCount nodes { number state repository { name owner { login } } } }
+        mergedAt
+        closingIssuesReferences(first: 50) {
+          totalCount
+          nodes {
+            number state repository { name owner { login } }
+            timelineItems(itemTypes: [REOPENED_EVENT], last: 1) { nodes { ... on ReopenedEvent { createdAt } } }
+          }
+        }
       }
     }
   }

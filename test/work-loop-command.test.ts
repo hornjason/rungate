@@ -18,7 +18,7 @@ import { join } from "path";
 
 import { bunxInvocations, CLI_COMMANDS } from "../lib/cli-commands";
 import { DOES_NOT_COMPLETE } from "../lib/closing-reference-audit";
-import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
+import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, renderedCopyProblem, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
 import { runScaffoldWriteSteps, writeProcessFiles } from "../lib/scaffold/write-steps";
 import { structuralCut } from "../lib/source-slice";
 import { generateAgentsMd } from "../lib/generators/agents-md";
@@ -154,8 +154,9 @@ describe("SC-2794: rungate scaffold installs the work loop, naming only commands
   test("this repository's copy is the rendered one", () => {
     const ours = processFiles(true, undefined, testCommandDecision(ROOT).command, agentTestCommand(ROOT)).find(f => f.path === WORK_LOOP_COMMAND_PATH);
     expect(ours?.content, "processFiles renders no work loop").toBeTruthy();
-    const onDisk = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8").replace(/^generated-sha: .*\n/m, "");
-    expect(onDisk).toBe(ours!.content!);
+    const copy = readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8");
+    expect(renderedCopyProblem(WORK_LOOP_COMMAND_PATH, copy, ROOT)).toBeNull();
+    const onDisk = copy.replace(/^generated-sha: .*\n/m, "");
     expect(onDisk).toContain("bun bin/rungate.ts work-status");
     expect(onDisk).toContain("bun bin/rungate.ts verify-merge-ref --pr");
   });
