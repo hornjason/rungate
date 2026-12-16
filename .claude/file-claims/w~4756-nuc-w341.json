@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4756-nuc-w341",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "test/issue-filing-gate.test.ts"
+      ],
+      "issue": 4756
+    }
+  ]
+}

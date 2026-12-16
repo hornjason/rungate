@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4771-nuc-w344",
+      "paths": [
+        "test/agents-md-rule-count.test.ts",
+        "specs/AGENTS-MD-TEMPLATE-SPEC.md",
+        ".claude/behavioral-ratchet/SC-262.json"
+      ],
+      "issue": 4771
+    }
+  ]
+}

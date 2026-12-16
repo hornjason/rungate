@@ -20,7 +20,7 @@
  * a protected artifact. F5's shape alone occurs 1,390 times.
  */
 
-import { afterAll, describe, test, expect } from "bun:test";
+import { afterAll, beforeAll, describe, test, expect } from "bun:test";
 import { spawnSync } from "child_process";
 import {
   existsSync,
@@ -3032,6 +3032,23 @@ describe("#1471 WITNESS: the bypass this reached, at the decision", () => {
   // new door, and before this fix it ALLOWED.
   const HOOKS = join(import.meta.dir, "..", "hooks");
   const SRC = join(import.meta.dir, "..", "evil.hook.ts");
+
+  // The fixture is this checkout's own hooks tree, and whether that is scratch
+  // depends on where the checkout lives: under /tmp or /var/folders (a PR
+  // checkout in a scratch folder) every row below reads `blocked=false`,
+  // control included, while CI's /home/runner checkout reads true (#4747).
+  // Declaring it the wired hook tree makes it a live artifact wherever it sits,
+  // which is the guard's own rule (the `RUNGATE_HOOKS_DIR` rows above), so the
+  // rows read the same on every machine.
+  let hooksDirBefore: string | undefined;
+  beforeAll(() => {
+    hooksDirBefore = process.env.RUNGATE_HOOKS_DIR;
+    process.env.RUNGATE_HOOKS_DIR = HOOKS;
+  });
+  afterAll(() => {
+    if (hooksDirBefore === undefined) delete process.env.RUNGATE_HOOKS_DIR;
+    else process.env.RUNGATE_HOOKS_DIR = hooksDirBefore;
+  });
 
   test("#1471: the fixture's own premises", () => {
     // Asserted, not assumed. A scratch directory is exempt, so every row

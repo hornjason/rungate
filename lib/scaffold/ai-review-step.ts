@@ -4858,7 +4858,11 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
         else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! write_next \
-  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ]; then
+  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ] \
+  || { [ "@{split}" != yes ] && ! { fo='` + "```" + String.raw`json'; fc='` + "```" + String.raw`'; tr -d '\r' < "@{next}" | sed -n "/^$fo\$/,/^$fc\$/p" | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
+  # #4744: the rewritten body is read back before it is sent; a body whose JSON block does
+  # not parse is not posted (a split ledger's last part holds only a piece of the document,
+  # and the document it was cut from was just written by jq above).
   rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
 fi
 if ! jq -n --rawfile b "@{next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" --data-binary @- "@{api}/repos/@{@REPO@}/issues/comments/@{cid}" >/dev/null 2>&1; then
@@ -15405,6 +15409,20 @@ esac
   printf '%s\\n' '${fence}'
   printf '%s\\n' '</details>'
 } > "\${body_file}"
+
+# #4744: READ THE BODY BACK BEFORE IT GOES ANYWHERE. The gate that merges on this
+# ledger (\`readLedger\`) refuses a payload that is not strict JSON, and a ledger it
+# cannot read wedges the pull request until a person repairs the comment (rungate
+# PR #4740: a finding's text held \`\\^@\`, \`\\^\` is no JSON escape, and three runs of
+# the required check errored). So the fenced block of the body about to be sent is
+# parsed here, with the same fence extraction the read above uses. A body that does
+# not parse is never posted: the previous ledger stays, and the round says it was
+# not recorded. The block is read with \`JSON.parse\` on the runner's bun, the reader \`readLedger\` itself uses: \`jq -e .\` also accepts \`NaN\` and two documents in a row, which the gate refuses.
+if ! ledger_where=\$(tr -d '\\r' < "\${body_file}" | sed -n '/^${fence}json\$/,/^${fence}\$/p' | sed '1d;\$d' | LEDGER_FINDINGS_FILE="\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" bun -e 'const fs = require("fs"); const t = fs.readFileSync(0, "utf8"); const flat = (s) => s.replace(/\\n/g, " "); const around = (s, i) => flat(s.slice(Math.max(0, i - 30), i + 30)); let out = ""; let bad = -1; try { const v = JSON.parse(t); if (v !== null && typeof v === "object") process.exit(0); out = "not an object" } catch (e) { out = "JSON.parse said: " + String(e && e.message).slice(0, 99); for (let i = 0; i < t.length; i++) { if (t.charCodeAt(i) !== 92) continue; const n = t.charCodeAt(i + 1); if (n === 117 && /^[0-9a-fA-F]{4}$/.test(t.slice(i + 2, i + 6))) { i += 5; continue } if (n !== 117 && [34, 47, 92, 98, 102, 110, 114, 116].includes(n)) { i++; continue } bad = i; break } } if (bad >= 0) { out += "; bad escape at offset " + bad + ": [" + around(t, bad) + "]"; const pf = process.env.LEDGER_FINDINGS_FILE; if (pf) { try { const p = fs.readFileSync(pf, "utf8"); const nd = t.slice(bad + 1, bad + 5); const k = nd ? p.indexOf(nd) : -1; out += k >= 0 ? "; same text in payload: [" + around(p, k) + "]" : "; text not in payload" } catch (e2) { out += "; payload unreadable" } } } console.log(out); process.exit(1)' 2>/dev/null); then
+  ledger_note "the ledger body this round rendered does not parse as JSON, so this round was NOT recorded and the existing ledger is unchanged. Posting it would leave a ledger the merge gate cannot read (#4744). Where it breaks (#4751): \${ledger_where:-unknown}"
+  rm -f "\${body_file}"
+  exit 0
+fi
 
 # The RENDERED body, in bytes. \`wc -c\` counts bytes and GitHub's limit is in
 # characters; a UTF-8 byte count is never below the character count, so this

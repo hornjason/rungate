@@ -363,6 +363,36 @@ describe("#4651: the decide step reads a split ledger whole", () => {
     expect(doc.rounds[1].unchanged).toEqual([RUN_ID]);
   });
 
+  test("DS-5b (#4744): a rewritten body whose json block does not parse is not PATCHed, and the round runs in full", () => {
+    const rig = makeRig();
+    page(rig, 1, oneComment(rig.digest));
+    const realJq = execFileSync("bash", ["-c", `PATH=${JSON.stringify(process.env.PATH)} command -v jq`], { encoding: "utf8" }).trim();
+    const shim = join(rig.bin, "jq");
+    // Plants a `\^` (no JSON escape) in the output of the one jq call that splices the new block into the body.
+    writeFileSync(
+      shim,
+      String.raw`#!/usr/bin/env bash
+case "$*" in
+  *'split($c)'*) ${JSON.stringify(realJq)} "$@" | sed 's/"round"/"r\\^@ound"/g' ;;
+  *) exec ${JSON.stringify(realJq)} "$@" ;;
+esac
+`,
+    );
+    chmodSync(shim, 0o755);
+    try {
+      const r = runScript(rig, buildUnchangedScript(PINNED));
+      expect(r.outputs.unchanged).toBe("no");
+      expect(r.stdout).toContain("could not be written onto round 2");
+      expect(patched(rig)).toEqual([]);
+    } finally {
+      rmSync(shim);
+    }
+    // Control: without the shim the same input is written.
+    const ok = runScript(rig, buildUnchangedScript(PINNED));
+    expect(ok.outputs.unchanged).toBe("yes");
+    expect(patched(rig)).toEqual(["77"]);
+  });
+
   /** The last part holds only the document's closing, so the record would change the part before it. */
   function closingOnlyLast(digest: string): string[] {
     const doc = document(digest);

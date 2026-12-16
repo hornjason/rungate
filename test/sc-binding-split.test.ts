@@ -771,7 +771,19 @@ const UNCLAIMED_RATCHET = 150;
 // the group's own deviation; no registered pattern expresses it;
 // test/crc-b6-filter-ab.test.ts names it.
 // 261 -> 262 (#4087): CRC-M1 ticked by `sync-sc-status --only CRC-M1`.
-const CLAIMED_UNBINDABLE = 262;
+// 262 -> 263 (#4748): SC-1944 ticked by `sync-sc-status --only SC-1944` — the constraint scan
+// leaving a generated file out by name, which no registered pattern expresses;
+// test/doc-scan-code-map-excluded.test.ts names it.
+// 263 -> 264 (#4749): SC-1946 ticked by `sync-sc-status --only SC-1946` — two scaffolds of the golden
+// fixture writing byte-identical rules folders, which no registered pattern expresses;
+// test/scaffold-rules-idempotent.test.ts names it.
+// 264 -> 265 (#4762): SC-1948 ticked by `sync-sc-status --only SC-1948` — a hand-edited rule file
+// surviving a re-scaffold and an extract-constraints apply run and being named, which no registered
+// pattern expresses; test/rule-hand-edits-preserved.test.ts names it.
+// 265 -> 266 (#4763): SC-1942 ticked by `sync-sc-status --only SC-1942` — an import walk and a
+// planted eval reading showing retention reads no eval, which no registered pattern expresses;
+// test/rule-retention-eval-disabled.test.ts names it.
+const CLAIMED_UNBINDABLE = 266;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

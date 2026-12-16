@@ -129,7 +129,8 @@ Not implemented yet — CLAUDE.md is sufficient while we're the only consumer.
 - [ ] SC-259: AGENTS.md template loaded from prompts/agents-md-template.md (behavioral)
 - [ ] SC-260: Scaffold fills template variables from project scan — template file has no scan logic (behavioral)
 - [x] SC-261: config/universal-rules.yaml exists
-- [ ] SC-262: Universal rules count under 16 — sigmoid collapse threshold (behavioral)
+- [x] SC-262: Universal rules count under 16 — sigmoid collapse threshold (behavioral)
+      proved-by: test/agents-md-rule-count.test.ts "SC-262: the universal rules count under 16"
 - [ ] SC-263: Re-scaffold on RunGate itself produces correct AGENTS.md with 0 warnings (behavioral)
 - [ ] SC-264: Fresh agent test — zero-context agent runs Phase 0 + Phase 1 using only scaffold output, navigability score tracked (behavioral)
 - [x] SC-268: Spec template prompts intent-based governs: at creation time — scaffold reads it deterministically, no LLM at scaffold time
@@ -163,7 +164,8 @@ agent-registration plumbing the AGENTS.md template emits.
 
 - [x] SC-303: lib/scaffold/steps.ts contains [/bin/sh, --diff-filter=A] — two corrections. The token was `.sh`, which the POSIX hook never contains; `/bin/sh` is the shebang it actually emits. And the target was `.git/hooks/pre-commit`, which git never tracks, so the assertion was about one machine's local state rather than about the repository
 - [x] SC-304: hooks/CommitEnforcement.hook.ts contains [code, agent] and has no [=== "marcus"]
-- [ ] SC-305: Hook registrations contain RUNGATE_HOOKS_DIR variable (behavioral)
+- [x] SC-305: Hook registrations contain RUNGATE_HOOKS_DIR variable (behavioral)
+      proved-by: test/hook-registrations-hooks-dir.test.ts "SC-305: hook registrations contain the RUNGATE_HOOKS_DIR variable"
 - [ ] SC-306: codeAgent() wrapper in workflows auto-adds isolation: worktree for code agents (behavioral)
 - [x] SC-307: SC checkboxes in spec files auto-flip from [ ] to [x] when their named test passes
 

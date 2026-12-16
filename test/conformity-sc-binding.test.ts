@@ -108,8 +108,12 @@ const CHECKED_SC_BASELINE = 261;
  * sum to 394 (150 + 244); 420 is 19 above the live 401, the same margin.
  * Ticking SC-2816 (#2893) took it to 402, 18 below 420.
  * Ticking SC-2824 (#3114) as well took it to 403, 17 below 420.
+ *
+ * 420 -> 440 on 2026-12-15 (#4749). Honest ticks since reached the ceiling: the live
+ * count was 420, and ticking SC-1946 took it to 421. The split's halves sum to 414
+ * (150 + 264); 440 is 19 above 421, the margin the earlier raises chose.
  */
-const UNMATCHED_BACKSTOP = 420;
+const UNMATCHED_BACKSTOP = 440;
 function specFiles(): string[] {
   return readdirSync(SPECS_DIR).filter(f => f.endsWith(".md"));
 }

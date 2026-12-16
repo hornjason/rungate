@@ -30,7 +30,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -316,8 +316,18 @@ describe("SC-1490: a token-less environment is UNMEASURED, which is not clean", 
  */
 describe("SC-1491: the gate check, spawned over planted state", () => {
   let PLANT = "";
-  beforeAll(() => { PLANT = mkdtempSync(join(tmpdir(), "rungate-405-gate-check-")); });
-  afterAll(() => { rmSync(PLANT, { recursive: true, force: true }); });
+  let NO_GH_BIN = "";
+  beforeAll(() => { PLANT = mkdtempSync(join(tmpdir(), "rungate-405-gate-check-"));
+    // A fake `gh` that holds no login. `resolveGitHubToken` falls back to
+    // `gh auth token` (#3817), which reads gh's keyring: an empty GH_CONFIG_DIR
+    // does not stop it, because gh keeps a default keyring entry with no user
+    // name, so a dev box with gh logged in found a token here while CI did not
+    // (#4747). The fake is first on the spawned check's PATH.
+    NO_GH_BIN = mkdtempSync(join(tmpdir(), "rungate-405-no-gh-"));
+    writeFileSync(join(NO_GH_BIN, "gh"), "#!/bin/sh\nexit 1\n");
+    chmodSync(join(NO_GH_BIN, "gh"), 0o755);
+  });
+  afterAll(() => { rmSync(PLANT, { recursive: true, force: true }); rmSync(NO_GH_BIN, { recursive: true, force: true }); });
 
   function runCheck(env: Record<string, string>) {
     writeFileSync(
@@ -333,7 +343,7 @@ describe("SC-1491: the gate check, spawned over planted state", () => {
         cwd: join(import.meta.dir, ".."),
         encoding: "utf-8",
         timeout: 120_000,
-        env: { ...process.env, TEST_WORK_DIR: PLANT, GITHUB_TOKEN: "", GH_TOKEN: "", ...env },
+        env: { ...process.env, PATH: `${NO_GH_BIN}:${process.env.PATH ?? ""}`, TEST_WORK_DIR: PLANT, GITHUB_TOKEN: "", GH_TOKEN: "", ...env },
       },
     );
     const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;

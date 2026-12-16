@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4770-nuc-w343",
+      "paths": [
+        "test/phase-header-flip.test.ts",
+        "specs/PROJECT-STATE.md",
+        ".claude/behavioral-ratchet/SC-299.json"
+      ],
+      "issue": 4770
+    }
+  ]
+}

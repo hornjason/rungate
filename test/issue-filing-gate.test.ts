@@ -622,7 +622,7 @@ function ledgerRows(): FilingLedgerRow[] {
  * input and this unwraps it. The sentinel is deliberately not a real run id,
  * so a case that reaches it by accident cannot quietly match anything.
  */
-const runOf = (dir: string): string => runIdFor(dir).run ?? "UNREADABLE-RUN";
+const runOf = (dir: string): string => runIdFor(dir, undefined, {}).run ?? "UNREADABLE-RUN";
 
 /** The reservations — see `ledgerRows()`. */
 function ledgerIntents(): FilingLedgerRow[] {
@@ -5117,6 +5117,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const spentElsewhere = [landed(NON_CHECKOUT_RUN)];
     const r = await filingGate(second, {
       projectRoot: two,
+      env: {},
       now: AT,
       readExisting: async () => measuredCorpus([]),
       readLedger: () => spentElsewhere,
@@ -5135,6 +5136,53 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
       readTarget: async () => onPr,
     });
     expect(checkout.rows[0].refusal, "the bucket is not everybody's allowance").toBeNull();
+  });
+
+  test("FG-4756: two sessions outside a checkout each file under their own run, and both stop at the shared ceiling (#4756)", async () => {
+    const dir = join(scratch, "non-checkout-sessions");
+    mkdirSync(dir, { recursive: true });
+    const sessA = { [LEDGER_SESSION_ENV]: "coord-ddb-91" };
+    const sessB = { [LEDGER_SESSION_ENV]: "coord-nuc-07" };
+    const runA = runIdFor(dir, undefined, sessA);
+    const runB = runIdFor(dir, undefined, sessB);
+    expect(runA.run, "a session is its own run").toBe(`${NON_CHECKOUT_RUN}:coord-ddb-91`);
+    expect(runB.run).toBe(`${NON_CHECKOUT_RUN}:coord-nuc-07`);
+    expect(runA.run).not.toBe(runB.run);
+    expect(runIdFor(dir, undefined, sessA).run, "the same session is the same run").toBe(runA.run);
+    expect(runA.repo, "the repository key stays the shared bucket").toBe(NON_CHECKOUT_RUN);
+    expect(runIdFor(dir, undefined, {}).run, "no session id: the shared bucket, as FG-160 says").toBe(NON_CHECKOUT_RUN);
+    expect(runIdFor(dir, undefined, { [LEDGER_SESSION_ENV]: "  " }).run, "a blank id names no session").toBe(NON_CHECKOUT_RUN);
+    expect(runIdFor(dir, undefined, { [LEDGER_SESSION_ENV]: "a b/../c" }).run, "the id is reduced to a safe token").toBe(
+      `${NON_CHECKOUT_RUN}:a-b-..-c`,
+    );
+
+    // A's one filing is spent. A is over its per-run cap; B, a different session, is not.
+    const spentByA = [landed(runA.run!)];
+    const gateAs = (env: Record<string, string>, rows: FilingLedgerRow[], cmd = second) =>
+      filingGate(cmd, {
+        projectRoot: dir,
+        now: AT,
+        env,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: () => true,
+        readTarget: async () => onPr,
+      });
+    expect((await gateAs(sessA, spentByA)).rows[0].refusal, "the session that spent it is over its cap").toBe("OVER_CAP");
+    expect((await gateAs(sessB, spentByA)).rows[0].refusal, "another session's spend is not B's").toBeNull();
+
+    // The ceiling: the repository's budget spent by many OTHER sessions refuses both.
+    const spentByMany: FilingLedgerRow[] = [];
+    for (let i = 0; i < REPO_FILINGS_PER_DAY_RELAXED; i++) {
+      spentByMany.push({ ...landed(`${NON_CHECKOUT_RUN}:other-${i}`), key: `b.${i}/${AT}/0${INTENT_KEY_SUFFIX}`, origin: "hornjason/pai-harness" });
+    }
+    const target = `${second} --repo hornjason/pai-harness`;
+    for (const env of [sessA, sessB]) {
+      const r = await gateAs(env, spentByMany, target);
+      expect(r.rows[0].refusal, `${env[LEDGER_SESSION_ENV]} has its own run and is still stopped by the repository's budget`).toBe("OVER_CAP");
+      expect(r.refusal ?? "", "it is the REPOSITORY budget that refused, not a per-run count").toContain("this repository has already had");
+      expect(r.rows[0].origin).toBe("hornjason/pai-harness");
+    }
   });
 
   test("FG-161: an unreadable ledger REFUSES; an absent one allows", async () => {
@@ -5244,6 +5292,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const spentThere = [landed(NON_CHECKOUT_RUN)];
     const second2 = await filingGate(second, {
       projectRoot: two,
+      env: {},
       now: AT,
       readExisting: async () => measuredCorpus([]),
       readLedger: () => spentThere,
@@ -5854,7 +5903,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
 
     expect(runIdFor(runA, () => failed).run, "a read that failed is not an answer").toBeNull();
     expect(runIdFor(runA, () => failed).why, "and it carries what git said").toContain("ETIMEDOUT");
-    expect(runIdFor(runA, () => absent).run, "an observed absence IS an answer").toBe(
+    expect(runIdFor(runA, () => absent, {}).run, "an observed absence IS an answer").toBe(
       NON_CHECKOUT_RUN,
     );
 
@@ -5882,6 +5931,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // by a gate that refuses every filing on the machine.
     const bucketed = await filingGate(second, {
       projectRoot: runA,
+      env: {},
       now: AT,
       readExisting: async () => measuredCorpus([]),
       readLedger: () => [],
@@ -5927,6 +5977,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     const spentThere = [landed(NON_CHECKOUT_RUN)];
     const bucketed = await filingGate(second, {
       projectRoot: dir,
+      env: {},
       now: AT,
       readExisting: async () => measuredCorpus([]),
       readLedger: () => spentThere,

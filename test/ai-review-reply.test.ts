@@ -14,7 +14,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -39,6 +39,29 @@ import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 const ROOT = join(import.meta.dir, "..");
 /** The login the split gate trusts: what the script reads from the committed config. */
 const PIPELINE = readPipelineAccount(ROOT) ?? "";
+
+const SCRATCH: string[] = [];
+/**
+ * #4768: a throwaway checkout whose origin is `github.com/<repo>`, with a config naming `account` (none when
+ * null). The script reads the account from a checkout of the repository `--repo` names, never from where it
+ * happens to run, so every run below starts in one of these.
+ */
+function checkout(repo: string, account: string | null): string {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "ai-review-reply-checkout-")));
+  SCRATCH.push(dir);
+  for (const argv of [["init", "-q"], ["remote", "add", "origin", `https://github.com/${repo}.git`]]) {
+    const r = spawnSync("git", ["-C", dir, ...argv], { encoding: "utf8" });
+    if (r.status !== 0) throw new Error(`git ${argv.join(" ")} failed: ${r.stderr}`);
+  }
+  mkdirSync(join(dir, ".claude/rungate"), { recursive: true });
+  writeFileSync(join(dir, ".claude/rungate/config.json"), JSON.stringify(account === null ? {} : { board: { pipelineAccount: account } }));
+  return dir;
+}
+/** The checkout of the fixture repository `o/r` that the runs below use unless a test says otherwise. */
+const HOME = checkout("o/r", PIPELINE);
+afterAll(() => {
+  for (const d of SCRATCH) rmSync(d, { recursive: true, force: true });
+});
 
 interface Fixture {
   title: string;
@@ -143,8 +166,10 @@ function run(
     runsFail?: boolean;
     /** The call that reads the review threads fails (#4347). */
     threadsFail?: boolean;
-    /** Where the script runs; a folder with no config has no pipeline account (#4625). */
+    /** Where the script runs. Default: a checkout of `o/r` whose config names the pipeline account (#4768). */
     cwd?: string;
+    /** The call that reads the account the token posts as (`gh api user`) fails (#4768). */
+    viewerFails?: boolean;
     /** The call that reads the replies of each thread (the split reader) fails (#4625). */
     splitReadFails?: boolean;
     /** The call that reads the head sha fails. */
@@ -153,6 +178,14 @@ function run(
     noRound?: boolean;
     /** The call that lists the PR comments (the ledger) fails. */
     commentsFail?: boolean;
+    /** The file the contents API serves, for every path (#4739: a ledger finding is keyed by the text at its own line). */
+    contents?: string;
+    /** The ledger's rounds, as written, in place of the one empty round (#4739). */
+    ledgerRounds?: object[];
+    /** The ledger comment's body as it is, in place of one built from the rounds (#4739). */
+    ledgerBody?: string;
+    /** Continuation comments of a split ledger, as further bot comments (#4568, #4739). */
+    ledgerParts?: string[];
     /** `repos/o/r/issues/<n>` as the API serves it, by number. A number not listed is a 404. */
     issues?: Record<string, object>;
     /** The login the token posts as (`gh api user`). Default: the pipeline account. */
@@ -208,13 +241,16 @@ console.log(JSON.stringify(doc));
         {
           id: 1,
           body:
+            opts.ledgerBody ??
             "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
-            JSON.stringify({ rounds: opts.noRound ? [] : [{ round: 1, sha: HEAD, findings: [], verdict: "pass" }] }) +
-            "\n```",
+              JSON.stringify({ rounds: opts.noRound ? [] : (opts.ledgerRounds ?? [{ round: 1, sha: HEAD, findings: [], verdict: "pass" }]) }) +
+              "\n```",
           user: { login: "github-actions[bot]", type: "Bot" },
         },
+        ...(opts.ledgerParts ?? []).map((body, i) => ({ id: 2 + i, body, user: { login: "github-actions[bot]", type: "Bot" } })),
       ]),
     );
+    writeFileSync(join(dir, "contents.txt"), opts.contents ?? "const newLine = 2;\n");
     writeFileSync(join(dir, "commits.json"), JSON.stringify([{ sha: "a".repeat(40) }, { sha: REMOVER }]));
     writeFileSync(
       join(dir, "remover.json"),
@@ -240,12 +276,12 @@ case "$*" in
     # #4449: GitHub serves a field only when the query names it, so databaseId is stripped unless the query asked.
     case "$*" in *databaseId*) strip=cat ;; *) strip="sed s/.databaseId.:[0-9]*,//g" ;; esac
     if [ -f "$D/posts.log" ]; then { ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; } | $strip; else $strip < "$D/before.json"; fi ;;
-  *user\\ --jq*) echo ${opts.viewer ?? PIPELINE} ;;
+  *user\\ --jq*) ${opts.viewerFails ? 'echo "HTTP 401" >&2; exit 1 ;;' : `echo ${opts.viewer ?? PIPELINE} ;;`}
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
-  *repos/o/r/contents/*) echo 'const newLine = 2;' ;;
+  *repos/o/r/contents/*) cat "$D/contents.txt" ;;
   *issues/7/comments*) ${opts.commentsFail ? "echo denied >&2; exit 1 ;;" : "cat \"$D/comments.json\" ;;"}
   *pulls/7\\ --jq\\ .head.sha) ${opts.headFails ? 'echo "HTTP 404" >&2; exit 1' : `echo ${HEAD}`} ;;
   *repos/o/r/issues/[0-9]*)
@@ -257,7 +293,7 @@ esac
     writeFileSync(join(dir, "gh"), stub);
     chmodSync(join(dir, "gh"), 0o755);
     const r = spawnSync("bun", [join(ROOT, "scripts/ai-review-reply.ts"), "--repo", "o/r", "--pr", "7", ...argv], {
-      cwd: opts.cwd ?? ROOT,
+      cwd: opts.cwd ?? HOME,
       encoding: "utf8",
       env: { ...process.env, ...opts.env, PATH: `${dir}:${process.env.PATH}` },
     });
@@ -777,6 +813,78 @@ describe("ai-review-reply --split (#4305)", () => {
     expect(r.out).toContain("demote");
   });
 
+  // #4739 (fleetglass PR #1531): a finding outside the diff sits on a thread at line 1, and its round recorded the real line.
+  describe("a finding outside the diff: the thread sits at line 1, the ledger keeps line 404 (#4739)", () => {
+    const FINDING = { severity: "high", file: "scripts/install-hooks.ts", line: 404, summary: "createGithooks predates the diff" };
+    const ROUNDS = [
+      { round: 1, sha: "b".repeat(40), findings: [], verdict: "pass" },
+      { round: 2, sha: "a".repeat(40), findings: [FINDING], verdict: "block" },
+    ];
+    const offDiff = (): Fixture => ({ ...thread(), line: 1 });
+    const ledgerRun = (over: Parameters<typeof run>[1] = {}) =>
+      run(SPLIT, { threads: [offDiff()], issues: { "4299": openByPipeline }, echoPost: true, ledgerRounds: ROUNDS, contents: "\n".repeat(403) + SPLIT_LINE_TEXT + "\n", ...over });
+    /** The replay: the same reply, judged at the line the ledger's round recorded. */
+    const replayAt = (body: string, line: number) => {
+      const keyMarker = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(SPLIT_KEY).toString("base64")} -->`;
+      const text = JSON.stringify([
+        { id: "T0", body: `**medium** — x\n\n${keyMarker}`, replies: [{ body, login: PIPELINE }], issues: { "4299": { state: "open", body: openByPipeline.body, author: PIPELINE, pullRequest: false } } },
+      ]);
+      return splitDemotionFromThreads(text, PIPELINE, () => SPLIT_LINE_TEXT)({ file: FINDING.file, line, summary: FINDING.summary });
+    };
+
+    test("the reply quotes the ledger's line as well as the thread's, and the replay demotes", () => {
+      const r = ledgerRun();
+      expect(r.code).toBe(0);
+      expect(r.posts).toBe(1);
+      expect(r.body).toContain("scripts/install-hooks.ts:404");
+      expect(r.body).toContain("scripts/install-hooks.ts:1");
+      expect(replayAt(r.body ?? "", 404).demote).toBe(true);
+    });
+
+    test("a ledger finding whose own line now reads other text is not this thread's finding: its line is not quoted (#4739)", () => {
+      const r = ledgerRun({ contents: "\n".repeat(403) + "something else entirely();\n" });
+      expect(r.code).toBe(0);
+      expect(r.body).not.toContain("scripts/install-hooks.ts:404");
+    });
+
+    test("the post-reply check judges the ledger's line: a reply quoting only line 1 is not reported demoted", () => {
+      // What main posted: the replay at line 404 does not demote a reply that quotes line 1 alone.
+      expect(replayAt("Intentional: split to #4299 (scripts/install-hooks.ts:1): r", 404).demote).toBe(false);
+    });
+
+    test("a key anchored at a line number quotes that line, not the thread's line 1", () => {
+      const keyed = { ...offDiff(), key: "scripts/install-hooks.ts\u0000n:404\u0000creategithooks predates the diff" };
+      const r = ledgerRun({ threads: [keyed], ledgerRounds: undefined });
+      expect(r.body).toContain("scripts/install-hooks.ts:404");
+    });
+
+    test("a ledger split across comments is read whole: the first comment's JSON ends mid-string", () => {
+      const json = JSON.stringify({ rounds: ROUNDS });
+      const cut = json.indexOf("predates") + 3;
+      const first = `<!-- rungate:ai-review-ledger:v1 -->\n<!-- rungate:ai-review-ledger-parts:v1 1/2 -->\n\`\`\`json\n${json.slice(0, cut)}\n\`\`\``;
+      const second = `<!-- rungate:ai-review-ledger-part:v1 2/2 -->\n\`\`\`json\n${json.slice(cut)}\n\`\`\``;
+      const r = ledgerRun({ ledgerBody: first, ledgerParts: [second] });
+      expect(r.code).toBe(0);
+      expect(r.body).toContain("scripts/install-hooks.ts:404");
+    });
+
+    test("a ledger that cannot be read says UNMEASURED and does not print the finding demoted", () => {
+      const r = ledgerRun({ ledgerBody: "<!-- rungate:ai-review-ledger:v1 -->\n```json\n{\"rounds\": [" });
+      expect(r.posts).toBe(1);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toMatch(/split gate demote: true|is demoted/);
+    });
+
+    test("a ledger whose comments cannot be listed says UNMEASURED too", () => {
+      const r = ledgerRun({ commentsFail: true });
+      expect(r.posts).toBe(1);
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toMatch(/split gate demote: true|is demoted/);
+    });
+  });
+
   test("a thread that already holds an answer takes the split reply (fleetglass #700)", () => {
     const answered = thread([{ body: "Intentional: split to #719: the cost is in the successor", login: PIPELINE }]);
     const r = run(SPLIT, { threads: [answered], issues: { "4299": openByPipeline }, echoPost: true });
@@ -1160,7 +1268,7 @@ describe("ai-review-reply --split (#4305)", () => {
     });
 
     describe("with no board.pipelineAccount configured", () => {
-      const empty = mkdtempSync(join(tmpdir(), "ai-review-reply-nocfg-"));
+      const empty = checkout("o/r", null);
       const ONE_LINE = "T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply";
       test("a one-key thread with no reply prints as before; no UNMEASURED line", () => {
         const r = run(["--list"], { threads: [thread()], cwd: empty });
@@ -1174,7 +1282,6 @@ describe("ai-review-reply --split (#4305)", () => {
         const r = run(["--list"], { threads: [shared()], cwd: empty });
         expect(choiceLines(r.out).length).toBe(4);
       });
-      afterAll(() => rmSync(empty, { recursive: true, force: true }));
     });
 
     test("--split <N> --key <listed digest> posts with no refusal first", () => {
@@ -1368,5 +1475,85 @@ describe("ai-review-reply --list on a red head (#4305)", () => {
   test("a list that has threads names --split, the form a split finding takes", () => {
     const r = run(["--list"]);
     expect(r.out).toContain("--split");
+  });
+});
+
+// The pipeline account is read from a checkout of the repository `--repo` names, never from where the script runs (#4768).
+describe("ai-review-reply reads the pipeline account from the checkout --repo names", () => {
+  const SPLIT_KEY = "scripts/install-hooks.ts\u0000t:function creategithooks() {\u0000creategithooks predates the diff";
+  const T0: Fixture = { title: "createGithooks predates the diff", key: SPLIT_KEY, path: "scripts/install-hooks.ts", line: 70, replies: [] };
+  const ISSUES = { "4299": { state: "open", body: "Move createGithooks into its own module.", user: { login: PIPELINE } } };
+  const SPLIT = ["--thread", "T0", "--word", "Intentional", "--split", "4299", "--reason", "Decisions ruling on #4292"];
+  const go = (opts: Parameters<typeof run>[1] = {}) => run(SPLIT, { threads: [T0], issues: ISSUES, echoPost: true, ...opts });
+  const bareDir = () => {
+    const d = realpathSync(mkdtempSync(join(tmpdir(), "ai-review-reply-bare-")));
+    SCRATCH.push(d);
+    return d;
+  };
+
+  test("(a) a checkout of another repository refuses, names both repositories and the directory, and posts nothing", () => {
+    // The other checkout's config names the right account, so only the origin check can refuse.
+    const other = checkout("owner/b", PIPELINE);
+    const r = go({ cwd: other });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain(other);
+    expect(r.out).toContain("a checkout of owner/b");
+    expect(r.out).toContain("--repo is o/r");
+  });
+
+  test("(b) a directory that is no checkout refuses with `no checkout` and posts nothing", () => {
+    const bare = bareDir();
+    const r = go({ cwd: bare });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain(`the directory ${bare} holds no checkout`);
+    expect(r.out).toContain("--repo is o/r");
+  });
+
+  test("(c) a checkout of the repository whose config names an account posts as before", () => {
+    const r = go({ cwd: checkout("o/r", PIPELINE) });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+  });
+
+  test("(c) the origin is matched without regard to case", () => {
+    expect(go({ cwd: checkout("O/R", PIPELINE) }).posts).toBe(1);
+  });
+
+  test("(d) a checkout with no account refuses and names the config file it read", () => {
+    const dir = checkout("o/r", null);
+    const r = go({ cwd: dir });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("board.pipelineAccount is not configured in");
+    expect(r.out).toContain(join(dir, ".claude/rungate/config.json"));
+  });
+
+  test("(e) a token that cannot be read and a directory that is no checkout are one refusal naming both", () => {
+    const r = go({ cwd: bareDir(), viewerFails: true });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(r.out.match(/ai-review-reply: /g)?.length).toBe(1);
+    expect(r.out).toContain("holds no checkout");
+    expect(r.out).toContain("the account this token posts as was not read");
+  });
+
+  test("(e) a token that posts as someone else is named beside the directory refusal", () => {
+    const r = go({ cwd: bareDir(), viewer: "someone-else" });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("holds no checkout");
+    expect(r.out).toContain("this token posts as someone-else");
+  });
+
+  test("--list from another repository's checkout says a replied thread's choices are UNMEASURED and names the directory", () => {
+    const other = checkout("owner/b", PIPELINE);
+    const r = run(["--list"], { threads: [{ ...T0, replies: [{ body: "Raised again", login: "github-actions" }] }], cwd: other });
+    expect(r.out).toMatch(/^ {2}choices UNMEASURED: the directory .* holds a checkout of owner\/b/m);
+  });
+
+  test("--list from a directory that is no checkout prints a one-key thread with no reply as before", () => {
+    const r = run(["--list"], { threads: [T0], cwd: bareDir() });
+    expect(r.out).not.toContain("UNMEASURED");
   });
 });

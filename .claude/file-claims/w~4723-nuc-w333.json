@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4723-nuc-w333",
+      "paths": [
+        ".claude/rules/incident-cases.md"
+      ],
+      "issue": 4723
+    }
+  ]
+}
