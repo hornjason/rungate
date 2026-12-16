@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4789-nuc-w358",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-waiver-disarm.test.ts"
+      ],
+      "issue": 4789
+    }
+  ]
+}
