@@ -1124,6 +1124,9 @@ function isInertCatHeredoc(command: string): boolean {
 }
 
 /** True when the line ends in an odd run of backslashes: the shell joins it with the next line. A character walk, not a regex (it backtracks). */
+/** A body line that opens with an expansion in a command position builds its command word at run time: nothing textual names the verb. */
+const EXPANDED_COMMAND = /(?:^|[;&|(])[ \t]*\$[\w{(]/m;
+
 function endsInOddBackslashes(line: string): boolean {
   let n = 0;
   for (let k = line.length - 1; k >= 0 && line[k] === "\\"; k--) n++;
@@ -1148,7 +1151,7 @@ export function dropQuotedHeredocBodies(command: string): string {
     let line = lines[i];
     out.push(line);
     while (quote !== "'" && endsInOddBackslashes(line) && i + 1 < lines.length) {
-      line = line.slice(0, -1) + " " + lines[++i];
+      line = line.slice(0, -1) + lines[++i];
       out.push(lines[i]);
     }
     const pending: { tag: string; strip: boolean; quoted: boolean }[] = [];
@@ -1184,8 +1187,8 @@ export function dropQuotedHeredocBodies(command: string): string {
       const interpreter = /(?:^|[\s;&|(])(?:python[\d.]*|node(?:js)?|deno|bun|perl|ruby|php|lua|awk|gawk|osascript|pwsh|powershell|Rscript|tclsh)(?=[\s;&|)]|$)/.test(line);
       const carriesBody = writesBody || interpreter;
       const spellsClose = CLOSE_INVOCATION.test(body)
-        || (runsBody && wordsMentionClose(body, 0))
-        || (carriesBody && /\bg['"\\]*h['"\\]*[ \t$]|github|\bissues?\b|\bapi\b/i.test(body) && (wordsMentionClose(body, 0) || /close/i.test(body)));
+        || runsBody
+        || (carriesBody && (EXPANDED_COMMAND.test(body) || /\bg['"\\]*h['"\\]*[ \t$]|github|\bissues?\b|\bapi\b/i.test(body) && (wordsMentionClose(body, 0) || /close/i.test(body))));
       if (!doc.quoted || spellsClose) out.push(...lines.slice(i + 1, end));
       out.push(lines[end]);
       i = end;
