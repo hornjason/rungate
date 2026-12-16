@@ -1128,3 +1128,58 @@ describe("#4735: a reach through a subshell, substitution, pipeline or runner he
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
 });
+
+/**
+ * #4810: commands that never call gh, refused after #4803 for the words in them.
+ * Rows B, C, D, F, G and H are the live commands (each was refused in a fleet session); the
+ * controls are the shapes that must still refuse, and the mutations of this change are named there.
+ */
+describe("#4810: a command that runs no close reads none", () => {
+  test.each([
+    ["B: a script and a data file named by tilde paths", `bun ~/scripts/vet.ts ~/.claude/projects/d/s.jsonl vet`],
+    ["C: a detached battery run, then an echo and a grep", `cd ~/.claude && nohup bash -c 'perl -e "alarm shift; exec @ARGV" 1800 bash scripts/health/mutation-battery.sh --only "cap c1 :1439"' > /tmp/b/out 2>&1; echo "exit $?"; grep -cE 'caught' /tmp/b/out`],
+    ["D: a lookup assignment, then a tilde script reading it", `sid=$(claude agents --json | jq -r '.[] | select(.name=="x") | .sessionId'); bun ~/s.ts "$sid" 'built by printf' | head -8`],
+    ["F: a printf writing a file that a script only reads", `printf '%s\\n' 'title text' > /tmp/t.title && bash ~/x/prep.sh o/r /tmp/c.md /tmp/t.title`],
+    ["G: a jq program holding `(. as $x | ($n | …))`", `echo '["nuc-w1","nuc-w1-shepherd"]' | jq -r '. as $n | $n[] | select(. as $x | ($n | index($x + "-shepherd")) | not)'`],
+    ["G: the minimal pair", `echo 1 | jq 'select(. as $x | ($x))'`],
+    ["H: a grep for the words of a close", `grep -c '${CLOSE}' notes.txt`],
+    ["a rg for the words of a close", `rg -n '${CLOSE}' hooks`],
+    ["#4803: a build loop with an echo, then bun -e", `for f in a.ts b.ts; do bun build --no-bundle $f > /dev/null || echo "BUILD FAIL $f"; done; bun -e 'console.log(1)'`],
+    ["#4803: a cmp loop with an echo", `for f in a b; do cmp -s x/$f y/$f || echo "DIFFERS $f"; done`],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  // Each of these closes or builds a close and runs it: it stays refused or vetted.
+  test.each([
+    ["an echoed close piped to bash", `echo "${CLOSE} 5" | bash`],
+    ["a perl print piped to sh", `perl -e 'print "${CLOSE} 5"' | sh`],
+    ["an echoed close piped to bun -e", `echo "${CLOSE} 5" | bun -e 'x'`],
+    ["a jq dot in a subshell sourcing a built file's text", `echo "${CLOSE} 5" | ( . /dev/stdin )`],
+    ["a print written to a file the shell then runs", `printf '%s' "${CLOSE} 5" > /tmp/x.sh && bash /tmp/x.sh`],
+    ["a print written to ./x then run as sh ./x", `echo "${CLOSE} 5" > ./x; sh x`],
+    ["a print written with an option before the script", `echo "${CLOSE} 5" > /tmp/x; bash -o pipefail /tmp/x`],
+    ["a print written to a file read on stdin", `echo "${CLOSE} 5" > /tmp/x; bash < /tmp/x`],
+    ["a print written to a file and sourced", `echo "${CLOSE} 5" > /tmp/x; source /tmp/x`],
+    ["a print written to a file then cat piped to sh", `echo "${CLOSE} 5" > /tmp/x; cat /tmp/x | sh`],
+    ["a print written to a glob-named file then run", `echo "${CLOSE} 5" > /tmp/x; sh /tmp/*`],
+    ["a print after an exec that rewires stdout", `exec > >(bash); printf 'gh issue c%se 5 -R o/r\\n' los`],
+    ["a grep piped to a shell beside an echoed close", `echo "${CLOSE} 5" | tee /dev/stdout | grep x | sh`],
+    ["a rg --pre running a close", `rg --pre '${CLOSE} 5 -R o/r' x hooks`],
+    ["a grep fed a here-string beside a close", `grep x <<< "a"; ${CLOSE} 5 -R o/r && echo done`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test("a close beside a grep is still vetted as that close", () => {
+    expect(parseCloseTarget(`grep -c '${CLOSE}' x.txt; ${CLOSE} 5 -R o/r`, env)).toEqual(one("5", "o/r"));
+  });
+
+  test("a bash -c close is still vetted", () => {
+    expect(parseCloseTarget(`bash -c '${CLOSE} 5 -R o/r'`, env)).toEqual(one("5", "o/r"));
+  });
+
+  test("a github-op script named by an expansion, and a subcommand, is still read", () => {
+    expect(parseCloseTarget(`bun scripts/$S issue-update --issue 5 --repo o/r --state closed`, env).kind).not.toBe("none");
+  });
+});
