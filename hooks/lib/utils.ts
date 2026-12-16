@@ -1286,7 +1286,10 @@ function heredocOps(line: string): HeredocOp[] | null {
       j += m[0].length;
     }
     // A tag with a quote or a backslash in it, or a quote right after it, is not read.
-    if (!word || /["'\\\s]/.test(word) || /['"\\]/.test(line[j] ?? "")) return null;
+    // Only whitespace or an operator may follow the tag: `<<'EOF'x` ends its body at `EOFx`, not `EOF`.
+    if (!word || /["'\\\s]/.test(word) || !/[\s;|&<>)]/.test(line[j] ?? " ")) return null;
+    // A line continued with a backslash joins the next line to this one: not read.
+    if (line.endsWith("\\")) return null;
     ops.push({ start: i, end: j, word, quoted, dash, stage });
     i = j - 1;
   }
@@ -1296,12 +1299,32 @@ function heredocOps(line: string): HeredocOp[] | null {
 /** Does the body, read flat as another language's text, spell a close once quotes, `+`, commas and brackets are gone? */
 function bodySpellsClose(body: string): boolean {
   const flat = body.replace(/["'`\\+]/g, "").replace(/[^\w./:=-]+/g, " ");
-  if (CLOSE_INVOCATION.test(flat)) return true;
+  // `gh`, then `issue`, then `close`, each found after the last: a linear walk, where GH_CLOSE's lazy gaps
+  // rescan a whole one-line body from every `gh` (a 20 KB runbook took 3.5 s).
+  const gh = /\bgh\b/i.exec(flat);
+  if (gh) {
+    const issue = /\bissue\b/gi;
+    issue.lastIndex = gh.index + 2;
+    const at = issue.exec(flat);
+    if (at) {
+      const close = /\bclose\b/gi;
+      close.lastIndex = at.index + 5;
+      if (close.test(flat)) return true;
+    }
+  }
+  if (OP_CLOSE.test(flat)) return true;
   // Squashed, `ghissueclose` must start at a `gh` word, never inside prose ("the high issue closed").
   for (const m of body.matchAll(/\bgh\b/g)) {
     if (/^ghissueclose/i.test(body.slice(m.index, m.index + 120).replace(/[^A-Za-z0-9]/g, ""))) return true;
   }
   return /githubopts?issueupdate.*stateclosed/i.test(body.replace(/[^A-Za-z0-9]/g, ""));
+}
+
+/** Does the text hold a `$(`, a backtick or a process substitution still open at its end (`eval $(cat <<'EOF'`)? */
+function openSubstitution(prefix: string): boolean {
+  let p = prefix.replace(/`[^`]*`/g, "").replace(/\$\(\([^()]*\)\)/g, "");
+  for (let before = ""; before !== p;) { before = p; p = p.replace(/[$<>]\([^()]*\)/g, ""); }
+  return /`|[$<>]\(/.test(p);
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
@@ -1324,7 +1347,7 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       if (end < 0) return same;
       const rest = line.slice(op.end);
       const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
-      const consumer = op.quoted && !/`|\$\(|[<>]\(/.test(rest) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
+      const consumer = op.quoted && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
       const body = lines.slice(next, end).join("\n");
       if (consumer && !bodySpellsClose(body)) cuts.push(op);
       else {

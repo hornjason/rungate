@@ -997,6 +997,22 @@ describe("#4780: a quoted heredoc handed to a data sink or an interpreter builds
   ])("%s reads none", (_label, command) => {
     expect(hook(command).kind).toBe("none");
   });
+  // Review round 1, blocking: a long body with `gh` and `issue` but no `close` is read in linear time.
+  test("a 20 KB runbook body reads none in well under a second", () => {
+    const body = Array.from({ length: 800 }, (_, i) => `gh issue view ${i} -R o/r`).join("\n");
+    const start = performance.now();
+    const read = hook(`cat > runbook.md <<'EOF'\n${body}\nEOF`);
+    expect(read.kind).toBe("none");
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+  test.each([
+    ["a tag with text after its closing quote", `bash <<'EOF'x\n${REAL}\nEOFx`],
+    ["a heredoc line continued with a backslash", `cat <<'EOF' \\\n| bash\n${REAL}\nEOF`],
+    ["a heredoc inside an open substitution", `eval $(cat <<'EOF'\n${REAL}\nEOF\n)`],
+    ["an uppercase expansion head in a script body", `cat > r.sh <<'EOF'\n"$GH" issue close 6 -R o/r\nEOF\nGH=gh bash r.sh`],
+  ])("%s is not none", (_label, command) => {
+    expect(hook(command).kind).not.toBe("none");
+  });
   test("a <<- heredoc to bash keeps its close", () => {
     expect(hook(`bash <<-'EOF'\n\t${REAL}\n\tEOF`)).toEqual(one("6", "o/r"));
   });
