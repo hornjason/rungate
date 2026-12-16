@@ -229,7 +229,9 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     // start a shell comment the guard does not model.
     // The one place expansion is decided (#4135): a `$` or backtick anywhere in
     // the word, quoted or not, makes it meta. Every reader tests only `meta`.
-    if (has) commands[commands.length - 1].push({ text, meta: (meta || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open });
+    // #4780: a bare `[`, `[[`, `]` or `]]` is the test command's own word, not a glob head.
+    const bracketWord = !quoted && /^(?:\[\[?|\]\]?)$/.test(text);
+    if (has) commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open });
     text = "";
     has = false;
     meta = false;
@@ -1186,8 +1188,154 @@ function isInertCatHeredoc(command: string): boolean {
   return end > 0 && lines.slice(end + 1).every(line => /^[ \t]*$/.test(line));
 }
 
+/**
+ * #4780: a quoted heredoc handed to a data sink or an interpreter is not a
+ * shell the tokenizer should read (`$(` in it is text, and it is another
+ * language's program). Its body is dropped from the reading only when the line's
+ * consumer is on an allowlist (`cat`, `tee`, `git commit -F -`, `gh issue
+ * comment`, `python3 -`...) and every stage it is piped into is too; any other
+ * consumer (`bash`, `ssh`, an expansion head, a program not named) may run it
+ * as shell, so its body is read as before, and an unquoted tag is never dropped.
+ *
+ * A body kept out of the shell reading is still read flat (quotes, `+`, commas
+ * and brackets taken out): a body that spells `gh issue close` that way
+ * (`["gh","issue","close"]`, `"gh iss"+"ue close"`) is not dropped, and the line
+ * reads ambiguous when nothing else of it closes, since a close in another
+ * language cannot be placed. IssueCloseGuard catches accidents (P-072): a close
+ * built at run time from pieces no text holds (`chr()`, a reversed string) is
+ * not read.
+ */
+const HEREDOC_SINKS = new Set(["cat", "tee", "head", "tail", "wc", "sort", "uniq", "tr", "cut", "grep", "egrep", "fgrep", "jq", "base64",
+  "diff", "patch", "tac", "rev", "nl", "fold", "fmt", "pbcopy"]);
+const HEREDOC_INTERPRETERS = /^(?:python[0-9.]*|node(?:js)?|bun|deno|perl|ruby|php|lua|Rscript)$/;
+
+/** Whether one stage (a simple command's text) reads its stdin only as data or as another language's program. */
+function dataConsumerStage(stage: string): boolean {
+  if (/`|\$\(|[<>]\(/.test(stage)) return false;
+  const words = (tokenizeShell(stage, true) ?? []).flat();
+  let i = 0;
+  while (i < words.length) {
+    if (!words[i].quoted && ASSIGNMENT.test(words[i].text)) i++;
+    else if (!words[i].quoted && REDIRECT.test(words[i].text)) i += REDIRECT_NEEDS_TARGET.test(words[i].text) ? 2 : 1;
+    else break;
+  }
+  const head = words[i];
+  if (!head || head.meta) return false;
+  const name = baseOf(head);
+  if (HEREDOC_SINKS.has(name) || HEREDOC_INTERPRETERS.test(name)) return true;
+  const arg = (from: number, skipOpts: RegExp) => {
+    let j = from;
+    while (j < words.length && words[j].text.startsWith("-")) j += skipOpts.test(words[j].text) ? 2 : 1;
+    return j < words.length ? j : -1;
+  };
+  if (name === "git") return ["commit", "tag", "apply", "am", "notes"].includes(words[arg(i + 1, /^-[Cc]$/)]?.text ?? "");
+  if (name === "gh") {
+    const n = arg(i + 1, /^(?:-R|--repo)$/);
+    const v = n < 0 ? -1 : arg(n + 1, /^(?:-R|--repo)$/);
+    const noun = words[n]?.text;
+    const verb = words[v]?.text ?? "";
+    return (noun === "issue" && ["comment", "create", "edit"].includes(verb)) || (noun === "pr" && ["create", "comment", "edit", "review"].includes(verb));
+  }
+  return false;
+}
+
+interface HeredocOp { start: number; end: number; word: string; quoted: boolean; dash: boolean; stage: number }
+
+/** The heredoc operators of one line, read outside quotes and comments; null when one cannot be read. */
+function heredocOps(line: string): HeredocOp[] | null {
+  const ops: HeredocOp[] = [];
+  let q = "";
+  let stage = 0;
+  for (let i = 0; i < line.length; i++) {
+    const c = line[i];
+    if (q === "'") { if (c === q) q = ""; continue; }
+    if (c === "\\") { i++; continue; }
+    if (q === '"') { if (c === q) q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (c === "#" && (i === 0 || /[\s;&|(]/.test(line[i - 1]))) break;
+    if (c === ";" || c === "|" || c === "&" || c === "(" || c === "`") { stage = i + 1; continue; }
+    if (c !== "<" || line[i + 1] !== "<" || line[i - 1] === "<") continue;
+    if (line[i + 2] === "<") { i += 2; continue; }
+    let j = i + 2;
+    const dash = line[j] === "-";
+    if (dash) j++;
+    while (line[j] === " " || line[j] === "\t") j++;
+    let word: string;
+    let quoted = true;
+    const open = line[j];
+    if (open === "'" || open === '"') {
+      const close = line.indexOf(open, j + 1);
+      if (close < 0) return null;
+      word = line.slice(j + 1, close);
+      j = close + 1;
+    } else {
+      const m = /^\\?([A-Za-z0-9_.-]+)/.exec(line.slice(j));
+      if (!m) return null;
+      quoted = line[j] === "\\";
+      word = m[1];
+      j += m[0].length;
+    }
+    // A tag with a quote or a backslash in it, or a quote right after it, is not read.
+    if (!word || /["'\\\s]/.test(word) || /['"\\]/.test(line[j] ?? "")) return null;
+    ops.push({ start: i, end: j, word, quoted, dash, stage });
+    i = j - 1;
+  }
+  return ops;
+}
+
+/** Does the body, read flat as another language's text, spell a close once quotes, `+`, commas and brackets are gone? */
+function bodySpellsClose(body: string): boolean {
+  const flat = body.replace(/["'`\\+]/g, "").replace(/[^\w./:=-]+/g, " ");
+  if (CLOSE_INVOCATION.test(flat)) return true;
+  return /ghissueclose|githubopts?issueupdate.*stateclosed/i.test(body.replace(/[^A-Za-z0-9]/g, ""));
+}
+
+function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
+  const same = { command, spelled: false };
+  if (!command.includes("<<")) return same;
+  const lines = command.split("\n");
+  const out: string[] = [];
+  let spelled = false;
+  let dropped = false;
+  for (let n = 0; n < lines.length;) {
+    let line = lines[n];
+    const ops = line.includes("<<") ? heredocOps(line) : [];
+    if (!ops) return same;
+    if (!ops.length) { out.push(line); n++; continue; }
+    let next = n + 1;
+    const kept: string[] = [];
+    const cuts: HeredocOp[] = [];
+    for (const op of ops) {
+      const end = lines.findIndex((l, k) => k >= next && (op.dash ? l.replace(/^\t+/, "") : l) === op.word);
+      if (end < 0) return same;
+      const rest = line.slice(op.end);
+      const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
+      const consumer = op.quoted && !/`|\$\(|[<>]\(/.test(rest) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
+      const body = lines.slice(next, end).join("\n");
+      if (consumer && !bodySpellsClose(body)) cuts.push(op);
+      else {
+        if (consumer) spelled = true;
+        kept.push(...lines.slice(next, end + 1));
+      }
+      next = end + 1;
+    }
+    for (const op of cuts.reverse()) { line = line.slice(0, op.start) + line.slice(op.end); dropped = true; }
+    out.push(line, ...kept);
+    n = next;
+  }
+  return dropped || spelled ? { command: out.join("\n"), spelled } : same;
+}
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
   if (isInertCatHeredoc(command)) return { kind: "none" };
+  const { command: shellText, spelled } = dropDataHeredocBodies(command);
+  const read = parseShellText(shellText, env, skipComments);
+  // A body kept out of the shell reading spells a close the tokenizer could not place.
+  if (spelled && read.kind === "none") return { kind: "ambiguous", reason: "a heredoc body handed to a program spells an issue close the guard cannot place — run the close on its own" };
+  return read;
+}
+
+function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean): CloseTarget {
   command = blankProseArguments(command);
   // A close built as text and run holds no close to detect (#4716).
   if (runsBuiltText(command)) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
