@@ -5368,6 +5368,26 @@ describe("#4744: the ledger is written so it always parses", () => {
     for (const t of BACKSLASH_TEXTS) expect(text).toContain(JSON.stringify(t).slice(1, -1));
   });
 
+  test("#4751a: a round already in the ledger whose findings hold backslashes is carried into the next write intact", () => {
+    const held = BACKSLASH_TEXTS.map((t, i) => ({
+      severity: "high", file: "lib/a.ts", line: 4 + i, summary: t, failure_scenario: t, text: t,
+    }));
+    const prior = [{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: held }];
+    const r = runPersist({
+      list: [botComment(5, windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\nfour\nfive\nsix\nseven\n" },
+      payload: { findings: [{ severity: "high", file: "lib/a.ts", line: 2, summary: "s", failure_scenario: "f" }] },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).not.toContain("NOT recorded");
+    expect(r.sentRaw, "nothing was written").toBeTruthy();
+    const body = JSON.parse(r.sentRaw!).body as string;
+    const reading = readLedger(body) as any;
+    expect(reading.status, JSON.stringify(reading)).toBe(AI_REVIEW_LEDGER_READ);
+    const text = JSON.stringify(reading);
+    for (const t of BACKSLASH_TEXTS) expect(text).toContain(JSON.stringify(t).slice(1, -1));
+  });
+
   const rig4744 = (over: Partial<Rig> = {}): Rig => ({
     list: [
       botComment(5, windowBody([{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }], { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 })),
