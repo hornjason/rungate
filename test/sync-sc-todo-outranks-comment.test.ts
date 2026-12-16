@@ -125,8 +125,8 @@ setDefaultTimeout(scScanTestTimeout());
 const REPO_ROOT = join(import.meta.dir, "..");
 const SYNC_SOURCE = join(REPO_ROOT, "scripts", "sync-sc-status.ts");
 
-/** The #810 names still todo-declared: three, all unticked on `main`. SC-1944 left when #4748 ticked it. */
-const CITED = ["SC-1930", "SC-1940", "SC-1943"] as const;
+/** The #810 names still todo-declared: two, both unticked on `main`. SC-1944 left when #4748 ticked it, and SC-1930 when #4772 retired it. */
+const CITED = ["SC-1940", "SC-1943"] as const;
 const SPEC = "RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md";
 
 /** Above the `SC-9000` fixture floor, so no real criterion is shadowed. */
@@ -254,12 +254,12 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     ).toContain("intendedFrom(");
   });
 
-  test("AC-4: the live tree — the three are reported as intent, and flipped by nothing", () => {
+  test("AC-4: the live tree — the two are reported as intent, and flipped by nothing", () => {
     // The regression, end to end, through the real command. Reading the
     // binding would assert that a function can refuse; only a run asserts the
     // tree this repository ships is one the command leaves alone.
     //
-    // Scoped to the three ids with `--only` (#4129): the run measures only
+    // Scoped to the two ids with `--only` (#4129): the run measures only
     // them instead of every credited suite in the tree, which a loaded
     // machine could not finish inside this 180 s limit (a killed run
     // failed this case, reading machine load as a defect in the tree).
@@ -274,7 +274,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     // The instrument control FIRST. A script that died, or was killed by the
     // timeout, prints no flips either, and silence is indistinguishable from
     // success. Here the control is `selectOnly`'s `missing` refusal: it only
-    // fires when the run reached Step 5, measured all three, and found no
+    // fires when the run reached Step 5, measured both, and found no
     // passing test claiming any of them. Credit any one and it is flipped
     // instead (status 0), which is what this case exists to catch.
     expect(r.error, `the sync did not finish: ${r.error?.message}`).toBeUndefined();
@@ -297,7 +297,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     }
   }, 240_000);
 
-  test("AC-5: the three are unticked in the spec, which is what the sync must leave alone", () => {
+  test("AC-5: the two are unticked in the spec, which is what the sync must leave alone", () => {
     // The premise of all of the above, read off the tree rather than assumed.
     // If someone ticks one of these by hand, AC-4 would be asserting that a
     // tick the sync cannot make is a tick nobody made.
@@ -310,7 +310,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     // This used to read `filter(l => l.startsWith("- [x] SC-19"))` and expect
     // `[]` — no criterion in the whole spec ticked. That was true when #810
     // shipped, and it is broader than the premise the comment above states:
-    // AC-4 is about the THREE ids in `CITED`, and the loop directly above
+    // AC-4 is about the TWO ids in `CITED`, and the loop directly above
     // establishes exactly that, per id, by name.
     //
     // #544/#545 implement SC-1939, which is in neither list and which this
