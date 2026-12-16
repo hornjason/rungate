@@ -1437,6 +1437,13 @@ describe("#4776 (CRC-M1): confirmationProblems binds a confirmed row to its last
     expect(problems([writer({ commit: null })]), "an uncommitted re-application is judged the same way").toBe("");
   });
 
+  test("two records of the same value: the one whose commit is the last writer is the record, even when it is not first", () => {
+    const first = { ...rec(), commit: RECORD_COMMIT };
+    const second = { ...rec(), commit: LATER_COMMIT };
+    const p = confirmationProblems([confirmed()], [first, second], ["hornjason"], [writer({ commit: LATER_COMMIT, onlyThisRow: false })]).join("\n");
+    expect(p).toBe("");
+  });
+
   test("a later writer of the same value that touches more than the row is refused", () => {
     const p = problems([writer({ commit: LATER_COMMIT, onlyThisRow: false })]);
     expect(p).toContain("last written by");

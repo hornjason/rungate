@@ -361,7 +361,9 @@ export function confirmationProblems(
       continue;
     }
     const ofRow = records.filter(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
-    const rec = ofRow.find(r => r.confirmedBy === who);
+    const ofValue = ofRow.filter(r => r.confirmedBy === who);
+    const lastWriter = writers?.find(x => x.causedBy === row.causedBy && x.fixedBy === row.fixedBy);
+    const rec = ofValue.find(r => lastWriter?.commit != null && r.commit === lastWriter.commit) ?? ofValue[0];
     if (!rec) {
       out.push(ofRow.length === 0
         ? `${name}: confirmedBy "${who}" has no record in ${CONFIRMATIONS_PATH} of the commit that wrote it`
