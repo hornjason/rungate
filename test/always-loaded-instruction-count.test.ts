@@ -16,7 +16,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { generateAgentsMd, generateScopedRules } from "../lib/generators/agents-md";
 import { mockProjectScan } from "../lib/generators/types";
 import { isPathScoped, ruleBody } from "../scripts/check-instruction-surface";
@@ -55,19 +55,26 @@ function launchCount(root: string): number {
     const p = join(root, f);
     if (existsSync(p)) total += listItems(readFileSync(p, "utf-8"));
   }
-  const rules = join(root, ".claude", "rules");
-  if (existsSync(rules)) {
-    for (const f of readdirSync(rules).filter((n) => n.endsWith(".md")).sort()) {
-      const text = readFileSync(join(rules, f), "utf-8");
-      if (!isPathScoped(text)) total += listItems(text);
+  // Walked recursively, as measureSurface does: Claude Code discovers nested rule files.
+  const walk = (dir: string): void => {
+    if (!existsSync(dir)) return;
+    for (const e of readdirSync(dir, { withFileTypes: true })) {
+      const p = join(dir, e.name);
+      if (e.isDirectory()) walk(p);
+      else if (e.name.endsWith(".md")) {
+        const text = readFileSync(p, "utf-8");
+        if (!isPathScoped(text)) total += listItems(text);
+      }
     }
-  }
+  };
+  walk(join(root, ".claude", "rules"));
   return total;
 }
 
 function writeRule(root: string, name: string, content: string): void {
-  mkdirSync(join(root, ".claude", "rules"), { recursive: true });
-  writeFileSync(join(root, ".claude", "rules", name), content);
+  const p = join(root, ".claude", "rules", name);
+  mkdirSync(dirname(p), { recursive: true });
+  writeFileSync(p, content);
 }
 
 const items = (n: number) => Array.from({ length: n }, (_, i) => `- item ${i}\n`).join("");
@@ -82,10 +89,13 @@ describe("SC-190: the always-loaded instructions count under 150", () => {
       "---\ndescription: d\ntags:\n  - not-an-instruction\n---\n\n- four\n\n```\n- fenced\n- fenced\n```\n\n- five\n",
     );
     writeRule(root, "scoped.md", `---\ndescription: d\npaths:\n  - "lib/**"\n---\n\n${items(40)}`);
-    expect(launchCount(root)).toBe(5);
+    writeFileSync(join(root, "CLAUDE.md"), "- six\n");
+    writeRule(root, "sub/nested.md", "---\ndescription: d\n---\n\n- seven\n");
+    expect(launchCount(root)).toBe(7);
   });
 
   test("SC-190: this repository and a generated consumer each carry at least one and fewer than 150", () => {
+    for (const f of ["AGENTS.md", "CLAUDE.md"]) expect(existsSync(join(REPO, f)), `${f} is read`).toBe(true);
     const repo = launchCount(REPO);
     expect(repo).toBeGreaterThanOrEqual(1);
     expect(repo).toBeLessThan(CAP);
