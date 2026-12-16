@@ -85,8 +85,9 @@ describe("CRC-N9: a reader parses the Ops pre-merge comment and refuses a stale 
     expect(refusedField([comment(body(), { updatedAt: "2026-12-16T10:05:00Z" })])).toBe("edited");
   });
 
-  test("a comment with an unreadable timestamp is refused as edited, never read as unedited", () => {
-    expect(refusedField([comment(body(), { createdAt: "", updatedAt: "" })])).toBe("edited");
+  test("a comment with an unreadable timestamp is refused, never read as unedited", () => {
+    expect(refusedField([comment(body(), { updatedAt: "" })])).toBe("edited");
+    expect(refusedField([comment(body(), { createdAt: "", updatedAt: "" })])).toBe("comment");
   });
 
   test("an opener that is not exactly `ops pre-merge: PASS` is refused", () => {
@@ -208,6 +209,20 @@ describe("CRC-N9: a reader parses the Ops pre-merge comment and refuses a stale 
     expect(refusedField([fail, pass])).toBe("fail");
     const fail2 = comment(body({ opener: "ops pre-merge: FAIL", counts: "pass: 1 fail: 1" }), { id: 4 });
     expect(readPremergeRun([fail2, pass], CTX).ok).toBe(true);
+  });
+
+  test("a newer FAIL whose timestamp cannot be read is never skipped in favour of an older PASS", () => {
+    const pass = comment(body(), { id: 1 });
+    const fail = comment(body({ opener: "ops pre-merge: FAIL", counts: "pass: 1 fail: 3" }), {
+      id: 2,
+      createdAt: "garbage",
+      updatedAt: "garbage",
+    });
+    for (const list of [[pass, fail], [fail, pass]]) {
+      const v = readPremergeRun(list, CTX);
+      expect(v.ok).toBe(false);
+      if (!v.ok) expect([v.field, v.kind]).toEqual(["comment", "unmeasured"]);
+    }
   });
 
   test("a body with a very long line reads in linear time", () => {

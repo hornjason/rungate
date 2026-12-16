@@ -17,20 +17,23 @@
  * (so a mutant copy of it loads on its own, and a generated workflow can
  * carry it). The caller (`verify-merge-ref`, and the generated review job's
  * last step, so the two cannot disagree) lists the pull request's comments and
- * reads the head and main's tip, and hands them in. A tip the caller could not
+ * reads the head and main's tip, and hands them in. Its callers, to follow in
+ * the next rows of ADR-052 Amendment A, are `verify-merge-ref` and the
+ * generated review job's last step, so the two cannot disagree. A tip the caller could not
  * read is passed as `null` and the reading refuses as unmeasured, never as a
  * guess.
  *
  * Which comment is read: the latest one whose first line starts
- * `ops pre-merge:`, whoever wrote it. A newer FAIL overrides an older PASS, a
+ * `ops pre-merge:`, whoever wrote it; if any such comment's `createdAt` cannot
+ * be parsed, none is read (`comment`, `unmeasured`). A newer FAIL overrides an older PASS, a
  * run re-taken over a moved main is a newer comment, and a newer comment from
  * another account shadows an older PASS, which fails closed (an outsider can
  * withhold a pass, never forge one). "Latest" is by `createdAt`, then comment
  * id, then position in the list.
  *
  * Refusals, in the order they are checked; the first one that fails is named
- * and nothing after it is read: no comment, author, edited, opener, head, main,
- * command, fail, pass. A refusal carries the `field`, and a `kind` of
+ * and nothing after it is read: no comment, author, edited, opener (a `FAIL`
+ * opener is refused here as `fail`), head, main, command, fail, pass. A refusal carries the `field`, and a `kind` of
  * `missing`, `malformed`, `stale`, `unmeasured` or `refused`.
  */
 
@@ -133,18 +136,20 @@ function unedited(c: PremergeComment): boolean {
 }
 
 function timeOf(c: PremergeComment): number {
-  const t = Date.parse(c.createdAt);
-  return Number.isNaN(t) ? Number.NEGATIVE_INFINITY : t;
+  return Date.parse(c.createdAt);
 }
 
-/** The latest comment opening with the marker, or null. */
-function latestOps(comments: readonly PremergeComment[]): PremergeComment | null {
+/** The latest comment opening with the marker, null when none does, or "unreadable". */
+function latestOps(comments: readonly PremergeComment[]): PremergeComment | null | "unreadable" {
   let best: PremergeComment | null = null;
   let bestIndex = -1;
   for (let i = 0; i < comments.length; i++) {
     const c = comments[i];
     const first = linesOf(c.body)[0] ?? "";
     if (!first.startsWith(OPS_PREMERGE_OPENER)) continue;
+    // A marker comment whose time cannot be read cannot be ranked, and ranking
+    // it last would let an older PASS hide a newer FAIL: nothing is read.
+    if (Number.isNaN(Date.parse(c.createdAt))) return "unreadable";
     if (best === null) {
       best = c;
       bestIndex = i;
@@ -166,6 +171,7 @@ function latestOps(comments: readonly PremergeComment[]): PremergeComment | null
  */
 export function readPremergeRun(comments: readonly PremergeComment[], ctx: PremergeContext): PremergeVerdict {
   const c = latestOps(comments);
+  if (c === "unreadable") return refuse("comment", "unmeasured", "a comment opening with `ops pre-merge:` has a timestamp that cannot be read, so which is latest is unknown");
   if (c === null) return refuse("comment", "missing", "no comment opens with `ops pre-merge:`");
 
   if (c.author !== OPS_PREMERGE_ACCOUNT) // guard: author
