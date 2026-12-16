@@ -145,8 +145,10 @@ export function ciReadingFor(input: { pr: PullRequestShape; runs: WorkflowRunSha
   if (runs.length === 0) {
     return { status: "UNMEASURED", pr: pr.number, reason: `every workflow run for its commits was created at or after the merge (${input.runs.length} left out)` };
   }
-  const kept = new Set(runs.map(r => r.id));
-  const jobs = input.jobs.filter(j => kept.has(j.run_id));
+  // Drop the jobs of the runs left out, and only those: a job whose run is not
+  // in the input at all is still read, under `run <id>`.
+  const leftOut = new Set(input.runs.filter(r => !createdBeforeMerge(r, pr.merged_at)).map(r => r.id));
+  const jobs = input.jobs.filter(j => !leftOut.has(j.run_id));
   const open = runs.find(r => r.status !== "completed");
   if (open) {
     return { status: "UNMEASURED", pr: pr.number, reason: `run ${open.id} attempt ${open.run_attempt} is ${open.status}` };

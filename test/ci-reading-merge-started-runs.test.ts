@@ -102,6 +102,12 @@ describe("SC-2767: every merged pull request carries a CI reading, read from the
     expect(r.queue.find(q => q.runId === 6)!.wait.status).toBe("UNMEASURED");
   });
 
+  test("a job whose run is not in the input is still read, under its run id", () => {
+    const r = ciReadingFor({ pr: PR, runs: [...BEFORE, ...AFTER], jobs: [...JOBS_BEFORE, ...JOBS_AFTER, job("orphan", 999, "11:42:00", "11:43:00")] });
+    if (r.status !== "MEASURED") throw new Error(r.reason);
+    expect(r.checks.find(c => c.name === "orphan")?.workflow).toBe("run 999");
+  });
+
   test("the generated workflow runs on close and guards on merged", () => {
     const yml = readFileSync(join(ROOT, ".github", "workflows", "ci-reading.yml"), "utf8");
     expect(yml).toContain("pull_request_target:");
