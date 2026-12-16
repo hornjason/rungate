@@ -850,7 +850,7 @@ describe("#4716 review round 2: explicit fd, /dev/stdin, middle stages, substitu
     ["an explicit 1> redirect then run", `printf "g%s i%s" h ssue 1> /x/c.sh; sh /x/c.sh`],
     ["a shell given /dev/stdin", `printf "g%s i%s" h ssue | sh /dev/stdin`],
     ["a file read by a middle stage", `printf "g%s i%s" h ssue > /x/c.sh; cat /x/c.sh | cat | sh`],
-    ["a print piped into a shell inside a substitution", `V=$(printf "g%s i%s" h ssue | sh)`],
+    ["a print piped into a shell inside a substitution", `ls $(printf "g%s i%s" h ssue | sh)`],
     ["a tee file then cat into a shell", `printf "g%s i%s" h ssue | tee /x/c.sh; cat /x/c.sh | sh`],
     ["a here-string shell after a separator", `printf -v L "g%s i%s" h ssue; sh <<< "$L"`],
     ["a close with -c and its value before the number", `$X -c "why" 5 --repo o/r`],
