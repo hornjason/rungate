@@ -4858,7 +4858,11 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
         else $a | .[$i].@UNCHANGEDFIELD@ = ((((.[$i].@UNCHANGEDFIELD@ | if type == "array" then . else [] end) + [$run])) | unique) end;
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! write_next \
-  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ]; then
+  || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ] \
+  || { [ "@{split}" != yes ] && ! jq -e -Rs --arg f '` + "```" + String.raw`' 'split("\n" + $f + "json\n")[1] | split("\n" + $f)[0] | fromjson | type | IN("array", "object")' "@{next}" >/dev/null 2>&1; }; then
+  # #4744: the rewritten body is read back before it is sent; a body whose JSON block does
+  # not parse is not posted (a split ledger's last part holds only a piece of the document,
+  # and the document it was cut from was just written by jq above).
   rm -f "@{doc}" "@{next}"; finish "this push could not be written onto round @{last_round}'s ledger entry, so this round runs in full."
 fi
 if ! jq -n --rawfile b "@{next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" --data-binary @- "@{api}/repos/@{@REPO@}/issues/comments/@{cid}" >/dev/null 2>&1; then
@@ -15405,6 +15409,21 @@ esac
   printf '%s\\n' '${fence}'
   printf '%s\\n' '</details>'
 } > "\${body_file}"
+
+# #4744: READ THE BODY BACK BEFORE IT GOES ANYWHERE. The gate that merges on this
+# ledger (\`readLedger\`) refuses a payload that is not strict JSON, and a ledger it
+# cannot read wedges the pull request until a person repairs the comment (rungate
+# PR #4740: a finding's text held \`\\^@\`, \`\\^\` is no JSON escape, and three runs of
+# the required check errored). So the fenced block of the body about to be sent is
+# parsed here, with the same fence extraction the read above uses. A body that does
+# not parse is never posted: the previous ledger stays, and the round says it was
+# not recorded. \`jq\` rejects an invalid escape exactly as the gate's reader does;
+# it is the one strict JSON reader this step has on the runner.
+if ! tr -d '\\r' < "\${body_file}" | sed -n '/^${fence}json\$/,/^${fence}\$/p' | sed '1d;\$d' | jq -e . >/dev/null 2>&1; then
+  ledger_note "the ledger body this round rendered does not parse as JSON, so this round was NOT recorded and the existing ledger is unchanged. Posting it would leave a ledger the merge gate cannot read (#4744)."
+  rm -f "\${body_file}"
+  exit 0
+fi
 
 # The RENDERED body, in bytes. \`wc -c\` counts bytes and GitHub's limit is in
 # characters; a UTF-8 byte count is never below the character count, so this
