@@ -1071,6 +1071,17 @@ describe("#4794: a command that closes nothing reads none", () => {
     ["a gh api whose substitution holds a close", `n=$(gh api repos/o/r/issues/$(${CLOSE} 5 -R o/r))`],
     ["a gh api whose substitution holds a spelled close", `n=$(gh api repos/o/r/issues/$(gh iss$V close 5))`],
     ["a gh api piped to a close", `n=$(gh api repos/o/r/issues/$(cat x) | ${CLOSE} 5)`],
+    // The pre-PR review's bypasses: each read none before the fix.
+    ["a printf whose single-quoted text ends in a backslash, piped to bash", `printf 'gh issue c%se 5 -R o/r #\\' los | bash #'`],
+    ["an echo of a trailing backslash piped to bash", `echo 'x\\' | bash #'`],
+    ["a printf with a quoted -v word", `printf '-v' L 'gh issue c%se 5 -R o/r' los; $L`],
+    ["a printf with a double-quoted -v word", `printf "-v" L 'gh issue c%se 5 -R o/r' los; $L`],
+    ["a printf with an expansion in the option position", `o=-v; printf $o L 'gh issue c%se 5 -R o/r' los; $L`],
+    ["a print inside a process substitution run by bash", `bash <(true; printf 'gh issue c%se 5 -R o/r\\n' los)`],
+    ["a print in a process substitution split by a newline", `source <(true\nprintf 'gh issue c%se 5 -R o/r\\n' los)`],
+    ["a print after an exec that pipes stdout into bash", `exec > >(bash); printf 'gh issue c%se 5 -R o/r\\n' los`],
+    ["a print after an exec redirected to a file later run", `exec >f; printf 'gh issue c%se 5 -R o/r\\n' los; exec >/dev/null; bash f`],
+    ["a gh api path holding a variable expansion beside a substitution", `F=' -X PATCH -f state=closed'; n=$(gh api repos/o/r/issues/$(echo 5)\${F})`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });

@@ -810,12 +810,15 @@ function ghApiRead(text: string): boolean {
       else if (text[j] === ")" && --depth === 0) end = j;
     }
     // A substitution that is a whole word (or starts one) could expand to `-X DELETE`: only one inside a path is read.
+    // One unquoted in a path still word-splits, as an unquoted `$VAR` mid-word already does here: this guard stops accidents, not a file built to carry flags.
     if (end < 0 || i === 0 || /[\s"'=]/.test(text[i - 1])) return false;
     const body = text.slice(i + 2, end);
     if (!onlyReadCommands(body) || CLOSE_INVOCATION.test(body) || wordsMentionClose(body, 0)) return false;
     flat += "X";
     i = end;
   }
+  // A variable expansion left in the line (`${F}`, `x$F`) could carry `-X PATCH`: not read.
+  if (/\$[A-Za-z_{@*#?0-9]/.test(flat)) return false;
   const commands = tokenizeShell(flat, true) ?? [];
   if (commands.length !== 1) return false;
   const cmd = ghCommand(commands[0]);
@@ -971,6 +974,8 @@ function stageWords(text: string): ShellWord[] {
  */
 function withoutInertPrints(raw: string): string {
   if (raw.includes("<<")) return raw;
+  // An `exec` with a redirect rewires every later print (`exec > >(bash); printf …`): keep them all.
+  if (/\bexec\b[^;&|\n]*[<>]/.test(raw)) return raw;
   type Stmt = { start: number; end: number; bare: string; subst: boolean; pipeBefore: boolean; pipeAfter: boolean };
   const stmts: Stmt[] = [];
   let cur: Stmt = { start: 0, end: 0, bare: "", subst: false, pipeBefore: false, pipeAfter: false };
@@ -984,11 +989,14 @@ function withoutInertPrints(raw: string): string {
   };
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
-    if (c === "\\") { cur.bare += " "; i++; continue; }
+    // Inside single quotes a backslash is a plain character: `'x\'` ends the quote.
     if (quote === "'") { if (c === "'") quote = ""; continue; }
+    if (c === "\\") { cur.bare += " "; i++; continue; }
     if (c === "`") { cur.subst = true; continue; }
     if (c === "$" && raw[i + 1] === "(") { cur.subst = true; paren++; i++; continue; }
     if (quote === '"') { if (c === '"') quote = ""; continue; }
+    // `<( )` and `>( )` hand a body to another process: its `;` and newlines split nothing here.
+    if ((c === "<" || c === ">") && raw[i + 1] === "(") { cur.subst = true; paren++; i++; continue; }
     if (c === "'" || c === '"') { quote = c; continue; }
     if (paren > 0) { if (c === "(") paren++; else if (c === ")") paren--; continue; }
     if (c === "\n" || c === ";") { cut(i, 1, false); continue; }
@@ -1014,7 +1022,10 @@ function withoutInertPrints(raw: string): string {
     let i = 0;
     while (i < words.length && !words[i].meta && (SHELL_KEYWORDS.has(words[i].text) || ASSIGNMENT.test(words[i].text))) i++;
     const head = words[i];
-    return !!head && !head.meta && !head.quoted && /^(?:echo|printf|print)$/.test(head.text) && !words.some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-" && !w.quoted);
+    if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
+    // `printf -v VAR` stores its output: a `-v` word, however quoted, and an expansion in the option position, could be one.
+    if (words.slice(i + 1).some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-")) return false;
+    return !(head.text !== "echo" && words[i + 1]?.meta);
   };
   let out = "";
   let at = 0;
