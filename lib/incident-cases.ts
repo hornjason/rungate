@@ -268,8 +268,10 @@ const WRITER_HISTORY = 100;
  * read: a missing repository, a shallow cut, a merge commit in the way or a row
  * older than the newest {@link WRITER_HISTORY} commits is a `problem`.
  */
-export function gitRowWriters(root: string, rows: readonly IncidentCase[]): RowWriters {
+export function gitRowWriters(root: string, rows: readonly IncidentCase[], ref?: string): RowWriters {
   if (rows.length === 0) return [];
+  // At a pinned `ref` (#4796) there is no working tree to compare: the set is the commit's, and history is read from it.
+  const tip = ref ?? "HEAD";
   const git = (args: string[]): string => {
     const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", timeout: 120_000, maxBuffer: 64 * 1024 * 1024 });
     if (r.status !== 0) throw new Error(`git ${args[0]} failed (${(r.stderr || `exit ${r.status}`).trim().slice(0, 200)})`);
@@ -278,9 +280,9 @@ export function gitRowWriters(root: string, rows: readonly IncidentCase[]): RowW
   try {
     const shallow = git(["rev-parse", "--is-shallow-repository"]).trim();
     if (shallow === "true") throw new Error("the clone is shallow, so the commit that last wrote a row may lie past the cut");
-    const tree = readFileSync(join(root, INCIDENT_CASES_PATH), "utf-8");
-    const head = git(["show", `HEAD:${INCIDENT_CASES_PATH}`]);
-    const log = git(["log", "--format=%H%x09%P", `-n${WRITER_HISTORY}`, "HEAD", "--", INCIDENT_CASES_PATH]).split("\n").filter(l => l !== "");
+    const head = git(["show", `${tip}:${INCIDENT_CASES_PATH}`]);
+    const tree = ref === undefined ? readFileSync(join(root, INCIDENT_CASES_PATH), "utf-8") : head;
+    const log = git(["log", "--format=%H%x09%P", `-n${WRITER_HISTORY}`, tip, "--", INCIDENT_CASES_PATH]).split("\n").filter(l => l !== "");
     const memo = new Map<string, string>();
     const at = (sha: string): string => {
       let t = memo.get(sha);
@@ -339,17 +341,16 @@ function writerProblems(row: IncidentCase, rec: ConfirmationRecord, writers: rea
  * Every test below can fail: an agent-authored commit, an unsigned one, a
  * name off the list, and a record for another row each name themselves.
  *
- * With `writers` (#4776) each confirmed row is also bound to the commit that
- * last wrote its `confirmedBy`: the record's own, or a later write of the same
- * value that changed only that row. Without them the row is not bound: a
- * caller that cannot read the history passes none, and `readIncidentCases`,
- * the live reader, never does.
+ * `writers` is required (#4776, #4796): each confirmed row is also bound to the
+ * commit that last wrote its `confirmedBy`: the record's own, or a later write
+ * of the same value that changed only that row. A caller that cannot read the
+ * history reads UNMEASURED through `parseIncidentCases`; none skips the binding.
  */
 export function confirmationProblems(
   rows: readonly IncidentCase[],
   records: readonly ConfirmationRecord[],
+  writers: readonly RowWriter[],
   confirmers: readonly string[] = CONFIRMERS,
-  writers?: readonly RowWriter[],
 ): string[] {
   const out: string[] = [];
   for (const row of rows) {
@@ -362,7 +363,7 @@ export function confirmationProblems(
     }
     const ofRow = records.filter(r => r.causedBy === row.causedBy && r.fixedBy === row.fixedBy);
     const ofValue = ofRow.filter(r => r.confirmedBy === who);
-    const lastWriter = writers?.find(x => x.causedBy === row.causedBy && x.fixedBy === row.fixedBy);
+    const lastWriter = writers.find(x => x.causedBy === row.causedBy && x.fixedBy === row.fixedBy);
     const rec = ofValue.find(r => lastWriter?.commit != null && r.commit === lastWriter.commit) ?? ofValue[0];
     if (!rec) {
       out.push(ofRow.length === 0
@@ -387,7 +388,7 @@ export function confirmationProblems(
     if (rec.verified !== true || rec.reason !== "valid") {
       out.push(`${name}: commit ${rec.commit.slice(0, 8)} is not GitHub-verified (${rec.reason || "no reason given"}), so its author field proves nothing`);
     }
-    if (writers !== undefined) out.push(...writerProblems(row, rec, writers));
+    out.push(...writerProblems(row, rec, writers));
   }
   return out;
 }
@@ -433,8 +434,8 @@ export function readConfirmationRecords(root: string): ConfirmationRecords {
 export function parseIncidentCases(
   text: string,
   records: ConfirmationRecords,
+  writers: RowWriters,
   confirmers: readonly string[] = CONFIRMERS,
-  writers?: RowWriters,
 ): IncidentCaseReading {
   const read = parseCaseShape(text);
   if (read.reading !== "MEASURED") return read;
@@ -443,12 +444,12 @@ export function parseIncidentCases(
       ? { reading: "UNMEASURED", rows: read.rows, confirmed: [], why: records.problem }
       : { reading: "REFUSED", problems: [records.problem] };
   }
-  if (writers !== undefined && !Array.isArray(writers)) {
+  if (!Array.isArray(writers)) {
     return writers.unmeasured
       ? { reading: "UNMEASURED", rows: read.rows, confirmed: [], why: writers.problem }
       : { reading: "REFUSED", problems: [writers.problem] };
   }
-  const problems = confirmationProblems(read.confirmed, records, confirmers, writers);
+  const problems = confirmationProblems(read.confirmed, records, writers, confirmers);
   return problems.length > 0 ? { reading: "REFUSED", problems } : read;
 }
 
@@ -473,6 +474,23 @@ function parseCaseShape(text: string): IncidentCaseReading {
   return { reading: confirmed.length === 0 ? "UNMEASURED" : "MEASURED", rows, confirmed };
 }
 
+/**
+ * Read a set from its text, with the confirmations and the last writers of
+ * its confirmed rows (#4796). The one path both readers take, the live tree's
+ * and the guardrail's pinned commit, so they agree on which rows are confirmed.
+ * The writers are read only for a set whose shape holds and has a confirmed row.
+ */
+export function readIncidentCasesFrom(
+  text: string,
+  records: ConfirmationRecords,
+  readWriters: (confirmed: readonly IncidentCase[]) => RowWriters,
+): IncidentCaseReading {
+  const shape = parseCaseShape(text);
+  // Not MEASURED: parseIncidentCases returns the shape's reading before it looks at the writers.
+  const writers = shape.reading === "MEASURED" ? readWriters(shape.confirmed) : [];
+  return parseIncidentCases(text, records, writers);
+}
+
 /** Read the set under a project root. An absent file is refused, not empty, and so is a confirmed row with no passing record (#4087). */
 export function readIncidentCases(
   root: string,
@@ -484,10 +502,7 @@ export function readIncidentCases(
   } catch (e) {
     return { reading: "REFUSED", problems: [`${INCIDENT_CASES_PATH} could not be read (${(e as Error).message})`] };
   }
-  // The last writers are read only for a set that has a confirmed row, and only once its shape holds.
-  const shape = parseCaseShape(text);
-  const writers = shape.reading === "MEASURED" ? readWriters(root, shape.confirmed) : undefined;
-  return parseIncidentCases(text, readConfirmationRecords(root), CONFIRMERS, writers);
+  return readIncidentCasesFrom(text, readConfirmationRecords(root), confirmed => readWriters(root, confirmed));
 }
 
 // ── Candidates ────────────────────────────────────────────────────────────
