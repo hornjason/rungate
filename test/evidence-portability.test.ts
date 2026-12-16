@@ -383,9 +383,16 @@ describe("#4745: the corpus case does not read the machine's live run store", ()
         { cwd: REPO, encoding: "utf-8", env: { ...process.env, HOME: home }, timeout: 120_000 },
       );
       const output = `${r.stdout ?? ""}${r.stderr ?? ""}`;
-      const pass = /^\s*(\d+) pass\s*$/m.exec(output);
-      expect(pass ? +pass[1] : 0, output).toBeGreaterThanOrEqual(3);
-      expect(output).toMatch(/^\s*0 fail\s*$/m);
+      // A line walk: bun prints `N pass` and `N fail` each on a line of its own.
+      const count = (word: string): number => {
+        for (const line of output.split("\n")) {
+          const [n, w, ...rest] = line.trim().split(" ");
+          if (w === word && rest.length === 0 && n !== "" && !Number.isNaN(+n)) return +n;
+        }
+        return -1;
+      };
+      expect(count("pass"), output).toBeGreaterThanOrEqual(3);
+      expect(count("fail"), output).toBe(0);
       expect(r.status).toBe(0);
     } finally {
       rmSync(home, { recursive: true, force: true });
