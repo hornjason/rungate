@@ -646,6 +646,47 @@ export const AI_REVIEW_DISARM_REPO_VAR = "AI_REVIEW_DISARM_REPO";
 export const AI_REVIEW_DISARM_TOKEN_VAR = "AI_REVIEW_DISARM_TOKEN";
 
 /**
+ * The pull request's head sha, from the event (CRC-N9, ADR-052 Amendment A4).
+ * The Ops pre-merge comment's `head` must equal it, so a push voids the comment.
+ */
+export const AI_REVIEW_DISARM_HEAD_VAR = "AI_REVIEW_DISARM_HEAD";
+
+/** The branch the pull request merges into: the ref whose tip the Ops comment's `main` must equal. */
+export const AI_REVIEW_DISARM_BASE_VAR = "AI_REVIEW_DISARM_BASE";
+
+/**
+ * A2, whether every blocking finding on the head is main's code with an
+ * accepted ruling (CRC-N9, ADR-052 Amendment A4), as the report step's
+ * `AI_REVIEW_LAND_FINDINGS_OUTPUT` says it. Only the exact value
+ * `AI_REVIEW_WAIVED_OUTPUT_VALUE` counts.
+ */
+export const AI_REVIEW_DISARM_LAND_FINDINGS_VAR = "AI_REVIEW_DISARM_LAND_FINDINGS";
+
+/**
+ * The report step's output for A2. **Nothing writes it yet**: no reader of A2
+ * exists (`findingsFact` in `scripts/verify-merge-ref.ts` says the same), so
+ * the land route is shut on every run and an armed waived review stays red,
+ * as `verify-merge-ref` still refuses to pin it. A later row that builds the
+ * reader writes it here.
+ */
+export const AI_REVIEW_LAND_FINDINGS_OUTPUT = "land_findings";
+
+/**
+ * The Ops pre-merge comment's facts, as `lib/ai-review-premerge-run.ts` names
+ * them. This file imports nothing, so they are repeated here, and
+ * `test/ai-review-waiver-disarm.test.ts` AC-9 requires each to equal the
+ * library's. The step's reading of the comment is a second decider of A3 that
+ * `test/ai-review-waiver-disarm.test.ts` AC-9 runs row for row against
+ * `readPremergeRun`.
+ */
+export const AI_REVIEW_LAND_OPS_ACCOUNT = "rungate-bot";
+export const AI_REVIEW_LAND_OPS_OPENER = "ops pre-merge:";
+export const AI_REVIEW_LAND_OPS_COMMAND = "bun test";
+
+/** The annotation title for an armed waived review the land route cleared. */
+export const AI_REVIEW_LAND_CLEARED_TITLE = "AI review waiver: land route cleared";
+
+/**
  * The CLI the disarm step drives.
  *
  * `gh` rather than this module's usual `curl` against the REST API, because
