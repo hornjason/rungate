@@ -1433,7 +1433,8 @@ export const NON_CHECKOUT_RUN = "NON_CHECKOUT";
  * or `NON_CHECKOUT_RUN` for the shared bucket — both of them ANSWERS. `null`
  * is not an answer: the remote could not be read at all, and a gate that
  * spelled that the same as "no origin" would move a real checkout into the
- * shared allowance whenever git timed out.
+ * shared allowance whenever git timed out. With a session id
+ * (#4756) the bucket is `NON_CHECKOUT:<session>`, so each session has its own.
  */
 export interface RunReading {
   /** The run, or `null` when the reading failed. */
@@ -1510,6 +1511,8 @@ export interface RunReading {
  * and is deliberately not invented here.
  *
  * **Every directory that is not a checkout is ONE run, `NON_CHECKOUT_RUN`.**
+ * (Since #4756 it is one run PER SESSION, `NON_CHECKOUT:<session>`, where a session
+ * id is set; read the last paragraph of this block first.)
  * This read `resolve(projectRoot)` first, so each non-checkout directory was
  * its own run — and that made the allowance keyable by the filer: `mkdir
  * /tmp/x && cd /tmp/x && gh issue create` mints a fresh one, every time, at
@@ -3684,7 +3687,9 @@ export interface FilingLedgerRow {
    * the row still names a run and is still counted. Merging every
    * non-checkout filing on the machine into one allowance is deliberate and
    * is the fail-closed direction — see `runIdFor`, which first did the
-   * opposite and was reversed.
+   * opposite and was reversed. Since #4756 the bucket is
+   * keyed by session where one is set, so the allowance is shared per session and the
+   * repository budget bounds the total.
    *
    * `emittedInRun` counts only rows whose `run` equals the run being
    * adjudicated, so a `null` row counts towards nothing. That is the honest

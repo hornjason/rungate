@@ -5180,6 +5180,7 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     for (const env of [sessA, sessB]) {
       const r = await gateAs(env, spentByMany, target);
       expect(r.rows[0].refusal, `${env[LEDGER_SESSION_ENV]} has its own run and is still stopped by the repository's budget`).toBe("OVER_CAP");
+      expect(r.refusal ?? "", "it is the REPOSITORY budget that refused, not a per-run count").toContain("this repository has already had");
       expect(r.rows[0].origin).toBe("hornjason/pai-harness");
     }
   });
