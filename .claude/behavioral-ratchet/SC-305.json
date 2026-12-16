@@ -1,0 +1,7 @@
+{
+  "id": "SC-305",
+  "issue": 4781,
+  "date": "2026-12-16",
+  "unmeasured": true,
+  "reason": "is ticked by test/hook-registrations-hooks-dir.test.ts, which reads this repository's registry through loadRungateConfig, the greenfield defaults from buildDefaultHooks and the hooks.json generateOrAuditProjectHarness writes into an empty root, and asserts every command is `bun ${RUNGATE_HOOKS_DIR}/<Name>.hook.ts` unexpanded; it does not run deployHooksToConsumers, so the resolved path in a consumer's settings file is not read."
+}
