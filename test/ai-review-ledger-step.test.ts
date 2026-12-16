@@ -5316,3 +5316,36 @@ describe("#4676: an evicted round leaves a slim record, and it is never a round"
     });
   }
 });
+
+/**
+ * #4744: finding text that holds a backslash is stored as a JSON string that
+ * parses, and a body the gate's own reader could not read is never posted.
+ */
+const BACKSLASH_TEXTS = ["key a.ts\u0000t:Y\u0000S", "key is a.ts\\^@t:Y\\^@S", "NUL is \\0 here", "ends with a lone backslash \\"];
+
+describe("#4744: the ledger is written so it always parses", () => {
+  test("#4744a: backslashes in finding text survive the write and read back intact", () => {
+    const payload = {
+      findings: BACKSLASH_TEXTS.map((t, i) => ({
+        severity: "high",
+        file: "lib/a.ts",
+        line: 4 + i,
+        summary: t,
+        failure_scenario: t,
+      })),
+    };
+    const prior = [{ at: "2026-11-30T00:00:00Z", sha: "cafe", run: "old-0", attempt: "1", round: 1, findings: [] }];
+    const r = runPersist({
+      list: [botComment(5, windowBody(prior, { [AI_REVIEW_LEDGER_TRUNCATED_FIELD]: 0 }))],
+      files: { "lib/a.ts": "one\ntwo\nthree\nconst k = `${f}\\0${t}\\^@${s}` + \"\\\\\";\nfive\nsix\nseven\n" },
+      payload,
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.sentRaw, "nothing was written").toBeTruthy();
+    const body = JSON.parse(r.sentRaw!).body as string;
+    const reading = readLedger(body) as any;
+    expect(reading.status, JSON.stringify(reading)).toBe(AI_REVIEW_LEDGER_READ);
+    const text = JSON.stringify(reading);
+    for (const t of BACKSLASH_TEXTS) expect(text).toContain(JSON.stringify(t).slice(1, -1));
+  });
+});
