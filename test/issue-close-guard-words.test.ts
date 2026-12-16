@@ -1255,6 +1255,17 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a grep written to a file that a shell reads as its script", `grep '${CLOSE} 5 -R o/r' t > /tmp/x; sh /tmp/x`],
     ["a grep written to a file that a shell sources through an assignment", `grep '${CLOSE} 5 -R o/r' t > /tmp/x; X=1 . /tmp/x`],
     ["a grep written to a file piped on to a shell", `grep '${CLOSE} 5 -R o/r' t > /tmp/x | sh`],
+    ["a grep piped into a sort that pipes through a compress program", `grep '${CLOSE} 5 -R o/r' t | sort -S 1k --compress-program=sh`],
+    ["a grep piped into a sort with a compress program as a separate word", `grep '${CLOSE} 5 -R o/r' t | sort -S 1k --compress-program sh`],
+    ["a print dotting stdin inside a nested escaped backtick substitution", `${PR} | echo \`echo \\\`. /dev/stdin\\\`\``],
+    ["a grep written to a file, run by xargs fed from ls", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | xargs sh`],
+    ["a grep written to a file, run by xargs fed from find", `grep '${CLOSE} 5 -R o/r' t > r.sh; find . -type f | xargs sh`],
+    ["a grep written to a file, run by parallel fed from ls", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | parallel sh`],
+    ["a grep written to a Makefile, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; make`],
+    ["a grep written to a bashrc, read by an interactive bash", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.bashrc; HOME=/tmp/h bash -ic true`],
+    ["a grep written to a profile, read by a login shell", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.profile; HOME=/tmp/h sh -l`],
+    ["a grep written to a justfile, then just", `grep '${CLOSE} 5 -R o/r' t > justfile; just`],
+    ["a grep written to a file that less runs through LESSOPEN", `grep '${CLOSE} 5 -R o/r' t > r.sh; LESSOPEN='|sh %s' less r.sh`],
     ["a heredoc body with a real command substitution that closes", "cat > /tmp/f.md <<EOF\na `" + CLOSE + " 5 -R o/r`. b\nEOF\necho ok"],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");

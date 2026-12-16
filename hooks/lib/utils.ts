@@ -1162,7 +1162,8 @@ function withoutSearches(raw: string): string {
       // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
       if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return false;
       // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
-      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--o/.test(w.text))) return false;
+      // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
+      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return false;
       if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return false;
     }
     const { words, head, at } = ctx.read(s);
@@ -1255,6 +1256,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   if (ctx.all.length > 100) return false;
   // A relative name means something else after a `cd`; an absolute one does not.
   const absolute = targets.every(t => t.startsWith("/"));
+  // A file a tool reads without being named (`make` reads Makefile, a shell its rc file, `just` its justfile): the write is a use.
+  if (targets.some(t => /^\.|^(?:Makefile|makefile|GNUmakefile|justfile|Justfile|package\.json)$/.test(posix.basename(t)))) return false;
   // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
   const names = new Set(targets.map(t => posix.basename(t)));
   // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
@@ -1282,15 +1285,37 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
       if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
       continue;
     }
+    // `ls | xargs sh`, `find . | parallel sh` run a file without naming it.
+    if (oh && !oh.meta && /^(?:xargs|parallel|find|fd)$/.test(baseOf(oh))) return false;
     // A statement that only writes the file (`perl … > out 2>&1`) does not use it.
     const used = withoutRedirects(ws);
     if (!names_in(used)) continue;
     // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
-    const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|less|more|file|diff|cmp)$/.test(oh.text);
+    const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp)$/.test(oh.text);
     if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta)) continue;
     return false;
   }
   return true;
+}
+
+/**
+ * An escaped backtick or a backslash pair outside a backtick substitution is a literal (a markdown code span in a heredoc body):
+ * it is blanked. Inside an open substitution `\`` opens or closes a nested one, so it is kept for the dot reading.
+ */
+function blankEscapedOutsideBackticks(raw: string): string {
+  let out = "";
+  let inTick = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "\\" && (raw[i + 1] === "\\" || raw[i + 1] === "`")) {
+      out += inTick ? c + raw[i + 1] : "  ";
+      i++;
+      continue;
+    }
+    if (c === "`") inTick = !inTick;
+    out += c;
+  }
+  return out;
 }
 
 /** The text with the contents of its single-quoted strings removed: a jq or perl program is one argument, not shell syntax. */
@@ -1322,7 +1347,7 @@ function runsBuiltText(text: string): boolean {
   if (TEXT_RUNNER.test(flat)) return true;
   // `source` spelled `.` is read outside single quotes: `jq 'select(. as $x | …)'` holds a jq dot, not a sourcing one (#4810).
   // An escaped backtick is a literal one (a markdown code span in a heredoc body), and a backslash pair is one backslash: neither heads a command.
-  if (sourcesWithDot(blankSingleQuoted(raw).replace(/\\([\\`])/g, " ").replace(/["'\\]/g, ""))) return true;
+  if (sourcesWithDot(blankEscapedOutsideBackticks(blankSingleQuoted(raw)).replace(/["'\\]/g, ""))) return true;
   return (tokenizeShell(raw, true) ?? []).some(cmd => {
     const words = commandWords([...cmd]);
     let i = 0;
