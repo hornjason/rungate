@@ -1000,7 +1000,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
  */
 const PRINT_STAGE = /(?:^|[\s;&|(`{/\\'"])(?:printf|echo|print)(?=[\s;&|)`}'"]|$)/;
 const TEXT_RUNNER = /(?:^|[\s;&|(`{/\\'"])(?:sh|bash|zsh|dash|ksh|ash|mksh|fish|csh|tcsh|yash|eval|source)(?=[\s;&|)`}'"]|$)/;
-const DOT_SOURCE = /(?:^|[;&|\n(`{])\s?\.\s/;
+const DOT_SOURCE = /(?:^|[;&|\n(`{]|\b(?:then|do|else|elif|if|while|until)\b)\s*\.\s/;
 
 /** A stage's words with its leading assignments, and the substitution each opens, stepped over. */
 function stageWords(text: string): ShellWord[] {
@@ -1093,7 +1093,8 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
   // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
   // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
-  if (stmts.some(s => /(?:^|[\s({`])exec(?:\s|$)/.test(s.bare) && (s.subst || /[<>]/.test(s.bare)))) return raw;
+  // `exec>x` has its redirect glued to it, and `ex\ec` spells it with an escape: both are read.
+  if (stmts.some(s => (/(?:^|[\s({`])exec(?=[\s<>&|;)]|$)/.test(s.bare) || /^[\s({`]*exec(?=[\s<>&|;)]|$)/.test(raw.slice(s.start, s.end).replace(/\\/g, ""))) &&(s.subst || /[<>]/.test(s.bare)))) return raw;
   // Each statement is tokenised once: a cut that looks at every other statement per print would be quadratic.
   const memo = new Map<Stmt, StmtWords>();
   const read = (s: Stmt): StmtWords => {
@@ -1185,12 +1186,15 @@ function withoutDataFileWrites(raw: string): string {
     const targets: string[] = [];
     for (let k = at + 1; k < words.length; k++) {
       const m = /^(?:\d+|&)?>>?(.*)$/.exec(words[k].text);
-      if (!m || words[k].quoted) continue;
+      if (!m) continue;
+      // `>"t.title"` tokenises as one quoted word: whether the operator or the name was quoted is not known, so the print stays.
+      if (words[k].quoted) return false;
       const target = m[1] === "" ? words[++k] : { text: m[1], meta: /[$`*?[{~]/.test(m[1]) };
       if (!target || target.meta || target.text.startsWith("&")) return false;
       targets.push(normPath(target.text));
     }
-    if (targets.length === 0) return false;
+    // A name with a blank is split by `names_in`: it can never match a use, so the print stays.
+    if (targets.length === 0 || targets.some(t => /\s/.test(t))) return false;
     // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
     const names = new Set(targets.map(t => posix.basename(t)));
     // Any word that holds a target name, as a word or as a token of a quoted string (`bash -c 'bash run.sh'`), and any word
@@ -1213,7 +1217,7 @@ function withoutDataFileWrites(raw: string): string {
         // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
         if (script && (/[$`*?[{]/.test(script.text) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
         // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
-        if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text))))) return false;
+        if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
         continue;
       }
       if (names_in(ws)) return false;

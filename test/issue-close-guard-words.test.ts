@@ -1220,6 +1220,13 @@ describe("#4810: a command that runs no close reads none", () => {
     ["github-op named with an expansion before .ts", `bun ~/scripts/$S.ts issue-update --issue 5 --repo o/r --state closed`],
     ["a function called in a process substitution, piped to sh", `f() { cat n; }; cat <(f) | sh`],
     ["a function running gh, called in a process substitution", `f() { gh "$@"; }; cat <(f issue close 5 -R o/r)`],
+    ["a print to a quoted file name, run by bash", `${PR} >"t.title" 2>/dev/null; bash t.title`],
+    ["a print to a file named with a blank, run by bash -c", `${PR} > "t x"; bash -c 'bash "t x"'`],
+    ["an exec with its redirect glued on, then a print", `exec>x >(sh); ${PR}`],
+    ["an exec spelled with an escape, then a print", `ex\\ec > >(sh); ${PR}`],
+    ["a print and a sh in a subshell", `(${PR} > t; sh t)`],
+    ["a print sourced after then", `${PR} > t.sh; if true; then . t.sh; fi`],
+    ["a print sourced after two blanks", `${PR} > t.sh;  . t.sh`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
