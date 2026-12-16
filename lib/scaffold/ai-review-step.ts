@@ -15418,8 +15418,14 @@ esac
 # parsed here, with the same fence extraction the read above uses. A body that does
 # not parse is never posted: the previous ledger stays, and the round says it was
 # not recorded. The block is read with \`JSON.parse\` on the runner's bun, the reader \`readLedger\` itself uses: \`jq -e .\` also accepts \`NaN\` and two documents in a row, which the gate refuses.
-if ! tr -d '\\r' < "\${body_file}" | sed -n '/^${fence}json\$/,/^${fence}\$/p' | sed '1d;\$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; then
-  ledger_note "the ledger body this round rendered does not parse as JSON, so this round was NOT recorded and the existing ledger is unchanged. Posting it would leave a ledger the merge gate cannot read (#4744)."
+#
+# #4751: the producer of PR #4740's bad escape was never found (its payload was not kept), so a
+# refusal here PRINTS WHERE it broke: the first backslash that is no JSON escape, 30 characters
+# either side of it, and the same text in the findings payload file the round was built from.
+# One line on stdout, so the next occurrence names its hop in this step's own log. The verdict
+# is the exit code and nothing in the line decides anything.
+if ! ledger_where=\$(tr -d '\\r' < "\${body_file}" | sed -n '/^${fence}json\$/,/^${fence}\$/p' | sed '1d;\$d' | LEDGER_FINDINGS_FILE="\${${AI_REVIEW_FINDINGS_PATH_VAR}:-}" bun -e 'const fs = require("fs"); const t = fs.readFileSync(0, "utf8"); const flat = (s) => s.split(String.fromCharCode(10)).join(" "); const around = (s, i) => flat(s.slice(Math.max(0, i - 30), i + 30)); let out = ""; let bad = -1; try { const v = JSON.parse(t); if (v !== null && typeof v === "object") process.exit(0); out = "the block is not an object" } catch (e) { out = "JSON.parse said: " + String(e && e.message).slice(0, 120); for (let i = 0; i < t.length; i++) { if (t.charCodeAt(i) !== 92) continue; const n = t.charCodeAt(i + 1); if (n === 117 && /^[0-9a-fA-F]{4}$/.test(t.slice(i + 2, i + 6))) { i += 5; continue } if (n !== 117 && [34, 47, 92, 98, 102, 110, 114, 116].includes(n)) { i++; continue } bad = i; break } } if (bad >= 0) { out += "; first bad escape at offset " + bad + " of the block: [" + around(t, bad) + "]"; const pf = process.env.LEDGER_FINDINGS_FILE; if (pf) { try { const p = fs.readFileSync(pf, "utf8"); const k = p.indexOf(t.slice(bad + 1, bad + 5)); out += k >= 0 ? "; the same text in the findings payload: [" + around(p, k) + "]" : "; that text is not in the findings payload" } catch (e2) { out += "; the findings payload could not be read" } } } console.log(out); process.exit(1)' 2>/dev/null); then
+  ledger_note "the ledger body this round rendered does not parse as JSON, so this round was NOT recorded and the existing ledger is unchanged. Posting it would leave a ledger the merge gate cannot read (#4744). Where it breaks (#4751): \${ledger_where:-no position could be read}"
   rm -f "\${body_file}"
   exit 0
 fi

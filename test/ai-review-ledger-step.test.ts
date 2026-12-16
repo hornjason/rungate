@@ -5411,6 +5411,26 @@ describe("#4744: the ledger is written so it always parses", () => {
     expect(r.stdout).toContain("NOT recorded");
   });
 
+  test("#4751b: a refused body names the first bad escape, and the same text in the payload", () => {
+    // The sed of `corruptDoc` turns the prior round's run id `old-0` into `bad\^@end`.
+    const r = runPersist(
+      rig4744({
+        corruptDoc: true,
+        payload: { findings: [{ severity: "high", file: "lib/a.ts", line: 2, summary: "zz^@enzz", failure_scenario: "f" }] },
+      }),
+    );
+    expect(r.writes, "a body that does not parse was sent").toHaveLength(0);
+    expect(r.stdout).toContain("Where it breaks (#4751)");
+    expect(r.stdout).toContain("JSON.parse said:");
+    expect(r.stdout).toMatch(/first bad escape at offset \d+ of the block: \[[^\]]*bad\\\^@end/);
+    expect(r.stdout).toContain("the same text in the findings payload: [");
+    expect(r.stdout).toContain("zz^@enzz");
+
+    // A payload that does not hold the text says so rather than printing nothing.
+    const absent = runPersist(rig4744({ corruptDoc: true }));
+    expect(absent.stdout).toContain("that text is not in the findings payload");
+  });
+
   test("#4744d: a body jq accepts and JSON.parse refuses (a bare NaN) is never posted either", () => {
     const r = runPersist(rig4744({ corruptDoc: "nan" }));
     expect(r.status, r.stderr).toBe(0);
