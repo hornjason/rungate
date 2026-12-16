@@ -4,7 +4,7 @@ paths:
   - "docs/**"
   - "specs/**"
   - "reference/**"
-generated-sha: a583ade72681b141
+generated-sha: 65a1852df362e2bb
 ---
 
 ## Documentation Routing
@@ -19,6 +19,7 @@ generated-sha: a583ade72681b141
 | Council — synthesis, design debates | `docs/council/` |
 | Guides — setup, onboarding, reference | `docs/guides/` |
 | Reference — standing reference material (a file's `status:`, where it has one, says if it is current) | `reference/` |
+| the notes list an AI-review reply of Noted appends to — edge cases answered and not acted on | `docs/review-notes.md` |
 | incidents | `docs/incidents/` |
 | spikes | `docs/spikes/` |
 

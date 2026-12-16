@@ -925,6 +925,15 @@ export function main(argv: string[]): number {
     return refuse("the reply does not state a population the status accepts");
   }
 
+  // #4815: a Noted reply writes a line into the checkout's notes list, so the checkout is found BEFORE the post:
+  // a refusal after it would leave the thread answered, and a retry says "owes no reply" and writes no note.
+  let notesRoot: string | null = null;
+  if (args.word === "Noted") {
+    const at = checkoutOf(args.repo);
+    if ("refusal" in at) return refuse(`${at.refusal}. A Noted reply writes ${REVIEW_NOTES_PATH} there, so nothing is posted.`);
+    notesRoot = at.root;
+  }
+
   const post = gh(["api", "graphql", "-f", `query=${POST_REPLY_MUTATION}`, "-f", `id=${args.thread}`, "-f", `body=${body}`]);
   if (post.status !== 0) return refuse(`could not post the reply, nothing was posted: ${(post.stderr ?? "").trim()}`);
 
@@ -940,12 +949,10 @@ export function main(argv: string[]): number {
     );
   }
   console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
-  if (args.word === "Noted") {
-    // #4815: the reply is posted and read back; the notes-list line is the one thing left, and a failure to write it is said.
-    const at = checkoutOf(args.repo);
-    if ("refusal" in at) return refuse(`reply posted, but the notes-list line was not written: ${at.refusal}`);
+  if (notesRoot !== null) {
+    // #4815: the reply is posted and read back; the notes-list line is the one thing left.
     const t = reread.threads.find(x => x.id === args.thread) ?? read.threads[target.index]!;
-    const written = appendReviewNote(at.root, reviewNoteLine(args.pr, t.path ?? null, t.line ?? null, args.reason));
+    const written = appendReviewNote(notesRoot, reviewNoteLine(args.pr, t.path ?? null, t.line ?? null, args.reason));
     console.log(
       `ai-review-reply: ${written ? "added a line to" : "already on"} ${REVIEW_NOTES_PATH}. It files no issue and adds no Follow-ups line; ` +
         "commit it with the next push you make for another reason, and never push only for it.",

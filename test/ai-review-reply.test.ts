@@ -552,6 +552,14 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(existsSync(join(cwd, "docs/review-notes.md"))).toBe(false);
   });
 
+  test("#4815: a Noted reply from another repository's checkout posts nothing and writes no note", () => {
+    const other = checkout("owner/b", PIPELINE);
+    const r = run(["--thread", "T0", "--word", "Noted", "--reason", "an edge case"], { cwd: other });
+    expect(r.code).toBe(1);
+    expect(r.posts).toBe(0);
+    expect(existsSync(join(other, "docs/review-notes.md"))).toBe(false);
+  });
+
   test("#4815: reviewNoteLine and appendReviewNote keep one line per note and never duplicate it", () => {
     const cwd = checkout("o/r", PIPELINE);
     const line = reviewNoteLine(7, null, null, "  a\n b ");
