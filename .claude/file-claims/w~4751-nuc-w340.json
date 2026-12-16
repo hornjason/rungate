@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4751-nuc-w340",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-ledger-step.test.ts"
+      ],
+      "issue": 4751
+    }
+  ]
+}
