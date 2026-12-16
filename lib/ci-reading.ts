@@ -119,10 +119,34 @@ function criticalPath(checks: Timed[]): { checks: string[]; duration: Reading } 
   return { checks: chain, duration: { status: "MEASURED", ms: best[tip]! } };
 }
 
+/**
+ * True when a run is CI the pull request could have waited on: created before
+ * it merged. The merge itself starts runs on the same head sha (the CI reading
+ * workflow's own run, a board decider run), and none of them is a check the
+ * pull request passed; read, their in-progress state refused every reading and
+ * their end made the last check finish after the merge (#4752).
+ *
+ * A run whose creation time does not parse is kept, so nothing is dropped
+ * unread; its queue time then reads UNMEASURED. With no parseable merge time
+ * every run is kept.
+ */
+export function createdBeforeMerge(run: Pick<WorkflowRunShape, "created_at">, mergedAt: string | null): boolean {
+  const merged = Date.parse(mergedAt ?? "");
+  const created = Date.parse(run.created_at);
+  if (Number.isNaN(merged) || Number.isNaN(created)) return true;
+  return created < merged;
+}
+
 export function ciReadingFor(input: { pr: PullRequestShape; runs: WorkflowRunShape[]; jobs: JobShape[] }): CiReading {
-  const { pr, runs, jobs } = input;
+  const { pr } = input;
   if (!pr.merged_at) return { status: "UNMEASURED", pr: pr.number, reason: "the pull request is not merged" };
-  if (runs.length === 0) return { status: "UNMEASURED", pr: pr.number, reason: "no workflow run for its commits" };
+  if (input.runs.length === 0) return { status: "UNMEASURED", pr: pr.number, reason: "no workflow run for its commits" };
+  const runs = input.runs.filter(r => createdBeforeMerge(r, pr.merged_at));
+  if (runs.length === 0) {
+    return { status: "UNMEASURED", pr: pr.number, reason: `every workflow run for its commits was created at or after the merge (${input.runs.length} left out)` };
+  }
+  const kept = new Set(runs.map(r => r.id));
+  const jobs = input.jobs.filter(j => kept.has(j.run_id));
   const open = runs.find(r => r.status !== "completed");
   if (open) {
     return { status: "UNMEASURED", pr: pr.number, reason: `run ${open.id} attempt ${open.run_attempt} is ${open.status}` };
