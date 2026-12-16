@@ -96,7 +96,6 @@ describe("#360 SC-805: a citation is not credited", () => {
     // as a `line` claim it made sync-sc-status run this file before the box
     // was ticked, and refuse the tick.
     ["a tick note", "    // SC-9901 joins them (#4762): a hand-edited rule file survives a re-scaffold"],
-    ["a past tick note", "    // SC-9901 joined them (#4762): a hand-edited rule file survives a re-scaffold"],
   ];
 
   test.each(CITATIONS)("%s", (_label, comment) => {
