@@ -1,0 +1,7 @@
+{
+  "id": "SC-299",
+  "issue": 4770,
+  "date": "2026-12-16",
+  "unmeasured": true,
+  "reason": "test/phase-header-flip.test.ts runs scripts/update-project-state.ts in a temp root over spec boxes and reads the rendered phase headers, forward flips only; it does not run the pre-commit hook that calls the renderer on a real commit, and it never unticks a box (the sync is promote-only)."
+}
