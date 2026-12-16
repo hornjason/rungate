@@ -91,10 +91,36 @@ ${CLOSE} 5 --repo a/b
   });
 });
 
-describe("#4105 (heredoc pass split to #4593): a cat heredoc is not read as data", () => {
+describe("#4593: a cat heredoc that nothing can run is data", () => {
+  test.each([
+    `cat <<'EOF'\n${CLOSE} 5\nEOF`,
+    `cat <<'EOF'\n${CLOSE} 5\nEOF\n`,
+    `  cat <<"TAG"\nsee ${CLOSE} 5 --repo a/b\nmore text\nTAG\n\n`,
+    `cat <<'EOF'\nit's $(${CLOSE} 5) and \`x\`\nEOF`,
+    `cat <<'EOF'\n${CLOSE} 5\nEOF extra\nEOF`,
+    `cat <<'E_1'\n\nE_1`,
+  ])("none: %s", cmd => {
+    expect(kind(cmd)).toBe("none");
+  });
+
+  test("the body is what carries the close: the same text outside a heredoc is refused", () => {
+    expect(kind(`echo\n${CLOSE} 5\n`)).not.toBe("none");
+    expect(kind(`cat <<'EOF'\nEOF\n${CLOSE} 5\nEOF`)).not.toBe("none");
+  });
+});
+
+describe("#4105 (heredoc pass split to #4593): any other cat heredoc is not read as data", () => {
   test.each([
     `cat > /tmp/x.md <<'EOF'\n${CLOSE} 5 --repo a/b\nEOF`,
-    `cat <<'EOF'\n${CLOSE} 5\nEOF\n`,
+    `cat >> /tmp/x.md <<'EOF'\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<'EOF' > s.sh\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<'EOF'\nx\nEOF\n${CLOSE} 5 --repo a/b`,
+    `cat <<'EOF'\n${CLOSE} 5 --repo a/b\n`,
+    `cat <<'EOF' extra\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<'EOF'\n${CLOSE} 5 --repo a/b\nEOF ; ${CLOSE} 6 --repo a/b`,
+    `cat <<-'EOF'\n\t${CLOSE} 5 --repo a/b\n\tEOF`,
+    `cat <<-'EOF'\n${CLOSE} 5 --repo a/b\nEOF`,
+    `cat <<EOF\n${CLOSE} 5 --repo a/b\nEOF`,
     `cat > f <<'EOF'\nx\nEOF\n${CLOSE} 5 --repo a/b`,
     `cat > f <<EOF\n${CLOSE} 5 --repo a/b\nEOF`,
     `cat <<-'EOF'\n\tx\n\tEOF\n${CLOSE} 5 --repo a/b\nEOF`,
