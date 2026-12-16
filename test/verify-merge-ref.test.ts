@@ -32,6 +32,7 @@ import {
   REFUSE_EXIT,
   WAIVED_REVIEW_LABEL,
   exitFor,
+  landClearance,
   mergeRefReading,
   remoteRepoReading,
   prHostReading,
@@ -1285,4 +1286,118 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
       expect(r.out, name).toBe("");
     }
   }, 120_000);
+});
+
+// CRC-N9 (ADR-052 Amendment A4): verify-merge-ref pins a labelled pull request
+// only when every blocking finding is main's code with a ruling AND the latest
+// Ops pre-merge comment is a fresh pass; every other labelled pull request still
+// reads WAIVED_REVIEW and prints no sha. The finding reading (A2) has no producer
+// yet, so the script's own run stays shut and these cases show why, per fact.
+describe("CRC-N9: the land route over a labelled pull request", () => {
+  const OK = { ok: true } as const;
+  const labelled = {
+    prState: "OPEN", prHead: OPEN_HEAD, remoteRead: true, remoteHead: OPEN_HEAD,
+    labels: [WAIVED_REVIEW_LABEL],
+  };
+
+  test("CRC-N9: both facts hold, so a labelled pull request reads CLEAR and arms", () => {
+    const land = landClearance({ findings: OK, premerge: OK });
+    expect(land).toEqual({ ok: true });
+    const v = mergeRefReading({ ...labelled, land });
+    expect(v.reading).toBe("CLEAR");
+    expect(exitFor(v.reading, "arming")).toBe(0);
+  });
+
+  test("CRC-N9: one fact refused keeps WAIVED_REVIEW, and names that fact only", () => {
+    for (const [name, facts, named, unnamed] of [
+      ["findings", { findings: { ok: false, reason: "src/a.ts:9 is in changed code" }, premerge: OK }, "(A2): src/a.ts:9", "(A3)"],
+      ["premerge", { findings: OK, premerge: { ok: false, reason: "`head` stale" } }, "(A3): `head` stale", "(A2)"],
+    ] as const) {
+      const land = landClearance(facts);
+      const v = mergeRefReading({ ...labelled, land });
+      expect(v.reading, name).toBe("WAIVED_REVIEW");
+      expect(exitFor(v.reading, "arming"), name).toBe(REFUSE_EXIT);
+      expect(v.detail, name).toContain(named);
+      expect(v.detail, name).not.toContain(unnamed);
+    }
+  });
+
+  test("CRC-N9: a fact nobody passed is a fact nobody read, and refuses", () => {
+    expect(landClearance({ findings: OK })).toEqual({
+      ok: false, reasons: ["the latest Ops pre-merge comment is a fresh pass (A3): not read"],
+    });
+    expect(landClearance({}).ok).toBe(false);
+  });
+
+  test("CRC-N9: no land reading, or one for an unlabelled pull request, changes nothing else", () => {
+    expect(mergeRefReading(labelled).reading).toBe("WAIVED_REVIEW");
+    expect(mergeRefReading({ ...labelled, labels: [], land: { ok: false, reasons: ["x"] } }).reading).toBe("CLEAR");
+    // a clearance never lifts a stale head: that comparison comes first
+    expect(mergeRefReading({ ...labelled, remoteHead: LATER, land: OK }).reading).toBe("STALE_HEAD");
+  });
+
+  test("CRC-N9: --by-hand still pins a labelled pull request whose route is shut", () => {
+    const v = mergeRefReading({ ...labelled, land: { ok: false, reasons: ["x"] } });
+    expect(exitFor(v.reading, "by-hand")).toBe(0);
+  });
+
+  // The script itself: `gh api` answers the comments, `gh pr view` the rest.
+  describe("the script reads the Ops comment live and says which fact shut the route", () => {
+    function plantGhWithComments(at: string, payload: Record<string, unknown>, comments: string | null): string {
+      const bin = plantGh(at, payload);
+      const prView = readFileSync(join(bin, "gh"), "utf-8");
+      const apiBody = comments === null ? "exit 1" : `cat <<'JSON'\n${comments}\nJSON\nexit 0`;
+      writeFileSync(join(bin, "gh"), `#!/bin/sh\nif [ "$1" = "api" ]; then\n${apiBody}\nfi\n${prView.replace("#!/bin/sh\n", "")}`);
+      chmodSync(join(bin, "gh"), 0o755);
+      return bin;
+    }
+    const tip = () => {
+      const r = Bun.spawnSync(["git", "ls-remote", remote, "refs/heads/rg/planted"], { stdout: "pipe", stderr: "pipe" });
+      return new TextDecoder().decode(r.stdout).trim().split(/\s+/)[0];
+    };
+    const comment = (head: string, main: string) => ({
+      id: 7, user: { login: "rungate-bot" }, created_at: "2026-12-16T10:00:00Z", updated_at: "2026-12-16T10:00:00Z",
+      body: `ops pre-merge: PASS\nhead: ${head}\nmain: ${main}\ncommand: bun test\npass: 100 fail: 0`,
+    });
+    // The planted branch is its own base here, so main's tip is the head the remote holds.
+    function ask(name: string, comments: string | null) {
+      const head = tip();
+      const gh = plantGhWithComments(join(dir, name), {
+        state: "OPEN", headRefName: "rg/planted", baseRefName: "rg/planted", headRefOid: head,
+        mergeCommit: null, labels: [{ name: WAIVED_REVIEW_LABEL }],
+      }, comments);
+      const real = runScript(SCRIPT, gh, ["--pr", "1", "--remote", remote]);
+      const mut = runScript(mutant, gh, ["--pr", "1", "--remote", remote]);
+      expect(real.code, `the real script did not refuse:\n${real.err}`).toBe(REFUSE_EXIT);
+      expect(mut.code, "the mutant refused too: the case did not observe the exit constant").toBe(0);
+      expect(real.out).toBe("");
+      expect(real.err).toContain("WAIVED_REVIEW");
+      return { err: real.err, head };
+    }
+
+    test("a fresh pass leaves only the finding reading shut", () => {
+      const head = tip();
+      const { err } = ask("land-fresh", JSON.stringify([[comment(head, head)]]));
+      expect(err).toContain("(A2): UNMEASURED");
+      expect(err, "a fresh pass was read as a refusal").not.toContain("(A3)");
+    });
+
+    test("a pass over another head is stale and names the field", () => {
+      const { err } = ask("land-stale", JSON.stringify([[comment(LATER, tip())]]));
+      expect(err).toContain("(A3): `head` stale");
+    });
+
+    test("a pass over a moved main is stale and names the field", () => {
+      const { err } = ask("land-moved", JSON.stringify([[comment(tip(), LATER)]]));
+      expect(err).toContain("(A3): `main` stale");
+    });
+
+    test("no Ops comment reads missing", () => {
+      expect(ask("land-none", JSON.stringify([[]])).err).toContain("(A3): `comment` missing");
+    });
+
+    test("comments that cannot be listed read unmeasured, never as a pass", () => {
+      expect(ask("land-unlisted", null).err).toContain("(A3): UNMEASURED: the pull request's comments could not be listed");
+    });
+  });
 });
