@@ -21,9 +21,9 @@
  * Covers SC-792..795 of GATE-CONTRACTS-SPEC.md.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { spawnSync } from "child_process";
-import { homedir, tmpdir } from "os";
+import { tmpdir } from "os";
 import { join } from "path";
 import {
   evidencePortabilityViolations,
@@ -220,15 +220,41 @@ describe("#338: driven against the corpus the threshold came from", () => {
   /**
    * Every case above hands the function a hand-written command, which proves
    * it can read a string. The threshold was measured on real runs, so the
-   * rule is run against them too — otherwise the 11.1% is a number in a
-   * commit message rather than something the suite can still see.
+   * rule is run against a corpus with that population too — otherwise the
+   * 11.1% is a number in a commit message rather than something the suite
+   * can still see.
+   *
+   * The corpus is `test/fixtures/evidence-portability-corpus.json`, written
+   * into a store this case creates (#4745). It is never the machine's live
+   * run store: `~/.rungate` is the documented fallback for
+   * `RUNGATE_WORK_DIR`, so its contents depend on what else ran on the box,
+   * and the first three spellings of this row each went red on a true fact
+   * about that shared path. The fixture reproduces the population #338
+   * measured: 82 runs, 452 evidence commands, 50 of them in 11 runs naming a
+   * home directory. The home path is a placeholder in the file and is
+   * substituted when the store is written, so no developer path is committed.
    */
-  const RUNS = join(homedir(), ".rungate");
+  type FixtureRun = { run: string; acs: unknown[] };
+  const PLACEHOLDER = "{{HOME_PREFIX}}";
+  const fixtureRuns: FixtureRun[] = JSON.parse(
+    readFileSync(join(REPO, "test", "fixtures", "evidence-portability-corpus.json"), "utf-8"),
+  );
 
-  function stateFiles(): string[] {
-    if (!existsSync(RUNS)) return [];
+  /** Half the runs sit in the store, half in `.archive`, as a live store has them. */
+  function materialize(store: string, runs: FixtureRun[]): void {
+    for (const [i, r] of runs.entries()) {
+      const base = i % 2 === 0 ? store : join(store, ".archive");
+      mkdirSync(join(base, r.run), { recursive: true });
+      writeFileSync(
+        join(base, r.run, "workflow-state.json"),
+        JSON.stringify({ acs: r.acs }).split(PLACEHOLDER).join(HOME_PREFIX),
+      );
+    }
+  }
+
+  function stateFiles(store: string): string[] {
     const out: string[] = [];
-    for (const base of [RUNS, join(RUNS, ".archive")]) {
+    for (const base of [store, join(store, ".archive")]) {
       if (!existsSync(base)) continue;
       for (const d of readdirSync(base)) {
         const p = join(base, d, "workflow-state.json");
@@ -238,113 +264,81 @@ describe("#338: driven against the corpus the threshold came from", () => {
     return out;
   }
 
-  test("the rule finds the population the threshold was set from", () => {
-    const files = stateFiles();
-    if (files.length === 0) {
-      // No local run history — a fresh clone or CI. Saying so beats a test
-      // that silently passes over an empty corpus, which is the shape this
-      // whole issue is about. What it says is that the store holds no RUN,
-      // not that the store does not exist.
-      //
-      // `expect(existsSync(RUNS)).toBe(false)` was the first spelling and it
-      // is an assertion about a path this suite does not own. `~/.rungate`
-      // is the documented fallback for `RUNGATE_WORK_DIR`, and a sibling
-      // case in the same shard exercises exactly that fallback — so on a CI
-      // runner the directory exists, holds no run, and this row went red
-      // having measured nothing about evidence portability.
-      //
-      // It is a SHARD-ORDER failure, which is the worst kind to inherit:
-      // `bun test --shard=n/4` splits the file list, so adding ANY test file
-      // anywhere in the tree moves one file across each boundary and can put
-      // a creator ahead of this reader for the first time
-      // (`.claude/rules/self-referential-tests.md`, Tier 1). It reddened on
-      // #1487, whose diff is three new files and no edit to this one.
-      //
-      // The property the first spelling was reaching for survives: a store
-      // holding RUNS but no readable state is a corpus that vanished, and
-      // that still fails. An empty or run-less store is a machine that has
-      // not run the harness, which is true of every CI runner.
-      // The replacement is NARROWER AND SOUND, over `.archive`.
-      //
-      // `expect(entries.length).toBe(0)` over the live store was the obvious
-      // repair and it is unsound for the same reason the first spelling was.
-      // Measured on the runner rather than argued: the report below ran on
-      // run 40056396854 and printed *"the store exists and holds 1
-      // entr(ies)"*, so the fallback leaves something under the store and a
-      // count assertion over it fires on a true-but-irrelevant fact, exactly
-      // as `existsSync` did.
-      //
-      // `.archive` cannot be reached that way — `lib/stale-cleanup.ts` is the
-      // only writer and it only ever moves a finished RUN there. So an
-      // `.archive` holding entries while `stateFiles()` found none is a
-      // corpus that vanished, which is the property the first spelling was
-      // reaching for. It scans bytes `stateFiles()` does not report — the
-      // entry list, not the state files — so it is not two empty collections
-      // compared.
-      //
-      // **It is on the ENTRY COUNT and never on the directory's existence**,
-      // and that is the whole of why this spelling is sound where the other
-      // two were not: `lib/stale-cleanup.ts` creates `.archive`
-      // unconditionally, so its presence proves nothing. Check that before
-      // simplifying this to an `existsSync` — it is the third time on this
-      // row that a true fact about a shared path has been read as a finding.
-      //
-      // ONE RESIDUAL, named rather than fixed. If anything ever archives a
-      // run DURING a suite, `.archive` gains an entry and this row is
-      // unsound again for the same reason twice over. The durable answer is
-      // for the case to scope to a store it owns — `RUNGATE_WORK_DIR`
-      // pointed at an `mkdtemp` — rather than to read a shared path at all.
-      // That was out of scope for the branch that found this (#1486/#1487).
-      const archive = join(RUNS, ".archive");
-      const archived = existsSync(archive)
-        ? readdirSync(archive).filter(d => !d.startsWith("."))
-        : [];
-      expect(
-        archived,
-        `${archive} holds ${archived.length} archived run(s) and not one carries a ` +
-          "workflow-state.json — the corpus did not fail to exist, it went missing",
-      ).toEqual([]);
+  /**
+   * The vanished-corpus reading: the store holds fewer readable states than
+   * the fixture wrote. Null when every run is there. A store with run
+   * directories and no state file at all is the limit case of the same thing.
+   */
+  function corpusLoss(store: string, expected: number): string | null {
+    const found = stateFiles(store).length;
+    if (found === expected) return null;
+    return (
+      `${store} holds ${found} workflow-state.json of the ${expected} the fixture wrote — ` +
+      "the corpus did not fail to exist, it went missing"
+    );
+  }
 
-      const entries = existsSync(RUNS)
-        ? readdirSync(RUNS).filter(d => !d.startsWith("."))
-        : [];
-      console.warn(
-        `#338 UNMEASURED: no run under ${RUNS} carries a workflow-state.json ` +
-          `(${existsSync(RUNS) ? `the store exists and holds ${entries.length} entr(ies): ${entries.join(", ") || "none"}` : "no run store on this machine"}). ` +
-          "The corpus-driven half of this case measured nothing here; the " +
-          "hand-written cases above still bind the rule.",
-      );
-      return;
+  function withStore<T>(runs: FixtureRun[], fn: (store: string) => T): T {
+    const store = mkdtempSync(join(tmpdir(), "ev-port-corpus-"));
+    try {
+      materialize(store, runs);
+      return fn(store);
+    } finally {
+      rmSync(store, { recursive: true, force: true });
     }
-    let withCommand = 0;
-    let offending = 0;
-    const runsHit = new Set<string>();
-    for (const f of files) {
-      let state: { acs?: unknown };
-      try {
-        state = JSON.parse(readFileSync(f, "utf-8"));
-      } catch {
-        continue;
+  }
+
+  test("the rule finds the population the threshold was set from", () => {
+    withStore(fixtureRuns, store => {
+      expect(corpusLoss(store, fixtureRuns.length)).toBeNull();
+      const files = stateFiles(store);
+      let withCommand = 0;
+      let offending = 0;
+      const runsHit = new Set<string>();
+      for (const f of files) {
+        // No try/catch: the store is ours, so unreadable JSON is a defect
+        // here, not a run to step over.
+        const state = JSON.parse(readFileSync(f, "utf-8")) as { acs: unknown[] };
+        for (const a of state.acs) {
+          const cmd = (a as { evidenceMethod?: { command?: unknown } })?.evidenceMethod?.command;
+          if (typeof cmd === "string" && cmd.trim() !== "") withCommand++;
+        }
+        const v = evidencePortabilityViolations(state.acs as Parameters<typeof evidencePortabilityViolations>[0]);
+        offending += v.length;
+        if (v.length > 0) runsHit.add(f);
       }
-      const acs = Array.isArray(state.acs) ? state.acs : [];
-      for (const a of acs) {
-        const cmd = (a as { evidenceMethod?: { command?: unknown } })?.evidenceMethod?.command;
-        if (typeof cmd === "string" && cmd.trim() !== "") withCommand++;
-      }
-      const v = evidencePortabilityViolations(acs);
-      offending += v.length;
-      if (v.length > 0) runsHit.add(f);
-    }
-    // Not an equality assertion: the corpus grows with every run. The claim
-    // is that the rule still discriminates — it fires on some real runs and
-    // not on most of them. A rule that fired on everything or nothing would
-    // fail one of these two bounds.
-    expect(withCommand, "no evidence commands in the local corpus").toBeGreaterThan(0);
-    expect(offending, "the rule no longer fires on any recorded run").toBeGreaterThan(0);
-    expect(
-      runsHit.size / files.length,
-      `fires on ${runsHit.size} of ${files.length} runs — measured at 11 of 82 when this shipped`,
-    ).toBeLessThan(0.5);
+      // The corpus is fixed, so the counts are exact: the 11.1% is 50 of 452.
+      expect(files.length).toBe(82);
+      expect(withCommand).toBe(452);
+      expect(offending).toBe(50);
+      expect(runsHit.size).toBe(11);
+      // And the claim the counts serve: the rule discriminates — it fires on
+      // some runs and not on most of them.
+      expect(
+        runsHit.size / files.length,
+        `fires on ${runsHit.size} of ${files.length} runs — measured at 11 of 82 when this shipped`,
+      ).toBeLessThan(0.5);
+    });
+  });
+
+  test("a run whose state file is gone reads as a vanished corpus", () => {
+    withStore(fixtureRuns, store => {
+      const files = stateFiles(store);
+      rmSync(files[0]);
+      const loss = corpusLoss(store, fixtureRuns.length);
+      expect(loss).not.toBeNull();
+      expect(loss).toContain(`holds ${fixtureRuns.length - 1} workflow-state.json of the ${fixtureRuns.length}`);
+      expect(loss).toContain("went missing");
+    });
+  });
+
+  test("run directories holding no state file read as a vanished corpus, not as an empty one", () => {
+    withStore(fixtureRuns, store => {
+      for (const f of stateFiles(store)) rmSync(f);
+      // The run directories are still there; only what they held is gone.
+      expect(readdirSync(join(store, ".archive")).length).toBeGreaterThan(0);
+      expect(corpusLoss(store, fixtureRuns.length)).toContain("holds 0 workflow-state.json");
+    });
   });
 
   test("a global regex cannot leak lastIndex between calls", () => {
@@ -370,5 +364,31 @@ describe("#338: driven against the corpus the threshold came from", () => {
       ac("AC-2", `cd ${HOME_PREFIX}`),
     ]);
     expect(v.length).toBe(2);
+  });
+});
+
+describe("#4745: the corpus case does not read the machine's live run store", () => {
+  test("it passes with HOME pointing at an archive of run-less entries", () => {
+    // The shape that failed on a laptop that runs the fleet: an `.archive`
+    // of 22 entries, none holding a workflow-state.json. The corpus case
+    // is run in a child with HOME there; before #4745 it read that archive
+    // and failed on it. Counting passes first: a `-t` that matches nothing
+    // reports zero failures.
+    const home = mkdtempSync(join(tmpdir(), "ev-port-home-"));
+    try {
+      for (let i = 0; i < 22; i++) mkdirSync(join(home, ".rungate", ".archive", `run-${i}`), { recursive: true });
+      const r = spawnSync(
+        "bun",
+        ["test", join(REPO, "test", "evidence-portability.test.ts"), "-t", "driven against the corpus"],
+        { cwd: REPO, encoding: "utf-8", env: { ...process.env, HOME: home }, timeout: 120_000 },
+      );
+      const output = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+      const pass = /^\s*(\d+) pass\s*$/m.exec(output);
+      expect(pass ? +pass[1] : 0, output).toBeGreaterThanOrEqual(3);
+      expect(output).toMatch(/^\s*0 fail\s*$/m);
+      expect(r.status).toBe(0);
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });
