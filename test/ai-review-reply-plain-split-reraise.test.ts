@@ -16,7 +16,7 @@
 
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -130,10 +130,15 @@ esac
 `;
     writeFileSync(join(dir, "gh"), stub);
     chmodSync(join(dir, "gh"), 0o755);
+    // #4768: the account is read from a checkout of the repository --repo names, so run from one of o/r.
+    const co = join(dir, "checkout");
+    mkdirSync(join(co, ".claude/rungate"), { recursive: true });
+    writeFileSync(join(co, ".claude/rungate/config.json"), JSON.stringify({ board: { pipelineAccount: PIPELINE } }));
+    for (const g of [["init", "-q"], ["remote", "add", "origin", "https://github.com/o/r.git"]]) spawnSync("git", ["-C", co, ...g]);
     const r = spawnSync(
       "bun",
       [join(ROOT, "scripts/ai-review-reply.ts"), "--repo", "o/r", "--pr", "7", "--thread", "T0", "--word", "Intentional", "--split", "4352", "--reason", "Decisions ruling", ...extra],
-      { cwd: ROOT, encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } },
+      { cwd: co, encoding: "utf8", env: { ...process.env, PATH: `${dir}:${process.env.PATH}` } },
     );
     const posts = existsSync(join(dir, "posts.log")) ? readFileSync(join(dir, "posts.log"), "utf8").trim().split("\n").length : 0;
     const body = existsSync(join(dir, "body.txt")) ? readFileSync(join(dir, "body.txt"), "utf8") : null;
