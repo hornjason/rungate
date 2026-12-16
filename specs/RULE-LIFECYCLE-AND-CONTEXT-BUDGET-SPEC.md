@@ -338,8 +338,9 @@ Retirement happens at the generator. A retired candidate is not emitted on the
 next run, so the rule stops being written. Nothing deletes a `.claude/rules/*.md`
 file, and a hand-edited one is preserved by #370 and is not the generator's to
 retire.
-- [ ] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
+- [x] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rule-retention-eval-disabled.test.ts "SC-1942: eval-gated retention is disabled, by import"
 
 ### Sources
 
