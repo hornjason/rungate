@@ -714,3 +714,21 @@ describe("#4728 round 6: a definition reads as its body only on the allow-list",
     expect(["none", "ambiguous"]).toContain(parseCloseTarget("f()\n{\nls\n}\nf", env).kind);
   });
 });
+
+describe("#4714: a comment's own text builds no close", () => {
+  const hook = (command: string) => parseCloseTarget(command, env, /gh\s+issue\s+comment/.test(command));
+  test("a comment's own text may hold a substitution and the word close", () => {
+    expect(hook(`gh issue comment 741 -R o/r --body "open and close rate at $(date -u +%H:%MZ)"`).kind).toBe("none");
+  });
+  test("a comment that says close, with no substitution, reads none", () => {
+    expect(hook(`gh issue comment 741 -R o/r --body "open and close rate"`).kind).toBe("none");
+  });
+  // Still caught: the same shapes with a real close in them.
+  test.each([
+    ["a close built inside a comment's substitution", `gh issue comment 5 --body "$(${CLOSE} 6 -R o/r)"`],
+    ["a comment, then a close of an unreadable number", `gh issue comment 5 --body ok && ${CLOSE} $(cat n) -R o/r`],
+    ["an unquoted heredoc whose text holds a close substitution", `cat <<EOF\n$(${CLOSE} 6 -R o/r)\nEOF`],
+  ])("%s is not none", (_label, command) => {
+    expect(hook(command).kind).not.toBe("none");
+  });
+});
