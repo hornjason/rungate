@@ -885,3 +885,246 @@ describe("#4716 round 4: the coarse rule (a print and a runner, or a print and a
     expect(parseCloseTarget(command, env).kind).toBe("none");
   });
 });
+
+describe("#4780: a quoted heredoc handed to a data sink or an interpreter builds no close", () => {
+  const hook = (command: string) => parseCloseTarget(command, env, /gh\s+issue\s+comment/.test(command));
+  const sub = "$(x) close";
+
+  // SC-1: a substitution spelled in a quoted heredoc is text, whichever quoted form opens it.
+  test.each([
+    ["cat, single-quoted tag", `cat > t.ts <<'EOF'\n${sub}\nEOF`],
+    ["cat, double-quoted tag", `cat > t.ts <<"EOF"\n${sub}\nEOF`],
+    ["cat, backslash tag", `cat > t.ts <<\\EOF\n${sub}\nEOF`],
+    ["cat appending a test body", `cat >> t.ts <<'EOF'\ndescribe("how the watch", () => {\n  ${sub}\n});\nEOF`],
+    ["tee", `tee t.ts <<'EOF'\n${sub}\nEOF`],
+    ["git commit -F -", `git commit -F - <<'EOF'\nfix the ${sub} rate\nEOF`],
+    ["git -C dir commit -F -", `git -C d commit -F - <<'EOF'\n${sub}\nEOF`],
+    ["a <<- tag", `cat > t.ts <<-'EOF'\n\t${sub}\n\tEOF`],
+    ["python3 -", `python3 - <<'EOF'\nprint('${sub}')\nEOF`],
+    ["a path-qualified python", `/usr/bin/python3 - <<'EOF'\nprint('${sub}')\nEOF`],
+    ["a quoted python", `"python3" - <<'EOF'\nprint('${sub}')\nEOF`],
+    ["node", `node - <<'EOF'\nconsole.log('${sub}')\nEOF`],
+    ["a quoted heredoc then a plain command", `cat > t.ts <<'EOF'\n${sub}\nEOF\nls`],
+  ])("%s reads none", (_label, command) => {
+    expect(hook(command).kind).toBe("none");
+  });
+
+  // SC-3: the two commands #4714 quotes, whole.
+  test("the first builder command, with a quoted python heredoc and a [ ] test, reads none", () => {
+    const command = [
+      `NEW=$(git -C ~/Projects/fleetglass show e9417880:test/steward/fleet-status.test.ts | sed -n '2351p'); OLD=$(git -C ~/Projects/fleetglass show e9417880^:test/steward/fleet-status.test.ts | sed -n '2351p'); KIT=$(sed -n '1868p' /tmp/fb204/wt/scripts/steward/fleet-status.test.ts); [ "$OLD" = "$KIT" ] && echo "kit LINE == plugin parent LINE"; python3 - "$NEW" <<'EOF'`,
+      `import sys`,
+      `p="/tmp/fb204/wt/scripts/steward/fleet-status.test.ts"`,
+      `L=open(p).read().split("\\n")`,
+      `assert L[1867].lstrip().startswith('const LINE = "CURRENCY rungate main will be red')`,
+      `L[1867]=sys.argv[1]`,
+      `open(p,"w").write("\\n".join(L))`,
+      `EOF`,
+      `git -C /tmp/fb204/wt diff --stat`,
+    ].join("\n");
+    expect(hook(command).kind).toBe("none");
+  });
+  test("the second builder command, with git show to files and a script written then run, reads none", () => {
+    const command = [
+      `git -C ~/Projects/fleetglass show e9417880:test/steward/fleet-status.test.ts > /tmp/fb204/plugin-new.test.ts; git -C ~/Projects/fleetglass show e9417880^:test/steward/fleet-status.test.ts > /tmp/fb204/plugin-old.test.ts; cat > /tmp/fb204/port_test.py <<'EOF'`,
+      `import sys`,
+      `p = sys.argv[1]`,
+      `new = open("/tmp/fb204/plugin-new.test.ts").read().split("\\n")[2350]`,
+      `L = open(p).read().split("\\n")`,
+      `assert L[1867] == old, "kit LINE differs from plugin parent"`,
+      `open(p, "w").write("\\n".join(L))`,
+      `print("test LINE ported")`,
+      `EOF`,
+      `python3 /tmp/fb204/port_test.py /tmp/fb204/wt/scripts/steward/fleet-status.test.ts && git -C /tmp/fb204/wt diff --stat`,
+    ].join("\n");
+    expect(hook(command).kind).toBe("none");
+  });
+
+  // The bracket word is a test, not a glob.
+  test.each([
+    ["[ ] test", `[ "$A" = "$B" ] && echo same`],
+    ["[[ ]] test", `[[ -f x ]] && echo yes`],
+    ["an if with a [ ] test", `if [ -f test/steward/$f.test.ts ]; then cp a b; fi`],
+  ])("a %s reads none", (_label, command) => {
+    expect(hook(command).kind).toBe("none");
+  });
+  test("a real glob head is still an expansion head", () => {
+    expect(hook(`printf 'gh iss%s close 5' ue | [a-z]h`).kind).not.toBe("none");
+  });
+
+  // SC-2: still caught.
+  const REAL = `${CLOSE} 6 -R o/r`;
+  test.each([
+    ["an unquoted heredoc holding a close substitution", `cat <<EOF\n$(${REAL})\nEOF`],
+    ["an unquoted tag on a sink with a redirect", `cat > f <<EOF\n$(${REAL})\nEOF`],
+    ["a quoted heredoc handed to bash", `bash <<'EOF'\n${REAL}\nEOF`],
+    ["a quoted heredoc handed to /bin/sh", `/bin/sh <<'EOF'\n${REAL}\nEOF`],
+    ["a quoted heredoc handed to ssh", `ssh host <<'EOF'\n${REAL}\nEOF`],
+    ["a quoted heredoc handed to an expansion head", `"$G" <<'EOF'\n${REAL}\nEOF`],
+    ["a quoted heredoc handed to a shell by a pipe", `cat <<'EOF' | sh\n${REAL}\nEOF`],
+    ["a quoted heredoc handed to an unlisted program", `mystery --run <<'EOF'\n${REAL}\nEOF`],
+    ["a quoted heredoc to a path-qualified interpreter naming a close", `/usr/bin/python3 - <<'EOF'\nimport subprocess\nsubprocess.run("${REAL}", shell=True)\nEOF`],
+    ["a quoted heredoc to a quoted interpreter naming a close", `"python3" - <<'EOF'\nimport os\nos.system("${REAL}")\nEOF`],
+    ["a close built from argv fragments in an interpreter body", `python3 - <<'EOF'\nimport subprocess\nsubprocess.run(["gh", "issue",\n  "close", "6", "-R", "o/r"])\nEOF`],
+    ["a close built from joined strings in an interpreter body", `python3 - <<'EOF'\nimport os\nos.system("gh iss" + "ue clo" + "se 6 -R o/r")\nEOF`],
+    ["a script written by a quoted heredoc then run", `cat > /tmp/x.sh <<'EOF'\n${REAL}\nEOF\nbash /tmp/x.sh`],
+    ["a script written by tee then run", `tee /tmp/x.sh <<'EOF'\n${REAL}\nEOF\nsh /tmp/x.sh`],
+    ["a mixed line: one heredoc dropped, one kept for bash", `cat <<'A'; bash <<'B'\n${sub}\nA\n${REAL}\nB`],
+  ])("%s is not none", (_label, command) => {
+    expect(hook(command).kind).not.toBe("none");
+  });
+  test("a close on a line after the heredoc reads as that close", () => {
+    expect(hook(`cat > t.ts <<'EOF'\nbody\nEOF\n${REAL}`)).toEqual(one("6", "o/r"));
+  });
+  test("a close in a comment-looking heredoc head reads as that close", () => {
+    expect(hook(`# <<'EOF'\n${REAL}\nEOF`)).toEqual(one("6", "o/r"));
+  });
+  test("a mixed line keeps the bash body's close as that close", () => {
+    expect(hook(`cat <<'A'; bash <<'B'\n${sub}\nA\n${REAL}\nB`)).toEqual(one("6", "o/r"));
+  });
+
+  // Review round 1 rows.
+  test.each([
+    ["two heredocs on one line", `cat <<'A' <<'B'\n${sub}\nA\n${sub}\nB`],
+    ["a stderr redirect before the heredoc", `python3 - 2>&1 <<'EOF'\n${sub}\nEOF`],
+    ["a >&2 redirect before the heredoc", `cat >&2 <<'EOF'\n${sub}\nEOF`],
+    ["a &> redirect before the heredoc", `cat &>f <<'EOF'\n${sub}\nEOF`],
+    ["a heredoc after $((1<<3))", `echo $((1<<3)); cat <<'EOF'\n${sub}\nEOF`],
+    ["a for loop's do", `for f in a; do cat > $f <<'EOF'\n${sub}\nEOF\ndone`],
+    ["env before the interpreter", `env A=1 python3 - <<'EOF'\n${sub}\nEOF`],
+    ["git --git-dir before commit", `git --git-dir d commit -F - <<'EOF'\n${sub}\nEOF`],
+    ["prose that squashes to a close", `cat > n.md <<'EOF'\nthe high issue closed by this ${sub}\nEOF`],
+  ])("%s reads none", (_label, command) => {
+    expect(hook(command).kind).toBe("none");
+  });
+  // Review round 1, blocking: a long body with `gh` and `issue` but no `close` is read in linear time.
+  test("a 20 KB runbook body reads none in well under a second", () => {
+    const body = Array.from({ length: 800 }, (_, i) => `gh issue view ${i} -R o/r`).join("\n");
+    const start = performance.now();
+    const read = hook(`cat > runbook.md <<'EOF'\n${body}\nEOF`);
+    expect(read.kind).toBe("none");
+    expect(performance.now() - start).toBeLessThan(500);
+  });
+  test.each([
+    ["a tag with text after its closing quote", `bash <<'EOF'x\n${REAL}\nEOFx`],
+    ["a heredoc line continued with a backslash", `cat <<'EOF' \\\n| bash\n${REAL}\nEOF`],
+    ["a heredoc inside an open substitution", `eval $(cat <<'EOF'\n${REAL}\nEOF\n)`],
+    ["an uppercase expansion head in a script body", `cat > r.sh <<'EOF'\n"$GH" issue close 6 -R o/r\nEOF\nGH=gh bash r.sh`],
+  ])("%s is not none", (_label, command) => {
+    expect(hook(command).kind).not.toBe("none");
+  });
+  test("a <<- heredoc to bash keeps its close", () => {
+    expect(hook(`bash <<-'EOF'\n\t${REAL}\n\tEOF`)).toEqual(one("6", "o/r"));
+  });
+  test("a close on a plain line before a dropped heredoc still reads as that close", () => {
+    expect(hook(`${REAL}\ncat > t.ts <<'EOF'\n$(x) close\nEOF`)).toEqual(one("6", "o/r"));
+  });
+});
+
+describe("#4794: a command that closes nothing reads none", () => {
+  // Rows read through the hook at 6d2ec9636. The test-command rows (the first group) were already answered by #4780; the echo, jq-loop and gh api rows fail without #4794.
+  test.each([
+    ["a [ test holding a quoted variable", `[ "$x" = y ]`],
+    ["a [ -n test", `[ -n "$x" ]`],
+    ["an unquoted [ test", `[ $x = y ]`],
+    ["a [[ test", `[[ "$x" = y ]]`],
+    ["an until loop on a [ test", `until [ "$s" = x ]; do sleep 9; done`],
+    ["an if on a [ -f test holding a variable path", `if [ -f test/$f.ts ]; then cp a b; fi`],
+    ["an if [ test with an echo in its body", `if [ "$x" = y ]; then echo a; fi`],
+    ["a [ test then an echo", `[ -f $f ] && echo y`],
+    ["a [ -n test then an echo", `[ -n "$x" ] && echo yes`],
+    ["a [ test holding a parameter expansion", `[ "\${s%% *}" = finished ]`],
+    ["an echo, then a shell running a file, as two commands", `echo hi; bash ./x.sh`],
+    ["an echo and a printf before a shell running a file", `echo hi; printf '%s\\n' yo; bash ./x.sh`],
+    ["an echo in an && list before a shell", `echo a && bash ./x.sh || echo b`],
+    ["a jq loop passing its variable to --arg and interpolating it", `for f in *.json; do jq -r --arg f "$f" '"\\($f) en=\\(.enabled)"' "$f"; done`],
+    ["the same loop followed by an echo and a tail", `for f in *.json; do jq -r --arg f "$f" '"\\($f) en=\\(.enabled)"' "$f"; done; echo ----; tail -15 watchdog.log`],
+    ["a loop passing a dollar-holding string and a variable to cat", `for f in a; do cat 'a $b' "$f"; done`],
+    ["a gh api read behind a nested substitution, then a loop of the same", "n=$(env -u GH_TOKEN gh api repos/o/r/issues/$(cat ~/.coord/line-log) --jq .comments); for p in 1 2; do env -u GH_TOKEN gh api \"repos/o/r/issues/$(cat ~/.coord/line-log)/comments?per_page=100&page=$p\" --jq '.[]'; done | jq -rs ."],
+    ["a gh api read in an assignment", "n=$(gh api repos/o/r/issues/$(cat x) --paginate --jq .comments)"],
+    // The kit worker brief's own line-cut forms (ops-132, #4794 comment 7780095969): perl's `print` and `$.` are no text builder and no expansion run by a shell.
+    ["the kit brief's perl line-cut form", `perl -ni -e 'print unless $. >= 120 && $. <= 140' src/pov.ts`],
+    ["the kit brief's perl line-move form", `perl -ne 'print if $. >= 120 && $. <= 140' src/a.ts >> src/b.ts`],
+    ["the kit brief's perl mutant form", `perl -pi -e 's/a/b/' src/pov.ts && bun test test/unit/pov.test.ts; git checkout -- src/pov.ts`],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  // Each of these closes, builds a close, or could: it stays refused or vetted as before.
+  test.each([
+    ["a [ test guarding a close with an unquoted expansion", `[ -n "$n" ] && ${CLOSE} "$n" -R o/r`],
+    ["a [ test beside a close spelled with an expansion", `[ x ] && gh iss$V close 5`],
+    ["an echoed close piped to bash", `echo "${CLOSE} 5" | bash`],
+    ["a print written to a file, then the file run", `echo "${CLOSE} 5" > x; sh x`],
+    ["a print written with &> then run", `echo gh issue c &> x; sh x`],
+    ["a printf -v variable run as the head", `printf -v L 'gh iss%s close 5' ue; $L`],
+    ["a group of prints piped to a shell", `{ echo gh; } | sh`],
+    ["a loop of prints piped to a shell", `for f in a; do echo $f; done | sh`],
+    ["a subshell of prints piped to a shell", `(echo hi; echo yo) | sh`],
+    ["a print piped with |& to a shell", `echo hi |& bash`],
+    ["a print in a heredoc fed to a shell", `cat <<EOF | sh\necho x\nEOF`],
+    ["a loop whose do runs an expansion head", `for f in a; do $G issue close 5 -R o/r; done`],
+    ["a loop whose do runs a spelled verb", `for f in a; do gh iss$V close 5; done`],
+    ["a loop whose do runs a variable verb behind sudo", `for f in a; do sudo gh issue $V 23; done`],
+    ["an assignment after then with an expansion verb", `if true; then X=1 gh issue $V 23; fi`],
+    ["a gh api PATCH closing an issue behind a substitution", `n=$(gh api repos/o/r/issues/$(cat x) -X PATCH -f state=closed)`],
+    ["a gh api with --method behind a substitution", `n=$(gh api repos/o/r/issues/$(cat x) --method=PATCH)`],
+    ["a gh api with a glued field flag", `n=$(gh api repos/o/r/issues/$(cat x) -fstate=closed)`],
+    ["a gh api with --input", `n=$(gh api repos/o/r/issues/$(cat x) --input -)`],
+    ["a gh api whose extra argument is an expansion", `n=$(gh api repos/o/r/issues/$(cat x) $F)`],
+    ["a gh api whose substitution holds a close", `n=$(gh api repos/o/r/issues/$(${CLOSE} 5 -R o/r))`],
+    ["a gh api whose substitution holds a spelled close", `n=$(gh api repos/o/r/issues/$(gh iss$V close 5))`],
+    ["a gh api piped to a close", `n=$(gh api repos/o/r/issues/$(cat x) | ${CLOSE} 5)`],
+    // ai-review round 2: a subshell closes mid-statement, an expansion head after `do`, a shell the runner list lacked.
+    ["a subshell whose paren ends a later statement, piped to sh", `(printf 'gh iss%s close 5' ue; cat) | sh`],
+    ["a subshell ending on true, piped to sh", `(printf 'gh iss%s close 5' ue; true) | sh`],
+    ["a subshell of an echo piped to a while-read loop", `(echo gh issue close 5; true) | while read c; do $c; done`],
+    ["a subshell ending on true, redirected, then the file run", `(printf 'gh iss%s close 5' ue; true) > /tmp/x; sh /tmp/x`],
+    ["an expansion wrapper after do", `for V in close; do $W gh issue $V 23; done`],
+    ["an echoed close piped to fish", `echo gh issu\\e close 5 | fish`],
+    // The pre-PR review's bypasses: each read none before the fix.
+    ["a printf whose single-quoted text ends in a backslash, piped to bash", `printf 'gh issue c%se 5 -R o/r #\\' los | bash #'`],
+    ["an echo of a trailing backslash piped to bash", `echo 'x\\' | bash #'`],
+    ["a printf with a quoted -v word", `printf '-v' L 'gh issue c%se 5 -R o/r' los; $L`],
+    ["a printf with a double-quoted -v word", `printf "-v" L 'gh issue c%se 5 -R o/r' los; $L`],
+    ["a printf with an expansion in the option position", `o=-v; printf $o L 'gh issue c%se 5 -R o/r' los; $L`],
+    ["a print inside a process substitution run by bash", `bash <(true; printf 'gh issue c%se 5 -R o/r\\n' los)`],
+    ["a print in a process substitution split by a newline", `source <(true\nprintf 'gh issue c%se 5 -R o/r\\n' los)`],
+    ["a print after an exec that pipes stdout into bash", `exec > >(bash); printf 'gh issue c%se 5 -R o/r\\n' los`],
+    ["a print after an exec redirected to a file later run", `exec >f; printf 'gh issue c%se 5 -R o/r\\n' los; exec >/dev/null; bash f`],
+    ["a gh api path holding a variable expansion beside a substitution", `F=' -X PATCH -f state=closed'; n=$(gh api repos/o/r/issues/$(echo 5)\${F})`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test("a [ test beside a close is still vetted as that close", () => {
+    expect(parseCloseTarget(`[ -f x ] && ${CLOSE} 5 -R o/r`, env)).toEqual(one("5", "o/r"));
+  });
+});
+
+// #4735: a call or close reached through a subshell, a substitution, a pipeline or a runner head reads as the close it spells.
+describe("#4735: a reach through a subshell, substitution, pipeline or runner head is never none", () => {
+  const V = ["clos", "e"].join("");
+  test.each([
+    ["a function called in an assignment's substitution", `V=${V}; f() { "$@"; }; x=$(f gh issue $V 5 --repo protected/y)`],
+    ["a function with a quoted verb called in a substitution", `f() { gh issue; }; X=$(f cl"o"se 5 --repo evil/x)`],
+    ["a function called inside a subshell", `f() { "$@"; }; V=${V}; (f gh issue $V 5 --repo o/r)`],
+    ["a pipeline into a stdin-reading shell", `printf 'gh iss%s ${V} 5' ue | sh`],
+    ["a close built in an idle substitution, run through a bare expansion", `L=$(printf 'gh iss%s ${V} 5 --repo o/r' ue); $L`],
+    ["a double-quoted runner head", `V=${V}; "eval" gh issue $V 5 --repo evil/x`],
+    ["a single-quoted runner head", `V=${V}; 'eval' gh issue $V 5 --repo evil/x`],
+    ["a quoted runner head after an assignment prefix", `V=${V}; A=1 "eval" gh issue $V 5 --repo evil/x`],
+    ["an unquoted eval head", `V=${V}; eval gh issue $V 5 --repo protected/y`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test.each([
+    ["a function that lists a directory", `f() { ls "$1"; }; f /tmp`],
+    ["a function that reads an issue's state", `f() { gh api repos/o/r/issues/$1 --jq .state; }; f 5`],
+    ["a quoted word that is no head", `echo "eval" gh issue view 5 --repo o/r`],
+    ["a quoted runner name as an argument", `grep "eval" notes.txt`],
+  ])("%s still reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+});

@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4802-nuc-w355",
+      "paths": [
+        ".gitignore",
+        "test/suite-verdict-binding.test.ts",
+        "test/record-build-commit.test.ts",
+        "test/tree-under-test.test.ts",
+        "test/bun-test-path-guard.test.ts"
+      ],
+      "issue": 4802
+    }
+  ]
+}

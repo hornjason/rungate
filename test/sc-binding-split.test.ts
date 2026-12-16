@@ -783,7 +783,11 @@ const UNCLAIMED_RATCHET = 150;
 // 265 -> 266 (#4763): SC-1942 ticked by `sync-sc-status --only SC-1942` — an import walk and a
 // planted eval reading showing retention reads no eval, which no registered pattern expresses;
 // test/rule-retention-eval-disabled.test.ts names it.
-const CLAIMED_UNBINDABLE = 266;
+// 266 -> 267 (#4791): SC-190 ticked by `sync-sc-status --only SC-190` — the list items of the
+// launch files (AGENTS.md, CLAUDE.md, unscoped rules) counting under 150 in this repository and a
+// generated consumer, which no registered pattern expresses;
+// test/always-loaded-instruction-count.test.ts names it.
+const CLAIMED_UNBINDABLE = 267;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

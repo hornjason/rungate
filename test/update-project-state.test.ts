@@ -1322,13 +1322,21 @@ describe("update-project-state: --new-session (#4092)", () => {
   const read = () => JSON.parse(readFileSync(join(t.root, "project-state.json"), "utf-8"));
   /** #4160: a `gh` that answers from files in the temp root, first on PATH, so the run never reaches GitHub. */
   const ghEnv = (): NodeJS.ProcessEnv => ({ ...process.env, PATH: `${join(t.root, "fakebin")}:${process.env.PATH}`, FAKE_GH_DIR: join(t.root, "fakegh") });
+  /** The committer date, as GitHub spells it (`Z`), of the first-parent commit on the fixture's origin/main that merged PR `pr`; null when none did. */
+  const committerDateOf = (pr: number): string | null => {
+    const lines = g.git("log", "--first-parent", "--format=%cI%x1f%s", "refs/remotes/origin/main").split("\n");
+    const hit = lines.find(l => new RegExp(`\\(#${pr}\\)\\s*$|^[^\\x1f]*\\x1fMerge pull request #${pr} `).test(l));
+    return hit === undefined ? null : new Date(hit.split("\x1f")[0]!).toISOString().replace(".000Z", "Z");
+  };
   /** What GitHub records PR `pr` closed: `closes` are this repository's issues, `other` another repository's. */
-  const fakePr = (pr: number, closes: number[], other: number[] = [], title?: string) => {
+  const fakePr = (pr: number, closes: number[], other: number[] = [], title?: string, mergedAt?: string | null) => {
     const refs = [
       ...closes.map(n => ({ number: n, url: `https://github.com/o/r/issues/${n}` })),
       ...other.map(n => ({ number: n, url: `https://github.com/o/other/issues/${n}` })),
     ];
-    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }) }));
+    // #4797: GitHub's mergedAt. Unless a case says otherwise it is the PR's commit's committer date; `null` leaves the field out (GitHub gave none).
+    const at = mergedAt === undefined ? committerDateOf(pr) : mergedAt;
+    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }), ...(at === null ? {} : { mergedAt: at }) }));
     // #4683: a closed issue is CLOSED on GitHub unless a case says otherwise with `fakeIssue`.
     for (const n of closes) if (!existsSync(join(t.root, "fakegh", `issue-${n}.json`))) fakeIssue(n, "CLOSED");
   };
@@ -1428,6 +1436,33 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(first, "the PR subject is free text that countViolations would read as a session count").not.toContain("Fix b");
     expect(first).toContain(`the last merge of ${yesterday()} is PR #101 at ${aPair()}`);
     expect(readFileSync(join(t.root, "PROJECT-STATE.md"), "utf-8"), "the markdown is rendered with the entry").toContain(`session 11 (${SESSION_PLACEHOLDER})`);
+  });
+
+  it("#4797: a merge's time is GitHub's mergedAt, not the commit's committer date, so a :59 commit lands in GitHub's minute", () => {
+    // Committer date hh:mm:59; GitHub's mergedAt is the next minute (#4639: 16:59:59Z vs 17:00:00Z).
+    landOnOrigin([["Late minute (#104)", C_AT() + 90 * MIN - 1000]]);
+    const mergedAt = new Date(C_AT() + 90 * MIN).toISOString().replace(".000Z", "Z");
+    fakePr(104, [], [], undefined, mergedAt);
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const merged: string = read().sessions[0].items.find((i: string) => i.startsWith("MERGED:"));
+    expect(merged, "GitHub's minute").toContain(`#104 ${pair(C_AT() + 90 * MIN, today, "03:00")}`);
+    expect(merged, "never the committer date's minute").not.toContain(pair(C_AT() + 90 * MIN - 60_000, today, "02:59"));
+  });
+
+  it("#4797: a PR whose mergedAt cannot be read is named as unread, never given the commit's date", () => {
+    fakePr(102, [55], [7], undefined, null);
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const s = read();
+    const merged: string = s.sessions[0].items.find((i: string) => i.startsWith("MERGED:"));
+    expect(merged).toContain("#102 (merge time unread)");
+    expect(merged, "the commit's date is not a fallback").not.toContain(bPair());
+    expect(merged, "the other PRs keep their times").toContain(`#103 ${cPair()}`);
+    const first: string = s.sessions[0].items.find((i: string) => i.startsWith("FIRST MERGE:"));
+    expect(first, "the unread PR is named by the clause, since the first timed merge is #103").toContain("#102");
+    expect(first).toContain("could not be read from GitHub");
+    expect(r.out, "the run's output says it too").toContain("#102");
   });
 
   it("when nothing has merged today yet, FIRST MERGE says so and still names the last merge of the day before", () => {

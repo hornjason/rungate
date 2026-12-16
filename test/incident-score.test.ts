@@ -417,9 +417,12 @@ function project(rows: IncidentCase[], payloads: Record<number, string>, baselin
   const root = tmp();
   mkdirSync(join(root, "evals/incident-cases"), { recursive: true });
   writeFileSync(join(root, "evals/incident-cases/cases.json"), JSON.stringify({ cases: rows }));
-  writeFileSync(join(root, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, incident: r.incident, where: r.where, fixKind: r.fixKind, commit: "c", authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }));
-  if (baseline !== null) writeFileSync(join(root, BASELINE_PATH), JSON.stringify(baseline));
   git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "cases");
+  const written = spawnSync("git", ["-C", root, "rev-parse", "HEAD"], { encoding: "utf-8" }).stdout.trim();
+  writeFileSync(join(root, "evals/incident-cases/confirmations.json"), JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, incident: r.incident, where: r.where, fixKind: r.fixKind, commit: written, authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }));
+  if (baseline !== null) writeFileSync(join(root, BASELINE_PATH), JSON.stringify(baseline));
   git(root, "add", "-A");
   git(root, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "base");
   const findings = join(root, "findings");

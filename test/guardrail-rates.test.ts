@@ -45,7 +45,7 @@ import {
   readIncidentRate,
   trendOf,
 } from "../lib/guardrail-rates";
-import { type IncidentCase } from "../lib/incident-cases";
+import { readIncidentCases, type IncidentCase } from "../lib/incident-cases";
 import { trusting } from "./helpers/incident-case-records";
 import { NOT_A_GIT_REPOSITORY, NO_MERGES_IN_WINDOW, REF_UNREAD, SHALLOW_HISTORY } from "../lib/revert-rate";
 import { EXIT_REFUSED } from "../scripts/guardrail-rates";
@@ -124,6 +124,22 @@ function row(over: Partial<IncidentCase>): IncidentCase {
 
 /** What GitHub says of the commit that wrote `confirmedBy: "hornjason"` on the fixture's case 3 / 4. */
 const RECORD = { causedBy: 3, fixedBy: 4, confirmedBy: "hornjason", incident: "the fixture's defect", where: ["lib/x.ts"], fixKind: "fix-forward", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" };
+
+/**
+ * Commits the case set, then its confirmation records (#4796). A record names
+ * the commit that wrote the row's `confirmedBy`, so it can only be written
+ * after that commit: a record whose `commit` is the placeholder "abc" is
+ * stamped with the case set's commit. Returns that commit and the tip.
+ */
+function commitCaseSet(dir: string, rows: unknown[], records: Record<string, unknown>[], date = "2026-02-05T12:00:00Z"): { wrote: string; tip: string } {
+  mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
+  writeFileSync(join(dir, "evals", "incident-cases", "cases.json"), JSON.stringify({ cases: rows }));
+  const wrote = commit(dir, "Record the case set", date);
+  if (records.length === 0) return { wrote, tip: wrote };
+  const stamped = records.map(r => (r.commit === "abc" ? { ...r, commit: wrote } : r));
+  writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations: stamped }));
+  return { wrote, tip: commit(dir, "Record the confirmations", date) };
+}
 
 const cases = (rows: IncidentCase[]) => trusting(JSON.stringify({ cases: rows }));
 const EMPTY_SET = cases([]);
@@ -362,13 +378,9 @@ describe("#3231 guardrail: whether either rate rose", () => {
 
   test("GR-20: the case set is read at the pinned commit, so an uncommitted edit does not move the reading", () => {
     const dir = fourMerges("cases-at-sha");
-    mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
     const casesFile = join(dir, "evals", "incident-cases", "cases.json");
-    writeFileSync(casesFile, JSON.stringify({ cases: [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })] }));
-    writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations: [RECORD] }));
     // Committed after the current window closes, so it is not one of its merges.
-    commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
-    const tip = git(dir, ["rev-parse", "HEAD"]);
+    const { tip } = commitCaseSet(dir, [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })], [RECORD]);
     writeFileSync(casesFile, JSON.stringify({ cases: [] }));
 
     const g = readGuardrail(dir, WINDOW);
@@ -380,19 +392,75 @@ describe("#3231 guardrail: whether either rate rose", () => {
 
   // #4559 (CRC-M1): the guardrail reads the set through the confirmation check,
   // against the records file at the SAME commit.
-  function pinned(label: string, confirmations: unknown | null): { dir: string; tip: string } {
+  function pinned(label: string, confirmations: Record<string, unknown>[] | null): { dir: string; tip: string } {
     const dir = fourMerges(label);
-    mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
-    writeFileSync(
-      join(dir, "evals", "incident-cases", "cases.json"),
-      JSON.stringify({ cases: [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })] }),
-    );
-    if (confirmations !== null) {
-      writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations }));
-    }
-    commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
-    return { dir, tip: git(dir, ["rev-parse", "HEAD"]) };
+    const { tip } = commitCaseSet(dir, [row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" })], confirmations ?? []);
+    return { dir, tip };
   }
+
+  // #4796 (CRC-M1): the pinned reading binds a confirmed row to the commit that
+  // last wrote its confirmedBy AT the pinned sha, as readIncidentCases does.
+  const CONFIRMED = row({ causedBy: 3, fixedBy: 4, confirmedBy: "hornjason" });
+  const OTHER = row({ causedBy: 1, fixedBy: 2, confirmedBy: null });
+  /** Clears the row's confirmedBy, then sets it again in a second commit that also writes `alongside`. Returns the tip. */
+  function reapplied(dir: string, alongside: IncidentCase): string {
+    const write = (rows: IncidentCase[], message: string): void => {
+      writeFileSync(join(dir, "evals", "incident-cases", "cases.json"), JSON.stringify({ cases: rows }));
+      git(dir, ["add", "-A"]);
+      git(dir, ["commit", "-q", "-m", message], "2026-02-06T12:00:00Z");
+    };
+    write([{ ...CONFIRMED, confirmedBy: null }, OTHER], "Clear the confirmation");
+    write([CONFIRMED, alongside], "Set it again");
+    return git(dir, ["rev-parse", "HEAD"]);
+  }
+
+  test("GR-24: a confirmed row last written by a commit that also edits another row reads REFUSED at the pinned commit, as readIncidentCases refuses it", () => {
+    const dir = fourMerges("cases-at-sha-wide-writer");
+    commitCaseSet(dir, [CONFIRMED, OTHER], [RECORD]);
+    reapplied(dir, { ...OTHER, incident: "slipped in beside the confirmation" });
+    const g = readGuardrail(dir, WINDOW);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain(CASE_SET_REFUSED);
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("changes more than that row's confirmedBy");
+    expect(g.incident.current.rate).toBeNull();
+    // The history read that produced the refusal is printed with the other commands, so the reading re-runs as printed.
+    expect(g.commands.some(c => c.includes(" log ") && c.includes("--format=%H%x09%P") && c.includes("evals/incident-cases/cases.json"))).toBe(true);
+    // The live reader on the same tree agrees.
+    const live = readIncidentCases(dir);
+    expect(live.reading).toBe("REFUSED");
+  }, CASE_TIMEOUT);
+
+  test("GR-24b: the same re-application that edits nothing else reads MEASURED, so GR-24's refusal is the binding and not the fixture", () => {
+    const dir = fourMerges("cases-at-sha-narrow-writer");
+    commitCaseSet(dir, [CONFIRMED, OTHER], [RECORD]);
+    reapplied(dir, OTHER);
+    const g = readGuardrail(dir, WINDOW);
+    expect(g.incident.current.reading).toBe("MEASURED");
+    expect(readIncidentCases(dir).reading).toBe("MEASURED");
+  }, CASE_TIMEOUT);
+
+  test("GR-24c: the writer is read at the pinned sha, so a later commit that clears the row does not move an earlier pin", () => {
+    const dir = fourMerges("cases-at-sha-pin-before-wide");
+    commitCaseSet(dir, [CONFIRMED, OTHER], [RECORD]);
+    const pin = reapplied(dir, OTHER);
+    writeFileSync(join(dir, "evals", "incident-cases", "cases.json"), JSON.stringify({ cases: [{ ...CONFIRMED, confirmedBy: null }, OTHER] }));
+    git(dir, ["add", "-A"]);
+    git(dir, ["commit", "-q", "-m", "Clear it later"], "2026-02-07T12:00:00Z");
+    const g = readGuardrail(dir, { ...WINDOW, ref: pin });
+    expect(g.incident.current.reading).toBe("MEASURED");
+  }, CASE_TIMEOUT);
+
+  test("GR-24d: history that cannot be read (a shallow clone) is UNMEASURED naming who last wrote the row, never a clean set", () => {
+    const origin = fourMerges("cases-at-sha-shallow-origin");
+    commitCaseSet(origin, [CONFIRMED, OTHER], [RECORD]);
+    const clone = scratchDir("cases-at-sha-shallow");
+    rmSync(clone, { recursive: true, force: true });
+    git(origin, ["clone", "-q", "--depth", "1", `file://${origin}`, clone]);
+    const g = readGuardrail(clone, WINDOW);
+    expect(g.incident.current.reading).toBe("UNMEASURED");
+    expect(g.incident.current.unmeasuredReasons.join(" ")).toContain("who last wrote a confirmed row could not be read");
+    expect(g.incident.current.rate).toBeNull();
+  }, CASE_TIMEOUT);
 
   test("GR-21: a confirmed row whose record does not prove it reads REFUSED at the pinned commit, so the rate is UNMEASURED", () => {
     const { dir, tip } = pinned("cases-at-sha-unproved", [{ ...RECORD, authorLogin: "rungate-bot" }]);
@@ -431,10 +499,7 @@ describe("#3231 guardrail: the command", () => {
 
   /** Commits the set after the current window closes: it is read at the commit, not the working tree. */
   function withCaseSet(dir: string, rows: IncidentCase[], records: unknown[] = []): void {
-    mkdirSync(join(dir, "evals", "incident-cases"), { recursive: true });
-    writeFileSync(join(dir, "evals", "incident-cases", "cases.json"), JSON.stringify({ cases: rows }));
-    if (records.length > 0) writeFileSync(join(dir, "evals", "incident-cases", "confirmations.json"), JSON.stringify({ confirmations: records }));
-    commit(dir, "Record the case set", "2026-02-05T12:00:00Z");
+    commitCaseSet(dir, rows, records as Record<string, unknown>[]);
   }
 
   test("GR-15: it is registered, and its script ships", () => {
