@@ -39,8 +39,8 @@
  * SIXTH of six. AC-2c is that row: four present paths and an absent one last.
  */
 
-import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -55,6 +55,51 @@ import { suitePathArguments } from "../lib/test-suite-lock";
 const ROOT = join(import.meta.dir, "..");
 const HOOK = join(ROOT, "hooks", "BunTestPathGuard.hook.ts");
 const DECIDER = join(ROOT, "lib", "bun-test-paths.ts");
+
+/**
+ * Remove every `zz-mutant-1544-*` and `zz-driver-1544-*` in lib/ (#4802).
+ *
+ * The mutant case below writes them beside the decider and removes them in a
+ * `finally`, which a killed run never reaches. `.gitignore` stops a leftover
+ * being committed; this sweep removes it before the file's first test.
+ */
+function sweepStaleMutants(): void {
+  const dir = join(ROOT, "lib");
+  for (const f of readdirSync(dir)) {
+    if ((f.startsWith("zz-mutant-1544-") || f.startsWith("zz-driver-1544-")) && f.endsWith(".ts")) {
+      rmSync(join(dir, f), { force: true });
+    }
+  }
+}
+
+/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
+const STALE_PROBE = join(ROOT, "lib", "zz-mutant-1544-stale-probe.ts");
+writeFileSync(STALE_PROBE, "// left by a killed run\n");
+
+beforeAll(() => {
+  sweepStaleMutants();
+});
+
+// Written at import, so removed even when every test is filtered out and no
+// beforeAll ran to sweep it. The sweep removes every file of this name shape,
+// so two runs in one checkout at once can delete each other's live mutant:
+// the other three files already share fixed names, and nobody runs two.
+afterAll(() => rmSync(STALE_PROBE, { force: true }));
+
+test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
+  expect(existsSync(STALE_PROBE), "a stale mutant from a killed run survived setup").toBe(false);
+  // A mutant this file writes mid-run must not show in `git status`.
+  const fresh = join(ROOT, "lib", `zz-mutant-1544-${process.pid}-fresh.ts`);
+  try {
+    writeFileSync(fresh, "// this run's mutant\n");
+    const gitStatus = spawnSync("git", ["-C", ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
+    const status = gitStatus.stdout;
+    expect(status.split("\n").filter(l => l.includes("zz-mutant-1544"))).toEqual([]);
+  } finally {
+    rmSync(fresh, { force: true });
+  }
+});
 
 /** A real, cheap, passing test file — the "present path" in every mixed case. */
 const PASSING = `import { expect, test } from "bun:test";

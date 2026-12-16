@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -45,6 +45,28 @@ let STATE = "";
 let MUTANT = "";
 /** Every mutant copy written into scripts/ by this file, cleaned in afterEach. */
 let MUTANTS: string[] = [];
+
+/**
+ * Remove every `.record-build-commit*.mutant.ts` in scripts/ (#4802).
+ *
+ * A run killed between the write and afterEach leaves its mutant in the tree,
+ * where `git add -A` commits it and the stray check below goes red.
+ * `.gitignore` stops the commit; this sweep removes the leftover, so that
+ * check reads only this run's files.
+ */
+function sweepStaleMutants(): void {
+  const dir = join(REPO_ROOT, "scripts");
+  for (const f of readdirSync(dir)) {
+    if (f.startsWith(".record-build-commit") && f.endsWith(".mutant.ts")) rmSync(join(dir, f), { force: true });
+  }
+}
+
+/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
+const STALE_PROBE = join(REPO_ROOT, "scripts", ".record-build-commit.stale-probe.mutant.ts");
+writeFileSync(STALE_PROBE, "// left by a killed run\n");
+// Written at import, so removed even when every test is filtered out and no
+// beforeEach ran to sweep it.
+afterAll(() => rmSync(STALE_PROBE, { force: true }));
 
 /**
  * A copy of the real script in scripts/ with one line changed, or a thrown
@@ -96,6 +118,7 @@ function baseState(extra: Record<string, unknown> = {}) {
 }
 
 beforeEach(() => {
+  sweepStaleMutants();
   DIR = mkdtempSync(join(tmpdir(), "record-build-commit-"));
   STATE = join(DIR, "workflow-state.json");
   writeFileSync(STATE, JSON.stringify(baseState(), null, 2));
@@ -352,6 +375,18 @@ describe("#166: refusals, each shown against a mutant that does not refuse", () 
   test("the positive control: a well-formed call is accepted", () => {
     // Without this, refusing everything satisfies every assertion above.
     expect(run(okArgs()).code).toBe(0);
+  });
+
+  test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
+    // STALE_PROBE was written at module load, before any hook ran, under a
+    // name this file's setup does not itself write. Only the sweep removes it.
+    expect(existsSync(STALE_PROBE), "a stale mutant from a killed run survived setup").toBe(false);
+    // This run's own mutant exists right now; it must not show in `git status`.
+    expect(existsSync(MUTANT)).toBe(true);
+    const gitStatus = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
+    expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
+    const status = gitStatus.stdout;
+    expect(status.split("\n").filter(l => l.includes(".record-build-commit"))).toEqual([]);
   });
 
   test("no mutant is left behind in scripts/", () => {
