@@ -202,12 +202,12 @@ export function parseArgs(argv: string[]): Args {
     if (!Number.isSafeInteger(splitIssue) || splitIssue < 1 || String(splitIssue) !== split) {
       return { error: `--split needs an issue number, got ${JSON.stringify(split)}` };
     }
-    if (canonical !== "Intentional") return { error: "--split goes with --word Intentional: a split leaves the finding for now, and that is what Intentional says" };
+    if (canonical !== "Intentional") return { error: `--split goes with --word Intentional: a split leaves the finding for now, and that is what Intentional says. ${PLAIN_FORM}` };
     if (parsed !== null) return { error: "--split and --population do not go together" };
     if (again) return { error: "--again does not go with --split: --split already takes an answered thread" };
   }
   if (key !== null) {
-    if (split === null) return { error: "--key goes with --split: it names which finding on a shared thread the split is for" };
+    if (split === null) return { error: `--key goes with --split: it names which finding on a shared thread the split is for. ${PLAIN_FORM}` };
     // A 12-hex digest, or a 1-based position. A twelve-digit position cannot be one: no thread holds that many findings.
     if (!FINDING_DIGEST_ARG.test(key) && !/^[1-9]\d{0,5}$/.test(key)) {
       return {
@@ -221,6 +221,15 @@ export function parseArgs(argv: string[]): Args {
 }
 
 const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
+
+/**
+ * #4792: what a shepherd who wants one finding of a shared thread answered `Fixed` needs to be told. The gate
+ * demotes a finding only on a `split to #N` reply, so `--key` has no Fixed form; a plain reply answers the thread.
+ */
+const PLAIN_FORM =
+  "To answer a shared thread Fixed, Wrong or Unimportant, drop --key and --split: one plain `--thread <id> --word Fixed --reason <text>` " +
+  "answers every finding on the thread (name the finding's digest in the reason if only one was fixed). " +
+  "A single finding is singled out only by `--split <N> --word Intentional --key <position|digest>`.";
 
 /** The reply's body: `<Word>: <reason>`, then the population line when given. */
 export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, digest?: string): string {
@@ -237,7 +246,8 @@ export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, 
 }
 
 function gh(args: string[]) {
-  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  // #4792: no update notice on stderr; every parse below reads stdout only, so a hint block never enters one.
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
 }
 
 function refuse(message: string): number {
@@ -312,6 +322,17 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   for (const e of open) {
     console.log(e.line);
     for (const line of choices(e.thread.id ?? null)) console.log(line);
+  }
+  // #4792: one row per finding key is printed above (the indented choices), so the count says how many threads
+  // owe a reply, the number `ai-review-answered` gives, and how many findings those rows are. Only when a thread
+  // holds more than one: a list of one-finding threads is its own count.
+  const keyCounts = open.map(e => Math.max(1, threadKeysFrom(e.thread.body).length));
+  if (keyCounts.some(n => n > 1)) {
+    const owes = open.filter(e => e.state === "owes").length;
+    console.log(
+      `ai-review-reply: ${owes} thread(s) owe a reply, ${open.length - owes} more open to resolve; ` +
+        `${keyCounts.reduce((a, b) => a + b, 0)} finding(s) across the listed threads.`,
+    );
   }
   if (open.length > 0) console.log(SPLIT_HINT);
   return uncovered === null ? 0 : refuse(uncovered);
@@ -570,17 +591,20 @@ function choiceLines(
   if (thread === undefined) return [`  choices UNMEASURED: thread ${threadId ?? "(no id)"} was not in the replies read`];
   // Without the pipeline account no reply can be told from a repeat-finding marker, so only a thread with no
   // reply at all has choices that are known: its body's keys.
-  if (account === null && thread.replies.length > 0) {
-    return [`  choices UNMEASURED: ${noAccount}`];
-  }
-  const found = findingChoices(thread, account ?? "");
+  // #4792: the body's own keys are known without the account, so they are listed, then the line says the
+  // repeat-finding keys are not: a thread's findings are never hidden behind one UNMEASURED line.
+  const unknownRepeats = account === null && thread.replies.length > 0;
+  const found = findingChoices(unknownRepeats ? { ...thread, replies: [] } : thread, account ?? "");
   // A thread whose own key does not reproduce is refused by `--split` whatever `--key` says: it offers no choice to list.
-  if ("reason" in found) return [];
-  if (found.choices.length < 2) return [];
-  return found.choices.map((k, i) => {
-    const words = found.targets[i]!.finding.summary.split(/\s+/).filter(Boolean).slice(0, 8).join(" ");
-    return `  ${i + 1}: ${findingId(k)}${words === "" ? "" : ` ${words}`}`;
-  });
+  if ("reason" in found) return unknownRepeats ? [`  choices UNMEASURED: ${noAccount}`] : [];
+  const rows =
+    found.choices.length < 2
+      ? []
+      : found.choices.map((k, i) => {
+          const words = found.targets[i]!.finding.summary.split(/\s+/).filter(Boolean).slice(0, 8).join(" ");
+          return `  ${i + 1}: ${findingId(k)}${words === "" ? "" : ` ${words}`}`;
+        });
+  return unknownRepeats ? [...rows, `  choices UNMEASURED: ${noAccount}`] : rows;
 }
 
 /**
