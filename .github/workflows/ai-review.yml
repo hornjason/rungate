@@ -1,4 +1,4 @@
-# generated-sha: fb10de13ab92b9d2
+# generated-sha: 5401d908b1024668
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -805,7 +805,7 @@ jobs:
               if type == "array" then bump else .rounds |= bump end' > "${doc}" 2>/dev/null \
             || ! write_next \
             || [ "$(wc -c < "${next}")" -gt 65536 ] \
-            || { [ "${split}" != yes ] && ! { tr -d '\r' < "${next}" | sed -n '/^```json$/,/^```$/p' | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
+            || { [ "${split}" != yes ] && ! { fo='```json'; fc='```'; tr -d '\r' < "${next}" | sed -n "/^$fo\$/,/^$fc\$/p" | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
             rm -f "${doc}" "${next}"; finish "this push could not be written onto round ${last_round}'s ledger entry, so this round runs in full."
           fi
           if ! jq -n --rawfile b "${next}" '{body: $b}' | curl -sS -f -X PATCH -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" --data-binary @- "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/comments/${cid}" >/dev/null 2>&1; then

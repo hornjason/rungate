@@ -4859,7 +4859,7 @@ if ! printf '%s' "@{fenced}" | jq -c --arg run "@{GITHUB_RUN_ID}" --argjson at "
     if type == "array" then bump else .rounds |= bump end' > "@{doc}" 2>/dev/null \
   || ! write_next \
   || [ "$(wc -c < "@{next}")" -gt @MAXBODY@ ] \
-  || { [ "@{split}" != yes ] && ! { tr -d '\r' < "@{next}" | sed -n '/^` + "```" + String.raw`json$/,/^` + "```" + String.raw`$/p' | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
+  || { [ "@{split}" != yes ] && ! { fo='` + "```" + String.raw`json'; fc='` + "```" + String.raw`'; tr -d '\r' < "@{next}" | sed -n "/^$fo\$/,/^$fc\$/p" | sed '1d;$d' | bun -e 'let ok = 1; try { const v = JSON.parse(require("fs").readFileSync(0, "utf8")); ok = v !== null && typeof v === "object" ? 0 : 1 } catch (e) { ok = 1 } process.exit(ok)' >/dev/null 2>&1; }; }; then
   # #4744: the rewritten body is read back before it is sent; a body whose JSON block does
   # not parse is not posted (a split ledger's last part holds only a piece of the document,
   # and the document it was cut from was just written by jq above).
