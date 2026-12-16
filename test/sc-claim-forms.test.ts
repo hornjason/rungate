@@ -91,6 +91,11 @@ describe("#360 SC-805: a citation is not credited", () => {
     ["a coverage verb in the previous sentence", " * covers and, for each one without, why. Works toward SC-9901; does not"],
     ["a coverage verb across a semicolon", "// covers the reading; SC-9901 is what it works toward"],
     ["a coverage verb before a question", "// what does it cover? SC-9901 is not it"],
+    // #4767, lifted from test/rule-lifecycle-spec.test.ts:187: the note a tick
+    // adds above the ticked list. It opens with the id it is about to tick, so
+    // as a `line` claim it made sync-sc-status run this file before the box
+    // was ticked, and refuse the tick.
+    ["a tick note", "    // SC-9901 joins them (#4762): a hand-edited rule file survives a re-scaffold"],
   ];
 
   test.each(CITATIONS)("%s", (_label, comment) => {

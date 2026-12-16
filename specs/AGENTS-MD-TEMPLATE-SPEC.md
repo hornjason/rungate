@@ -129,7 +129,8 @@ Not implemented yet — CLAUDE.md is sufficient while we're the only consumer.
 - [ ] SC-259: AGENTS.md template loaded from prompts/agents-md-template.md (behavioral)
 - [ ] SC-260: Scaffold fills template variables from project scan — template file has no scan logic (behavioral)
 - [x] SC-261: config/universal-rules.yaml exists
-- [ ] SC-262: Universal rules count under 16 — sigmoid collapse threshold (behavioral)
+- [x] SC-262: Universal rules count under 16 — sigmoid collapse threshold (behavioral)
+      proved-by: test/agents-md-rule-count.test.ts "SC-262: the universal rules count under 16"
 - [ ] SC-263: Re-scaffold on RunGate itself produces correct AGENTS.md with 0 warnings (behavioral)
 - [ ] SC-264: Fresh agent test — zero-context agent runs Phase 0 + Phase 1 using only scaffold output, navigability score tracked (behavioral)
 - [x] SC-268: Spec template prompts intent-based governs: at creation time — scaffold reads it deterministically, no LLM at scaffold time
