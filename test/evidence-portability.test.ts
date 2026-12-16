@@ -373,7 +373,9 @@ describe("#4745: the corpus case does not read the machine's live run store", ()
     // of 22 entries, none holding a workflow-state.json. The corpus case
     // is run in a child with HOME there; before #4745 it read that archive
     // and failed on it. Counting passes first: a `-t` that matches nothing
-    // reports zero failures.
+    // reports zero failures. The child's `-t` filter must keep NOT matching
+    // this describe's own name: a name containing "driven against the corpus"
+    // would make the child spawn a child of its own, without end.
     const home = mkdtempSync(join(tmpdir(), "ev-port-home-"));
     try {
       for (let i = 0; i < 22; i++) mkdirSync(join(home, ".rungate", ".archive", `run-${i}`), { recursive: true });
@@ -397,5 +399,5 @@ describe("#4745: the corpus case does not read the machine's live run store", ()
     } finally {
       rmSync(home, { recursive: true, force: true });
     }
-  });
+  }, 180_000);
 });
