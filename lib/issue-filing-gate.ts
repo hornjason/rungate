@@ -1549,13 +1549,28 @@ export interface RunReading {
  * reader, and `worktreeDiskIdentity` takes the same parameter for the same
  * reason — a gate whose default reader is a stub is the check that never
  * looked, so the default is asserted rather than assumed.
+ *
+ * **A session outside a checkout is its own run (#4756).** Every lane
+ * coordinator launches from a directory that is not a checkout, so the one
+ * shared bucket made one lane's filings spend every other lane's per-run
+ * cap: coord-ddb-91 was refused a release card at 24 of 24 that it had not
+ * spent. The bucket is now keyed by the session, `NON_CHECKOUT:<session id>`,
+ * read from `LEDGER_SESSION_ENV`. This does NOT reopen what FG-160 closed: the
+ * filer still cannot mint allowance by choosing a directory, and the
+ * ceiling that bounds the total is the repository budget (`budgetKeyFor`,
+ * ADR-038), which counts rows by their TARGET repository whatever run wrote
+ * them. A session id the filer sets itself buys a fresh PER-RUN allowance
+ * and nothing past the repository's. With no session id the shared bucket
+ * is unchanged, and `repo` stays `NON_CHECKOUT_RUN` either way.
  */
 export function runIdFor(
   projectRoot: string,
   read: (worktreePath: string) => RemoteReading = readWorktreeRemote,
+  env: Record<string, string | undefined> = process.env,
 ): RunReading {
+  const bucket = sessionBucket(env);
   const top = toplevel(projectRoot);
-  if (top === null) return { run: NON_CHECKOUT_RUN, repo: NON_CHECKOUT_RUN };
+  if (top === null) return { run: bucket, repo: NON_CHECKOUT_RUN };
   const remote = read(top);
   // **The read failing is not the same fact as there being no origin.**
   // `readWorktreeRemote` sets `error` for a timeout, a missing git and a
@@ -1569,8 +1584,19 @@ export function runIdFor(
   }
   // A checkout nobody can name is not a run. `git init` makes a toplevel in
   // one command; it does not make an origin.
-  if (!namesARepository(remote.url)) return { run: NON_CHECKOUT_RUN, repo: NON_CHECKOUT_RUN };
+  if (!namesARepository(remote.url)) return { run: bucket, repo: NON_CHECKOUT_RUN };
   return { run: top, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
+}
+
+/**
+ * The run for a directory that is not a checkout: `NON_CHECKOUT_RUN` alone
+ * when no session names itself, `NON_CHECKOUT:<session>` when one does. The
+ * id is reduced to a short safe token, so it cannot carry a separator the
+ * ledger or a path would read.
+ */
+function sessionBucket(env: Record<string, string | undefined>): string {
+  const token = (env[LEDGER_SESSION_ENV] ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
+  return token === "" ? NON_CHECKOUT_RUN : `${NON_CHECKOUT_RUN}:${token}`;
 }
 
 /**
@@ -5199,6 +5225,8 @@ export async function filingGate(
      * read can be driven — see `runIdFor`, where the default lives.
      */
     readRemote?: (worktreePath: string) => RemoteReading;
+    /** The environment `runIdFor` reads the session from (#4756). Injectable so a test names its own sessions. */
+    env?: Record<string, string | undefined>;
     /**
      * The merged plans, for the cap's second route (`lib/filing-plan.ts`).
      *
@@ -5457,7 +5485,7 @@ export async function filingGate(
   // directory that simply has no origin, which is an answer and buckets.
   // Without the split the timeout silently re-keys a real checkout into the
   // shared allowance, which is the denominator changing underneath the count.
-  const reading = runIdFor(root, options.readRemote);
+  const reading = runIdFor(root, options.readRemote, options.env);
   const run = reading.run ?? NON_CHECKOUT_RUN;
   const nowMs = Date.parse(at);
   // **Give back the intents whose issue never appeared, before anything is counted** (#4621).
