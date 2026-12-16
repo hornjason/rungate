@@ -516,6 +516,140 @@ describe("the ruling route lets a finding repeated on unchanged code through", (
   });
 });
 
+/**
+ * Covers CRC-N9 (CODE-REVIEW-CONVERGENCE-SPEC.md), the merge-base reading of
+ * ADR-052 Amendment A1 (#4786): a repeated finding whose enclosing function the
+ * diff edits is still main's code when its cited line lies outside every hunk of
+ * the merge-base..head diff and reads the same at both. Every blocking finding on
+ * the head must meet that reading, or the pull request keeps Decision 1's.
+ */
+describe("CRC-N9: the waiver reads a finding as main's code when the cited line is the same at the merge base and at the head", () => {
+  const URL = "https://github.com/hornjason/rungate/issues/4316#issuecomment-77";
+  const RULING = { issueNumber: 4316, body: "ruling: out of scope\nthe finding at lib/x.ts:6 goes to successor #501" };
+  const EDITED = SOURCE.replace("const b = 2;", "const b = 3;");
+  const HUNK_B = "diff --git a/lib/x.ts b/lib/x.ts\nindex 1..2 100644\n--- a/lib/x.ts\n+++ b/lib/x.ts\n@@ -7 +7 @@ export function buildReviewRunScript\n-  const b = 2;\n+  const b = 3;\n";
+  const same = () => [round("a1", 6, "first wording"), round("b2", 6, "second wording"), round("c3", 6, "third wording")];
+  /** The reviewer read the head's tree (m-*), the merge base is `mb`, the head is `hd`. */
+  const blobs = (head: string, mb: string) => (sha: string): string | null => (sha === "mb" ? mb : sha === "hd" || sha === "m-c3" ? head : SOURCE);
+  const widened = (o: Partial<WaiverInput> = {}, diffText: string | null = HUNK_B): WaiverInput =>
+    base({
+      rounds: same(),
+      prComments: [comment(`successor #501: lib/x.ts:6\nruling: ${URL}`)],
+      issue: n => (n === 501 ? quoting("lib/x.ts:6") : "missing"),
+      ruling: () => RULING,
+      readBlob: blobs(EDITED, SOURCE),
+      mergeBase: { base: "mb", head: "hd", diff: () => diffText },
+      ...o,
+    });
+
+  test("waives: the diff edits the function elsewhere, the cited line is outside every hunk and reads the same at both", () => {
+    const d = decideWaiver(widened());
+    expect(d.waive).toBe(true);
+  });
+
+  test("the same pull request without the merge-base reading refuses on the function it changed", () => {
+    const d = decideWaiver(widened({ mergeBase: undefined }));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("changed between");
+  });
+
+  test("a cited line a hunk changes refuses, even when its new text equals the base's", () => {
+    // The hunk rewrites line 6 to the same words after a whitespace edit: position decides, not text.
+    const spaced = SOURCE.replace("  const a = 1;", "  const a =  1;");
+    const diff = "@@ -6 +6 @@\n-  const a = 1;\n+  const a =  1;\n";
+    const d = decideWaiver(widened({ readBlob: blobs(spaced, SOURCE) }, diff));
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("main's code");
+  });
+
+  test("hunks above the cited line shift it: the base line is the head line less their net length", () => {
+    const head = `// a\n// b\n${EDITED}`;
+    // two lines added at the top of the file; the finding cites line 8 of the head, which is line 6 at the base
+    const rounds = same().map(r => ({ ...r, findings: [finding(8, "x")] }));
+    const top = "@@ -0,0 +1,2 @@\n+// a\n+// b\n";
+    const edit = "@@ -7 +9 @@ export function buildReviewRunScript\n-  const b = 2;\n+  const b = 3;\n";
+    const readBlob = (sha: string): string | null => (sha === "mb" ? SOURCE : sha === "hd" || sha === "m-c3" ? head : `// a\n// b\n${SOURCE}`);
+    const input = widened({ rounds, readBlob, prComments: [comment(`successor #501: lib/x.ts:8\nruling: ${URL}`)], issue: () => quoting("lib/x.ts:8"), ruling: () => ({ ...RULING, body: "ruling: out of scope\n#501" }) }, `${top}${edit}`);
+    expect(decideWaiver(input).waive).toBe(true);
+    // the same diff with the shift read wrong (no hunk above) maps line 8 to a base line holding other text
+    const noTop = widened({ rounds, readBlob, prComments: input.prComments, issue: input.issue, ruling: input.ruling }, edit);
+    expect(decideWaiver(noTop)).toMatchObject({ waive: false, failed: "b" });
+  });
+
+  test("a line the diff maps to different text refuses: the mapping is checked, not trusted", () => {
+    const lying = widened({ readBlob: blobs(EDITED, SOURCE.replace("const a = 1;", "const a = 9;")) });
+    const d = decideWaiver(lying);
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("main's code");
+  });
+
+  test("one finding in changed code keeps the whole pull request blocked", () => {
+    // the last round also blocks at line 7, which the hunk rewrites: not main's code
+    const rounds = same();
+    rounds[2] = { ...rounds[2], findings: [finding(6, "third wording"), finding(7, "a new one")] };
+    const d = decideWaiver(
+      widened({ rounds, prComments: [comment(`successor #501: lib/x.ts:6\nsuccessor #502: lib/x.ts:7\nruling: ${URL}`)], issue: n => (n === 501 ? quoting("lib/x.ts:6") : n === 502 ? quoting("lib/x.ts:7") : "missing") }),
+    );
+    expect(d).toMatchObject({ waive: false, failed: "b" });
+    expect(reason(d)).toContain("lib/x.ts:7");
+  });
+
+  test("refuses when the diff, a blob or the head cannot be read", () => {
+    for (const [what, o] of [
+      ["the diff", widened({}, null)],
+      ["the merge-base blob", widened({ readBlob: (sha: string) => (sha === "mb" ? null : sha === "hd" || sha === "m-c3" ? EDITED : SOURCE) })],
+      ["the head blob", widened({ readBlob: (sha: string) => (sha === "hd" ? null : sha === "m-c3" ? EDITED : sha === "mb" ? SOURCE : SOURCE) })],
+    ] as const) {
+      const d = decideWaiver(o);
+      expect(d, what).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d), what).toContain("UNMEASURED");
+    }
+  });
+
+  test("refuses a diff it cannot map: binary, mode-only, an added or deleted file, a rename, an unparseable hunk header", () => {
+    const shapes: Record<string, string> = {
+      binary: "Binary files a/lib/x.ts and b/lib/x.ts differ\n",
+      mode: "old mode 100644\nnew mode 100755\n",
+      added: "new file mode 100644\n--- /dev/null\n+++ b/lib/x.ts\n@@ -0,0 +1,9 @@\n+x\n",
+      deleted: "deleted file mode 100644\n--- a/lib/x.ts\n+++ /dev/null\n@@ -1,9 +0,0 @@\n-x\n",
+      renamed: "rename from lib/y.ts\nrename to lib/x.ts\n",
+      garbled: "@@ nonsense @@\n",
+    };
+    for (const [name, diff] of Object.entries(shapes)) {
+      const d = decideWaiver(widened({}, diff));
+      expect(d, name).toMatchObject({ waive: false, failed: "b" });
+      expect(reason(d), name).toContain("main's code");
+    }
+  });
+
+  test("a file whose lines end in CRLF at either commit refuses", () => {
+    const crlf = (s: string) => s.replace(/\n/g, "\r\n");
+    expect(decideWaiver(widened({ readBlob: blobs(crlf(EDITED), SOURCE) })).waive).toBe(false);
+    expect(decideWaiver(widened({ readBlob: blobs(EDITED, crlf(SOURCE)) })).waive).toBe(false);
+  });
+
+  test("a critical finding, a kind off the list and a third waiver in 24 hours still refuse on this reading", () => {
+    const crit = same().map(r => ({ ...r, findings: [finding(6, "x", { severity: "critical" })] }));
+    expect(decideWaiver(widened({ rounds: crit }))).toMatchObject({ waive: false, failed: "b" });
+    const off = same().map(r => ({ ...r, findings: [finding(6, "x", { defectClass: "secret-exposure" })] }));
+    expect(decideWaiver(widened({ rounds: off }))).toMatchObject({ waive: false, failed: "b" });
+    const m = (issueNumber: number) => ({ body: AI_REVIEW_WAIVER_MARKER, createdAt: "2026-12-09T01:00:00Z", issueNumber });
+    expect(decideWaiver(widened({ repoMarkerComments: [m(1), m(2)] }))).toMatchObject({ waive: false, failed: "e" });
+  });
+
+  test("the ruling is still needed: no ruling link refuses on this reading too", () => {
+    const d = decideWaiver(widened({ prComments: [comment("successor #501: lib/x.ts:6")] }));
+    expect(d).toMatchObject({ waive: false, failed: "c" });
+    expect(reason(d)).toContain("links no ruling");
+  });
+
+  test("the reading only rescues a repeat: a plain loop on a function the diff edits is unaffected", () => {
+    // 3 different findings (no repeat), no ruling route: condition a/b behave as before with mergeBase supplied
+    const d = decideWaiver(base({ readBlob: blobs(EDITED, SOURCE), mergeBase: { base: "mb", head: "hd", diff: () => HUNK_B } }));
+    expect(d.waive).toBe(true);
+  });
+});
+
 describe("functionAt (the span scanner)", () => {
   const at = (src: string, line: number, file = "lib/x.ts") => functionAt(file, src, line);
 
