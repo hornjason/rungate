@@ -474,7 +474,10 @@ describe("AC-1 (#1242, #1571): a waived review passes, and an armed one is held 
     // Under its OWN title — a reading reported as itself, not a failed action.
     expect(step.err).toContain(`::error title=${waiverDisarmReading.armed}`);
     expect(step.err).not.toContain(AI_REVIEW_DISARM_FAILED_TITLE);
-    expect(gh.calls(), "it read once and asked for nothing else").toEqual([expect.stringMatching(/^pr view /)]);
+    expect(gh.calls(), "it read the pull request and its comments, and asked for nothing else (the land route reads no tip with no base branch)").toEqual([
+      expect.stringMatching(/^pr view /),
+      expect.stringMatching(/^api --paginate .*\/comments/),
+    ]);
   });
 
   test("AC-1e (CRC-F6): the same chain with nothing armed is green, and says so", () => {
@@ -910,10 +913,11 @@ function prePathHardeningMutant(): string {
 
   // Counted AFTER the resolution block is gone, so the number is the CALL
   // SITES and not those plus the three readings of the same variable. One:
-  // the `pr view` read — since #1571 the step never calls anything else.
+  // the `pr view` read, and the two reads of the land route (main's tip and the
+  // comments, CRC-N9); since #1571 the step never calls anything else.
   const calls = occurrences(stripped, callSite);
-  if (calls !== 1) {
-    throw new Error(`could not build the mutant: the CLI call site appears ${calls} times, want 1`);
+  if (calls !== 3) {
+    throw new Error(`could not build the mutant: the CLI call site appears ${calls} times, want 3`);
   }
   return stripped.split(callSite).join(AI_REVIEW_DISARM_CLI);
 }
@@ -935,8 +939,9 @@ describe("AC-7 (#1428): the disarm does not resolve its tool from the reviewer's
     // BOTH halves. "The plant did not run" is also what a step that found no
     // CLI at all would leave behind, and a repair that hardcodes PATH would
     // satisfy it while running some third binary. The pre-resolved stub
-    // having taken the one read is the positive half.
-    expect(gh.calls().length, "the pre-resolved CLI was not the one driven").toBe(1);
+    // having taken the arming read and the land route's comments read (no base
+    // branch here, so no tip read; CRC-N9) is the positive half.
+    expect(gh.calls().length, "the pre-resolved CLI was not the one driven").toBe(2);
   });
 
   test("AC-7b: the control — the pre-#1428 script DOES run the plant", () => {
