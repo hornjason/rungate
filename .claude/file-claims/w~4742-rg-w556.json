@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4742-rg-w556",
+      "paths": [
+        "test/package-board.test.ts"
+      ],
+      "issue": 4742
+    }
+  ]
+}
