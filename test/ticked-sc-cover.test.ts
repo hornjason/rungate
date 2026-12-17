@@ -28,6 +28,7 @@ import { scScanTestTimeout } from "./helpers/sc-scan-budget";
 import {
   isSuperseded,
   ratchetViolations,
+  splitUnmatchedChecked,
   uncoveredBySpec,
   uncoveredTickedScs,
 } from "../lib/sc-cover";
@@ -210,11 +211,32 @@ describe("SC-892: the four kinds of cover are distinguished, not conflated", () 
         "a proved-by that is not `run <date> <command>` is not a run proof",
       ).toContain("SC-9001");
       expect(
-        census(frame + line.replace("[x]", "[ ]") + "      proved-by: run 2026-12-17 bun x\n"),
-        "an unticked box is not in the census at all, so it stays out of it",
-      ).not.toContain("SC-9001");
+        census(frame + line.replace("needs: run", "needs: test") + "      proved-by: run 2026-12-17 bun x\n"),
+        "a `needs: test` criterion with a run-shaped line is not run-proved, so it stays owed a test",
+      ).toContain("SC-9001");
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("splitUnmatchedChecked skips a run-proved tick and holds the same tick without the proof (#4710)", () => {
+    const root = mkdtempSync(join(tmpdir(), "rungate-run-proof-split-"));
+    try {
+      mkdirSync(join(root, "specs"), { recursive: true });
+      const frame = "---\ndoc-type: spec\ntestable: true\ngoverns: planted\n---\n\n# Planted\n\n## Success Criteria\n\n";
+      const line = "- [x] SC-9002: The runner refuses, and says which of two things happened\n      needs: run\n";
+      const split = (spec: string) => {
+        writeFileSync(join(root, "specs", "PLANTED-SPEC.md"), spec);
+        const s = splitUnmatchedChecked({ projectRoot: root, claimed: new Set(), scopedKey });
+        return [...s.unclaimed, ...s.claimed].map(u => u.id);
+      };
+      expect(split(frame + line), "the control: no proof, so the split must hold it").toContain("SC-9002");
+      expect(
+        split(frame + line + "      proved-by: run 2026-12-17 bun scripts/pre-pr-evidence-reading.ts --criterion X\n"),
+        "a run proof is cover",
+      ).not.toContain("SC-9002");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
     }
   });
 });

@@ -57,8 +57,10 @@ export interface UncoveredSc {
 /**
  * The `specFile::id` of every ticked criterion whose `proved-by:` line is a run proof
  * (`run <date> <command>`, ADR-046), the fifth way a tick can be honest: a command ran and
- * a dated reading anyone can re-take is the proof, so no test is owed. Only the recorder
- * writes one, and `audit-spec-evidence` refuses one whose criterion text moved since.
+ * a dated reading anyone can re-take is the proof, so no test is owed. This reads the
+ * line's shape only (`needs: run`, a ticked box, `run <date> <command>`): it cannot tell
+ * who wrote it. What stops a hand-written one is `audit-spec-evidence`, which refuses a
+ * run proof whose criterion text moved since the recorder fingerprinted it.
  */
 export function runProvedKeys(
   specsDir: string,
@@ -67,7 +69,7 @@ export function runProvedKeys(
   const out = new Set<string>();
   for (const { file, content } of readSpecs(specsDir)) {
     for (const c of parseCriteria(content)) {
-      if (c.ticked && c.provedBy !== null && /^run\s+\d{4}-\d{2}-\d{2}\s+\S/.test(c.provedBy)) out.add(scopedKey(file, c.id));
+      if (c.ticked && c.needs?.trim() === "run" && c.provedBy !== null &&/^run\s+\d{4}-\d{2}-\d{2}\s+\S/.test(c.provedBy)) out.add(scopedKey(file, c.id));
     }
   }
   return out;

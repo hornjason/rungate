@@ -5,7 +5,10 @@
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         "lib/pre-pr-evidence-reading.ts",
-        "test/pre-pr-evidence-reading.test.ts"
+        "test/pre-pr-evidence-reading.test.ts",
+        "lib/sc-cover.ts",
+        "test/ticked-sc-cover.test.ts",
+        "test/code-review-convergence-spec.test.ts"
       ],
       "issue": 4710
     }
