@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4080-nuc-w362",
+      "paths": [
+        "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"
+      ],
+      "issue": 4080
+    }
+  ]
+}
