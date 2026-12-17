@@ -416,10 +416,12 @@ check proving it can fail against this file and not against a fixture.
 - [ ] CRC-A1: The agent is given something runnable and must show the output, not assert completion.
       needs: run
       placement: Phase 4
-- [ ] CRC-A2: A fresh-context subagent reviews the diff before the PR opens.
+- [x] CRC-A2: A fresh-context subagent reviews the diff before the PR opens.
       needs: run
       placement: Phase 4
       caveats: observed over ONE saved window (32 owing merged pull requests, 2026-12-03T02:00:00Z to 10:00:00Z, a single author); every section is text that author wrote, so the reading cannot show the reviewer was a fresh agent; one section (#3481) is not a pre-PR review and is excluded by number; the page is a checked-in file, so a hand-written one would pass the same reads
+      proved-by: run 2026-12-17 bun scripts/pre-pr-evidence-reading.ts --criterion CRC-A2 --since 2026-12-16T06:04:02Z --until 2026-12-16T23:22:39Z --limit 300
+      fingerprint: 53b69039
 - [x] CRC-A3: `CLAUDE.md` is short, states stack/conventions/goals/non-goals, and points elsewhere for detail.
       needs: test
       placement: Phase 4
