@@ -189,6 +189,34 @@ describe("SC-892: the four kinds of cover are distinguished, not conflated", () 
     expect(withClaims.length, "the claim set was never consulted")
       .toBeLessThan(withoutClaims.length);
   });
+
+  test("a ticked criterion carrying a recorded run proof is covered; the same line without it is not (#4710)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-run-proof-cover-"));
+    try {
+      const line = "- [x] SC-9001: A planted criterion no test names and no matcher reads.\n      needs: run\n";
+      const census = (spec: string) => {
+        writeFileSync(join(dir, "PLANTED-SPEC.md"), spec);
+        return uncoveredTickedScs({ specsDir: dir, projectRoot: REPO, claimed: new Set(), scopedKey })
+          .map(u => u.id);
+      };
+      const frame = "---\ndoc-type: spec\ntestable: true\ngoverns: planted\n---\n\n## Success Criteria\n\n";
+      expect(census(frame + line), "the control: no proof, so the census must hold it").toContain("SC-9001");
+      expect(
+        census(frame + line + "      proved-by: run 2026-12-17 bun scripts/pre-pr-evidence-reading.ts --criterion X\n"),
+        "a run proof is cover",
+      ).not.toContain("SC-9001");
+      expect(
+        census(frame + line + "      proved-by: run no date here\n"),
+        "a proved-by that is not `run <date> <command>` is not a run proof",
+      ).toContain("SC-9001");
+      expect(
+        census(frame + line.replace("[x]", "[ ]") + "      proved-by: run 2026-12-17 bun x\n"),
+        "an unticked box is not in the census at all, so it stays out of it",
+      ).not.toContain("SC-9001");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("SC-893 of GITHUB-API-MIGRATION-SPEC.md: gh never reaches a subprocess", () => {

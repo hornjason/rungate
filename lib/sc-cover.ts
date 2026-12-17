@@ -15,7 +15,7 @@
  * behavioural exemption, no supersession. That is the number this module
  * exists to stop growing.
  *
- * ## Four ways a tick can be honest, and they are not interchangeable
+ * ## Five ways a tick can be honest, and they are not interchangeable
  *
  *   claim        a test file declares the id in a comment or a title
  *                (`.claude/rules/claiming-sc-coverage.md` owns the forms)
@@ -45,12 +45,32 @@ import { readdirSync, readFileSync } from "fs";
 import { join } from "path";
 
 import { collectTestableSpecs, isBehavioralSC, matchPattern, planSCTests } from "./conformity";
+import { parseCriteria } from "./spec-evidence";
 import { buildScRegistry, isTemplateSpec, parseScDeclarations, type ScDeclaration } from "./sc-ids";
 
 export interface UncoveredSc {
   id: string;
   specFile: string;
   statement: string;
+}
+
+/**
+ * The `specFile::id` of every ticked criterion whose `proved-by:` line is a run proof
+ * (`run <date> <command>`, ADR-046), the fifth way a tick can be honest: a command ran and
+ * a dated reading anyone can re-take is the proof, so no test is owed. Only the recorder
+ * writes one, and `audit-spec-evidence` refuses one whose criterion text moved since.
+ */
+export function runProvedKeys(
+  specsDir: string,
+  scopedKey: (specFile: string, id: string) => string,
+): Set<string> {
+  const out = new Set<string>();
+  for (const { file, content } of readSpecs(specsDir)) {
+    for (const c of parseCriteria(content)) {
+      if (c.ticked && c.provedBy !== null && /^run\s+\d{4}-\d{2}-\d{2}\s+\S/.test(c.provedBy)) out.add(scopedKey(file, c.id));
+    }
+  }
+  return out;
 }
 
 /** A tick that is a pointer rather than a proof. */
@@ -79,12 +99,14 @@ export function uncoveredTickedScs(opts: {
 }): UncoveredSc[] {
   const { specsDir, projectRoot, claimed, scopedKey } = opts;
   const out: UncoveredSc[] = [];
+  const runProved = runProvedKeys(specsDir, scopedKey);
 
   for (const { file, content } of readSpecs(specsDir)) {
     if (isTemplateSpec(file)) continue;
     for (const d of parseScDeclarations(content, file) as ScDeclaration[]) {
       if (!d.checked) continue;
       if (claimed.has(scopedKey(d.specFile, d.id))) continue;
+      if (runProved.has(scopedKey(d.specFile, d.id))) continue;
       if (isSuperseded(d.statement)) continue;
       if (isBehavioralSC(d as never)) continue;
 
@@ -189,11 +211,13 @@ export function splitUnmatchedChecked(opts: {
 }): UnmatchedSplit {
   const { projectRoot, claimed, scopedKey } = opts;
   const out: UnmatchedSplit = { unclaimed: [], claimed: [] };
+  const runProved = runProvedKeys(join(projectRoot, "specs"), scopedKey);
 
   for (const [specFile, meta] of collectTestableSpecs(projectRoot)) {
     for (const entry of planSCTests(meta.scs)) {
       if (entry.kind !== "unmatched") continue;
       if (isSuperseded(entry.sc.statement)) continue;
+      if (runProved.has(scopedKey(specFile, entry.sc.id))) continue;
       const row = { id: entry.sc.id, specFile, statement: entry.sc.statement };
       if (claimed.has(scopedKey(specFile, entry.sc.id))) out.claimed.push(row);
       else out.unclaimed.push(row);

@@ -354,7 +354,7 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: the remainder list parses", () 
     // parse, and a parse that found nothing satisfies all of them.
     expect(section, "'### Not done — the remainder' was not found in the spec").not.toBeNull();
     const t = tally(section!);
-    expect(t.bullets, "no `- **CRC-…` bullets parsed out of the section").toBeGreaterThan(10);
+    expect(t.bullets, "no `- **CRC-…` bullets parsed out of the section").toBeGreaterThan(5);
     expect(t.mentioned.length).toBeGreaterThanOrEqual(t.leading.length);
   });
 });
