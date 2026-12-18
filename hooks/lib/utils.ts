@@ -782,9 +782,25 @@ const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "d
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
 function runsItsArguments(words: ShellWord[]): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
+  if (runsAScriptFile(words)) return false;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
 }
 
+
+/**
+ * #4821: `bash post.sh o/r "$(cat log)" body.md` runs the file `post.sh` and hands it three arguments: the script
+ * reads them as data, and no argument is a command line. That holds for a plain shell with a literal script
+ * operand and no `-c`, `-s` or other runner word: any of those, and the command is read as before.
+ */
+function runsAScriptFile(words: ShellWord[]): boolean {
+  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
+  const head = words[h];
+  if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
+  const rest = words.slice(h + 1);
+  if (rest.some(w => /^-[a-zA-Z]*[cs]|^--(?:command|rcfile|init-file)/.test(w.text) || RUNNERS.has(baseOf(w)) && !w.meta)) return false;
+  const script = scriptOperand(rest);
+  return !!script && (!script.meta || homePath(script.text)) && !/^[-+]/.test(script.text) && rest.indexOf(script) === rest.findIndex(w => !/^-/.test(w.text));
+}
 
 /**
  * The words of a simple command that are the command itself (#4662). The
@@ -1115,7 +1131,7 @@ type StmtWords = { words: ShellWord[]; head: ShellWord | undefined; at: number }
  * a group closed into a pipe or a redirect, an `exec` that rewires output).
  * `ctx.read` gives a statement's command words and the index of its head.
  */
-function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }) => boolean | string): string {
+function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }) => boolean | string, groupWrites = false): string {
   if (raw.includes("<<")) return raw;
   const stmts: Stmt[] = [];
   let cur: Stmt = { start: 0, end: 0, text: "", bare: "", subst: false, pipeBefore: false, pipeAfter: false };
@@ -1167,7 +1183,9 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   for (const s of stmts) s.text = raw.slice(s.start, s.end);
   // A closer ends a group, subshell or loop: a `)` or `}` anywhere in a statement's bare text (`(printf x; cat) | sh`), or a `done`, `fi`, `esac` word.
   const closer = (s: Stmt) => /[})]|(?:^|\s)(?:done|fi|esac)\b/.test(s.bare);
-  if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
+  // #4821: a group's own `} > file` is no pipe into anything: its prints are file writes, read by withoutDataFileWrites.
+  const groupToFile = (s: Stmt) => groupWrites && !s.pipeAfter && /^\s*\}\s*(?:(?:\d+|&)?>>?\s*[^\s<>|&;(){}]+\s*)+$/.test(s.bare);
+  if (stmts.some(s => closer(s) && !groupToFile(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
   // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
   // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
   // `exec>x` has its redirect glued to it, and `ex\ec` spells it with an escape: both are read.
@@ -1269,8 +1287,42 @@ function withoutDataFileWrites(raw: string): string {
     if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
     if (words.slice(at + 1).some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-")) return false;
     if (head.text !== "echo" && words[at + 1]?.meta) return false;
-    const targets = writtenFiles(words, at + 1);
+    let targets = writtenFiles(words, at + 1, true);
+    // #4821: a print with no redirect of its own inside `{ …; } > file` writes that file.
+    if (targets !== null && targets.length === 0) targets = groupTargets(s, ctx);
     return targets !== null && targets.length > 0 && fileGoesUnused(s, ctx, targets);
+  }, true);
+}
+
+/** The files the `} > f` that closes the group holding `s` writes: null when `s` is in no group, or the group is not closed by one. */
+function groupTargets(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): string[] | null {
+  let depth = 0;
+  for (let n = ctx.all.indexOf(s) + 1; n < ctx.all.length; n++) {
+    const o = ctx.all[n];
+    const opens = (o.bare.match(/\{/g) ?? []).length;
+    const closes = (o.bare.match(/\}/g) ?? []).length;
+    if (opens === 0 && closes === 1 && depth === 0) return writtenFiles(ctx.read(o).words, 0, true);
+    depth += opens - closes;
+    if (depth < 0) return null;
+  }
+  return null;
+}
+
+/** A statement that is only loop or group syntax: `for i in 1 2`, `done`, `fi`, `} > file`. */
+function loopSyntax(o: Stmt): boolean {
+  if (o.subst) return false;
+  if (/^\s*(?:(?:do|then|else)\s+)*(?:done|fi|\}|do|then|else)(?!\w)/.test(o.bare) && !/[<>|&]/.test(o.bare.replace(/(?:\d+|&)?>>?\s*[^\s<>|&;(){}]+/g, ""))) return true;
+  return /^\s*for\s+\w+\s+in\b/.test(o.bare);
+}
+
+/** Whether every statement but `s` is a plain reader, a print or loop syntax: nothing on the line runs a file or reads a name it builds. */
+function otherwisePlain(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): boolean {
+  return ctx.all.every(o => {
+    if (o === s) return true;
+    if (o.subst || o.pipeBefore) return false;
+    if (loopSyntax(o)) return true;
+    const h = ctx.read(o).head;
+    return !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
 }
 
@@ -1278,7 +1330,7 @@ function withoutDataFileWrites(raw: string): string {
  * The files the words from `from` on write (`> f`, `>> f`, `2>f`, `&>f`): null when one is not a plain name.
  * A write to /dev/null or to another descriptor (`2>&1`) writes no file.
  */
-function writtenFiles(words: ShellWord[], from: number): string[] | null {
+function writtenFiles(words: ShellWord[], from: number, allowVariable = false): string[] | null {
   const targets: string[] = [];
   for (let k = from; k < words.length; k++) {
     const m = /^(?:\d+|&)?>>?(.*)$/.exec(words[k].text);
@@ -1287,7 +1339,8 @@ function writtenFiles(words: ShellWord[], from: number): string[] | null {
     if (words[k].quoted) return null;
     const target = m[1] === "" ? words[++k] : { text: m[1], meta: /[$`*?[{~]/.test(m[1]) };
     // #4814: a `~/…` target is a literal home path (live sessions write their title and body files there); `~user` and a `..` climb stay.
-    if (!target || (target.meta && !homePath(target.text))) return null;
+    // #4821: with `allowVariable`, a name with a plain `$var` in it (`post-$i.md`) is a target too: fileGoesUnused then wants a line of readers only.
+    if (!target || (target.meta && !homePath(target.text) && !(allowVariable && /^[\w.\/-]*(?:\$\w+|\$\{\w+\})[\w.\/$-]*$/.test(target.text)))) return null;
     if (target.text === "/dev/null" || /^&\d+$/.test(target.text)) continue;
     if (target.text.startsWith("&")) return null;
     targets.push(normPath(target.text));
@@ -1320,6 +1373,8 @@ function withoutRedirects(ws: ShellWord[]): ShellWord[] {
 function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }, targets: string[]): boolean {
   // Each statement is compared with every other: a very long line keeps its prints, as it did on main (the hook runs on every command).
   if (ctx.all.length > 100) return false;
+  // #4821: a name built from a variable cannot be matched against a use: it is data only on a line that runs nothing but readers.
+  if (targets.some(t => t.includes("$"))) return otherwisePlain(s, ctx);
   // A relative name means something else after a `cd`; an absolute one does not.
   const absolute = targets.every(t => t.startsWith("/") || t.startsWith("~/"));
   // Compared by last segment: a relative target is also reached as an absolute path, or after a `cd` inside a `-c` string.
@@ -1332,7 +1387,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (other === s) continue;
     const { words: ws, head: oh, at: oat } = ctx.read(other);
     // A `cd` moves what a relative name means: the statement stays. An absolute name is the same after it, and a `cd` runs nothing.
-    if (oh && /^(?:cd|pushd|popd)$/.test(oh.text)) { if (absolute) continue; return false; }
+    // #4821: a `cd` before the write moves the write and every use after it alike.
+    if (oh && /^(?:cd|pushd|popd)$/.test(oh.text)) { if (absolute || ctx.all.indexOf(other) < ctx.all.indexOf(s)) continue; return false; }
     const shellHead = oh && !oh.meta && (SHELLS.has(baseOf(oh)) || /^(?:eval|source|\.)$/.test(oh.text));
     if (shellHead) {
       if (/</.test(other.bare)) return false;
@@ -1353,8 +1409,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     const used = withoutRedirects(ws);
     if (!names_in(used)) continue;
     // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
-    const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp)$/.test(oh.text);
-    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta)) continue;
+    const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp|echo|printf|print)$/.test(oh.text);
+    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " "))) continue;
     return false;
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
@@ -1362,7 +1418,10 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   if (ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
     if (o === s) return true;
-    const h = ctx.read(o).head;
+    const { words: ow, head: h } = ctx.read(o);
+    // #4821: `bash other.sh` runs a script file that does not name the written one: no tool finds it on its own there.
+    if (!o.subst && !o.pipeBefore && !/</.test(o.bare) && runsAScriptFile(ow)) return true;
+    if (loopSyntax(o)) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut)$/.test(h.text);
   });
 }
@@ -1408,8 +1467,30 @@ function blankSingleQuoted(raw: string): string {
   return out;
 }
 
+/**
+ * #4821: a program written in single quotes for `awk`, `jq` or an in-place `perl` (`perl -pi -e 's/echo "a"/echo "b"/' x.sh`)
+ * holds the word `echo` or `print` as text of its own: it prints nothing to a shell. Its literal is blanked when the statement
+ * hands nothing on (no pipe after it, no redirect, no substitution) and the literal holds nothing that runs or builds a
+ * command: no `system`, `exec`, `eval`, `getline`, `popen`, backtick, pipe, redirect, backslash, `%` or a `gh issue close` fragment.
+ */
+function withoutProgramLiterals(raw: string): string {
+  if (!/'/.test(raw) || !PRINT_STAGE.test(raw.replace(/["'\\]/g, ""))) return raw;
+  return cutStatements(raw, (s, ctx) => {
+    if (s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    const { words, head } = ctx.read(s);
+    if (!head || head.meta || head.quoted) return false;
+    const h = baseOf(head);
+    if (!/^(?:awk|gawk|jq|perl)$/.test(h)) return false;
+    if (h === "perl" && !words.some(w => /^-[a-zA-Z0-9]*i/.test(w.text))) return false;
+    if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]/.test(w.text))) return false;
+    const literals = s.text.match(/'[^']*'/g) ?? [];
+    if (literals.some(l => /system|exec|eval|getline|popen|qx|`|\||>|\\|%|\bgh\b|\bissue\b|["']\s*\.|\.\s*["']|g.?h.{0,3}is.?su/i.test(l))) return false;
+    return blankSingleQuoted(s.text);
+  });
+}
+
 function runsBuiltText(text: string): boolean {
-  const raw = withoutDataFileWrites(withoutInertPrints(text));
+  const raw = withoutProgramLiterals(withoutDataFileWrites(withoutInertPrints(text)));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;

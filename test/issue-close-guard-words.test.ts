@@ -1292,3 +1292,39 @@ describe("#4810: a command that runs no close reads none", () => {
     expect(parseCloseTarget(`bun scripts/$S issue-update --issue 5 --repo o/r --state closed`, env).kind).not.toBe("none");
   });
 });
+
+describe("#4821: a print no shell reads, and a script argument built by a substitution, close nothing", () => {
+  const home = "~/.rungate/coord";
+  test.each([
+    ["P: a script file with a substitution as its argument", `bash ${home}/tmp/post-as-bot.sh hornjason/agent-workbench "$(cat ${home}/line-log)" ${home}/tmp/body.md`],
+    ["Q: an echo to the terminal in a polling loop", `while true; do s=$(gh api repos/hornjason/fleetglass/issues/1703 --jq .state); if [ "$s" = "closed" ]; then echo "1703 closed at $(date -u +%H:%MZ)"; break; fi; sleep 900; done`],
+    ["T: an in-place perl whose replacement text holds echo", `cd ${home}/tmp && perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && sed -n '11,20p' x.sh && bash x.sh 2>&1 | grep -v '^keep' | tail`],
+    ["U: groups and a loop that print into files, then wc", `cd /tmp/x && { cat h.md; cat t.md; printf '\\n\\n<!-- fleet-agent: x -->\\n'; } > post.md; for i in 1 2 3; do { printf 'part %s of 3\\n\\n' "$i"; cat p-$i.md; } > post-$i.md; done; wc -c post-*.md`],
+    ["W: an echo of a substitution in a loop over script paths", `for b in coordinator/mutation-battery.sh scripts/health/mutation-battery.sh; do echo "$b: $(bash $b --dead-only | tail -1)"; done`],
+    ["Y: an echo in a retry loop, then a non-shell command", `for i in 1 2 3; do s=$(gh api repos/o/r/pulls/9 --jq .head.sha 2>/dev/null); [ "$s" = "$(git rev-parse HEAD)" ] && { echo "head ok $s"; break; }; echo "lag $s"; sleep 15; done; bunx rungate verify-merge-ref --pr 9; echo "exit=$?"`],
+    ["a print to a file, then another script that does not name it", `printf '%s\\n' '^a' '^b' > /tmp/w/pats.txt && bash /tmp/w/count.sh`],
+    ["a group of prints into a file that nothing runs", `{ echo "a"; cat m; } > r.sh`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["a built close written by a printf and run by bash", `printf 'gh issue c%se 5\\n' los > ~/t; bash ~/t`],
+    ["a built close piped to a shell", `echo "${CLOSE} 5" | bash`],
+    ["a built close written by a group and run by name", `{ printf 'gh issue c%se 5\\n' los; } > t; bash t`],
+    ["a built close written by a group and sourced", `{ printf 'gh issue c%se 5\\n' los; } > t; . ./t`],
+    ["a built close written to a variable-named file, then run", `for i in 1 2; do { printf 'gh issue c%se 5\\n' los; } > t$i; done; bash t1`],
+    ["a built close written to a variable-named file, run by xargs", `for i in 1; do { printf 'gh issue c%se 5\\n' los; } > t$i; done; ls t* | xargs sh`],
+    ["a built close in a group piped to a shell", `{ printf 'gh issue c%se 5\\n' los; } | bash`],
+    ["a built close written, then read on a shell's stdin", `printf 'gh issue c%se 5\\n' los > t; bash run.sh < t`],
+    ["an awk program that prints a built close to a shell", `awk 'BEGIN{printf "gh issue c%se 5\\n","los"}' | bash`],
+    ["an in-place perl that spells a close in its replacement, then bash", `perl -pi -e 's/x/printf "gh issue c%se 5" los/' f; bash f`],
+    ["an in-place perl that spells a shell command in its replacement, then bash", `perl -pi -e 's/x/echo "g"."h issue close 5"/' f; bash f`],
+    ["a substitution beside a real close", `${CLOSE} "$(cat n)" -R o/r`],
+    ["a script argument that is a close", `bash x.sh "${CLOSE} 5 -R o/r"`],
+    ["a bash -c string holding a substitution close", `bash -c "$(echo ${CLOSE} 5)"`],
+    ["bash -s with a close as its argument text", `bash -s "$(cat n)" <<< "${CLOSE} 5"`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+});
