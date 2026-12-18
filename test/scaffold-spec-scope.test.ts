@@ -7,9 +7,11 @@ import { describe, expect, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
-import { DEFERRED_LINE, deferUndeclaredSpecs, withDeferredScope } from "../lib/scaffold/spec-scope";
+import { DEFERRED_LINE, activateDeferredSpec, deferUndeclaredSpecs, withDeferredScope } from "../lib/scaffold/spec-scope";
+import { deferralDifferences } from "../scripts/board-conformance";
+import { readDeferralBank } from "../scripts/board-snapshot";
 import { writeSpec } from "../lib/write-spec";
-import { boardDeclaration } from "../lib/spec-placement";
+import { boardDeclaration, placementReading } from "../lib/spec-placement";
 
 const ROOT = join(import.meta.dir, "..");
 const BANK = ".claude/spec-deferral-ratchet.json";
@@ -251,5 +253,103 @@ describe("#2307: every spec declares a board scope after one scaffold", () => {
   test("scaffold runs the step: write-steps calls it", () => {
     const src = readFileSync(join(ROOT, "lib", "scaffold", "write-steps.ts"), "utf-8");
     expect(src).toMatch(/^\s*deferUndeclaredSpecs\(projectPath, actions\);$/m);
+  });
+});
+
+describe("#4834: opting a deferred spec in drops its bank row in the same run", () => {
+  // SC-2734's own check, executed: the bank read from disk against what each spec declares.
+  const sc2734 = (root: string): string[] => {
+    const rows = Object.keys(FILES)
+      .filter(rel => existsSync(join(root, rel)) && boardDeclaration(readAt(root, rel)).scope === "deferred")
+      .map(rel => ({
+        path: rel,
+        state: "UNPLANNED" as const,
+        criteria: placementReading(readAt(root, rel)).criteria.length,
+        placed: 0,
+        deferred: true,
+      }));
+    return deferralDifferences(rows, readDeferralBank(root).specDeferrals ?? []);
+  };
+
+  test("the spec reads active with the prefix, the row is gone, the other rows stay, and SC-2734's check reads green", () => {
+    const root = tree(
+      JSON.stringify({ deferred: [{ path: "specs/DEFERRED-SPEC.md", criteria: 1 }, { path: "specs/nested/EMPTY-SPEC.md", criteria: 0 }] }, null, 2) + "\n",
+    );
+    try {
+      writeFileSync(join(root, "specs/nested/EMPTY-SPEC.md"), spec("board: { scope: deferred }\n", "States none."));
+      // The control: before the flip the deferred spec and its bank row agree.
+      expect(sc2734(root)).toEqual([]);
+      const r = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zqopen");
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+      const after = boardDeclaration(readAt(root, "specs/DEFERRED-SPEC.md"));
+      expect(after.scope).toBe("active");
+      expect(after.settings.prefix).toBe("Zqopen");
+      expect(after.problems).toEqual([]);
+      expect(JSON.parse(readAt(root, BANK)).deferred).toEqual([{ path: "specs/nested/EMPTY-SPEC.md", criteria: 0 }]);
+      expect(sc2734(root)).toEqual([]);
+      // Only the board line moved.
+      expect(readAt(root, "specs/DEFERRED-SPEC.md")).toBe(FILES["specs/DEFERRED-SPEC.md"].replace("board: { scope: deferred }", "board: { scope: active, prefix: Zqopen }"));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a spec flipped by hand and left in the bank is the red this removes", () => {
+    const root = tree();
+    try {
+      writeFileSync(join(root, "specs/DEFERRED-SPEC.md"), FILES["specs/DEFERRED-SPEC.md"].replace("scope: deferred", "scope: active, prefix: Zqopen"));
+      expect(sc2734(root)).toContain("specs/DEFERRED-SPEC.md is in the bank and no longer deferred");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a spec that is not deferred, a blank prefix, a bank that is not JSON, and a missing spec each refuse and write nothing", () => {
+    const root = tree();
+    try {
+      const bankBefore = readAt(root, BANK);
+      const refusals = [
+        activateDeferredSpec(root, "specs/ACTIVE-SPEC.md", "Zqopen"),
+        activateDeferredSpec(root, "specs/UNDECLARED-SPEC.md", "Zqopen"),
+        activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "   "),
+        activateDeferredSpec(root, "specs/NOPE.md", "Zqopen"),
+      ];
+      for (const r of refusals) expect(r.ok, JSON.stringify(r)).toBe(false);
+      expect(readAt(root, BANK)).toBe(bankBefore);
+      for (const rel of Object.keys(FILES)) expect(readAt(root, rel), rel).toBe(FILES[rel]);
+      writeFileSync(join(root, BANK), "{ not json");
+      const broken = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zqopen");
+      expect(broken.ok).toBe(false);
+      expect(readAt(root, "specs/DEFERRED-SPEC.md")).toBe(FILES["specs/DEFERRED-SPEC.md"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a bank write that fails puts the spec back: all or nothing", () => {
+    const root = tree();
+    try {
+      const r = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zqopen", (path, content, expected) =>
+        path.endsWith("spec-deferral-ratchet.json") ? { written: false, refusal: "bank refused" } : writeSpec(path, content, { expected }),
+      );
+      expect(r.ok).toBe(false);
+      expect(readAt(root, "specs/DEFERRED-SPEC.md")).toBe(FILES["specs/DEFERRED-SPEC.md"]);
+      expect(sc2734(root)).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a spec with no bank row at all still flips, and the bank is left as it was", () => {
+    const root = tree(JSON.stringify({ deferred: [] }, null, 2) + "\n");
+    try {
+      const before = readAt(root, BANK);
+      const r = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zqopen");
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+      expect(readAt(root, BANK)).toBe(before);
+      expect(boardDeclaration(readAt(root, "specs/DEFERRED-SPEC.md")).scope).toBe("active");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
