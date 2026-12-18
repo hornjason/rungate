@@ -1495,6 +1495,14 @@ function blankSingleQuoted(raw: string): string {
   return out;
 }
 
+/** #4821: a single-quoted perl literal that is one `s<d>…<d>…<d>flags` with no `e` flag: a text swap, never code. A character walk, no backtracking. */
+function isPlainPerlSubstitution(literal: string): boolean {
+  const inner = literal.slice(1, -1).trim();
+  if (inner.includes("\n") || inner[0] !== "s" || !"/|#,!".includes(inner[1] ?? "")) return false;
+  const parts = inner.slice(2).split(inner[1]);
+  return parts.length === 3 && /^[gimsxr]*$/.test(parts[2]);
+}
+
 /**
  * #4821: a program written in single quotes for `awk`, `jq` or an in-place `perl` (`perl -pi -e 's/echo "a"/echo "b"/' x.sh`)
  * holds the word `echo` or `print` as text of its own: it prints nothing to a shell. Its literal is blanked when the statement
@@ -1511,7 +1519,7 @@ function withoutProgramLiterals(raw: string): string {
     if (!/^(?:awk|gawk|jq|perl)$/.test(h)) return false;
     if (h === "perl" && !words.some(w => /^-[a-zA-Z0-9]*i/.test(w.text))) return false;
     // A perl program is blanked only when every literal is a plain s/// (no `e` flag, no code in it): any other program may print a built close.
-    if (h === "perl" && !(s.text.match(/'[^']*'/g) ?? []).every(l => /^'\s*s([\/|#,!])(?:(?!\1)[^\n])*\1(?:(?!\1)[^\n])*\1[gimsxr]*\s*'$/.test(l) && !/\(\?+[{?]|[@$]\{|\$\(/.test(l))) return false;
+    if (h === "perl" && !(s.text.match(/'[^']*'/g) ?? []).every(l => isPlainPerlSubstitution(l) && !/\(\?+[{?]|[@$]\{|\$\(/.test(l))) return false;
     if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]|^--(?:file|include|source|load)/.test(w.text))) return false;
     const literals = s.text.match(/'[^']*'/g) ?? [];
     if (literals.some(l => /system|exec|eval|getline|popen|qx|`|\||>|\\|%|\bgh\b|\bissue\b|["']\s*\.|\.\s*["']|g.?h.{0,3}is.?su/i.test(l))) return false;
