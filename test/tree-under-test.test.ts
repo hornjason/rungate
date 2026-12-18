@@ -100,7 +100,7 @@ afterEach(() => {
 });
 
 test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
-  // The file was written at module load, before any hook ran. Only the
+  // The file was written in a beforeAll, before the first sweep. Only the
   // setup's removal makes it absent here.
   expect(existsSync(MUTANT), "a stale mutant from a killed run survived setup").toBe(false);
   // The mutant a run writes mid-test must not show in `git status`.

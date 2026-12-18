@@ -383,7 +383,7 @@ describe("#166: refusals, each shown against a mutant that does not refuse", () 
   });
 
   test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
-    // STALE_PROBE was written at module load, before any hook ran, under a
+    // STALE_PROBE was written in a beforeAll, before any sweep ran, under a
     // name this file's setup does not itself write. Only the sweep removes it.
     expect(existsSync(STALE_PROBE), "a stale mutant from a killed run survived setup").toBe(false);
     // This run's own mutant exists right now; it must not show in `git status`.

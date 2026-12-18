@@ -19,15 +19,26 @@ import { join } from "path";
 const TEST_DIR = import.meta.dir;
 
 /** Calls that put a file or directory into the tree. */
-const WRITE_CALL = /^(?:writeFileSync|appendFileSync|copyFileSync|renameSync|mkdirSync|symlinkSync)\(/;
+const WRITE_CALL =
+  /^(?:const \w+ = |let \w+ = |await |void )?(?:Bun\.write|(?:fs\.|fsp\.)?(?:writeFileSync|writeFile|appendFileSync|appendFile|copyFileSync|copyFile|cpSync|renameSync|mkdirSync|symlinkSync))\(/;
 /** A path name or identifier that marks the write as a mutant or probe. */
-const PROBE_NAME = /mutant|probe/i;
+const PROBE_NAME = /mutant|stale-probe|STALE_PROBE|probe\.ts/i;
+/** A call this long is no call: stop reading it, so an unclosed one cannot swallow the file. */
+const MAX_STATEMENT_LINES = 12;
+
+/** A line that ends the statement: it ends in `;`, ignoring trailing space. */
+function endsStatement(line: string): boolean {
+  return line.trimEnd().endsWith(";");
+}
 
 /**
  * Statements written at column 0 (module scope, outside any describe, test or
  * hook) that write a path named like a mutant or probe. Returns "line N: text".
- * A call can span lines: its statement runs to the first column-0 line that
- * closes it, so a path on a continuation line is still read.
+ * A call can span lines: its statement runs to the first line ending in `;`,
+ * so a path on a continuation line is still read. Only column 0 is read:
+ * a write indented inside a `describe` body also runs at collection time, but
+ * so does any indented code in a test file's helpers, and a line-based scan
+ * cannot tell those apart, so `describe` bodies are out of this guard's reach.
  */
 export function moduleLevelProbeWrites(source: string): string[] {
   const lines = source.split("\n");
@@ -35,11 +46,22 @@ export function moduleLevelProbeWrites(source: string): string[] {
   for (let i = 0; i < lines.length; i++) {
     if (!WRITE_CALL.test(lines[i])) continue;
     let end = i;
-    while (end < lines.length - 1 && !/\)\s*;?\s*(\/\/.*)?$/.test(lines[end]) ) end++;
+    while (end < lines.length - 1 && end - i < MAX_STATEMENT_LINES && !endsStatement(lines[end])) end++;
     const statement = lines.slice(i, end + 1).join("\n");
     if (PROBE_NAME.test(statement)) found.push(`line ${i + 1}: ${lines[i].trim()}`);
   }
   return found;
+}
+
+/** Every `*.test.ts` under `dir`, recursively. */
+function testFiles(dir: string): string[] {
+  const out: string[] = [];
+  for (const e of readdirSync(dir, { withFileTypes: true })) {
+    const p = join(dir, e.name);
+    if (e.isDirectory()) out.push(...testFiles(p));
+    else if (e.name.endsWith(".test.ts")) out.push(p);
+  }
+  return out;
 }
 
 describe("#4827: no test file plants a mutant or probe at module load", () => {
@@ -56,6 +78,17 @@ describe("#4827: no test file plants a mutant or probe at module load", () => {
 
     const spanning = ["writeFileSync(", '  join(ROOT, "a.stale-probe.ts"),', '  "x",', ");"].join("\n");
     expect(moduleLevelProbeWrites(spanning)).toHaveLength(1);
+
+    // The spellings a bare `writeFileSync(` match would miss.
+    for (const call of [
+      'fs.writeFileSync("lib/zz-mutant-1.ts", "x");',
+      'const r = writeFileSync("lib/zz-mutant-1.ts", "x");',
+      'await Bun.write("lib/zz-mutant-1.ts", "x");',
+      'await writeFile("lib/zz-mutant-1.ts", "x");',
+      'cpSync("a.ts", "lib/zz-mutant-1.ts");',
+    ]) {
+      expect(moduleLevelProbeWrites(call), call).toHaveLength(1);
+    }
   });
 
   test("the decider passes a write inside a hook, and a module-level write of an ordinary path", () => {
@@ -70,14 +103,15 @@ describe("#4827: no test file plants a mutant or probe at module load", () => {
     expect(moduleLevelProbeWrites(ordinary)).toEqual([]);
   });
 
-  test("no test file in test/ holds one", () => {
-    const files = readdirSync(TEST_DIR).filter(f => f.endsWith(".test.ts"));
-    // A scan that read nothing would pass vacuously.
+  test("no test file under test/ or gates/ holds one", () => {
+    const files = testFiles(TEST_DIR).concat(testFiles(join(TEST_DIR, "..", "gates")));
+    // A scan that read nothing would pass vacuously; test/unit/ is one subfolder it must reach.
     expect(files.length, "the scan found no test files").toBeGreaterThan(50);
+    expect(files.some(f => f.includes("/unit/")), "the scan did not reach test/unit/").toBe(true);
     const offenders: string[] = [];
     for (const f of files) {
-      for (const hit of moduleLevelProbeWrites(readFileSync(join(TEST_DIR, f), "utf8"))) {
-        offenders.push(`test/${f} ${hit}`);
+      for (const hit of moduleLevelProbeWrites(readFileSync(f, "utf8"))) {
+        offenders.push(`${f.slice(join(TEST_DIR, "..").length + 1)} ${hit}`);
       }
     }
     expect(
