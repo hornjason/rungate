@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4834-nuc-w368",
+      "paths": [
+        "scripts/plan-spec.ts",
+        "lib/scaffold/spec-scope.ts",
+        "test/plan-spec.test.ts",
+        "test/scaffold-spec-scope.test.ts"
+      ],
+      "issue": 4834
+    }
+  ]
+}
