@@ -623,6 +623,7 @@ describe("ai-review-reply --thread (#3848)", () => {
       const cwd = checkout("o/r", null);
       const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted: x")], merged: { "7": MERGED } });
       expect(r.code).toBe(1);
+      expect(r.out).toContain("UNMEASURED");
       expect(existsSync(join(cwd, REVIEW_NOTES_PATH))).toBe(false);
     });
 
