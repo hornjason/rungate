@@ -1503,19 +1503,19 @@ describe("#4846: a body that says Part of #N and links #N is refused", () => {
   });
 
   test("a body that only says Closes #1624 passes", () => {
-    const r = run(SCRIPT, pr({ body: "Closes #1624\n" }), THIS_REPO, {});
+    const r = run(SCRIPT, pr({ headRefName: "w/1624-x", body: "Closes #1624\n" }), THIS_REPO, {});
     expect(r.err).not.toContain(MARKER);
     expect(r.code, r.err).toBe(0);
   });
 
   test("a backticked Part of #1624 beside a live Fixes #1624 passes", () => {
-    const r = run(SCRIPT, pr({ body: "Fixes #1624\n\nWe do not write `Part of #1624` here.\n" }), THIS_REPO, {});
+    const r = run(SCRIPT, pr({ headRefName: "w/1624-x", body: "Fixes #1624\n\nWe do not write `Part of #1624` here.\n" }), THIS_REPO, {});
     expect(r.err).not.toContain(MARKER);
     expect(r.code, r.err).toBe(0);
   });
 
   test("Part of another repository's #1624 is not this repository's #1624", () => {
-    const r = run(SCRIPT, pr({ body: "Fixes #1624\nPart of other-org/other-repo#1624\n" }), THIS_REPO, {});
+    const r = run(SCRIPT, pr({ headRefName: "w/1624-x", body: "Fixes #1624\nPart of other-org/other-repo#1624\n" }), THIS_REPO, {});
     expect(r.err).not.toContain(MARKER);
     expect(r.code, r.err).toBe(0);
   });
