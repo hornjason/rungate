@@ -72,6 +72,9 @@ beforeAll(() => {
   SCRATCH = mkdtempSync(join(REPO_ROOT, ".tree-under-test-scratch-"));
   MUTANT_DIR = mkdtempSync(join(tmpdir(), "tree-under-test-mutant-"));
   MUTANT = join(MUTANT_DIR, "workflow-mutant.ts");
+  // A mutant an earlier killed run left behind (#4802), planted before the first
+  // beforeEach sweep. In a beforeAll, not at module load (#4827).
+  writeFileSync(MUTANT, "// left by a killed run\n");
 });
 
 afterAll(() => {
@@ -106,6 +109,8 @@ test("#4856: the mutant is built outside the repository and loads the real modul
   expect(rel.startsWith("..") || isAbsolute(rel), "the mutant path is inside the repository: " + MUTANT).toBe(true);
   expect(MUTANT.startsWith(REPO_ROOT + sep), "the mutant path is under REPO_ROOT").toBe(false);
 
+  // The stale mutant planted in beforeAll was removed by setup (#4802).
+  expect(existsSync(MUTANT), "a stale mutant from a killed run survived setup").toBe(false);
   buildMutant();
   expect(existsSync(MUTANT), "buildMutant wrote nothing at MUTANT").toBe(true);
   // Every relative import is now an absolute path to a module that exists.
