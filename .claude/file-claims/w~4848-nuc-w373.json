@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4848-nuc-w373",
+      "paths": [
+        "scripts/board-flow.ts",
+        "lib/scaffold/board-flow-workflow.ts",
+        ".github/workflows/board-flow.yml",
+        "lib/hand-edits.ts",
+        "test/board-flow-run-marker.test.ts"
+      ],
+      "issue": 4848
+    }
+  ]
+}
