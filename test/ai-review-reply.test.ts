@@ -195,6 +195,13 @@ function run(
     echoPost?: boolean;
     /** Extra environment for the script (#4356: the ballot directory). */
     env?: Record<string, string>;
+    /** #4832: the review comments `gh api --paginate --slurp` serves (one page), and each PR's `merged_at` (absent: not merged). */
+    prComments?: object[];
+    merged?: Record<string, string>;
+    /** The call that lists the review comments fails. */
+    prCommentsFail?: boolean;
+    /** Run without `--pr 7` (a `--since` sweep). */
+    noPr?: boolean;
     /** Every gh call prints a `hint:` block on stderr, as gh 2.106 does after `gh pr view` of an open PR (#4792). */
     hint?: boolean;
   } = {},
@@ -284,6 +291,8 @@ case "$*" in
   *user\\ --jq*) ${opts.viewerFails ? 'echo "HTTP 401" >&2; exit 1 ;;' : `echo ${opts.viewer ?? PIPELINE} ;;`}
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
+  *pulls/comments*|*pulls/7/comments*) ${opts.prCommentsFail ? 'echo "HTTP 502" >&2; exit 1 ;;' : 'cat "$D/pr-comments.json" ;;'}
+  *pulls/[0-9]*\\ --jq\\ .merged_at) all="$*"; n="\${all##*pulls/}"; n="\${n%% *}"; if [ -f "$D/merged-$n.txt" ]; then cat "$D/merged-$n.txt"; else echo null; fi ;;
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
   *repos/o/r/contents/*) cat "$D/contents.txt" ;;
@@ -295,9 +304,11 @@ case "$*" in
   *) echo "unexpected gh call: $*" >&2; exit 9 ;;
 esac
 `;
+    writeFileSync(join(dir, "pr-comments.json"), JSON.stringify([opts.prComments ?? []]));
+    for (const [n, at] of Object.entries(opts.merged ?? {})) writeFileSync(join(dir, `merged-${n}.txt`), `${at}\n`);
     writeFileSync(join(dir, "gh"), stub);
     chmodSync(join(dir, "gh"), 0o755);
-    const r = spawnSync("bun", [join(ROOT, "scripts/ai-review-reply.ts"), "--repo", "o/r", "--pr", "7", ...argv], {
+    const r = spawnSync("bun", [join(ROOT, "scripts/ai-review-reply.ts"), "--repo", "o/r", ...(opts.noPr ? [] : ["--pr", "7"]), ...argv], {
       cwd: opts.cwd ?? HOME,
       encoding: "utf8",
       env: { ...process.env, ...opts.env, PATH: `${dir}:${process.env.PATH}` },
@@ -568,6 +579,80 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(appendReviewNote(cwd, line)).toBe(true);
     expect(appendReviewNote(cwd, line)).toBe(false);
     expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe(`${line}\n`);
+  });
+
+  // #4832: a Noted reply posted after the PR's last push never rides a push, so main's list misses it.
+  describe("--sync-notes (#4832)", () => {
+    const MERGED = "2026-12-18T10:00:00Z";
+    const reply = (pr: number, body: string, over: object = {}) => ({
+      pull_request_url: `https://api.github.com/repos/o/r/pulls/${pr}`,
+      in_reply_to_id: 55,
+      body,
+      path: "lib/x.ts",
+      line: 12,
+      ...over,
+    });
+
+    test("a Noted reply on a merged PR that no push carried ends up on the list", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      // The reply tool ran in a checkout that was then thrown away: this checkout's list holds nothing.
+      const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted: an empty body\nis an edge case")], merged: { "7": MERGED } });
+      expect(r.code).toBe(0);
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — an empty body is an edge case\n");
+      expect(r.out).toContain("1 line(s) added");
+      expect(r.out).toContain("reach main in a commit");
+    });
+
+    test("a second run adds nothing, and a line the reply tool already wrote is not doubled", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const first = run(["--thread", "T0", "--word", "Noted", "--reason", "an edge case"], { cwd });
+      expect(first.code).toBe(0);
+      const opts = { cwd, prComments: [reply(7, "Noted: an edge case", { line: 99 })], merged: { "7": MERGED } };
+      const r = run(["--sync-notes"], opts);
+      expect(r.out).toContain("0 line(s) added to docs/review-notes.md, 1 already there");
+      expect(run(["--sync-notes"], opts).out).toContain("0 line(s) added");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8").trim().split("\n")).toHaveLength(1);
+    });
+
+    test("an unmerged PR's reply, a finding that starts Noted, and a reply of another word add nothing", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes"], {
+        cwd,
+        prComments: [reply(8, "Noted: open PR"), reply(7, "Noted: opener", { in_reply_to_id: null }), reply(7, "Fixed: moved it")],
+        merged: { "7": MERGED },
+      });
+      expect(r.code).toBe(0);
+      expect(existsSync(join(cwd, REVIEW_NOTES_PATH))).toBe(false);
+    });
+
+    test("--since sweeps every merged PR, and a reply whose line is gone names its original line", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes", "--since", "2026-12-16"], {
+        cwd,
+        noPr: true,
+        prComments: [reply(7, "Noted: a", { line: null, original_line: 4 }), reply(9, "Noted: b", { path: null, line: null })],
+        merged: { "7": MERGED, "9": MERGED },
+      });
+      expect(r.code).toBe(0);
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:4 — a\n- PR #9 (no file) — b\n");
+    });
+
+    test("a reading that fails is UNMEASURED and writes nothing, never an empty complete list", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes"], { cwd, prCommentsFail: true });
+      expect(r.code).toBe(1);
+      expect(r.out).toContain("UNMEASURED");
+      expect(existsSync(join(cwd, REVIEW_NOTES_PATH))).toBe(false);
+    });
+
+    test("the flags are refused unless exactly one of --pr and --since comes with it", () => {
+      expect(parseArgs(["--repo", "o/r", "--sync-notes"])).toHaveProperty("error");
+      expect(parseArgs(["--repo", "o/r", "--sync-notes", "--pr", "7", "--since", "2026-12-16"])).toHaveProperty("error");
+      expect(parseArgs(["--repo", "o/r", "--sync-notes", "--since", "last week"])).toHaveProperty("error");
+      expect(parseArgs(["--repo", "o/r", "--since", "2026-12-16", "--pr", "7"])).toHaveProperty("error");
+      expect(parseArgs(["--repo", "o/r", "--sync-notes", "--pr", "7", "--list"])).toHaveProperty("error");
+      expect(parseArgs(["--repo", "o/r", "--sync-notes", "--pr", "7"])).toEqual({ mode: "sync", repo: "o/r", pr: 7, since: null });
+    });
   });
 
   test("an advisory population thread takes a plain reply, as the status already allows", () => {

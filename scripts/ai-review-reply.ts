@@ -7,6 +7,7 @@
  * in any of three spellings: `4909420439`, `r4909420439`, or `#discussion_r4909420439` alone or ending a
  * PR URL for this repo and PR, as a PR page link shows it: #4449, #4607):
  *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
+ *   rungate ai-review-reply --repo owner/name (--pr <n> | --since <YYYY-MM-DD>) --sync-notes
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant|Noted --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]    (#4792: when the finding names a defect at M of N sites;
@@ -15,6 +16,12 @@
  *     --word Intentional --split <N> [--key <position|digest>] --reason "<text>"
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> --again \
  *     --word Fixed|Wrong|Intentional|Unimportant|Noted --reason "<text>"
+ *
+ * `--sync-notes` (#4832) rebuilds the notes list from the merged pull requests' `Noted` replies, which are the
+ * record: a Noted reply posted after a PR's last push never rides a push, so the line the reply tool wrote
+ * into the working tree is lost when the PR merges. It reads the replies (of one PR, or of every PR whose
+ * review comments changed since a date), keeps those on a merged PR, and appends each one the list lacks to
+ * docs/review-notes.md in the checkout. A line it adds reaches main only in a commit: it says so.
  *
  * `--again` (#4455) posts one more reply, `<Word>: <reason>`, on an open finding thread that owes
  * none, answered or not (a finding whose cited line a commit removed owes none, so its first reply takes
@@ -130,11 +137,98 @@ export function appendReviewNote(root: string, line: string): boolean {
   return true;
 }
 
+/** True when `text` already holds a note for PR `pr` with this reason, whatever place it names. */
+function noteAlreadyListed(text: string, pr: number, sentence: string): boolean {
+  return text.split("\n").some(l => l.startsWith(`- PR #${pr} `) && l.endsWith(` — ${sentence}`));
+}
+
+/** One review comment as the REST API serves it: only what a note needs. */
+export interface ReviewCommentRow {
+  pull_request_url?: string;
+  in_reply_to_id?: number | null;
+  body?: string;
+  path?: string | null;
+  line?: number | null;
+  original_line?: number | null;
+}
+
+/**
+ * #4832: the notes-list lines the `Noted` replies in `rows` call for, in reading order, as `{ pr, line, sentence }`.
+ * A row counts only when it is a reply (an opening comment starting `Noted` is a finding, not an answer) whose
+ * body starts with the word, as `replyBody` writes it: `Noted: <reason>`.
+ */
+export function notedRows(rows: ReviewCommentRow[]): { pr: number; line: string; sentence: string }[] {
+  const out: { pr: number; line: string; sentence: string }[] = [];
+  for (const r of rows) {
+    if (r.in_reply_to_id === null || r.in_reply_to_id === undefined) continue;
+    const m = /^Noted:\s*([\s\S]*\S)/.exec(r.body ?? "");
+    const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
+    if (m === null || pr === undefined) continue;
+    const line = reviewNoteLine(Number(pr), r.path ?? null, r.line ?? r.original_line ?? null, m[1]!);
+    out.push({ pr: Number(pr), line, sentence: m[1]!.replace(/\s+/g, " ").trim() });
+  }
+  return out;
+}
+
+/** The numbers of the PRs among `prs` that GitHub says are merged, or why one could not be read. */
+function mergedAmong(repo: string, prs: number[]): { merged: Set<number> } | { reason: string } {
+  const merged = new Set<number>();
+  for (const pr of prs) {
+    const r = gh(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merged_at"]);
+    if (r.status !== 0) return { reason: `could not read whether #${pr} is merged: ${(r.stderr ?? "").trim()}` };
+    if (/^\d{4}-\d{2}-\d{2}T/.test(r.stdout.trim())) merged.add(pr);
+  }
+  return { merged };
+}
+
+/** #4832: `--sync-notes`, see the header. Exits non-zero when a reading failed: a list not rebuilt is UNMEASURED, not complete. */
+function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
+  const at = checkoutOf(args.repo);
+  if ("refusal" in at) return refuse(`${at.refusal}. --sync-notes writes ${REVIEW_NOTES_PATH} there.`);
+  const path =
+    args.pr !== null
+      ? `repos/${args.repo}/pulls/${args.pr}/comments?per_page=100`
+      : `repos/${args.repo}/pulls/comments?since=${args.since}T00:00:00Z&per_page=100`;
+  const read = gh(["api", "--paginate", "--slurp", path]);
+  if (read.status !== 0) return refuse(`review comments not read, so the notes list is UNMEASURED: ${(read.stderr ?? "").trim()}`);
+  let pages: unknown;
+  try {
+    pages = JSON.parse(read.stdout);
+  } catch {
+    return refuse("review comments not read, so the notes list is UNMEASURED: GitHub's answer is not JSON");
+  }
+  if (!Array.isArray(pages)) return refuse("review comments not read, so the notes list is UNMEASURED: GitHub's answer is not a list");
+  const rows = (pages as unknown[]).flat() as ReviewCommentRow[];
+  const noted = notedRows(rows);
+  const m = mergedAmong(args.repo, [...new Set(noted.map(n => n.pr))]);
+  if (!("merged" in m)) return refuse(`${m.reason}, so the notes list is UNMEASURED`);
+  const file = join(at.root, REVIEW_NOTES_PATH);
+  let added = 0;
+  let kept = 0;
+  for (const n of noted) {
+    if (!m.merged.has(n.pr)) continue;
+    const had = existsSync(file) ? readFileSync(file, "utf8") : "";
+    if (noteAlreadyListed(had, n.pr, n.sentence)) {
+      kept++;
+      continue;
+    }
+    if (appendReviewNote(at.root, n.line)) added++;
+  }
+  console.log(
+    `ai-review-reply: ${added} line(s) added to ${REVIEW_NOTES_PATH}, ${kept} already there, from ${noted.length} Noted repl${noted.length === 1 ? "y" : "ies"} ` +
+      `(${m.merged.size} merged PR(s)).` +
+      (added > 0 ? ` They are in this checkout only: they reach main in a commit, so put ${REVIEW_NOTES_PATH} in the next pull request you open.` : ""),
+  );
+  return 0;
+}
+
 const POST_REPLY_MUTATION =
   "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
 
 type Args =
   | { mode: "list"; repo: string; pr: number; all: boolean }
+  /** #4832: rebuild the notes list from merged PRs' Noted replies: one PR, or every PR with comments since a date. */
+  | { mode: "sync"; repo: string; pr: number | null; since: string | null }
   | {
       mode: "reply";
       repo: string;
@@ -165,10 +259,16 @@ export function parseArgs(argv: string[]): Args {
   let split: string | null = null;
   let again = false;
   let key: string | null = null;
+  let syncNotes = false;
+  let since: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") {
       list = true;
+      continue;
+    }
+    if (a === "--sync-notes") {
+      syncNotes = true;
       continue;
     }
     if (a === "--again") {
@@ -190,9 +290,24 @@ export function parseArgs(argv: string[]): Args {
     else if (a === "--search") search = v;
     else if (a === "--split") split = v;
     else if (a === "--key") key = v;
+    else if (a === "--since") since = v;
     else return { error: `unknown argument ${a}` };
   }
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "--repo owner/name is required" };
+  if (since !== null && !syncNotes) return { error: "--since goes with --sync-notes" };
+  if (syncNotes) {
+    if (list || all || again || thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
+      return { error: "--sync-notes takes only --repo and one of --pr or --since: one thing per call" };
+    }
+    if ((pr === "") === (since === null)) return { error: "--sync-notes needs exactly one of --pr <n> or --since <YYYY-MM-DD>" };
+    if (since !== null) {
+      if (!/^\d{4}-\d{2}-\d{2}$/.test(since)) return { error: `--since is a date, YYYY-MM-DD, got ${JSON.stringify(since)}` };
+      return { mode: "sync", repo, pr: null, since };
+    }
+    const p = Number.parseInt(pr, 10);
+    if (!Number.isSafeInteger(p) || p < 1 || String(p) !== pr) return { error: `--pr needs a number, got ${JSON.stringify(pr)}` };
+    return { mode: "sync", repo, pr: p, since: null };
+  }
   const n = Number.parseInt(pr, 10);
   if (!Number.isSafeInteger(n) || n < 1 || String(n) !== pr) return { error: `--pr needs a number, got ${JSON.stringify(pr)}` };
 
@@ -875,6 +990,7 @@ export function main(argv: string[]): number {
   if ("error" in parsed) return refuse(parsed.error);
 
   if (parsed.mode === "list") return listMode(parsed);
+  if (parsed.mode === "sync") return syncNotesMode(parsed);
   if (parsed.split !== null) return splitMode(parsed as Extract<Args, { mode: "reply" }> & { split: number });
 
   const foreign = foreignThreadUrl(parsed.thread, parsed.repo, parsed.pr);
@@ -955,7 +1071,7 @@ export function main(argv: string[]): number {
     const written = appendReviewNote(notesRoot, reviewNoteLine(args.pr, t.path ?? null, t.line ?? null, args.reason));
     console.log(
       `ai-review-reply: ${written ? "added a line to" : "already on"} ${REVIEW_NOTES_PATH}. It files no issue and adds no Follow-ups line; ` +
-        "commit it with the next push you make for another reason, and never push only for it.",
+        "never push only for it: a PR that merges with no later push does not carry it, and `--sync-notes` puts it back from the merged PR's reply.",
     );
   }
   return 0;
