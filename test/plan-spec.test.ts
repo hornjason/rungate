@@ -1282,3 +1282,65 @@ describe("SC-2808: plan-spec prints the placement view and converts a table", ()
     expect(r.after).toBe(LINES);
   });
 });
+
+/**
+ * #4834: `--activate` opts a deferred spec in and drops its bank row. Serves no
+ * criterion (the issue names SC-2734 only as the check it keeps green). Every
+ * case runs with a GitHub client that throws: the flip reaches no network.
+ */
+describe("#4834: plan-spec --activate", () => {
+  const NO_NETWORK = new Proxy(
+    {},
+    {
+      get: () => () => {
+        throw new Error("plan-spec reached the network");
+      },
+    },
+  ) as unknown as PlanSpecGitHub;
+  const SPEC = "---\ndoc-type: spec\nboard: { scope: deferred }\n---\n\n# S\n\n- [ ] SC-9401: one\n";
+  const BANK = ".claude/spec-deferral-ratchet.json";
+  const BANK_TEXT = `${JSON.stringify({ deferred: [{ path: "specs/S.md", criteria: 1 }] }, null, 2)}\n`;
+
+  async function run(argv: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-plan-spec-4834-"));
+    const out: string[] = [];
+    const log = console.log;
+    const error = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      mkdirSync(join(dir, "specs"));
+      mkdirSync(join(dir, ".claude"));
+      writeFileSync(join(dir, "specs/S.md"), SPEC);
+      writeFileSync(join(dir, BANK), BANK_TEXT);
+      const code = await planSpecMain(["--project-root", dir, "specs/S.md", ...argv], NO_NETWORK);
+      return { code, stdout: out.join("\n"), spec: readFileSync(join(dir, "specs/S.md"), "utf-8"), bank: readFileSync(join(dir, BANK), "utf-8") };
+    } finally {
+      console.log = log;
+      console.error = error;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("--write flips the spec to active and drops its row", async () => {
+    const r = await run(["--activate", "--prefix", "Zqread", "--write"]);
+    expect(r.code, r.stdout).toBe(0);
+    expect(r.spec).toContain("board: { scope: active, prefix: Zqread }");
+    expect(JSON.parse(r.bank).deferred).toEqual([]);
+  });
+
+  test("without --write it says what it would do and changes neither file", async () => {
+    const r = await run(["--activate", "--prefix", "Zqread"]);
+    expect(r.code, r.stdout).toBe(0);
+    expect(r.stdout).toContain("would update: specs/S.md");
+    expect(r.spec).toBe(SPEC);
+    expect(r.bank).toBe(BANK_TEXT);
+  });
+
+  test("no --prefix refuses and writes nothing", async () => {
+    const r = await run(["--activate", "--write"]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.spec).toBe(SPEC);
+    expect(r.bank).toBe(BANK_TEXT);
+  });
+});
