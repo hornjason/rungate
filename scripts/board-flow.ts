@@ -20,7 +20,6 @@
 import { actorMayWrite, readBoardCredential } from "../lib/board-ready-fanout";
 import { readBoardProjectId, readPipelineAccount } from "../lib/config-readers";
 import { holdRunMarker } from "../lib/hand-edits";
-import { livePoster } from "./board-hold";
 import {
   DERIVED_LANE_EVENTS,
   WEBHOOK_LANE_EVENTS,
@@ -148,7 +147,13 @@ async function leaveRunMarker(repo: string, issue: number, lane: string): Promis
   if (!/^\d+$/.test(run)) return `RUN_ID ${JSON.stringify(process.env.RUN_ID)} is not a run number`;
   if (token === "") return "MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set";
   try {
-    await livePoster(token)(repo, issue, holdRunMarker(run, [`project status ${lane}`]));
+    // `scripts/board-hold.ts` posts it the same way; that script is not published, so this is its own copy.
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues/${issue}/comments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+      body: JSON.stringify({ body: holdRunMarker(run, [`project status ${lane}`]) }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
   } catch (e) {
     return `its marker comment was not posted (${(e as Error).message})`;
   }
