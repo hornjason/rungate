@@ -788,7 +788,7 @@ export interface RefsLinkedConflict {
 }
 
 /**
- * The issues the body says `Refs #N` (or `Ref #N`, any case, outside a code
+ * The issues the body says `Part of #N` (#4846) or `Refs #N` (or `Ref #N`, any case, outside a code
  * span or fenced block) for that GitHub's linked set holds in this repository.
  *
  * The linked set decides, and the body is read only to say what linked it, as

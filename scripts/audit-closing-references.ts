@@ -62,7 +62,7 @@
  *     number is not one unless it is), and a branch naming none is not
  *     checked, which the OK line says. A tracker that cannot be read, and no
  *     `headRefName`, are UNMEASURED.
- *  7. **`Refs #N` while GitHub links #N (#4180):** the body says `Refs #N` (or
+ *  7. **`Refs #N` or `Part of #N` while GitHub links #N (#4180, #4846):** the body says `Refs #N` (or
  *     `Ref`, any case, outside markup) and the linked set holds #N, as when
  *     "merging must not close #140" beside `Refs #140` closed #140. Refused
  *     whatever the switch says, after the inert reading and before the stray
