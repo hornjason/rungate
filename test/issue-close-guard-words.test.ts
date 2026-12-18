@@ -1332,6 +1332,9 @@ describe("#4821: a print no shell reads, and a script argument built by a substi
     ["a built close written to ~/.zshenv, then zsh on another script", `printf 'gh issue c%se 5\\n' los > ~/.zshenv; zsh other.sh`],
     ["a built close written to ~/.bashrc, then an interactive bash", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; bash -i other.sh`],
     ["a built close written to ~/.profile, then a login bash", `printf 'gh issue c%se 5\\n' los > ~/.profile; bash --login other.sh`],
+    // Review round 1 (ai-review): a perl program that is no plain s/// may print a built close; a script argument may spell a close by expansion.
+    ["an in-place perl that prints a close built from chr codes, then bash", `perl -i -pe 'print join("", map { chr } 103,104,32,105,115,115,117,101,32,99,108,111,115,101,32,53,10)' x.sh; bash x.sh`],
+    ["a script argument that spells a close by expansion", `V=close; bash run.sh "gh issue $V 5"`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });

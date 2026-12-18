@@ -798,6 +798,8 @@ function runsAScriptFile(words: ShellWord[]): boolean {
   if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
   const rest = words.slice(h + 1);
   if (rest.some(w => /^-[a-zA-Z]*[cs]|^--(?:command|rcfile|init-file)/.test(w.text) || RUNNERS.has(baseOf(w)) && !w.meta)) return false;
+  // An argument that spells a close word may be run by the script (`eval "$1"`): read it as before.
+  if (rest.some(w => /\b(?:gh|issue)\b/i.test(w.text))) return false;
   const script = scriptOperand(rest);
   return !!script && (!script.meta || homePath(script.text)) && !/^[-+]/.test(script.text) && rest.indexOf(script) === rest.findIndex(w => !/^-/.test(w.text));
 }
@@ -1508,6 +1510,8 @@ function withoutProgramLiterals(raw: string): string {
     const h = baseOf(head);
     if (!/^(?:awk|gawk|jq|perl)$/.test(h)) return false;
     if (h === "perl" && !words.some(w => /^-[a-zA-Z0-9]*i/.test(w.text))) return false;
+    // A perl program is blanked only when every literal is a plain s/// (no `e` flag, no code in it): any other program may print a built close.
+    if (h === "perl" && !(s.text.match(/'[^']*'/g) ?? []).every(l => /^'\s*s([\/|#,!])(?:(?!\1)[^\n])*\1(?:(?!\1)[^\n])*\1[gimsxr]*\s*'$/.test(l) && !/\(\?+[{?]|[@$]\{|\$\(/.test(l))) return false;
     if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]|^--(?:file|include|source|load)/.test(w.text))) return false;
     const literals = s.text.match(/'[^']*'/g) ?? [];
     if (literals.some(l => /system|exec|eval|getline|popen|qx|`|\||>|\\|%|\bgh\b|\bissue\b|["']\s*\.|\.\s*["']|g.?h.{0,3}is.?su/i.test(l))) return false;
