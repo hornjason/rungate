@@ -1122,6 +1122,7 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   if (raw.includes("<<")) return raw;
   const stmts: Stmt[] = [];
   let cur: Stmt = { start: 0, end: 0, text: "", bare: "", subst: false, pipeBefore: false, pipeAfter: false };
+  let ansi = false;
   let quote = "";
   let paren = 0;
   const opened: Array<[number, string]> = [];
@@ -1133,8 +1134,8 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   };
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
-    // Inside single quotes a backslash is a plain character: `'x\'` ends the quote.
-    if (quote === "'") { if (c === "'") quote = ""; continue; }
+    // Inside single quotes a backslash is a plain character: `'x\'` ends the quote; inside `$'…'` (ANSI-C) it escapes the next character.
+    if (quote === "'") { if (ansi && c === "\\") { i++; continue; } if (c === "'") { quote = ""; ansi = false; } continue; }
     if (c === "\\") { cur.bare += " "; i++; continue; }
     if (c === "`") { cur.subst = true; continue; }
     // A `$(` opens a command line of its own, quoted afresh even inside double quotes: the quote it opened in comes back at its `)`.
@@ -1142,7 +1143,7 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
     if (quote === '"') { if (c === '"') quote = ""; continue; }
     // `<( )` and `>( )` hand a body to another process: its `;` and newlines split nothing here.
     if ((c === "<" || c === ">") && raw[i + 1] === "(") { cur.subst = true; opened.push([paren, quote]); paren++; i++; continue; }
-    if (c === "'" || c === '"') { quote = c; continue; }
+    if (c === "'" || c === '"') { ansi = c === "'" && raw[i - 1] === "$"; quote = c; continue; }
     if (paren > 0) {
       if (c === "(") paren++;
       else if (c === ")") {

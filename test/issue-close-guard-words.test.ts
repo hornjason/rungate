@@ -221,6 +221,9 @@ describe("#4135: a comment does not hide a close beside it", () => {
   test("a close before a comment is vetted too", () => {
     expect(parseCloseTarget(`${CLOSE} 23 --repo protected/y; ${COMMENT}`, env, true)).toEqual(one("23", "protected/y"));
   });
+  test("an ANSI-C string's escaped quote keeps its `;` and close words inside the string (#4821, round 4)", () => {
+    expect(parseCloseTarget(String.raw`echo $'it\'s; | sh'`, env).kind).toBe("none");
+  });
   test("a close the guard cannot place beside a comment is refused", () => {
     expect(parseCloseTarget(`${COMMENT} && gh iss$X ${CLOSE.slice(9)} 23`, env, true).kind).toBe("ambiguous");
   });
