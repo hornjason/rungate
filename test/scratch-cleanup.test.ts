@@ -23,7 +23,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync } from "fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, lstatSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { cleanupScratchDirs, scratchPrefixes, isScratchEntry } from "../lib/scratch-cleanup";
@@ -752,19 +752,29 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
    * level down was invisible to it, and so was any suite outside the five.
    * Now every suite is imported, and the whole checkout is compared.
    */
-  type Snapshot = (root: string) => Set<string>;
+  /** path -> what it looked like: a file's size and mtime, "dir" for a directory. */
+  type Snapshot = (root: string) => Map<string, string>;
 
-  /** Every path in the checkout, relative to it, at any depth. */
+  /**
+   * Every path in the checkout, relative to it, at any depth. A file carries
+   * its size and mtime, so an import that OVERWRITES a leftover path (the
+   * probes #4808 left have fixed names) reads as a change, not as nothing.
+   */
   const treeSnapshot: Snapshot = root => {
-    const seen = new Set<string>();
+    const seen = new Map<string, string>();
     const walk = (rel: string): void => {
       for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
         const p = rel ? `${rel}/${e.name}` : e.name;
         // `.claude/worktrees` is other sessions' checkouts, which change
         // while this runs; `.git` and `node_modules` are not the suites'.
         if (p === ".git" || p === "node_modules" || p === ".claude/worktrees") continue;
-        seen.add(p);
-        if (e.isDirectory()) walk(p);
+        if (e.isDirectory()) {
+          seen.set(p, "dir");
+          walk(p);
+        } else {
+          const st = lstatSync(join(root, p), { throwIfNoEntry: false });
+          seen.set(p, st ? `${st.size}:${st.mtimeMs}` : "gone");
+        }
       }
     };
     walk("");
@@ -772,7 +782,7 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
   };
 
   /** The shape the old check had. It exists so a test can show it is blind. */
-  const topLevelSnapshot: Snapshot = root => new Set(readdirSync(root));
+  const topLevelSnapshot: Snapshot = root => new Map(readdirSync(root).map(e => [e, ""] as const));
 
   /** Every suite under test/, nested ones included, fixtures' own tests not. */
   function allSuites(root: string): string[] {
@@ -804,12 +814,16 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
       stderr: "pipe",
     });
     const out = proc.stdout.toString() + proc.stderr.toString();
-    const created = [...snap(root)].filter(p => !before.has(p)).sort();
+    const after = snap(root);
+    const created = [...after.keys()].filter(p => !before.has(p)).sort();
     for (const p of created) rmSync(join(root, p), { recursive: true, force: true });
+    // A path that was already there and was written again. Reported, never
+    // removed: it may be a tracked file, and what it held before is not ours.
+    const rewritten = [...after].filter(([p, sig]) => before.has(p) && before.get(p) !== sig).map(([p]) => p).sort();
     // bun says "Ran N tests across M files" when something matched and "Searched M files" when nothing did, which is the usual case here.
     const loaded = Number(/(?:across|Searched) (\d+) files?/.exec(out)?.[1] ?? 0);
     const errored = /^# Unhandled error|^error: (?!regex ".*" matched 0 tests)/m.test(out);
-    return { created, loaded, errored, out };
+    return { created, rewritten, loaded, errored, out };
   }
 
   /** Why a run does not prove the suites were imported, or null. */
@@ -826,10 +840,17 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
    * files, where one process each would take minutes), so a hit is attributed
    * by halving the list, and only when something has already appeared.
    */
-  function culprits(root: string, suites: string[], snap: Snapshot): string[] {
-    const r = importAndWatch(root, suites, snap);
-    if (r.created.length === 0) return [];
-    if (suites.length === 1) return r.created.map(p => `${suites[0]} created ${p}`);
+  type Run = ReturnType<typeof importAndWatch>;
+  const touchedBy = (r: Run): string[] => [
+    ...r.created.map(p => `created ${p}`),
+    ...r.rewritten.map(p => `rewrote ${p}`),
+  ];
+
+  function culprits(root: string, suites: string[], snap: Snapshot, run?: Run): string[] {
+    const r = run ?? importAndWatch(root, suites, snap);
+    const touched = touchedBy(r);
+    if (touched.length === 0) return [];
+    if (suites.length === 1) return touched.map(t => `${suites[0]} ${t}`);
     const mid = Math.ceil(suites.length / 2);
     return [...culprits(root, suites.slice(0, mid), snap), ...culprits(root, suites.slice(mid), snap)];
   }
@@ -838,12 +859,13 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
     const suites = allSuites(root);
     const first = importAndWatch(root, suites, snap);
     const problem = notLoaded(first, suites.length);
-    if (first.created.length === 0) return { problem, found: [] };
-    const named = culprits(root, suites, snap);
-    return {
-      problem,
-      found: named.length ? named : first.created.map(p => `(no single suite reproduces it) ${p}`),
-    };
+    const touched = touchedBy(first);
+    if (touched.length === 0) return { problem, found: [] };
+    const named = culprits(root, suites, snap, first);
+    // Whatever the halving could not pin on one suite is still a finding: a
+    // path two suites make together, or one a concurrent process wrote.
+    const unnamed = touched.filter(t => !named.some(n => n.endsWith(` ${t}`)));
+    return { problem, found: [...named, ...unnamed.map(t => `(no single suite reproduces it) ${t}`)] };
   }
 
   /** A scratch checkout: lib/ and test/ with one suite per entry in `files`. */
@@ -868,7 +890,7 @@ test("planted", () => {});
 
   test("SC-1610: importing every suite in test/ creates no path anywhere in the checkout", () => {
     const suites = allSuites(REAL_ROOT);
-    // 819 at the time of writing; a walk that found a handful would also be
+    // 883 loaded at the time of writing (819 top-level plus test/unit); a walk that found a handful would also be
     // "every suite" to a check that only compares counts with itself.
     expect(suites.length).toBeGreaterThan(500);
     const { problem, found } = leaks(REAL_ROOT, treeSnapshot);
@@ -893,6 +915,21 @@ test("planted", () => {});
       expect(r.found).toEqual(["./test/plant.test.ts created lib/zz-sc1610-plant.ts"]);
       // …and the plant's file is gone afterwards.
       expect(existsSync(join(fake, "lib", "zz-sc1610-plant.ts"))).toBe(false);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: an import that overwrites a path already there is reported, and the path is kept", () => {
+    // #4808's probes had fixed names, so a leftover from an earlier run turns
+    // the next leak into a rewrite, which a created-paths comparison cannot see.
+    const fake = fakeCheckout({ "plant.test.ts": PLANT, "quiet.test.ts": QUIET });
+    try {
+      writeFileSync(join(fake, "lib", "zz-sc1610-plant.ts"), "left behind by an earlier run");
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toEqual(["./test/plant.test.ts rewrote lib/zz-sc1610-plant.ts"]);
+      expect(existsSync(join(fake, "lib", "zz-sc1610-plant.ts"))).toBe(true);
     } finally {
       rmSync(fake, { recursive: true, force: true });
     }
