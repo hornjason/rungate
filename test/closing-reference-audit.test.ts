@@ -409,6 +409,8 @@ describe("#4303: a release candidate's PR may close nothing when it refers to it
 
   test("#4846: Part of is read by its own reader, Refs wins when a body says both, and the message names each", () => {
     expect(partOfIssueNumbers("Part of #1624, #7 and `Part of #9`", "o/r", () => true)).toEqual(new Set([1624, 7, 9]));
+    expect(partOfIssueNumbers("Part of #1624, and #7", "o/r", () => true)).toEqual(new Set([1624, 7]));
+    expect(partOfIssueNumbers("Part of #1, and #2, and #3", "o/r", () => true)).toEqual(new Set([1, 2, 3]));
     expect(releaseCandidateRefs(`chore(release): ${CUT}-rc.0`, "Part of #5", "o/r")).toEqual([]);
     const both = refsLinkedConflicts(new Set([1, 2]), "Refs #1\nPart of #2\nPart of #1", "o/r");
     expect(both.map(c => [c.issue, c.keyword])).toEqual([[1, "Refs"], [2, "Part of"]]);

@@ -332,7 +332,7 @@ function keywordIssueNumbers(
 ): Set<number> {
   const refs = new Set<number>();
   const pattern = new RegExp(
-    `${keyword.source}[ \\t]*[:(]?[ \\t]*([\\w.-]+\\/[\\w.-]+)?#(\\d+)\\b((?:[ \\t]*(?:,|&|and)[ \\t]*#\\d+\\b)*)`,
+    `${keyword.source}[ \\t]*[:(]?[ \\t]*([\\w.-]+\\/[\\w.-]+)?#(\\d+)\\b((?:[ \\t]*(?:,[ \\t]*and|,|&|and)[ \\t]*#\\d+\\b)*)`,
     "gi",
   );
   for (const m of body.matchAll(pattern)) {
