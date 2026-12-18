@@ -1370,9 +1370,9 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).toContain("no same-finding verifier");
     });
 
-    test("--key is refused without --split, or when it is not a position or 12 hex digits", () => {
+    test("--key parses without --split (#4857), and is refused when it is not a position or 12 hex digits", () => {
       const base = ["--thread", "T0", "--word", "Intentional", "--reason", "x", "--repo", "o/r", "--pr", "7"];
-      expect(parseArgs([...base, "--key", "1"])).toEqual({ error: expect.stringContaining("--key goes with --split") });
+      expect(parseArgs([...base, "--key", "1"])).toMatchObject({ mode: "reply", key: "1", split: null });
       for (const bad of ["abc", "1.5", "-1", "0123456789abc", "01"]) {
         expect(parseArgs([...base, "--split", "9", "--key", bad])).toEqual({ error: expect.stringContaining("--key is a finding's") });
       }
@@ -1571,17 +1571,20 @@ describe("ai-review-reply --split (#4305)", () => {
     // #4792 item 2: a plain reply answers the whole thread; the refusal for --key and --split names the form that works.
     describe("--key and --split with a word other than Intentional name the form that works (#4792)", () => {
       const base = ["--repo", "o/r", "--pr", "7", "--thread", "T0", "--reason", "x"];
-      test("--word Fixed --key <digest> is refused with the plain form named, and posts nothing", () => {
-        const r = run(["--thread", "T0", "--word", "Fixed", "--key", findingId(keyFor("one")), "--reason", "fixed in abc1234"], { threads: [shared()] });
-        expect(r.code).toBe(1);
-        expect(r.posts).toBe(0);
-        expect(r.out).toContain("--word Fixed");
-        expect(r.out).toContain("answers every finding on the thread");
-        expect(r.out).toContain("--split <N> --word Intentional");
+      test("--word Fixed --key <digest> posts the keyed form (#4857), and a digest the thread lacks posts nothing, naming the form", () => {
+        const digest = findingId(keyFor(SUMMARIES[0]!));
+        const ok = run(["--thread", "T0", "--word", "Fixed", "--key", digest, "--reason", "fixed in abc1234"], { threads: [shared()], echoPost: true });
+        expect(ok.code).toBe(0);
+        expect(ok.posts).toBe(1);
+        expect(ok.body).toBe(`Fixed (finding ${digest}): fixed in abc1234`);
+        const bad = run(["--thread", "T0", "--word", "Fixed", "--key", findingId(keyFor("one")), "--reason", "fixed in abc1234"], { threads: [shared()] });
+        expect(bad.code).toBe(1);
+        expect(bad.posts).toBe(0);
+        expect(bad.out).toContain("matches no finding on thread T0");
       });
-      test("--split with --word Fixed is refused with the same two forms", () => {
+      test("--split with --word Fixed is refused with the form that works", () => {
         const e = parseArgs([...base, "--word", "Fixed", "--split", "9"]);
-        expect("error" in e && e.error).toContain("answers every finding on the thread");
+        expect("error" in e && e.error).toContain("add --key <position|digest> to any word");
         expect("error" in e && e.error).toContain("--word Intentional");
       });
       test("control: the plain Fixed reply on the same shared thread posts", () => {
