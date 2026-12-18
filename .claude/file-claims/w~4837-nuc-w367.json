@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4837-nuc-w367",
+      "paths": [
+        "test/scratch-cleanup.test.ts"
+      ],
+      "issue": 4837
+    }
+  ]
+}
