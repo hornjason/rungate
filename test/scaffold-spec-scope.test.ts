@@ -353,3 +353,56 @@ describe("#4834: opting a deferred spec in drops its bank row in the same run", 
     }
   });
 });
+
+describe("#4834 review: activateDeferredSpec's refusals and rollback", () => {
+  test("a bank write that throws puts the spec back", () => {
+    const root = tree();
+    try {
+      const r = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zqopen", (path, content, expected) => {
+        if (path.endsWith("spec-deferral-ratchet.json")) throw new Error("EROFS: read-only file system");
+        return writeSpec(path, content, { expected });
+      });
+      expect(r.ok).toBe(false);
+      expect(JSON.stringify(r)).toContain("EROFS");
+      expect(JSON.stringify(r)).not.toContain("could not be put back");
+      expect(readAt(root, "specs/DEFERRED-SPEC.md")).toBe(FILES["specs/DEFERRED-SPEC.md"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a block with another key, a generated spec, a path outside the root and a non-object bank row each refuse and write nothing", () => {
+    const root = tree();
+    try {
+      writeFileSync(join(root, "specs/EXTRA-SPEC.md"), spec("board: { scope: deferred, owner: x }\n", "- [ ] SC-9310: a"));
+      writeFileSync(join(root, "specs/GEN-SPEC.md"), spec("generated-by: scripts/g.ts\nboard: { scope: deferred }\n", "- [ ] SC-9311: b"));
+      const extra = activateDeferredSpec(root, "specs/EXTRA-SPEC.md", "Zqopen");
+      expect(extra.ok).toBe(false);
+      expect(JSON.stringify(extra)).toContain("owner");
+      const gen = activateDeferredSpec(root, "specs/GEN-SPEC.md", "Zqopen");
+      expect(gen.ok).toBe(false);
+      expect(JSON.stringify(gen)).toContain("generated");
+      expect(activateDeferredSpec(root, "../outside.md", "Zqopen").ok).toBe(false);
+      const bankBefore = readAt(root, BANK);
+      writeFileSync(join(root, BANK), JSON.stringify({ deferred: [null] }));
+      const bad = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zqopen");
+      expect(bad.ok).toBe(false);
+      expect(JSON.stringify(bad)).toContain("not an object");
+      writeFileSync(join(root, BANK), bankBefore);
+      expect(readAt(root, "specs/DEFERRED-SPEC.md")).toBe(FILES["specs/DEFERRED-SPEC.md"]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("a prefix holding $& is written as typed, not expanded", () => {
+    const root = tree();
+    try {
+      const r = activateDeferredSpec(root, "specs/DEFERRED-SPEC.md", "Zq$&x");
+      expect(r.ok, JSON.stringify(r)).toBe(true);
+      expect(boardDeclaration(readAt(root, "specs/DEFERRED-SPEC.md")).settings.prefix).toBe("Zq$&x");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

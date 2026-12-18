@@ -335,6 +335,9 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
   }
   // ADR-026: the view and the converter read one spec and reach no network,
   // so neither needs --repo or --prefix.
+  if (values.activate && (values.placement || values["convert-placement"])) {
+    return refuse(values.json, `--activate opts a spec in; --placement and --convert-placement read or convert it; give one`, true);
+  }
   if (values.placement || values["convert-placement"]) {
     if (values.placement && values["convert-placement"]) {
       return refuse(values.json, `--placement prints and --convert-placement converts; give one`, true);

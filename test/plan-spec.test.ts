@@ -1340,7 +1340,16 @@ describe("#4834: plan-spec --activate", () => {
   test("no --prefix refuses and writes nothing", async () => {
     const r = await run(["--activate", "--write"]);
     expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.stdout).toContain("--activate needs --prefix");
     expect(r.spec).toBe(SPEC);
     expect(r.bank).toBe(BANK_TEXT);
   });
+
+  test("--activate with --placement refuses rather than run the view", async () => {
+    const r = await run(["--activate", "--placement", "--prefix", "Zqread", "--write"]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.stdout).toContain("give one");
+    expect(r.spec).toBe(SPEC);
+  });
+
 });

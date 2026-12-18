@@ -24,7 +24,7 @@
  * its author never opened. Specs and bank are written all or nothing.
  */
 import { existsSync, mkdirSync, readFileSync } from "fs";
-import { dirname, join } from "path";
+import { dirname, isAbsolute, join } from "path";
 import { specFilesIn } from "../board-mirror";
 import { readBoardInputs } from "../config-readers";
 import { isTemplateSpec } from "../sc-ids";
@@ -252,12 +252,21 @@ export function activateDeferredSpec(
   const rel = specRel.replace(/^\.\//, "");
   const pfx = prefix.trim();
   if (pfx === "") return { ok: false, why: "the prefix is blank: an active spec names the milestone family its phases are in" };
+  if (rel.startsWith("..") || isAbsolute(rel)) return { ok: false, why: `${rel} is outside the project root` };
   const specPath = join(root, rel);
   if (!existsSync(specPath)) return { ok: false, why: `no such spec: ${rel}` };
   const before = readFileSync(specPath, "utf-8");
   const was = boardDeclaration(before);
   if (was.scope !== "deferred") {
     return { ok: false, why: `${rel} reads as ${was.scope}, not deferred, so there is nothing to opt in` };
+  }
+  // The same refusal `writeSpec` would make, asked before the plan so a dry run says it too.
+  const owned = maySpecBeWritten(before);
+  if (!owned.allowed) return { ok: false, why: `${rel} is generated, so its board scope is changed where its generator writes it, not here` };
+  // The block is replaced whole, so a key it carries that is not `scope` would be lost without a word.
+  const extra = [...Object.keys(was.settings).filter(k => k !== "scope" && k !== "phaseOrder"), ...was.unknownKeys];
+  if (extra.length > 0) {
+    return { ok: false, why: `${rel}'s board block also sets ${extra.join(", ")}, which this step would drop; change it by hand and drop its row from the bank` };
   }
   const fm = /^---(\r?\n)([\s\S]*?)(\r?\n)---(?=\r?\n|$)/.exec(before);
   if (fm === null || !INLINE_BOARD.test(fm[2])) {
@@ -267,7 +276,7 @@ export function activateDeferredSpec(
     };
   }
   const line = `board: { scope: active, prefix: ${pfx} }`;
-  const after = before.slice(0, fm.index) + fm[0].replace(INLINE_BOARD, line) + before.slice(fm.index + fm[0].length);
+  const after = before.slice(0, fm.index) + fm[0].replace(INLINE_BOARD, () => line) + before.slice(fm.index + fm[0].length);
   const now = boardDeclaration(after);
   if (now.scope !== "active" || now.settings.prefix !== pfx || now.problems.length > 0) {
     return { ok: false, why: `${rel} would not read as active with prefix ${JSON.stringify(pfx)} (${now.problems.join("; ") || "the prefix does not survive the frontmatter"})` };
@@ -287,6 +296,9 @@ export function activateDeferredSpec(
     if (typeof bank !== "object" || bank === null || !Array.isArray(bank.deferred)) {
       return { ok: false, why: "the deferral bank has no `deferred` list" };
     }
+    if ((bank.deferred as unknown[]).some(d => typeof d !== "object" || d === null)) {
+      return { ok: false, why: "the deferral bank has a row that is not an object; reconcile it first" };
+    }
     const kept = (bank.deferred as { path: string }[]).filter(d => d.path !== rel);
     dropped = kept.length !== bank.deferred.length;
     if (dropped) bankText = `${JSON.stringify({ ...bank, deferred: kept }, null, 2)}\n`;
@@ -298,7 +310,18 @@ export function activateDeferredSpec(
   try {
     r = writeSpecWithBank(write, { path: specPath, before, after }, { path: bankPath, text: bankText });
   } catch (e) {
-    return { ok: false, why: `a write threw: ${(e as Error).message}; ${rel} may need checking against the bank` };
+    // A write threw after the spec may already have landed: put it back, as the forward path does.
+    let putBack = false;
+    try {
+      const onDisk = readFileSync(specPath, "utf-8");
+      putBack = onDisk === before || (onDisk === after && write(specPath, before, after).written);
+    } catch {
+      putBack = false;
+    }
+    return {
+      ok: false,
+      why: `a write threw: ${(e as Error).message}${putBack ? "" : `; ${rel} could not be put back and may declare active with its bank row still held`}`,
+    };
   }
   if (!r.ok) return { ok: false, why: `${r.why}${r.restored ? "" : `; ${rel} could not be put back and now declares active with its bank row still held`}` };
   const actions = [`UPDATED: ${rel} (${line} — opted in, was deferred)`];
