@@ -619,6 +619,19 @@ describe("ai-review-reply --thread (#3848)", () => {
       expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8").trim().split("\n")).toHaveLength(1);
     });
 
+    test("a checkout with no readable pipeline account is UNMEASURED: exit 1, nothing written", () => {
+      const cwd = checkout("o/r", null);
+      const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted: x")], merged: { "7": MERGED } });
+      expect(r.code).toBe(1);
+      expect(existsSync(join(cwd, REVIEW_NOTES_PATH))).toBe(false);
+    });
+
+    test("logins compare without case", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted: shouted", { user: { login: PIPELINE.toUpperCase(), type: "User" } })], merged: { "7": MERGED } });
+      expect(r.out).toContain("1 line(s) added");
+    });
+
     test("only the pipeline account or the owner counts: an outsider, a bot and a bot-typed pipeline login add nothing", () => {
       const cwd = checkout("o/r", PIPELINE);
       const r = run(["--sync-notes"], {

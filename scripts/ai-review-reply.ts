@@ -170,7 +170,7 @@ export function notedRows(rows: ReviewCommentRow[], trusted: readonly string[]):
     if (r.in_reply_to_id === null || r.in_reply_to_id === undefined) continue;
     // The repository is public: only the pipeline account or the owner, never a bot, writes into the list.
     const login = r.user?.login ?? "";
-    if (!trusted.includes(login) || r.user?.type === "Bot" || login.endsWith("[bot]")) continue;
+    if (!trusted.some(t => t.toLowerCase() === login.toLowerCase()) || r.user?.type === "Bot" || login.endsWith("[bot]")) continue;
     // `replyBody` may add `\n\npopulation: …` after the reason; the reply tool's note holds the reason alone.
     const m = /^Noted:([\s\S]*)/.exec(r.body ?? "");
     const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
@@ -212,8 +212,10 @@ function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
   }
   if (!Array.isArray(pages)) return refuse("review comments not read, so the notes list is UNMEASURED: GitHub's answer is not a list");
   const rows = (pages as unknown[]).flat() as ReviewCommentRow[];
-  const owner = args.repo.split("/")[0]!;
-  const noted = notedRows(rows, [owner, readPipelineAccount(at.root) ?? ""].filter(a => a !== ""));
+  // GitHub logins are case-insensitive. An unreadable or absent pipeline account is not "no pipeline replies": say so.
+  const pipeline = readPipelineAccount(at.root);
+  if (pipeline === null) return refuse(`board.pipelineAccount is not readable from this checkout's config, so whose Noted replies to trust is UNMEASURED and the notes list is not rebuilt`);
+  const noted = notedRows(rows, [args.repo.split("/")[0]!, pipeline]);
   const m = mergedAmong(args.repo, [...new Set(noted.map(n => n.pr))]);
   if (!("merged" in m)) return refuse(`${m.reason}, so the notes list is UNMEASURED`);
   const file = join(at.root, REVIEW_NOTES_PATH);
