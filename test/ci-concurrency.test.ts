@@ -471,7 +471,14 @@ function renderFile(file: string, seed?: string): string {
 
 /** Strip the top-level concurrency block and the comment lines directly above it. */
 function withoutConcurrency(text: string): string {
-  return text.replace(/(?:^#.*\n)*^concurrency:\n(?:[ \t]+.*\n)+/m, "");
+  const lines = text.split("\n");
+  const at = lines.indexOf("concurrency:");
+  if (at < 0) return text;
+  let end = at + 1;
+  while (end < lines.length && /^[ \t]/.test(lines[end])) end++;
+  let start = at;
+  while (start > 0 && lines[start - 1].startsWith("#")) start--;
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
 }
 
 const PR5_TARGET_FIRST: Ctx = { event_name: "pull_request_target", ref: "refs/heads/main", sha: "1111aaaa", pr: 5 };
