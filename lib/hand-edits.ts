@@ -16,8 +16,8 @@
  *
  * Since #4227 the account does not settle it alone: lane coordinators, workers,
  * shepherds and Ops all sign as `rungate-bot`, so a write it signed is the
- * pipeline's only when a run's marker accounts for it (below). Today only
- * `board-hold.yml` leaves one (for a Hold, an edge, or a worker's Dispatch);
+ * pipeline's only when a run's marker accounts for it (below). Today `board-hold.yml`
+ * (for a Hold, an edge, or a worker's Dispatch) and `board-flow.yml` (for a lane) leave one;
  * a pipeline write from a run that leaves none
  * reads as a hand edit until that run posts its own marker.
  *

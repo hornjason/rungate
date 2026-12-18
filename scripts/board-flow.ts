@@ -18,7 +18,9 @@
  * look has not found nothing.
  */
 import { actorMayWrite, readBoardCredential } from "../lib/board-ready-fanout";
-import { readBoardProjectId } from "../lib/config-readers";
+import { readBoardProjectId, readPipelineAccount } from "../lib/config-readers";
+import { holdRunMarker } from "../lib/hand-edits";
+import { livePoster } from "./board-hold";
 import {
   DERIVED_LANE_EVENTS,
   WEBHOOK_LANE_EVENTS,
@@ -130,6 +132,29 @@ async function closingIssues(
   return mine.map((n: { number: number }) => n.number);
 }
 
+/**
+ * The run marker `board-hold.yml` leaves (#3794), left here after a lane write
+ * the read-back confirmed (#4848). The write is signed by the board credential,
+ * which is `rungate-bot`, and the hand-edit reading counts a `rungate-bot` write
+ * as a person's unless a marker from the workflow's own `GITHUB_TOKEN` accounts
+ * for it. Never signed with the board credential: that is the account a marker
+ * exists to tell from the pipeline's.
+ *
+ * Returns why the marker was not left, or `null` once it was.
+ */
+async function leaveRunMarker(repo: string, issue: number, lane: string): Promise<string | null> {
+  const run = (process.env.RUN_ID ?? "").trim();
+  const token = (process.env.MARKER_TOKEN ?? "").trim();
+  if (!/^\d+$/.test(run)) return `RUN_ID ${JSON.stringify(process.env.RUN_ID)} is not a run number`;
+  if (token === "") return "MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set";
+  try {
+    await livePoster(token)(repo, issue, holdRunMarker(run, [`project status ${lane}`]));
+  } catch (e) {
+    return `its marker comment was not posted (${(e as Error).message})`;
+  }
+  return null;
+}
+
 async function main(): Promise<number> {
   const repo = arg("repo");
   const actor = arg("actor");
@@ -146,6 +171,7 @@ async function main(): Promise<number> {
   // name no project id and treat a missing board the way board-ready.yml does.
   const root = process.cwd();
   const project = arg("project") ?? readBoardProjectId(root);
+  const pipelineAccount = readPipelineAccount(root);
   if (project === null) {
     console.error(
       `UNMEASURED: no board — pass --project <id>, or set board.id in the rungate config under ${root}. Nothing was read.`,
@@ -464,6 +490,17 @@ async function main(): Promise<number> {
       continue;
     }
     console.log(`#${issue} -> "${column}" (${decision.why}), confirmed by read-back.`);
+    // A consumer that names no pipeline account takes no hand-edit reading, so
+    // a marker there would be one more comment per lane for nothing.
+    if (pipelineAccount === null) continue;
+    const unmarked = await leaveRunMarker(repo, issue, column);
+    if (unmarked !== null) {
+      console.log(
+        `::warning::wrote "${column}" to #${issue}, but ${unmarked}, so the hand-edit reading ` +
+          `will count project status ${column} on #${issue} as a hand edit. The lane stays written.`,
+      );
+      refused = true;
+    }
   }
 
   return refused ? EXIT_REFUSED : 0;

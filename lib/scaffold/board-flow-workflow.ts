@@ -37,6 +37,10 @@
  * - **A tree with no `board.id` is an annotation, not a red run.** Only
  *   `rungate board-flow`'s own no-board refusal is turned into one; every
  *   other exit stands, as in `board-ready.yml`.
+ * - **It leaves the run marker `board-hold.yml` leaves (#4848).** Its writes are
+ *   signed by the board credential, `rungate-bot`, and the hand-edit reading
+ *   counts such a write as a hand edit unless a marker from this run accounts
+ *   for it. The marker is signed by the workflow's own token (`issues: write`).
  * - **No `continue-on-error`, no schedule.**
  */
 import { buildBoardReadyGateScript, NO_BOARD_REFUSAL } from "./board-ready-workflow";
@@ -160,6 +164,8 @@ on:
 
 permissions:
   contents: read
+  # Only to leave the run marker (#4848): a comment on the issue whose lane was written.
+  issues: write
 
 jobs:
   ${BOARD_FLOW_JOB}:
@@ -196,6 +202,9 @@ ${opts.setupBunEnv}
         if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # The run marker is signed by the workflow's own token, never the board credential (#4848).
+          MARKER_TOKEN: \${{ github.token }}
+          RUN_ID: \${{ github.run_id }}
           KIND: \${{ steps.kind.outputs.kind }}
           ISSUE: \${{ github.event.issue.number }}
           PR: \${{ github.event.pull_request.number }}
