@@ -73,8 +73,15 @@ afterAll(() => {
   rmSync(MUTANT, { force: true });
 });
 
-/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
-writeFileSync(MUTANT, "// left by a killed run\n");
+/**
+ * A mutant an earlier killed run left behind, planted before the first
+ * beforeEach sweep (#4802). In a beforeAll, not at module load: bun runs a
+ * module's top level while it collects every file, so a write there shows in
+ * the tree every earlier test file reads (#4827).
+ */
+beforeAll(() => {
+  writeFileSync(MUTANT, "// left by a killed run\n");
+});
 
 beforeEach(() => {
   rmSync(MUTANT, { force: true });
@@ -93,7 +100,7 @@ afterEach(() => {
 });
 
 test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
-  // The file was written at module load, before any hook ran. Only the
+  // The file was written in a beforeAll, before the first sweep. Only the
   // setup's removal makes it absent here.
   expect(existsSync(MUTANT), "a stale mutant from a killed run survived setup").toBe(false);
   // The mutant a run writes mid-test must not show in `git status`.

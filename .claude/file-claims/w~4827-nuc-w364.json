@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4827-nuc-w364",
+      "paths": [
+        "test/tree-under-test.test.ts",
+        "test/record-build-commit.test.ts",
+        "test/suite-verdict-binding.test.ts",
+        "test/bun-test-path-guard.test.ts",
+        "test/no-module-level-probe-write.test.ts"
+      ],
+      "issue": 4827
+    }
+  ]
+}

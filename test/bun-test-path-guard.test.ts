@@ -72,16 +72,23 @@ function sweepStaleMutants(): void {
   }
 }
 
-/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
+/**
+ * A mutant an earlier killed run left behind, planted before the sweep below
+ * (#4802). In a beforeAll registered ahead of the sweep's, not at module load:
+ * bun runs a module's top level while it collects every file, so a write there
+ * shows in the tree every earlier test file reads (#4827).
+ */
 const STALE_PROBE = join(ROOT, "lib", "zz-mutant-1544-stale-probe.ts");
-writeFileSync(STALE_PROBE, "// left by a killed run\n");
+beforeAll(() => {
+  writeFileSync(STALE_PROBE, "// left by a killed run\n");
+});
 
 beforeAll(() => {
   sweepStaleMutants();
 });
 
-// Written at import, so removed even when every test is filtered out and no
-// beforeAll ran to sweep it. The sweep removes every file of this name shape,
+// Removed in afterAll as well, so it goes even when the sweep did not run.
+// The sweep removes every file of this name shape,
 // so two runs in one checkout at once can delete each other's live mutant:
 // the other three files already share fixed names, and nobody runs two.
 afterAll(() => rmSync(STALE_PROBE, { force: true }));
