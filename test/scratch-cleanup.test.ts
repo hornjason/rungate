@@ -802,8 +802,9 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
   /**
    * `bun test <files> -t <pattern matching nothing>` loads every file and
    * registers its hooks, then runs none of them: import without executing,
-   * the state the leak came from. Every path it left behind is removed, so a
-   * failure here cannot leak into the files that run after it.
+   * the state the leak came from. It removes nothing itself: a path that
+   * appeared may be a developer's or another process's, so `leaks` removes
+   * only a path a single suite reproduced.
    */
   function importAndWatch(root: string, suites: string[], snap: Snapshot) {
     const before = snap(root);
@@ -816,7 +817,6 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
     const out = proc.stdout.toString() + proc.stderr.toString();
     const after = snap(root);
     const created = [...after.keys()].filter(p => !before.has(p)).sort();
-    for (const p of created) rmSync(join(root, p), { recursive: true, force: true });
     // A path that was already there and was written again. Reported, never
     // removed: it may be a tracked file, and what it held before is not ours.
     const rewritten = [...after].filter(([p, sig]) => before.has(p) && before.get(p) !== sig).map(([p]) => p).sort();
@@ -841,18 +841,19 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
    * by halving the list, and only when something has already appeared.
    */
   type Run = ReturnType<typeof importAndWatch>;
-  const touchedBy = (r: Run): string[] => [
+  const touchedBy = (r: Run, firstCreated: ReadonlySet<string> = new Set(r.created)): string[] => [
     ...r.created.map(p => `created ${p}`),
-    ...r.rewritten.map(p => `rewrote ${p}`),
+    // A path the first run made is still there on a later run (nothing is removed between them), so a suite that makes it again rewrites it.
+    ...r.rewritten.map(p => (firstCreated.has(p) ? `created ${p}` : `rewrote ${p}`)),
   ];
 
-  function culprits(root: string, suites: string[], snap: Snapshot, run?: Run): string[] {
+  function culprits(root: string, suites: string[], snap: Snapshot, firstCreated: ReadonlySet<string>, run?: Run): string[] {
     const r = run ?? importAndWatch(root, suites, snap);
-    const touched = touchedBy(r);
+    const touched = touchedBy(r, firstCreated);
     if (touched.length === 0) return [];
     if (suites.length === 1) return touched.map(t => `${suites[0]} ${t}`);
     const mid = Math.ceil(suites.length / 2);
-    return [...culprits(root, suites.slice(0, mid), snap), ...culprits(root, suites.slice(mid), snap)];
+    return [...culprits(root, suites.slice(0, mid), snap, firstCreated), ...culprits(root, suites.slice(mid), snap, firstCreated)];
   }
 
   function leaks(root: string, snap: Snapshot): { problem: string | null; found: string[] } {
@@ -861,7 +862,13 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
     const problem = notLoaded(first, suites.length);
     const touched = touchedBy(first);
     if (touched.length === 0) return { problem, found: [] };
-    const named = culprits(root, suites, snap, first);
+    const firstCreated = new Set(first.created);
+    const named = culprits(root, suites, snap, firstCreated, first);
+    // Only a path one suite reproduced on its own is removed, so it cannot leak
+    // into later files; anything else may belong to someone else and stays.
+    for (const p of firstCreated) {
+      if (named.some(n => n.endsWith(` created ${p}`))) rmSync(join(root, p), { recursive: true, force: true });
+    }
     // Whatever the halving could not pin on one suite is still a finding: a
     // path two suites make together, or one a concurrent process wrote.
     const unnamed = touched.filter(t => !named.some(n => n.endsWith(` ${t}`)));
@@ -897,7 +904,7 @@ test("planted", () => {});
     expect(problem, problem ?? "").toBeNull();
     expect(
       found,
-      `importing a suite created a path in the checkout, which removed it again (#4831):\n${found.join("\n")}`,
+      `importing a suite created a path in the checkout, (#4831); a path one suite reproduces alone is removed, any other is kept:\n${found.join("\n")}`,
     ).toEqual([]);
   }, 300_000);
 
@@ -930,6 +937,20 @@ test("planted", () => {});
       expect(r.problem).toBeNull();
       expect(r.found).toEqual(["./test/plant.test.ts rewrote lib/zz-sc1610-plant.ts"]);
       expect(existsSync(join(fake, "lib", "zz-sc1610-plant.ts"))).toBe(true);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: a path no single suite reproduces is reported and kept, not deleted", () => {
+    // Stands for a developer's file or another process's write landing in the window: it appears once, then never again.
+    const ONCE = `import { test } from "bun:test";\nimport { writeFileSync, existsSync } from "fs";\nimport { join } from "path";\nconst T = join(import.meta.dir, "..", "lib", "zz-sc1610-once.ts");\nif (!existsSync(T)) writeFileSync(T, "x");\ntest("once", () => {});\n`;
+    const fake = fakeCheckout({ "once.test.ts": ONCE, "quiet.test.ts": QUIET });
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toEqual(["(no single suite reproduces it) created lib/zz-sc1610-once.ts"]);
+      expect(existsSync(join(fake, "lib", "zz-sc1610-once.ts"))).toBe(true);
     } finally {
       rmSync(fake, { recursive: true, force: true });
     }
