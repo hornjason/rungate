@@ -1050,16 +1050,63 @@ function commandWords(words: ShellWord[]): ShellWord[] {
  */
 function withoutInertPrints(raw: string): string {
   return cutStatements(raw, (s, ctx) => {
-    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    if (s.pipeBefore || s.pipeAfter || /[<>]/.test(s.bare)) return false;
     const { words, head, at } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
     // `printf -v VAR` stores its output: a `-v` word, however quoted, and an expansion in the option position, could be one.
     if (words.slice(at + 1).some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-")) return false;
-    return !(head.text !== "echo" && words[at + 1]?.meta);
+    if (head.text !== "echo" && words[at + 1]?.meta) return false;
+    if (!s.subst) return true;
+    // A substitution in a print's text runs its body (`echo "n=$(wc -l < f)"`): the print is cut and the bodies stay on the line, to be read like any other command.
+    const bodies = substitutionBodies(s.text);
+    return bodies === null ? false : bodies.join("; ");
   });
 }
 
-type Stmt = { start: number; end: number; bare: string; subst: boolean; pipeBefore: boolean; pipeAfter: boolean };
+/**
+ * The bodies of the command and process substitutions in `text`, outside single quotes, or null when one is not closed.
+ * `$(( … ))` arithmetic is returned as a body too: read as a command line it is harmless.
+ */
+function substitutionBodies(text: string): string[] | null {
+  const out: string[] = [];
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (quote === "'") { if (c === "'") quote = ""; continue; }
+    if (c === "\\") { i++; continue; }
+    if (c === "`") {
+      let j = i + 1;
+      while (j < text.length && text[j] !== "`") j += text[j] === "\\" ? 2 : 1;
+      if (j >= text.length) return null;
+      out.push(text.slice(i + 1, j).replace(/\\`/g, "`"));
+      i = j;
+      continue;
+    }
+    if ((c === "$" || (quote === "" && (c === "<" || c === ">"))) && text[i + 1] === "(") {
+      let depth = 1;
+      let q = "";
+      let j = i + 2;
+      for (; j < text.length && depth > 0; j++) {
+        const d = text[j];
+        if (q === "'") { if (d === "'") q = ""; continue; }
+        if (d === "\\") { j++; continue; }
+        if (q === '"') { if (d === '"') q = ""; continue; }
+        if (d === "'" || d === '"') q = d;
+        else if (d === "(") depth++;
+        else if (d === ")") depth--;
+      }
+      if (depth > 0) return null;
+      out.push(text.slice(i + 2, j - 1));
+      i = j - 1;
+      continue;
+    }
+    if (c === '"') quote = quote === '"' ? "" : '"';
+    else if (c === "'" && quote === "") quote = "'";
+  }
+  return out;
+}
+
+type Stmt = { start: number; end: number; text: string; bare: string; subst: boolean; pipeBefore: boolean; pipeAfter: boolean };
 type StmtWords = { words: ShellWord[]; head: ShellWord | undefined; at: number };
 
 /**
@@ -1068,17 +1115,18 @@ type StmtWords = { words: ShellWord[]; head: ShellWord | undefined; at: number }
  * a group closed into a pipe or a redirect, an `exec` that rewires output).
  * `ctx.read` gives a statement's command words and the index of its head.
  */
-function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }) => boolean): string {
+function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }) => boolean | string): string {
   if (raw.includes("<<")) return raw;
   const stmts: Stmt[] = [];
-  let cur: Stmt = { start: 0, end: 0, bare: "", subst: false, pipeBefore: false, pipeAfter: false };
+  let cur: Stmt = { start: 0, end: 0, text: "", bare: "", subst: false, pipeBefore: false, pipeAfter: false };
   let quote = "";
   let paren = 0;
+  const opened: Array<[number, string]> = [];
   const cut = (at: number, len: number, pipe: boolean) => {
     cur.end = at;
     cur.pipeAfter = pipe;
     stmts.push(cur);
-    cur = { start: at + len, end: 0, bare: "", subst: false, pipeBefore: pipe, pipeAfter: false };
+    cur = { start: at + len, end: 0, text: "", bare: "", subst: false, pipeBefore: pipe, pipeAfter: false };
   };
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
@@ -1086,12 +1134,21 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
     if (quote === "'") { if (c === "'") quote = ""; continue; }
     if (c === "\\") { cur.bare += " "; i++; continue; }
     if (c === "`") { cur.subst = true; continue; }
-    if (c === "$" && raw[i + 1] === "(") { cur.subst = true; paren++; i++; continue; }
+    // A `$(` opens a command line of its own, quoted afresh even inside double quotes: the quote it opened in comes back at its `)`.
+    if (c === "$" && raw[i + 1] === "(") { cur.subst = true; opened.push([paren, quote]); quote = ""; paren++; i++; continue; }
     if (quote === '"') { if (c === '"') quote = ""; continue; }
     // `<( )` and `>( )` hand a body to another process: its `;` and newlines split nothing here.
-    if ((c === "<" || c === ">") && raw[i + 1] === "(") { cur.subst = true; paren++; i++; continue; }
+    if ((c === "<" || c === ">") && raw[i + 1] === "(") { cur.subst = true; opened.push([paren, quote]); paren++; i++; continue; }
     if (c === "'" || c === '"') { quote = c; continue; }
-    if (paren > 0) { if (c === "(") paren++; else if (c === ")") paren--; continue; }
+    if (paren > 0) {
+      if (c === "(") paren++;
+      else if (c === ")") {
+        paren--;
+        const top = opened[opened.length - 1];
+        if (top && top[0] === paren) { quote = top[1]; opened.pop(); }
+      }
+      continue;
+    }
     if (c === "\n" || c === ";") { cut(i, 1, false); continue; }
     if (c === "&" && (raw[i + 1] === ">" || /[<>]/.test(raw[i - 1] ?? ""))) { cur.bare += c; continue; }
     if (c === "&" || c === "|") {
@@ -1107,6 +1164,7 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   if (quote || paren > 0) return raw;
   cur.end = raw.length;
   stmts.push(cur);
+  for (const s of stmts) s.text = raw.slice(s.start, s.end);
   // A closer ends a group, subshell or loop: a `)` or `}` anywhere in a statement's bare text (`(printf x; cat) | sh`), or a `done`, `fi`, `esac` word.
   const closer = (s: Stmt) => /[})]|(?:^|\s)(?:done|fi|esac)\b/.test(s.bare);
   if (stmts.some(s => closer(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
@@ -1121,7 +1179,8 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
     if (seen) return seen;
     const words = commandProper((tokenizeShell(raw.slice(s.start, s.end), true) ?? []).flat());
     let at = 0;
-    while (at < words.length && !words[at].meta && (SHELL_KEYWORDS.has(words[at].text) || ASSIGNMENT.test(words[at].text))) at++;
+    // A group's opening `{` is a word with a brace in it, so it reads as an expansion: it is still the group's brace, not a head.
+    while (at < words.length && ((words[at].text === "{" && !words[at].quoted) || (!words[at].meta && (SHELL_KEYWORDS.has(words[at].text) || ASSIGNMENT.test(words[at].text))))) at++;
     const result = { words, head: words[at], at };
     memo.set(s, result);
     return result;
@@ -1130,8 +1189,9 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   let out = "";
   let from = 0;
   for (const s of stmts) {
-    if (!cuttable(s, ctx)) continue;
-    out += raw.slice(from, s.start) + " ";
+    const verdict = cuttable(s, ctx);
+    if (!verdict) continue;
+    out += raw.slice(from, s.start) + " " + (typeof verdict === "string" ? verdict + " " : "");
     from = s.end;
   }
   return out + raw.slice(from);
