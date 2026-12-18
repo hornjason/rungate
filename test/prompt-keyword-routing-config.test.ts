@@ -70,7 +70,7 @@ describe("SC-385: the routing defaults live in config, not in the scaffold", () 
       const src = readFileSync(join(REPO_ROOT, file), "utf-8");
       for (const agent of AGENTS) {
         expect(src, `${file} holds an inline keyword list for ${agent}`)
-          .not.toMatch(new RegExp(`\\b${agent}\\s*:\\s*\\[\\s*"`));
+          .not.toMatch(new RegExp(`\\b${agent}["']?\\s*:\\s*\\[\\s*["'\`]`));
       }
       expect(src, `${file} does not call defaultPromptKeywords()`).toContain("defaultPromptKeywords()");
     }
