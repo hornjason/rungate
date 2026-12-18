@@ -861,9 +861,11 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
    * name in six [A-Za-z0-9] after a separator, and a suite that calls it at
    * import makes a new name every run, so bisection can only ever reproduce
    * the stem. A fixed name (`zz-sc1610-once.ts`) has no such tail and is its
-   * own stem.
+   * own stem. A name that is only a separator and six characters (`.claude`,
+   * `.github`) is not stemmed, and neither is a prefix with no separator
+   * (`zz` + random): that leak keeps the unattributed label.
    */
-  const stemOf = (t: string): string => t.split("/").map(s => s.replace(/([-_.])[A-Za-z0-9]{6}$/, "$1*")).join("/");
+  const stemOf = (t: string): string => t.split("/").map(s => s.replace(/([A-Za-z0-9][-_.])[A-Za-z0-9]{6}$/, "$1*")).join("/");
   /** `<suite> created <path>` -> `created <path>`, the shape `touchedBy` yields. */
   const touchOf = (named: string): string => named.replace(/^\S+ /, "");
 
@@ -974,7 +976,7 @@ test("planted", () => {});
   test("SC-1610: a leak whose name changes each run is named once and every copy the bisection made is removed (#4837)", () => {
     // `mkdtemp` at import: a fresh name per run, so bisection never sees the
     // first run's name again. Four suites make it halve twice, one copy a step.
-    const RANDOM = `import { test } from "bun:test";\nimport { mkdtempSync, writeFileSync } from "fs";\nimport { join } from "path";\nconst d = mkdtempSync(join(import.meta.dir, "..", "lib", "zz-sc1610-rand-"));\nwriteFileSync(join(d, "f"), "x");\ntest("rand", () => {});\n`;
+    const RANDOM = `import { test } from "bun:test";\nimport { mkdtempSync, writeFileSync } from "fs";\nimport { join } from "path";\nwriteFileSync(join(mkdtempSync(join(import.meta.dir, "..", "lib", "zz-sc1610-rand-")), "f"), "x");\ntest("rand", () => {});\n`;
     const fake = fakeCheckout({ "a.test.ts": QUIET, "b.test.ts": QUIET, "rand.test.ts": RANDOM, "z.test.ts": QUIET });
     try {
       const r = leaks(fake, treeSnapshot);
