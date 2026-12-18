@@ -485,12 +485,16 @@ const PR5_TARGET_FIRST: Ctx = { event_name: "pull_request_target", ref: "refs/he
 const PR5_TARGET_SECOND: Ctx = { event_name: "pull_request_target", ref: "refs/heads/main", sha: "2222bbbb", pr: 5 };
 const PR6_TARGET: Ctx = { event_name: "pull_request_target", ref: "refs/heads/main", sha: "3333cccc", pr: 6 };
 const SCHEDULE_MAIN: Ctx = { event_name: "schedule", ref: "refs/heads/main", sha: "aaaa1111" };
+// Two queue entries that SHARE a ref and differ only in sha: the input on which
+// "key every event on github.ref" and "key on github.sha" disagree.
+const QUEUE_SAME_REF_A: Ctx = { event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-7-x", sha: "7777aaaa" };
+const QUEUE_SAME_REF_B: Ctx = { event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-7-x", sha: "8888bbbb" };
 
 // Which events each template listens on, and how its PR run is told apart.
 const LIGHT: { file: string; pr: Ctx[] | null; others: Ctx[] }[] = [
-  { file: "gates.yml", pr: [PR5_FIRST, PR5_SECOND, PR6], others: [MAIN_PUSH_A, MAIN_PUSH_B, QUEUE_1, QUEUE_2, DISPATCH_MAIN, DISPATCH_MAIN_AGAIN] },
-  { file: "closing-references.yml", pr: [PR5_FIRST, PR5_SECOND, PR6], others: [QUEUE_1, QUEUE_2] },
-  { file: "ci-reading.yml", pr: [PR5_TARGET_FIRST, PR5_TARGET_SECOND, PR6_TARGET], others: [] },
+  { file: "gates.yml", pr: [PR5_FIRST, PR5_SECOND, PR6], others: [MAIN_PUSH_A, MAIN_PUSH_B, QUEUE_1, QUEUE_2, QUEUE_SAME_REF_A, QUEUE_SAME_REF_B, DISPATCH_MAIN, DISPATCH_MAIN_AGAIN] },
+  { file: "closing-references.yml", pr: [PR5_FIRST, PR5_SECOND, PR6], others: [QUEUE_1, QUEUE_2, QUEUE_SAME_REF_A, QUEUE_SAME_REF_B] },
+  { file: "ci-reading.yml", pr: [PR5_TARGET_FIRST, PR5_TARGET_SECOND, PR6_TARGET], others: [MAIN_PUSH_A, MAIN_PUSH_B] },
   { file: "intake.yml", pr: null, others: [MAIN_PUSH_A, MAIN_PUSH_B, MAIN_PUSH_C, DISPATCH_MAIN, DISPATCH_MAIN_AGAIN] },
 ];
 
@@ -558,8 +562,8 @@ describe("#4849 — the four light workflows each carry a superseding group", ()
     expect(old).not.toMatch(/^concurrency:/m);
     const upgraded = renderFile(file, old);
     // The merge appends a key the old copy lacks at the end of the file rather
-    // than where the template puts it (see the note above `mergeManagedWorkflow`
-    // in steps.ts), so the assertion is on the block, not on byte equality.
+    // than where the template puts it (see the `concurrency:` note in
+    // managed-workflow.ts), so the assertion is on the block, not on byte equality.
     expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(current, "concurrency", "group"));
     expect(subKey(upgraded, "concurrency", "cancel-in-progress")).toBe("true");
     // The header moves with the new body: it is the digest of what follows it.

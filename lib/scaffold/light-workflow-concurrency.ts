@@ -22,7 +22,8 @@
  * ai-review.yml and ai-review-unmeasured.yml carry no such block: a cancelled
  * review round is spent budget.
  *
- * This module imports nothing, like the workflow modules that use it.
+ * This module imports nothing, so the workflow modules that use it stay
+ * importable on their own.
  */
 
 /** What identifies "the same pull request" for the trigger a workflow listens on. */
@@ -54,9 +55,13 @@ export function lightWorkflowConcurrency(opts: LightWorkflowConcurrencyOptions):
       : opts.pr === "pull_request_target"
         ? "${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.sha }}"
         : own;
-  return `# A newer push to a pull request cancels the older run: it is about code nobody
-# will merge. Every other run (push, merge queue, dispatch) keys on its own
-# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).
+  const why =
+    opts.pr === "none"
+      ? "# Every run keys on its own commit, so nothing else can cancel it (#4849; ci.yml's\n# group, #937 and #952). A re-run of the same event on a commit supersedes the older one."
+      : opts.pr === "pull_request_target"
+        ? "# A second close of the same pull request supersedes the older reading; a run for\n# any other event keys on its own commit (#4849; ci.yml's group, #937 and #952)."
+        : "# A newer push to a pull request cancels the older run: it is about code nobody\n# will merge. Every other run (push, merge queue, dispatch) keys on its own\n# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).";
+  return `${why}
 concurrency:
   group: ${opts.name}-${key}
   cancel-in-progress: true
