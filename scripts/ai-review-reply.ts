@@ -143,11 +143,14 @@ export function appendReviewNote(root: string, line: string): boolean {
  * same reason counts as the note even at a different place; two replies with one reason need two lines.
  */
 function listedCount(text: string, pr: number, sentence: string): number {
-  return text.split("\n").filter(l => l.startsWith(`- PR #${pr} `) && l.endsWith(` — ${sentence}`)).length;
+  const head = `- PR #${pr} `;
+  // The place never holds " — ", so the reason is what follows the first one: a reason that itself holds one is not a match for its tail.
+  return text.split("\n").filter(l => l.startsWith(head) && l.indexOf(" — ") >= 0 && l.slice(l.indexOf(" — ") + 3) === sentence).length;
 }
 
 /** One review comment as the REST API serves it: only what a note needs. */
 export interface ReviewCommentRow {
+  user?: { login?: string; type?: string } | null;
   pull_request_url?: string;
   in_reply_to_id?: number | null;
   body?: string;
@@ -159,12 +162,15 @@ export interface ReviewCommentRow {
 /**
  * #4832: the notes-list lines the `Noted` replies in `rows` call for, in reading order, as `{ pr, line, sentence }`.
  * A row counts only when it is a reply (an opening comment starting `Noted` is a finding, not an answer) whose
- * body starts with the word, as `replyBody` writes it: `Noted: <reason>`.
+ * body starts with the word, as `replyBody` writes it: `Noted: <reason>`, and whose author is in `trusted` and not a bot.
  */
-export function notedRows(rows: ReviewCommentRow[]): { pr: number; line: string; sentence: string }[] {
+export function notedRows(rows: ReviewCommentRow[], trusted: readonly string[]): { pr: number; line: string; sentence: string }[] {
   const out: { pr: number; line: string; sentence: string }[] = [];
   for (const r of rows) {
     if (r.in_reply_to_id === null || r.in_reply_to_id === undefined) continue;
+    // The repository is public: only the pipeline account or the owner, never a bot, writes into the list.
+    const login = r.user?.login ?? "";
+    if (!trusted.includes(login) || r.user?.type === "Bot" || login.endsWith("[bot]")) continue;
     // `replyBody` may add `\n\npopulation: …` after the reason; the reply tool's note holds the reason alone.
     const m = /^Noted:([\s\S]*)/.exec(r.body ?? "");
     const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
@@ -206,7 +212,8 @@ function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
   }
   if (!Array.isArray(pages)) return refuse("review comments not read, so the notes list is UNMEASURED: GitHub's answer is not a list");
   const rows = (pages as unknown[]).flat() as ReviewCommentRow[];
-  const noted = notedRows(rows);
+  const owner = args.repo.split("/")[0]!;
+  const noted = notedRows(rows, [owner, readPipelineAccount(at.root) ?? ""].filter(a => a !== ""));
   const m = mergedAmong(args.repo, [...new Set(noted.map(n => n.pr))]);
   if (!("merged" in m)) return refuse(`${m.reason}, so the notes list is UNMEASURED`);
   const file = join(at.root, REVIEW_NOTES_PATH);
@@ -231,6 +238,8 @@ function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
       kept++;
     } else if (appendReviewNote(at.root, n.line)) {
       added++;
+    } else {
+      kept++; // a second reply for the same place and reason: the first one just wrote the line
     }
   }
   console.log(

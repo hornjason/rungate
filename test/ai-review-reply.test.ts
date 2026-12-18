@@ -589,6 +589,7 @@ describe("ai-review-reply --thread (#3848)", () => {
   describe("--sync-notes (#4832)", () => {
     const MERGED = "2026-12-18T10:00:00Z";
     const reply = (pr: number, body: string, over: object = {}) => ({
+      user: { login: PIPELINE, type: "User" },
       pull_request_url: `https://api.github.com/repos/o/r/pulls/${pr}`,
       in_reply_to_id: 55,
       body,
@@ -616,6 +617,30 @@ describe("ai-review-reply --thread (#3848)", () => {
       expect(r.out).toContain("0 line(s) added to docs/review-notes.md, 1 already there");
       expect(run(["--sync-notes"], opts).out).toContain("0 line(s) added");
       expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8").trim().split("\n")).toHaveLength(1);
+    });
+
+    test("only the pipeline account or the owner counts: an outsider, a bot and a bot-typed pipeline login add nothing", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes"], {
+        cwd,
+        prComments: [
+          reply(7, "Noted: from a stranger", { user: { login: "stranger", type: "User" } }),
+          reply(7, "Noted: from a bot", { user: { login: "github-actions[bot]", type: "Bot" } }),
+          reply(7, "Noted: from a bot typed pipeline", { user: { login: PIPELINE, type: "Bot" } }),
+          reply(7, "Noted: from no user", { user: null }),
+          reply(7, "Noted: from the owner", { user: { login: "o", type: "User" } }),
+        ],
+        merged: { "7": MERGED },
+      });
+      expect(r.code).toBe(0);
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — from the owner\n");
+    });
+
+    test("a listed reason that ends in another reason does not stand for it, and a doubled reply at one place is counted", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      appendReviewNote(cwd, "- PR #7 lib/x.ts:12 — foo — bar");
+      const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted: bar"), reply(7, "Noted: bar")], merged: { "7": MERGED } });
+      expect(r.out).toContain("1 line(s) added to docs/review-notes.md, 1 already there");
     });
 
     test("an unmerged PR's reply, a finding that starts Noted, and a reply of another word add nothing", () => {
