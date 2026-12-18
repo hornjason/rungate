@@ -242,9 +242,18 @@ describe("#4852: the workflow", () => {
   });
 
   test("no `run:` block interpolates an expression, and the concurrency group is per issue", () => {
-    const runs = yml.split(/^\s*run: \|\n/m).slice(1).map(s => s.split(/^\s{0,6}- /m)[0]!);
-    expect(runs.length).toBeGreaterThan(0);
-    for (const r of runs) expect(r).not.toContain("${{");
+    // A character walk over lines: a `run: |` block is the lines indented deeper than its key.
+    const lines = yml.split("\n");
+    const indent = (l: string) => l.length - l.trimStart().length;
+    let blocks = 0;
+    for (let n = 0; n < lines.length; n++) {
+      if (lines[n]!.trim() !== "run: |") continue;
+      blocks++;
+      for (let m = n + 1; m < lines.length && (lines[m]!.trim() === "" || indent(lines[m]!) > indent(lines[n]!)); m++) {
+        expect(lines[m]!, `line ${m + 1}`).not.toContain("${{");
+      }
+    }
+    expect(blocks).toBeGreaterThan(0);
     expect(yml).toMatch(/group: board-file-\$\{\{ github\.event\.issue\.number \}\}/);
     expect(yml).toContain("cancel-in-progress: false");
   });
