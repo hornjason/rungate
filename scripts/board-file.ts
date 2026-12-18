@@ -1,0 +1,284 @@
+#!/usr/bin/env bun
+/**
+ * `bun scripts/board-file.ts` — place a filing: write its queue label and its
+ * phase milestone, and leave the run marker that accounts for both (#4852).
+ *
+ * `board-file.yml` runs it on `issues: opened`. A filing used to write both
+ * itself, signed by whichever account filed, so SC-2625's hand-edit reading
+ * counted every filing as two hand edits. Here the run makes the writes, with
+ * the board credential, and then posts the marker `board-hold.yml` posts
+ * (`holdRunMarker`), under the workflow's own `GITHUB_TOKEN` so GitHub names
+ * its author the Bot `github-actions`. `lib/hand-edits.ts` trusts that and
+ * nothing a person or the pipeline account can sign.
+ *
+ * What it writes, and only when the issue lacks it:
+ *  - the queue label (`board.queueLabel`), so the issue is in the work queue;
+ *  - the milestone `activeMilestone` names: the lowest engine phase that holds
+ *    an open issue, as the Ready filler reads it.
+ * An issue that already carries one is left alone and the marker does not
+ * claim it: a marker lists what THIS run wrote.
+ *
+ * Input is in the environment, never in argv: REPO (owner/name), ISSUE,
+ * ISSUE_AUTHOR, RUN_ID, MARKER_TOKEN (the workflow's token) and GH_TOKEN (the
+ * board credential). Only a filing by the repository owner or
+ * `board.pipelineAccount` is placed; anyone else's is ignored and says so.
+ *
+ * Exit 0 for placed and ignored; {@link EXIT_REFUSED} when a write failed or
+ * was made and its marker could not be left, naming the write the hand-edit
+ * reading will count.
+ *
+ * Relative imports are `../lib/` only, so a test can run a copy from a temp dir.
+ */
+import { activeMilestone } from "../lib/board-ready-rule";
+import { holdAuthorised } from "../lib/board-hold";
+import { readOpenIssueMilestones } from "../lib/active-milestone";
+import { enginePrefixReading, readPipelineAccount, readQueueLabel } from "../lib/config-readers";
+import { createGitHubClient } from "../lib/github";
+import { holdRunMarker } from "../lib/hand-edits";
+
+/** The one non-zero exit. Assigned once. */
+export const EXIT_REFUSED = 1;
+
+/** The issue as the run needs it. */
+export interface FilingIssue {
+  isPullRequest: boolean;
+  open: boolean;
+  author: string;
+  labels: string[];
+  milestone: string | null;
+}
+
+export interface FileDeps {
+  read(issue: number): Promise<FilingIssue>;
+  /** Every open issue's milestone in the repository, or `null` when it could not be read to the end. */
+  openMilestones(): Promise<{ milestone: string | null }[] | null>;
+  /** The node id of an OPEN milestone by title, or `null` when the repository has none. */
+  milestoneId(title: string): Promise<string | null>;
+  addLabel(issue: number, label: string): Promise<void>;
+  setMilestone(issue: number, milestoneId: string): Promise<void>;
+}
+
+/** Post `body` on an issue under `token`. Rejects on any non-2xx so the caller can say the marker is missing. */
+export type MarkerPoster = (repo: string, issue: number, body: string) => Promise<void>;
+
+/** Signs with the workflow's `GITHUB_TOKEN`, so GitHub names the author the Bot `github-actions`. Never the board credential. */
+export function livePoster(token: string): MarkerPoster {
+  return async (repo, issue, body) => {
+    const res = await fetch(`https://api.github.com/repos/${repo}/issues/${issue}/comments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+      body: JSON.stringify({ body }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  };
+}
+
+type Graphql = (query: string, variables: Record<string, unknown>) => Promise<unknown>;
+
+const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!){
+  repository(owner:$owner,name:$name){
+    issueOrPullRequest(number:$number){
+      __typename
+      ... on Issue{ id state author{ login } milestone{ title } labels(first:100){ pageInfo{ hasNextPage } nodes{ name } } }
+    }
+  }
+}`;
+const LABEL_QUERY = `query($owner:String!,$name:String!,$label:String!){ repository(owner:$owner,name:$name){ label(name:$label){ id } } }`;
+const MILESTONES_QUERY = `query($owner:String!,$name:String!){ repository(owner:$owner,name:$name){ milestones(first:100,states:[OPEN]){ pageInfo{ hasNextPage } nodes{ id title } } } }`;
+
+/**
+ * The live deps: GraphQL reads and writes, as `board-hold.ts` does, because the
+ * project token writes labels that way and a REST issue PATCH was refused 403
+ * with it (project-state, 2026-11-06).
+ */
+export function liveDeps(repo: string, graphql: Graphql): FileDeps {
+  const [owner, name] = repo.split("/") as [string, string];
+  const issueIds = new Map<number, string>();
+  return {
+    async read(issue) {
+      const r = (await graphql(ISSUE_QUERY, { owner, name, number: issue })) as {
+        repository?: {
+          issueOrPullRequest?: {
+            __typename?: string;
+            id?: string;
+            state?: string;
+            author?: { login?: string } | null;
+            milestone?: { title?: string } | null;
+            labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string }[] };
+          } | null;
+        };
+      };
+      const i = r.repository?.issueOrPullRequest;
+      if (!i) throw new Error(`#${issue} was not found in ${repo}`);
+      if (i.__typename !== "Issue") return { isPullRequest: true, open: false, author: "", labels: [], milestone: null };
+      if (typeof i.id !== "string") throw new Error(`#${issue} carried no node id`);
+      if (i.labels?.pageInfo?.hasNextPage !== false) throw new Error(`#${issue}'s labels run past one page, so they were not read to the end`);
+      issueIds.set(issue, i.id);
+      return {
+        isPullRequest: false,
+        open: String(i.state).toUpperCase() === "OPEN",
+        author: String(i.author?.login ?? ""),
+        labels: (i.labels.nodes ?? []).map(l => String(l?.name ?? "")),
+        milestone: typeof i.milestone?.title === "string" ? i.milestone.title : null,
+      };
+    },
+    openMilestones: () => {
+      const client = createGitHubClient();
+      return readOpenIssueMilestones((q, v) => client.graphql(q, v), owner, name);
+    },
+    async milestoneId(title) {
+      const r = (await graphql(MILESTONES_QUERY, { owner, name })) as {
+        repository?: { milestones?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; title?: string }[] } };
+      };
+      const ms = r.repository?.milestones;
+      const hit = (ms?.nodes ?? []).find(m => m.title === title);
+      if (hit && typeof hit.id === "string") return hit.id;
+      if (ms?.pageInfo?.hasNextPage !== false) throw new Error("the repository's open milestones run past one page, so none was found");
+      return null;
+    },
+    async addLabel(issue, label) {
+      const r = (await graphql(LABEL_QUERY, { owner, name, label })) as { repository?: { label?: { id?: string } | null } };
+      const labelId = r.repository?.label?.id;
+      if (typeof labelId !== "string") throw new Error(`the repository has no label ${JSON.stringify(label)}`);
+      await graphql(`mutation($id:ID!,$labels:[ID!]!){ addLabelsToLabelable(input:{labelableId:$id,labelIds:$labels}){ clientMutationId } }`, {
+        id: issueIds.get(issue),
+        labels: [labelId],
+      });
+    },
+    async setMilestone(issue, milestoneId) {
+      await graphql(`mutation($id:ID!,$m:ID!){ updateIssue(input:{id:$id,milestoneId:$m}){ clientMutationId } }`, { id: issueIds.get(issue), m: milestoneId });
+    },
+  };
+}
+
+export type FileOutcome =
+  | { status: "placed"; message: string; wrote: string[] }
+  | { status: "ignored"; why: string }
+  | { status: "refused"; why: string; wrote: string[] };
+
+/** The decision and the writes. Pure over its deps; no marker here. */
+export async function placeFiling(
+  input: { issue: number; owner: string; pipelineAccount: string | null; queueLabel: string | null; enginePrefix: string | null },
+  deps: FileDeps,
+): Promise<FileOutcome> {
+  const i = await deps.read(input.issue);
+  if (i.isPullRequest) return { status: "ignored", why: `#${input.issue} is a pull request` };
+  if (!i.open) return { status: "ignored", why: `#${input.issue} is closed` };
+  if (!holdAuthorised(i.author, input.owner, input.pipelineAccount)) {
+    return { status: "ignored", why: `#${input.issue} was filed by ${JSON.stringify(i.author)}, who is neither the owner nor the pipeline account` };
+  }
+  const wrote: string[] = [];
+  const failed: string[] = [];
+  const notes: string[] = [];
+
+  if (input.queueLabel === null) {
+    notes.push("no `board.queueLabel` is configured, so no queue label was written (UNMEASURED, not clean)");
+  } else if (i.labels.some(l => l.toLowerCase() === input.queueLabel!.toLowerCase())) {
+    notes.push(`already labeled ${input.queueLabel}`);
+  } else {
+    try {
+      await deps.addLabel(input.issue, input.queueLabel);
+      wrote.push(`labeled ${input.queueLabel}`);
+    } catch (e) {
+      failed.push(`label ${input.queueLabel} was not written (${(e as Error).message})`);
+    }
+  }
+
+  if (i.milestone !== null) {
+    notes.push(`already in milestone ${i.milestone}`);
+  } else {
+    try {
+      const open = await deps.openMilestones();
+      if (open === null) {
+        failed.push("the open issues' milestones were not read to the end, so no phase was chosen");
+      } else {
+        const title = activeMilestone(open, input.enginePrefix).title;
+        if (title === null) {
+          notes.push("no open issue sits in a phase milestone, so none was written");
+        } else {
+          const milestoneId = await deps.milestoneId(title);
+          if (milestoneId === null) {
+            failed.push(`milestone ${JSON.stringify(title)} is not an open milestone of the repository`);
+          } else {
+            await deps.setMilestone(input.issue, milestoneId);
+            wrote.push(`milestoned ${title}`);
+          }
+        }
+      }
+    } catch (e) {
+      failed.push(`the milestone was not written (${(e as Error).message})`);
+    }
+  }
+
+  if (failed.length > 0) return { status: "refused", why: `#${input.issue}: ${failed.join("; ")}`, wrote };
+  const said = wrote.length === 0 ? "nothing to write" : `wrote ${wrote.join(" and ")}`;
+  return { status: "placed", message: `#${input.issue}: ${said}${notes.length ? ` (${notes.join("; ")})` : ""}`, wrote };
+}
+
+/** The outcome as workflow annotations, and the exit code it earns. */
+export function report(outcome: FileOutcome): { lines: string[]; code: number } {
+  if (outcome.status === "placed") return { lines: [`::notice title=Board file::${outcome.message}`], code: 0 };
+  if (outcome.status === "ignored") return { lines: [`::notice title=Board file::ignored: ${outcome.why}`], code: 0 };
+  return { lines: [`::error title=Board file::${outcome.why}`], code: EXIT_REFUSED };
+}
+
+export async function main(
+  env: Record<string, string | undefined>,
+  root: string,
+  inject: { deps?: FileDeps; poster?: MarkerPoster } = {},
+): Promise<number> {
+  const out = (o: FileOutcome) => {
+    const r = report(o);
+    for (const l of r.lines) (r.code === 0 ? console.log : console.error)(l);
+    return r.code;
+  };
+  const repo = (env.REPO ?? "").trim();
+  const issue = Number(env.ISSUE ?? "");
+  if (!/^[^/\s]+\/[^/\s]+$/.test(repo) || !Number.isInteger(issue) || issue <= 0) {
+    return out({ status: "refused", why: `REPO ${JSON.stringify(repo)} and ISSUE ${JSON.stringify(env.ISSUE)} must be owner/name and an issue number. Nothing was read.`, wrote: [] });
+  }
+  let deps = inject.deps;
+  if (deps === undefined) {
+    try {
+      const client = createGitHubClient();
+      deps = liveDeps(repo, (q, v) => client.graphql(q, v));
+    } catch (e) {
+      return out({ status: "refused", why: `no GitHub client, so nothing was read or written: ${(e as Error).message}`, wrote: [] });
+    }
+  }
+  let outcome: FileOutcome;
+  try {
+    outcome = await placeFiling(
+      {
+        issue,
+        owner: repo.split("/")[0]!,
+        pipelineAccount: readPipelineAccount(root),
+        queueLabel: readQueueLabel(root),
+        enginePrefix: enginePrefixReading(root).prefix,
+      },
+      deps,
+    );
+  } catch (e) {
+    return out({ status: "refused", why: `#${issue} was not read: ${(e as Error).message}`, wrote: [] });
+  }
+  const wrote = outcome.status === "ignored" ? [] : outcome.wrote;
+  if (wrote.length === 0) return out(outcome);
+  // The writes are made. The marker is what lets the hand-edit reading tell them
+  // from a person's, so a run that cannot leave it is red and names what will be counted.
+  const run = (env.RUN_ID ?? "").trim();
+  const token = (env.MARKER_TOKEN ?? "").trim();
+  const what = outcome.status === "placed" ? outcome.message : outcome.why;
+  const unmarked = (why: string): number =>
+    out({ status: "refused", why: `${what}, but ${why}, so the hand-edit reading will count ${wrote.join(" and ")} as a hand edit`, wrote });
+  if (!/^\d+$/.test(run)) return unmarked(`RUN_ID ${JSON.stringify(env.RUN_ID)} is not a run number`);
+  const poster = inject.poster ?? (token === "" ? null : livePoster(token));
+  if (poster === null) return unmarked("MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set");
+  try {
+    await poster(repo, issue, holdRunMarker(run, wrote));
+  } catch (e) {
+    return unmarked(`its marker comment was not posted (${(e as Error).message})`);
+  }
+  return out(outcome);
+}
+
+if (import.meta.main) process.exitCode = await main(process.env, process.cwd());
