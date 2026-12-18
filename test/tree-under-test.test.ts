@@ -73,8 +73,15 @@ afterAll(() => {
   rmSync(MUTANT, { force: true });
 });
 
-/** A mutant an earlier killed run left behind, planted before any hook runs (#4802). */
-writeFileSync(MUTANT, "// left by a killed run\n");
+/**
+ * A mutant an earlier killed run left behind, planted before the first
+ * beforeEach sweep (#4802). In a beforeAll, not at module load: bun runs a
+ * module's top level while it collects every file, so a write there shows in
+ * the tree every earlier test file reads (#4827).
+ */
+beforeAll(() => {
+  writeFileSync(MUTANT, "// left by a killed run\n");
+});
 
 beforeEach(() => {
   rmSync(MUTANT, { force: true });
