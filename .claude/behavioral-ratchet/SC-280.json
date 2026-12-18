@@ -1,0 +1,7 @@
+{
+  "id": "SC-280",
+  "issue": 4844,
+  "date": "2026-12-18",
+  "unmeasured": true,
+  "reason": "is ticked by test/spec-routing-split-group.test.ts, which runs generateAgentsMdContent over a temp project and reads the specs-routing.md it writes, and reads scanSpecs over this repository's specs/ folders; it does not read the committed .claude/rules/specs-routing.md, so a stale committed table is not caught."
+}
