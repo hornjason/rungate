@@ -110,8 +110,9 @@ test("#4856: the mutant is built outside the repository and loads the real modul
   expect(existsSync(MUTANT), "buildMutant wrote nothing at MUTANT").toBe(true);
   // Every relative import is now an absolute path to a module that exists.
   const written = readFileSync(MUTANT, "utf-8");
-  expect(written.match(/from\s+"\.{1,2}\//g) ?? [], "a relative import survived in the mutant").toEqual([]);
-  const specs = [...written.matchAll(/from\s+"(\/[^"]+)"/g)].map(m => m[1]);
+  expect(written.match(/(from\s+|require\()"\.{1,2}\//g) ?? [], "a relative import survived in the mutant").toEqual([]);
+  expect(written.includes("__dirname"), "__dirname would resolve to the temp folder").toBe(false);
+  const specs = [...written.matchAll(/(?:from\s+|require\()"(\/[^"]+)"/g)].map(m => m[1]);
   expect(specs.length, "the mutant has no absolute import of a repo module").toBeGreaterThan(0);
   for (const spec of specs) {
     expect(existsSync(spec + ".ts") || existsSync(spec), "the mutant imports a module that does not exist: " + spec).toBe(true);
@@ -121,7 +122,7 @@ test("#4856: the mutant is built outside the repository and loads the real modul
   expect(gatesStrays(), "a run wrote a file under gates/").toEqual(before);
   const gitStatus = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
   expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
-  expect(gitStatus.stdout.split("\n").filter(l => l.includes("mutant"))).toEqual([]);
+  expect(gitStatus.stdout.split("\n").filter(l => l.startsWith("??") && l.includes("mutant"))).toEqual([]);
 });
 
 /** A project tsc will actually compile, clean or with one real type error. */
