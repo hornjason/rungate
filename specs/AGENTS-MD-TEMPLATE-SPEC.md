@@ -142,7 +142,8 @@ Not implemented yet — CLAUDE.md is sufficient while we're the only consumer.
 - [x] SC-277: One-time LLM pass generates governs: frontmatter for files missing it — human reviews, then static forever
 - [x] SC-278: Files over 500 lines with multiple intents auto-detected — split-spec command proposes split boundaries and governs for each
 - [x] SC-279: Writing constraint enforced: content that doesn't match governs intent triggers "create new file" guidance
-- [ ] SC-280: Split files sharing a common parent group under one routing entry (behavioral)
+- [x] SC-280: Split files sharing a common parent group under one routing entry (behavioral)
+      proved-by: test/spec-routing-split-group.test.ts "SC-280: split files sharing a common parent group under one routing entry"
 - [x] ~~SC-281~~: **Superseded by D-11a (#617).** The filter it describes dropped every top-level `docs/*.md` with no `governs:` field — 38 of 38 on one consumer — and a dropped row is indistinguishable from a document that does not exist. The routing table now emits every document and prefixes the undiscoverable ones with `NO GOVERNS FIELD —`; a document opts out by declaring `status: archived` or `routing: exclude` in its own frontmatter. One decider, `topLevelDocRoute` in `lib/doc-routing.ts`, reached by both doc-routing sites. See `test/doc-routing-governs.test.ts`
 - [x] SC-282: scripts/split-spec.ts contains [deriveDirectoryName]
 - [x] SC-283: Documentation Routing and Where to Create Things use the same category list — every create-target has a routing entry and vice versa

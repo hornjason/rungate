@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4847-nuc-w371",
+      "paths": [
+        "lib/board-mirror.ts",
+        "test/board-mirror.test.ts"
+      ],
+      "issue": 4847
+    }
+  ]
+}
