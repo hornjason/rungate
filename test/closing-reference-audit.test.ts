@@ -22,7 +22,9 @@ import {
   isReleaseBumpOnly,
   isUpdateBotBump,
   owesNoClosingReference,
+  partOfIssueNumbers,
   refsLinkedConflicts,
+  refsLinkedMessage,
   releaseCandidateRefs,
   releaseCarriers,
   updateBotAuthored,
@@ -403,6 +405,16 @@ describe("#4303: a release candidate's PR may close nothing when it refers to it
     const body = "Refs #100, #140\n\nMerging this must not close #140.";
     expect(refsLinkedConflicts(new Set([140]), body, "o/r").map(c => c.issue)).toEqual([140]);
     expect(refsLinkedConflicts(new Set([140]), "Refs #100. Closes #140", "o/r")).toEqual([]);
+  });
+
+  test("#4846: Part of is read by its own reader, Refs wins when a body says both, and the message names each", () => {
+    expect(partOfIssueNumbers("Part of #1624, #7 and `Part of #9`", "o/r", () => true)).toEqual(new Set([1624, 7, 9]));
+    expect(partOfIssueNumbers("Part of #1624, and #7", "o/r", () => true)).toEqual(new Set([1624, 7]));
+    expect(partOfIssueNumbers("Part of #1, and #2, and #3", "o/r", () => true)).toEqual(new Set([1, 2, 3]));
+    expect(releaseCandidateRefs(`chore(release): ${CUT}-rc.0`, "Part of #5", "o/r")).toEqual([]);
+    const both = refsLinkedConflicts(new Set([1, 2]), "Refs #1\nPart of #2\nPart of #1", "o/r");
+    expect(both.map(c => [c.issue, c.keyword])).toEqual([[1, "Refs"], [2, "Part of"]]);
+    expect(refsLinkedMessage(both, 9)).toContain("says Refs #1 and Part of #2 in its body");
   });
 
   test("releaseCandidateRefs reads `Refs #N` of this repository outside code, only for a candidate's title", () => {
