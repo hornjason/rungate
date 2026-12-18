@@ -1324,6 +1324,14 @@ describe("#4821: a print no shell reads, and a script argument built by a substi
     ["a script argument that is a close", `bash x.sh "${CLOSE} 5 -R o/r"`],
     ["a bash -c string holding a substitution close", `bash -c "$(echo ${CLOSE} 5)"`],
     ["bash -s with a close as its argument text", `bash -s "$(cat n)" <<< "${CLOSE} 5"`],
+    // Review round 1: a `)` that ends no substitution (a case pattern, a comment, `${x//)/}`) must not hide a built close inside one.
+    ["a case pattern's paren inside a quoted substitution", `echo "a $(case x in x) printf 'gh issue c%se 5' los | sh;; esac)"`],
+    ["a comment's paren inside a quoted substitution", `echo "a $(true # )\nprintf 'gh issue c%se 5' los | sh)"`],
+    ["a parameter expansion's paren inside a quoted substitution", `echo "a $(echo \${x//)/} ; printf 'gh issue c%se 5' los | sh)"`],
+    // Review round 1: a shell that reads a startup file of its own runs what the line wrote, whatever script it is given.
+    ["a built close written to ~/.zshenv, then zsh on another script", `printf 'gh issue c%se 5\\n' los > ~/.zshenv; zsh other.sh`],
+    ["a built close written to ~/.bashrc, then an interactive bash", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; bash -i other.sh`],
+    ["a built close written to ~/.profile, then a login bash", `printf 'gh issue c%se 5\\n' los > ~/.profile; bash --login other.sh`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });

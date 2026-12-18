@@ -802,6 +802,13 @@ function runsAScriptFile(words: ShellWord[]): boolean {
   return !!script && (!script.meta || homePath(script.text)) && !/^[-+]/.test(script.text) && rest.indexOf(script) === rest.findIndex(w => !/^-/.test(w.text));
 }
 
+/** #4821: a shell that reads no startup file of its own: bash, sh or dash, given its script operand with no option before it. */
+function quietShellStart(words: ShellWord[]): boolean {
+  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
+  const head = words[h];
+  return !!head && /^(?:bash|sh|dash)$/.test(baseOf(head)) && !/^-/.test(words[h + 1]?.text ?? "-");
+}
+
 /**
  * The words of a simple command that are the command itself (#4662). The
  * tokenizer does not group `$(...)` or `(...)`, so `L=$(cat x)` arrives as the
@@ -1075,7 +1082,10 @@ function withoutInertPrints(raw: string): string {
     if (!s.subst) return true;
     // A substitution in a print's text runs its body (`echo "n=$(wc -l < f)"`): the print is cut and the bodies stay on the line, to be read like any other command.
     const bodies = substitutionBodies(s.text);
-    return bodies === null ? false : bodies.join("; ");
+    if (bodies === null) return false;
+    // Both scanners end a `$( )` at the first `)` they see. A `case` pattern, a `#` comment, a `${x//)/}` or a heredoc holds a `)` that ends nothing, so the rest of the body would be read as print text and cut with it: keep the print.
+    if (bodies.some(b => /#|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(b))) return false;
+    return bodies.join("; ");
   });
 }
 
@@ -1435,7 +1445,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (o === s) return true;
     const { words: ow, head: h } = ctx.read(o);
     // #4821: `bash other.sh` runs a script file that does not name the written one: no tool finds it on its own there.
-    if (!o.subst && !o.pipeBefore && !/</.test(o.bare) && runsAScriptFile(ow)) return true;
+    // Only bash, sh or dash with no option: zsh always reads `~/.zshenv`, and `-i`, `-l` and `--login` read `~/.bashrc` and the profile files.
+    if (!o.subst && !o.pipeBefore && !/</.test(o.bare) && runsAScriptFile(ow) && quietShellStart(ow)) return true;
     if (loopSyntax(o)) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut)$/.test(h.text);
   });
@@ -1497,7 +1508,7 @@ function withoutProgramLiterals(raw: string): string {
     const h = baseOf(head);
     if (!/^(?:awk|gawk|jq|perl)$/.test(h)) return false;
     if (h === "perl" && !words.some(w => /^-[a-zA-Z0-9]*i/.test(w.text))) return false;
-    if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]/.test(w.text))) return false;
+    if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]|^--(?:file|include|source|load)/.test(w.text))) return false;
     const literals = s.text.match(/'[^']*'/g) ?? [];
     if (literals.some(l => /system|exec|eval|getline|popen|qx|`|\||>|\\|%|\bgh\b|\bissue\b|["']\s*\.|\.\s*["']|g.?h.{0,3}is.?su/i.test(l))) return false;
     return blankSingleQuoted(s.text);
