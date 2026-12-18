@@ -55,7 +55,7 @@ globalThis.fetch = (async (u: any, init: any = {}) => {
   }
   if (q.includes("projectItems")) {
     return json({ data: { repository: { issue: { projectItems: { pageInfo: { hasNextPage: false }, nodes: [
-      { id: "I", project: { id: "PVT_x" }, fieldValues: { pageInfo: { hasNextPage: false }, nodes: [{ name: "Ready", field: { name: "Status" } }] } },
+      { id: "I", project: { id: "PVT_x" }, fieldValues: { pageInfo: { hasNextPage: false }, nodes: [{ name: process.env.STUB_BEFORE ?? "Ready", field: { name: "Status" } }] } },
     ] } } } } });
   }
   // The read-back.
@@ -73,6 +73,7 @@ interface Opts {
   readback: string;
   write?: boolean;
   closes?: string;
+  before?: string;
 }
 
 function run(o: Opts) {
@@ -97,6 +98,7 @@ function run(o: Opts) {
         STUB_LOG: log,
         STUB_READBACK: o.readback,
         STUB_CLOSES: o.closes ?? "",
+        STUB_BEFORE: o.before ?? "Ready",
         ...o.env,
       },
       stdout: "pipe",
@@ -183,6 +185,13 @@ describe("#4848: board-flow leaves the run marker after a confirmed lane write",
 
   test("control: no board.pipelineAccount writes the lane and posts nothing", () => {
     const r = run({ args: ASSIGNED, readback: "In progress", env: MARK, pipelineAccount: null });
+    expect(r.code, r.out).toBe(0);
+    expect(r.writes).toHaveLength(1);
+    expect(r.comments).toHaveLength(0);
+  });
+
+  test("control: a card already in the target lane posts no marker", () => {
+    const r = run({ args: ASSIGNED, readback: "In progress", env: MARK, before: "In progress" });
     expect(r.code, r.out).toBe(0);
     expect(r.writes).toHaveLength(1);
     expect(r.comments).toHaveLength(0);

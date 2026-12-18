@@ -498,6 +498,9 @@ async function main(): Promise<number> {
     // A consumer that names no pipeline account takes no hand-edit reading, so
     // a marker there would be one more comment per lane for nothing.
     if (pipelineAccount === null) continue;
+    // A write onto a card already in that lane makes no timeline event, so a
+    // marker for it would excuse a person's earlier identical Status write.
+    if (beforeLane === column) continue;
     const unmarked = await leaveRunMarker(repo, issue, column);
     if (unmarked !== null) {
       console.log(
