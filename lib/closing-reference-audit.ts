@@ -313,8 +313,29 @@ export function releaseCandidateRefs(prTitle: string | null, body: string, repoN
  * repository, at an index `live` accepts. Reading only the first number let a second one through.
  */
 export function refsIssueNumbers(body: string, repoNameWithOwner: string, live: (index: number) => boolean): Set<number> {
+  return keywordIssueNumbers(/\brefs?\b/, body, repoNameWithOwner, live);
+}
+
+/**
+ * #4846: every issue number a `Part of` keyword names in `body`, read the way `refsIssueNumbers` reads
+ * `Refs`. A separate reader, not a widening of that one: `releaseCandidateRefs` feeds on `Refs` alone.
+ */
+export function partOfIssueNumbers(body: string, repoNameWithOwner: string, live: (index: number) => boolean): Set<number> {
+  return keywordIssueNumbers(/\bpart[ \t]+of\b/, body, repoNameWithOwner, live);
+}
+
+function keywordIssueNumbers(
+  keyword: RegExp,
+  body: string,
+  repoNameWithOwner: string,
+  live: (index: number) => boolean,
+): Set<number> {
   const refs = new Set<number>();
-  for (const m of body.matchAll(/\brefs?\b[ \t]*[:(]?[ \t]*([\w.-]+\/[\w.-]+)?#(\d+)\b((?:[ \t]*(?:,|&|and)[ \t]*#\d+\b)*)/gi)) {
+  const pattern = new RegExp(
+    `${keyword.source}[ \\t]*[:(]?[ \\t]*([\\w.-]+\\/[\\w.-]+)?#(\\d+)\\b((?:[ \\t]*(?:,|&|and)[ \\t]*#\\d+\\b)*)`,
+    "gi",
+  );
+  for (const m of body.matchAll(pattern)) {
     if (!live(m.index!)) continue;
     if (m[1] !== undefined && m[1].toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
     refs.add(Number.parseInt(m[2]!, 10));
@@ -760,6 +781,8 @@ export function strayClosingReferences(
 /** An issue the body says `Refs` and GitHub linked as closed anyway (#4180). */
 export interface RefsLinkedConflict {
   readonly issue: number;
+  /** The words the body says it with; `Refs` wins when it says both (#4846). */
+  readonly keyword: "Refs" | "Part of";
   /** Every body phrase outside markup that the closing-keyword pattern reads for it; empty when none does. */
   readonly phrases: readonly string[];
 }
@@ -781,7 +804,10 @@ export function refsLinkedConflicts(
   const ranges = maskedRanges(body);
   const live = (index: number) => !ranges.some(r => index >= r.start && index < r.end);
   const inThisRepo = (repo: string | undefined) => repo === undefined || repo.toLowerCase() === repoNameWithOwner.toLowerCase();
-  const refs = new Set<number>([...refsIssueNumbers(body, repoNameWithOwner, live)].filter(n => linked.has(n)));
+  const refsSaid = refsIssueNumbers(body, repoNameWithOwner, live);
+  // #4846: `Part of #N` is the same statement, that the merge leaves #N open.
+  const partOfSaid = partOfIssueNumbers(body, repoNameWithOwner, live);
+  const refs = new Set<number>([...refsSaid, ...partOfSaid].filter(n => linked.has(n)));
   const phrases = new Map<number, string[]>();
   for (const m of body.matchAll(closingKeywordPattern())) {
     if (!live(m.index!) || !inThisRepo(m[2])) continue;
@@ -791,10 +817,16 @@ export function refsLinkedConflicts(
     if (!list.includes(m[0])) list.push(m[0]);
     phrases.set(issue, list);
   }
-  return [...refs].sort((a, b) => a - b).map(issue => ({ issue, phrases: phrases.get(issue) ?? [] }));
+  return [...refs]
+    .sort((a, b) => a - b)
+    .map(issue => ({
+      issue,
+      keyword: refsSaid.has(issue) ? ("Refs" as const) : ("Part of" as const),
+      phrases: phrases.get(issue) ?? [],
+    }));
 }
 
-/** The refusal for a body that says `Refs #N` while the merge closes #N. */
+/** The refusal for a body that says `Refs #N` or `Part of #N` while the merge closes #N. */
 export function refsLinkedMessage(conflicts: readonly RefsLinkedConflict[], prNumber: number): string {
   const rows = conflicts
     .map(c =>
@@ -804,12 +836,18 @@ export function refsLinkedMessage(conflicts: readonly RefsLinkedConflict[], prNu
           `Development panel of the pull request: unlink it there.`,
     )
     .join("\n");
+  const said = (["Refs", "Part of"] as const)
+    .map(k => ({ k, issues: conflicts.filter(c => c.keyword === k) }))
+    .filter(g => g.issues.length > 0)
+    .map(g => `${g.k} ${g.issues.map(c => `#${c.issue}`).join(", ")}`)
+    .join(" and ");
   return (
-    `PR #${prNumber} says Refs ${conflicts.map(c => `#${c.issue}`).join(", ")} in its body, and ` +
+    `PR #${prNumber} says ${said} in its body, and ` +
     `GitHub links ${conflicts.length === 1 ? "it" : "them"} as closed by this pull request:\n${rows}\n\n` +
-    `Merging closes each of these, against the body's own words. Reword the phrase so no closing ` +
-    `verb (close, fix, resolve) sits before the number, or put it in backticks, then edit the ` +
-    `body: the check re-runs on an edit. If closing it is intended, write "Fixes #N" instead of Refs.`
+    `Merging closes each of these, against the body's own words. Reword the phrase without the ` +
+    `keyword before the number (no close, fix or resolve verb sits before it), or put it in backticks, ` +
+    `then edit the body: the check re-runs on an edit. If closing it is intended, write "Fixes #N" ` +
+    `instead of Refs or Part of.`
   );
 }
 
