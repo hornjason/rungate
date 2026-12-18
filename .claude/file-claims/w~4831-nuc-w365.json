@@ -4,7 +4,8 @@
       "owner": "w/4831-nuc-w365",
       "paths": [
         "test/scratch-cleanup.test.ts",
-        "test/no-module-level-probe-write.test.ts"
+        "test/no-module-level-probe-write.test.ts",
+        "test/state-contract.test.ts"
       ],
       "issue": 4831
     }

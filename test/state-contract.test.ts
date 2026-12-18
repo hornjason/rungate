@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { join } from "path";
 
@@ -107,7 +107,10 @@ describe("#317: the workflow-state contract is reconciled with its producers and
  * red half on its own.
  */
 describe("#317: each reconciliation is able to fail", () => {
-  const SCRATCH = mkdtempSync(join(ROOT, ".state-contract-scratch-"));
+  // Made in beforeAll: at describe scope it is made when bun imports the file, before any hook can remove it (#437, SC-1610).
+  let SCRATCH = "";
+  beforeAll(() => { SCRATCH = mkdtempSync(join(ROOT, ".state-contract-scratch-")); });
+  afterAll(() => rmSync(SCRATCH, { recursive: true, force: true }));
 
   /** A miniature harness: a schema, a reader and a writer. */
   function plant(opts: { declared: string[]; read: string[]; written: string[] }): string {
