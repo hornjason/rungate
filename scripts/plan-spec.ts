@@ -49,7 +49,7 @@
  * recorded separately and dated.
  */
 import { existsSync, readFileSync } from "fs";
-import { isAbsolute, join } from "path";
+import { isAbsolute, join, relative } from "path";
 import { parseArgs } from "util";
 import {
   createGitHubClient,
@@ -71,6 +71,7 @@ import {
   uncoveredByMilestone,
 } from "../lib/spec-placement";
 import { writeSpec } from "../lib/write-spec";
+import { activateDeferredSpec } from "../lib/scaffold/spec-scope";
 import { specPathSweep } from "../lib/board-mirror";
 import { readMilestonePrefix } from "../lib/live-issues";
 
@@ -151,6 +152,7 @@ const USAGE = `rungate plan-spec <spec.md> --repo <owner/name> --prefix <name> [
 rungate plan-spec --coverage [--project-root <dir>] [--json]
 rungate plan-spec <spec.md> --placement [--json]
 rungate plan-spec <spec.md> --convert-placement [--write] [--json]
+rungate plan-spec <spec.md> --activate --prefix <name> [--write] [--project-root <dir>] [--json]
 
   --repo     owner/name. Defaults to $GITHUB_REPOSITORY.
   --prefix   the milestone name prefix, e.g. "Convergence" gives
@@ -178,7 +180,12 @@ rungate plan-spec <spec.md> --convert-placement [--write] [--json]
              The rest is retitled "What each placement means" when it has
              a column of meanings, and removed when it has none.
              Writes only with --write, and refuses without writing when any
-             criterion would read differently afterwards (SC-2808).`;
+             criterion would read differently afterwards (SC-2808).
+  --activate opt a deferred spec in: its board line becomes
+             scope: active, prefix: <--prefix> and its row leaves
+             .claude/spec-deferral-ratchet.json, both or neither. Reaches
+             no network; writes only with --write (#4834).
+             Run the milestone step afterwards.`;
 
 /**
  * The repo-wide reading, printed. Reaches no network and writes nothing.
@@ -297,6 +304,7 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
         placement: { type: "boolean", default: false },
         "convert-placement": { type: "boolean", default: false },
         "project-root": { type: "string" },
+        activate: { type: "boolean", default: false },
       },
       allowPositionals: true,
     });
@@ -327,6 +335,9 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
   }
   // ADR-026: the view and the converter read one spec and reach no network,
   // so neither needs --repo or --prefix.
+  if (values.activate && (values.placement || values["convert-placement"])) {
+    return refuse(values.json, `--activate opts a spec in; --placement and --convert-placement read or convert it; give one`, true);
+  }
   if (values.placement || values["convert-placement"]) {
     if (values.placement && values["convert-placement"]) {
       return refuse(values.json, `--placement prints and --convert-placement converts; give one`, true);
@@ -335,6 +346,25 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
     if (!existsSync(at)) return refuse(values.json, `no such spec: ${at}`);
     const text = readFileSync(at, "utf-8");
     return values.placement ? printPlacement(text, values.json) : convertTable(at, text, values.write, values.json);
+  }
+  // #4834: opting a deferred spec in reaches no network. It flips the spec's
+  // `board:` line and drops its deferral-bank row in one all-or-nothing step.
+  if (values.activate) {
+    const at = isAbsolute(specArg) ? specArg : join(values["project-root"] ?? process.cwd(), specArg);
+    const root = values["project-root"] ?? process.cwd();
+    if (values.prefix === undefined) return refuse(values.json, `--activate needs --prefix, the milestone family`, true);
+    const rel = relative(root, at);
+    // A dry run hands the step a writer that writes nothing, so every refusal still comes before any write.
+    const r = activateDeferredSpec(root, rel, values.prefix, values.write ? undefined : () => ({ written: true }));
+    if (!r.ok) return refuse(values.json, r.why);
+    const lines = values.write ? r.actions : r.actions.map(a => a.replace(/^UPDATED: /, "would update: "));
+    if (values.json) {
+      console.log(JSON.stringify({ activated: true, wrote: values.write ? "written" : "dry-run", actions: lines }, null, 2));
+    } else {
+      for (const l of lines) console.log(l);
+      if (!values.write) console.log("Nothing written. Pass --write to apply.");
+    }
+    return 0;
   }
   // ONE reading, trimmed once. `if (!prefix)` was false for `"   "`, and
   // this command WRITES: a blank prefix would have created live milestones
