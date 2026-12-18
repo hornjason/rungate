@@ -428,6 +428,11 @@ export function declaresOwnCriterion(text: string, id: string): boolean {
   return idBoundedPattern("^[ \\t]*[-*][ \\t]*\\[[ xX]\\][ \\t]*", id, "m").test(text);
 }
 
+/** A task-checkbox line, whatever label it opens with (#4847): the shape `declaresOwnCriterion` anchors on. */
+function isCheckboxLine(line: string): boolean {
+  return /^[ \t]*[-*][ \t]*\[[ xX]\]/.test(line);
+}
+
 /**
  * #4631: `Release <semver>` titles the issue a release files for itself (RELEASING.md step 0).
  * Kept beside the reader rather than imported from `closing-reference-audit`, which imports this file.
@@ -485,10 +490,21 @@ export function criteriaNamedBy(
   // accounts for the one mention it opens with and no other, so a second
   // mention on the same line still counts (review of PR #2190). The id is
   // named when ANY mention is not the one a checkbox states.
+  //
+  // #4847: once a checkbox of this issue declares the id, that id is the issue's own label, and another
+  // CHECKBOX line mentioning it ("... at least one SC-1 test turns red") is a cross-reference inside the
+  // checklist, not the issue naming the spec criterion. Prose and the title still count (#1683), as does
+  // a second mention on the declaring line itself. An id no checkbox declares counts on any line.
   return criterionIds.filter(id => {
     const one = oneScMentionPattern(id);
     const every = new RegExp(one.source, one.flags.includes("g") ? one.flags : `${one.flags}g`);
-    return lines.some(line => (line.match(every)?.length ?? 0) > (declaresOwnCriterion(line, id) ? 1 : 0));
+    const declared = lines.some(line => declaresOwnCriterion(line, id));
+    return lines.some(line => {
+      const mentions = line.match(every)?.length ?? 0;
+      if (declaresOwnCriterion(line, id)) return mentions > 1;
+      if (declared && isCheckboxLine(line)) return false;
+      return mentions > 0;
+    });
   });
 }
 
