@@ -238,6 +238,34 @@ describe("SC-2610: every spec contributes, not the one on the command line", () 
   });
 
   /**
+   * #4847: an issue's own checklist cross-references its own labels (#4780's `SC-4` line says "at least one
+   * SC-1 test"). A mention on a CHECKBOX line of an id that another checkbox of the issue declares is that
+   * issue's own label, not the spec criterion. Prose and the title still count (#1683 above).
+   */
+  test("#4847: a checkbox naming another checkbox's label does not name the spec criterion", () => {
+    // #4780's checklist as filed, with the sentence it closes on.
+    const body = [
+      "It serves no criterion: it fixes a guard.",
+      "",
+      "## How we will know",
+      "",
+      "- [ ] SC-1: a quoted-heredoc body holding `$(x) close` to a data sink reads `none`, pinned by a test.",
+      "- [ ] SC-2: each of the still-caught commands in item 3 does not read `none`, pinned by a test.",
+      "- [ ] SC-3: the two builder commands read `none`, or this issue says why one cannot, pinned by a test.",
+      "- [ ] SC-4: with the drop disabled, at least one SC-1 test turns red.",
+      "",
+      "Blocked by: #4714",
+    ].join("\n");
+    const specIds = ["SC-1", "SC-2", "SC-3", "SC-4", "SC-5"];
+    expect(criteriaNamedBy({ title: "A guard drops a heredoc body", body }, specIds)).toEqual([]);
+    // An id nobody declares as a checkbox still counts on a checkbox line.
+    expect(criteriaNamedBy({ title: "x", body: "- [ ] SC-4: turns red when SC-5 is broken" }, specIds)).toEqual(["SC-5"]);
+    // Prose naming the id still counts, beside the checklist, in the body or in the title.
+    expect(criteriaNamedBy({ title: "x", body: `${body}\n\nThis serves SC-1.` }, specIds)).toEqual(["SC-1"]);
+    expect(criteriaNamedBy({ title: "Fix SC-1's fixture", body }, specIds)).toEqual(["SC-1"]);
+  });
+
+  /**
    * One spec stating the same id twice is not two specs stating it once.
    *
    * `parseCriteria` matches every `- [ ] ID:` line independently and does
