@@ -21,12 +21,11 @@ node_modules
 .rg713-*/
 .tmp-scan-test-*/
 
-# Test mutants (#4802). Four test files write a mutated copy of a script inside
+# Test mutants (#4802). Three test files write a mutated copy of a script inside
 # the repo so its relative imports resolve, and remove it in an after-hook. A
 # run that is killed never reaches the hook, and `git add -A` then commits the
 # copy. Each file also sweeps its own leftovers at setup.
 scripts/.*.mutant.ts
-gates/.tree-under-test-mutant.ts
 lib/zz-mutant-1544-*.ts
 lib/zz-driver-1544-*.ts
 
