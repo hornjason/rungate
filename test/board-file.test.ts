@@ -1,0 +1,251 @@
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { holdRunMarker, parseHoldRunMarker } from "../lib/hand-edits";
+import { EXIT_REFUSED, main, placeFiling, report, type FileDeps, type FilingIssue } from "../scripts/board-file";
+
+/**
+ * #4852: a filing's queue label and phase milestone are written by a marked
+ * run, so the hand-edit reading (SC-2625) does not count them as hand edits.
+ * Each case names what it breaks.
+ */
+
+const OWNER = "o";
+const BOT = "rungate-bot";
+const QUEUE = "engine";
+const PHASE_1 = "Convergence Phase 1 — stop the repeats";
+const PHASE_2 = "Convergence Phase 2 — later";
+
+function fakeDeps(issue: Partial<FilingIssue> = {}, over: Partial<FileDeps> = {}) {
+  const calls: string[] = [];
+  const i: FilingIssue = { isPullRequest: false, open: true, author: BOT, labels: [], milestone: null, ...issue };
+  const deps: FileDeps = {
+    read: async n => {
+      calls.push(`read #${n}`);
+      return i;
+    },
+    openMilestones: async () => [{ milestone: PHASE_2 }, { milestone: PHASE_1 }, { milestone: null }],
+    milestoneId: async t => (t === PHASE_1 ? "MI_1" : null),
+    addLabel: async (n, l) => void calls.push(`label #${n} ${l}`),
+    setMilestone: async (n, m) => void calls.push(`milestone #${n} ${m}`),
+    ...over,
+  };
+  return { deps, calls };
+}
+
+const input = (over: Record<string, unknown> = {}) => ({
+  issue: 7,
+  owner: OWNER,
+  pipelineAccount: BOT,
+  queueLabel: QUEUE,
+  enginePrefix: "Convergence",
+  ...over,
+});
+
+describe("#4852: placing a filing", () => {
+  test("a bare filing gets its queue label and the lowest open phase, and names both writes", async () => {
+    const { deps, calls } = fakeDeps();
+    const out = await placeFiling(input(), deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`, `milestoned ${PHASE_1}`]);
+    expect(calls).toEqual(["read #7", `label #7 ${QUEUE}`, "milestone #7 MI_1"]);
+  });
+
+  test("what the issue already carries is neither written nor claimed", async () => {
+    const both = fakeDeps({ labels: ["Engine"], milestone: PHASE_2 });
+    const out = await placeFiling(input(), both.deps);
+    expect(out.status === "placed" && out.wrote).toEqual([]);
+    expect(both.calls).toEqual(["read #7"]);
+    const half = await placeFiling(input(), fakeDeps({ labels: [QUEUE] }).deps);
+    expect(half.status === "placed" && half.wrote).toEqual([`milestoned ${PHASE_1}`]);
+  });
+
+  test("a stranger's filing, a pull request and a closed issue are ignored and written nothing", async () => {
+    for (const issue of [{ author: "stranger" }, { isPullRequest: true }, { open: false }]) {
+      const { deps, calls } = fakeDeps(issue);
+      const out = await placeFiling(input(), deps);
+      expect(out.status, JSON.stringify(issue)).toBe("ignored");
+      expect(calls.filter(c => !c.startsWith("read"))).toEqual([]);
+    }
+  });
+
+  test("the owner's filing is placed even when no pipeline account is configured", async () => {
+    const out = await placeFiling(input({ pipelineAccount: null }), fakeDeps({ author: OWNER }).deps);
+    expect(out.status === "placed" && out.wrote.length).toBe(2);
+  });
+
+  test("a failed write is refused by name, and the write that did land is still listed for its marker", async () => {
+    const f = fakeDeps({}, { setMilestone: async () => { throw new Error("HTTP 403"); } });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status).toBe("refused");
+    expect(out.status === "refused" && out.wrote).toEqual([`labeled ${QUEUE}`]);
+    expect(out.status === "refused" && out.why).toContain("HTTP 403");
+  });
+
+  test("a phase with no open milestone of that title, or an unread milestone list, is refused, never guessed", async () => {
+    const none = await placeFiling(input(), fakeDeps({}, { milestoneId: async () => null }).deps);
+    expect(none.status).toBe("refused");
+    const unread = await placeFiling(input(), fakeDeps({}, { openMilestones: async () => null }).deps);
+    expect(unread.status).toBe("refused");
+  });
+
+  test("no queue label configured writes none, and says so", async () => {
+    const out = await placeFiling(input({ queueLabel: null }), fakeDeps().deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`milestoned ${PHASE_1}`]);
+    expect(out.status === "placed" && out.message).toContain("UNMEASURED");
+  });
+});
+
+describe("#4852: the run leaves its marker, and a run that cannot is red", () => {
+  const withRoot = async <T>(f: (root: string) => Promise<T>): Promise<T> => {
+    const root = mkdtempSync(join(tmpdir(), "board-file-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(
+        join(root, ".claude", "rungate.json"),
+        JSON.stringify({ board: { id: "PVT_x", pipelineAccount: BOT, queueLabel: QUEUE, milestonePrefix: "Convergence" } }),
+      );
+      return await f(root);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const quiet = async (f: () => Promise<number>) => {
+    const logs: string[] = [];
+    const [ol, oe] = [console.log, console.error];
+    console.log = console.error = (...a: unknown[]) => void logs.push(a.join(" "));
+    try {
+      return { code: await f(), text: logs.join("\n") };
+    } finally {
+      [console.log, console.error] = [ol, oe];
+    }
+  };
+  const env = (over: Record<string, string> = {}) => ({ REPO: "o/r", ISSUE: "7", RUN_ID: "555", MARKER_TOKEN: "ghs_x", ...over });
+  const WROTE = [`labeled ${QUEUE}`, `milestoned ${PHASE_1}`];
+
+  test("a placed filing posts exactly one marker listing its writes, on its own issue", async () => {
+    const posted: { repo: string; issue: number; body: string }[] = [];
+    const r = await withRoot(root =>
+      quiet(() => main(env(), root, { deps: fakeDeps().deps, poster: async (repo, issue, body) => void posted.push({ repo, issue, body }) })),
+    );
+    expect(r.code).toBe(0);
+    expect(posted).toEqual([{ repo: "o/r", issue: 7, body: holdRunMarker("555", WROTE) }]);
+    expect(parseHoldRunMarker(posted[0]!.body)).toEqual({ run: "555", wrote: WROTE });
+  });
+
+  test("a no-op, an ignored filing and a bad REPO post no marker", async () => {
+    const posted: string[] = [];
+    const poster = async (_r: string, _i: number, body: string) => void posted.push(body);
+    await withRoot(async root => {
+      const noop = await quiet(() => main(env(), root, { deps: fakeDeps({ labels: [QUEUE], milestone: PHASE_1 }).deps, poster }));
+      expect(noop.code).toBe(0);
+      const ignored = await quiet(() => main(env(), root, { deps: fakeDeps({ author: "stranger" }).deps, poster }));
+      expect(ignored.code).toBe(0);
+      const bad = await quiet(() => main(env({ REPO: "nope" }), root, { deps: fakeDeps().deps, poster }));
+      expect(bad.code).toBe(EXIT_REFUSED);
+    });
+    expect(posted).toEqual([]);
+  });
+
+  test("a write that failed after another landed is red and still marks the one that landed", async () => {
+    const posted: string[] = [];
+    await withRoot(async root => {
+      const f = fakeDeps({}, { setMilestone: async () => { throw new Error("no"); } });
+      const r = await quiet(() => main(env(), root, { deps: f.deps, poster: async (_r, _i, b) => void posted.push(b) }));
+      expect(r.code).toBe(EXIT_REFUSED);
+    });
+    expect(posted.map(b => parseHoldRunMarker(b)?.wrote)).toEqual([[`labeled ${QUEUE}`]]);
+  });
+
+  test("writes made but no marker posted is red, names the write, and says the reading will count it", async () => {
+    await withRoot(async root => {
+      const failed = await quiet(() =>
+        main(env(), root, { deps: fakeDeps().deps, poster: async () => { throw new Error("HTTP 403"); } }),
+      );
+      expect(failed.code).toBe(EXIT_REFUSED);
+      expect(failed.text).toContain("HTTP 403");
+      expect(failed.text).toContain("hand edit");
+      expect(failed.text).toContain(`labeled ${QUEUE}`);
+      expect(failed.text).toContain(`milestoned ${PHASE_1}`);
+      const noToken = await quiet(() => main(env({ MARKER_TOKEN: "" }), root, { deps: fakeDeps().deps }));
+      expect(noToken.code).toBe(EXIT_REFUSED);
+      expect(noToken.text).toContain("MARKER_TOKEN");
+      const noRun = await quiet(() => main(env({ RUN_ID: "" }), root, { deps: fakeDeps().deps, poster: async () => {} }));
+      expect(noRun.code).toBe(EXIT_REFUSED);
+      expect(noRun.text).toContain("RUN_ID");
+    });
+  });
+
+  test("report maps placed and ignored to 0 and refused to EXIT_REFUSED", () => {
+    expect(report({ status: "placed", message: "x", wrote: [] }).code).toBe(0);
+    expect(report({ status: "ignored", why: "x" }).code).toBe(0);
+    expect(report({ status: "refused", why: "x", wrote: [] })).toMatchObject({ code: EXIT_REFUSED });
+    expect(report({ status: "refused", why: "x", wrote: [] }).lines[0]).toContain("::error");
+  });
+});
+
+describe("#4852: the refusal is the exit code, not something earlier", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "scripts", "board-file.ts"), "utf-8");
+
+  test("the exit constant is assigned once, and the script's relative imports are all under ../lib", () => {
+    expect(src.match(/EXIT_REFUSED = /g)?.length).toBe(1);
+    const rel = [...src.matchAll(/from "(\.[^"]*)"/g)].map(m => m[1]!);
+    expect(rel.length).toBeGreaterThan(0);
+    for (const r of rel) expect(r.startsWith("../lib/"), r).toBe(true);
+  });
+
+  test("a copy with EXIT_REFUSED = 0 exits 0 on a missing marker where the real script exits 1", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "board-file-mutant-"));
+    try {
+      const real = join(import.meta.dir, "..", "scripts", "board-file.ts");
+      const mutant = join(import.meta.dir, "..", "scripts", `.board-file-mutant-${process.pid}.ts`);
+      const mutated = src.replace("export const EXIT_REFUSED = 1;", "export const EXIT_REFUSED = 0;");
+      expect(mutated).not.toBe(src);
+      writeFileSync(mutant, mutated);
+      try {
+        const run = (script: string) =>
+          Bun.spawnSync(["bun", script], {
+            cwd: dir,
+            // No REPO and no ISSUE: the refusal fires before any network or config read.
+            env: { PATH: process.env.PATH ?? "", HOME: dir },
+          });
+        const a = run(real);
+        const b = run(mutant);
+        expect(a.exitCode).toBe(EXIT_REFUSED);
+        expect(b.exitCode).toBe(0);
+        expect(a.stderr.toString()).toContain("must be owner/name");
+      } finally {
+        rmSync(mutant, { force: true });
+      }
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#4852: the workflow", () => {
+  const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "board-file.yml"), "utf-8");
+
+  test("runs on an opened issue and runs the script", () => {
+    expect(yml).toMatch(/issues:\s*\n\s*types: \[opened\]/);
+    expect(yml).toContain("bun scripts/board-file.ts");
+  });
+
+  test("it writes with the project token and signs the marker with GITHUB_TOKEN, never the project token", () => {
+    expect(yml).toContain("GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}");
+    expect(yml).toContain("MARKER_TOKEN: ${{ github.token }}");
+    expect(yml).toContain("RUN_ID: ${{ github.run_id }}");
+    expect(yml).toMatch(/permissions:\s*\n\s*contents: read\s*\n\s*issues: write/);
+    const src = readFileSync(join(import.meta.dir, "..", "scripts", "board-file.ts"), "utf-8");
+    expect(src).toContain("env.MARKER_TOKEN");
+    expect(src).not.toMatch(/GH_TOKEN[^\n]*livePoster|livePoster\([^)]*GH_TOKEN/);
+  });
+
+  test("no `run:` block interpolates an expression, and the concurrency group is per issue", () => {
+    const runs = yml.split(/^\s*run: \|\n/m).slice(1).map(s => s.split(/^\s{0,6}- /m)[0]!);
+    expect(runs.length).toBeGreaterThan(0);
+    for (const r of runs) expect(r).not.toContain("${{");
+    expect(yml).toMatch(/group: board-file-\$\{\{ github\.event\.issue\.number \}\}/);
+    expect(yml).toContain("cancel-in-progress: false");
+  });
+});
