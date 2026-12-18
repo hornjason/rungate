@@ -21,6 +21,7 @@ import { isHarnessItself } from "./harness-identity";
 import { isSpecFile } from "./spec-listing";
 import { DOC_CATEGORIES, hasEntry, regularOrSkipped, scanDocsDirectory } from "./doc-routing";
 import { agentTestCommand, testCommandDecision } from "./test-command";
+import { defaultPromptKeywords } from "./prompt-keywords";
 import { projectStateDerivation, projectStateKeyFileRows } from "./project-state-derivation";
 import type {
   ProjectScan,
@@ -595,18 +596,11 @@ function countDeps(root: string): { deps: number; devDeps: number } {
 // ── Prompt routing scanning ────────────────────────────────────
 
 function scanPromptRouting(root: string, harness: Record<string, any> | null, skipped: string[]): Record<string, Array<{ file: string; when: string }>> {
-  const defaultKeywords: Record<string, string[]> = {
-    marcus: ["coding", "code", "standard", "implementation", "engineering", "convention", "principle"],
-    quinn: ["testing", "test", "qa", "quality", "coverage"],
-    rook: ["security", "auth", "secret", "vulnerability", "access"],
-    serena: ["architecture", "design-pattern", "system", "module", "structure"],
-    aditi: ["design", "ui", "ux", "component", "visual", "accessibility"],
-    discovery: ["discovery", "ac-format", "evidence", "scope", "sizing"],
-  };
+  const defaultKeywords = defaultPromptKeywords();
   const agentKeywords: Record<string, string[]> = { ...defaultKeywords, ...harness?.promptKeywords };
-  const promptsByAgent: Record<string, Array<{ file: string; when: string }>> = {
-    marcus: [], quinn: [], rook: [], serena: [], aditi: [], discovery: [],
-  };
+  const promptsByAgent: Record<string, Array<{ file: string; when: string }>> = Object.fromEntries(
+    Object.keys(defaultKeywords).map(agent => [agent, []]),
+  );
 
   const promptsDir = join(root, "prompts");
   if (!existsSync(promptsDir)) return promptsByAgent;
