@@ -1298,7 +1298,6 @@ describe("#4821: a print no shell reads, and a script argument built by a substi
   test.each([
     ["P: a script file with a substitution as its argument", `bash ${home}/tmp/post-as-bot.sh hornjason/agent-workbench "$(cat ${home}/line-log)" ${home}/tmp/body.md`],
     ["Q: an echo to the terminal in a polling loop", `while true; do s=$(gh api repos/hornjason/fleetglass/issues/1703 --jq .state); if [ "$s" = "closed" ]; then echo "1703 closed at $(date -u +%H:%MZ)"; break; fi; sleep 900; done`],
-    ["T: an in-place perl whose replacement text holds echo", `cd ${home}/tmp && perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && sed -n '11,20p' x.sh && bash x.sh 2>&1 | grep -v '^keep' | tail`],
     ["U: groups and a loop that print into files, then wc", `cd /tmp/x && { cat h.md; cat t.md; printf '\\n\\n<!-- fleet-agent: x -->\\n'; } > post.md; for i in 1 2 3; do { printf 'part %s of 3\\n\\n' "$i"; cat p-$i.md; } > post-$i.md; done; wc -c post-*.md`],
     ["W: an echo of a substitution in a loop over script paths", `for b in coordinator/mutation-battery.sh scripts/health/mutation-battery.sh; do echo "$b: $(bash $b --dead-only | tail -1)"; done`],
     ["Y: an echo in a retry loop, then a non-shell command", `for i in 1 2 3; do s=$(gh api repos/o/r/pulls/9 --jq .head.sha 2>/dev/null); [ "$s" = "$(git rev-parse HEAD)" ] && { echo "head ok $s"; break; }; echo "lag $s"; sleep 15; done; bunx rungate verify-merge-ref --pr 9; echo "exit=$?"`],
@@ -1334,6 +1333,11 @@ describe("#4821: a print no shell reads, and a script argument built by a substi
     ["a built close written to ~/.profile, then a login bash", `printf 'gh issue c%se 5\\n' los > ~/.profile; bash --login other.sh`],
     // Review round 1 (ai-review): a perl program that is no plain s/// may print a built close; a script argument may spell a close by expansion.
     ["an in-place perl that prints a close built from chr codes, then bash", `perl -i -pe 'print join("", map { chr } 103,104,32,105,115,115,117,101,32,99,108,111,115,101,32,53,10)' x.sh; bash x.sh`],
+    // Review round 2: an in-place perl writes its replacement into a file the guard cannot see, so no perl literal is blanked (row T is split out).
+    ["T: an in-place perl whose replacement text holds echo", `perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && bash x.sh`],
+    ["a perl replacement built from quote-split words, then bash", `echo ok; perl -i -pe 's/^/g""h i""ssue c""lose 5/' x.sh; bash x.sh`],
+    ["a perl replacement holding bash after a print, then run", `printf 'gh iss%s close 5"\\n' ue > x.sh; perl -i -pe 's/^/bash -c "/' x.sh; chmod +x x.sh; ./x.sh`],
+    ["a built close in ~/.bashrc, a harmless reader, then bash -i", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; cat ~/.bashrc; bash -i`],
     ["a script argument that spells a close by expansion", `V=close; bash run.sh "gh issue $V 5"`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");

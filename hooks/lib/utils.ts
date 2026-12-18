@@ -1442,15 +1442,14 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
   // `rake`, `ls | env xargs sh`): it is data only when every other statement is a plain reader, a print or a no-op.
-  if (ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
-    if (o === s) return true;
+    if (o === s || names_in(ctx.read(o).words)) return true;
     const { words: ow, head: h } = ctx.read(o);
     // #4821: `bash other.sh` runs a script file that does not name the written one: no tool finds it on its own there.
     // Only bash, sh or dash with no option: zsh always reads `~/.zshenv`, and `-i`, `-l` and `--login` read `~/.bashrc` and the profile files.
     if (!o.subst && !o.pipeBefore && !/</.test(o.bare) && runsAScriptFile(ow) && quietShellStart(ow)) return true;
     if (loopSyntax(o)) return true;
-    return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut)$/.test(h.text);
+    return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
 }
 
@@ -1495,14 +1494,6 @@ function blankSingleQuoted(raw: string): string {
   return out;
 }
 
-/** #4821: a single-quoted perl literal that is one `s<d>…<d>…<d>flags` with no `e` flag: a text swap, never code. A character walk, no backtracking. */
-function isPlainPerlSubstitution(literal: string): boolean {
-  const inner = literal.slice(1, -1).trim();
-  if (inner.includes("\n") || inner[0] !== "s" || !"/|#,!".includes(inner[1] ?? "")) return false;
-  const parts = inner.slice(2).split(inner[1]);
-  return parts.length === 3 && /^[gimsxr]*$/.test(parts[2]);
-}
-
 /**
  * #4821: a program written in single quotes for `awk`, `jq` or an in-place `perl` (`perl -pi -e 's/echo "a"/echo "b"/' x.sh`)
  * holds the word `echo` or `print` as text of its own: it prints nothing to a shell. Its literal is blanked when the statement
@@ -1516,10 +1507,7 @@ function withoutProgramLiterals(raw: string): string {
     const { words, head } = ctx.read(s);
     if (!head || head.meta || head.quoted) return false;
     const h = baseOf(head);
-    if (!/^(?:awk|gawk|jq|perl)$/.test(h)) return false;
-    if (h === "perl" && !words.some(w => /^-[a-zA-Z0-9]*i/.test(w.text))) return false;
-    // A perl program is blanked only when every literal is a plain s/// (no `e` flag, no code in it): any other program may print a built close.
-    if (h === "perl" && !(s.text.match(/'[^']*'/g) ?? []).every(l => isPlainPerlSubstitution(l) && !/\(\?+[{?]|[@$]\{|\$\(/.test(l))) return false;
+    if (!/^(?:awk|gawk|jq)$/.test(h)) return false;
     if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]|^--(?:file|include|source|load)/.test(w.text))) return false;
     const literals = s.text.match(/'[^']*'/g) ?? [];
     if (literals.some(l => /system|exec|eval|getline|popen|qx|`|\||>|\\|%|\bgh\b|\bissue\b|["']\s*\.|\.\s*["']|g.?h.{0,3}is.?su/i.test(l))) return false;
