@@ -1427,6 +1427,106 @@ describe("#4180: a body that says Refs #N and links #N is refused", () => {
   });
 });
 
+/**
+ * #4846: a body that says `Part of #N` while GitHub's linked set holds #N, refused
+ * the way `Refs #N` is. fleetglass PR #1639 (`Part of #1624`, "only C closes #1624")
+ * and PR #1714 ("PR 3 closes #1624") each listed #1624 in closingIssuesReferences,
+ * passed, and the second one's merge closed a card with a third PR still owed.
+ */
+describe("#4846: a body that says Part of #N and links #N is refused", () => {
+  const MARKER = "says Part of #1624";
+  const pr = (over: Record<string, unknown>) =>
+    JSON.stringify({
+      number: 1639,
+      headRefName: "b292/1624-a",
+      body: "Part of #1624 (#592 A.3): **PR A of three**\n\nOnly C closes #1624.\n",
+      closingIssuesReferences: [closes(1624)],
+      files: CODE,
+      ...over,
+    });
+
+  test("PR #1639's shape is refused quoting `closes #1624`, switch ON or OFF, and the mutant does not refuse", () => {
+    const p = pr({});
+    for (const env of [ON, {}]) {
+      const real = run(SCRIPT, p, THIS_REPO, env);
+      expect(real.code, real.out).toBe(REFUSE_EXIT);
+      expect(real.err).toContain(MARKER);
+      expect(real.err).toContain('"closes #1624"');
+      expect(real.err).toContain("without the keyword");
+    }
+    const mutant = run(buildMutant(), p, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached this refusal and printed it").toContain(MARKER);
+  });
+
+  test("PR #1714's shape (`PR 3 closes #1624`) is refused quoting that phrase, and the mutant does not refuse", () => {
+    const p = pr({ number: 1714, headRefName: "b292/1624-c", body: "Part of #1624\n\nPR 3 closes #1624.\n" });
+    const real = run(SCRIPT, p, THIS_REPO, {});
+    expect(real.code, real.out).toBe(REFUSE_EXIT);
+    expect(real.err).toContain(MARKER);
+    expect(real.err).toContain('"closes #1624"');
+    const mutant = run(buildMutant(), p, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err).toContain(MARKER);
+  });
+
+  test("`PART OF #1624` in any letter case is read as the same statement", () => {
+    const r = run(SCRIPT, pr({ body: "PART OF #1624\n\nthis fixes #1624 when merged\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain('"fixes #1624"');
+  });
+
+  test("a Part of #1624 with no closing phrase is refused, and the message names the Development panel", () => {
+    const r = run(SCRIPT, pr({ body: "Part of #1624\n\nNothing else.\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain(MARKER);
+    expect(r.err).toContain("Development");
+  });
+
+  test("the same bodies with no linked issue pass", () => {
+    for (const body of ["Part of #1624 (#592 A.3): **PR A of three**\n\nOnly C closes #1624.\n", "Part of #1624\n\nPR 3 closes #1624.\n"]) {
+      const r = run(SCRIPT, pr({ body, closingIssuesReferences: [] }), THIS_REPO, {});
+      expect(r.err).not.toContain(MARKER);
+      expect(r.code, r.err).toBe(0);
+    }
+  });
+
+  test("Part of #1624 beside Closes #1700 is judged on #1700 alone", () => {
+    const p = pr({
+      headRefName: "w/1700-x",
+      body: "Part of #1624\n\nCloses #1700\n",
+      closingIssuesReferences: [closes(1700)],
+    });
+    const r = run(SCRIPT, p, THIS_REPO, {});
+    expect(r.err).not.toContain(MARKER);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  test("a body that only says Closes #1624 passes", () => {
+    const r = run(SCRIPT, pr({ body: "Closes #1624\n" }), THIS_REPO, {});
+    expect(r.err).not.toContain(MARKER);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  test("a backticked Part of #1624 beside a live Fixes #1624 passes", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #1624\n\nWe do not write `Part of #1624` here.\n" }), THIS_REPO, {});
+    expect(r.err).not.toContain(MARKER);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  test("Part of another repository's #1624 is not this repository's #1624", () => {
+    const r = run(SCRIPT, pr({ body: "Fixes #1624\nPart of other-org/other-repo#1624\n" }), THIS_REPO, {});
+    expect(r.err).not.toContain(MARKER);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  test("a list after Part of names every number: `Part of #1, #1624` refuses when #1624 is linked", () => {
+    const r = run(SCRIPT, pr({ body: "Part of #1, #1624\n" }), THIS_REPO, {});
+    expect(r.code, r.out).toBe(REFUSE_EXIT);
+    expect(r.err).toContain(MARKER);
+  });
+});
+
 describe("#4303: a release candidate's PR refers to its version's open release issue and closes nothing", () => {
   const stubDir = join(scratch, "stub-release");
   mkdirSync(stubDir, { recursive: true });
