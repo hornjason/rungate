@@ -782,34 +782,9 @@ const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "d
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
 function runsItsArguments(words: ShellWord[]): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
-  if (runsAScriptFile(words)) return false;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
 }
 
-
-/**
- * #4821: `bash post.sh o/r "$(cat log)" body.md` runs the file `post.sh` and hands it three arguments: the script
- * reads them as data, and no argument is a command line. That holds for a plain shell with a literal script
- * operand and no `-c`, `-s` or other runner word: any of those, and the command is read as before.
- */
-function runsAScriptFile(words: ShellWord[]): boolean {
-  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
-  const head = words[h];
-  if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
-  const rest = words.slice(h + 1);
-  if (rest.some(w => /^-[a-zA-Z]*[cs]|^--(?:command|rcfile|init-file)/.test(w.text) || RUNNERS.has(baseOf(w)) && !w.meta)) return false;
-  // An argument that spells a close word may be run by the script (`eval "$1"`): read it as before.
-  if (rest.some(w => /\b(?:gh|issue)\b/i.test(w.text))) return false;
-  const script = scriptOperand(rest);
-  return !!script && (!script.meta || homePath(script.text)) && !/^[-+]/.test(script.text) && rest.indexOf(script) === rest.findIndex(w => !/^-/.test(w.text));
-}
-
-/** #4821: a shell that reads no startup file of its own: bash, sh or dash, given its script operand with no option before it. */
-function quietShellStart(words: ShellWord[]): boolean {
-  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
-  const head = words[h];
-  return !!head && /^(?:bash|sh|dash)$/.test(baseOf(head)) && !/^-/.test(words[h + 1]?.text ?? "-");
-}
 
 /**
  * The words of a simple command that are the command itself (#4662). The
@@ -1437,17 +1412,15 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (!names_in(used)) continue;
     // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
     const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp|echo|printf|print)$/.test(oh.text);
-    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " "))) continue;
+    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
     return false;
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
   // `rake`, `ls | env xargs sh`): it is data only when every other statement is a plain reader, a print or a no-op.
+  if (ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
-    if (o === s || names_in(ctx.read(o).words)) return true;
-    const { words: ow, head: h } = ctx.read(o);
-    // #4821: `bash other.sh` runs a script file that does not name the written one: no tool finds it on its own there.
-    // Only bash, sh or dash with no option: zsh always reads `~/.zshenv`, and `-i`, `-l` and `--login` read `~/.bashrc` and the profile files.
-    if (!o.subst && !o.pipeBefore && !/</.test(o.bare) && runsAScriptFile(ow) && quietShellStart(ow)) return true;
+    if (o === s) return true;
+    const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
@@ -1494,29 +1467,8 @@ function blankSingleQuoted(raw: string): string {
   return out;
 }
 
-/**
- * #4821: a program written in single quotes for `awk`, `jq` or an in-place `perl` (`perl -pi -e 's/echo "a"/echo "b"/' x.sh`)
- * holds the word `echo` or `print` as text of its own: it prints nothing to a shell. Its literal is blanked when the statement
- * hands nothing on (no pipe after it, no redirect, no substitution) and the literal holds nothing that runs or builds a
- * command: no `system`, `exec`, `eval`, `getline`, `popen`, backtick, pipe, redirect, backslash, `%` or a `gh issue close` fragment.
- */
-function withoutProgramLiterals(raw: string): string {
-  if (!/'/.test(raw) || !PRINT_STAGE.test(raw.replace(/["'\\]/g, ""))) return raw;
-  return cutStatements(raw, (s, ctx) => {
-    if (s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
-    const { words, head } = ctx.read(s);
-    if (!head || head.meta || head.quoted) return false;
-    const h = baseOf(head);
-    if (!/^(?:awk|gawk|jq)$/.test(h)) return false;
-    if (/^g?awk$/.test(h) && words.some(w => /^-[a-zA-Z]*[fi]|^--(?:file|include|source|load)/.test(w.text))) return false;
-    const literals = s.text.match(/'[^']*'/g) ?? [];
-    if (literals.some(l => /system|exec|eval|getline|popen|qx|`|\||>|\\|%|\bgh\b|\bissue\b|["']\s*\.|\.\s*["']|g.?h.{0,3}is.?su/i.test(l))) return false;
-    return blankSingleQuoted(s.text);
-  });
-}
-
 function runsBuiltText(text: string): boolean {
-  const raw = withoutProgramLiterals(withoutDataFileWrites(withoutInertPrints(text)));
+  const raw = withoutDataFileWrites(withoutInertPrints(text));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
