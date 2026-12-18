@@ -62,6 +62,7 @@ import { buildSpecsPlacedWorkflow } from "./specs-placed-workflow";
 import { buildConsumerIntakeWorkflow } from "./consumer-intake-workflow";
 import { buildCriterionLabelWorkflow } from "./criterion-label-workflow";
 import { buildClosingReferencesWorkflow } from "./closing-references-workflow";
+import { defaultPromptKeywords } from "../prompt-keywords";
 import { buildIntakeWorkflow } from "./intake-workflow";
 import { buildCiReadingWorkflow } from "./ci-reading-workflow";
 import { buildBoardReadyWorkflow } from "./board-ready-workflow";
@@ -920,18 +921,11 @@ export function generateAgentBriefsStep(
 
   // Prompt routing
   const promptsDir = join(root, "prompts");
-  const defaultKeywords: Record<string, string[]> = {
-    marcus: ["coding", "code", "standard", "implementation", "engineering", "convention", "principle"],
-    quinn: ["testing", "test", "qa", "quality", "coverage"],
-    rook: ["security", "auth", "secret", "vulnerability", "access"],
-    serena: ["architecture", "design-pattern", "system", "module", "structure"],
-    aditi: ["design", "ui", "ux", "component", "visual", "accessibility"],
-    discovery: ["discovery", "ac-format", "evidence", "scope", "sizing"],
-  };
+  const defaultKeywords = defaultPromptKeywords();
   const agentKeywords: Record<string, string[]> = { ...defaultKeywords, ...harness?.promptKeywords };
-  const promptsByAgent: Record<string, Array<{ file: string; when: string }>> = {
-    marcus: [], quinn: [], rook: [], serena: [], aditi: [], discovery: []
-  };
+  const promptsByAgent: Record<string, Array<{ file: string; when: string }>> = Object.fromEntries(
+    Object.keys(defaultKeywords).map(agent => [agent, []]),
+  );
   if (existsSync(promptsDir)) {
     const promptFiles = readdirSorted(promptsDir).filter(f => f.endsWith(".md"));
     for (const f of promptFiles) {

@@ -1,0 +1,8 @@
+{
+  "marcus": ["coding", "code", "standard", "implementation", "engineering", "convention", "principle"],
+  "quinn": ["testing", "test", "qa", "quality", "coverage"],
+  "rook": ["security", "auth", "secret", "vulnerability", "access"],
+  "serena": ["architecture", "design-pattern", "system", "module", "structure"],
+  "aditi": ["design", "ui", "ux", "component", "visual", "accessibility"],
+  "discovery": ["discovery", "ac-format", "evidence", "scope", "sizing"]
+}

@@ -1,4 +1,4 @@
-# generated-sha: edaecd0d0736674d
+# generated-sha: ca851a1d7114925d
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Moves an issue's card to the lane each event means (specs/BOARD-FLOW-SPEC.md):
@@ -25,6 +25,8 @@ on:
 
 permissions:
   contents: read
+  # Only to leave the run marker (#4848): a comment on the issue whose lane was written.
+  issues: write
 
 jobs:
   write-the-lane:
@@ -111,6 +113,9 @@ jobs:
         if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # The run marker is signed by the workflow's own token, never the board credential (#4848).
+          MARKER_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
           KIND: ${{ steps.kind.outputs.kind }}
           ISSUE: ${{ github.event.issue.number }}
           PR: ${{ github.event.pull_request.number }}
