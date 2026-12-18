@@ -1,0 +1,7 @@
+{
+  "id": "SC-385",
+  "issue": 4843,
+  "date": "2026-12-18",
+  "unmeasured": true,
+  "reason": "is ticked by test/prompt-keyword-routing-config.test.ts, which runs scanProject and generateAgentBriefsStep over a temp consumer whose prompts are named after each agent's first keyword in config/prompt-keywords.json, and reads both routers' sources for an inline keyword list."
+}
