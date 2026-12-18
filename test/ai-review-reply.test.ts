@@ -291,7 +291,11 @@ case "$*" in
   *user\\ --jq*) ${opts.viewerFails ? 'echo "HTTP 401" >&2; exit 1 ;;' : `echo ${opts.viewer ?? PIPELINE} ;;`}
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
-  *pulls/comments*|*pulls/7/comments*) ${opts.prCommentsFail ? 'echo "HTTP 502" >&2; exit 1 ;;' : 'cat "$D/pr-comments.json" ;;'}
+  *pulls/comments*|*pulls/7/comments*)
+    # The call must page and slurp, and a sweep must carry its date: a stub that served any call hid a mutant dropping either.
+    case "$*" in *--paginate*--slurp*) ;; *) echo "no --paginate --slurp: $*" >&2; exit 9 ;; esac
+    case "$*" in *pulls/comments*) case "$*" in *since=2026-12-16T00:00:00Z*) ;; *) echo "no since: $*" >&2; exit 9 ;; esac ;; esac
+    ${opts.prCommentsFail ? 'echo "HTTP 502" >&2; exit 1 ;;' : 'cat "$D/pr-comments.json" ;;'}
   *pulls/[0-9]*\\ --jq\\ .merged_at) all="$*"; n="\${all##*pulls/}"; n="\${n%% *}"; if [ -f "$D/merged-$n.txt" ]; then cat "$D/merged-$n.txt"; else echo null; fi ;;
   *pulls/7/commits*) cat "$D/commits.json" ;;
   *repos/o/r/commits/*) cat "$D/remover.json" ;;
@@ -635,6 +639,28 @@ describe("ai-review-reply --thread (#3848)", () => {
       });
       expect(r.code).toBe(0);
       expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:4 — a\n- PR #9 (no file) — b\n");
+    });
+
+    test("a Noted reply on a population thread is listed by its reason alone, and not again by a second run", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const first = run(["--thread", "T1", "--word", "Noted", "--reason", "a nit", "--population", "3,1", "--search", "grep -rn y"], { cwd });
+      expect(first.code).toBe(0);
+      const opts = { cwd, prComments: [reply(7, first.body!)], merged: { "7": MERGED } };
+      expect(first.body).toContain("population:");
+      expect(run(["--sync-notes"], opts).out).toContain("0 line(s) added");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8").trim().split("\n")).toEqual(["- PR #7 lib/x.ts:11 — a nit"]);
+    });
+
+    test("two Noted replies with one reason at two places are two lines, and a rerun adds neither", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const opts = {
+        cwd,
+        prComments: [reply(7, "Noted: no caller sends it", { path: "a.ts", line: 3 }), reply(7, "Noted: no caller sends it", { path: "b.ts", line: 9 })],
+        merged: { "7": MERGED },
+      };
+      expect(run(["--sync-notes"], opts).out).toContain("2 line(s) added");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 a.ts:3 — no caller sends it\n- PR #7 b.ts:9 — no caller sends it\n");
+      expect(run(["--sync-notes"], opts).out).toContain("0 line(s) added");
     });
 
     test("a reading that fails is UNMEASURED and writes nothing, never an empty complete list", () => {

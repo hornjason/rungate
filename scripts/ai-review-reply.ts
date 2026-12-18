@@ -137,9 +137,13 @@ export function appendReviewNote(root: string, line: string): boolean {
   return true;
 }
 
-/** True when `text` already holds a note for PR `pr` with this reason, whatever place it names. */
-function noteAlreadyListed(text: string, pr: number, sentence: string): boolean {
-  return text.split("\n").some(l => l.startsWith(`- PR #${pr} `) && l.endsWith(` — ${sentence}`));
+/**
+ * How many lines of `text` note PR `pr` with this reason, whatever place they name. The reply tool writes the place
+ * it saw on the thread and the REST API may give another (a push moved the line), so a line already there for the
+ * same reason counts as the note even at a different place; two replies with one reason need two lines.
+ */
+function listedCount(text: string, pr: number, sentence: string): number {
+  return text.split("\n").filter(l => l.startsWith(`- PR #${pr} `) && l.endsWith(` — ${sentence}`)).length;
 }
 
 /** One review comment as the REST API serves it: only what a note needs. */
@@ -161,11 +165,14 @@ export function notedRows(rows: ReviewCommentRow[]): { pr: number; line: string;
   const out: { pr: number; line: string; sentence: string }[] = [];
   for (const r of rows) {
     if (r.in_reply_to_id === null || r.in_reply_to_id === undefined) continue;
-    const m = /^Noted:\s*([\s\S]*\S)/.exec(r.body ?? "");
+    // `replyBody` may add `\n\npopulation: …` after the reason; the reply tool's note holds the reason alone.
+    const m = /^Noted:([\s\S]*)/.exec(r.body ?? "");
     const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
     if (m === null || pr === undefined) continue;
-    const line = reviewNoteLine(Number(pr), r.path ?? null, r.line ?? r.original_line ?? null, m[1]!);
-    out.push({ pr: Number(pr), line, sentence: m[1]!.replace(/\s+/g, " ").trim() });
+    const reason = m[1]!.split("\n\npopulation:")[0]!;
+    if (reason.trim() === "") continue;
+    const line = reviewNoteLine(Number(pr), r.path ?? null, r.line ?? r.original_line ?? null, reason);
+    out.push({ pr: Number(pr), line, sentence: reason.replace(/\s+/g, " ").trim() });
   }
   return out;
 }
@@ -203,16 +210,28 @@ function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
   const m = mergedAmong(args.repo, [...new Set(noted.map(n => n.pr))]);
   if (!("merged" in m)) return refuse(`${m.reason}, so the notes list is UNMEASURED`);
   const file = join(at.root, REVIEW_NOTES_PATH);
+  const had = existsSync(file) ? readFileSync(file, "utf8") : "";
+  const hadLines = new Set(had.split("\n"));
+  // Per PR and reason: the lines the list holds that no reply here matches exactly are the ones a reply may stand on.
+  const spare = new Map<string, number>();
+  for (const n of noted) {
+    const key = `${n.pr}\0${n.sentence}`;
+    if (!spare.has(key)) spare.set(key, listedCount(had, n.pr, n.sentence));
+    if (hadLines.has(n.line)) spare.set(key, spare.get(key)! - 1);
+  }
   let added = 0;
   let kept = 0;
   for (const n of noted) {
     if (!m.merged.has(n.pr)) continue;
-    const had = existsSync(file) ? readFileSync(file, "utf8") : "";
-    if (noteAlreadyListed(had, n.pr, n.sentence)) {
+    const key = `${n.pr}\0${n.sentence}`;
+    if (hadLines.has(n.line)) {
       kept++;
-      continue;
+    } else if (spare.get(key)! > 0) {
+      spare.set(key, spare.get(key)! - 1);
+      kept++;
+    } else if (appendReviewNote(at.root, n.line)) {
+      added++;
     }
-    if (appendReviewNote(at.root, n.line)) added++;
   }
   console.log(
     `ai-review-reply: ${added} line(s) added to ${REVIEW_NOTES_PATH}, ${kept} already there, from ${noted.length} Noted repl${noted.length === 1 ? "y" : "ies"} ` +
