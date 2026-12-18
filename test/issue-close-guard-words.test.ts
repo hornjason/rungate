@@ -1340,6 +1340,8 @@ describe("#4821: a print no shell reads, a group written to a file, and a substi
     ["a perl replacement holding bash after a print, then run", `printf 'gh iss%s close 5"\\n' ue > x.sh; perl -i -pe 's/^/bash -c "/' x.sh; chmod +x x.sh; ./x.sh`],
     ["a built close in ~/.bashrc, a harmless reader, then bash -i", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; cat ~/.bashrc; bash -i`],
     ["a script argument that spells a close by expansion", `V=close; bash run.sh "gh issue $V 5"`],
+    // Round 5 (:1146): an escaped dollar before a quote is no ANSI-C string, so its backslash-quote ends the quote.
+    ["an escaped dollar then a quote that is not ANSI-C, then a built close piped to sh", String.raw`echo \$'a\'; printf 'gh issue c%se 5' los | sh; echo '`],
     // Round 3 (:1162): an escaped quote inside an ANSI-C string; main refuses these too, so this PR opens no gap.
     ["an ANSI-C string with an escaped quote, then a built close piped to sh", String.raw`echo $'it\'s'; printf 'gh issue c%se 5' los | sh`],
     ["an ANSI-C string with an escaped quote, then a written close run by bash", String.raw`echo $'a\'b' && printf 'gh issue c%se 5\n' los > t; bash t`],
