@@ -860,14 +860,17 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
    * A path with each segment's random suffix blanked (#4837): `mkdtemp` ends a
    * name in six [A-Za-z0-9] after a separator, and a suite that calls it at
    * import makes a new name every run, so bisection can only ever reproduce
-   * the stem. A fixed name (`zz-sc1610-once.ts`) has no such tail and is its
-   * own stem. A name that is only a separator and six characters (`.claude`,
+   * the stem. The stem is used only for a path whose exact name the first run did
+   * not make; `-backup`, `-target` and `.sqlite` also end in six characters, so
+   * every other path is matched by its exact name. A name that is only a separator and six characters (`.claude`,
    * `.github`) is not stemmed, and neither is a prefix with no separator
    * (`zz` + random): that leak keeps the unattributed label.
    */
   const stemOf = (t: string): string => t.split("/").map(s => s.replace(/([A-Za-z0-9][-_.])[A-Za-z0-9]{6}$/, "$1*")).join("/");
   /** `<suite> created <path>` -> `created <path>`, the shape `touchedBy` yields. */
   const touchOf = (named: string): string => named.replace(/^\S+ /, "");
+  /** `created <path>` / `rewrote <path>` -> `<path>`. */
+  const pathOf = (touch: string): string => touch.replace(/^(created|rewrote) /, "");
 
   function leaks(root: string, snap: Snapshot): { problem: string | null; found: string[] } {
     const suites = allSuites(root);
@@ -880,15 +883,21 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
     const named = culprits(root, suites, snap, firstCreated, first);
     // Only a path one suite reproduced on its own is removed, so it cannot leak
     // into later files; anything else may belong to someone else and stays. A
-    // path is reproduced when a suite makes one of the same stem, and every
-    // copy of it, the one made by each bisection step too, goes.
-    const namedStems = new Set(named.map(touchOf).map(stemOf));
+    // path is reproduced when a suite makes it under the same name or, for a
+    // name that really changed between runs (not one the first run made), one
+    // of the same stem; every copy of a stemmed name, the one made by each
+    // bisection step too, goes. A name the first run made is matched exactly,
+    // so `-backup` or `-target` is never taken for a random suffix.
+    const namedPaths = named.map(touchOf).map(pathOf);
+    const exact = new Set(namedPaths.filter(p => firstCreated.has(p)));
+    const stems = new Set(namedPaths.filter(p => !firstCreated.has(p)).map(stemOf));
+    const reproduced = (p: string): boolean => exact.has(p) || stems.has(stemOf(p));
     for (const p of snap(root).keys()) {
-      if (!baseline.has(p) && namedStems.has(stemOf(`created ${p}`))) rmSync(join(root, p), { recursive: true, force: true });
+      if (!baseline.has(p) && reproduced(p)) rmSync(join(root, p), { recursive: true, force: true });
     }
     // Whatever the halving could not pin on one suite is still a finding: a
     // path two suites make together, or one a concurrent process wrote.
-    const unnamed = touched.filter(t => !namedStems.has(stemOf(t)));
+    const unnamed = touched.filter(t => !reproduced(pathOf(t)));
     return { problem, found: [...named, ...unnamed.map(t => `(no single suite reproduces it) ${t}`)] };
   }
 
@@ -988,6 +997,23 @@ test("planted", () => {});
       expect(r.found[1]).toMatch(/^\.\/test\/rand\.test\.ts created lib\/zz-sc1610-rand-[A-Za-z0-9]{6}\/f$/);
       // …and no copy is left: not the first run's, not one per bisection step.
       expect(readdirSync(join(fake, "lib"))).toEqual([]);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: a six-letter word after a dash is not a random suffix: the once-only path is reported and kept (#4837)", () => {
+    // `-target` is made every run, `-backup` once: they stem alike but only the first reproduces.
+    const TARGET = `import { test } from "bun:test";\nimport { writeFileSync } from "fs";\nimport { join } from "path";\nwriteFileSync(join(import.meta.dir, "..", "lib", "zz-p-target"), "x");\ntest("target", () => {});\n`;
+    const BACKUP = `import { test } from "bun:test";\nimport { writeFileSync, existsSync } from "fs";\nimport { join } from "path";\nconst T = join(import.meta.dir, "..", "lib", "zz-p-backup");\nif (!existsSync(T)) writeFileSync(T, "x");\ntest("backup", () => {});\n`;
+    const fake = fakeCheckout({ "a.test.ts": QUIET, "backup.test.ts": BACKUP, "target.test.ts": TARGET, "z.test.ts": QUIET });
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toContain("./test/target.test.ts created lib/zz-p-target");
+      expect(r.found).toContain("(no single suite reproduces it) created lib/zz-p-backup");
+      expect(existsSync(join(fake, "lib", "zz-p-backup"))).toBe(true);
+      expect(existsSync(join(fake, "lib", "zz-p-target"))).toBe(false);
     } finally {
       rmSync(fake, { recursive: true, force: true });
     }
