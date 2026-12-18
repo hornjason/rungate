@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4832-nuc-w366",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts",
+        "REVIEW.md",
+        "templates/process/work-loop.md",
+        ".claude/commands/work-loop.md",
+        "docs/review-notes.md"
+      ],
+      "issue": 4832
+    }
+  ]
+}
