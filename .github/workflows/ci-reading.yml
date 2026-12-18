@@ -1,4 +1,4 @@
-# generated-sha: 47b77f6a37f63ed2
+# generated-sha: a4d97385cbbc1b60
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Writes each merged pull request's CI breakdown — per-check duration, queue
@@ -16,6 +16,13 @@ on:
   # the base, and the number arrives through env.
   pull_request_target:
     types: [closed]
+
+# A newer push to a pull request cancels the older run: it is about code nobody
+# will merge. Every other run (push, merge queue, dispatch) keys on its own
+# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).
+concurrency:
+  group: ci-reading-${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
 
 permissions:
   actions: read

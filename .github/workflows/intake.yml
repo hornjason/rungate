@@ -1,4 +1,4 @@
-# generated-sha: 3727e8d24b50249e
+# generated-sha: 216ac9db33f418be
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -21,6 +21,13 @@ on:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
+
+# A newer push to a pull request cancels the older run: it is about code nobody
+# will merge. Every other run (push, merge queue, dispatch) keys on its own
+# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).
+concurrency:
+  group: intake-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

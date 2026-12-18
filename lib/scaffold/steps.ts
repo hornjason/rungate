@@ -22,6 +22,7 @@ import { generateCodeMap as buildCodeMapContent, readScannedFilesLine, scannedFi
 import { sourceFiles } from "../route-scan";
 import { buildAgentMeta, DEFAULT_AGENT_META } from "../create-brief";
 import { buildDefaultRoles, buildDefaultHooks } from "./defaults";
+import { lightWorkflowConcurrency } from "./light-workflow-concurrency";
 import {
   mergeManagedWorkflowRecording,
   duplicateTopLevelKeys,
@@ -4160,6 +4161,9 @@ concurrency:
   cancel-in-progress: true
 `;
 
+/** gates.yml's group (#4849): the same two-arm shape as ci.yml's, named for the workflow. */
+const GATES_CONCURRENCY = lightWorkflowConcurrency({ name: "gates", pr: "pull_request" });
+
 export function createCiWorkflows(root: string, actions: string[], opts: { force?: boolean } = {}): void {
   const workflowsDir = join(root, ".github", "workflows");
   if (!existsSync(workflowsDir)) {
@@ -4590,6 +4594,7 @@ on:
 ${branchList}
 ${CI_PULL_REQUEST_TRIGGER}
 
+${GATES_CONCURRENCY}
 permissions:
   # Least privilege, and it matters most on the consumers. A workflow with
   # no permissions: block inherits the REPOSITORY default, which is a setting

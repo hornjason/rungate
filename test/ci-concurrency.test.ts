@@ -135,6 +135,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+import { lineCommentProvenance } from "../lib/scaffold/owned-files";
 
 /** Render ci.yml the way a consumer gets it, for one shard setting. */
 function generated(shards: number, seed?: string): string {
@@ -542,9 +543,21 @@ describe("#4849 — the four light workflows each carry a superseding group", ()
 
   test.each(LIGHT)("$file: an existing copy with no group gains the block on re-scaffold", ({ file }) => {
     const current = renderFile(file);
-    const old = withoutConcurrency(current);
+    const old = lineCommentProvenance("#").stamp(withoutConcurrency(current));
     expect(old, "the strip did nothing, so this case proves nothing").not.toBe(current);
+    // Stamped as the OLD generator would have: an unedited old copy, so this is
+    // what `rungate upgrade` meets, and the header moves with the new body.
+    expect(old).toMatch(/^# generated-sha: [0-9a-f]{16}\n/);
     expect(old).not.toMatch(/^concurrency:/m);
-    expect(renderFile(file, old)).toBe(current);
+    const upgraded = renderFile(file, old);
+    // The merge appends a key the old copy lacks at the end of the file rather
+    // than where the template puts it (see the note above `mergeManagedWorkflow`
+    // in steps.ts), so the assertion is on the block, not on byte equality.
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(current, "concurrency", "group"));
+    expect(subKey(upgraded, "concurrency", "cancel-in-progress")).toBe("true");
+    // The header moves with the new body: it is the digest of what follows it.
+    const p = lineCommentProvenance("#");
+    expect(p.declared(upgraded)).toBe(p.sha(upgraded));
+    expect(p.declared(upgraded)).not.toBe(p.declared(old));
   });
 });
