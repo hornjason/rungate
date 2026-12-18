@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4852-nuc-w376",
+      "paths": [
+        "lib/hand-edits.ts",
+        "scripts/board-file.ts",
+        "lib/scaffold/board-file-workflow.ts",
+        ".github/workflows/board-file.yml",
+        "test/hand-edits.test.ts"
+      ],
+      "issue": 4852
+    }
+  ]
+}
