@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4844-nuc-w370",
+      "paths": [
+        "test/spec-routing-split-group.test.ts",
+        "specs/AGENTS-MD-TEMPLATE-SPEC.md",
+        ".claude/behavioral-ratchet/SC-280.json"
+      ],
+      "issue": 4844
+    }
+  ]
+}
