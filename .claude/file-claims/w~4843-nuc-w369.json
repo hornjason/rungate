@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/4843-nuc-w369",
+      "paths": [
+        "config/prompt-keywords.json",
+        "lib/prompt-keywords.ts",
+        "lib/scanner.ts",
+        "lib/scaffold/steps.ts",
+        "specs/AGENT-BRIEF-TEMPLATE-SPEC.md",
+        "CODE-MAP.md",
+        ".claude/behavioral-ratchet/SC-385.json",
+        "test/prompt-keyword-routing-config.test.ts"
+      ],
+      "issue": 4843
+    }
+  ]
+}
