@@ -888,9 +888,10 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
     // of the same stem; every copy of a stemmed name, the one made by each
     // bisection step too, goes. A name the first run made is matched exactly,
     // so `-backup` or `-target` is never taken for a random suffix.
-    const namedPaths = named.map(touchOf).map(pathOf);
-    const exact = new Set(namedPaths.filter(p => firstCreated.has(p)));
-    const stems = new Set(namedPaths.filter(p => !firstCreated.has(p)).map(stemOf));
+    const stemmable = (t: string): boolean => t.startsWith("created ") && !firstCreated.has(pathOf(t));
+    const namedTouches = named.map(touchOf);
+    const exact = new Set(namedTouches.filter(t => !stemmable(t)).map(pathOf));
+    const stems = new Set(namedTouches.filter(stemmable).map(pathOf).map(stemOf));
     const reproduced = (p: string): boolean => exact.has(p) || stems.has(stemOf(p));
     for (const p of snap(root).keys()) {
       if (!baseline.has(p) && reproduced(p)) rmSync(join(root, p), { recursive: true, force: true });
@@ -1014,6 +1015,23 @@ test("planted", () => {});
       expect(r.found).toContain("(no single suite reproduces it) created lib/zz-p-backup");
       expect(existsSync(join(fake, "lib", "zz-p-backup"))).toBe(true);
       expect(existsSync(join(fake, "lib", "zz-p-target"))).toBe(false);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: an overwritten pre-existing path is matched exactly, so the once-only backup beside it is kept (#4837)", () => {
+    // `zz-p-target` is there before the check and rewritten every run: a `rewrote`
+    // entry, never in the first run's created list, so it must not donate a stem.
+    const TARGET = `import { test } from "bun:test";\nimport { writeFileSync } from "fs";\nimport { join } from "path";\nwriteFileSync(join(import.meta.dir, "..", "lib", "zz-p-target"), "new-" + Math.random());\ntest("target", () => {});\n`;
+    const BACKUP = `import { test } from "bun:test";\nimport { writeFileSync, existsSync } from "fs";\nimport { join } from "path";\nconst T = join(import.meta.dir, "..", "lib", "zz-p-backup");\nif (!existsSync(T)) writeFileSync(T, "x");\ntest("backup", () => {});\n`;
+    const fake = fakeCheckout({ "a.test.ts": QUIET, "backup.test.ts": BACKUP, "target.test.ts": TARGET, "z.test.ts": QUIET });
+    writeFileSync(join(fake, "lib", "zz-p-target"), "old");
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toContain("(no single suite reproduces it) created lib/zz-p-backup");
+      expect(existsSync(join(fake, "lib", "zz-p-backup"))).toBe(true);
     } finally {
       rmSync(fake, { recursive: true, force: true });
     }
