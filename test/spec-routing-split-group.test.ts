@@ -83,7 +83,7 @@ describe("SC-280: split files sharing a common parent group under one routing en
     expect(parentRows[0]).toStartWith("| split-parent/ (3 specs) ");
     expect(parentRows[0]).toContain("the split parent's own description, read from its index");
     for (const member of ["member-alpha", "member-beta", "member-gamma", "INDEX"]) {
-      expect(md, `a routing row names ${member}`).not.toContain(member);
+      expect(table.join("\n"), `a routing row names ${member}`).not.toContain(member);
     }
   });
 
