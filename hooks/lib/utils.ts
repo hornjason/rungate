@@ -1184,7 +1184,22 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
   // A closer ends a group, subshell or loop: a `)` or `}` anywhere in a statement's bare text (`(printf x; cat) | sh`), or a `done`, `fi`, `esac` word.
   const closer = (s: Stmt) => /[})]|(?:^|\s)(?:done|fi|esac)\b/.test(s.bare);
   // #4821: a group's own `} > file` is no pipe into anything: its prints are file writes, read by withoutDataFileWrites.
-  const groupToFile = (s: Stmt) => groupWrites && !s.pipeAfter && /^\s*\}\s*(?:(?:\d+|&)?>>?\s*[^\s<>|&;(){}]+\s*)+$/.test(s.bare);
+  // A walk over one redirect at a time (a nested repeat in one pattern backtracks super-linearly).
+  const groupToFile = (s: Stmt) => {
+    if (!groupWrites || s.pipeAfter) return false;
+    const head = /^\s*\}/.exec(s.bare);
+    if (!head) return false;
+    let rest = s.bare.slice(head[0].length);
+    let seen = 0;
+    for (;;) {
+      rest = rest.replace(/^\s+/, "");
+      if (rest === "") return seen > 0;
+      const m = /^(?:\d+|&)?>>?\s*[^\s<>|&;(){}]+/.exec(rest);
+      if (!m) return false;
+      rest = rest.slice(m[0].length);
+      seen++;
+    }
+  };
   if (stmts.some(s => closer(s) && !groupToFile(s) && (s.pipeAfter || /[<>]/.test(s.bare)))) return raw;
   // An `exec` with a redirect rewires every later statement (`exec > >(bash); printf …`): keep them all.
   // Read in the statement's own words (#4810): an `exec` inside a quoted string, with a `>` far past its closing quote, is no rewiring.
