@@ -23,7 +23,7 @@
  */
 
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
-import { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync } from "fs";
+import { mkdirSync, writeFileSync, rmSync, existsSync, mkdtempSync, readdirSync, readFileSync, utimesSync, lstatSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { cleanupScratchDirs, scratchPrefixes, isScratchEntry } from "../lib/scratch-cleanup";
@@ -745,44 +745,323 @@ describe("SC-1610: no suite in test/ creates a filesystem path at module scope",
     expect(moduleScopeCreations(after)).toEqual([]);
   });
 
-  test("SC-1610: importing the five repaired suites creates nothing", async () => {
-    // The executed half, and the one a source-position assertion cannot
-    // stand in for. The modules are imported for real in a subprocess, and
-    // the repo root is listed either side. A file could create a directory
-    // through a helper this detector does not read; nothing reaches past an
-    // actual import.
-    const SUITES = [
-      "test/tree-under-test.test.ts",
-      "test/sc-drift.test.ts",
-      "test/gate-vacuous-checks.test.ts",
-      "test/spec-collection-recursive.test.ts",
-      "test/scaffold-make-targets.test.ts",
-    ];
-    const before = new Set(readdirSync(REAL_ROOT));
+  /**
+   * The executed half (#4831). It was a top-level `readdirSync(REAL_ROOT)`
+   * around five suites, and it read green while four suites wrote
+   * `gates/…`, `scripts/…` and `lib/…` probes at import (#4827): a path one
+   * level down was invisible to it, and so was any suite outside the five.
+   * Now every suite is imported, and the whole checkout is compared.
+   */
+  /** path -> what it looked like: a file's size and mtime, "dir" for a directory. */
+  type Snapshot = (root: string) => Map<string, string>;
 
-    // `bun test <files> -t <pattern matching nothing>` loads every file and
-    // registers its hooks, then runs none of them. That is precisely "import
-    // without executing", which is the state the leak came from.
+  /**
+   * Every path in the checkout, relative to it, at any depth. A file carries
+   * its size and mtime, so an import that OVERWRITES a leftover path (the
+   * probes #4808 left have fixed names) reads as a change, not as nothing.
+   */
+  const treeSnapshot: Snapshot = root => {
+    const seen = new Map<string, string>();
+    const walk = (rel: string): void => {
+      for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+        const p = rel ? `${rel}/${e.name}` : e.name;
+        // `.claude/worktrees` is other sessions' checkouts, which change
+        // while this runs; `.git` and `node_modules` are not the suites'.
+        if (p === ".git" || p === "node_modules" || p === ".claude/worktrees") continue;
+        if (e.isDirectory()) {
+          seen.set(p, "dir");
+          walk(p);
+        } else {
+          const st = lstatSync(join(root, p), { throwIfNoEntry: false });
+          seen.set(p, st ? `${st.size}:${st.mtimeMs}` : "gone");
+        }
+      }
+    };
+    walk("");
+    return seen;
+  };
+
+  /** The shape the old check had. It exists so a test can show it is blind. */
+  const topLevelSnapshot: Snapshot = root => new Map(readdirSync(root).map(e => [e, ""] as const));
+
+  /** Every suite under test/, nested ones included, fixtures' own tests not. */
+  function allSuites(root: string): string[] {
+    const out: string[] = [];
+    const walk = (rel: string): void => {
+      for (const e of readdirSync(join(root, rel), { withFileTypes: true })) {
+        const p = `${rel}/${e.name}`;
+        if (e.isDirectory()) {
+          if (p !== "test/fixtures") walk(p);
+        } else if (e.name.endsWith(".test.ts")) out.push(`./${p}`);
+      }
+    };
+    walk("test");
+    return out.sort();
+  }
+
+  /**
+   * `bun test <files> -t <pattern matching nothing>` loads every file and
+   * registers its hooks, then runs none of them: import without executing,
+   * the state the leak came from. It removes nothing itself: a path that
+   * appeared may be a developer's or another process's, so `leaks` removes
+   * only a path a single suite reproduced.
+   */
+  function importAndWatch(root: string, suites: string[], snap: Snapshot) {
+    const before = snap(root);
     const proc = Bun.spawnSync({
-      cmd: ["bun", "test", ...SUITES, "-t", "zz-no-test-has-this-name-zz"],
-      cwd: REAL_ROOT,
+      cmd: ["bun", "test", ...suites, "-t", "zz-no-test-has-this-name-zz"],
+      cwd: root,
       stdout: "pipe",
       stderr: "pipe",
     });
     const out = proc.stdout.toString() + proc.stderr.toString();
+    const after = snap(root);
+    const created = [...after.keys()].filter(p => !before.has(p)).sort();
+    // A path that was already there and was written again. Reported, never
+    // removed: it may be a tracked file, and what it held before is not ours.
+    const rewritten = [...after].filter(([p, sig]) => before.has(p) && before.get(p) !== sig).map(([p]) => p).sort();
+    // bun says "Ran N tests across M files" when something matched and "Searched M files" when nothing did, which is the usual case here.
+    const loaded = Number(/(?:across|Searched) (\d+) files?/.exec(out)?.[1] ?? 0);
+    const errored = /^# Unhandled error|^error: (?!regex ".*" matched 0 tests)/m.test(out);
+    return { created, rewritten, loaded, errored, out };
+  }
 
-    // The files must be OBSERVED loading. A run that failed to resolve an
-    // import creates nothing either, and would pass this test for the one
-    // reason that makes it worthless. bun names the count it skipped, and a
-    // skipped test is a registered test, which is a loaded module.
-    const skipped = /skipping (\d+) tests?/.exec(out);
-    expect(skipped, `the suites were never loaded:\n${out.slice(0, 500)}`).not.toBeNull();
-    expect(Number(skipped?.[1] ?? 0)).toBeGreaterThanOrEqual(SUITES.length);
+  /** Why a run does not prove the suites were imported, or null. */
+  function notLoaded(r: { loaded: number; errored: boolean; out: string }, want: number): string | null {
+    // A run that failed to resolve an import creates nothing either, and
+    // would pass for the one reason that makes it worthless. bun prints how
+    // many files it loaded, so the count has to be the count asked for.
+    if (!r.errored && r.loaded === want) return null;
+    return `bun loaded ${r.loaded} of ${want} suites (errored: ${r.errored}):\n${r.out.slice(0, 800)}`;
+  }
 
-    const appeared = readdirSync(REAL_ROOT).filter(e => !before.has(e));
+  /**
+   * Which suites made the paths. One process loads them all (30s for 883
+   * files, where one process each would take minutes), so a hit is attributed
+   * by halving the list, and only when something has already appeared.
+   */
+  type Run = ReturnType<typeof importAndWatch>;
+  const touchedBy = (r: Run, firstCreated: ReadonlySet<string> = new Set(r.created)): string[] => [
+    ...r.created.map(p => `created ${p}`),
+    // A path the first run made is still there on a later run (nothing is removed between them), so a suite that makes it again rewrites it.
+    ...r.rewritten.map(p => (firstCreated.has(p) ? `created ${p}` : `rewrote ${p}`)),
+  ];
+
+  function culprits(root: string, suites: string[], snap: Snapshot, firstCreated: ReadonlySet<string>, run?: Run): string[] {
+    const r = run ?? importAndWatch(root, suites, snap);
+    const touched = touchedBy(r, firstCreated);
+    if (touched.length === 0) return [];
+    if (suites.length === 1) return touched.map(t => `${suites[0]} ${t}`);
+    const mid = Math.ceil(suites.length / 2);
+    return [...culprits(root, suites.slice(0, mid), snap, firstCreated), ...culprits(root, suites.slice(mid), snap, firstCreated)];
+  }
+
+  /**
+   * A path with each segment's random suffix blanked (#4837): `mkdtemp` ends a
+   * name in six [A-Za-z0-9] after a separator, and a suite that calls it at
+   * import makes a new name every run, so bisection can only ever reproduce
+   * the stem. The stem is used only for a path whose exact name the first run did
+   * not make; `-backup`, `-target` and `.sqlite` also end in six characters, so
+   * every other path is matched by its exact name. A name that is only a separator and six characters (`.claude`,
+   * `.github`) is not stemmed, and neither is a prefix with no separator
+   * (`zz` + random): that leak keeps the unattributed label.
+   */
+  const stemOf = (t: string): string => t.split("/").map(s => s.replace(/([A-Za-z0-9][-_.])[A-Za-z0-9]{6}$/, "$1*")).join("/");
+  /** `<suite> created <path>` -> `created <path>`, the shape `touchedBy` yields. */
+  const touchOf = (named: string): string => named.replace(/^\S+ /, "");
+  /** `created <path>` / `rewrote <path>` -> `<path>`. */
+  const pathOf = (touch: string): string => touch.replace(/^(created|rewrote) /, "");
+
+  function leaks(root: string, snap: Snapshot): { problem: string | null; found: string[] } {
+    const suites = allSuites(root);
+    const baseline = snap(root);
+    const first = importAndWatch(root, suites, snap);
+    const problem = notLoaded(first, suites.length);
+    const touched = touchedBy(first);
+    if (touched.length === 0) return { problem, found: [] };
+    const firstCreated = new Set(first.created);
+    const named = culprits(root, suites, snap, firstCreated, first);
+    // Only a path one suite reproduced on its own is removed, so it cannot leak
+    // into later files; anything else may belong to someone else and stays. A
+    // path is reproduced when a suite makes it under the same name or, for a
+    // name that really changed between runs (not one the first run made), one
+    // of the same stem; every copy of a stemmed name, the one made by each
+    // bisection step too, goes. A name the first run made is matched exactly,
+    // so `-backup` or `-target` is never taken for a random suffix.
+    const stemmable = (t: string): boolean => t.startsWith("created ") && !firstCreated.has(pathOf(t));
+    const namedTouches = named.map(touchOf);
+    const exact = new Set(namedTouches.filter(t => !stemmable(t)).map(pathOf));
+    const stems = new Set(namedTouches.filter(stemmable).map(pathOf).map(stemOf));
+    const reproduced = (p: string): boolean => exact.has(p) || stems.has(stemOf(p));
+    for (const p of snap(root).keys()) {
+      if (!baseline.has(p) && reproduced(p)) rmSync(join(root, p), { recursive: true, force: true });
+    }
+    // Whatever the halving could not pin on one suite is still a finding: a
+    // path two suites make together, or one a concurrent process wrote.
+    const unnamed = touched.filter(t => !reproduced(pathOf(t)));
+    return { problem, found: [...named, ...unnamed.map(t => `(no single suite reproduces it) ${t}`)] };
+  }
+
+  /** A scratch checkout: lib/ and test/ with one suite per entry in `files`. */
+  function fakeCheckout(files: Record<string, string>): string {
+    const fake = mkdtempSync(join(tmpdir(), "rungate-sc1610-"));
+    mkdirSync(join(fake, "lib"), { recursive: true });
+    mkdirSync(join(fake, "test"), { recursive: true });
+    for (const [name, body] of Object.entries(files)) writeFileSync(join(fake, "test", name), body);
+    return fake;
+  }
+  const QUIET = `import { test } from "bun:test";\ntest("quiet", () => {});\n`;
+  // The plant: a const-named path one level below the root, written at import.
+  // The old source half read no root identifier on the write line, and the old
+  // executed half listed only the top level.
+  const PLANT = `import { test } from "bun:test";
+import { writeFileSync } from "fs";
+import { join } from "path";
+const TARGET = join(import.meta.dir, "..", "lib", "zz-sc1610-plant.ts");
+writeFileSync(TARGET, "x");
+test("planted", () => {});
+`;
+
+  test("SC-1610: importing every suite in test/ creates no path anywhere in the checkout", () => {
+    const suites = allSuites(REAL_ROOT);
+    // 883 loaded at the time of writing (819 top-level plus test/unit); a walk that found a handful would also be
+    // "every suite" to a check that only compares counts with itself.
+    expect(suites.length).toBeGreaterThan(500);
+    const { problem, found } = leaks(REAL_ROOT, treeSnapshot);
+    expect(problem, problem ?? "").toBeNull();
     expect(
-      appeared,
-      `importing these suites created ${appeared.join(", ")} in the repo root`,
+      found,
+      `importing a suite created a path in the checkout, (#4831); a path one suite reproduces alone is removed, any other is kept:\n${found.join("\n")}`,
     ).toEqual([]);
-  });
+  }, 300_000);
+
+  test("SC-1610: a suite that writes below the root at import turns it red, naming suite and path", () => {
+    const fake = fakeCheckout({ "plant.test.ts": PLANT, "quiet.test.ts": QUIET });
+    try {
+      // Without the plant it is green.
+      const quiet = fakeCheckout({ "quiet.test.ts": QUIET });
+      const clean = leaks(quiet, treeSnapshot);
+      rmSync(quiet, { recursive: true, force: true });
+      expect(clean).toEqual({ problem: null, found: [] });
+
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toEqual(["./test/plant.test.ts created lib/zz-sc1610-plant.ts"]);
+      // …and the plant's file is gone afterwards.
+      expect(existsSync(join(fake, "lib", "zz-sc1610-plant.ts"))).toBe(false);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: an import that overwrites a path already there is reported, and the path is kept", () => {
+    // #4808's probes had fixed names, so a leftover from an earlier run turns
+    // the next leak into a rewrite, which a created-paths comparison cannot see.
+    const fake = fakeCheckout({ "plant.test.ts": PLANT, "quiet.test.ts": QUIET });
+    try {
+      writeFileSync(join(fake, "lib", "zz-sc1610-plant.ts"), "left behind by an earlier run");
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toEqual(["./test/plant.test.ts rewrote lib/zz-sc1610-plant.ts"]);
+      expect(existsSync(join(fake, "lib", "zz-sc1610-plant.ts"))).toBe(true);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: a path no single suite reproduces is reported and kept, not deleted", () => {
+    // Stands for a developer's file or another process's write landing in the window: it appears once, then never again.
+    const ONCE = `import { test } from "bun:test";\nimport { writeFileSync, existsSync } from "fs";\nimport { join } from "path";\nconst T = join(import.meta.dir, "..", "lib", "zz-sc1610-once.ts");\nif (!existsSync(T)) writeFileSync(T, "x");\ntest("once", () => {});\n`;
+    const fake = fakeCheckout({ "once.test.ts": ONCE, "quiet.test.ts": QUIET });
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toEqual(["(no single suite reproduces it) created lib/zz-sc1610-once.ts"]);
+      expect(existsSync(join(fake, "lib", "zz-sc1610-once.ts"))).toBe(true);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: a leak whose name changes each run is named once and every copy the bisection made is removed (#4837)", () => {
+    // `mkdtemp` at import: a fresh name per run, so bisection never sees the
+    // first run's name again. Four suites make it halve twice, one copy a step.
+    const RANDOM = `import { test } from "bun:test";\nimport { mkdtempSync, writeFileSync } from "fs";\nimport { join } from "path";\nwriteFileSync(join(mkdtempSync(join(import.meta.dir, "..", "lib", "zz-sc1610-rand-")), "f"), "x");\ntest("rand", () => {});\n`;
+    const fake = fakeCheckout({ "a.test.ts": QUIET, "b.test.ts": QUIET, "rand.test.ts": RANDOM, "z.test.ts": QUIET });
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      // Named once, to the suite that made it, with no unattributed line.
+      expect(r.found.filter(f => f.includes("(no single suite reproduces it)"))).toEqual([]);
+      expect(r.found).toHaveLength(2);
+      expect(r.found[0]).toMatch(/^\.\/test\/rand\.test\.ts created lib\/zz-sc1610-rand-[A-Za-z0-9]{6}$/);
+      expect(r.found[1]).toMatch(/^\.\/test\/rand\.test\.ts created lib\/zz-sc1610-rand-[A-Za-z0-9]{6}\/f$/);
+      // …and no copy is left: not the first run's, not one per bisection step.
+      expect(readdirSync(join(fake, "lib"))).toEqual([]);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: a six-letter word after a dash is not a random suffix: the once-only path is reported and kept (#4837)", () => {
+    // `-target` is made every run, `-backup` once: they stem alike but only the first reproduces.
+    const TARGET = `import { test } from "bun:test";\nimport { writeFileSync } from "fs";\nimport { join } from "path";\nwriteFileSync(join(import.meta.dir, "..", "lib", "zz-p-target"), "x");\ntest("target", () => {});\n`;
+    const BACKUP = `import { test } from "bun:test";\nimport { writeFileSync, existsSync } from "fs";\nimport { join } from "path";\nconst T = join(import.meta.dir, "..", "lib", "zz-p-backup");\nif (!existsSync(T)) writeFileSync(T, "x");\ntest("backup", () => {});\n`;
+    const fake = fakeCheckout({ "a.test.ts": QUIET, "backup.test.ts": BACKUP, "target.test.ts": TARGET, "z.test.ts": QUIET });
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toContain("./test/target.test.ts created lib/zz-p-target");
+      expect(r.found).toContain("(no single suite reproduces it) created lib/zz-p-backup");
+      expect(existsSync(join(fake, "lib", "zz-p-backup"))).toBe(true);
+      expect(existsSync(join(fake, "lib", "zz-p-target"))).toBe(false);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: an overwritten pre-existing path is matched exactly, so the once-only backup beside it is kept (#4837)", () => {
+    // `zz-p-target` is there before the check and rewritten every run: a `rewrote`
+    // entry, never in the first run's created list, so it must not donate a stem.
+    const TARGET = `import { test } from "bun:test";\nimport { writeFileSync } from "fs";\nimport { join } from "path";\nwriteFileSync(join(import.meta.dir, "..", "lib", "zz-p-target"), "new-" + Math.random());\ntest("target", () => {});\n`;
+    const BACKUP = `import { test } from "bun:test";\nimport { writeFileSync, existsSync } from "fs";\nimport { join } from "path";\nconst T = join(import.meta.dir, "..", "lib", "zz-p-backup");\nif (!existsSync(T)) writeFileSync(T, "x");\ntest("backup", () => {});\n`;
+    const fake = fakeCheckout({ "a.test.ts": QUIET, "backup.test.ts": BACKUP, "target.test.ts": TARGET, "z.test.ts": QUIET });
+    writeFileSync(join(fake, "lib", "zz-p-target"), "old");
+    try {
+      const r = leaks(fake, treeSnapshot);
+      expect(r.problem).toBeNull();
+      expect(r.found).toContain("(no single suite reproduces it) created lib/zz-p-backup");
+      expect(existsSync(join(fake, "lib", "zz-p-backup"))).toBe(true);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: the old top-level comparison reads the same plant as green", () => {
+    // The mutant: put `readdirSync(root)` back. If this case ever turns red
+    // the case above is no longer showing that the snapshot reads below the
+    // top level.
+    const fake = fakeCheckout({ "plant.test.ts": PLANT, "quiet.test.ts": QUIET });
+    try {
+      expect(leaks(fake, topLevelSnapshot)).toEqual({ problem: null, found: [] });
+      // The blind run left the plant in place, which is the leak it missed.
+      expect(existsSync(join(fake, "lib", "zz-sc1610-plant.ts"))).toBe(true);
+      rmSync(join(fake, "lib", "zz-sc1610-plant.ts"));
+      expect(leaks(fake, treeSnapshot).found).toHaveLength(1);
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
+
+  test("SC-1610: a suite that cannot be loaded fails the check instead of passing it", () => {
+    const fake = fakeCheckout({
+      "quiet.test.ts": QUIET,
+      "broken.test.ts": `import "./does-not-exist";\nimport { test } from "bun:test";\ntest("x", () => {});\n`,
+    });
+    try {
+      expect(leaks(fake, treeSnapshot).problem).toContain("loaded");
+    } finally {
+      rmSync(fake, { recursive: true, force: true });
+    }
+  }, 60_000);
 });
