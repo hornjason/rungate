@@ -19,5 +19,3 @@ this list only once a sweep that reached it has been committed: until then the l
 The weekly review is meant to read this list; that reader is not built yet (#4815 follow-up). A line that recurs, or that turns out to
 matter, becomes a card there by a person's choice, never automatically.
 
-- PR #4854 lib/closing-reference-audit.ts:324 — Advisory edge case: 'Part of issue #N' is not the phrase the issue (#4846) names; the reader matches 'Part of #N' like 'Refs #N' does. Widening the wording is a later change.
-- PR #4854 lib/closing-reference-audit.ts:849 — Advisory wording: the message quotes each body phrase the closing-keyword pattern reads for the number, so the author sees which sentence to reword. No push for an advisory finding.
