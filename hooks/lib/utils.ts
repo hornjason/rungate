@@ -1960,7 +1960,16 @@ function resolveScriptVars(command: string): string {
  */
 function withoutArithmetic(command: string): string {
   for (let guard = 0; guard < 50; guard++) {
-    const at = command.indexOf("$((");
+    // A `$((` inside single quotes is text, not arithmetic: it opens nothing (#4933 review round 2).
+    let at = -1;
+    let sq = false;
+    for (let i = 0; i < command.length; i++) {
+      const ch = command[i];
+      if (sq) { if (ch === "'") sq = false; continue; }
+      if (ch === "\\") { i++; continue; }
+      if (ch === "'") sq = true;
+      else if (ch === "$" && command.startsWith("$((", i)) { at = i; break; }
+    }
     if (at < 0) return command;
     // Open parens by index: the `$(` at `at + 1` and the arithmetic's own `(` at `at + 2` must close on adjacent `))`.
     const open: number[] = [];

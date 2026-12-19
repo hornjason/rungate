@@ -106,6 +106,9 @@ describe("#4933 line 3: a quoted cat heredoc written to a data file is data", ()
   ])("a body that holds a close is still read when %s", (_why, line) => {
     expect(read(line).kind).not.toBe("none");
   });
+  test("a `$((` inside single quotes does not delete the real text up to a later `))`", () => {
+    expect(read(`a='$(('; ${CLOSE} 5 -R o/r; b='))'`).kind).not.toBe("none");
+  });
   test("a body line made of many assignments does not stall the reader", () => {
     const line = `cat > /tmp/r.md <<'EOF'\n${"a=b=c=d=e=f=g=h= ".repeat(14)}x\nEOF`;
     const t0 = performance.now();
