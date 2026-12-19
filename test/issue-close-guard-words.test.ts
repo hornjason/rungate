@@ -221,6 +221,9 @@ describe("#4135: a comment does not hide a close beside it", () => {
   test("a close before a comment is vetted too", () => {
     expect(parseCloseTarget(`${CLOSE} 23 --repo protected/y; ${COMMENT}`, env, true)).toEqual(one("23", "protected/y"));
   });
+  test("an ANSI-C string's escaped quote keeps its `;` and close words inside the string (#4821, round 4)", () => {
+    expect(parseCloseTarget(String.raw`echo $'it\'s; | sh'`, env).kind).toBe("none");
+  });
   test("a close the guard cannot place beside a comment is refused", () => {
     expect(parseCloseTarget(`${COMMENT} && gh iss$X ${CLOSE.slice(9)} 23`, env, true).kind).toBe("ambiguous");
   });
@@ -1290,5 +1293,59 @@ describe("#4810: a command that runs no close reads none", () => {
 
   test("a github-op script named by an expansion, and a subcommand, is still read", () => {
     expect(parseCloseTarget(`bun scripts/$S issue-update --issue 5 --repo o/r --state closed`, env).kind).not.toBe("none");
+  });
+});
+
+describe("#4821: a print no shell reads, a group written to a file, and a substitution in a print, close nothing", () => {
+  const home = "~/.rungate/coord";
+  test.each([
+    ["Q: an echo to the terminal in a polling loop", `while true; do s=$(gh api repos/hornjason/fleetglass/issues/1703 --jq .state); if [ "$s" = "closed" ]; then echo "1703 closed at $(date -u +%H:%MZ)"; break; fi; sleep 900; done`],
+    ["U: groups and a loop that print into files, then wc", `cd /tmp/x && { cat h.md; cat t.md; printf '\\n\\n<!-- fleet-agent: x -->\\n'; } > post.md; for i in 1 2 3; do { printf 'part %s of 3\\n\\n' "$i"; cat p-$i.md; } > post-$i.md; done; wc -c post-*.md`],
+    ["W: an echo of a substitution in a loop over script paths", `for b in coordinator/mutation-battery.sh scripts/health/mutation-battery.sh; do echo "$b: $(bash $b --dead-only | tail -1)"; done`],
+    ["Y: an echo in a retry loop, then a non-shell command", `for i in 1 2 3; do s=$(gh api repos/o/r/pulls/9 --jq .head.sha 2>/dev/null); [ "$s" = "$(git rev-parse HEAD)" ] && { echo "head ok $s"; break; }; echo "lag $s"; sleep 15; done; bunx rungate verify-merge-ref --pr 9; echo "exit=$?"`],
+    ["a group of prints into a file that nothing runs", `{ echo "a"; cat m; } > r.sh`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["a built close written by a printf and run by bash", `printf 'gh issue c%se 5\\n' los > ~/t; bash ~/t`],
+    ["a built close piped to a shell", `echo "${CLOSE} 5" | bash`],
+    ["a built close written by a group and run by name", `{ printf 'gh issue c%se 5\\n' los; } > t; bash t`],
+    ["a built close written by a group and sourced", `{ printf 'gh issue c%se 5\\n' los; } > t; . ./t`],
+    ["a built close written to a variable-named file, then run", `for i in 1 2; do { printf 'gh issue c%se 5\\n' los; } > t$i; done; bash t1`],
+    ["a built close written to a variable-named file, run by xargs", `for i in 1; do { printf 'gh issue c%se 5\\n' los; } > t$i; done; ls t* | xargs sh`],
+    ["a built close in a group piped to a shell", `{ printf 'gh issue c%se 5\\n' los; } | bash`],
+    ["a built close written, then read on a shell's stdin", `printf 'gh issue c%se 5\\n' los > t; bash run.sh < t`],
+    ["an awk program that prints a built close to a shell", `awk 'BEGIN{printf "gh issue c%se 5\\n","los"}' | bash`],
+    ["an in-place perl that spells a close in its replacement, then bash", `perl -pi -e 's/x/printf "gh issue c%se 5" los/' f; bash f`],
+    ["an in-place perl that spells a shell command in its replacement, then bash", `perl -pi -e 's/x/echo "g"."h issue close 5"/' f; bash f`],
+    ["a substitution beside a real close", `${CLOSE} "$(cat n)" -R o/r`],
+    ["a script argument that is a close", `bash x.sh "${CLOSE} 5 -R o/r"`],
+    ["a bash -c string holding a substitution close", `bash -c "$(echo ${CLOSE} 5)"`],
+    ["bash -s with a close as its argument text", `bash -s "$(cat n)" <<< "${CLOSE} 5"`],
+    // Review round 1: a `)` that ends no substitution (a case pattern, a comment, `${x//)/}`) must not hide a built close inside one.
+    ["a case pattern's paren inside a quoted substitution", `echo "a $(case x in x) printf 'gh issue c%se 5' los | sh;; esac)"`],
+    ["a comment's paren inside a quoted substitution", `echo "a $(true # )\nprintf 'gh issue c%se 5' los | sh)"`],
+    ["a parameter expansion's paren inside a quoted substitution", `echo "a $(echo \${x//)/} ; printf 'gh issue c%se 5' los | sh)"`],
+    // Review round 1: a shell that reads a startup file of its own runs what the line wrote, whatever script it is given.
+    ["a built close written to ~/.zshenv, then zsh on another script", `printf 'gh issue c%se 5\\n' los > ~/.zshenv; zsh other.sh`],
+    ["a built close written to ~/.bashrc, then an interactive bash", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; bash -i other.sh`],
+    ["a built close written to ~/.profile, then a login bash", `printf 'gh issue c%se 5\\n' los > ~/.profile; bash --login other.sh`],
+    // Review round 1 (ai-review): a perl program that is no plain s/// may print a built close; a script argument may spell a close by expansion.
+    ["an in-place perl that prints a close built from chr codes, then bash", `perl -i -pe 'print join("", map { chr } 103,104,32,105,115,115,117,101,32,99,108,111,115,101,32,53,10)' x.sh; bash x.sh`],
+    // Review round 2: an in-place perl writes its replacement into a file the guard cannot see, so no perl literal is blanked (row T is split out).
+    ["T: an in-place perl whose replacement text holds echo", `perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && bash x.sh`],
+    ["a perl replacement built from quote-split words, then bash", `echo ok; perl -i -pe 's/^/g""h i""ssue c""lose 5/' x.sh; bash x.sh`],
+    ["a perl replacement holding bash after a print, then run", `printf 'gh iss%s close 5"\\n' ue > x.sh; perl -i -pe 's/^/bash -c "/' x.sh; chmod +x x.sh; ./x.sh`],
+    ["a built close in ~/.bashrc, a harmless reader, then bash -i", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; cat ~/.bashrc; bash -i`],
+    ["a script argument that spells a close by expansion", `V=close; bash run.sh "gh issue $V 5"`],
+    // Round 5 (:1146): an escaped dollar before a quote is no ANSI-C string, so its backslash-quote ends the quote.
+    ["an escaped dollar then a quote that is not ANSI-C, then a built close piped to sh", String.raw`echo \$'a\'; printf 'gh issue c%se 5' los | sh; echo '`],
+    // Round 3 (:1162): an escaped quote inside an ANSI-C string; main refuses these too, so this PR opens no gap.
+    ["an ANSI-C string with an escaped quote, then a built close piped to sh", String.raw`echo $'it\'s'; printf 'gh issue c%se 5' los | sh`],
+    ["an ANSI-C string with an escaped quote, then a written close run by bash", String.raw`echo $'a\'b' && printf 'gh issue c%se 5\n' los > t; bash t`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
 });
