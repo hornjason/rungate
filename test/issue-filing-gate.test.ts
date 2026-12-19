@@ -10185,7 +10185,9 @@ describe("#4890: a filing whose origin is a pull request's Follow-ups names a hi
     expect(pass.refusal).toBeNull();
     expect(pass.outcome).toBe("ALLOW");
     const inTitle = filing("Source: goal 3, step 3.3.", `Source: PR #902's Follow-ups.\n${high}\nzqxjSweepBudget abandons a sweep`);
-    expect((await adjudicate(inTitle)).refusal, "a High line in the title passes nothing").not.toBeNull();
+    expect((await adjudicate(inTitle)).refusal, "a High line in the title passes nothing").toBe("RUNWAY_FOLLOW_UP");
+    const british = await adjudicate(filing("Source: PR #902's Follow-ups.\nHigh: wrong behaviour, it admits a low card when a run files it."));
+    expect(british.refusal, "the issue's own spelling passes").toBeNull();
     const bare = await adjudicate(filing("Source: PR #902's Follow-ups.\nHigh: it matters."));
     expect(bare.refusal, "a High line naming none of the four impacts passes nothing").toBe("RUNWAY_FOLLOW_UP");
   });

@@ -2972,20 +2972,20 @@ export function declaredExemption(text: string): CommentExemption | null {
  * Runway cards (#4890; the rungate twin of fleetglass #1929, whose classifier at fleetglass PR #1936's 33798d88 this copies,
  * so a card its prep refuses is a card this gate refuses). The lane goals' rule: a runway card comes from a goal step or a
  * consumer's milestone, never from a merged pull request's `## Follow-ups`, and under #4815 only a high finding becomes a
- * card. In asaCommandCenter's week to 2026-12-19, 21 of its 108 closes were runway cards (its #3116's goal-3.2 count).
+ * card. In one consumer repository's week to 2026-12-19, 21 of its 108 closes were runway cards (that repository's #3116, goal-3.2 count).
  *
  * A card names its own origin on two lines: a line-start `Source:` line (bold or a list item allowed) and the
  * `Cannot be a comment:` exemption line. Only those are read, one sentence at a time. The exemption line counts only when a
  * token follows its colon, as `declaredExemption` reads it, so prose quoting the label mid-line opens no origin line.
- * Known limit (asaCommandCenter #3043): a sentence's negation isn't read, so "PR #N's Follow-ups list other gaps, not the
+ * Known limit (that consumer's #3043): a sentence's negation isn't read, so "PR #N's Follow-ups list other gaps, not the
  * subject" refuses. That fails closed, and the refusal quotes the sentence and says to reword it.
  */
-const RUNWAY_ORIGIN_LINE = /(?:^[ \t>*_-]*(Source)[*_]*[ \t]*:|cannot\s+be\s+a\s+comment\s*:(?=\s*`?[a-z][a-z-]*))([^\n]*)/gim;
+const RUNWAY_ORIGIN_LINE = /(?:^[ \t>*_-]*(Source)[*_]*[ \t]*:|cannot\s+be\s+a\s+comment\s*:(?=\s*`?[a-z][a-z-]*))([^\n]*)/gim; // regex-backtracking-ok: `^` under the m flag starts only at line starts and the leading class excludes the literal after it, so the cost is linear (4x input, 4x time, measured)
 /** A sentence naming a pull request, and one naming its Follow-ups (or its issue's Not-in-this-issue list). */
 const RUNWAY_PR_REF = /\b(?:PR|pull request) ?#\d+/i;
 const RUNWAY_FOLLOW_UPS = /\bfollow[- ]?ups?\b|\bnot in this issue\b/i;
 /** A high finding, as #4815 words it: one of its four kinds at the start of a `High:` line, then where real use reaches it. */
-const RUNWAY_HIGH_LINE = /^[ \t>*_-]*High[*_]*[ \t]*:[*_ \t]*(?:(?:an?|the)[ \t]+)?(?:wrong behavior|data loss|security|broken gate)\b[^\n\w]*\w/im;
+const RUNWAY_HIGH_LINE = /^[ \t>*_-]*High[*_]*[ \t]*:[*_ \t]*(?:(?:an?|the)[ \t]+)?(?:wrong behaviou?r|data loss|security|broken gate)\b[^\n\w]*\w/im; // regex-backtracking-ok: same shape as RUNWAY_ORIGIN_LINE: line-start anchored, the leading class excludes the literal after it
 
 /** The origin line and the sentence on it that names a pull request's Follow-ups as the card's source, or null when none does. */
 export function runwaySource(text: string): { line: "Source" | "Cannot be a comment"; sentence: string } | null {
@@ -4415,7 +4415,8 @@ export async function adjudicateFiling(
   // reason the stage above gives: a duplicate must be refused as DUPLICATE
   // and an UNMEASURED tracker must stay UNMEASURED, because a policy refusal
   // that outranks a reading failure is a reading failure nobody ever sees.
-  // Only an ALLOW reaches here, so this can mask nothing.
+  // Only an ALLOW reaches here, so this can mask nothing. (The #4890 stage below follows it, and
+  // also reads only an ALLOW: add a later stage after that one.)
   //
   // After `NO_CLAIM` rather than before it, which is the one ordering choice
   // here worth defending. Putting it first makes `NO_CLAIM` unreachable for
