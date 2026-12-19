@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4940-nuc-w412",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "scripts/audit-closing-references.ts"
+      ],
+      "issue": 4940
+    }
+  ]
+}
