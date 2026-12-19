@@ -1,4 +1,4 @@
-# generated-sha: 47fa2d2142af3328
+# generated-sha: 25b670f8ad0b57f1
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Keeps the board's Ready lane full from the events the repository already
@@ -42,7 +42,7 @@ jobs:
   # The trust gate is its own job, ahead of the concurrency group (#4883). A
   # group on the workflow, or on a job that always starts, holds a pending place
   # for every run, so a run the gate refuses would displace a trusted one.
-  may-move-the-board:
+  gate:
     runs-on: "ubuntu-24.04"
     outputs:
       trusted: ${{ steps.gate.outputs.trusted }}
@@ -78,9 +78,9 @@ jobs:
               ;;
           esac
   move-freed-issues-to-ready:
-    needs: may-move-the-board
+    needs: gate
     # A refused run is skipped here, so it never reaches the group below.
-    if: needs.may-move-the-board.outputs.trusted == 'true'
+    if: needs.gate.outputs.trusted == 'true'
     # Runs in one group go one at a time, and the running one is never cancelled:
     # occupancy is read once and written later, so overlapping runs over-fill Ready.
     # A group holds one pending run and a newer one replaces it. A close or an

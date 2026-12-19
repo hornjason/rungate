@@ -66,7 +66,7 @@ export const BOARD_READY_WORKFLOW_FILE = "board-ready.yml";
 export const BOARD_READY_JOB = "move-freed-issues-to-ready";
 
 /** The trust gate's job: it runs before, and outside, the concurrency group (#4883). */
-export const BOARD_READY_GATE_JOB = "may-move-the-board";
+export const BOARD_READY_GATE_JOB = "gate";
 
 /**
  * The fill job's concurrency group (#4883).

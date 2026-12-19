@@ -26,7 +26,7 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `.github/workflows/ai-review-answered.yml` | job-preserving | Set `ci.boardRunner`; add jobs beside `set-status` | Don't edit `set-status` or add `merge_group` |
 | `.github/workflows/adr-accepted.yml` | job-preserving | Set `board.engineSpec`, `board.milestonePrefix`; add jobs beside `place-the-plan` | Don't edit `place-the-plan` |
 | `.github/workflows/closing-references.yml` | job-preserving | `RUNGATE_REQUIRE_CLOSING_REF=true` refuses; add jobs beside `closing-references` | Don't edit `closing-references` or `on.pull_request` types (#2292) |
-| `.github/workflows/board-ready.yml` | job-preserving | Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `may-move-the-board` and `move-freed-issues-to-ready` | Don't edit `may-move-the-board` or `move-freed-issues-to-ready` |
+| `.github/workflows/board-ready.yml` | job-preserving | Set `board.id`, `RUNGATE_PROJECT_TOKEN`; jobs beside `gate`, `move-freed-issues-to-ready` | Don't edit `gate`, `move-freed-issues-to-ready` |
 | `.github/workflows/board-intake.yml` | job-preserving | Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `add-to-board` | Don't edit `add-to-board` |
 | `.github/workflows/intake.yml` | job-preserving | Add jobs beside `fix-commit-intake`, `dependency-read`, `dependency-file` | Don't edit `fix-commit-intake`, `dependency-read`, `dependency-file`, give the reader `issues: write` or drop `fetch-depth: 0` |
 | `.github/workflows/ci-reading.yml` | job-preserving | Advisory; add jobs beside `write-the-reading` | Don't edit `write-the-reading` or its `pull_request_target` trigger |
