@@ -62,12 +62,15 @@
  *     number is not one unless it is), and a branch naming none is not
  *     checked, which the OK line says. A tracker that cannot be read, and no
  *     `headRefName`, are UNMEASURED.
- *  7. **`Refs #N` while GitHub links #N (#4180):** the body says `Refs #N` (or
+ *  7. **`Refs #N` or `Part of #N` while GitHub links #N (#4180, #4846):** the body says `Refs #N` (or
  *     `Ref`, any case, outside markup) and the linked set holds #N, as when
  *     "merging must not close #140" beside `Refs #140` closed #140. Refused
  *     whatever the switch says, after the inert reading and before the stray
  *     one (which skips the branch's own issue). It quotes each body phrase
  *     the closing-keyword pattern reads for #N, or names the Development panel.
+ *     **`Part of #N` is read the same way (#4846):** "PR 3 closes #N" beside
+ *     `Part of #N` closed fleetglass #1624 with a third PR still owed. Same
+ *     refusal, same place, and `Part of #N` with #N not linked still passes.
  *
  * And one reading taken just before refusals 4 and 5 are decided (#3193,
  * #3129, ADR-033, ADR-053): a body that does not show the checkout's test
@@ -402,7 +405,7 @@ async function main(): Promise<void> {
   const undeclared = commitClosingReferences(commits, repoNameWithOwner).filter(r => !linkedIssues.has(r.issue));
   if (undeclared.length > 0) refuse(commitClosingMessage(undeclared, prNumber));
 
-  // #4180: the body says `Refs #N` and GitHub's linked set holds #N, so the
+  // #4180, #4846: the body says `Refs #N` or `Part of #N` and GitHub's linked set holds #N, so the
   // merge closes what the body says it leaves open. After the inert reading
   // (the more specific finding) and before the stray one, which skips the
   // branch's own issue. Refused whatever the switch says: it closes live work.

@@ -135,6 +135,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+import { lineCommentProvenance } from "../lib/scaffold/owned-files";
 
 /** Render ci.yml the way a consumer gets it, for one shard setting. */
 function generated(shards: number, seed?: string): string {
@@ -182,12 +183,13 @@ function subKey(text: string, key: string, sub: string): string {
   return hit.slice(hit.indexOf(":") + 1).trim();
 }
 
-interface Ctx { event_name: string; ref: string; sha: string }
+interface Ctx { event_name: string; ref: string; sha: string; pr?: number }
 
 function field(name: string, ctx: Ctx): string {
   if (name === "event_name") return ctx.event_name;
   if (name === "ref") return ctx.ref;
   if (name === "sha") return ctx.sha;
+  if (name === "event.pull_request.number") return ctx.pr === undefined ? "" : String(ctx.pr);
   throw new Error(`unmodelled github context field — refusing to guess: github.${name}`);
 }
 
@@ -200,11 +202,11 @@ function field(name: string, ctx: Ctx): string {
  * failure mode of guessing is a file that passes on a defect.
  */
 function resolveExpr(expr: string, ctx: Ctx): string {
-  const ternary = /^github\.(\w+)\s*==\s*'([^']*)'\s*&&\s*github\.(\w+)\s*\|\|\s*github\.(\w+)$/.exec(expr);
+  const ternary = /^github\.([\w.]+)\s*==\s*'([^']*)'\s*&&\s*github\.([\w.]+)\s*\|\|\s*github\.([\w.]+)$/.exec(expr);
   if (ternary) {
     return field(ternary[1], ctx) === ternary[2] ? field(ternary[3], ctx) : field(ternary[4], ctx);
   }
-  const plain = /^github\.(\w+)$/.exec(expr);
+  const plain = /^github\.([\w.]+)$/.exec(expr);
   if (plain) return field(plain[1], ctx);
   throw new Error(`unmodelled expression — refusing to guess: ${expr}`);
 }
@@ -439,5 +441,134 @@ jobs:
     expect(groupFor(text, MAIN_PUSH_A)).not.toBe(groupFor(text, MAIN_PUSH_B));
     expect(groupFor(text, PR5_FIRST)).toBe(groupFor(text, PR5_SECOND));
     expect(text, "the consumer's own job was overwritten").toContain("./deploy.sh");
+  });
+});
+
+/**
+ * #4849 — gates.yml, closing-references.yml, intake.yml and ci-reading.yml
+ * carried no `concurrency:` group, so every push to a pull request queued a
+ * full new set while the old head's set ran to the end.
+ *
+ * Same discipline as the ci.yml cases above: assert the group STRINGS two runs
+ * produce, never what the runner does with them.
+ */
+function renderFile(file: string, seed?: string): string {
+  const root = mkdtempSync(join(tmpdir(), "rungate-4849-"));
+  try {
+    mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ ci: { shards: 1 } }, null, 2));
+    const path = join(root, ".github", "workflows", file);
+    if (seed !== undefined) writeFileSync(path, seed);
+    const actions: string[] = [];
+    createCiWorkflows(root, actions);
+    expect(actions.join("\n"), `the scaffold refused:\n${actions.join("\n")}`).not.toContain("REFUSED");
+    return readFileSync(path, "utf-8");
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+}
+
+/** Strip the top-level concurrency block and the comment lines directly above it. */
+function withoutConcurrency(text: string): string {
+  const lines = text.split("\n");
+  const at = lines.indexOf("concurrency:");
+  if (at < 0) return text;
+  let end = at + 1;
+  while (end < lines.length && /^[ \t]/.test(lines[end])) end++;
+  let start = at;
+  while (start > 0 && lines[start - 1].startsWith("#")) start--;
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+}
+
+const PR5_TARGET_FIRST: Ctx = { event_name: "pull_request_target", ref: "refs/heads/main", sha: "1111aaaa", pr: 5 };
+const PR5_TARGET_SECOND: Ctx = { event_name: "pull_request_target", ref: "refs/heads/main", sha: "2222bbbb", pr: 5 };
+const PR6_TARGET: Ctx = { event_name: "pull_request_target", ref: "refs/heads/main", sha: "3333cccc", pr: 6 };
+const SCHEDULE_MAIN: Ctx = { event_name: "schedule", ref: "refs/heads/main", sha: "aaaa1111" };
+// Two queue entries that SHARE a ref and differ only in sha: the input on which
+// "key every event on github.ref" and "key on github.sha" disagree.
+const QUEUE_SAME_REF_A: Ctx = { event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-7-x", sha: "7777aaaa" };
+const QUEUE_SAME_REF_B: Ctx = { event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-7-x", sha: "8888bbbb" };
+
+// Which events each template listens on, and how its PR run is told apart.
+const LIGHT: { file: string; pr: Ctx[] | null; others: Ctx[] }[] = [
+  { file: "gates.yml", pr: [PR5_FIRST, PR5_SECOND, PR6], others: [MAIN_PUSH_A, MAIN_PUSH_B, QUEUE_1, QUEUE_2, QUEUE_SAME_REF_A, QUEUE_SAME_REF_B, DISPATCH_MAIN, DISPATCH_MAIN_AGAIN] },
+  { file: "closing-references.yml", pr: [PR5_FIRST, PR5_SECOND, PR6], others: [QUEUE_1, QUEUE_2, QUEUE_SAME_REF_A, QUEUE_SAME_REF_B] },
+  { file: "ci-reading.yml", pr: [PR5_TARGET_FIRST, PR5_TARGET_SECOND, PR6_TARGET], others: [MAIN_PUSH_A, MAIN_PUSH_B] },
+  { file: "intake.yml", pr: null, others: [MAIN_PUSH_A, MAIN_PUSH_B, MAIN_PUSH_C, DISPATCH_MAIN, DISPATCH_MAIN_AGAIN] },
+];
+
+describe("#4849 — the four light workflows each carry a superseding group", () => {
+  test.each(LIGHT)("$file renders a workflow with a cancelling group", ({ file }) => {
+    const text = renderFile(file);
+    expect(text).toContain("\njobs:\n");
+    expect(subKey(text, "concurrency", "group")).not.toBe("");
+    expect(subKey(text, "concurrency", "cancel-in-progress")).toBe("true");
+  });
+
+  test.each(LIGHT.filter((t) => t.pr !== null))("$file: a newer push to the SAME pull request lands in the SAME group", ({ file, pr }) => {
+    const text = renderFile(file);
+    const [first, second, other] = pr as Ctx[];
+    expect(groupFor(text, first)).toBe(groupFor(text, second));
+    expect(groupFor(text, first), "two different pull requests share a group").not.toBe(groupFor(text, other));
+  });
+
+  test.each(LIGHT.filter((t) => t.others.length > 0))("$file: a push, queue entry or dispatch is alone in its group", ({ file, others }) => {
+    const text = renderFile(file);
+    const groups = others.map((c) => groupFor(text, c));
+    // Same sha under two events is allowed to share (dispatch A and push A);
+    // two different shas never are.
+    const bySha = new Map<string, Set<string>>();
+    others.forEach((c, i) => bySha.set(c.sha, (bySha.get(c.sha) ?? new Set()).add(groups[i])));
+    const shas = [...bySha.keys()];
+    const distinct = new Set(shas.map((s) => [...(bySha.get(s) as Set<string>)].join("|")));
+    expect(distinct.size, "two commits' runs collapsed into one group").toBe(shas.length);
+  });
+
+  test.each(LIGHT.filter((t) => t.pr !== null && t.others.length > 0))("$file: no PR run shares a group with a main-push run", ({ file, pr, others }) => {
+    const text = renderFile(file);
+    const prGroups = new Set((pr as Ctx[]).map((c) => groupFor(text, c)));
+    for (const c of others) expect(prGroups.has(groupFor(text, c)), `${c.event_name} ${c.sha} shares a PR's group`).toBe(false);
+  });
+
+  test("gates.yml: a manual re-run is keyed by sha like ci.yml's push, never by the branch ref", () => {
+    const text = renderFile("gates.yml");
+    expect(groupFor(text, DISPATCH_MAIN)).not.toBe(groupFor(text, DISPATCH_MAIN_AGAIN));
+  });
+
+  test("intake.yml: the weekly run and a push run on one commit are in different groups", () => {
+    // Different work on the same sha: one must not cancel the other.
+    const text = renderFile("intake.yml");
+    expect(groupFor(text, SCHEDULE_MAIN)).not.toBe(groupFor(text, MAIN_PUSH_A));
+    expect(groupFor(text, SCHEDULE_MAIN)).not.toBe(groupFor(text, DISPATCH_MAIN));
+  });
+
+  test("the four groups are distinct from each other and from ci.yml's", () => {
+    const groups = [...LIGHT.map((t) => groupFor(renderFile(t.file), MAIN_PUSH_A)), groupFor(renderFile("ci.yml"), MAIN_PUSH_A)];
+    expect(new Set(groups).size).toBe(groups.length);
+  });
+
+  test.each(["ai-review.yml", "ai-review-unmeasured.yml"])("%s is left out: a cancelled review round is spent budget", (file) => {
+    expect(renderFile(file)).not.toMatch(/^concurrency:/m);
+  });
+
+  test.each(LIGHT)("$file: an existing copy with no group gains the block on re-scaffold", ({ file }) => {
+    const current = renderFile(file);
+    const old = lineCommentProvenance("#").stamp(withoutConcurrency(current));
+    expect(old, "the strip did nothing, so this case proves nothing").not.toBe(current);
+    // Stamped as the OLD generator would have: an unedited old copy, so this is
+    // what `rungate upgrade` meets, and the header moves with the new body.
+    expect(old).toMatch(/^# generated-sha: [0-9a-f]{16}\n/);
+    expect(old).not.toMatch(/^concurrency:/m);
+    const upgraded = renderFile(file, old);
+    // The merge appends a key the old copy lacks at the end of the file rather
+    // than where the template puts it (see the `concurrency:` note in
+    // managed-workflow.ts), so the assertion is on the block, not on byte equality.
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(current, "concurrency", "group"));
+    expect(subKey(upgraded, "concurrency", "cancel-in-progress")).toBe("true");
+    // The header moves with the new body: it is the digest of what follows it.
+    const p = lineCommentProvenance("#");
+    expect(p.declared(upgraded)).toBe(p.sha(upgraded));
+    expect(p.declared(upgraded)).not.toBe(p.declared(old));
   });
 });

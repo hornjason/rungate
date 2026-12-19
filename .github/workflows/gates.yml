@@ -1,4 +1,4 @@
-# generated-sha: 98a4a4a00d24dd46
+# generated-sha: 43044b4535e34750
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: Gates
 
@@ -23,6 +23,13 @@ on:
   # Removing it there too duplicates a run on every feature-branch push for
   # no new coverage.
   pull_request:
+
+# A newer push to a pull request cancels the older run: it is about code nobody
+# will merge. Every other run (push, merge queue, dispatch) keys on its own
+# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).
+concurrency:
+  group: gates-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: true
 
 permissions:
   # Least privilege, and it matters most on the consumers. A workflow with

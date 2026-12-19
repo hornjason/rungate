@@ -30,6 +30,8 @@
  * pin. `intake` first shipped in 0.8.23 (#2250).
  */
 
+import { lightWorkflowConcurrency } from "./light-workflow-concurrency";
+
 /** The file this module generates, under `.github/workflows/`. */
 export const INTAKE_WORKFLOW_FILE = "intake.yml";
 
@@ -498,6 +500,7 @@ on:
     - cron: "${DEPENDENCY_READ_CRON}"
   workflow_dispatch:
 
+${lightWorkflowConcurrency({ name: "intake", pr: "none", perEvent: true })}
 permissions:
   contents: read
 
