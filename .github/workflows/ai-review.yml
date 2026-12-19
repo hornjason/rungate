@@ -1,4 +1,4 @@
-# generated-sha: 36f35d383ab2ed21
+# generated-sha: 5902c521777375ab
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -81,6 +81,14 @@ on:
     # Only this workflow subscribes to label events, because only this
     # workflow reads a label. A label is not a code change.
     types: [opened, synchronize, reopened, labeled, unlabeled]
+
+# A newer push to a pull request replaces a run still QUEUED for an older head,
+# and never one that has started: a started review round is spent budget
+# (#4897). Every other run (push, merge queue, dispatch) keys on its own
+# commit, so nothing but a re-run of that same commit can replace it (ci.yml's group, #937 and #952).
+concurrency:
+  group: ai-review-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
@@ -6722,11 +6730,3 @@ jobs:
 
           echo "::error title=AI review waiver: AUTO-MERGE ARMED::$(escape_annotation "The AI review on this pull request was WAIVED by the 'ai-review-override' label, and auto-merge is ARMED, so it would land on a review nobody read. This step cannot turn auto-merge off, so it holds this required check red instead. Turn auto-merge off, re-run this job, read the diff, and merge by hand. This is a reading taken at one moment, as it stood when this step read it, and this step never changes auto-merge: the Actions token cannot disable it (#1571). Arming is refused earlier instead: verify-merge-ref will not pin a pull request carrying 'ai-review-override', and a person who arms it anyway, or re-arms it after this run, is choosing to merge it (CRC-F6).${land_reasons:+ The land route is shut:${land_reasons}}")" >&2
           exit 1
-
-# A newer push to a pull request replaces a run still QUEUED for an older head,
-# and never one that has started: a started review round is spent budget
-# (#4897). Every other run (push, merge queue, dispatch) keys on its own
-# commit, so nothing else can replace it (ci.yml's group, #937 and #952).
-concurrency:
-  group: ai-review-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
-  cancel-in-progress: false

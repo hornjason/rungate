@@ -601,8 +601,47 @@ function evalIf(expr: string, run: { event: string; conclusion: string }): boole
   });
 }
 
+/** Remove the job-level concurrency block and the comment lines above it. */
+function stripJobConcurrency(text: string): string {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^ {4}concurrency:\s*$/.test(l));
+  if (at < 0) throw new Error("no job-level `concurrency:` to strip");
+  let end = at + 1;
+  while (end < lines.length && /^ {6}/.test(lines[end])) end++;
+  let start = at;
+  while (start > 0 && /^ {4}#/.test(lines[start - 1])) start--;
+  return [...lines.slice(0, start), ...lines.slice(end)].join("\n");
+}
+
+/** Remove the job-level `if:` and the comment lines above it. */
+function stripJobIf(text: string): string {
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^ {4}if:/.test(l));
+  if (at < 0) throw new Error("no job-level `if:` to strip");
+  let start = at;
+  while (start > 0 && /^ {4}#/.test(lines[start - 1])) start--;
+  return [...lines.slice(0, start), ...lines.slice(at + 1)].join("\n");
+}
+
+/**
+ * The job-level `concurrency:` block of the one job, dedented to a top-level block, so
+ * `groupFor` and `subKey` read it as they read a workflow-level one. It THROWS when the
+ * block is at the workflow level: a group there takes a pending place for a run the
+ * job's `if:` then skips, which is what the move into the job removes.
+ */
+function hoistJobConcurrency(text: string): string {
+  if (text.split("\n").includes("concurrency:")) throw new Error("concurrency is at the workflow level, not in the job");
+  const lines = text.split("\n");
+  const at = lines.findIndex((l) => /^ {4}concurrency:\s*$/.test(l));
+  if (at < 0) throw new Error("no job-level `concurrency:` in the rendered workflow");
+  let end = at + 1;
+  while (end < lines.length && /^ {6}/.test(lines[end])) end++;
+  return [...lines, "concurrency:", ...lines.slice(at + 1, end).map((l) => l.slice(4))].join("\n");
+}
+
 describe("#4897 — ai-review-unmeasured.yml takes no runner for a run with nothing to classify", () => {
-  const text = () => renderFile("ai-review-unmeasured.yml");
+  const raw = () => renderFile("ai-review-unmeasured.yml");
+  const text = () => hoistJobConcurrency(raw());
 
   test.each([
     ["a pull_request run that succeeded (a declined round succeeds too)", "pull_request", "success", true],
@@ -618,7 +657,11 @@ describe("#4897 — ai-review-unmeasured.yml takes no runner for a run with noth
 
   test("each skipped case is named where the `if:` is written", () => {
     const t = text();
-    for (const word of ["push", "merge_group", "skipped", "cancelled"]) {
+    // Each word the `if:` tests is named in a comment, and each word a comment
+    // names is tested: the comment and the expression cannot drift apart.
+    const tested = [...jobIf(t).matchAll(/'([a-z_]+)'/g)].map((m) => m[1]).sort();
+    expect(tested).toEqual(["cancelled", "merge_group", "push", "skipped"]);
+    for (const word of tested) {
       expect(t, `no comment names ${word}`).toMatch(new RegExp(`^ {4}#.*${word}`, "m"));
     }
   });
@@ -633,17 +676,38 @@ describe("#4897 — ai-review-unmeasured.yml takes no runner for a run with noth
     expect(subKey(text(), "concurrency", "cancel-in-progress")).toBe("false");
   });
 
-  test("the template says the group is safe because each run reads every round", () => {
-    expect(text()).toMatch(/reads every round/);
+  test("the group is in the JOB, so a run its `if:` skips takes no pending place", () => {
+    // hoistJobConcurrency throws on a workflow-level block; assert the other half too.
+    expect(raw().split("\n")).not.toContain("concurrency:");
+    expect(raw()).toMatch(/^ {4}concurrency:$/m);
   });
 
-  test("an existing copy with no group gains the block on re-scaffold, header moved", () => {
-    const current = text();
-    const old = lineCommentProvenance("#").stamp(withoutConcurrency(current));
+  test("the group is safe because the recorder reads every round: nothing narrows it to one", () => {
+    // The step passes no flag that picks a round...
+    const call = raw().match(/bunx rungate@\S+ record-ai-review-unmeasured[^\n]*\\\n(?:[^\n]*\\\n)*[^\n]*/)?.[0];
+    expect(call, "the recorder call was not found in the rendered step").toBeDefined();
+    const flagsInStep = new Set(call!.match(/ --[a-z-]+/g)?.map((f) => f.trim()) ?? []);
+    expect([...flagsInStep].filter((f) => !["--head-sha", "--repo", "--write"].includes(f))).toEqual([]);
+    expect(flagsInStep.has("--head-sha"), "the step reads no head at all").toBe(true);
+    // ...and the script accepts none that would. A new flag here is a decision to review.
+    const script = readFileSync(join(import.meta.dir, "..", "scripts", "record-ai-review-unmeasured.ts"), "utf-8");
+    const accepted = [...script.matchAll(/a === "(--[a-z-]+)"/g)].map((m) => m[1]).sort();
+    expect(accepted).toEqual(["--head-sha", "--limit", "--pr", "--repo", "--write"]);
+    expect(raw()).toMatch(/reads every round/);
+  });
+
+  test.each([
+    ["no group", (t: string) => stripJobConcurrency(t)],
+    ["no group and no `if:`", (t: string) => stripJobIf(stripJobConcurrency(t))],
+  ])("an existing copy with %s gains both on re-scaffold, header moved", (_n, strip) => {
+    const current = raw();
+    const old = lineCommentProvenance("#").stamp(strip(current));
     expect(old, "the strip did nothing, so this case proves nothing").not.toBe(current);
     const upgraded = renderFile("ai-review-unmeasured.yml", old);
-    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(current, "concurrency", "group"));
-    expect(subKey(upgraded, "concurrency", "cancel-in-progress")).toBe("false");
+    expect(jobIf(upgraded)).toBe(jobIf(current));
+    const hoisted = hoistJobConcurrency(upgraded);
+    expect(subKey(hoisted, "concurrency", "group")).toBe(subKey(text(), "concurrency", "group"));
+    expect(subKey(hoisted, "concurrency", "cancel-in-progress")).toBe("false");
     const p = lineCommentProvenance("#");
     expect(p.declared(upgraded)).toBe(p.sha(upgraded));
     expect(p.declared(upgraded)).not.toBe(p.declared(old));
@@ -677,7 +741,7 @@ describe("#4897 — ai-review.yml: a newer push replaces a QUEUED run, never a s
 
   test("the group is distinct from the other generated workflows'", () => {
     const groups = ["ai-review.yml", "ai-review-unmeasured.yml", "ci.yml", "gates.yml", "closing-references.yml"].map((f) =>
-      groupFor(renderFile(f), PR5_FIRST).replace(/aaaa1111/, ""),
+      groupFor(f === "ai-review-unmeasured.yml" ? hoistJobConcurrency(renderFile(f)) : renderFile(f), PR5_FIRST),
     );
     expect(new Set(groups).size).toBe(groups.length);
   });

@@ -55,9 +55,10 @@
  * classify: 31 of 90 queued runs on a consumer on 2026-12-19. The job's `if:`
  * skips four cases, each named in the template's comment: a `push` run and a
  * `merge_group` run (the recorder resolves a squash merge's sha to the PR it
- * merged, and read that pull request's rounds as `0 newly classified, 2
- * already recorded` on run 50466831532, 2026-12-19: the PR's own head had
- * already recorded them), and a run that ended `skipped` or `cancelled`. A
+ * merged, so a push run is not empty, but it read that pull request's rounds
+ * as `0 newly classified, 2 already recorded` on run 50466831532, 2026-12-19:
+ * the run for the PR's own head had recorded them first, and that run is what
+ * recovers the final head's round), and a run that ended `skipped` or `cancelled`. A
  * round the ledger marks unmeasured is never skipped: a declined round SUCCEEDS
  * (see the script below), and the `if:` tests no `success`.
  *
@@ -88,11 +89,14 @@
 import { lightWorkflowConcurrency } from "./light-workflow-concurrency";
 
 // At most one run per finished head waits; a started run is never cancelled (#4897).
-const CONCURRENCY = lightWorkflowConcurrency({
+const JOB_CONCURRENCY = lightWorkflowConcurrency({
   name: "ai-review-unmeasured",
   pr: "workflow_run",
   cancelInProgress: false,
-});
+})
+  .split("\n")
+  .map((l) => (l === "" ? l : `    ${l}`))
+  .join("\n");
 
 /**
  * The `name:` of the workflow that produces the rounds this one classifies.
@@ -249,7 +253,6 @@ on:
     workflows: ["${AI_REVIEW_WORKFLOW_NAME}"]
     types: [completed]
 
-${CONCURRENCY}
 permissions:
   contents: read
   # Read the finished run's full job log. The whole reading.
@@ -260,15 +263,15 @@ permissions:
 jobs:
   ${AI_REVIEW_UNMEASURED_JOB}:
     # A run with nothing to classify takes no runner (#4897). Skipped:
-    #   - a \`push\` run: a squash merge's sha is no pull request's head, and the
-    #     head's own run already recorded the rounds;
+    #   - a \`push\` run: a squash merge's sha resolves to the merged pull request, but the
+    #     run for that pull request's own head already recorded the rounds;
     #   - a \`merge_group\` run: the same, and it has no ledger at all;
     #   - a run that ended \`skipped\`: it never reviewed;
     #   - a run that ended \`cancelled\`: it left no finished round to read.
     # Never skipped: a round the ledger marks unmeasured. A declined round
     # SUCCEEDS, so no test on \`success\` or \`failure\` is written here.
     if: github.event.workflow_run.event != 'push' && github.event.workflow_run.event != 'merge_group' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.conclusion != 'cancelled'
-    runs-on: ${opts.runsOn}
+${JOB_CONCURRENCY}    runs-on: ${opts.runsOn}
     steps:
       - uses: ${opts.setupBun}
         with:

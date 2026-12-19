@@ -74,7 +74,7 @@ export function lightWorkflowConcurrency(opts: LightWorkflowConcurrencyOptions):
   const why = !cancel
     ? opts.pr === "workflow_run"
       ? "# At most one run per head commit WAITS: a run that arrives while another for\n# the same head is queued replaces it, and a run that has started is never\n# cancelled (#4897). Safe only because each run reads every round of the pull\n# request, so the newest run covers the rounds of the one it replaced."
-      : "# A newer push to a pull request replaces a run still QUEUED for an older head,\n# and never one that has started: a started review round is spent budget\n# (#4897). Every other run (push, merge queue, dispatch) keys on its own\n# commit, so nothing else can replace it (ci.yml's group, #937 and #952)."
+      : "# A newer push to a pull request replaces a run still QUEUED for an older head,\n# and never one that has started: a started review round is spent budget\n# (#4897). Every other run (push, merge queue, dispatch) keys on its own\n# commit, so nothing but a re-run of that same commit can replace it (ci.yml's group, #937 and #952)."
     : opts.pr === "none"
       ? "# Every run keys on its own commit, so nothing else can cancel it (#4849; ci.yml's\n# group, #937 and #952). A re-run of the same event on a commit supersedes the older one."
       : opts.pr === "pull_request_target"
