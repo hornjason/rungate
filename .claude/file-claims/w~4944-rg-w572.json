@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4944-rg-w572",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "test/ai-review-unchanged-diff.test.ts"
+      ],
+      "issue": 4944
+    }
+  ]
+}
