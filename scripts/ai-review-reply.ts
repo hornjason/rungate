@@ -1115,7 +1115,12 @@ export function main(argv: string[]): number {
   const after = owedReplies(reread.threads, citedText);
   if (after.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${after.reason}`);
   const still = after.owing.find(o => reread.threads[o.index]!.id === args.thread);
-  const partial = still !== undefined && still.unnamed !== undefined && still.unnamed.length > 0 && digest !== undefined ? still.unnamed : null;
+  // #4866: a bot-posted keyed reply names nothing, so its digest is still among the unnamed ones: that is the refusal below.
+  const partial =
+    still !== undefined && still.unnamed !== undefined && still.unnamed.length > 0 && digest !== undefined && !still.unnamed.includes(digest)
+      ? still.unnamed
+      : null;
+  const heldHere = threadKeysFrom(read.threads.find(t => t.id === args.thread)?.body).some(k => findingId(k) === digest);
   if (still !== undefined && partial === null) {
     return refuse(
       `reply posted, but thread ${args.thread} still owes a ${still.form} reply. ` +
@@ -1125,7 +1130,7 @@ export function main(argv: string[]): number {
   if (partial !== null) {
     // #4866: the keyed reply is posted and counts for its finding; the thread still owes the findings no reply names.
     console.log(
-      `ai-review-reply: replied on ${args.thread} for finding ${digest}; it still owes a reply for ${partial.length} finding(s): ${partial.join(", ")}. ` +
+      `ai-review-reply: replied on ${args.thread} for finding ${digest};${heldHere ? "" : " (a repeat-finding key: it names none of the thread's own findings)"} it still owes a reply for ${partial.length} finding(s): ${partial.join(", ")}. ` +
         `Reply once per finding with --key <digest>, or once without --key to answer the thread. ${after.owing.length} thread(s) still owe a reply.`,
     );
   } else {

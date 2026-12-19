@@ -1940,6 +1940,15 @@ describe("ai-review-reply --key without --split (#4857)", () => {
     expect(both.out).not.toContain("finding(s)");
   });
 
+  // The reply that read back does not count (a bot's): the half-answered thread must not read as a partial success.
+  test("a keyed reply that reads back as not counting is refused, not reported as partial", () => {
+    const answered = shared([{ body: `Intentional (finding ${digestOf(0)}): meant`, login: "x" }]);
+    const r = run(["--thread", "T0", "--word", "Unimportant", "--key", "2", "--reason", "r"], { threads: [answered], afterUnchanged: true });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("A reply from a bot account does not count");
+    expect(r.out).not.toContain("finding(s)");
+  });
+
   test("a plain reply on the same thread is unchanged: no digest in its body", () => {
     const r = run(["--thread", "T0", "--word", "Fixed", "--reason", "fixed in abc1234"], { threads: [shared()] });
     expect(r.code).toBe(0);
