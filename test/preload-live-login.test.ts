@@ -273,6 +273,12 @@ describe("test/preload-live-login.ts", () => {
       expect(r.out).not.toContain(REFUSED);
       expect(r.out).not.toContain("gh auth token");
       expect(r.code).toBe(0);
+      // the child's own findings report: PROTECT-1 said UNMEASURED and why (not a pass, not the no-remote warning)
+      const report = JSON.parse(readFileSync(join(import.meta.dir, "..", ".rungate", "conformity-findings.json"), "utf8")) as { findings: { ruleId: string; message: string }[] };
+      const protectOne = report.findings.filter((f) => f.ruleId === "PROTECT-1");
+      expect(protectOne.length).toBe(1);
+      expect(protectOne[0].message).toContain("live-login guard");
+      expect(protectOne[0].message).not.toContain("names no owner/name");
     });
   });
 

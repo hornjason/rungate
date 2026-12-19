@@ -5,7 +5,9 @@
       "paths": [
         "test/scaffold-conformity.test.ts",
         "lib/conformity.ts",
-        "test/preload-live-login.test.ts"
+        "test/preload-live-login.test.ts",
+        "lib/branch-protection.ts",
+        "lib/scaffold/steps.ts"
       ],
       "issue": 4947
     }
