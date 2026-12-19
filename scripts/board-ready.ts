@@ -1360,7 +1360,12 @@ async function main(): Promise<number> {
       { p: project, i: target.itemId, f: statusField.id, o: to.id },
     );
     console.log(`  wrote #${dec.number} -> ${dec.to} (${dec.why})`);
-    await mark(dec.number, dec.to);
+    if (foreignReady.has(dec.number)) {
+      // A card of another repository: --repo's issue of the same number is a different issue.
+      console.log(`::warning::#${dec.number} belongs to another repository, so no run marker was left on it`);
+    } else {
+      await mark(dec.number, dec.to);
+    }
   }
 
   for (const dec of moving) {

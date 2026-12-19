@@ -157,6 +157,17 @@ describe("#4867: board-ready leaves the run marker after each lane write", () =>
     ]);
   });
 
+  test("12: a demoted card of another repository gets no marker on --repo's issue of the same number", async () => {
+    const foreign = plan({
+      items: [{ itemId: "PVTI_f", number: 202, status: "Ready", blockedBy: 2, assignees: 0, repository: "other/repo" }],
+      openIssues: [],
+    });
+    const r = await run(foreign, { args: DEMOTE_ARGS, env: MARK });
+    expect(r.writes, r.out).toHaveLength(1);
+    expect(r.posted, r.out).toEqual([]);
+    expect(r.out).toContain("belongs to another repository");
+  });
+
   test("3: the marker it posted makes the reading MET; without it the same write is SHORT and named", async () => {
     const r = await run(PROMOTE, { args: PROMOTE_ARGS, env: MARK });
     expect(r.posted).toHaveLength(1);

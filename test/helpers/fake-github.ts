@@ -24,6 +24,8 @@ export interface FakeItem {
   readonly number: number;
   readonly typename?: "Issue" | "PullRequest";
   readonly state?: "OPEN" | "CLOSED";
+  /** The card's repository (`nameWithOwner`). Absent: the card carries none. */
+  readonly repository?: string;
   /** The Status cell, or `null` for a card with no column. */
   readonly status: string | null;
   readonly blockedBy?: number;
@@ -142,6 +144,7 @@ function boardNode(plan: FakePlan, item: FakeItem): Record<string, unknown> {
     },
     content: {
       __typename: item.typename ?? "Issue",
+      ...(item.repository === undefined ? {} : { repository: { nameWithOwner: item.repository } }),
       number: item.number,
       state: item.state ?? "OPEN",
       milestone: item.milestone == null ? null : { title: item.milestone },
