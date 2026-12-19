@@ -1269,6 +1269,11 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a grep written to a file, run by xargs fed from find", `grep '${CLOSE} 5 -R o/r' t > r.sh; find . -type f | xargs sh`],
     ["a grep written to a file, run by parallel fed from ls", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | parallel sh`],
     ["a grep written to a Makefile, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; make`],
+    // #4859: a statement that names the file is no proof no finder reads it.
+    ["a grep written to a Makefile, read by cat, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; cat Makefile; make`],
+    ["a grep written to an absolute Makefile, read by cat, then make", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/Makefile; cat /tmp/d/Makefile; make -C /tmp/d`],
+    ["a grep written to a bashrc, read by cat, then a shell that reads it", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.bashrc; cat /tmp/h/.bashrc; HOME=/tmp/h bash -ic true`],
+    ["a grep written to a file in a folder make is pointed at", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/b.txt; wc -l /tmp/d/b.txt; make -C /tmp/d`],
     ["a grep written to a bashrc, read by an interactive bash", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.bashrc; HOME=/tmp/h bash -ic true`],
     ["a grep written to a profile, read by a login shell", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.profile; HOME=/tmp/h sh -l`],
     ["a grep written to a justfile, then just", `grep '${CLOSE} 5 -R o/r' t > justfile; just`],

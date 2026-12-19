@@ -1448,7 +1448,13 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
   // `rake`, `ls | env xargs sh`): it is data only when every other statement is a plain reader, a print or a no-op.
-  if (ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
+  // #4859: a statement that names the file is no proof the file is unused by a finder: `printf x > Makefile; cat Makefile; make`.
+  // The early return holds only for a file no tool finds by itself: an absolute path whose name is no convention name or dotfile,
+  // and whose folder no other statement names (`make -C dir`). Any other file falls through to the plain-readers line below.
+  const dirs = new Set(targets.map(t => posix.dirname(t)));
+  const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => dirs.has(w.text.replace(/\/+$/, "") || "/")));
+  const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
+  if (absolute && !foundByItself && !folderNamed && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
     if (o === s) return true;
     const { head: h } = ctx.read(o);
@@ -1456,6 +1462,9 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
 }
+
+/** A file name a tool reads without being told (`make` reads Makefile, a shell its rc file, `bun test` a `*.test.ts`). */
+const FOUND_BY_ITSELF = /^\.|^(?:Makefile|makefile|GNUmakefile|Rakefile|Justfile|justfile|Dockerfile|Procfile|crontab|package\.json|tsconfig\.json|bunfig\.toml|pyproject\.toml|Cargo\.toml|go\.mod|CLAUDE\.md|AGENTS\.md)$|\.(?:test|spec|mk|mak|rake)\.|\.(?:mk|mak|rake)$/i;
 
 /**
  * An escaped backtick or a backslash pair outside a backtick substitution is a literal (a markdown code span in a heredoc body):
