@@ -69,7 +69,9 @@
  *
  * Exit 0: listed, or posted and the thread cleared. Exit REPLY_REFUSED: bad
  * arguments, a thread that owes nothing (without `--again`), a reply that would not clear its
- * thread, a post that failed, or a thread that still owes after the post.
+ * thread, a post that failed, or a thread that still owes after the post. One exception (#4866): a keyed reply
+ * (`--key`) that names one finding of a thread holding several exits 0 and prints the findings still unnamed,
+ * because it is progress the caller continues with; a reply that reads back as not counting (a bot's) is still refused.
  */
 
 import { spawnSync } from "node:child_process";
