@@ -705,10 +705,10 @@ async function main(): Promise<void> {
     prePrReview = readPrePrReview(process.cwd());
     // The switch is read from the pull request's own checkout, so a diff that edits the config could set
     // "annotate" for itself: such a pull request keeps the refusal, and says why.
-    if (prePrReview === "annotate" && changedPaths.includes(".claude/rungate/config.json")) {
+    if (prePrReview === "annotate" && changedPaths.some(p => p === ".claude/rungate.json" || p.startsWith(".claude/rungate/"))) {
       prePrReview = "refuse";
       evidenceWarning(
-        `${PRE_PR_EVIDENCE_PREFIX} \`ci.prePrReview\` is "annotate" but this pull request changes .claude/rungate/config.json, so a missing review section is refused until the setting is on the base branch.`,
+        `${PRE_PR_EVIDENCE_PREFIX} \`ci.prePrReview\` is "annotate" but this pull request changes the rungate config (.claude/rungate.json or a file under .claude/rungate/), so a missing review section is refused until the setting is on the base branch.`,
       );
     }
   } catch (e) {
