@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4882-nuc-w387",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "scripts/audit-closing-references.ts",
+        "lib/config-readers.ts",
+        "test/pre-pr-evidence.test.ts"
+      ],
+      "issue": 4882
+    }
+  ]
+}
