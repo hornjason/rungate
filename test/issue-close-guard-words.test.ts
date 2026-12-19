@@ -1455,3 +1455,28 @@ describe("#4876: an unquoted heredoc to a data sink whose body builds no command
     expect(parseCloseTarget("cat > f <<'EOF'\nthe path C:\\x\\y and a \\x41 letter\nEOF\necho ok", env)).toEqual(none);
   });
 });
+
+describe("#4871: a print that can spell a close, written to an absolute file a script or a finder may read, is not data", () => {
+  // The early return of `fileGoesUnused` took any absolute file whose name is no convention name and whose folder no statement names:
+  // it cut the print even when its text could spell a close and a script was handed the file (`bash run.sh /tmp/d/x`).
+  // The print that cannot spell one (`'title text'`, rows F and S of #4810) stays data: the separating reading is the letters of `gh issue close`.
+  test.each([
+    ["a finder file the closed list never named, read by cat, then task", `printf 'gh issue c%se 5' los > /tmp/d/Taskfile.yml; cat /tmp/d/Taskfile.yml; task`],
+    ["a finder file nobody listed, then its finder", `printf 'gh issue c%se 5' los > /tmp/d/Brewfile; cat /tmp/d/Brewfile; brew bundle`],
+    ["a literal path handed to a script after the write", `printf 'gh issue c%se 5' los > /tmp/d/x; bash run.sh /tmp/d/x`],
+    ["an echo of the words whole, a literal path handed to a script", `echo "gh issue close 5" > /tmp/d/x; bash run.sh /tmp/d/x`],
+    ["a printf whose pieces are separate arguments", `printf '%s %s %s %s' gh issue close 5 > /tmp/d/x; bash run.sh /tmp/d/x`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test.each([
+    ["F: a title print, a tilde script handed the file", `printf '%s\\n' 'title text' > /tmp/t.title && bash ~/x/prep.sh o/r /tmp/c.md /tmp/t.title`],
+    ["S: a title print under a home path", `printf '%s' 'a title' > ~/x/t.title; bash ~/x/prep.sh o/r ~/x/c.md ~/x/t.title --label w 2>&1 | tail -20`],
+    ["21:14Z: a grep written to a file that a script reads", `grep "orders that can't be read print no stuck line" bat.sh > /tmp/b/rows1.txt; bash /tmp/b/mkbat.sh /tmp/b/rows1.txt /tmp/b/bat1.sh; grep -c '^run "' /tmp/b/bat1.sh; tail -1 /tmp/b/bat1.sh`],
+    ["21:14Z: an echo of the exit code appended to a file", `cd ~/.claude && bash coordinator/battery-wait.sh >/dev/null 2>&1; perl -e 'alarm shift; exec @ARGV' 900 bun test --timeout 30000 scripts/health > /tmp/b/suite1.out 2>&1; echo "exit $?" >> /tmp/b/suite1.out; tail -3 /tmp/b/suite1.out`],
+    ["a title print to an absolute file, a script handed the path", `echo "release notes" > /tmp/d/n.md; bash run.sh /tmp/d/n.md`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
+  });
+});
