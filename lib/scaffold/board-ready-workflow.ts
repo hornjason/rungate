@@ -118,7 +118,7 @@ case "$MODE" in
     # board-flow moves this card out of Ready on the same event (#1905).
     args+=(--top-up --moving-issue "$ISSUE")
     ;;
-  top-up | unassigned | opened | reopened | milestoned | demilestoned | labeled | unlabeled)
+  top-up | unassigned | opened | reopened | milestoned | demilestoned | labeled | unlabeled | edited)
     args+=(--top-up)
     ;;
   # SC-2741 (#2434): a milestone added, removed, or given a new due date
@@ -204,7 +204,7 @@ name: Board — keep Ready full from the events the repo already emits
 
 on:
   issues:
-    types: [closed, assigned, unassigned, opened, reopened, milestoned, demilestoned, labeled, unlabeled]
+    types: [closed, assigned, unassigned, opened, reopened, milestoned, demilestoned, labeled, unlabeled, edited]
   workflow_dispatch:
     inputs:
       mode:
