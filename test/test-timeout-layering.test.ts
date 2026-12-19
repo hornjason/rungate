@@ -48,7 +48,7 @@
  *  - A bound in a named top-level helper is judged against the tightest budget among the tests
  *    that name it (a bare reference, `test("x", runCase)`, included) and the helpers that call it,
  *    transitively (#4920). A use in a hook, a `describe` body or a load-time constant runs under the
- *    file default. A caller whose budget cannot be read makes the bound unknown (skipped), never judged
+ *    file default. A caller whose budget cannot be read makes the bound unknown (skipped) unless a readable caller already fails it, never judged
  *    by the callers whose budget reads. Names are matched as words in masked source, not resolved: a
  *    property or local that shares a helper's name adds a caller, which can only tighten the budget.
  *    A helper nothing names reads the file default. A helper exported to other test files is judged
@@ -615,11 +615,11 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
   /**
    * The budget a bound at `o` is judged against, and the scope that keys it in the baseline.
    * Inside a test: that test's. In a named top-level helper: the tightest budget among the tests
-   * and hooks that reach it, and unknown when any one of them has a budget the reader cannot
-   * read (never the callers whose budget reads); a helper nothing reaches reads the file default.
+   * and hooks that reach it, and a violation when any readable one is at or below the bound, else unknown when one has a budget the
+   * reader cannot read (a bound is never passed on the readable callers alone); a helper nothing reaches reads the file default.
    * Anywhere else (a hook, file level): the file default.
    */
-  const budgetAt = (o: number): { ms: number | null; from: string; scope: string } => {
+  const budgetAt = (o: number, boundMs: number): { ms: number | null; from: string; scope: string } => {
     const inner = innermostTest(o);
     if (inner) return { ...ownBudget(inner), scope: `test ${inner.title}` };
     const stmt = statements.find((s) => o >= s.start && o < s.end);
@@ -627,15 +627,18 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
     const scope = `helper ${stmt.name}`;
     const callers = reaching(stmt.name);
     if (callers.length === 0) return { ...fileDefault, scope };
+    const readable = callers.filter((c) => c.ms !== null);
+    const tightest = readable.length ? readable.reduce((a, b) => (b.ms! < a.ms! ? b : a)) : null;
+    // A readable caller already at or below the bound is a definite violation, whatever the unreadable ones hold (#4920 ruling).
+    if (tightest && tightest.ms! <= boundMs) return { ms: tightest.ms, from: `the tightest caller of ${stmt.name}: ${tightest.from}`, scope };
     const unknown = callers.find((c) => c.ms === null);
     if (unknown) return { ms: null, from: `a caller with no readable budget: ${unknown.from}`, scope };
-    const tightest = callers.reduce((a, b) => (b.ms! < a.ms! ? b : a));
-    return { ms: tightest.ms, from: `the tightest caller of ${stmt.name}: ${tightest.from}`, scope };
+    return { ms: tightest!.ms, from: `the tightest caller of ${stmt.name}: ${tightest!.from}`, scope };
   };
 
   const out: Violation[] = [];
   const flag = (offset: number, boundMs: number, bound: string, at: string, key: string) => {
-    const b = budgetAt(offset);
+    const b = budgetAt(offset, boundMs);
     if (b.ms === null || b.ms > boundMs) return;
     const seenKey = `${bound}|${b.ms}|${at}`;
     if (out.some((v) => `${v.bound}|${v.budgetMs}|${v.at}` === seenKey)) return;
@@ -1056,11 +1059,18 @@ describe("#4920: a helper's bound is judged by the budget of the tests that reac
     expect(v[0].budgetFrom).toContain("a hook or load-time use at line 5");
   });
 
-  test("a caller whose budget cannot be read makes the bound unknown, never judged by the callers whose budget reads", () => {
-    const known = `test("a", () => { run(); }, 10_000);`;
-    expect(budgets([helper(), known].join("\n"))).toEqual([10_000]);
-    expect(read([helper(), known, `test("b", () => { run(); }, computed());`].join("\n"))).toEqual([]);
-    expect(read([helper(), `test("b", () => { run(); }, computed());`, known].join("\n"))).toEqual([]);
+  test("a caller whose budget cannot be read makes the bound unknown, unless a readable caller already fails it (#4920 ruling: never passed on the readable callers alone)", () => {
+    const tight = `test("a", () => { run(); }, 10_000);`;
+    const loose = `test("a", () => { run(); }, 60_000);`;
+    const unreadable = `test("b", () => { run(); }, computed());`;
+    // a readable caller at or below the bound is a definite violation, whatever the unreadable one holds, in either order
+    expect(budgets([helper(), tight, unreadable].join("\n"))).toEqual([10_000]);
+    expect(budgets([helper(), unreadable, tight].join("\n"))).toEqual([10_000]);
+    // readable callers that pass do not clear an unreadable one
+    expect(read([helper(), loose, unreadable].join("\n"))).toEqual([]);
+    expect(read([helper(), unreadable, loose].join("\n"))).toEqual([]);
+    // a caller at exactly the bound fails
+    expect(budgets([helper(), `test("a", () => { run(); }, 15_000);`, unreadable].join("\n"))).toEqual([15_000]);
   });
 
   test("the tightest known caller is the budget, through a helper that calls a helper and through a function constant", () => {
