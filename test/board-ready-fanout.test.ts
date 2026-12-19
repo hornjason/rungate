@@ -40,9 +40,14 @@ import { readBoardInputs, readExpediteLabel } from "../lib/config-readers";
 import { resolveApiBase } from "../lib/github-api-base";
 import { structuralCut } from "../lib/source-slice";
 import { actionRef } from "../lib/workflow-actions";
+import { mergeManagedWorkflow } from "../lib/scaffold/managed-workflow";
+import { resolveManagedWrite } from "../lib/scaffold/steps";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import {
   BOARD_READY_COMMAND,
+  BOARD_READY_CONCURRENCY_GROUP,
+  BOARD_READY_GATE_JOB,
+  BOARD_READY_JOB,
   NO_BOARD_REFUSAL,
   buildBoardReadyGateScript,
   buildBoardReadyScript,
@@ -1128,15 +1133,21 @@ describe("BR-12..BR-14: the workflow is wired the way the rules require", () => 
       expect(at, `${needle} is not in the workflow — the ordering census is measuring nothing`).toBeGreaterThan(-1);
       expect(at, `${needle} runs before the trust gate`).toBeGreaterThan(gateAt);
     }
-    // Declared after is not the same as conditional on. Every step that is
-    // not the gate itself must carry the guard, or an unconditional one
-    // reintroduces exactly the cost this removes.
-    const guards = code.split("\n").filter(l => /if:\s*steps\.gate\.outputs\.trusted == 'true'/.test(l));
+    // Declared after is not the same as conditional on. Since #4883 the gate is
+    // its own job and the fill job, which holds the checkout, setup-bun and the
+    // fan-out step, is skipped as a whole unless the gate trusted the actor.
+    const fillAt = code.indexOf(`  ${BOARD_READY_JOB}:\n`);
+    expect(fillAt, "the fill job is not in the workflow").toBeGreaterThan(gateAt);
+    const fillHead = code.slice(fillAt, code.indexOf("steps:", fillAt));
+    expect(fillHead).toContain(`needs: ${BOARD_READY_GATE_JOB}`);
     expect(
-      guards.length,
-      "every step after the gate must be conditional on it: checkout, setup-bun " +
-        "and the fan-out step itself",
-    ).toBe(3);
+      fillHead,
+      "the fill job must be skipped unless the gate trusted the actor: checkout, " +
+        "setup-bun and the fan-out step all live in it",
+    ).toContain(`if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'`);
+    for (const needle of costly) {
+      expect(code.indexOf(needle), `${needle} is in the gate job, which runs for every actor`).toBeGreaterThan(fillAt);
+    }
   });
 
   // `secrets` is not available in `if:` at all, and a step skipped by `if:`
@@ -1736,28 +1747,165 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
   // #4878, as amended by the Decisions ruling (issuecomment-7860869153): a card
   // whose body edit frees it for Ready got no run, because `edited` was no
   // trigger. It is one now and EVERY edit, title or body, runs the top-up arm.
-  // A job-level `if:` that skipped a title-only edit would still take the
-  // workflow-level concurrency group's pending place and drop a trusted run.
+  // The only job-level `if:` is the trust gate's (#4883): it reads the gate job's
+  // output and nothing about the event, so a title-only edit is a run, not a skip.
   const issuesTypes = (/types:\s*\[([^\]]*)\]/.exec(ymlLive)?.[1] ?? "")
     .split(",").map(s => s.trim().replace(/['"]/g, "")).filter(s => s !== "");
-  const jobBlock = /^jobs:\n {2}[a-z][\w-]*:\n((?:(?: {4}[^\n]*)?\n)*)/m.exec(ymlLive)?.[1];
+  /** One job's whole block, from its header to the next job or the end of the file. */
+  const jobBlockOf = (text: string, name: string): string | undefined =>
+    new RegExp(`^ {2}${name}:\\n((?:(?: {4}[^\\n]*)?\\n)*)`, "m").exec(text)?.[1];
+  const liveOf = (text: string) => text.split("\n").filter(l => !/^\s*#/.test(l)).join("\n");
+  const rendered = liveOf(
+    buildBoardReadyWorkflow({
+      runsOn: '"ubuntu-24.04"',
+      checkout: "actions/checkout@v4",
+      setupBun: "oven-sh/setup-bun@0000000000000000000000000000000000000000",
+      setupBunWith: '          bun-version-file: ".bun-version"',
+      setupBunEnv: "",
+      version: "9.9.9",
+    }),
+  );
+  const fillBlock = jobBlockOf(ymlLive, BOARD_READY_JOB);
+  const gateBlock = jobBlockOf(ymlLive, BOARD_READY_GATE_JOB);
+  const renderedFill = jobBlockOf(rendered, BOARD_READY_JOB);
+  const renderedGate = jobBlockOf(rendered, BOARD_READY_GATE_JOB);
 
   test("BR-85: the issues trigger includes `edited`", () => {
     expect(issuesTypes).toContain("edited");
   });
 
-  test("BR-86: no job-level `if:` skips an event, so a title-only edit is a top-up run, not a skipped one", () => {
-    expect(jobBlock, "the job header was not found — this row would pass vacuously").toContain("runs-on:");
-    expect(jobBlock, "the block must run past `steps:` to the job's end").toContain("steps:");
-    expect(jobBlock).not.toMatch(/^ {4}if:/m);
+  test("BR-86: the only job-level `if:` is the trust gate's, so a title-only edit is a top-up run, not a skipped one", () => {
+    expect(fillBlock, "the fill job was not found — this row would pass vacuously").toContain("steps:");
+    expect(gateBlock, "the gate job was not found — this row would pass vacuously").toContain("steps:");
+    expect(gateBlock).not.toMatch(/^ {4}if:/m);
+    const conditions = [...(fillBlock ?? "").matchAll(/^ {4}if: (.*)$/gm)].map(m => m[1]);
+    expect(conditions).toEqual([`needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'`]);
   });
 
   test("BR-87: edits arriving together queue and never cancel a run mid-write", () => {
-    expect(ymlLive).toMatch(/concurrency:\n {2}group: board-ready\n {2}cancel-in-progress: false\n/);
+    expect(fillBlock).toMatch(/^ {4}concurrency:\n {6}group: .*\n {6}cancel-in-progress: false\n/m);
   });
 
   test("BR-88: the `edited` mode reads the whole board, like the other issue events", () => {
     expect(ymlLive).toMatch(/^ {12}top-up \| [^\n]*\bedited\b[^\n]*\)$/m);
+  });
+
+  // #4883 claim 1: a run the gate refuses must not take the group's pending
+  // place. A group on the workflow, or on a job that always starts, holds a
+  // place for every run before any step can refuse it. Read off the RENDERED
+  // workflow, so a change to the generator moves this row and not only the file.
+  test("BR-89: the concurrency group is on the fill job, which a refused run never starts", () => {
+    for (const [what, text, gate, fill] of [
+      ["the committed file", ymlLive, gateBlock, fillBlock],
+      ["the generator's output", rendered, renderedGate, renderedFill],
+    ] as const) {
+      expect(fill, `${what}: no fill job — this row would pass vacuously`).toContain("steps:");
+      expect(text, `${what}: a workflow-level \`concurrency:\` takes a pending place for a refused run`).not.toMatch(/^concurrency:/m);
+      expect(gate, `${what}: the gate job must start for every run, so it holds no group`).not.toContain("concurrency:");
+      expect(fill, `${what}: the fill job must hold the group`).toMatch(/^ {4}concurrency:\n/m);
+      expect(fill, `${what}: the fill job must wait for the gate`).toContain(`needs: ${BOARD_READY_GATE_JOB}`);
+      expect(fill).toContain(`if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'`);
+      expect(text.split("\n").filter(l => l.trimStart().startsWith("concurrency:")).length, `${what}: the group is in one place`).toBe(1);
+    }
+    expect(renderedGate).toContain("trusted: ${{ steps.gate.outputs.trusted }}");
+    expect(renderedFill).toContain(`group: ${BOARD_READY_CONCURRENCY_GROUP}`);
+  });
+
+  // #4883 claim 2: a newer run replaces the pending one in a group, and the
+  // replaced run's `--closed-issue` or `--moving-issue` is gone with it. A run
+  // that names its event keys on that event and its issue.
+  test("BR-90: one shared group; a report-only dispatch keys its own so it cannot drop a write", () => {
+    for (const fill of [fillBlock, renderedFill]) {
+      const group = /^ {6}group: (.*)$/m.exec(fill ?? "")?.[1] ?? "";
+      expect(group, "no group expression — this row would pass vacuously").not.toBe("");
+      expect(group.startsWith("${{ ") && group.endsWith(" }}"), "the group is one `${{ … }}` expression").toBe(true);
+      const js = group.slice(4, -3);
+      const groupOf = new Function("github", "inputs", `return ${js};`) as (...a: unknown[]) => string;
+      const evalGroup = (github: object, inputs: object = {}) => groupOf(github, inputs);
+      const issues = (action: string, number: number) => ({ event_name: "issues", event: { action, issue: { number } } });
+      for (const action of ["closed", "assigned", "opened", "reopened", "labeled", "unassigned", "edited", "milestoned"]) {
+        expect(evalGroup(issues(action, 10)), `${action} shares the one group`).toBe("board-ready");
+        expect(evalGroup(issues(action, 11)), `${action} on another issue shares it too`).toBe("board-ready");
+      }
+      expect(evalGroup({ event_name: "milestone", event: { action: "edited" } })).toBe("board-ready");
+      for (const mode of ["closed", "top-up"]) {
+        expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode, issue: "7", write: true }), `${mode} write`).toBe("board-ready");
+        expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode, issue: "7", write: false }), `${mode} report-only`).toBe("board-ready-report");
+      }
+    }
+  });
+
+  // The generator comment used to say a dropped pending run "loses nothing".
+  // For a closed or assigned run that is false, and the comment says what is true.
+  test("BR-91: the generator says a replaced pending run is covered by the replacing run, and a report-only dispatch has its own group", () => {
+    const src = readFileSync(join(ROOT, "lib/scaffold/board-ready-workflow.ts"), "utf-8");
+    // The header comment, not the constant's own doc (which also says it).
+    const header = src.slice(0, src.indexOf("export const BOARD_READY_WORKFLOW_FILE"));
+    expect(header).not.toMatch(/so a dropped PENDING run\s*\n \*\s+loses nothing\./);
+    expect(header).toContain("--top-up` holds every candidate");
+    expect(header).not.toContain("over-fill Ready by up to one cap");
+    // And the comment the consumer's generated file carries.
+    const ymlRaw = readFileSync(join(ROOT, ".github/workflows/board-ready.yml"), "utf-8");
+    expect(ymlRaw).toContain("the replacing run's");
+    expect(ymlRaw).not.toContain("over-fill Ready by up to one cap");
+    expect(ymlRaw).not.toContain("# One run at a time:");
+  });
+
+  // #4883 claim 3: a consumer copy from before the move carries the group at the
+  // top of the workflow; the merge must not keep it beside the job's group.
+  test("BR-92: a consumer copy ends with the group in one place, at job level", () => {
+    const consumerCopy = [
+      "# Managed by rungate — do not edit.",
+      "name: Board — keep Ready full from the events the repo already emits",
+      "",
+      "on:",
+      "  issues:",
+      "    types: [closed, assigned, unassigned, opened, reopened, milestoned, demilestoned, labeled, unlabeled, edited]",
+      "",
+      "permissions:",
+      "  contents: read",
+      "  issues: write",
+      "",
+      "# One run at a time: occupancy is read once and written later.",
+      "concurrency:",
+      "  group: board-ready",
+      "  cancel-in-progress: false",
+      "",
+      "jobs:",
+      `  ${BOARD_READY_JOB}:`,
+      '    runs-on: "ubuntu-24.04"',
+      "    steps:",
+      "      - id: gate",
+      "        run: echo old",
+      "",
+    ].join("\n");
+    const generated = buildBoardReadyWorkflow({
+      runsOn: '"ubuntu-24.04"',
+      checkout: "actions/checkout@v4",
+      setupBun: "oven-sh/setup-bun@0000000000000000000000000000000000000000",
+      setupBunWith: '          bun-version-file: ".bun-version"',
+      setupBunEnv: "",
+      version: "9.9.9",
+    });
+    const merged = mergeManagedWorkflow(consumerCopy, generated);
+    expect(merged.split("\n").filter(l => l.trimStart().startsWith("concurrency:")).length, "the group is in two places").toBe(1);
+    expect(merged).not.toMatch(/^concurrency:/m);
+    expect(merged).toMatch(/^ {4}concurrency:\n/m);
+    // The write must not refuse over the lines the merge withdrew.
+    const write = resolveManagedWrite(consumerCopy, generated);
+    expect(write.refusal, "the re-scaffold refuses over the withdrawn group").toBeNull();
+    expect(write.revokedGrants.map(r => r.section)).toEqual(["concurrency"]);
+    // A consumer who named `concurrency` in ci.workflowOverrides keeps their block.
+    const claimed = mergeManagedWorkflow(consumerCopy, generated, ["concurrency"]);
+    expect(claimed).toMatch(/^concurrency:/m);
+    // The consumer's intro comment goes with the block it introduced.
+    expect(merged).not.toContain("# One run at a time: occupancy is read once and written later.");
+    // A block the harness did not write (another group, or cancelling) is the consumer's, and stays.
+    for (const own of ["  group: my-own-group\n  cancel-in-progress: false", "  group: board-ready\n  cancel-in-progress: true"]) {
+      const theirs = consumerCopy.replace("  group: board-ready\n  cancel-in-progress: false", own);
+      expect(theirs, "the fixture did not change").not.toBe(consumerCopy);
+      expect(mergeManagedWorkflow(theirs, generated), `a consumer block ${own} was withdrawn`).toMatch(/^concurrency:/m);
+    }
   });
 
   // ai-review round 1 of #1846, and it was right. Occupancy is read ONCE per
@@ -1775,8 +1923,8 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
         "apart each read the same occupancy and each promote `cap - occupied` " +
         "items. The cap is what makes top-up safe on an ordinary event; without " +
         "serialisation it is advisory.",
-    ).toMatch(/^concurrency:/m);
-    expect(ymlLive).toMatch(/group:\s*board-ready/);
+    ).toMatch(/^ {4}concurrency:/m);
+    expect(ymlLive).toMatch(/group:.*'board-ready'/);
     // `cancel-in-progress: true` would cancel the RUNNING job, which can be
     // mid-write — the one thing here that is not a pure function of live
     // state. A superseded PENDING run costs nothing and is not what this

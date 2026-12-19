@@ -140,7 +140,7 @@ describe("#4547: ci.boardRunner places only the board workflows", () => {
     for (const file of BOARD_FILES) {
       const k = read(keyed, file);
       expect(k).not.toBe(read(unkeyed, file));
-      expect(k.replace(`runs-on: "${BOARD_RUNNER}"`, `runs-on: "${CI_RUNNER}"`).replace(/^# generated-sha: .*\n/, ""))
+      expect(k.replaceAll(`runs-on: "${BOARD_RUNNER}"`, `runs-on: "${CI_RUNNER}"`).replace(/^# generated-sha: .*\n/, ""))
         .toBe(read(unkeyed, file).replace(/^# generated-sha: .*\n/, ""));
     }
   });

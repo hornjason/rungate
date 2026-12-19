@@ -3001,6 +3001,17 @@ function revocationActions(label: string, revoked: readonly RevokedSubKey[]): st
         `there is replaced on every scaffold. ${keep}`
       );
     }
+    // #4883: the workflow-level group moved into the fill job. Keeping the old one
+    // beside it would give a run the gate refuses a pending place again, so this
+    // withdrawal says so and offers no way to keep it.
+    if (r.section === "concurrency" && r.reason === "authored") {
+      return (
+        `REVOKED: ${label} no longer declares a workflow-level \`concurrency:\` — the harness ` +
+        `moved its group into the fill job. Keeping the old one beside it would hold a pending ` +
+        `place for runs the trust gate refuses, so it stays withdrawn: do not put \`concurrency\` ` +
+        `in \`ci.workflowOverrides\` to bring it back.`
+      );
+    }
     return r.reason === "authored"
       ? `REVOKED: ${label} no longer declares \`${r.section}: ${r.key}\` — the harness ` +
           `authors that path and this version of the generator does not emit it, so the ` +
