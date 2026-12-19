@@ -17,7 +17,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
-import { readFileSync, realpathSync } from "fs";
+import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { prePrEvidenceViolations } from "../lib/pre-pr-evidence";
@@ -778,62 +778,53 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     expect(existsSync(line![1]), "the fixture HOME was left behind").toBe(false);
   }, 60_000);
 
-  test("--real-home is the same run with the real HOME, and says so (the break, observed)", async () => {
-    const { logText, realHome, out } = await runIt(["--real-home"]);
-    expect(logText).toContain(`PROBE home=${realHome} settings={"hooks":{"MACHINE":"owned"}}`);
-    expect(out.join("\n")).toContain("HOME is the real one");
+  test("#4919: there is no --real-home: the flag is refused, never a run on the real HOME", async () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "t.test.ts"), `import { test } from "bun:test";\ntest("noop", () => {});\n`);
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--real-home"], {
+      stdout: "pipe",
+      stderr: "pipe",
+    });
+    const [o, e] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(await p.exited, [...o, ...e].join("\n")).not.toBe(0);
+    expect([...o, ...e].join("\n")).toContain('"--real-home" is not a flag agent-test reads');
   }, 60_000);
 
-  test("#4497: the suite it spawns is marked as an agent-test run, which the live-board decision reads as the diff", async () => {
+  // #4919: the suite is marked as an agent-test run (#4497) but never carries the live-login opt-in, even when
+  // the parent has it, and its HOME holds nothing of the real HOME's gh login: no `Library/Keychains` link (#4476)
+  // and no real gh config folder (#4379).
+  test("#4919: the suite is marked, drops RUNGATE_LIVE_LOGIN, and reads the live-board items as skip", async () => {
     const dir = fixture();
     const live = join(import.meta.dir, "..", "lib", "live-board-items");
     writeFileSync(
       join(dir, "marker.test.ts"),
       `import { test } from "bun:test";\nimport { liveBoardRunMode } from ${JSON.stringify(live)};\n` +
         `test("marker probe", () => {\n  const env = { ...process.env };\n  delete env.GITHUB_EVENT_NAME;\n  delete env.GITHUB_WORKFLOW;\n` +
-        `  console.log("PROBE marker=" + process.env.RUNGATE_AGENT_TEST_RUN + " mode=" + liveBoardRunMode(env).mode);\n});\n`,
+        `  console.log("PROBE marker=" + process.env.RUNGATE_AGENT_TEST_RUN + " live=" + process.env.RUNGATE_LIVE_LOGIN + " mode=" + liveBoardRunMode(env).mode);\n});\n`,
     );
     const log = join(dir, "run.log");
     const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, RUNGATE_AGENT_TEST_RUN: "parent-value" },
+      env: { ...process.env, RUNGATE_AGENT_TEST_RUN: "parent-value", RUNGATE_LIVE_LOGIN: "1" },
     });
     await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
-    expect(readFileSync(log, "utf8")).toContain("PROBE marker=1 mode=diff");
+    expect(readFileSync(log, "utf8")).toContain("PROBE marker=1 live=undefined mode=skip");
   }, 60_000);
 
-  // #4379: the board reads run `gh` with GH_TOKEN deleted (lib/live-issues.ts), so they read the login in
-  // gh's config folder, which lives under HOME. The fixture HOME holds none, and the stage-ladder live plan
-  // cases died with `gh auth login` on every worker run. The config folder is passed by GH_CONFIG_DIR, not
-  // copied, and the fixture still holds no hooks or permissions.
-  test("#4379: with no gh config folder under the real HOME the run says UNMEASURED and names the failure it will cause", async () => {
+  test("#4919: a real HOME holding a keychain and a gh login reaches the suite as neither", async () => {
     const dir = fixture();
     const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
     dirs.push(realHome);
-    writeFileSync(join(dir, "t.test.ts"), `import { test } from "bun:test";\ntest("noop", () => {});\n`);
-    const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
-    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log")], {
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...parent, HOME: realHome },
-    });
-    const [o, e] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
-    expect([...o, ...e].join("\n")).toContain("UNMEASURED — no gh config folder under the real HOME");
-  }, 60_000);
-
-  test("#4379: under the fixture HOME gh's config folder is still reachable, and the fixture holds no copy of it", async () => {
-    const dir = fixture();
-    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
-    dirs.push(realHome);
+    mkdirSync(join(realHome, "Library", "Keychains"), { recursive: true });
+    writeFileSync(join(realHome, "Library", "Keychains", "marker"), "keychain-marker");
     mkdirSync(join(realHome, ".config", "gh"), { recursive: true });
     writeFileSync(join(realHome, ".config", "gh", "hosts.yml"), "github.com:\n    user: fixture-login\n");
     writeFileSync(
-      join(dir, "gh.test.ts"),
-      `import { expect, test } from "bun:test";\nimport { existsSync, readFileSync } from "fs";\nimport { join } from "path";\n` +
-        `test("gh probe", () => {\n  const c = process.env.GH_CONFIG_DIR;\n  const h = join(process.env.HOME!, ".config", "gh");\n` +
-        `  console.log("GHPROBE dir=" + c + " hosts=" + (c && existsSync(join(c, "hosts.yml")) ? readFileSync(join(c, "hosts.yml"), "utf8").includes("fixture-login") : "absent") + " copied=" + existsSync(h));\n` +
-        `  expect(true).toBe(true);\n});\n`,
+      join(dir, "login.test.ts"),
+      `import { test } from "bun:test";\nimport { existsSync } from "fs";\nimport { join } from "path";\n` +
+        `test("login probe", () => {\n  const c = process.env.GH_CONFIG_DIR;\n  const h = process.env.HOME!;\n` +
+        `  console.log("LOGINPROBE keychains=" + existsSync(join(h, "Library", "Keychains")) + " library=" + existsSync(join(h, "Library")) + " hosts=" + (c ? existsSync(join(c, "hosts.yml")) : false) + " home-gh=" + existsSync(join(h, ".config", "gh")) + " dir=" + c);\n});\n`,
     );
     const log = join(dir, "run.log");
     const { GH_CONFIG_DIR: _drop, XDG_CONFIG_HOME: _drop2, ...parent } = process.env;
@@ -843,56 +834,14 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
       env: { ...parent, HOME: realHome },
     });
     await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
-    const line = /GHPROBE dir=(\S+) hosts=(\S+) copied=(\S+)/.exec(readFileSync(log, "utf8"));
-    expect(line, readFileSync(log, "utf8")).not.toBeNull();
-    expect(line![1], "the suite was not pointed at the real gh config folder").toBe(join(realHome, ".config", "gh"));
-    expect(line![2], "gh's hosts.yml was not readable from there").toBe("true");
-    expect(line![3], "the credential was copied into the fixture HOME").toBe("false");
-  }, 60_000);
-
-  // #4476: on a Mac gh keeps its token in the login keychain, which `security` finds under
-  // $HOME/Library/Keychains. The fixture HOME had none, so gh read "The token in default is invalid"
-  // and the stage-ladder live cases hit the anonymous rate limit. The folder is linked, never copied.
-  const keychainRun = async (withKeychains: boolean) => {
-    const dir = fixture();
-    const realHome = mkdtempSync(join(tmpdir(), "rg-agent-test-realhome-"));
-    dirs.push(realHome);
-    if (withKeychains) {
-      mkdirSync(join(realHome, "Library", "Keychains"), { recursive: true });
-      writeFileSync(join(realHome, "Library", "Keychains", "marker"), "keychain-marker");
-    }
-    writeFileSync(
-      join(dir, "kc.test.ts"),
-      `import { expect, test } from "bun:test";\nimport { existsSync, lstatSync, readFileSync, realpathSync } from "fs";\nimport { join } from "path";\n` +
-        `test("keychain probe", () => {\n  const lib = join(process.env.HOME!, "Library");\n  const k = join(lib, "Keychains");\n` +
-        `  const link = existsSync(k) && lstatSync(k).isSymbolicLink();\n` +
-        `  console.log("KCPROBE lib=" + existsSync(lib) + " link=" + link + " real=" + (existsSync(k) ? realpathSync(k) : "none") + " marker=" + (existsSync(join(k, "marker")) ? readFileSync(join(k, "marker"), "utf8") : "absent"));\n` +
-        `  expect(true).toBe(true);\n});\n`,
-    );
-    const log = join(dir, "run.log");
-    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
-      stdout: "pipe",
-      stderr: "pipe",
-      env: { ...process.env, HOME: realHome },
-    });
-    await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
-    const logText = readFileSync(log, "utf8");
-    return { realHome, logText, line: /KCPROBE lib=(\S+) link=(\S+) real=(\S+) marker=(\S+)/.exec(logText) };
-  };
-
-  test("#4476: a real HOME's Library/Keychains is linked into the fixture HOME, and removing the fixture leaves it", async () => {
-    const { realHome, logText, line } = await keychainRun(true);
-    expect(line, logText).not.toBeNull();
-    expect(line![2], "the keychain folder is not a symlink in the fixture HOME").toBe("true");
-    expect(line![3], "the link does not lead to the real keychain folder").toBe(realpathSync(join(realHome, "Library", "Keychains")));
-    expect(line![4], "the marker was not readable through the link").toBe("keychain-marker");
-    expect(readFileSync(join(realHome, "Library", "Keychains", "marker"), "utf8"), "removing the fixture removed the real keychain folder's content").toBe("keychain-marker");
-  }, 60_000);
-
-  test("#4476: a real HOME with no Library gives a fixture HOME with no Library", async () => {
-    const { logText, line } = await keychainRun(false);
-    expect(line, logText).not.toBeNull();
-    expect(line![1], "the fixture HOME gained a Library folder").toBe("false");
+    const text = readFileSync(log, "utf8");
+    const line = /LOGINPROBE keychains=(\S+) library=(\S+) hosts=(\S+) home-gh=(\S+) dir=(\S+)/.exec(text);
+    expect(line, text).not.toBeNull();
+    expect(line![1], "the real keychain folder is reachable from the suite's HOME").toBe("false");
+    expect(line![2], "the fixture HOME gained a Library folder").toBe("false");
+    expect(line![3], "the suite's gh config folder holds the real login").toBe("false");
+    expect(line![4], "the real gh folder is under the suite's HOME").toBe("false");
+    expect(line![5], "the suite's GH_CONFIG_DIR is the real gh folder").not.toBe(join(realHome, ".config", "gh"));
   }, 60_000);
 });
 
