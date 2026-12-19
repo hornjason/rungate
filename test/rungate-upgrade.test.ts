@@ -19,6 +19,7 @@ import {
   parseArgs,
   realExec,
   realReadRegistry,
+  setLockPin,
   setPin,
   upgrade,
   upgradeBranch,
@@ -48,7 +49,7 @@ function sh(cwd: string, ...args: string[]): string {
 }
 
 /** A consumer pinning rungate 0.8.50, with an origin it can push to. */
-function consumer(): { root: string; remote: string } {
+function consumer(opts: { lock?: string; untrackedLock?: string } = {}): { root: string; remote: string } {
   const top = scratch();
   const remote = join(top, "remote.git");
   const root = join(top, "consumer");
@@ -59,11 +60,34 @@ function consumer(): { root: string; remote: string } {
   sh(root, "-C", root, "config", "user.name", "T");
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", devDependencies: { rungate: "0.8.50" } }, null, 2) + "\n");
   writeFileSync(join(root, "bun.lock"), '{ "packages": { "rungate": ["rungate@0.8.50"] } }\n');
+  if (opts.lock !== undefined) writeFileSync(join(root, "package-lock.json"), opts.lock);
+  if (opts.untrackedLock !== undefined) {
+    writeFileSync(join(root, "package-lock.json"), opts.untrackedLock);
+    writeFileSync(join(root, ".gitignore"), "package-lock.json\n");
+  }
   sh(root, "add", "-A");
   sh(root, "commit", "-q", "-m", "init");
   sh(root, "remote", "add", "origin", remote);
   sh(root, "push", "-q", "-u", "origin", "main");
   return { root, remote };
+}
+
+/**
+ * A mirror `package-lock.json` the way asaCommandCenter keeps one: lockfileVersion 3, the pin in the root's
+ * dependency list and in `node_modules/rungate`, and no `resolved` or `integrity` anywhere.
+ */
+function mirror(over: { entry?: Record<string, unknown>; version?: number; eol?: string } = {}): string {
+  const lock = {
+    name: "consumer",
+    lockfileVersion: over.version ?? 3,
+    requires: true,
+    packages: {
+      "": { name: "consumer", devDependencies: { rungate: "0.8.50", zod: "^3" } },
+      "node_modules/rungate": { version: "0.8.50", dev: true, ...over.entry },
+      "node_modules/zod": { version: "3.1.0" },
+    },
+  };
+  return JSON.stringify(lock, null, 2).replace(/\n/g, over.eol ?? "\n") + (over.eol ?? "\n");
 }
 
 interface Run {
@@ -256,6 +280,65 @@ describe("rungate upgrade", () => {
     expect(sh(c.root, "status", "--porcelain")).toBe("");
   });
 
+  // SC-2859: asaCommandCenter's required `test` job reads package-lock.json's pin, so the upgrade sets it too.
+  test("SC-2859: a tracked package-lock.json mirror gets the pin in the same commit, two lines changed", async () => {
+    const m = consumer({ lock: mirror() });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    const branch = upgradeBranch("0.8.54");
+    expect(sh(m.root, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual([".github/workflows/ci.yml", "bun.lock", "package-lock.json", "package.json"]);
+    expect(sh(m.root, "diff", "--numstat", `main..${branch}`, "--", "package-lock.json")).toMatch(/^2\t2\tpackage-lock\.json$/);
+    const lock = JSON.parse(sh(m.root, "show", `${branch}:package-lock.json`));
+    expect(lock.packages[""].devDependencies.rungate).toBe("0.8.54");
+    expect(lock.packages["node_modules/rungate"].version).toBe("0.8.54");
+    expect(lock.packages["node_modules/zod"].version).toBe("3.1.0");
+    // The commit and the pull request name the file.
+    expect(sh(m.root, "log", "-1", "--format=%B", branch)).toContain("package-lock.json");
+    expect(r.calls.find(x => x.startsWith("gh pr create"))).toContain("package-lock.json");
+    expect(sh(m.root, "status", "--porcelain")).toBe("");
+  });
+
+  test.each([
+    ["an entry carrying integrity", mirror({ entry: { integrity: "sha512-x" } }), "integrity"],
+    ["an entry carrying resolved", mirror({ entry: { resolved: "https://r/rungate.tgz" } }), "resolved"],
+    ["a lockfileVersion 1 file", mirror({ version: 1 }), "lockfileVersion"],
+    ["a file that does not parse", "{ not json", "parse"],
+    ["a file that names rungate nowhere", JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "c" } } }, null, 2) + "\n", "rungate"],
+  ])("SC-2859: %s is a failure that names package-lock.json, leaves the tree clean and pushes nothing", async (_name, lock, reason) => {
+    const m = consumer({ lock });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(EXIT_REFUSED);
+    const said = r.out.join("\n");
+    expect(said).toContain("package-lock.json");
+    expect(said).toContain(reason);
+    expect(sh(m.root, "status", "--porcelain")).toBe("");
+    expect(sh(m.root, "branch", "--show-current")).toBe("main");
+    expect(sh(m.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
+    expect(r.calls.filter(x => x.startsWith("git push") || x.startsWith("gh pr create"))).toEqual([]);
+    expect(readFileSync(join(m.root, "package.json"), "utf-8")).toContain('"rungate": "0.8.50"');
+  });
+
+  test("SC-2859: an untracked package-lock.json changes nothing: the files and the commands are today's", async () => {
+    const plain = await run(consumer().root, "0.8.54");
+    const m = consumer({ untrackedLock: mirror() });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    const branch = upgradeBranch("0.8.54");
+    expect(sh(m.root, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual([".github/workflows/ci.yml", "bun.lock", "package.json"]);
+    expect(readFileSync(join(m.root, "package-lock.json"), "utf-8")).toBe(mirror());
+    const strip = (calls: string[]) => calls.map(c => c.replaceAll(/\S*\/consumer/g, "<root>"));
+    expect(strip(r.calls)).toEqual(strip(plain.calls));
+    expect(sh(m.root, "log", "-1", "--format=%B", branch)).not.toContain("package-lock.json");
+  });
+
+  test("SC-2859: a mirror already at the version is not named by the commit", async () => {
+    const m = consumer({ lock: mirror().replaceAll("0.8.50", "0.8.54") });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    expect(sh(m.root, "diff", "--name-only", `main..${upgradeBranch("0.8.54")}`).split("\n")).not.toContain("package-lock.json");
+    expect(sh(m.root, "log", "-1", "--format=%B", upgradeBranch("0.8.54"))).not.toContain("package-lock.json");
+  });
+
   test("SC-2855: a dirty tree is refused before anything is cut", async () => {
     writeFileSync(join(c.root, "stray.txt"), "x");
     const r = await run(c.root, "0.8.54");
@@ -389,6 +472,53 @@ describe("setPin", () => {
     writeFileSync(join(d, "package.json"), text);
     expect(setPin(d, "0.8.54")).toEqual({ old: ["0.8.54"], changed: false });
     expect(readFileSync(join(d, "package.json"), "utf-8")).toBe(text);
+  });
+});
+
+describe("setLockPin", () => {
+  function lockAt(text: string): string {
+    const d = scratch();
+    writeFileSync(join(d, "package-lock.json"), text);
+    return d;
+  }
+
+  test("sets the pin in the root's dependency list and node_modules/rungate, and nothing else", () => {
+    const d = lockAt(mirror());
+    expect(setLockPin(d, "0.8.54")).toEqual({ changed: true });
+    expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(mirror().replaceAll("0.8.50", "0.8.54"));
+  });
+
+  test("a CRLF file stays CRLF and a file with no final newline gets none", () => {
+    const crlf = lockAt(mirror({ eol: "\r\n" }));
+    setLockPin(crlf, "0.8.54");
+    expect(readFileSync(join(crlf, "package-lock.json"), "utf-8")).toBe(mirror({ eol: "\r\n" }).replaceAll("0.8.50", "0.8.54"));
+    const bare = lockAt(mirror().trimEnd());
+    setLockPin(bare, "0.8.54");
+    expect(readFileSync(join(bare, "package-lock.json"), "utf-8")).toBe(mirror().trimEnd().replaceAll("0.8.50", "0.8.54"));
+  });
+
+  test("a file already at the version reports changed: false and writes nothing", () => {
+    const text = mirror().replaceAll("0.8.50", "0.8.54");
+    const d = lockAt(text);
+    expect(setLockPin(d, "0.8.54")).toEqual({ changed: false });
+    expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(text);
+  });
+
+  test("a file that cannot be set exactly is an error naming the reason, and is left as it was", () => {
+    for (const [text, reason] of [
+      [mirror({ entry: { integrity: "sha512-x" } }), /integrity/],
+      [mirror({ version: 1 }), /lockfileVersion/],
+      ["[1,2", /parse/],
+    ] as const) {
+      const d = lockAt(text);
+      const r = setLockPin(d, "0.8.54");
+      expect(r && "error" in r ? r.error : "").toMatch(reason);
+      expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(text);
+    }
+  });
+
+  test("an absent file is null", () => {
+    expect(setLockPin(scratch(), "0.8.54")).toBeNull();
   });
 });
 

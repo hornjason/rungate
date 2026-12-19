@@ -11,7 +11,8 @@
  *      prints UNMEASURED naming the missing one when it does not (exit 2,
  *      nothing touched) — never success;
  *   3. sets the rungate pin in `package.json`, and in `bun.lock` by running
- *      `bun install --lockfile-only`;
+ *      `bun install --lockfile-only`, and in a tracked `package-lock.json`
+ *      by editing its pin fields (SC-2859);
  *   4. runs THAT version's `scaffold . --fix`, from a clean directory so no
  *      `bunfig.toml` of the consumer's is read by the published package;
  *   5. commits both on one branch, pushes it, and opens ONE pull request
@@ -169,7 +170,61 @@ export function setPin(root: string, version: string): { old: string[]; changed:
   return { old, changed };
 }
 
-const AUTH_FAILURE = /authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
+/**
+ * Set the pin in a `package-lock.json` the consumer tracks as a mirror (SC-2859): the rungate entry in each
+ * dependency section of `packages[""]`, and `packages["node_modules/rungate"].version`. It edits those fields
+ * only and runs no `npm install`, which would add `resolved` and `integrity` to a mirror that has none. Indent,
+ * line endings and the final newline are kept, so the diff is the pin lines and nothing else.
+ *
+ * Returns null when there is no such file, `{ error }` when the file cannot be set exactly (it does not parse,
+ * is not lockfileVersion 2 or 3, carries a `resolved` or `integrity` that would go stale, or names rungate
+ * nowhere), and `{ changed }` otherwise. An error writes nothing.
+ */
+export function setLockPin(root: string, version: string): { changed: boolean } | { error: string } | null {
+  const path = join(root, "package-lock.json");
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf-8");
+  let lock: any;
+  try {
+    lock = JSON.parse(text);
+  } catch (e) {
+    return { error: `package-lock.json does not parse (${e instanceof Error ? e.message : String(e)})` };
+  }
+  if (lock === null || typeof lock !== "object" || ![2, 3].includes(lock.lockfileVersion)) {
+    return { error: `package-lock.json is lockfileVersion ${JSON.stringify(lock?.lockfileVersion)}, and only 2 and 3 can be set exactly` };
+  }
+  const entryKey = `node_modules/${PINNED_PACKAGE}`;
+  const entry = lock.packages?.[entryKey];
+  if (entry && typeof entry === "object") {
+    for (const field of ["resolved", "integrity"]) {
+      if (field in entry) return { error: `package-lock.json's ${entryKey} entry carries ${field}, which would be stale after the pin moves` };
+    }
+  }
+  let found = false;
+  let changed = false;
+  const set = (holder: Record<string, unknown>, key: string) => {
+    found = true;
+    if (holder[key] !== version) changed = true;
+    holder[key] = version;
+  };
+  const root0 = lock.packages?.[""];
+  if (root0 && typeof root0 === "object") {
+    for (const section of DEP_SECTIONS) {
+      const deps = root0[section];
+      if (deps && typeof deps[PINNED_PACKAGE] === "string") set(deps, PINNED_PACKAGE);
+    }
+  }
+  if (entry && typeof entry === "object") set(entry, "version");
+  if (!found) return { error: `package-lock.json names ${PINNED_PACKAGE} nowhere (no dependency entry in packages[""] and no ${entryKey})` };
+  if (changed) {
+    let next = JSON.stringify(lock, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : "");
+    if (text.includes("\r\n")) next = next.replace(/\r?\n/g, "\r\n");
+    writeFileSync(path, next);
+  }
+  return { changed };
+}
+
+const AUTH_FAILURE =/authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
 
 export function parseArgs(argv: string[]): { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } {
   const out: { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } = {};
@@ -404,6 +459,14 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   // 4. The pin, then the lock.
   const pin = setPin(root, version);
   if (pin === null) return fail(`REFUSED — ${join(root, "package.json")} declares no ${PINNED_PACKAGE} pin (or cannot be read); there is nothing to upgrade.`);
+  // A tracked package-lock.json is a mirror a consumer's own check reads (SC-2859): the pin is set there in the same step, or the run fails.
+  let lockChanged = false;
+  if (git("ls-files", "--error-unmatch", "package-lock.json").code === 0) {
+    const mirrored = setLockPin(root, version);
+    if (mirrored === null) return fail(`FAILED — package-lock.json is tracked but cannot be read, so the pin would not be in every file.`);
+    if ("error" in mirrored) return fail(`FAILED — ${mirrored.error}, so the pin would not be in every file.`);
+    lockChanged = mirrored.changed;
+  }
   const install = exec("bun", ["install", "--lockfile-only"], { cwd: root });
   if (install.code !== 0) return fail(`FAILED — bun install --lockfile-only exited ${install.code}: ${install.stderr.trim().slice(0, 400)}`);
   const lockPath = join(root, "bun.lock");
@@ -430,7 +493,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const commit = git(
     "commit", "-q",
     "-m", `Upgrade ${PINNED_PACKAGE} to ${version}`,
-    "-m", `Sets the ${PINNED_PACKAGE} pin in package.json and bun.lock and runs ${PINNED_PACKAGE}@${version} scaffold --fix (rungate upgrade, SC-2855).`,
+    "-m", `Sets the ${PINNED_PACKAGE} pin in ${lockChanged ? "package.json, bun.lock and package-lock.json" : "package.json and bun.lock"} and runs ${PINNED_PACKAGE}@${version} scaffold --fix (rungate upgrade, SC-2855).`,
   );
   if (commit.code !== 0) return fail(`FAILED — git commit exited ${commit.code}: ${commit.stderr.trim()}`);
 
@@ -455,7 +518,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const body = [
     `Upgrades the ${PINNED_PACKAGE} pin from ${pin.old.join(", ")} to ${version}.`,
     "",
-    `- \`package.json\` and \`bun.lock\` carry the new pin.`,
+    lockChanged ? `- \`package.json\`, \`bun.lock\` and \`package-lock.json\` carry the new pin.` : `- \`package.json\` and \`bun.lock\` carry the new pin.`,
     `- \`${PINNED_PACKAGE}@${version} scaffold . --fix\` was run, and its output is in the same commit.`,
     "",
     "Opened by `rungate upgrade` (SC-2855). It files no issue.",
