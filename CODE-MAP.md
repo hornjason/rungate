@@ -1,9 +1,9 @@
 ---
 doc-type: code-map
 status: generated
-updated: 2026-12-18
-scanned-at-sha: 89b91f0f
-scanned-files: 623 4778f4ba
+updated: 2026-12-19
+scanned-at-sha: 679ece7d
+scanned-files: 624 d9be991e
 generator: rungate/scripts/generate-code-map.ts
 ---
 
@@ -58,7 +58,7 @@ row as orientation, not as a fact about your working tree.
 
 ## API Routes
 
-0 route(s) on the routers 620 parsed file(s) create. 0 route-shaped call(s) could not be attributed to a router a file creates; they are listed with — as their router. 0 route or page path(s) are not written literally and are listed as (computed) or {computed}. A line of 0 means the line could not be located for certain.
+0 route(s) on the routers 621 parsed file(s) create. 0 route-shaped call(s) could not be attributed to a router a file creates; they are listed with — as their router. 0 route or page path(s) are not written literally and are listed as (computed) or {computed}. A line of 0 means the line could not be located for certain.
 
 UNMEASURED: 3 file(s) could not be parsed, so their routes and pages are not counted: workflows/council.js, workflows/prove.js, workflows/verify.js
 

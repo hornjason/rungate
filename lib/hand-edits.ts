@@ -17,7 +17,8 @@
  * Since #4227 the account does not settle it alone: lane coordinators, workers,
  * shepherds and Ops all sign as `rungate-bot`, so a write it signed is the
  * pipeline's only when a run's marker accounts for it (below). Today `board-hold.yml`
- * (for a Hold, an edge, or a worker's Dispatch) and `board-flow.yml` (for a lane) leave one;
+ * (for a Hold, an edge, or a worker's Dispatch), `board-flow.yml` (for a lane) and
+ * `board-file.yml` (for a filing's queue label and milestone, #4852) leave one;
  * a pipeline write from a run that leaves none
  * reads as a hand edit until that run posts its own marker.
  *
@@ -93,12 +94,14 @@ export const EDGE_WRITE_KINDS: readonly string[] = ["blocked-by added", "blocked
 /**
  * The kinds of write a marker may excuse: a hold run's label and Status
  * writes, a dispatch run's `worker:<name>` label and In progress move
- * (#4670), and a run's edge writes. A marker naming any other kind (a
- * milestone, a title) excuses nothing.
+ * (#4670), a run's edge writes, and a filing run's milestone (#4852). A
+ * marker naming any other kind (a title) excuses nothing.
  */
 export const MARKER_EXCUSABLE_KINDS: ReadonlySet<string> = new Set([
   "labeled",
   "unlabeled",
+  "milestoned", // board-file.yml places a filing in its phase (#4852)
+  "demilestoned",
   "project status",
   "body edited", // a run that rewrites a body (#4227's fixture); none does today
   ...EDGE_WRITE_KINDS,
