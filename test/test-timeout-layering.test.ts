@@ -150,6 +150,19 @@ export function evalNumberExpr(expr: string, resolveName: (name: string) => numb
   return ok && p === tokens.length && Number.isFinite(v) ? v : null;
 }
 
+/** `{ timeout: <expr> }` (a trailing comma allowed) to its expression text, else null. A character walk, no regex. */
+function optionsTimeout(tail: string): string | null {
+  const t = tail.trim();
+  if (!t.startsWith("{") || !t.endsWith("}")) return null;
+  let inner = t.slice(1, -1).trim();
+  if (!inner.startsWith("timeout")) return null;
+  inner = inner.slice("timeout".length).trim();
+  if (!inner.startsWith(":")) return null;
+  inner = inner.slice(1).trim();
+  if (inner.endsWith(",")) inner = inner.slice(0, -1).trim();
+  return inner === "" || inner.includes(",") || inner.includes("}") ? null : inner;
+}
+
 /** Top-level `const NAME = <expr>;` lines (exported or not), name to expression text. */
 function constantsOf(masked: string): Map<string, { expr: string; offset: number }> {
   const found = new Map<string, { expr: string; offset: number }>();
@@ -196,8 +209,8 @@ function testCallsOf(masked: string, resolveName: (name: string) => number | nul
     if (lastComma !== -1) {
       const tail = masked.slice(lastComma + 1, close).replace(/,\s*$/, "");
       if (!/=>|\bfunction\b/.test(tail)) {
-        const opts = /^\s*\{\s*timeout\s*:\s*([^,}]+?)\s*,?\s*\}\s*$/.exec(tail);
-        const value = evalNumberExpr(opts ? opts[1] : tail, resolveName);
+        const opts = optionsTimeout(tail);
+        const value = evalNumberExpr(opts ?? tail, resolveName);
         if (value !== null) { budget = value; budgetSpan = [lastComma + 1, close]; }
       }
     }
@@ -249,7 +262,7 @@ function importedTimeoutNames(tree: Tree, file: string, src: string) {
     for (const part of m[1].split(",")) {
       const spec = part.trim();
       if (!spec || spec.startsWith("type ")) continue;
-      const [exported, local = exported] = spec.split(/\s+as\s+/);
+      const [exported, local = exported] = spec.replace(/\s/g, " ").split(" as ").map((s) => s.trim());
       if (/_TIMEOUT_MS$/.test(exported)) {
         names.push({ local, module, exported, importStart: m.index, importEnd: m.index + m[0].length });
       }
