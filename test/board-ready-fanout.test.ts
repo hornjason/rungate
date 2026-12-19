@@ -1733,6 +1733,47 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
     ).toEqual([]);
   });
 
+  // #4878: a card whose body edit frees it for Ready got no run, because
+  // `edited` was no trigger. It is one now, but only for an edit that changed
+  // the body: a title-only edit starts no run. The condition is read from the
+  // committed workflow and EXECUTED, not matched as text.
+  const issuesTypes = (/types:\s*\[([^\]]*)\]/.exec(ymlLive)?.[1] ?? "")
+    .split(",").map(s => s.trim().replace(/['"]/g, "")).filter(s => s !== "");
+  const jobIf = /^  [a-z][\w-]*:\n(?:    (?!if:)[^\n]*\n)*?    if: (.+)$/m.exec(ymlLive)?.[1];
+  const runs = (ctx: Record<string, unknown>) => {
+    expect(jobIf, "no job-level `if:` found — this row would pass vacuously").toBeTruthy();
+    // Actions reads a missing property as null; `?.` is the same reading in JS.
+    const js = (jobIf ?? "false").replace(/\bgithub\b/g, "g").replace(/\$\{\{|\}\}/g, "")
+      .replace(/(\w)\.(?=[a-z_])/g, "$1?.");
+    return Boolean(new Function("g", `return (${js});`)(ctx));
+  };
+
+  test("BR-85: the issues trigger includes `edited`", () => {
+    expect(issuesTypes).toContain("edited");
+  });
+
+  test("BR-86: an `edited` event runs only when the body changed; every other event runs", () => {
+    const issues = (action: string, changes?: Record<string, unknown>) =>
+      ({ event_name: "issues", event: { action, changes } });
+    expect(runs(issues("edited", { body: { from: "old" } })), "a body edit must start a run").toBe(true);
+    expect(runs(issues("edited", { body: { from: "" } })), "a body that was empty before is still a body edit").toBe(true);
+    expect(runs(issues("edited", { title: { from: "old" } })), "a title-only edit must start no run").toBe(false);
+    expect(runs(issues("edited", undefined)), "an edit with no changes payload must start no run").toBe(false);
+    for (const t of issuesTypes.filter(t => t !== "edited")) {
+      expect(runs(issues(t)), `${t} must run unchanged`).toBe(true);
+    }
+    expect(runs({ event_name: "workflow_dispatch", event: {} })).toBe(true);
+    expect(runs({ event_name: "milestone", event: { action: "edited" } })).toBe(true);
+  });
+
+  test("BR-87: edits arriving together queue and never cancel a run mid-write", () => {
+    expect(ymlLive).toMatch(/concurrency:\n {2}group: board-ready\n {2}cancel-in-progress: false\n/);
+  });
+
+  test("BR-88: the `edited` mode reads the whole board, like the other issue events", () => {
+    expect(ymlLive).toMatch(/^\s{10,}top-up \| [^\n]*\bedited\b[^\n]*\)$/m);
+  });
+
   // ai-review round 1 of #1846, and it was right. Occupancy is read ONCE per
   // run and the write happens later, so two overlapping runs each compute
   // `slots = cap - occupied` from the same snapshot and each promote that
