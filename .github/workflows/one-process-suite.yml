@@ -44,8 +44,6 @@ jobs:
       contents: read
       actions: read
       issues: read # the suite's own token answers the issue readings, as in the rehearsal
-    env:
-      REPORT: ${{ runner.temp }}/one-process-suite.log
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
@@ -74,22 +72,28 @@ jobs:
       - run: bun install
 
       # bun's report goes to $REPORT, a file, so the reader sees all of it. The
-      # step's own exit is bun's status echoed, not returned: the reader decides.
+      # step logs bun's status and exits 0: the reader decides, so a failing suite
+      # still reaches it. ($REPORT is set per step: `runner` is not a context at job level.)
       - name: Run the suite in one process
         run: bun test > "$REPORT" 2>&1 || echo "bun test exited $?"
         shell: bash scripts/suite-shell.sh {0}
         env:
+          REPORT: ${{ runner.temp }}/one-process-suite.log
           GITHUB_TOKEN: ${{ github.token }}
           RELEASE_RUN_TOKEN: ${{ github.token }}
           RUNGATE_REGISTRY_READING: reading
           AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
 
       - name: Read the report by the rehearsal's rule
+        env:
+          REPORT: ${{ runner.temp }}/one-process-suite.log
         run: |
           status=0
           bun scripts/release-rehearsal-read.ts --report "$REPORT" || status=$?
           if [ "$status" -ne 0 ]; then
-            echo "--- (fail) lines of the report ---"
+            echo "--- the report's last 200 lines ---"
+            tail -n 200 "$REPORT" || true
+            echo "--- its (fail) lines ---"
             grep -E '^\(fail\) ' "$REPORT" | head -50 || true
           fi
           exit "$status"

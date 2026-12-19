@@ -172,8 +172,17 @@ describe("the workflow", () => {
     expect(read, "no step reads the report").toBeGreaterThan(suite);
     expect(steps[suite]).toContain("shell: bash scripts/suite-shell.sh {0}");
     expect(steps[suite]).toMatch(/bun test > "\$REPORT" 2>&1/);
-    // The suite step echoes bun's status into the report instead of returning it; the reader decides.
+    // The suite step logs bun's status and exits 0 (a failing suite must still reach the reader); the reader decides.
+    expect(steps[suite]).toContain('|| echo "bun test exited $?"');
     expect(steps[read]).toContain('"$REPORT"');
+  });
+
+  test("`runner` is read per step, never at job level, where it is not a context", () => {
+    const job = body().split("\n").slice(body().split("\n").findIndex(l => l.startsWith("jobs:")));
+    const firstStep = job.findIndex(l => l.trim() === "steps:");
+    expect(firstStep, "the job has no steps").toBeGreaterThan(0);
+    expect(job.slice(0, firstStep).join("\n")).not.toContain("runner.");
+    expect(body()).toContain("runner.temp");
   });
 
   test("it can be neither a required check nor a writer: no token write, publish or tag", () => {
