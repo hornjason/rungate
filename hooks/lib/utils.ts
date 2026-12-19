@@ -783,7 +783,14 @@ const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "d
 function runsItsArguments(words: ShellWord[], src: string): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
   if (runsAScriptFile(words, src)) return false;
-  return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
+  return words.some((w, i) => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? "") && !isJqVariableName(words, i));
+}
+/** #4933: `jq --arg at "$now" …` names a variable `at`. The word after a jq name flag is a name, never the scheduling command or another runner. */
+const JQ_NAME_FLAGS = new Set(["--arg", "--argjson", "--slurpfile", "--rawfile"]);
+function isJqVariableName(words: ShellWord[], i: number): boolean {
+  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
+  const head = words[h];
+  return h >= 0 && i > h && !head.meta && !head.quoted && head.text.split("/").pop() === "jq" && JQ_NAME_FLAGS.has(words[i - 1].text);
 }
 
 /** A substitution that only reads: `$(cat ~/log)`, `$(date -u +%H)`. It builds no text, so what it prints is a file's or a clock's, never this line's. */
@@ -820,6 +827,40 @@ function runsAScriptFile(words: ShellWord[], src: string): boolean {
 
 
 /**
+ * #4933: the bodies of the `$( )` inside one `$(( … ))`, or null when the text is anything else: it must be exactly one
+ * arithmetic expansion (its `((` closing on adjacent `))` at the end of the text), and no body may hold a backtick or a
+ * `$(` of its own. A text that is not that shape is read as before.
+ */
+function arithmeticSubstitutions(text: string): string[] | null {
+  if (!text.startsWith("$((") || /`/.test(text)) return null;
+  const subs: string[] = [];
+  const open: number[] = [];
+  let quote = "";
+  let subStart = -1;
+  let innerClosed = -1;
+  for (let i = 1; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") { if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { i++; continue; }
+    if (quote === '"') { if (ch === '"') quote = ""; continue; }
+    if (ch === "'" || ch === '"') { quote = ch; continue; }
+    if (ch === "(") {
+      // Inside a body, a `$(` is a second level this reader does not follow.
+      if (open.length >= 3 && text[i - 1] === "$") return null;
+      if (open.length === 2 && text[i - 1] === "$") subStart = i;
+      open.push(i);
+    } else if (ch === ")") {
+      const from = open.pop();
+      if (from === undefined) return null;
+      if (from === subStart && open.length === 2) { subs.push(text.slice(from + 1, i)); subStart = -1; }
+      if (from === 2) innerClosed = i;
+      if (open.length === 0) return i === text.length - 1 && innerClosed === i - 1 ? subs : null;
+    }
+  }
+  return null;
+}
+
+/**
  * The words of a simple command that are the command itself (#4662). The
  * tokenizer does not group `$(...)` or `(...)`, so `L=$(cat x)` arrives as the
  * words `L=$(cat` and `x)`, and `(echo hi)` as `(echo` and `hi)`. Read as a
@@ -850,6 +891,19 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       continue;
     }
     if (w.open < 0) continue;
+    // #4933: an assignment of `$(( … ))` runs only the `$( )` bodies inside the arithmetic: each is a command read as one.
+    if (w.text.startsWith("$((", w.open)) {
+      let text = w.text.slice(w.open);
+      let depth = w.parens;
+      let j = i;
+      while (depth > 0 && j < words.length) { depth += words[j].parens; text += " " + words[j++].text; }
+      const subs = depth <= 0 ? arithmeticSubstitutions(text) : null;
+      if (subs) {
+        for (const sub of subs) for (const cmd of tokenizeShell(sub, true) ?? []) bodies.push(cmd);
+        i = j;
+        continue;
+      }
+    }
     if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     let depth = w.parens;
     if (depth <= 0) {
@@ -956,7 +1010,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
   // A quoted word is a runner only as the command's head (`"eval" gh issue $V 5`, #4735): beyond it, it is an argument.
   const headAt = words.findIndex(w => !ASSIGNMENT.test(w.text));
   for (let k = 0; k < words.length - 1; k++) {
-    if (words[k].meta || (words[k].quoted && k !== headAt) || !RUNNERS.has(words[k].text.split("/").pop() ?? "")) continue;
+    if (words[k].meta || (words[k].quoted && k !== headAt) || !RUNNERS.has(words[k].text.split("/").pop() ?? "") || isJqVariableName(words, k)) continue;
     if (commandMentionsClose(words.slice(k + 1), headRuns, depth, textual, funcs)) return true;
   }
   // A substitution inside a word, double-quoted or not, runs: its body is a
@@ -1927,8 +1981,53 @@ function resolveScriptVars(command: string): string {
   return out;
 }
 
+/**
+ * #4933: `$(( … ))` is arithmetic, not a command substitution. Each balanced one is rewritten to what can still run
+ * inside it: its inner text when that holds a `$(` (a `$( )` inside arithmetic still runs), else `0`. `$((cmd); cmd2)`,
+ * a subshell inside a substitution, has no adjacent `))` closing and is left as typed.
+ */
+function withoutArithmetic(command: string): string {
+  for (let guard = 0; guard < 50; guard++) {
+    // A `$((` inside single quotes is text, not arithmetic: it opens nothing (#4933 review round 2).
+    let at = -1;
+    let sq = false;
+    for (let i = 0; i < command.length; i++) {
+      const ch = command[i];
+      if (sq) { if (ch === "'") sq = false; continue; }
+      if (ch === "\\") { i++; continue; }
+      if (ch === "'") sq = true;
+      else if (ch === "$" && command.startsWith("$((", i)) { at = i; break; }
+    }
+    if (at < 0) return command;
+    // Open parens by index: the `$(` at `at + 1` and the arithmetic's own `(` at `at + 2` must close on adjacent `))`.
+    const open: number[] = [];
+    let end = -1;
+    let inner2 = -1;
+    let quote = "";
+    for (let i = at + 1; i < command.length; i++) {
+      const ch = command[i];
+      if (quote === "'") { if (ch === "'") quote = ""; continue; }
+      if (ch === "\\") { i++; continue; }
+      if (quote === '"') { if (ch === '"') quote = ""; continue; }
+      if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "(") open.push(i);
+      else if (ch === ")") {
+        const from = open.pop();
+        if (from === at + 2) inner2 = i;
+        if (open.length === 0) { end = i; break; }
+      }
+    }
+    // Not closed by two adjacent parens (`$((a); b)`, `$((a) + (b))`: a subshell in a substitution): read as before.
+    if (end < 0 || inner2 !== end - 1) return command;
+    const inner = command.slice(at + 3, end - 1);
+    command = command.slice(0, at) + (inner.includes("$(") ? inner.trim() : "0") + command.slice(end + 1);
+  }
+  return command;
+}
+
 function onlyIdleAssignments(command: string): boolean {
   if (/`|\$\{/.test(command)) return false;
+  command = withoutArithmetic(command);
   let from = 0;
   for (;;) {
     const at = command.indexOf("$(", from);
@@ -2182,6 +2281,52 @@ function unquotedBodyText(body: string, prefix: string, stage: string): string |
   return unset || !PLAIN_BODY.test(text) ? null : text;
 }
 
+/**
+ * #4933: `cat > notes.md <<'EOF'` writes prose to a data file. Its body is dropped even when it spells a close inside
+ * a sentence (a ruling quoting a guard finding's line), when (1) the quoted heredoc is the whole stage and nothing is
+ * piped on, (2) the file has a data extension, (3) no other word of the command names that file except as the value of
+ * `--body-file` (a `bash notes.md`, `. notes.md`, `make --file notes.md` or `$(cat notes.md)` reads it as before; so does
+ * a glob that matches it, a `$` beside a path, `find` and `xargs`), and (4) no body
+ * line BEGINS with a close, once its quotes and escapes are gone: a line that is one stays read, as it is on main.
+ */
+function writesOnlyDataFile(stage: string, rest: string, body: string, others: string): boolean {
+  const m = /^\s*cat\s+>>?\s*(['"]?)([\w.\/~+@%-]+\.(?:md|txt|json|ya?ml|log|out|body|csv|html))\1\s*$/.exec(stage);
+  if (!m || !/^\s*(?:$|[;&])/.test(rest)) return false;
+  const startsWithClose = (line: string) => /^\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?gh\b.*\bissue\b.*\bclose\b/i.test(decodeShellEscapes(line).replace(/["'$\\]/g, ""));
+  if (body.split("\n").some(startsWithClose)) return false;
+  const name = m[2].split("/").pop() ?? m[2];
+  // A word that could spell the file without naming it (a glob that matches it, a `$` beside a path, `find`, `xargs`)
+  // is a reader this function cannot see: the body stays read.
+  for (const word of others.split(/[\s;&|()<>]+/)) {
+    const bare = word.replace(/['"]/g, "");
+    if (/^(?:find|xargs)$/.test(bare) || (/\$/.test(bare) && /[./]/.test(bare))) return false;
+    // A word the shell rewrites before it names a path (brace expansion, two variables joined) is a reader this
+    // function cannot see (#4933 review round 2).
+    if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(bare) || (bare.match(/\$/g) ?? []).length > 1) return false;
+    if (/[*?[]/.test(bare)) {
+      const last = bare.split("/").pop() ?? bare;
+      if (/\[/.test(last) || last.split("*").length > 4) return false;
+      const glob = last.replace(/[.+^${}()|\\\]]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+      if (new RegExp(`^${glob}$`).test(name)) return false;
+    }
+  }
+  // The shell drops quotes and backslashes before a word names a path: `r.m""d` and `no\tes.md` are the file. Look
+  // for the name in that spelling too, and treat a mention that is not a `--body-file` value as a reader.
+  const seen = (text: string) => {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(name, from);
+      if (at < 0) return true;
+      from = at + name.length;
+      let i = at;
+      while (i > 0 && /[\w.\/~+@%-]/.test(text[i - 1])) i--;
+      if (i > 0 && /['"]/.test(text[i - 1])) i--;
+      if (!/--body-file(?:[ \t]+|=)$/.test(text.slice(Math.max(0, i - 16), i))) return false;
+    }
+  };
+  return seen(others) && seen(others.replace(/['"\\]/g, ""));
+}
+
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
   const same = { command, spelled: false };
   if (!command.includes("<<")) return same;
@@ -2207,7 +2352,8 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       const written = op.quoted ? body : unquotedBodyText(body, lines.slice(0, n).concat(line.slice(0, op.stage)).join("\n"), [stageText, ...piped].join(" | "));
       const shape = !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(stageText) && piped.every(dataConsumerStage);
       const consumer = shape && written !== null;
-      if (consumer && !bodySpellsClose(body) && !bodySpellsClose(written)) cuts.push(op);
+      const dataFile = consumer && op.quoted && writesOnlyDataFile(stageText, rest, body, [line.slice(0, op.stage), rest, ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n"));
+      if (consumer && (dataFile || (!bodySpellsClose(body) && !bodySpellsClose(written)))) cuts.push(op);
       else {
         if (shape && (written === null ? bodySpellsClose(body) : true)) spelled = true;
         kept.push(...lines.slice(next, end + 1));
