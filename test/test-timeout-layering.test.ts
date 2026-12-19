@@ -454,6 +454,34 @@ interface TopStatement {
 }
 
 /**
+ * Whether the text after a constant's `=` is a function: `function`, `async function`, `x =>`, or a
+ * parenthesised parameter list (destructuring, defaults and type annotations included, read by a
+ * balanced walk) followed, past an optional return type, by `=>`. A character walk, no regex over the body.
+ */
+function startsFunction(head: string): boolean {
+  let s = head.startsWith("async") && /^async[\s(<]/.test(head) ? head.slice(5).trimStart() : head;
+  if (/^function[\s*(]/.test(s)) return true;
+  if (/^[A-Za-z_$][\w$]*\s*=>/.test(s)) return true;
+  if (s.startsWith("<")) { const gt = s.indexOf(">("); if (gt === -1) return false; s = s.slice(gt + 1); }
+  if (s[0] !== "(") return false;
+  let depth = 0;
+  for (let k = 0; k < s.length; k++) {
+    if (s[k] === "(" || s[k] === "[" || s[k] === "{") depth++;
+    else if (s[k] === ")" || s[k] === "]" || s[k] === "}") {
+      depth--;
+      if (depth === 0) {
+        const after = s.slice(k + 1).trimStart();
+        if (after.startsWith("=>")) return true;
+        // a return type: `(a): Promise<void> => ...`, with no `;` before the arrow
+        const arrow = after.startsWith(":") ? after.indexOf("=>") : -1;
+        return arrow !== -1 && !after.slice(0, arrow).includes(";");
+      }
+    }
+  }
+  return false;
+}
+
+/**
  * The file's top-level statements, cut at each line that opens in column 0 with
  * something other than a closer or a continuation. A helper's body, closing brace
  * included, is one statement. Read on masked source, so a template's text never opens one.
@@ -473,9 +501,11 @@ function topLevelStatements(masked: string): TopStatement[] {
     let isFunction = fn !== null;
     if (!isFunction && decl) {
       // `const run = async (a, b) => ...`, `const run = x => ...`, `const run = function ...`.
-      const eq = masked.indexOf("=", start + decl[0].length);
-      const head = eq === -1 || eq >= end ? "" : masked.slice(eq + 1, Math.min(end, eq + 400)).trimStart();
-      isFunction = /^(?:async\s+)?(?:function\b|[A-Za-z_$][\w$]*\s*=>|\()/.test(head) && /^[^;{]*?=>|^(?:async\s+)?function\b/.test(head);
+      const declared = masked.slice(start + decl[0].length, end);
+      // The first `=` that is no `=>` (a typed `const run: (a: string) => void = ...` has one before it).
+      let eq = -1;
+      for (let k = 0; k < declared.length; k++) if (declared[k] === "=" && declared[k + 1] !== ">" && declared[k - 1] !== "=") { eq = k; break; }
+      isFunction = eq !== -1 && startsFunction(declared.slice(eq + 1, eq + 1 + 600).trimStart());
     }
     return { start, end, name: fn?.[1] ?? decl?.[1] ?? null, isFunction };
   });
@@ -1036,6 +1066,23 @@ describe("#4920: a helper's bound is judged by the budget of the tests that reac
     expect(budgets([helper("inner"), `function outer() { inner(); }`, callers].join("\n"))).toEqual([10_000]);
     const arrow = [`const inner = async (n: number) => {`, `  return spawnSync("a", [], { timeout: 15_000 });`, `};`, `const outer = () => inner(1);`, callers].join("\n");
     expect(budgets(arrow)).toEqual([10_000]);
+    // a wrapper whose parameters hold a brace or a type is still a function, not a load-time use
+    for (const wrapper of [
+      `const outer = async ({ cwd }) => { inner(cwd); };`,
+      `const outer = (opts: { a: number } = {}) => { inner(opts); };`,
+      `const outer: (a: string) => void = (a) => { inner(a); };`,
+      `const outer = (a: string): Promise<void> => { inner(a); };`,
+    ]) {
+      expect(budgets([`setDefaultTimeout(30_000);`, helper("inner"), wrapper, callers].join("\n")), wrapper).toEqual([10_000]);
+    }
+    // a constant built at load time from a call is not
+    const load = [`setDefaultTimeout(10_000);`, helper("inner"), `const cases = (list).map((n) => inner(n));`, `test("t", () => { cases; }, 10_000);`].join("\n");
+    expect(read(load).map((v) => v.budgetFrom)).toEqual([expect.stringContaining("a hook or load-time use")]);
+  });
+
+  test("beforeEach is a hook like beforeAll: a helper it calls is judged by the file default", () => {
+    const src = [`setDefaultTimeout(10_000);`, helper(), `beforeEach(() => { run(); }, 60_000);`].join("\n");
+    expect(budgets(src)).toEqual([10_000]);
   });
 
   test("a helper no test names is judged by the file default, as before", () => {
