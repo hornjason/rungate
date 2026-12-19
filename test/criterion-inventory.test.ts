@@ -15,6 +15,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
+import { criteriaNamedBy } from "../lib/board-mirror";
 import { localCalendarDay } from "../lib/local-calendar-day";
 import { hasContent } from "../lib/spec-evidence";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -114,6 +115,40 @@ describe("a spec revision is not work on the criteria it names", () => {
     // numbers it could not classify.
     const rows = inventory(SPEC, snapshot({ prs: namesZ2, prChangedCode: {} }), [], TODAY);
     expect(rows.find(r => r.id === "CRC-Z2")!.state).toBe("DOCUMENT ONLY");
+  });
+});
+
+// #4915: the inventory matched an id against the whole title and body, so it and `criteriaNamedBy`
+// answered "which issues name this criterion" differently. `openIssues` / `closedIssues` are now
+// the issues `criteriaNamedBy` names it for; a mention outside the fixed forms is listed apart.
+describe("#4915: the inventory names a criterion for the issues criteriaNamedBy names it for", () => {
+  const issue = (number: number, title: string, body: string, state = "OPEN"): Tracked => ({ number, title, body, state, mergedAt: null });
+  const ISSUES = [
+    issue(1, "Work", "## Criteria this serves\n\nCRC-Z2"),
+    issue(2, "Work", "It serves CRC-Z2: the expired payload."),
+    issue(3, "Work", "Context.\nSame as CRC-Z2, said in a sentence."),
+    issue(4, "CRC-Z2: retitled", "No ids in the body."),
+    issue(5, "Done", "Serves CRC-Z2.", "CLOSED"),
+    issue(6, "Fenced", "```\nCRC-Z2\n```"),
+  ];
+  const row = () => inventory(SPEC, snapshot({ issues: ISSUES }), [], TODAY).find(r => r.id === "CRC-Z2")!;
+
+  test("openIssues and closedIssues are exactly the issues criteriaNamedBy names it for", () => {
+    const named = ISSUES.filter(i => criteriaNamedBy({ title: i.title, body: i.body, number: i.number }, ["CRC-Z2"]).length > 0);
+    expect(named.map(i => i.number)).toEqual([1, 2, 5]);
+    expect([...row().openIssues, ...row().closedIssues].sort()).toEqual(named.map(i => i.number).sort());
+    expect(row().openIssues).toEqual([1, 2]);
+    expect(row().closedIssues).toEqual([5]);
+  });
+
+  test("a prose or title mention is listed apart, never as an issue naming it", () => {
+    expect(row().mentionedIssues).toEqual([3, 4]);
+  });
+
+  test("a row whose only tracker evidence is a mention is DOCUMENT ONLY, not NOT STARTED", () => {
+    const only = inventory(SPEC, snapshot({ issues: [ISSUES[2]!] }), [], TODAY).find(r => r.id === "CRC-Z2")!;
+    expect(only.openIssues).toEqual([]);
+    expect(only.state).toBe("DOCUMENT ONLY");
   });
 });
 

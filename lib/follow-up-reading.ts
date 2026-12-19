@@ -14,9 +14,15 @@
  *   review rounds, and an UNMEASURED line, never a count of one, for one whose
  *   ledger cannot be read.
  *
- * The classifier below `FLEETGLASS_SHA` is a verbatim port: the goal is read
- * with it today, and the root-cause check compares a fix against the same
- * number. `rulesVersion()` prints the hash fleetglass calls `RULES_V`, so a
+ * The classifier below `FLEETGLASS_SHA` is a port, verbatim but for two changes. The first
+ * (#4888): the `decisions-split` and `ai-review-finding` rules place an issue
+ * only when its text names an origin (`namesOrigin`), so a card that merely talks
+ * about the split route is no follow-up. fleetglass #1945 makes the same change
+ * to the plugin's copy, so both readings of the goal agree. The second (#4898): the
+ * `followups` rule and `readOrigin` also read the body's `Cannot be a comment:` line, as
+ * a whole, for four shapes (`PR #N's Follow-ups`, `its` or `the PR's Follow-ups`,
+ * `under Follow-ups`, `as a follow-up`), so a runway card that states its origin there
+ * is counted. `rulesVersion()` prints the hash fleetglass calls `RULES_V`, so a
  * reading taken after either copy changes shows a different one.
  */
 
@@ -26,7 +32,7 @@ import { distinctRoundsTaken } from "./rounds-to-pass";
 
 /** The fleetglass commit the classifier was copied from. */
 export const FLEETGLASS_SHA = "d896989c";
-/** `RULES_V` at that commit. */
+/** `RULES_V` at that commit. This copy differs since #4888: `decisions-split` and `ai-review-finding` read the origin, so `RULES_V` no longer equals it, and since #4898 `followups` and `readOrigin` also read the origin line. */
 export const FLEETGLASS_RULES_V = "25c79c11";
 
 /** The goal's two targets. */
@@ -140,11 +146,11 @@ export const RULES: Rule[] = [
     lead: /\b(a clean )?main (went|goes|turned|turns|is|was) red\b|\bturned (fleetglass |rungate |another repo's )?main('s)?( required)?( `?test`?)?( check)? red|reddened main|main's (push run|required `?test`? check) [^.]{0,60}red|red main\b|main red\b(?!-minutes)|a fix-forward (on|for)|opens a fix-forward/i },
   { b: "Fix-forward or refile", id: "refile", lead: /\bduplicate of #\d+|\brefil(ed|ing) (of )?#\d+|\bre-?files? #\d+|\breplacing #\d+|restores [A-Z]+-[A-Z0-9]+'s open issue|\breopen(s|ed)? #\d+/i },
   { b: "Fix-forward or refile", id: "repair-merged", lead: /this repairs #\d+|never print(s)? on a real run|#\d+'s merged reader|merged (code|fix) (that )?(never|does not) (works?|runs?)|a false refusal PR #\d+ introduced|refuses safe commands that|since PR #?\d+:|regression (from|since) #\d+/i },
-  { b: "Review split / PR follow-up", id: "decisions-split", fn: i => { const l = (i.title + "\n" + i.body.slice(0, 900)).replace(/https?:\/\/\S+/g, "URL").replace(/drafted by the Decisions agent for Ops'? \S+ RUNWAY round \d+/gi, ""); return /\b(split|successor|carries the half)\b[^.\n]{0,120}(Decisions|\bruling\b|rule 5)|(Decisions|\bruling\b|rule 5)[^.\n]{0,120}\b(split|successor)\b/i.test(l); } },
-  { b: "Review split / PR follow-up", id: "split-from-pr", body: /split (out )?(of|from) (#\d+ ?\/ ?)?PR #\d+|split by the Decisions|by Decisions'? ruling|per the Decisions ruling|Why it is split out/i },
+  { b: "Review split / PR follow-up", id: "decisions-split", fn: i => { if (!namesOrigin(i)) return false; const l = (i.title + "\n" + i.body.slice(0, 900)).replace(/https?:\/\/\S+/g, "URL").replace(/drafted by the Decisions agent for Ops'? \S+ RUNWAY round \d+/gi, ""); return /\b(split|successor|carries the half)\b[^.\n]{0,120}(Decisions|\bruling\b|rule 5)|(Decisions|\bruling\b|rule 5)[^.\n]{0,120}\b(split|successor)\b/i.test(l); } },
+  { b: "Review split / PR follow-up", id: "split-from-pr", fn: i => namesOrigin(i) && /split (out )?(of|from) (#\d+ ?\/ ?)?PR #\d+|split by the Decisions|by Decisions'? ruling|per the Decisions ruling|Why it is split out/i.test(i.body.slice(0, 1400)) },
   { b: "Review split / PR follow-up", id: "title-split", t: /\((split|successor) (from|of) #\d+|split from PR #\d+|\bsuccessor of #\d+/i },
-  { b: "Review split / PR follow-up", id: "followups", fn: i => /PR #\d+( \(#\d+\))? (lists?|listed|has listed)\b[^.]{0,40}\bunder (its )?(first )?`?#*\s*Follow-ups|PR #\d+'s (first )?Follow-ups? (name|named|ask|say|says|record|carry)|comes from PR #\d+'s (first )?Follow-up|Where it comes from: PR #\d+|PR #\d+ lists (the same gap|this) under/i.test(i.title + "\n" + i.body.slice(0, 1400)) },
-  { b: "Review split / PR follow-up", id: "ai-review-finding", lead: /ai-review raised|ai-review (round|finding)|a finding (that )?ai-review/i },
+  { b: "Review split / PR follow-up", id: "followups", fn: i => /PR #\d+( \(#\d+\))? (lists?|listed|has listed)\b[^.]{0,40}\bunder (its )?(first )?`?#*\s*Follow-ups|PR #\d+'s (first )?Follow-ups? (name|named|ask|say|says|record|carry)|comes from PR #\d+'s (first )?Follow-up|Where it comes from: PR #\d+|PR #\d+ lists (the same gap|this) under/i.test(i.title + "\n" + i.body.slice(0, 1400)) || lineHits(cannotLine(i.body)).length > 0 },
+  { b: "Review split / PR follow-up", id: "ai-review-finding", fn: i => namesOrigin(i) && /ai-review raised|ai-review (round|finding)|a finding (that )?ai-review/i.test(i.title + "\n" + i.body.slice(0, 700)) },
   { b: "Worker friction / HAND-FIX", id: "label", label: /friction|hand-?fix/i },
   { b: "Worker friction / HAND-FIX", id: "marker", body: /\bFRICTION\b|HAND-FIX|hand fix\b|worker friction|Friction line|friction (from|on|log|theme)|\bShepherd friction/ },
   { b: "Worker friction / HAND-FIX", id: "marker-i", body: /serves no criterion:? worker friction|a worker (re-ran|reran|typed|had to)|by hand (every|each) (time|run)|every run there carries/i },
@@ -229,12 +235,11 @@ export function classify(i: Issue, owners: readonly string[]): { bucket: Bucket;
  */
 export function rulesVersion(): string {
   const text = JSON.stringify(RULES.map(r => [r.b, r.id, String(r.t), String(r.body), String(r.lead), String(r.label), String(r.fn)]))
-    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
+    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify, namesOrigin, readOrigin, CANNOT_LINE, cannotLine, lineHits, SPLIT_SHAPES, FOLLOWUPS_SHAPES, LINE_SHAPES].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
   let h = 0x811c9dc5;
   for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 0x01000193) >>> 0;
   return h.toString(16);
 }
-export const RULES_V = rulesVersion();
 
 // ───────────────────────────── closes by kind ─────────────────────────────
 
@@ -269,24 +274,148 @@ export const RELEASE_BUCKET: Bucket = "Release";
 export const isReleaseCut = (title: string): boolean => /^Release v?\d+\.\d+\.\d+/i.test(title);
 
 /**
- * The pull request an issue says it comes from: a split, a successor, or a
- * `## Follow-ups` list. First pattern that matches wins; null when none does.
+ * Where a review follow-up came from (#4888): `split` (a successor split out of a pull request), `runway` or `own` (a gap
+ * a merged pull request's Follow-ups list carries: `runway` when the filing prep, which leaves a `helm-file after:`
+ * comment, drafted the card, `own` when none did), `misread` (placed in the review bucket by the classifier, but its
+ * `Cannot be a comment:` line and lead name no split and no Follow-ups list) or `unattributed` (no line and no shape).
  */
-const SOURCE_PR: readonly RegExp[] = [
-  /\b(?:split|successor)\s+(?:out\s+)?(?:of|from)\s+(?:#\d+\s*\/\s*)?(?:PR\s*)?#(\d+)/i,
-  /\bPR #(\d+)(?: \(#\d+\))? (?:lists?|listed|has listed)\b/i,
-  /\bPR #(\d+)'s (?:first )?Follow-ups?\b/i,
-  /\bcomes from PR #(\d+)/i,
-  /\bWhere it comes from: PR #(\d+)/i,
-  /\bai-review\b[^.\n]{0,80}\bPR #(\d+)/i,
+export type Origin = "split" | "runway" | "own" | "misread" | "unattributed";
+export const ORIGINS: readonly Origin[] = ["split", "runway", "own", "misread", "unattributed"];
+
+/** The prep's mark on a card it files (the `helm-file after:` comment). */
+export const HELM_FILE_MARK = /helm-file after:/;
+
+/** A shape names a pull request (`pr`) or only an issue-or-pull-request number (`bare`). */
+interface ShapeHit { index: number; pr: number | null; bare: number | null }
+
+/** `(?:PR\s*)?#N`: the group before the number says whether it is written as a pull request. */
+const NUM = String.raw`(PR\s*)?#(\d+)`;
+const SPLIT_SHAPES: readonly RegExp[] = [
+  new RegExp(String.raw`\bsplit\s+(?:this\s+)?(?:out\s+)?(?:of|from)\s+(?:#\d+\s*\/\s*)?${NUM}`, "gi"),
+  new RegExp(String.raw`\bsuccessors?\s+(?:of|to)\s+(?:#\d+\s*\/\s*)?${NUM}`, "gi"),
+  new RegExp(String.raw`\bWhy it is split out:\s*${NUM}`, "gi"),
+  new RegExp(String.raw`\bthe split target for [^.\n]{0,80}?(PR\s*)#(\d+)`, "gi"),
+  new RegExp(String.raw`\bthe half of #\d+ that (PR\s*)#(\d+) drops`, "gi"),
 ];
-export function sourcePr(i: Pick<Issue, "title" | "body">): number | null {
-  const text = `${i.title}\n${i.body.slice(0, 1400)}`;
-  for (const re of SOURCE_PR) {
-    const m = re.exec(text);
-    if (m) return Number(m[1]);
+const FOLLOWUPS_SHAPES: readonly RegExp[] = [
+  /\b(PR\s*)#(\d+)(?: \(#\d+\))?'s (?:first )?Follow-ups? (?:name|names|named|ask|asks|say|says|record|records|carry|carries)\b/gi,
+  /\b(PR\s*)#(\d+)(?: \(#\d+\))? (?:lists?|listed|has listed)\b[^.\n]{0,60}\bunder (?:its |the )?(?:first )?`?#*\s*Follow-ups/gi,
+  /\b(PR\s*)#(\d+),[^.\n]{0,80}\bis merged, and its own Follow-ups\b/gi,
+  /\bfollow-up of (PR\s*)#(\d+)/gi,
+  /\bmerged as (PR\s*)#(\d+)[^.\n]{0,80}\bunder Not in this issue/gi,
+  /\bcomes from (PR\s*)#(\d+)'s (?:first )?Follow-up/gi,
+  /\bWhere it comes from: (PR\s*)#(\d+)/gi,
+];
+
+/** An issue's `Cannot be a comment:` line (read by `cannotLine`). */
+const CANNOT_LINE = /^.*Cannot be a comment:.*$/m;
+
+/** `Follow-ups` as the origin line writes it (backticks and `## ` allowed), unless "list other" or "name other" follows (a denial an earlier consumer card wrote). */
+const FU_TAIL = String.raw`\b(?!\s+(?:list|lists|name|names)\s+other\b)`;
+const LINE_FU = String.raw`\`?#*\s*Follow-ups${FU_TAIL}`;
+/**
+ * The shapes of a runway card's `Cannot be a comment:` line (#4898), read on that line only and as a whole, never one
+ * sentence at a time. The first names its pull request (`PR #N's … Follow-ups`); the rest take the nearest `PR #N` before them.
+ */
+const LINE_SHAPES: readonly RegExp[] = [
+  new RegExp(String.raw`\b(PR\s*)#(\d+)(?: \(#\d+\))?'s (?:(?:own|first) )?\`?#*\s*Follow-ups?${FU_TAIL}`, "gi"),
+  new RegExp(String.raw`\b(?:its|(?:the|that) PR's) (?:own )?${LINE_FU}`, "gi"),
+  new RegExp(String.raw`\bunder (?:its |the )?(?:(?:own|first) )?${LINE_FU}`, "gi"),
+  /\bas a follow-up\b/gi,
+];
+
+/** The origin line's shapes as hits: the pull request each names, or the nearest `PR #N` written before it on the line. */
+function lineHits(line: string | null): ShapeHit[] {
+  if (line === null) return [];
+  const out: ShapeHit[] = [];
+  LINE_SHAPES.forEach((re, k) => {
+    for (const m of line.matchAll(re)) {
+      const index = m.index ?? 0;
+      if (k === 0) { out.push({ index, pr: Number(m[2]), bare: null }); continue; }
+      const before = [...line.slice(0, index).matchAll(/\bPR\s*#(\d+)/gi)].pop();
+      if (before) out.push({ index, pr: Number(before[1]), bare: null });
+    }
+  });
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** The hash of this copy of the classifier; read here, after the shapes it hashes are defined. */
+export const RULES_V = rulesVersion();
+
+function hitsOf(shapes: readonly RegExp[], text: string): ShapeHit[] {
+  const out: ShapeHit[] = [];
+  for (const re of shapes) {
+    for (const m of text.matchAll(re)) {
+      const n = Number(m[2]);
+      out.push({ index: m.index ?? 0, pr: m[1] ? n : null, bare: m[1] ? null : n });
+    }
+  }
+  return out.sort((a, b) => a.index - b.index);
+}
+
+/** The pull request written beside a bare `#M`: `#M (PR #N)`, `#M / PR #N` or `PR #N (#M)`; null with none. */
+function pairedPr(bare: number, text: string): number | null {
+  const m = new RegExp(String.raw`#${bare}\b\s*(?:\(\s*|\/\s*)(?:PR\s*)#(\d+)|\bPR\s*#(\d+)\s*\(\s*#${bare}\b`).exec(text);
+  return m ? Number(m[1] ?? m[2]) : null;
+}
+
+/** The first pull request a stage's hits name, in reading order; else the PR paired with the first bare number; else null. */
+function prOf(hits: readonly ShapeHit[], read: string): number | null {
+  const first = hits.find(h => h.pr !== null);
+  if (first) return first.pr;
+  for (const h of hits) {
+    const p = h.bare === null ? null : pairedPr(h.bare, read);
+    if (p !== null) return p;
   }
   return null;
+}
+
+export interface OriginRead {
+  /** `followups` is runway or own: the issue's comments say which. */
+  readonly kind: "split" | "followups" | "misread" | "unattributed";
+  readonly pr: number | null;
+}
+
+/** The line's first 2,000 characters, or null: what `readOrigin` and the `followups` rule read. */
+function cannotLine(body: string): string | null {
+  return CANNOT_LINE.exec(body)?.[0].slice(0, 2000) ?? null;
+}
+
+/**
+ * The origin of a review follow-up from its text. The `Cannot be a comment:` line is read first; when it holds no shape,
+ * the title and the body's first 1,400 characters. In each read split is checked before the Follow-ups shapes: here
+ * the filing prep files split successors too, so its mark alone cannot tell a split from a runway card.
+ */
+export function readOrigin(i: Pick<Issue, "title" | "body">): OriginRead {
+  const line = cannotLine(i.body);
+  const lead = `${i.title}\n${i.body.slice(0, 1400)}`;
+  const read = `${line ?? ""}\n${lead}`;
+  for (const stage of line === null ? [lead] : [line, lead]) {
+    const split = hitsOf(SPLIT_SHAPES, stage);
+    if (split.length > 0) return { kind: "split", pr: prOf(split, read) };
+    const fu = stage === line ? [...hitsOf(FOLLOWUPS_SHAPES, stage), ...lineHits(stage)].sort((a, b) => a.index - b.index) : hitsOf(FOLLOWUPS_SHAPES, stage);
+    if (fu.length > 0) return { kind: "followups", pr: prOf(fu, read) };
+  }
+  return { kind: line === null ? "unattributed" : "misread", pr: null };
+}
+
+/**
+ * Whether a follow-up's text names where it came from: a split shape or a Follow-ups shape. The `decisions-split` and
+ * `ai-review-finding` rules read prose that also turns up in cards which merely talk about the split route, so each
+ * places an issue only when this holds (#4888, Ops coord-ops-176 on the helm's word): a misread or unattributed card
+ * is then no follow-up and leaves M1. A function declaration, so the rules above can call it before it is reached.
+ */
+function namesOrigin(i: Pick<Issue, "title" | "body">): boolean {
+  const k = readOrigin(i).kind;
+  return k === "split" || k === "followups";
+}
+
+/**
+ * The pull request a follow-up says it comes from, by its origin's own shapes (never a bare `#N`, which names an issue
+ * unless the text pairs it with a pull request); null when none is named.
+ */
+export function sourcePr(i: Pick<Issue, "title" | "body">): number | null {
+  return readOrigin(i).pr;
 }
 
 /**
@@ -315,7 +444,10 @@ export interface CloseRow {
   readonly closedAt: string;
   readonly bucket: Bucket;
   readonly rule: string;
+  /** The pull request the follow-up's origin names (`readOrigin`); null for an unnamed one and for any other bucket. */
   readonly sourcePr: number | null;
+  /** The follow-up's origin; `pending` is runway-or-own, waiting on the comments; null outside the review bucket. */
+  readonly origin: Origin | "pending" | null;
   /** `null`: no `## Files this will change` section. */
   readonly files: string[] | null;
   readonly cut: boolean;
@@ -337,6 +469,8 @@ export interface CloseReading {
     readonly byRule: Tally[];
     readonly bySourcePr: { pr: number; issues: number[] }[];
     readonly noSourcePr: number;
+    /** Each origin's follow-ups, or why they could not be told apart (a comments page was not read). */
+    readonly byOrigin: { readonly [O in Origin]: number[] } | { readonly unmeasured: string };
     readonly byFile: Tally[];
     readonly withoutFiles: number;
   };
@@ -357,11 +491,36 @@ function tally(keys: readonly string[]): Tally[] {
   return [...m.entries()].map(([key, n]) => ({ key, n })).sort((a, b) => b.n - a.n || (a.key < b.key ? -1 : 1));
 }
 
-/** Every close in the window (pull requests left out), classified. */
+/** No origin count from a partial read: one pending follow-up makes the whole line UNMEASURED, naming why. */
+function byOriginOf(review: readonly CloseRow[], marks: HelmMarks | undefined): CloseReading["review"]["byOrigin"] {
+  const pending = review.filter(r => r.origin === "pending").map(r => `#${r.number}`);
+  if (pending.length > 0) {
+    return { unmeasured: marks !== undefined && "unmeasured" in marks ? marks.unmeasured : `the comments of ${pending.join(", ")} were not read` };
+  }
+  const out = Object.fromEntries(ORIGINS.map(o => [o, [] as number[]])) as { [O in Origin]: number[] };
+  for (const r of review) out[r.origin as Origin].push(r.number);
+  return out;
+}
+
+/**
+ * Whether each runway-or-own follow-up has the prep's mark in its first comments (`true`: runway), keyed by issue number,
+ * or why the comments were not read. The origin's own text is what says a follow-up needs them.
+ */
+export type HelmMarks = ReadonlyMap<number, boolean> | { readonly unmeasured: string };
+
+/** The review follow-ups of a read that wait on their comments, to tell runway from own (`readCloses` without marks). */
+export const needsComments = (r: CloseReading): number[] => r.rows.filter(x => x.origin === "pending").map(x => x.number);
+
+/**
+ * Every close in the window (pull requests left out), classified. A follow-up whose text names a merged pull request's
+ * Follow-ups is runway or own by its comments: pass `marks` once they are read, else it is pending and the by-origin
+ * reading is UNMEASURED.
+ */
 export function readCloses(
   items: readonly RestIssue[],
   w: Window,
   owners: readonly string[],
+  marks?: HelmMarks,
 ): CloseReading {
   const rows: CloseRow[] = [];
   for (const raw of items) {
@@ -369,13 +528,17 @@ export function readCloses(
     if (!inWindow(raw.closed_at, w)) continue;
     const issue = slimIssue(raw);
     const { bucket, rule } = classify(issue, owners);
+    const o = bucket === REVIEW_BUCKET ? readOrigin(issue) : null;
+    const origin: CloseRow["origin"] =
+      o === null ? null : o.kind !== "followups" ? o.kind : marks instanceof Map && marks.has(issue.number) ? (marks.get(issue.number) ? "runway" : "own") : "pending";
     rows.push({
       number: issue.number,
       title: issue.title,
       closedAt: issue.closed_at as string,
       bucket,
       rule,
-      sourcePr: bucket === REVIEW_BUCKET ? sourcePr(issue) : null,
+      sourcePr: o?.pr ?? null,
+      origin,
       files: filesOf(issue.body),
       cut: bucket === RELEASE_BUCKET && isReleaseCut(issue.title),
       notPlanned: raw.state_reason === "not_planned",
@@ -403,6 +566,7 @@ export function readCloses(
       byRule: tally(review.map(r => r.rule)),
       bySourcePr: [...bySource.entries()].map(([pr, issues]) => ({ pr, issues })).sort((a, b) => b.issues.length - a.issues.length || a.pr - b.pr),
       noSourcePr: review.filter(r => r.sourcePr === null).length,
+      byOrigin: byOriginOf(review, marks),
       byFile: tally(review.flatMap(r => r.files ?? [])),
       withoutFiles: review.filter(r => r.files === null).length,
     },
@@ -441,6 +605,14 @@ export function renderCloses(r: CloseReading, ownersGiven: boolean): string[] {
       (r.release.fixesWithoutFiles > 0 ? `; ${r.release.fixesWithoutFiles} have no files section` : ""),
   );
   out.push(`M1 review follow-ups ${r.m1.n}/${r.m1.closed} = ${pct(r.m1.n, r.m1.closed)} (target at most ${M1_TARGET_PCT}%)`);
+  const by = r.review.byOrigin;
+  if ("unmeasured" in by) out.push(`follow-ups by origin: UNMEASURED: ${by.unmeasured}`);
+  else {
+    out.push(`follow-ups by origin: ${ORIGINS.map(o => `${o} ${by[o].length}`).join(", ")}`);
+    for (const o of ORIGINS) {
+      if (by[o].length > 0) out.push(`  ${o} ${by[o].length}/${r.closed} = ${pct(by[o].length, r.closed)} of closed: ${by[o].map(n => `#${n}`).join(" ")}`);
+    }
+  }
   out.push(`M2 release-process fixes ${r.m2} (target at most ${M2_TARGET}); Release bucket ${r.release.n}, of which ${r.release.cuts} cuts`);
   return out;
 }
@@ -575,7 +747,9 @@ export function renderList(closes: CloseReading | null, merged: RoundsReading | 
   if (closes !== null) {
     out.push("LIST closes:");
     for (const r of closes.rows) {
-      out.push(`  #${r.number} ${r.bucket} ${r.rule}${r.cut ? " (cut)" : ""} source ${r.sourcePr === null ? "-" : `PR #${r.sourcePr}`}`);
+      const head = `  #${r.number} ${r.bucket} ${r.rule}${r.cut ? " (cut)" : ""}`;
+      if (r.origin === null) out.push(`${head} source -`);
+      else out.push(`${head} origin ${r.origin === "pending" ? "UNMEASURED" : r.origin} source ${r.sourcePr === null ? "unnamed" : `PR #${r.sourcePr}`}`);
     }
   }
   if (merged !== null) {

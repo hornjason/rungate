@@ -74,7 +74,7 @@ bun scripts/census-routing.ts          # the `bun test …` line for YOUR diff
 bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
-It reads the diff (#990); its line carries `--timeout` (#4093); `bun scripts/agent-test.ts` reads it.
+It reads the diff (#990); `bun scripts/agent-test.ts` reads it.
 
 | what you did | what to run |
 |---|---|
@@ -82,7 +82,7 @@ It reads the diff (#990); its line carries `--timeout` (#4093); `bun scripts/age
 | added a doc, or edited one containing file:line citations | `test/line-citation-ratchet.test.ts` `test/agents-md-refs.test.ts` |
 | edited any markdown outside test/fixtures/ | `test/prose-self-distance.test.ts` |
 | added or edited CLAUDE.md, AGENTS.md or a .claude/rules/ doc | `test/rule-provenance.test.ts` `test/instruction-surface-budget.test.ts` `test/harness-fixed-point.test.ts` `test/commands-routed.test.ts` |
-| added a test file | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` `test/scratch-paths-unique.test.ts` `test/scratch-cleanup.test.ts` `test/consumer-no-rebuild-delegation.test.ts` `test/ai-review-runner-shell-parity.test.ts` `test/unit/ambiguous-anchor.test.ts` `test/source-census.test.ts` `test/verify-title-check.test.ts` `test/census-routing.test.ts` `test/phase-0-collection-stability.test.ts` |
+| added a test file | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` `test/scratch-paths-unique.test.ts` `test/scratch-cleanup.test.ts` `test/consumer-no-rebuild-delegation.test.ts` `test/ai-review-runner-shell-parity.test.ts` `test/unit/ambiguous-anchor.test.ts` `test/source-census.test.ts` `test/verify-title-check.test.ts` `test/census-routing.test.ts` `test/phase-0-collection-stability.test.ts` `test/checkout-writes-ignored.test.ts` |
 | added a /tmp/rungate- or rungate- scratch name in a test file | `test/phase-0-collection-stability.test.ts` |
 | added a criterion id in test/, lib/, scripts/, gates/ | `test/sc-id-namespace.test.ts` `test/sc-fixture-namespace.test.ts` |
 | added a criterion id in a test file | `test/ticked-sc-cover.test.ts` |

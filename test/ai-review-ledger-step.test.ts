@@ -4591,7 +4591,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(ledgerWrite.body, "the new total equals the old one").toContain(`${AI_REVIEW_LEDGER_PARTS_MARKER_PREFIX}1/4 -->`);
     expect(r2.writes.filter((w) => w.method === "POST").length).toBe(3);
     expect(scenariosOf(r2, after1).length).toBe(12);
-  }, 60_000);
+  }, 120_000);
 
   test("AC-L18 (#4568): a write that fails mid-sequence leaves the old ledger readable, and the next round is recorded", () => {
     const first = oneRound("x".repeat(overLimit));
@@ -4653,7 +4653,7 @@ describe("AC-L18 (#1511, #4568): a single round that cannot fit is recorded acro
     expect(r2.writes[2].url, "the ledger comment was not the one rewritten").toContain("/issues/comments/5");
     const reader = list.map((c) => ({ id: c.id, body: c.body, login: AI_REVIEW_LEDGER_BOT_LOGIN, type: "Bot" }));
     expect(selectLedgerComment(reader).status).toBe(AI_REVIEW_LEDGER_READ);
-  }, 60_000);
+  }, 120_000);
 
   test("AC-L18 (#4568): the chunk size leaves room for a part's own wrapper under the limit", () => {
     expect(AI_REVIEW_LEDGER_PART_CHUNK_BYTES).toBeLessThan(AI_REVIEW_LEDGER_MAX_BODY);

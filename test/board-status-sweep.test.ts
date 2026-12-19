@@ -2341,7 +2341,7 @@ describe("#4336: the sweep places an open issue that is not on the board", () =>
   test("an issue missing from the board is placed and gets its Criteria cell", async () => {
     const added: number[] = [];
     const cells: Array<{ item: string; text: string }> = [];
-    const result = await placeMissingIssues([open(4314, PHASE, "- [ ] serves SC-2760")], ["SC-2760", "SC-1"], {
+    const result = await placeMissingIssues([open(4314, PHASE, "It serves SC-2760")], ["SC-2760", "SC-1"], {
       add: async i => {
         added.push(i.number);
         return `PVTI_${i.number}`;

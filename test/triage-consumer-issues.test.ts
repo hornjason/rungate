@@ -98,7 +98,7 @@ describe("SC-2782: one decider gives a consumer's issue exactly one verdict, the
   });
 
   test("PLACED: it names a placed criterion, and SC-2779's decider names the phase", () => {
-    const t = triageVerdict(consumer(202, "This needs SC-9811 to hold."), ctx());
+    const t = triageVerdict(consumer(202, "Serves SC-9811."), ctx());
     expect(t).toMatchObject({ kind: "PLACED", milestone: P9 });
   });
 
@@ -117,7 +117,7 @@ describe("SC-2782: one decider gives a consumer's issue exactly one verdict, the
     // that does not place it, the shared criterion is what joins the two.
     const unplacing: PlacingFamily = { ...FAMILY, placements: new Map([["SC-9811", "Phase 9"], ["SC-9812", "Phase 10"]]) };
     const named: TriageIssue = { number: 104, title: "Names a criterion", body: "Serves SC-9813.", milestone: P10 };
-    const t = triageVerdict(consumer(205, "Touches SC-9813 too."), ctx({ families: [unplacing], openIssues: [ACTIVE_WORK, named] }));
+    const t = triageVerdict(consumer(205, "Serves SC-9813."), ctx({ families: [unplacing], openIssues: [ACTIVE_WORK, named] }));
     expect(t).toMatchObject({ kind: "OVERLAPS", of: 104, milestone: P10, shared: ["SC-9813"] });
   });
 
@@ -132,12 +132,13 @@ describe("SC-2782: one decider gives a consumer's issue exactly one verdict, the
   });
 
   test("the order is the ADR's: a duplicate that also names a placed criterion is a DUPLICATE", () => {
-    const issue = consumer(208, `${DUP_BODY} It needs SC-9811.`);
+    const issue = consumer(208, `${DUP_BODY} 
+Serves SC-9811.`);
     expect(triageVerdict(issue, ctx()).kind).toBe("DUPLICATE");
   });
 
   test("the order is the ADR's: a placed criterion beats a shared file", () => {
-    const t = triageVerdict(consumer(209, `Needs SC-9811.\n\n${files("lib/engine-b.ts")}`), ctx());
+    const t = triageVerdict(consumer(209, `Serves SC-9811.\n\n${files("lib/engine-b.ts")}`), ctx());
     expect(t).toMatchObject({ kind: "PLACED", milestone: P9 });
   });
 
@@ -178,14 +179,14 @@ describe("SC-2782: one decider gives a consumer's issue exactly one verdict, the
 
   test("a phase with no milestone is REFUSED, never guessed", () => {
     const noP9: PlacingFamily = { ...FAMILY, milestones: new Map([[10, P10]]) };
-    const t = triageVerdict(consumer(211, "Needs SC-9811."), ctx({ families: [noP9] }));
+    const t = triageVerdict(consumer(211, "Serves SC-9811."), ctx({ families: [noP9] }));
     expect(t.kind).toBe("REFUSED");
   });
 
   test("SC-2832: a criterion whose phase milestone is closed is not PLACED into it, and the verdict falls through", () => {
     const closed: PlacingFamily = { ...FAMILY, closedPhases: new Set([9]) };
     // A closed milestone holds no open work, so the fixture has none in P9.
-    const t = triageVerdict(consumer(218, "Needs SC-9811."), ctx({ families: [closed], openIssues: [LATER_WORK, UNPLACED_WORK, ORIGINAL] }));
+    const t = triageVerdict(consumer(218, "Serves SC-9811."), ctx({ families: [closed], openIssues: [LATER_WORK, UNPLACED_WORK, ORIGINAL] }));
     expect(t.kind).not.toBe("PLACED");
     expect(t.kind).not.toBe("REFUSED");
     expect(t).toMatchObject({ kind: "ACTIVE", milestone: P10 });
@@ -239,7 +240,7 @@ function fakeGitHub(over: Partial<TriageGitHub> = {}): { gh: TriageGitHub; wrote
   const issues = [
     { ...ACTIVE_WORK, labels: ["engine"] },
     { ...LATER_WORK, labels: ["engine"] },
-    { ...consumer(300, "Needs SC-9811."), labels: [CONSUMER_LABEL] },
+    { ...consumer(300, "Serves SC-9811."), labels: [CONSUMER_LABEL] },
     { ...consumer(301, DUP_BODY), labels: [CONSUMER_LABEL] },
     { ...consumer(302, "Already triaged."), labels: [CONSUMER_LABEL] },
     { ...ORIGINAL, labels: [] },
@@ -319,7 +320,7 @@ describe("SC-2782: rungate consumer-triage --write gives the verdict with no han
     const again = fakeGitHub({
       openIssues: async () => [
         { ...ACTIVE_WORK, labels: ["engine"] },
-        { ...consumer(300, "Needs SC-9811."), labels: [CONSUMER_LABEL, "engine"] },
+        { ...consumer(300, "Serves SC-9811."), labels: [CONSUMER_LABEL, "engine"] },
       ],
     });
     const r2 = await run(["--write"], again.gh);
@@ -441,7 +442,7 @@ describe("SC-2782: rungate consumer-triage --write gives the verdict with no han
     const { gh, wrote } = fakeGitHub({
       openIssues: async () => [
         { ...ACTIVE_WORK, labels: ["engine"] },
-        { ...consumer(303, "Needs SC-9811.", P9), labels: [CONSUMER_LABEL, "engine"] },
+        { ...consumer(303, "Serves SC-9811.", P9), labels: [CONSUMER_LABEL, "engine"] },
       ],
     });
     const r = await run(["--write"], gh);

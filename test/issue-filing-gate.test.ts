@@ -3070,6 +3070,79 @@ describe("FG-79..FG-89: a filing names the claim it moves", () => {
     );
     expect(SUCCESS_CLAIM_COUNT).toBe(stated.length);
   });
+
+  // #4905: a NO_CLAIM says which tree it read, so a checkout behind origin
+  // is diagnosed from the refusal alone. Planted repositories only (P-055).
+  describe("#4905: NO_CLAIM names the SUCCESS.md it read, that checkout's HEAD, and how far behind origin it is", () => {
+    const claimsDoc = (n: number) =>
+      Array.from({ length: n }, (_, i) => `### Claim ${i + 1} — the dashboard refreshes every account within the hour, ${i + 1}\n\n**How it fails:** a stale row\n`).join("\n");
+
+    /** A checkout with SUCCESS.md at three claims; origin/main (when `ahead`) holds a second commit stating four. */
+    const planted = (ahead: boolean) => {
+      const dir = mkdtempSync(join(tmpdir(), "fg-claim-source-"));
+      const git = (...a: string[]) => {
+        const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { env: { ...process.env } });
+        expect(r.exitCode, a.join(" ")).toBe(0);
+        return new TextDecoder().decode(r.stdout).trim();
+      };
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(dir, "SUCCESS.md"), claimsDoc(3));
+      git("add", ".");
+      git("commit", "-q", "-m", "three claims");
+      const head = git("rev-parse", "--short", "HEAD");
+      if (ahead) {
+        writeFileSync(join(dir, "SUCCESS.md"), claimsDoc(4));
+        git("commit", "-q", "-am", "a fourth claim");
+        git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+        git("reset", "-q", "--hard", "HEAD~1");
+      } else {
+        git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      }
+      return { dir, head };
+    };
+    const refuse = async (dir: string, n: number) => {
+      const cmd = `gh issue create --title "pullRequestCache is never invalidated" --body ${shellQuoted(`\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours. Claim ${n}. ${DECLARED}`)}`;
+      return filingGate(cmd, { projectRoot: dir, readExisting: async () => measuredCorpus([]) });
+    };
+
+    test("a checkout one commit behind origin/main refuses Claim 4 and names path, HEAD and the lag", async () => {
+      const { dir, head } = planted(true);
+      try {
+        const r = await refuse(dir, 4);
+        expect(r.rows[0].refusal).toBe("NO_CLAIM");
+        const reason = r.refusal ?? "";
+        expect(reason, "the path it read").toContain(join(dir, "SUCCESS.md"));
+        expect(reason, "the HEAD it read").toContain(head);
+        expect(reason, "the lag").toContain("HEAD 1 behind origin/main: pull, then retry");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("a checkout level with origin/main names path and HEAD and says nothing about lag", async () => {
+      const { dir, head } = planted(false);
+      try {
+        const r = await refuse(dir, 4);
+        expect(r.rows[0].refusal).toBe("NO_CLAIM");
+        const reason = r.refusal ?? "";
+        expect(reason).toContain(join(dir, "SUCCESS.md"));
+        expect(reason).toContain(head);
+        expect(reason).not.toContain("behind");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("what passes and what refuses does not change: Claim 3 still passes the claim stage on the stale checkout", async () => {
+      const { dir } = planted(true);
+      try {
+        const r = await refuse(dir, 3);
+        expect(r.rows[0].refusal).not.toBe("NO_CLAIM");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
 });
 
 /**
@@ -6058,10 +6131,11 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // waivable and a member removed cannot go unnoticed. Two directions,
     // because membership and non-membership are different claims.
     const unwaivable = Object.keys(UNWAIVABLE_REFUSALS) as ArbiterRefusal[];
-    expect(unwaivable.sort(), "the four that make no claim about a finding").toEqual([
+    expect(unwaivable.sort(), "the five that make no claim about a finding").toEqual([
       "COMMENT_INSTEAD",
       "JASON_ASK_UNVERIFIED",
       "OVER_CAP",
+      "RUNWAY_FOLLOW_UP",
       "UNMEASURED_CAP",
     ]);
     for (const refusal of unwaivable) {
@@ -7955,7 +8029,8 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     const RELEASE_TITLE = "Release 0.8.1: carries the zqxjCriterionProbe fixes since 0.8.0";
 
     test("FG-4573a: a release body naming SC-2813 outside another issue's number is REFUSED, quoting the line it wants", async () => {
-      const v = await run(RELEASE_TITLE, body("Claim 2. This release ships SC-2813 and nothing else."));
+      // #4902: named means a fixed form, here a `Serves` line.
+      const v = await run(RELEASE_TITLE, body("Claim 2. This release ships one thing and nothing else.\nServes SC-2813."));
 
       expect(v.outcome).toBe("REFUSE");
       expect(v.refusal).toBe("MALFORMED");
@@ -10117,5 +10192,122 @@ describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing"
     expect(declaredExemption(`${EXEMPTION_PREFIX} constructor`), "an inherited Object key is no declaration").toBeNull();
     const text = exemptionReason({ reading: "NO_PR", branch: "b" } as never);
     expect(text, "the refusal does not advertise the fourth route to every filer").not.toContain("jason-ask");
+  });
+});
+
+/**
+ * #4890 (lane goal 3, step 3.3; the rungate twin of fleetglass #1929 / #1936): a card whose origin line names a pull request
+ * together with its Follow-ups is a runway card, and under #4815 only a high finding becomes work. FindingArbiter is the gate
+ * every filing passes, so the refusal lives here and not only in a prep script.
+ */
+describe("#4890: a filing whose origin is a pull request's Follow-ups names a high finding or is refused", () => {
+  const allow = async () => measuredCorpus([]);
+  /** An open body quote: each filing below appends its origin lines and closes the quote itself. */
+  const BASE =
+    'gh issue create --title "zqxjSweepBudget abandons a sweep it started" ' +
+    '--body "`zqxjSweepBudget` in lib/zqxj-sweep.ts drops 31 of 44 commands, over 9107 runs. ' +
+    `Claim 4.\n\n${SERVES_NONE}\n\n${FORM_SECTIONS}`;
+  /** The filing with `lines` appended to its body, and a declared exemption, so COMMENT_INSTEAD clears it. */
+  const filing = (lines: string, title?: string) => {
+    const cmd = `${BASE}\n\n${lines}\n${EXEMPTION_PREFIX} out-of-pr-diff"`;
+    return title === undefined ? cmd : cmd.replace("zqxjSweepBudget abandons a sweep it started", title);
+  };
+  const adjudicate = (cmd: string) => adjudicateFiling(filingAttempts(cmd)[0], allow);
+
+  test("CONTROL: the fixture with no origin line is ALLOWED, so each refusal below is the new stage", async () => {
+    const v = await adjudicate(filing("Source: goal 3, step 3.3."));
+    expect(v.refusal).toBeNull();
+    expect(v.outcome).toBe("ALLOW");
+  });
+
+  test.each([
+    ["a Source line: PR's Follow-ups", "Source: PR #902's Follow-ups."],
+    ["a Source line: lists under Follow-ups", "Source: PR #902 lists the gap under Follow-ups."],
+    ["a Source line: follow-up of PR", "Source: follow-up of PR #902."],
+    ["a Source line: follow up spaced, pull request spelled out", "Source: a follow up of pull request #902."],
+    ["a Source line: no space after PR, upper case", "Source: PR#902 FOLLOW-UPS."],
+    ["a bold, listed Source line", "- **Source:** PR #902's Follow-ups."],
+  ])("%s is refused RUNWAY_FOLLOW_UP", async (_name, line) => {
+    const v = await adjudicate(filing(line));
+    expect(v.refusal).toBe("RUNWAY_FOLLOW_UP");
+    expect(v.outcome).toBe("REFUSE");
+  });
+
+  test("the Cannot-be-a-comment line is read as an origin line, after its token", async () => {
+    const cmd = `${BASE}\n\n${EXEMPTION_PREFIX} out-of-pr-diff, and PR #902 lists the gap under Follow-ups."`;
+    expect((await adjudicate(cmd)).refusal).toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test("the title is read where the exemption is read", async () => {
+    const cmd = filing("Source: goal 3, step 3.3.", "Source: PR #902's Follow-ups: zqxjSweepBudget abandons a sweep it started");
+    expect((await adjudicate(cmd)).refusal).toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test("the refusal quotes the sentence, names #4815's route and tells the filer to reword", async () => {
+    const v = await adjudicate(filing("Source: PR #902's Follow-ups."));
+    expect(v.reason).toContain("PR #902's Follow-ups.");
+    expect(v.reason).toContain("Noted");
+    expect(v.reason).toContain("docs/review-notes.md");
+    expect(v.reason).toContain("High:");
+    expect(v.reason).toContain("reword");
+    expect(v.reason).toContain("#4815");
+  });
+
+  test("a High line naming the finding's impact admits it, and only a body line does", async () => {
+    const high = "High: wrong behavior, FindingArbiter admits it at lib/issue-filing-gate.ts when a run files it.";
+    const pass = await adjudicate(filing(`Source: PR #902's Follow-ups.\n${high}`));
+    expect(pass.refusal).toBeNull();
+    expect(pass.outcome).toBe("ALLOW");
+    const inTitle = filing("Source: goal 3, step 3.3.", `Source: PR #902's Follow-ups.\n${high}\nzqxjSweepBudget abandons a sweep`);
+    expect((await adjudicate(inTitle)).refusal, "a High line in the title passes nothing").toBe("RUNWAY_FOLLOW_UP");
+    const british = await adjudicate(filing("Source: PR #902's Follow-ups.\nHigh: wrong behaviour, it admits a low card when a run files it."));
+    expect(british.refusal, "the issue's own spelling passes").toBeNull();
+    const bare = await adjudicate(filing("Source: PR #902's Follow-ups.\nHigh: it matters."));
+    expect(bare.refusal, "a High line naming none of the four impacts passes nothing").toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test.each([
+    ["a goal card", "Source: goal 3, step 3.3."],
+    ["a split successor", "Source: split from PR #902."],
+    ["a pull request mentioned without its Follow-ups", "Source: PR #902 changed other files."],
+    ["two sentences, each naming only one of them", "Source: Nothing here is a follow-up. PR #902 changes other files."],
+  ])("%s is admitted", async (_name, line) => {
+    const v = await adjudicate(filing(line));
+    expect(v.refusal).toBeNull();
+    expect(v.outcome).toBe("ALLOW");
+  });
+
+  test("prose that quotes the label mid-line opens no origin line, and a line outside Source reads as body", async () => {
+    const v = await adjudicate(filing("The Source: label of PR #902's Follow-ups is quoted here, not used.\nNote: PR #902's Follow-ups."));
+    expect(v.refusal).toBeNull();
+  });
+
+  test("Known limit (asaCommandCenter #3043): a negated sentence still refuses, by design", async () => {
+    const v = await adjudicate(filing("Source: PR #902's Follow-ups list other gaps, not the subject."));
+    expect(v.refusal).toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test("no label waives it", () => {
+    expect(waivableRefusal("RUNWAY_FOLLOW_UP")).toBe(false);
+  });
+
+  test("the override label does not carry a runway card past an earlier WAIVABLE refusal (NO_CLAIM first)", async () => {
+    // Claimless, so NO_CLAIM (waivable) is the first refusal and the runway stage never runs; the label must still not post it.
+    const cmd = filing("Source: PR #902's Follow-ups.").replace(" Claim 4.", "");
+    const unlabelled = await adjudicate(cmd);
+    expect(unlabelled.refusal, "control: the earlier stage is the one that fires").toBe("NO_CLAIM");
+    const r = await filingGate(`${cmd} --label ${FILING_OVERRIDE_LABEL}`, {
+      projectRoot: scratch,
+      readExisting: async () => measuredCorpus([]),
+    });
+    expect(r.rows[0].overridden, "the label waived nothing").toBe(false);
+    expect(r.rows[0].emitted, "so nothing reached the tracker").toBe(false);
+    // Control, one axis: the same claimless card without the runway line IS waived (FG-88), so the label is still honoured.
+    const clean = filing("Source: goal 3, step 3.3.").replace(" Claim 4.", "");
+    const ok = await filingGate(`${clean} --label ${FILING_OVERRIDE_LABEL}`, {
+      projectRoot: scratch,
+      readExisting: async () => measuredCorpus([]),
+    });
+    expect(ok.rows[0].overridden, "control: the label still waives a non-runway card").toBe(true);
   });
 });

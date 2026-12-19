@@ -261,6 +261,9 @@ export const UNWAIVABLE_REFUSALS: Partial<Record<ArbiterRefusal, string>> = {
   COMMENT_INSTEAD:
     "It answers a claim about a finding, and this refusal makes none — it reports " +
     "that no declaration was given. Write one of the three, or post the comment.",
+  RUNWAY_FOLLOW_UP:
+    "It answers a claim about a finding, and this refusal makes none — it reports " +
+    "that the card's origin is a pull request's Follow-ups. Name a high finding on a High line, or answer a low one Noted.",
 };
 
 /**
@@ -337,11 +340,19 @@ export function namedClaim(text: string, claims: ClaimReading = OWN_CLAIMS): num
  * - `unreadable`: present and could not be read. Refused — a gate that needs
  *   a read must not fail open when the read does.
  */
-export type ClaimReading =
+export type ClaimReading = (
   | { kind: "claims"; numbers: number[] }
   | { kind: "unwritten" }
   | { kind: "absent" }
-  | { kind: "unreadable" };
+  | { kind: "unreadable" }
+) & {
+  /**
+   * #4905: which tree the reading came from — the SUCCESS.md path, that
+   * checkout's HEAD and, when it lags its origin ref, by how much. Only the
+   * NO_CLAIM refusal text reads it; absent for a caller that did not ask.
+   */
+  source?: string;
+};
 
 /** This repository's own reading, and the absent-file default. */
 const OWN_CLAIMS: ClaimReading = { kind: "absent" };
@@ -385,13 +396,39 @@ export function acceptedAdrClaimNumbers(adrTexts: readonly string[]): number[] {
  * SUCCESS.md states Claim N the ADR adds nothing for N. An absent or
  * unreadable SUCCESS.md keeps its reading.
  */
-export function claimsIn(text: string | null, adrTexts: readonly string[] = []): ClaimReading {
-  if (text === null) return { kind: "absent" };
-  if (text === SUCCESS_UNREADABLE) return { kind: "unreadable" };
-  const own = successClaimNumbers(text);
-  const proposed = acceptedAdrClaimNumbers(adrTexts).filter(n => !own.includes(n));
-  const numbers = [...own, ...proposed].sort((a, b) => a - b);
-  return numbers.length === 0 ? { kind: "unwritten" } : { kind: "claims", numbers };
+export function claimsIn(text: string | null, adrTexts: readonly string[] = [], source?: string): ClaimReading {
+  const reading = ((): ClaimReading => {
+    if (text === null) return { kind: "absent" };
+    if (text === SUCCESS_UNREADABLE) return { kind: "unreadable" };
+    const own = successClaimNumbers(text);
+    const proposed = acceptedAdrClaimNumbers(adrTexts).filter(n => !own.includes(n));
+    const numbers = [...own, ...proposed].sort((a, b) => a - b);
+    return numbers.length === 0 ? { kind: "unwritten" } : { kind: "claims", numbers };
+  })();
+  return source === undefined ? reading : { ...reading, source };
+}
+
+/**
+ * #4905: where a claim reading came from, as one sentence for the NO_CLAIM
+ * refusal: the SUCCESS.md path, the checkout's short HEAD and, when HEAD lags
+ * the origin default branch's LAST-FETCHED ref, how far. Local refs only — no
+ * fetch, no network. A git read that fails drops its part rather than the
+ * sentence: the path is always said.
+ */
+export function claimSourceNote(root: string): string {
+  const git = (...args: string[]): string | null => {
+    const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", timeout: COMMITTED_READ_TIMEOUT_MS });
+    return r.error !== undefined || r.status !== 0 ? null : String(r.stdout ?? "").trim();
+  };
+  const path = join(root, "SUCCESS.md");
+  const head = git("rev-parse", "--short", "HEAD");
+  if (head === null || head === "") return `SUCCESS.md read at ${path} (HEAD unread: not a git checkout)`;
+  const originDefault = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD") ?? "origin/main";
+  const behind = git("rev-list", "--count", `HEAD..${originDefault}`);
+  const lag = behind !== null && /^\d+$/.test(behind) && Number(behind) > 0
+    ? `; HEAD ${behind} behind ${originDefault}: pull, then retry`
+    : "";
+  return `SUCCESS.md read at ${path}, HEAD ${head}${lag}`;
 }
 
 /**
@@ -2965,6 +3002,55 @@ export function declaredExemption(text: string): CommentExemption | null {
   return null;
 }
 
+/**
+ * Runway cards (#4890; the rungate twin of fleetglass #1929, whose classifier at fleetglass PR #1936's 33798d88 this copies,
+ * so a card its prep refuses is a card this gate refuses). The lane goals' rule: a runway card comes from a goal step or a
+ * consumer's milestone, never from a merged pull request's `## Follow-ups`, and under #4815 only a high finding becomes a
+ * card. In one consumer repository's week to 2026-12-19, 21 of its 108 closes were runway cards (that repository's #3116, goal-3.2 count).
+ *
+ * A card names its own origin on two lines: a line-start `Source:` line (bold or a list item allowed) and the
+ * `Cannot be a comment:` exemption line. Only those are read, one sentence at a time. The exemption line counts only when a
+ * token follows its colon, as `declaredExemption` reads it, so prose quoting the label mid-line opens no origin line.
+ * Known limit (that consumer's #3043): a sentence's negation isn't read, so "PR #N's Follow-ups list other gaps, not the
+ * subject" refuses. That fails closed, and the refusal quotes the sentence and says to reword it.
+ */
+const RUNWAY_ORIGIN_LINE = /(?:^[ \t>*_-]*(Source)[*_]*[ \t]*:|cannot\s+be\s+a\s+comment\s*:(?=\s*`?[a-z][a-z-]*))([^\n]*)/gim; // regex-backtracking-ok: `^` under the m flag starts only at line starts and the leading class excludes the literal after it, so the cost is linear (4x input, 4x time, measured)
+/** A sentence naming a pull request, and one naming its Follow-ups (or its issue's Not-in-this-issue list). */
+const RUNWAY_PR_REF = /\b(?:PR|pull request) ?#\d+/i;
+const RUNWAY_FOLLOW_UPS = /\bfollow[- ]?ups?\b|\bnot in this issue\b/i;
+/** A high finding, as #4815 words it: one of its four kinds at the start of a `High:` line, then where real use reaches it. */
+const RUNWAY_HIGH_LINE = /^[ \t>*_-]*High[*_]*[ \t]*:[*_ \t]*(?:(?:an?|the)[ \t]+)?(?:wrong behaviou?r|data loss|security|broken gate)\b[^\n\w]*\w/im; // regex-backtracking-ok: same shape as RUNWAY_ORIGIN_LINE: line-start anchored, the leading class excludes the literal after it
+
+/** The origin line and the sentence on it that names a pull request's Follow-ups as the card's source, or null when none does. */
+export function runwaySource(text: string): { line: "Source" | "Cannot be a comment"; sentence: string } | null {
+  for (const m of text.matchAll(RUNWAY_ORIGIN_LINE)) {
+    for (const s of m[2].split(/(?<=[.!?])\s+/)) {
+      if (RUNWAY_PR_REF.test(s) && RUNWAY_FOLLOW_UPS.test(s)) {
+        return { line: m[1] ? "Source" : "Cannot be a comment", sentence: s.trim() };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The refusal reason for a card whose origin line names a pull request's Follow-ups with no `High:` line, or null.
+ * The origin lines are read from the title and the body (the text `declaredExemption` reads); the High line from the body
+ * only, so a title cannot pass a card.
+ */
+export function runwayFollowUpReason(title: string, body: string): string | null {
+  const src = runwaySource(`${title}\n${body}`);
+  if (src === null || RUNWAY_HIGH_LINE.test(body)) return null;
+  return (
+    `its ${src.line} line names a pull request's Follow-ups as its source ("${src.sentence.slice(0, 200)}"), and a runway ` +
+    `card comes from a goal step or a consumer's milestone, never from a merged pull request's Follow-ups (rungate #4815: ` +
+    `only a high finding becomes work). A low finding is answered Noted onto docs/review-notes.md in its own pull request, ` +
+    `and nothing is filed. A high one passes with a line "High: <wrong behavior, data loss, security or broken gate>, ` +
+    `<where real use reaches it>". A card a goal step sources names that step on its Source line, with no Follow-ups wording: ` +
+    `reword the quoted sentence if it is not the card's source`
+  );
+}
+
 /** The recorded ask a `jason-ask` filing cites, read out of its body (#3881). */
 export interface JasonAskCitation {
   /** `Jason, <YYYY-MM-DD>: "<words>"` — the line the comment must open with. */
@@ -4327,6 +4413,8 @@ export async function adjudicateFiling(
   // declaration too. A half-recipe that still worked would be worse than
   // either.
   if (namedClaim(`${attempt.title}\n${body}`, claims) === null) {
+    // #4905: which tree the claims were read from, so a checkout behind origin is told apart from a gate bug.
+    const read = claims.source === undefined ? "" : ` (${claims.source})`;
     // #2317: say which claims THIS repository states, or why it states none.
     const ask =
       claims.kind === "unwritten"
@@ -4340,7 +4428,7 @@ export async function adjudicateFiling(
       outcome: "REFUSE",
       refusal: "NO_CLAIM",
       reason:
-        `the filing is novel, and names no SUCCESS.md claim — nothing says what it moves. ${ask} Genuine cleanup ` +
+        `the filing is novel, and names no SUCCESS.md claim — nothing says what it moves. ${ask}${read} Genuine cleanup ` +
         `is still postable by a route that is deliberately not spelled in a refusal, and that ` +
         `route is recorded against this run and counted later`,
     };
@@ -4363,7 +4451,8 @@ export async function adjudicateFiling(
   // reason the stage above gives: a duplicate must be refused as DUPLICATE
   // and an UNMEASURED tracker must stay UNMEASURED, because a policy refusal
   // that outranks a reading failure is a reading failure nobody ever sees.
-  // Only an ALLOW reaches here, so this can mask nothing.
+  // Only an ALLOW reaches here, so this can mask nothing. (The #4890 stage below follows it, and
+  // also reads only an ALLOW: add a later stage after that one.)
   //
   // After `NO_CLAIM` rather than before it, which is the one ordering choice
   // here worth defending. Putting it first makes `NO_CLAIM` unreachable for
@@ -4395,6 +4484,16 @@ export async function adjudicateFiling(
         reason: exemptionReason(target),
       };
     }
+  }
+
+  // ── it can be filed. does it come from a pull request's Follow-ups, with no high finding named? (#4890) ──
+  //
+  // LAST among the policy stages and after `COMMENT_INSTEAD`, for the same reason that stage is: only an ALLOW reaches
+  // here, so a duplicate stays DUPLICATE and an unmeasured tracker stays UNMEASURED. It reads a declaration the filing
+  // made about itself (its origin lines), never an inference from its subject.
+  const runway = runwayFollowUpReason(attempt.title, body);
+  if (runway !== null) {
+    return { ...base, outcome: "REFUSE", refusal: "RUNWAY_FOLLOW_UP", reason: runway };
   }
 
   // ── it belongs on the tracker. is it READABLE by the things that read it? ──
@@ -5373,7 +5472,11 @@ export async function filingGate(
   const overrideLabel = filingOverrideLabelFor(() => readFilingOverrideLabel(root));
   // #2317: the claims THIS repository states, read once per command. A
   // consumer names its own claims, not this package's seven.
-  const claims = claimsIn(readSuccessDoc(root), options.readAdrTexts?.() ?? committedAdrTexts(root, anchor()));
+  const claims = claimsIn(
+    readSuccessDoc(root),
+    options.readAdrTexts?.() ?? committedAdrTexts(root, anchor()),
+    claimSourceNote(root),
+  );
   // #3053: the criterion ids THIS checkout's specs state, swept once per
   // command — the same sweep the board's `criteria-named` reads. The origin
   // is read only when a clause names a `--repo`, and at most once.
@@ -5727,8 +5830,13 @@ export async function filingGate(
     // (#4706 adds one stated exception: the origin issue of an open PR with no
     // closing reference, which names that PR as its closer; its row records
     // `exemption: null` and the ALLOW reason says why.)
+    // **The runway reading is a property of the ATTEMPT, so it is asked here too (#4890).** `RUNWAY_FOLLOW_UP` is issued
+    // only when every earlier stage allows, so a runway card that an earlier WAIVABLE stage (DUPLICATE, NO_CLAIM)
+    // refused first would have its label waive that stage and reach the tracker with the runway reading never run.
+    const runwayCard = runwayFollowUpReason(attempt.title, filingFinding(attempt, readBody).body ?? attempt.body) !== null;
     const overrideOf = (v: FilingAdjudication) =>
       labelled &&
+      !runwayCard &&
       v.exemption !== null &&
       waivableRefusal(v.refusal) &&
       (v.outcome === "REFUSE" || (prior !== null && waivableRefusal(prior.refusal)));

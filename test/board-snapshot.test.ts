@@ -2310,12 +2310,12 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
   const FIRST = "the first piece of planned work";
   const SECOND = "the second piece of planned work";
   const namingIssues = [
-    iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9001" }),
+    iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "It serves SC-9001" }),
     iss({
       number: 11,
       title: SECOND,
       milestone: "Fix Phase 1 — the second one",
-      body: "this one serves SC-9003",
+      body: "It serves SC-9003",
       blockedBy: [10],
     }),
   ];
@@ -2596,8 +2596,8 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
    * Issue 10's body names SC-9999, which the fixture spec does not state.
    */
   describe("#3998: an issue the running pull request closes is not in the criteria-named population", () => {
-    const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9999" });
-    const other = iss({ number: 11, title: SECOND, milestone: "Fix Phase 1 — the second one", body: "this one serves SC-9003" });
+    const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "It serves SC-9999" });
+    const other = iss({ number: 11, title: SECOND, milestone: "Fix Phase 1 — the second one", body: "It serves SC-9003" });
     const argvFor = (dir: string, at: string, ...more: string[]) =>
       [at, "--prefix", "Fix", "--repo", "o/n", "--project-root", dir, ...more];
 
@@ -2709,7 +2709,7 @@ describe("the repository-wide populations (SC-2615, SC-2616, SC-2617)", () => {
             :             args[0] === "ls-tree" && args.includes("origin/main") && args.includes("specs/")
               ? { ok: true, code: 0, stdout: "specs/FIXTURE-SPEC.md\n", stderr: "" }
               : base(root)(args);
-          const onMain = iss({ number: 12, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9100" });
+          const onMain = iss({ number: 12, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "It serves SC-9100" });
           const chunks: string[] = [];
           const write = process.stdout.write.bind(process.stdout);
           process.stdout.write = ((c: string) => (chunks.push(c), true)) as typeof process.stdout.write;
@@ -2988,7 +2988,7 @@ describe("#4069: the live closing-references read uses the board credential, not
   test("a pull_request run whose read is refused names the cause and reads UNMEASURED, never 0 of 0", async () => {
     await withSpecsDir(async (dir, at) => {
       writeBoardConfig(dir, BOARD);
-      const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "this one serves SC-9999" });
+      const carrier = iss({ number: 10, title: FIRST, milestone: "Fix Phase 0 — the first one", body: "It serves SC-9999" });
       const { gh } = spy(CONFORMANT_LIVE, {
         issues: [carrier],
         closingThrow: new Error("Resource not accessible by integration"),

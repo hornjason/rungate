@@ -54,11 +54,13 @@ import { describe, expect, test } from "bun:test";
 import {
   criterionIdsIn,
   criteriaNamedBy,
-  declaresOwnCriterion,
+  criterionMentionsOutsideForms,
+  outOfFormLine,
   isReady,
   isUnblocked,
   mirrorRows,
   mirrorText,
+  NAMED_OUTSIDE_FORMS,
   NAMES_NONE,
   NOT_A_SPEC,
   openFrontier,
@@ -224,14 +226,12 @@ describe("SC-2610: every spec contributes, not the one on the command line", () 
       body: "## Criteria this serves\n\nSC-10\n\n## Checklist\n\n- [ ] SC-10 also verify the fixture\n",
     };
     expect(criteriaNamedBy(both, ["SC-10"]), "the served id was dropped by its own checklist line").toEqual(["SC-10"]);
-    // The title is a mention too.
-    expect(criteriaNamedBy({ title: "Fix SC-10's fixture", body: "- [ ] SC-10 done\n" }, ["SC-10"])).toEqual(["SC-10"]);
-    // Per mention, not per line (review of PR #2190): the checkbox accounts
-    // for the id it opens with, and a second mention on that line serves.
+    // #4902: the title is not a fixed form, so it is not read.
+    expect(criteriaNamedBy({ title: "Fix SC-10's fixture", body: "- [ ] SC-10 done\n" }, ["SC-10"])).toEqual([]);
+    // #4902: a checkbox line is outside the fixed forms, so nothing on it is read.
     expect(
       criteriaNamedBy({ title: "x", body: "- [ ] SC-10 verify fix, cross-checked against SC-10 in the spec\n" }, ["SC-10"]),
-      "a second mention on a checkbox line was suppressed with the first",
-    ).toEqual(["SC-10"]);
+    ).toEqual([]);
     // #713's shape: every mention is a declaring checkbox, so the cell stays empty.
     const states = { title: "x", body: "- [ ] SC-1 — a\n- [ ] SC-2 — b\n- [x] SC-1 — again\n" };
     expect(criteriaNamedBy(states, ["SC-1", "SC-2"]), "#713's shape reached the column").toEqual([]);
@@ -258,11 +258,13 @@ describe("SC-2610: every spec contributes, not the one on the command line", () 
     ].join("\n");
     const specIds = ["SC-1", "SC-2", "SC-3", "SC-4", "SC-5"];
     expect(criteriaNamedBy({ title: "A guard drops a heredoc body", body }, specIds)).toEqual([]);
-    // An id nobody declares as a checkbox still counts on a checkbox line.
-    expect(criteriaNamedBy({ title: "x", body: "- [ ] SC-4: turns red when SC-5 is broken" }, specIds)).toEqual(["SC-5"]);
-    // Prose naming the id still counts, beside the checklist, in the body or in the title.
-    expect(criteriaNamedBy({ title: "x", body: `${body}\n\nThis serves SC-1.` }, specIds)).toEqual(["SC-1"]);
-    expect(criteriaNamedBy({ title: "Fix SC-1's fixture", body }, specIds)).toEqual(["SC-1"]);
+    // #4902: a checkbox line is no fixed form, whatever id it names, and the output names it in words.
+    expect(criteriaNamedBy({ title: "x", body: "- [ ] SC-4: turns red when SC-5 is broken" }, specIds)).toEqual([]);
+    expect(criterionMentionsOutsideForms({ title: "x", body }, specIds).map(m => m.line)).toEqual([5, 6, 7, 8]);
+    // A `This serves` sentence is no fixed form either; `Serves` or `It serves` opening a line is.
+    expect(criteriaNamedBy({ title: "x", body: `${body}\n\nThis serves SC-1.` }, specIds)).toEqual([]);
+    expect(criteriaNamedBy({ title: "x", body: `${body}\n\nIt serves SC-1.` }, specIds)).toEqual(["SC-1"]);
+    expect(criteriaNamedBy({ title: "Fix SC-1's fixture", body }, specIds)).toEqual([]);
   });
 
   /**
@@ -625,7 +627,7 @@ describe("SC-2610: every spec contributes, not the one on the command line", () 
    * mutation of either leaves the other holding the case up
    * (`.claude/rules/checks-must-be-able-to-fail.md`).
    *
-   * Found by the AI review of #1679 — `declaresOwnCriterion` interpolated the
+   * Found by the AI review of #1679 — the old checkbox reader interpolated the
    * id raw while its sibling `oneScMentionPattern` escaped it. Today's id
    * grammar contains no metacharacter, so no behavioural case could separate
    * them; what the review saw was the asymmetry.
@@ -639,8 +641,6 @@ describe("SC-2610: every spec contributes, not the one on the command line", () 
     // Unescaped, the `.` matches any character, so `SC-115` satisfies the
     // pattern. The positive case cannot show this — it passes either way —
     // so the NEGATIVE is the half that can fail.
-    expect(declaresOwnCriterion(text, id), "the literal case stopped matching").toBe(true);
-    expect(declaresOwnCriterion("- [ ] SC-115 — something else\n", id)).toBe(false);
     expect(criteriaNamedBy({ title: "x", body: "serves SC-115" }, [id])).toEqual([]);
     // Both sites agree on the same input, which is the property.
     expect(criteriaNamedBy({ title: "x", body: `serves ${id}` }, [id])).toEqual([id]);
@@ -652,16 +652,13 @@ describe("SC-2610: every spec contributes, not the one on the command line", () 
    *
    * `\b` fires on a word-to-non-word transition, so a trailing hyphen counts
    * as a boundary and `SC-1` matches the front of `SC-1-draft`. That is #148,
-   * and `declaresOwnCriterion` reintroduced it one round after the escaping
+   * and the old checkbox reader reintroduced it one round after the escaping
    * half was fixed — found by the AI review of #1679. Both sites now close
    * the id through `idBoundedPattern`, so this asserts the property at both.
    */
   test("an id does not match the front of a LONGER id, at either site", () => {
     const longer = "- [ ] SC-1-draft — a different criterion entirely\n";
-    expect(declaresOwnCriterion(longer, "SC-1"), "SC-1 matched inside SC-1-draft").toBe(false);
-    expect(declaresOwnCriterion(longer, "SC-1-draft"), "the real id stopped matching").toBe(true);
     // The digit case #148 was originally about, at the same site.
-    expect(declaresOwnCriterion("- [ ] SC-15 — another\n", "SC-1")).toBe(false);
     // And the sibling, on the same inputs, so the two cannot drift apart.
     expect(criteriaNamedBy({ title: "x", body: "serves SC-1-draft" }, ["SC-1"])).toEqual([]);
     expect(criteriaNamedBy({ title: "x", body: "serves SC-15" }, ["SC-1"])).toEqual([]);
@@ -729,9 +726,9 @@ describe("#1647: the Criteria column", () => {
   });
 
   describe("criteriaNamedBy asks the question criterion-inventory already asks", () => {
-    test("a title mention counts", () => {
+    test("a title mention is not read (#4902: titles are prose, not a fixed form)", () => {
       expect(criteriaNamedBy({ title: "CRC-B4's jury never runs in CI", body: "" }, SPEC_ORDER)).toEqual(
-        ["CRC-B4"],
+        [],
       );
     });
 
@@ -755,8 +752,8 @@ describe("#1647: the Criteria column", () => {
     test("the order is the spec's, not the order the prose happens to mention them", () => {
       // Two issues serving the same pair must render identically, or the
       // column stops being scannable down a group.
-      const a = criteriaNamedBy({ title: "CRC-N2 then CRC-A4", body: "" }, SPEC_ORDER);
-      const b = criteriaNamedBy({ title: "CRC-A4 then CRC-N2", body: "" }, SPEC_ORDER);
+      const a = criteriaNamedBy({ title: "t", body: "Serves CRC-N2 then CRC-A4" }, SPEC_ORDER);
+      const b = criteriaNamedBy({ title: "t", body: "Serves CRC-A4 then CRC-N2" }, SPEC_ORDER);
       expect(a).toEqual(["CRC-A4", "CRC-N2"]);
       expect(a).toEqual(b);
     });
@@ -769,7 +766,7 @@ describe("#1647: the Criteria column", () => {
   test("mirrorRows pairs each issue with its own cell", () => {
     const rows = mirrorRows(
       [
-        { number: 1, title: "CRC-B3 and CRC-B4", body: "" },
+        { number: 1, title: "t1", body: "Serves CRC-B3 and CRC-B4" },
         { number: 2, title: "nothing", body: "" },
       ],
       SPEC_ORDER,
@@ -784,6 +781,22 @@ describe("#1647: the Criteria column", () => {
     // Against the literal too: the line above compares the row to the same
     // constant the row is built from, so it survives any value of it.
     expect(rows[1]!.text).not.toBe("");
+  });
+
+  test("#4902: a criterion named only outside the fixed forms is not written as serves no criterion", () => {
+    const rows = mirrorRows(
+      [
+        { number: 1, title: "t", body: "Criteria served: CRC-B3" },
+        { number: 2, title: "t", body: "Serves no criterion.\nContext: CRC-B3" },
+        { number: 3, title: "t", body: "Nothing here." },
+      ],
+      SPEC_ORDER,
+    );
+    expect(rows[0]!.text).toBe("criterion named outside a fixed form, not read");
+    expect(rows[0]!.text).not.toBe(NAMES_NONE);
+    expect(NAMED_OUTSIDE_FORMS).not.toMatch(/serves no criterion/i);
+    expect(rows[1]!.text).toBe(NAMES_NONE);
+    expect(rows[2]!.text).toBe(NAMES_NONE);
   });
 });
 
@@ -1005,7 +1018,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       item: { number, milestone: "Zqengine Phase 0", labels: [] as string[], status: "Backlog", title: `t${number}`, body },
       to: "Ready",
     });
-    const cards = [card(1, "serves no criterion"), card(2, "Moves ZQ-1.")];
+    const cards = [card(1, "serves no criterion"), card(2, "Serves ZQ-1.")];
     const held = splitReadyChanges(cards, 2, 0, "Zqengine", null, FOCUS0, null, new Set(["ZQ-1"]));
     expect(held.readyWritable.map(x => x.item.number)).toEqual([2]);
     expect(held.selection.heldNoCriterion).toEqual([1]);
@@ -2111,74 +2124,78 @@ describe("#4185: --write counts the cells it read back, not the cells it planned
   });
 });
 
-// #4631: a release issue's "what this release carries" list names another
-// issue's ids; the board's decider must not read them as this issue's.
-describe("#4631: a release issue is read without other issues' ids", () => {
+
+// #4902: the criterion answer is decided from two fixed forms; every other line that names an id is only listed.
+describe("#4902: an issue's criteria come from fixed forms only", () => {
   const IDS = ["SC-12", "SC-13"];
-  const spellings: [string, string][] = [
+  const issue = (body: string, title = "Something to do") => ({ title, body });
+  // The four spellings #4421, #4427 and #4631 each added a reader for, and two nobody patched.
+  const prose: [string, string][] = [
     ["parenthesised", "- #4300 (SC-12) reads it"],
     ["colon", "- #4300: SC-12 reads it"],
     ["em dash", "- #4300 — SC-12 reads it"],
     ["bare", "- #4300 SC-12 reads it"],
-    ["comma list", "- #4300 (SC-12, SC-13) reads it"],
-    ["slash list", "- #4300: SC-12 / SC-13"],
-    ["ampersand list", "- #4300 SC-12 & SC-13"],
-    ["and list", "- #4300 — SC-12 and SC-13"],
+    ["list", "- #4300 (SC-12, SC-13) reads it"],
+    ["id first, number after (never patched)", "- SC-12 (carried by #4300)"],
+    ["a verb between (never patched)", "- #4300 carries SC-12"],
+    ["a sentence", "This moves SC-12 along."],
+    ["a checkbox naming a sibling", "- [ ] SC-4: at least one SC-12 test turns red."],
   ];
-  const release = (body: string) => ({ title: "Release 7.7.73", body: `Serves no criterion: a release.\n${body}` });
 
-  test("each spelling: the release issue names nothing, a non-release issue still does", () => {
-      for (const [name, line] of spellings) {
-      expect(criteriaNamedBy(release(line), IDS), name).toEqual([]);
-      expect(criterionAnswer(release(line), IDS).names, name).toEqual([]);
-      const other = { title: "Something else", body: line };
-      expect(criteriaNamedBy(other, IDS).length).toBeGreaterThan(0);
-    expect(criterionAnswer(other, IDS).names.length).toBeGreaterThan(0);
+  test("an id outside the fixed forms is read by nobody, on a release issue or any other", () => {
+    for (const [name, line] of prose) {
+      for (const title of ["Release 7.7.73", "Something else"]) {
+        const got = criterionAnswer(issue(`Intro\n${line}`, title), IDS);
+        expect(got.names, `${name} / ${title}`).toEqual([]);
+        expect(got.answered, `${name} / ${title}`).toBe(false);
+      }
     }
   });
 
-  test("an id named anywhere other than after another issue's number is still read", () => {
-    const r = release("- #4300 (SC-12) reads it\nThis release moves SC-13 itself");
-    expect(criteriaNamedBy(r, IDS)).toEqual(["SC-13"]);
-    expect(criterionAnswer(r, IDS).names).toEqual(["SC-13"]);
+  test("each such line is listed with its line number and the ids it names, and decides nothing", () => {
+    for (const [name, line] of prose) {
+      const found = criterionMentionsOutsideForms(issue(`Intro\n${line}`), IDS);
+      expect(found.map(m => m.line), name).toEqual([2]);
+      expect(found[0]!.ids.length, name).toBeGreaterThan(0);
+    }
+    const m = criterionMentionsOutsideForms(issue("Intro\n- #4300 (SC-12) reads it"), IDS)[0]!;
+    expect(outOfFormLine(77, m)).toBe(
+      '#77 line 2 names SC-12 outside a "## Criteria this serves" section or an "It serves" line; it is not read',
+    );
   });
 
-  test("an id on the next line after an issue number is not stripped", () => {
-    expect(criteriaNamedBy(release("- see #4300\nSC-12 is served"), IDS)).toEqual(["SC-12"]);
+  test("the `## Criteria this serves` section is read to the next heading, outside fences", () => {
+    const body = [
+      "## What must become true",
+      "SC-13 is mentioned here, outside the section.",
+      "## Criteria this serves",
+      "",
+      "SC-12",
+      "",
+      "## How we will know",
+      "SC-13 again.",
+    ].join("\n");
+    expect(criteriaNamedBy(issue(body), IDS)).toEqual(["SC-12"]);
+    expect(criterionMentionsOutsideForms(issue(body), IDS).map(m => m.line)).toEqual([2, 8]);
+    // A heading quoted in a fenced block opens nothing, and an id in a fence is code, not a mention.
+    const fenced = "```\n## Criteria this serves\nSC-12\n```\n";
+    expect(criteriaNamedBy(issue(fenced), IDS)).toEqual([]);
+    expect(criterionMentionsOutsideForms(issue(fenced), IDS)).toEqual([]);
+    // The heading in prose at any level.
+    expect(criteriaNamedBy(issue("### Criteria this serves\nSC-13"), IDS)).toEqual(["SC-13"]);
   });
 
-  test("a title that is not `Release <semver>` is read whole", () => {
-    expect(criteriaNamedBy({ title: "Releases: plan", body: "#4300 (SC-12)" }, IDS)).toEqual(["SC-12"]);
-  });
-});
-
-describe("#4631: what the release strip keeps", () => {
-  const rel = (body: string, number?: number) => ({ title: "Release v7.7.73", body, ...(number === undefined ? {} : { number }) });
-
-  test("the release issue's own `#<number> (<id>)` still counts when its number is given", () => {
-    expect(criteriaNamedBy(rel("- #4631 (SC-12)", 4631), ["SC-12"])).toEqual(["SC-12"]);
-    expect(criterionAnswer(rel("- #4631 (SC-12)", 4631), ["SC-12"]).names).toEqual(["SC-12"]);
-    expect(criteriaNamedBy(rel("- #4300 (SC-12)", 4631), ["SC-12"])).toEqual([]);
+  test("a line opening with `It serves` or `Serves` is read, in any letter case; `This serves` is not", () => {
+    for (const line of ["It serves SC-12: why", "Serves SC-12", "serves SC-12 and SC-13", "- Serves SC-12", "> It serves SC-12", "**Serves** SC-12"]) {
+      expect(criteriaNamedBy(issue(line), ["SC-12"]), line).toEqual(["SC-12"]);
+    }
+    for (const line of ["This serves SC-12", "Mentioned, not served: SC-12", "Preserves SC-12", "It does not serve SC-12"]) {
+      expect(criteriaNamedBy(issue(line), ["SC-12"]), line).toEqual([]);
+    }
+    expect(criterionAnswer(issue("Serves no criterion: a chore."), IDS)).toEqual({ names: [], servesNone: true, answered: true });
   });
 
-  test("a hyphenated word before a joiner does not start an id list", () => {
-    expect(criteriaNamedBy(rel("Fixes #4300 follow-up and SC-12 lands here"), ["SC-12"])).toEqual(["SC-12"]);
-    expect(criteriaNamedBy(rel("#4300 re-run & SC-12 itself"), ["SC-12"])).toEqual(["SC-12"]);
-  });
-
-  test("an id with more than one hyphen is stripped whole, beside a one-hyphen id", () => {
-    expect(criteriaNamedBy(rel("- #4300 (SC-12, SC-RG-1)"), ["SC-12", "SC-RG-1"])).toEqual([]);
-  });
-
-  test("an id the caller did not ask about, in the same list, does not end the strip", () => {
-    expect(criteriaNamedBy(rel("- #4300 (SC-12, XX-9)"), ["SC-12"])).toEqual([]);
-    expect(criteriaNamedBy(rel("- #4300 XX-9, SC-12"), ["SC-12"])).toEqual([]);
-    expect(criteriaNamedBy(rel("- #4300 SC-12 and XX-9"), ["SC-12"])).toEqual([]);
-  });
-
-  test("a longer id is not half-stripped: SC-1 does not strip the head of SC-12", () => {
-    expect(criteriaNamedBy(rel("- #4300 SC-12"), ["SC-1", "SC-12"])).toEqual([]);
-    expect(criteriaNamedBy(rel("- #4300 SC-1"), ["SC-1", "SC-12"])).toEqual([]);
-    expect(criteriaNamedBy(rel("This release moves SC-12; #4300 SC-1"), ["SC-1", "SC-12"])).toEqual(["SC-12"]);
+  test("the title is not a fixed form", () => {
+    expect(criteriaNamedBy({ title: "SC-12: do it", body: "nothing" }, IDS)).toEqual([]);
   });
 });

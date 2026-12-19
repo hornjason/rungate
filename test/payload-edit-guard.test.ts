@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { criteriaNamedBy } from "../lib/board-mirror";
 import { UNREADABLE_COMMAND } from "../lib/issue-create-override";
 import { BOARD_WRITE_FLAGS, payloadEditRefusal, payloadPrefix } from "../lib/payload-edit-guard";
 
@@ -421,9 +422,9 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
   const dir = mkdtempSync(join(tmpdir(), "peg-release-"));
   const ISSUES: Record<string, { title: string; body: string }> = {
     "5001": { title: "Release 1.2.3: ship it", body: "Cuts the release. This serves no criterion: a release." },
-    "5002": { title: "Release 1.2.3: ship it", body: "Closes SC-9001 for the release." },
+    "5002": { title: "Release 1.2.3: ship it", body: "Serves SC-9001 for the release." },
     "5003": { title: "Fix the widget", body: "Plain issue." },
-    "5004": { title: "Fix the gadget", body: "Closes SC-9001." },
+    "5004": { title: "Fix the gadget", body: "Serves SC-9001." },
     "5005": { title: "Release 1.2.4: ship it", body: "This serves no criterion: a release." },
   };
   const issueOf = (issue: string) => {
@@ -445,10 +446,9 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
 
   test("an edit leaving the body naming an id it did not name before is refused, quoting step 0", async () => {
     for (const cmd of [
-      `gh issue edit 5001 --body "Cuts the release. Closes SC-9002."`,
-      `gh issue edit 5001 --body-file ${bodyFile("Now names SC-9002")}`,
-      `gh issue edit 5002 -b "Closes SC-9001 and SC-9002."`,
-      `gh issue edit 5001 --title "Release 1.2.3: SC-9002" `,
+      `gh issue edit 5001 --body "Serves SC-9002. Cuts the release."`,
+      `gh issue edit 5001 --body-file ${bodyFile("Cuts the release.\nServes SC-9002")}`,
+      `gh issue edit 5002 -b "Serves SC-9001 and SC-9002."`,
     ]) {
       const r = await release(cmd);
       expect(r, cmd).not.toBeNull();
@@ -461,26 +461,44 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
   test("CONTROL: an edit naming no new id is admitted", async () => {
     expect(await release(`gh issue edit 5001 --body "Reworded. This serves no criterion: a release."`)).toBeNull();
     // An id the body already named is not new.
-    expect(await release(`gh issue edit 5002 --body "Still closes SC-9001, reworded."`)).toBeNull();
+    expect(await release(`gh issue edit 5002 --body "Serves SC-9001 still, reworded."`)).toBeNull();
+    // #4902: a title is not one of the fixed forms, so an id in it is named by nothing.
+    expect(await release(`gh issue edit 5001 --title "Release 1.2.3: SC-9002" `)).toBeNull();
     expect(await release(`gh issue edit 5001 --body-file ${bodyFile("No ids here")}`)).toBeNull();
     // Not a body or title write: nothing to read.
     expect(await release(`gh issue edit 5001 --add-assignee @me`)).toBeNull();
   });
 
-  test("the release issue's own `#<number> (<id>)` counts as naming the id, another issue's does not", async () => {
-    expect(await release(`gh issue edit 5005 --body "Cuts it. #5005 (SC-9002)"`)).toContain("SC-9002");
+  // #4915: the guard reads titles for WHICH issue is a release, and ids by `criteriaNamedBy`, which is
+  // the reader closing-references decides with. A title-only id is named by nothing, so it is admitted;
+  // the guard must give the same answer as that reader for every text, not its own.
+  test("#4915: the guard's answer is criteriaNamedBy's for the same title and body", async () => {
+    const cases: { cmd: string; title: string; body: string }[] = [
+      { cmd: `gh issue edit 5005 --title "Release 1.2.4: SC-9002"`, title: "Release 1.2.4: SC-9002", body: "This serves no criterion: a release." },
+      { cmd: `gh issue edit 5005 --body "Serves SC-9002."`, title: "Release 1.2.4: ship it", body: "Serves SC-9002." },
+      { cmd: `gh issue edit 5005 --body "Cuts it, like SC-9002 does."`, title: "Release 1.2.4: ship it", body: "Cuts it, like SC-9002 does." },
+    ];
+    for (const c of cases) {
+      const named = criteriaNamedBy({ title: c.title, body: c.body, number: 5005 }, ["SC-9001", "SC-9002"]).length > 0;
+      expect(await release(c.cmd) !== null, c.cmd).toBe(named);
+    }
+  });
+
+  test("#4902: an id after an issue's number in prose is named by nothing; on a `Serves` line it is named", async () => {
+    expect(await release(`gh issue edit 5005 --body "Cuts it. #5005 (SC-9002)"`)).toBeNull();
     expect(await release(`gh issue edit 5005 --body "Cuts it. #4300 (SC-9002)"`)).toBeNull();
+    expect(await release(`gh issue edit 5005 --body "Serves #5005 (SC-9002)"`)).toContain("SC-9002");
   });
 
   test("CONTROL: an issue whose title is not a release is read as before", async () => {
-    expect(await release(`gh issue edit 5003 --body "Closes SC-9002."`)).toBeNull();
+    expect(await release(`gh issue edit 5003 --body "Serves SC-9002."`)).toBeNull();
     // A title edit that makes it a release is read by its new title.
-    expect(await release(`gh issue edit 5003 --title "Release 2.0.0: x" --body "Closes SC-9002."`)).not.toBeNull();
+    expect(await release(`gh issue edit 5003 --title "Release 2.0.0: x" --body "Serves SC-9002."`)).not.toBeNull();
   });
 
   test("a retitle does not hide the edit: either title being a release reads it (review of #4584)", async () => {
     // Retitled away from a release while adding an id.
-    expect(await release(`gh issue edit 5001 --title "Prep" --body "Closes SC-9002"`)).not.toBeNull();
+    expect(await release(`gh issue edit 5001 --title "Prep" --body "Serves SC-9002"`)).not.toBeNull();
     // Retitled into a release that already names an id: every id it names is new to a release.
     expect(await release(`gh issue edit 5004 --title "Release 3.0.0: gadget"`)).toContain("SC-9001");
     // CONTROL: a retitle of a non-release that stays one is read as before.
@@ -490,8 +508,8 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
   test("a tree with no payload declaration still reads a release issue (review of #4584)", async () => {
     const noPayload = (command: string) =>
       payloadEditRefusal(command, { prefix: null, issueOf, criterionIds: ["SC-9001", "SC-9002"] });
-    expect(await noPayload(`gh issue edit 5001 --body "Closes SC-9002."`)).not.toBeNull();
-    expect(await noPayload(`gh issue edit 5003 --body "Closes SC-9002."`)).toBeNull();
+    expect(await noPayload(`gh issue edit 5001 --body "Serves SC-9002."`)).not.toBeNull();
+    expect(await noPayload(`gh issue edit 5003 --body "Serves SC-9002."`)).toBeNull();
   });
 
   test("a body it cannot read is refused for a release issue, not allowed", async () => {

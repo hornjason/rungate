@@ -212,6 +212,8 @@ import { join } from "path";
 import {
   AI_REVIEW_CONVENTIONS_FILE,
   AI_REVIEW_CONVENTIONS_FILE_PATTERN,
+  AI_REVIEW_COMPLETE_THE_CLASS_HEADING,
+  AI_REVIEW_COMPLETE_THE_CLASS_SECTION,
   AI_REVIEW_CONVENTIONS_TITLE,
   AI_REVIEW_EXECUTION_FILE_VAR,
   AI_REVIEW_EXECUTION_LIST_VAR,
@@ -1135,39 +1137,41 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     const s = rootCauseSection();
     expect(s).toMatch(/does the diff reach that line, or only the place where it surfaced\?/i);
     expect(s).toMatch(/guard added at the point of observation/i);
-    // The earlier paragraph's own severity must agree with the severity rule.
-    expect(s).toMatch(/a `high` one when the producer is still reachable by\s+another caller/i);
+    // The earlier paragraph defers its severity to the rule, so the two cannot disagree (#4907).
+    expect(s).toMatch(/is a finding, ranked by THE SEVERITY RULE below/i);
+    expect(s).not.toMatch(/a `high` one when the producer is still reachable by\s+another caller/i);
     // An anchor outside the changed files is demoted to Pre-existing and never blocks.
-    expect(s).toMatch(/a finding that cites a\s+file the diff does not change is demoted to pre-existing and cannot block, so\s+anchor it at the producer's line, not at a caller's, when the producer's file\s+is among the changed files/i);
-    expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
+    expect(s).toMatch(/a finding that cites a\s+file the diff does not change is demoted to pre-existing and cannot block, so\s+anchor a `high` one at the producer's line, not at a caller's, when the\s+producer's file is among the changed files/i);
+    expect(s).toMatch(/anchor it at the\s+guard the diff added and name the producer's file and line/i);
   });
 
-  test("R-7: the severity rule restates REVIEW.md, with no breakage gate, and anchors off-diff findings at the added guard (#3102)", () => {
+  test("R-7: the severity rule's gate is the named path, as REVIEW.md:217-218 and :236-238 say (#3102, #4907)", () => {
     const s = rootCauseSection();
-    expect(s).toMatch(/another caller still reaches it, the\s+finding is `high`, never `medium`/i);
-    // A breakage gate in any wording is excluded: REVIEW.md grades on reachability alone.
-    expect(s).not.toMatch(/name the input that breaks|only when you can|there is no `high`/i);
-    expect(s).toMatch(/a finding that cites a\s+file the diff does not change is demoted to pre-existing and cannot block, so\s+anchor it at the producer's line, not at a caller's, when the producer's file\s+is among the changed files/i);
-    expect(s).toMatch(/anchor it at the guard the diff\s+added, still `high`/i);
+    // REVIEW.md (#4815): "when you cannot name the real input that reaches it, it is not `high`".
+    // The rule's `high` is gated on the finding naming the other path and its input.
+    expect(s).toMatch(/is `high` only when the diff\s+leaves the wrong behaviour live on another path that real use reaches/i);
+    expect(s).toMatch(/names that path: the other caller, its file and line, and the input\s+that still gets the wrong result/i);
+    // The old unconditional rank is gone: shape alone no longer makes it `high`.
+    expect(s).not.toMatch(/never `medium`/i);
+    expect(s).toMatch(/a finding that cites a\s+file the diff does not change is demoted to pre-existing and cannot block, so\s+anchor a `high` one at the producer's line, not at a caller's, when the\s+producer's file is among the changed files/i);
   });
 
   test("R-4: a fix that is silent about its own cause is a finding", () => {
     expect(rootCauseSection()).toMatch(/silent about its own cause is (a|the) finding/i);
   });
 
-  test("R-6: a guarded caller over an untouched producer is `high`, anchored at the producer, naming both (#3102)", () => {
+  test("R-6: a guarded caller over an untouched producer is `high` only on a named live path, else `medium` naming the producer (#3102, #4907)", () => {
     // #3093 and #3095 graded this `medium` as "the second caller lacks a
     // fallback"; #3091 blocked at `high` but anchored on the second caller.
-    // The paragraph already said `high` once, mid-sentence, and the reviewer
-    // did not apply it. So the rule gets its own clause, with all four parts.
+    // The paragraph once said `high` mid-sentence, and the reviewer
+    // did not apply it. So the rule gets its own clause; since #4907 it ranks by the path named.
     const s = rootCauseSection();
     expect(s).toMatch(/severity rule/i);
-    expect(s).toMatch(/guards one caller/i);
+    expect(s).toMatch(/guards one\s+caller/i);
     expect(s).toMatch(/producer is untouched/i);
-    expect(s).toMatch(/another caller still reaches it/i);
-    expect(s).toMatch(/the finding is `high`, never `medium`/i);
-    expect(s).toMatch(/anchor it at the producer's line, not at a\s+caller's/i);
-    expect(s).toMatch(/name the producer and the caller that still reads it/i);
+    expect(s).toMatch(/the other caller, its file and line/i);
+    expect(s).toMatch(/the finding is `medium` and names the producer/i);
+    expect(s).toMatch(/not at a caller's/i);
   });
 
   test("R-5: the COMMITTED workflow carries the question, not only the generator", () => {
@@ -1180,5 +1184,42 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(flat(committed), "the committed prompt does not carry the whole root-cause section").toContain(
       flat(AI_REVIEW_ROOT_CAUSE_SECTION),
     );
+  });
+});
+
+describe("#4930: the prompt asks for the whole class in the round that first sees it", () => {
+  const prompt = buildReviewPrompt();
+  const flat = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+  test("C-1: the section starts at its heading and the prompt prints it whole, after the root-cause section", () => {
+    expect(AI_REVIEW_COMPLETE_THE_CLASS_SECTION.startsWith(AI_REVIEW_COMPLETE_THE_CLASS_HEADING)).toBe(true);
+    expect(prompt).toContain(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(prompt.indexOf(AI_REVIEW_COMPLETE_THE_CLASS_SECTION)).toBeGreaterThan(
+      prompt.indexOf(AI_REVIEW_ROOT_CAUSE_SECTION),
+    );
+  });
+
+  test("C-2: it asks for every misread input of a new reader, in the same finding", () => {
+    const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(s).toMatch(/adds or changes code that reads text or source/i);
+    expect(s).toMatch(/a parser, a regex or token reader, a census/i);
+    expect(s).toMatch(/name in that same finding every other input shape its callers can pass that it misreads too/i);
+  });
+
+  test("C-3: it asks for every reader of a changed value", () => {
+    const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(s).toMatch(/a value the diff changes is read elsewhere, name every reader of it in that finding, each with its file and line/i);
+  });
+
+  test("C-4: it changes no severity", () => {
+    const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(s).toMatch(/changes no severity/i);
+    expect(s).not.toMatch(/\b(high|medium|low)\b/i);
+  });
+
+  test("C-5: the COMMITTED workflow carries the whole section in both prompt copies", () => {
+    const committed = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
+    const copies = flat(committed).split(flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION)).length - 1;
+    expect(copies, "the committed workflow does not carry the completeness section in both prompt copies").toBe(2);
   });
 });

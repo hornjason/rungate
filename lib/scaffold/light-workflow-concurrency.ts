@@ -19,15 +19,17 @@
  *     ever build that commit.
  *
  * The name prefix keeps one workflow's group from being another's.
- * ai-review.yml and ai-review-unmeasured.yml carry no such block: a cancelled
- * review round is spent budget.
+ * ai-review.yml and ai-review-unmeasured.yml carry the `cancelInProgress:
+ * false` form (#4897): a started review round is spent budget, so only a run
+ * still queued is replaced. board-flow.yml and board-intake.yml carry no group:
+ * each run acts on its triggering payload, so a replaced run is a write lost.
  *
  * This module imports nothing, so the workflow modules that use it stay
  * importable on their own.
  */
 
 /** What identifies "the same pull request" for the trigger a workflow listens on. */
-export type LightWorkflowPrKey = "pull_request" | "pull_request_target" | "none";
+export type LightWorkflowPrKey = "pull_request" | "pull_request_target" | "workflow_run" | "none";
 
 export interface LightWorkflowConcurrencyOptions {
   /** The workflow's group prefix. */
@@ -36,9 +38,20 @@ export interface LightWorkflowConcurrencyOptions {
    * `pull_request`: group a PR run by `github.ref` (`refs/pull/<n>/merge`).
    * `pull_request_target`: its `github.ref` is the BASE branch, shared by every
    * PR, so group by the PR number instead. `none`: the workflow has no PR
-   * trigger and every run keys on its sha.
+   * trigger and every run keys on its sha. `workflow_run`: every run keys on
+   * the head sha of the run that just finished (`github.event.workflow_run.head_sha`),
+   * so one head has one group and a second head never shares it (#4897).
    */
   pr: LightWorkflowPrKey;
+  /**
+   * Default `true`: a newer run cancels the older one, running or queued.
+   * `false` (#4897): a newer run replaces only a QUEUED run in the group and
+   * never one that has started. GitHub keeps one running and one pending
+   * run per group, and a third arrival evicts the pending one whatever this
+   * flag says (see test/ci-concurrency.test.ts, #952). Used where a started run
+   * is spent work (an AI review round) or must finish (a ledger write).
+   */
+  cancelInProgress?: boolean;
   /**
    * Put the event name in a non-PR group. For a workflow whose push, schedule
    * and dispatch runs do different work on the same commit, so one cannot
@@ -54,9 +67,15 @@ export function lightWorkflowConcurrency(opts: LightWorkflowConcurrencyOptions):
       ? "${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
       : opts.pr === "pull_request_target"
         ? "${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.sha }}"
-        : own;
-  const why =
-    opts.pr === "none"
+        : opts.pr === "workflow_run"
+          ? "${{ github.event.workflow_run.head_sha }}"
+          : own;
+  const cancel = opts.cancelInProgress ?? true;
+  const why = !cancel
+    ? opts.pr === "workflow_run"
+      ? "# At most one run per head commit WAITS: a run that arrives while another for\n# the same head is queued replaces it, and a run that has started is never\n# cancelled (#4897). Safe only because each run reads every round of the pull\n# request, so the newest run covers the rounds of the one it replaced."
+      : "# A newer push to a pull request replaces a run still QUEUED for an older head,\n# and never one that has started: a started review round is spent budget\n# (#4897). Every other run (push, merge queue, dispatch) keys on its own\n# commit, so nothing but a re-run of that same commit can replace it (ci.yml's group, #937 and #952)."
+    : opts.pr === "none"
       ? "# Every run keys on its own commit, so nothing else can cancel it (#4849; ci.yml's\n# group, #937 and #952). A re-run of the same event on a commit supersedes the older one."
       : opts.pr === "pull_request_target"
         ? "# A second close of the same pull request supersedes the older reading; a run for\n# any other event keys on its own commit (#4849; ci.yml's group, #937 and #952)."
@@ -64,6 +83,6 @@ export function lightWorkflowConcurrency(opts: LightWorkflowConcurrencyOptions):
   return `${why}
 concurrency:
   group: ${opts.name}-${key}
-  cancel-in-progress: true
+  cancel-in-progress: ${cancel}
 `;
 }

@@ -47,7 +47,7 @@ import { existsSync, readFileSync } from "fs";
 import { join, resolve, sep } from "path";
 import { writeSpec, type SpecWriteResult } from "./write-spec";
 
-import { NAMES_NONE, answerableIds, criteriaNamedBy, criterionAnswer, specCriteriaIn } from "./board-mirror";
+import { NAMES_NONE, answerableIds, criteriaNamedBy, criterionAnswer, criterionMentionsOutsideForms, outOfFormLine, specCriteriaIn } from "./board-mirror";
 import { allocateScNumber, formatSCLine } from "./create-sc";
 import { ISSUE_SECTIONS, headingFor, headingOccurrencesOf } from "./issue-shape";
 import { fenceOpening, readFences } from "./markdown-fence";
@@ -375,6 +375,18 @@ export function promotionViolations(input: PromotionInput): PromotionViolation[]
       why:
         `#${input.issue.number} already names ${alreadyServes.join(", ")}, so promoting it ` +
         "would give one piece of work two criteria and make both of them partly true",
+    });
+  }
+  // #4915: `criteriaNamedBy` reads the fixed forms only (#4902), so a criterion named in a sentence is
+  // not "served" by that reader. The refusal exists to stop one piece of work getting two criteria, so
+  // a mention outside the forms refuses too, and says which line: it is named, never read as service.
+  const outside = criterionMentionsOutsideForms(input.issue, allIds);
+  if (alreadyServes.length === 0 && outside.length > 0) {
+    out.push({
+      refusal: "ALREADY_SERVES",
+      why:
+        `${outside.map(m => outOfFormLine(input.issue.number, m)).join("; ")}, so promoting it ` +
+        "could give one piece of work two criteria; move that line to a fixed form or take the id out, then promote",
     });
   }
 
@@ -1121,7 +1133,8 @@ export function declineViolations(input: DeclineInput): DeclineViolation[] {
   // Same decider again, pointed at the text about to be written. A reason
   // mentioning an id puts that id in the cell the moment this is appended,
   // so the declaration would contradict itself in the bytes it is made of.
-  const namedByWhy = criteriaNamedBy({ title: "", body: input.why }, allIds);
+  // #4902: read as it will be written (under the criteria heading), since only fixed forms are read.
+  const namedByWhy = criteriaNamedBy({ title: "", body: bodyWithDecline("", input.why) }, allIds);
   if (namedByWhy.length > 0) {
     out.push({
       refusal: "WHY_NAMES_CRITERION",

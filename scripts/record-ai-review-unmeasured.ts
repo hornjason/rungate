@@ -156,9 +156,10 @@ function gh(args: string[], maxBuffer = 256 * 1024 * 1024) {
  *
  *  - `gh` exited non-zero — the reading could not be taken. An ERROR, so the
  *    job goes red rather than reporting a clean pass over nothing.
- *  - `gh` exited zero and listed nothing — the commit is genuinely on no open
- *    pull request, which is every `merge_group` run and every push to the
- *    default branch. An empty list, and the caller's `TOTAL` says so.
+ *  - `gh` exited zero and listed nothing — the commit is on no pull request,
+ *    which is a `merge_group` run's commit. A push to the default branch is
+ *    NOT such a case: the endpoint lists the merged pull request, so a squash
+ *    sha resolves to it (run 50466831532, 2026-12-19; #4897). An empty list, and the caller's `TOTAL` says so.
  */
 function resolvePullRequests(args: Args): number[] | { error: string } {
   if (args.prs.length > 0) return args.prs;

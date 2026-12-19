@@ -1,0 +1,21 @@
+{
+  "claims": [
+    {
+      "owner": "w/4897-nuc-w393",
+      "paths": [
+        "lib/scaffold/ai-review-unmeasured-workflow.ts",
+        "lib/scaffold/board-flow-workflow.ts",
+        "lib/scaffold/board-intake-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/light-workflow-concurrency.ts",
+        ".github/workflows/ai-review-unmeasured.yml",
+        ".github/workflows/ai-review.yml",
+        ".github/workflows/board-flow.yml",
+        ".github/workflows/board-intake.yml",
+        "test/ci-concurrency.test.ts"
+      ],
+      "issue": 4897
+    }
+  ]
+}

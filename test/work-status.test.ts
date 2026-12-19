@@ -2277,7 +2277,7 @@ describe("mergedCriterionLines — a merge whose box is unticked reads as work t
     closes,
     closesTruncated,
   });
-  const served = pr(10, [{ number: 100, title: "serve SC-2", body: "Criterion: SC-2" }]);
+  const served = pr(10, [{ number: 100, title: "serve SC-2", body: "Serves SC-2" }]);
 
   test("a merge serving an unticked criterion is named, with the command that ticks it", () => {
     const lines = mergedCriterionLines([served], criteria, 24);
@@ -2287,7 +2287,7 @@ describe("mergedCriterionLines — a merge whose box is unticked reads as work t
   });
 
   test("a ticked criterion is counted, not listed as owed", () => {
-    const lines = mergedCriterionLines([pr(11, [{ number: 101, title: "serve SC-1", body: "Criterion: SC-1" }])], criteria, 24);
+    const lines = mergedCriterionLines([pr(11, [{ number: 101, title: "serve SC-1", body: "Serves SC-1" }])], criteria, 24);
     expect(lines[0]).toContain("0 reading(s) name a criterion whose box is still UNTICKED");
     expect(lines[0]).toContain("1 not owed a tick");
     expect(lines).toHaveLength(1);
@@ -2326,7 +2326,7 @@ describe("mergedCriterionLines — a merge whose box is unticked reads as work t
 describe("mergedCriterionReadings — an id outside the owed list is 'not owed', never 'ticked' (#4426)", () => {
   test("a collided or retired id the sweep answers to but does not owe reads NOT OWED", () => {
     const rows = mergedCriterionReadings(
-      [{ number: 20, title: "p", closesTruncated: false, closes: [{ number: 200, title: "t", body: "Criterion: SC-9" }] }],
+      [{ number: 20, title: "p", closesTruncated: false, closes: [{ number: 200, title: "t", body: "Serves SC-9" }] }],
       { ids: ["SC-9"], unticked: [] },
     );
     expect(rows.map(r => [r.kind, r.criterion])).toEqual([["NOT OWED", "SC-9"]]);

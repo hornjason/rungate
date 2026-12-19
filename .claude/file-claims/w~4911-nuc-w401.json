@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4911-nuc-w401",
+      "paths": [
+        "test/test-timeout-layering.test.ts",
+        ".claude/test-timeout-layering-baseline.json"
+      ],
+      "issue": 4911
+    }
+  ]
+}

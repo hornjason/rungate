@@ -18,8 +18,9 @@
  *     --word Fixed|Wrong|Intentional|Unimportant|Noted --reason "<text>"
  *
  * `--sync-notes` (#4832) rebuilds the notes list from the merged pull requests' `Noted` replies, which are the
- * record: a Noted reply posted after a PR's last push never rides a push, so the line the reply tool wrote
- * into the working tree is lost when the PR merges. It reads the replies (of one PR, or of every PR whose
+ * record: a Noted reply posted after a PR's last push never rides a push, so a line the reply tool wrote
+ * into the working tree would be lost when the PR merges, and one it wrote before a push dirtied the worktree and failed
+ * the line-citation ratchet; the reply tool therefore writes no line (#4922). It reads the replies (of one PR, or of every PR whose
  * review comments changed since a date), keeps those on a merged PR, and appends each one the list lacks to
  * docs/review-notes.md in the checkout. A line it adds reaches main only in a commit: it says so.
  *
@@ -124,7 +125,7 @@ export const REPLY_REFUSED = 1;
 
 const WORDS = ["Fixed", "Wrong", "Intentional", "Unimportant", "Noted"] as const;
 
-/** #4815: the notes list a `Noted` reply appends one line to. */
+/** #4815: the notes list `--sync-notes` appends a merged PR's `Noted` replies to (a Noted reply itself writes nothing, #4922). */
 export const REVIEW_NOTES_PATH = "docs/review-notes.md";
 
 /** Appends `line` to the notes list under `root`, creating it; false when that exact line is already there. */
@@ -398,7 +399,8 @@ const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
 const PLAIN_FORM =
   "To answer one finding of a shared thread, add --key <position|digest> to any word: `--thread <id> --word Fixed --key <position|digest> --reason <text>` " +
   "posts `Fixed (finding <digest>): <text>`; without --key a plain reply answers every finding on the thread. " +
-  "A finding split into its own issue is `--split <N> --word Intentional --key <position|digest>`, the only form the split gate demotes.";
+  "A finding split into its own issue is `--split <N> --word Intentional --key <position|digest>`, the only form the split gate demotes. " +
+  "Post one finding per reply, each naming its own file:line: a split segment that names a digest and no file:line of its own demotes nothing (#4903).";
 
 /** The reply's body: `<Word>: <reason>` (`<Word> (finding <digest>): <reason>` for a keyed one, #4857), then the population line when given. */
 export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, digest?: string): string {
@@ -1100,15 +1102,6 @@ export function main(argv: string[]): number {
     return refuse("the reply does not state a population the status accepts");
   }
 
-  // #4815: a Noted reply writes a line into the checkout's notes list, so the checkout is found BEFORE the post:
-  // a refusal after it would leave the thread answered, and a retry says "owes no reply" and writes no note.
-  let notesRoot: string | null = null;
-  if (args.word === "Noted") {
-    const at = checkoutOf(args.repo);
-    if ("refusal" in at) return refuse(`${at.refusal}. A Noted reply writes ${REVIEW_NOTES_PATH} there, so nothing is posted.`);
-    notesRoot = at.root;
-  }
-
   const post = gh(["api", "graphql", "-f", `query=${POST_REPLY_MUTATION}`, "-f", `id=${args.thread}`, "-f", `body=${body}`]);
   if (post.status !== 0) return refuse(`could not post the reply, nothing was posted: ${(post.stderr ?? "").trim()}`);
 
@@ -1138,13 +1131,12 @@ export function main(argv: string[]): number {
   } else {
     console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
   }
-  if (notesRoot !== null) {
-    // #4815: the reply is posted and read back; the notes-list line is the one thing left.
-    const t = reread.threads.find(x => x.id === args.thread) ?? read.threads[target.index]!;
-    const written = appendReviewNote(notesRoot, reviewNoteLine(args.pr, t.path ?? null, t.line ?? null, args.reason));
+  if (args.word === "Noted") {
+    // #4922: the reply on the PR is the record, and `--sync-notes` rebuilds the list from it once the PR has merged.
+    // A line written into this worktree dirtied it (a stash of the file is refused) and, committed, failed the line-citation ratchet.
     console.log(
-      `ai-review-reply: ${written ? "added a line to" : "already on"} ${REVIEW_NOTES_PATH}. It files no issue and adds no Follow-ups line; ` +
-        "never push only for it: a PR that merges with no later push does not carry it, and `--sync-notes` puts it back from the merged PR's reply.",
+      `ai-review-reply: the Noted reply is the record; it writes nothing into ${REVIEW_NOTES_PATH}. It files no issue and adds no Follow-ups line; ` +
+        "`--sync-notes` puts the line on the list from the merged PR's reply.",
     );
   }
   return 0;

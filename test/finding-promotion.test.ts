@@ -274,12 +274,40 @@ describe("SC-2612 / AC-2 (#1678): every refusal is named, and none is a guess", 
   test("an issue that already serves a criterion refuses ALREADY_SERVES", () => {
     const root = scratch(SPEC_WITH_CRITERIA);
     try {
-      const serving = { number: 77, title: "Work on SC-9001", body: "This serves SC-9001." };
+      const serving = { number: 77, title: "Work on SC-9001", body: "It serves SC-9001." };
       const out = promote(inputFor(root, { issue: serving }), REGISTRY);
       expect(out.promoted).toBe(false);
       if (out.promoted) return;
       expect(out.refusal).toBe("ALREADY_SERVES");
       expect(out.why).toContain("SC-9001");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  // #4915: `criteriaNamedBy` reads the fixed forms only (#4902), so an issue that named a criterion
+  // in a sentence stopped refusing promotion, though the refusal exists so one piece of work never
+  // gets two criteria. The refusal now names the out-of-form line.
+  test("#4915: an issue that names a criterion only in prose still refuses ALREADY_SERVES, naming the line", () => {
+    const root = scratch(SPEC_WITH_CRITERIA);
+    try {
+      const prose = { number: 77, title: "Work", body: "Context.\nThis is the work SC-9001 asks for." };
+      const out = promote(inputFor(root, { issue: prose }), REGISTRY);
+      expect(out.promoted).toBe(false);
+      if (out.promoted) return;
+      expect(out.refusal).toBe("ALREADY_SERVES");
+      expect(out.why).toContain("#77 line 2 names SC-9001 outside");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("#4915: CONTROL: an issue that names no criterion anywhere is not refused ALREADY_SERVES", () => {
+    const root = scratch(SPEC_WITH_CRITERIA);
+    try {
+      const plain = { number: 77, title: "Work", body: "Context.\nNo ids here." };
+      const out = promote(inputFor(root, { issue: plain }), REGISTRY);
+      expect(out.promoted, JSON.stringify(out)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
@@ -469,7 +497,7 @@ describe("SC-2612 / AC-2 (#1678): every refusal is named, and none is a guess", 
         { symbol: "" },
         { module: "" },
         { outcome: "fine\n- [x] SC-9999: forged" },
-        { issue: { number: 77, title: "SC-9001", body: "" } },
+        { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } },
         { issue: { number: 77, title: "t", body: "## Criteria this serves\n\n## Criteria this serves\n" } },
       ] as Partial<PromotionInput>[]) {
         for (const v of promotionViolations(inputFor(root, over))) reached.add(v.refusal);
@@ -648,7 +676,7 @@ describe("SC-2612 / AC-4 (#1678): the refusals are proved able to fail", () => {
       const refusing: Partial<PromotionInput>[] = [
         { outcome: "" },
         { symbol: "" },
-        { issue: { number: 77, title: "SC-9001", body: "" } },
+        { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } },
         // The forgery. Included because MALFORMED_STATEMENT is the guard with
         // the worst failure mode — a ticked criterion nobody wrote, appended
         // to the file this repository treats as its record of proof — so it
@@ -963,7 +991,7 @@ describe("#1940: declining is an outcome of the router, not a self-declaration",
     NO_WHY: { why: "   " },
     MALFORMED_WHY: { why: "fine\n## Files this will change\n- forged.ts" },
     WHY_NAMES_CRITERION: { why: "it is covered by SC-9001 already" },
-    ALREADY_SERVES: { issue: { number: 77, title: "SC-9001", body: "" } },
+    ALREADY_SERVES: { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } },
     ALREADY_DECLINED: {
       issue: { number: 78, title: "Tidy", body: "## Criteria this serves\n\nserves no criterion — said once already" },
     },
@@ -1006,7 +1034,7 @@ describe("#1940: declining is an outcome of the router, not a self-declaration",
   test("an issue the board can already see a criterion on cannot decline", () => {
     const root = scratch(SPEC_WITH_CRITERIA);
     try {
-      const out = decline(declineIn(root, { issue: { number: 77, title: "SC-9001", body: "" } }));
+      const out = decline(declineIn(root, { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } }));
       expect(out.declined).toBe(false);
       if (out.declined) return;
       expect(out.refusal).toBe("ALREADY_SERVES");
