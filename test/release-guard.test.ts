@@ -2111,6 +2111,59 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
 });
 
 /**
+ * #4931: `one-process-suite.yml` runs the rehearsal's one-process suite on each
+ * push to main and by dispatch. It shares the rehearsal's write guard (every
+ * entry of WRITE_PATHS) except the trigger rule, which stays the rehearsal's alone.
+ */
+const ONE_PROCESS = join(ROOT, ".github", "workflows", "one-process-suite.yml");
+
+/** What is wrong with the one-process suite workflow. Empty means nothing. */
+export function oneProcessViolations(src: string): string[] {
+  const body = workflowSteps(src);
+  const out: string[] = [];
+  for (const [name, re] of WRITE_PATHS) {
+    if (name.startsWith("a trigger other than")) continue;
+    if (re.test(body)) out.push(`it carries ${name}`);
+  }
+  return out;
+}
+
+describe("#4931: the one-process suite workflow cannot ship", () => {
+  const src = () => readFileSync(ONE_PROCESS, "utf-8");
+
+  test("the real workflow has no write path, and the reading saw its steps", () => {
+    expect(stepBlocks(src()).length, "the step splitter found no steps").toBeGreaterThanOrEqual(7);
+    expect(oneProcessViolations(src())).toEqual([]);
+  });
+
+  for (const [name] of WRITE_PATHS) {
+    if (name.startsWith("a trigger other than")) continue;
+    test(`the one-process suite gaining ${name} is refused`, () => {
+      const plant: Record<string, string> = {
+        "npm publish": "      - run: npm publish\n",
+        "npm deprecate": "      - run: npm deprecate rungate@1.0.0 x\n",
+        "npm dist-tag": "      - run: npm dist-tag add rungate@1.0.0 latest\n",
+        "an OIDC credential": "      - run: echo\n        permissions:\n          id-token: x\n",
+        "a tag or a push": "      - run: git tag v1\n",
+        "a release token": "      - run: echo $NODE_AUTH_TOKEN\n",
+        "a write permission": "      - run: echo\n        permissions:\n          contents: write\n",
+        "a swallowed failure": "      - run: echo\n        continue-on-error: true\n",
+      };
+      const mutant = `${src()}${plant[name]}`;
+      expect(mutant).not.toBe(src());
+      expect(oneProcessViolations(mutant).join("\n"), name).toContain(`it carries ${name}`);
+    });
+  }
+
+  test("a push trigger is its own, and the rehearsal's trigger rule still refuses one", () => {
+    expect(src()).toMatch(/^  push:/m);
+    expect(oneProcessViolations(src())).toEqual([]);
+    const rehearsal = readFileSync(REHEARSAL, "utf-8");
+    expect(rehearsal).not.toMatch(/^  push:/m);
+  });
+});
+
+/**
  * ADR-036 row 3 (#3592), which serves the internal-first criterion of
  * CODE-REVIEW-CONVERGENCE-SPEC.md without completing
  * it: a prerelease publishes to `next`, and the postflight reports `next` rather
