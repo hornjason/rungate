@@ -9,6 +9,7 @@
  */
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { guardedProtectionFacts } from "../lib/branch-protection";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -253,6 +254,16 @@ describe("test/preload-live-login.ts", () => {
       const r = Bun.spawnSync([process.execPath, "test", "--preload", PRELOAD, "test/scaffold-conformity.test.ts", "-t", "PROTECT-1"], { cwd: root, env: childEnv, timeout: CHILD_TIMEOUT_MS });
       return { code: r.exitCode ?? -1, out: `${r.stdout.toString()}\n${r.stderr.toString()}` };
     }
+
+    test("guardedProtectionFacts: facts naming why under the guard, null on Actions, under the opt-in and with no guard", () => {
+      const guard = { RUNGATE_LIVE_LOGIN_ORIG_PATH: "/usr/bin" };
+      const under = guardedProtectionFacts("o/r", guard);
+      expect(under?.unreadable).toContain("live-login guard");
+      expect(under?.unreadable).toContain("RUNGATE_LIVE_LOGIN=1");
+      expect(guardedProtectionFacts("o/r", { ...guard, GITHUB_ACTIONS: "true" })).toBeNull();
+      expect(guardedProtectionFacts("o/r", { ...guard, RUNGATE_LIVE_LOGIN: "1" })).toBeNull();
+      expect(guardedProtectionFacts("o/r", {})).toBeNull();
+    });
 
     test("a local run with no opt-in runs PROTECT-1 (it is observed), records no gh call, and exits 0", () => {
       const r = runProtectOne("protect-one-local");

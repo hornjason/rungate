@@ -1,6 +1,6 @@
 import { resolve } from "path";
 import { afterAll, setDefaultTimeout } from "bun:test";
-import { githubProtectionProbe } from "../lib/branch-protection";
+import { githubProtectionProbe, guardedProtectionFacts } from "../lib/branch-protection";
 import { CONFORMITY_TEST_BUDGET_MS, runScaffoldConformity, runSpecDiscovery, runSpecDrift, runDocHygiene, runFallowCheck, runAgentFileValidation, runDirectoryValidation, runPackageValidation, runTsconfigValidation, runConfigAccessValidation, runPromptConfigAccessValidation, runSuccessDocValidation, runAiReviewValidation, runBranchProtectionValidation, runWorkflowDriftValidation, runBoardKeysValidation, runInstructionSurfaceValidation, runFeatureManifestValidation, writeFindingsReport } from "../lib/conformity";
 
 const ROOT = resolve(import.meta.dir, "..");
@@ -26,6 +26,8 @@ runAiReviewValidation(ROOT);
 // another file starts meanwhile is not charged here (#4032). Absent without the preload.
 runBranchProtectionValidation(ROOT, {
   probe: (slug) => {
+    const guarded = guardedProtectionFacts(slug, process.env);
+    if (guarded) return Promise.resolve(guarded);
     const run = Reflect.get(globalThis, "__noNetworkOwnerRun") as undefined | (<T>(file: string, fn: () => T) => T);
     const read = () => githubProtectionProbe(slug);
     return run ? run("test/scaffold-conformity.test.ts", read) : read();
