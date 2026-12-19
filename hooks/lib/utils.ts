@@ -757,7 +757,7 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
     // A call of a function whose body runs what it is given is such a command.
-    const inner = runs && (runsItsArguments(words) || calls.some(runsItsArguments));
+    const inner = runs && (runsItsArguments(words, src) || calls.some(c => runsItsArguments(c, src)));
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -780,9 +780,42 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
  */
 const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
-function runsItsArguments(words: ShellWord[]): boolean {
+function runsItsArguments(words: ShellWord[], src: string): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
+  if (runsAScriptFile(words, src)) return false;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
+}
+
+/** A substitution that only reads: `$(cat ~/log)`, `$(date -u +%H)`. It builds no text, so what it prints is a file's or a clock's, never this line's. */
+const PLAIN_READ_SUBST = /\$\((?:cat|head|tail|wc|date|pwd|basename|dirname)(?: +[\w.\/~+%:=,@-]+)*\)/g;
+
+/** A redirect to a file other than /dev/null, or a `tee`: the line writes a file. */
+const LINE_WRITES = /(?:^|[^>&\d]|&(?=>))\d*>>?[ \t]*(?![ \t&]|\/dev\/null)\S|\btee\b/;
+
+/** An argument that holds no expansion but a plain read, and no `gh` or `issue` word a script could run (`eval "$1"`). */
+function inertArgument(w: ShellWord, src: string): boolean {
+  // A plain read is data because what the file holds was not written by this line: a line that writes a file (`> f`, `tee`) may have written it.
+  const rest = w.text.replace(PLAIN_READ_SUBST, "");
+  if (rest !== w.text && LINE_WRITES.test(src)) return false;
+  return !/[$`]/.test(rest) && !/\b(?:gh|issue)\b/i.test(w.text);
+}
+
+/**
+ * #4859: `bash post.sh o/r "$(cat log)" body.md` runs the file `post.sh` and hands it three arguments. The script reads
+ * them as data, unless it runs one (`eval "$1"`), which one command line cannot show. So an argument is data only when
+ * it builds no text: a literal, or a plain read of a file (what the file holds was not written by this line). An
+ * argument with any other expansion (`"gh issue $V 5"`, `"$(printf 'g%s' h)"`, `$G`) is read as before, as is a
+ * shell given `-c`, `-s`, an option before its script, or another runner word.
+ */
+function runsAScriptFile(words: ShellWord[], src: string): boolean {
+  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
+  const head = words[h];
+  if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
+  const rest = words.slice(h + 1);
+  if (rest.some(w => /^-[a-zA-Z]*[cs]|^--(?:command|rcfile|init-file)/.test(w.text) || RUNNERS.has(baseOf(w)) && !w.meta)) return false;
+  const script = scriptOperand(rest);
+  if (!script || (script.meta && !homePath(script.text)) || /^[-+]/.test(script.text) || rest.indexOf(script) !== rest.findIndex(w => !/^-/.test(w.text))) return false;
+  return rest.slice(rest.indexOf(script) + 1).every(w => inertArgument(w, src));
 }
 
 
@@ -1420,7 +1453,13 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
   // `rake`, `ls | env xargs sh`): it is data only when every other statement is a plain reader, a print or a no-op.
-  if (ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
+  // #4859: a statement that names the file is no proof the file is unused by a finder: `printf x > Makefile; cat Makefile; make`.
+  // The early return holds only for a file no tool finds by itself: an absolute path whose name is no convention name or dotfile,
+  // and whose folder no other statement names (`make -C dir`). Any other file falls through to the plain-readers line below.
+  const dirs = new Set(targets.map(t => posix.dirname(t)));
+  const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => { const x = w.text.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~"); return /[$`]/.test(x) || dirs.has(normPath(x).replace(/\/+$/, "") || "/"); }));
+  const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
+  if (absolute && !foundByItself && !folderNamed && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
     if (o === s) return true;
     const { head: h } = ctx.read(o);
@@ -1428,6 +1467,9 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
 }
+
+/** A file name a tool reads without being told (`make` reads Makefile, a shell its rc file, `bun test` a `*.test.ts`). */
+const FOUND_BY_ITSELF = /^\.|^(?:Makefile|makefile|GNUmakefile|Rakefile|Justfile|justfile|Dockerfile|Procfile|crontab|package\.json|tsconfig\.json|bunfig\.toml|pyproject\.toml|Cargo\.toml|go\.mod|CLAUDE\.md|AGENTS\.md)$|\.(?:test|spec|mk|mak|rake)\.|\.(?:mk|mak|rake)$/i;
 
 /**
  * An escaped backtick or a backslash pair outside a backtick substitution is a literal (a markdown code span in a heredoc body):
@@ -1470,8 +1512,44 @@ function blankSingleQuoted(raw: string): string {
   return out;
 }
 
+/**
+ * #4859: the text an in-place `perl -pi -e 's/OLD/NEW/' file` leaves in `file` is NEW, a program the file now holds. The
+ * statement is blanked (its print word `echo` is text of the file, not a print on this line) only when NEW is itself an
+ * inert print the file can run safely: it begins with a print word, has balanced quotes and no other shell syntax, and
+ * once its quotes are gone holds no runner, `gh`, `issue` or `close` word (so `g""h i""ssue c""lose 5` and `bash -c "` stay).
+ * Anything else, a program that is no single `s///`, a perl option other than `-i -p -n -l -0 -e`, or an `e` or `x` flag,
+ * keeps its words: it is read as before.
+ */
+function withoutEditReplacements(raw: string): string {
+  if (!/perl/.test(raw) || !/'/.test(raw) || !PRINT_STAGE.test(raw.replace(/["'\\]/g, ""))) return raw;
+  return cutStatements(raw, (s, ctx) => {
+    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    const { words, head, at } = ctx.read(s);
+    if (!head || head.meta || head.quoted || baseOf(head) !== "perl") return false;
+    let program: ShellWord | undefined;
+    for (let k = at + 1; k < words.length; k++) {
+      const w = words[k];
+      if (w.meta) return false;
+      if (/^-[0pnl]*e$/.test(w.text)) { if (program || !words[k + 1]) return false; program = words[++k]; continue; }
+      if (/^-[0pnl]*(?:i[\w.]*)?$/.test(w.text)) continue;
+      if (/^-/.test(w.text)) return false;
+    }
+    const literals = s.text.match(/'[^']*'/g) ?? [];
+    if (!program || literals.length !== 1 || literals[0] !== `'${program.text}'`) return false;
+    const m = /^s\/((?:[^\/\\]|\\.)*)\/([^\/\\]*)\/([gimsu]*)$/.exec(program.text);
+    if (!m || /\(\?\??\{/.test(m[1])) return false;
+    const replacement = m[2];
+    // Letters, digits, blanks, quotes and plain punctuation only; the double quotes balance.
+    if (!/^[\w \t".,:+-]*$/.test(replacement) || (replacement.match(/"/g) ?? []).length % 2 !== 0) return false;
+    if (!/^\s*(?:echo|printf|print)(?:\s|$)/.test(replacement)) return false;
+    const flat = replacement.replace(/"/g, "");
+    if (/\b(?:gh|issue|close|sh|bash|zsh|dash|ksh|ash|fish|csh|eval|source|exec|system|xargs|env|command|builtin|sudo|nohup|time)\b|^\s*\.\s/i.test(flat)) return false;
+    return blankSingleQuoted(s.text);
+  });
+}
+
 function runsBuiltText(text: string): boolean {
-  const raw = withoutDataFileWrites(withoutInertPrints(text));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(text)));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
@@ -1696,7 +1774,7 @@ function onlyIdleAssignments(command: string): boolean {
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
     // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
     // runs what the substitution printed, with or without arguments.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(runsItsArguments));
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
     let depth = 0;
     let end = -1;
     // Quote-aware: a paren in quotes or after a backslash is text, so it
