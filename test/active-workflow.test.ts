@@ -30,6 +30,9 @@ import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readdirSync, readFileSyn
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { isRunDirectory } from "../lib/active-workflow";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 // Each end-to-end case spawns a real `bun` hook process. On a loaded CI shard
 // one case ran past bun's 5000 ms default and turned main red on #4335's

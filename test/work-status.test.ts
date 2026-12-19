@@ -45,6 +45,9 @@ import {
   type Rankable,
 } from "../lib/board-ready-rule";
 import { UNREADABLE, successThing } from "../lib/success-doc";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 const ROOT = join(import.meta.dir, "..");
 

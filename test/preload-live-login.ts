@@ -1,6 +1,6 @@
 /**
  * Test preload (#4919, goal 4.3; the ruling is https://github.com/hornjason/rungate/issues/4747#issuecomment-7867946743):
- * a test process, and a child it spawns with `env: process.env`, reads no live gh login, keychain or HOME. A child spawned with no `env` option is NOT covered (bun 1.3.14: it sees the env bun started with; successor card).
+ * a test process, and a child it spawns with `env: process.env`, reads no live gh login, keychain or HOME. A child spawned with no `env` option is covered too: `Bun.spawn` and `Bun.spawnSync` are wrapped so an absent `env` becomes `process.env` (#4935; bun 1.3.14 gives a sync child the env bun started with otherwise). An explicit `env` is the test's own and is left alone.
  *
  * A local run that answers from the operator's login reports on the login, its keychain and its rate
  * limit, not on the committed tree (SUCCESS.md Claim 2), and a suite that can act as the owner's
@@ -24,7 +24,7 @@
  * A test that puts its own stub `gh` first on PATH never meets the guard. With the opt-in the preload
  * does nothing at all: the opt-in is the one command that is allowed to read the login.
  *
- * Known limits. bun fixes the in-process `os.homedir()` when it starts (the measurement in fleetglass
+ * Known limits. A child a test spawns with an explicit `env` that holds no guard PATH, no strip of tokens and no fixture HOME is outside the guard by design. A spawn path that bun does not route through `Bun.spawn`/`Bun.spawnSync` (a worker thread, a native addon) is not seen. bun fixes the in-process `os.homedir()` when it starts (the measurement in fleetglass
  * `plugins/fleetglass/src/p055.ts`'s header), so the fixture HOME reaches child processes and
  * `process.env.HOME` readers only; a test that calls `homedir()` in its own process still sees the real
  * one. The guard sees `gh` started through PATH, not one started by an absolute path, and not one a test
@@ -88,6 +88,42 @@ function realTmpRoot(): string {
   return t && /\/rungate-test-run-[^\/]+\/?$/.test(t) ? dirname(t.replace(/\/+$/, "")) : tmpdir();
 }
 
+const isOptions = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/**
+ * `Bun.spawn` / `Bun.spawnSync` arguments (`[cmd], options?` or `{ cmd, ...options }`): options get
+ * `env: process.env` when they name no `env` (an explicit one is the test's own and is left alone).
+ * Never mutates the caller's object.
+ */
+export function withDefaultEnvBun(args: unknown[]): unknown[] {
+  const out = [...args];
+  if (Array.isArray(out[0])) {
+    if (isOptions(out[1])) {
+      if ((out[1] as { env?: unknown }).env === undefined) out[1] = { ...(out[1] as object), env: process.env };
+    } else {
+      out[1] = { env: process.env };
+    }
+  } else if (isOptions(out[0]) && (out[0] as { env?: unknown }).env === undefined) {
+    out[0] = { ...(out[0] as object), env: process.env };
+  }
+  return out;
+}
+
+/**
+ * bun 1.3.14 hands a SYNCHRONOUS child spawned with no `env` option the env bun started with, not
+ * `process.env`, so every write below reaches only a child that passes `env: process.env` (measured, #4935:
+ * `Bun.spawnSync`, `spawnSync`, `execSync`, `execFileSync` leak; async `spawn`, `exec`, `execFile` read the live
+ * `process.env`). bun implements the node `child_process` sync functions on top of `Bun.spawnSync`, looked up
+ * at call time, so wrapping `Bun.spawn` and `Bun.spawnSync` covers every route; test/preload-live-login.test.ts
+ * spawns gh by each of the eleven and goes red if bun stops routing one through them.
+ */
+function wrapSpawners(): void {
+  for (const name of ["spawn", "spawnSync"] as const) {
+    const orig = Bun[name] as (...a: unknown[]) => unknown;
+    (Bun as unknown as Record<string, unknown>)[name] = (...a: unknown[]) => orig.apply(Bun, withDefaultEnvBun(a));
+  }
+}
+
 function install(): void {
   const optedIn = process.env[LIVE_LOGIN_ENV] === "1";
   if (optedIn) return;
@@ -121,6 +157,7 @@ function install(): void {
   const original = process.env[ORIG_PATH_ENV] ?? (process.env.PATH ?? "").split(":").filter(p => !/\/rg-live-login-[^\/]+\/guard$/.test(p)).join(":");
   process.env[ORIG_PATH_ENV] = original;
   process.env.PATH = `${guardDir}:${process.env.PATH ?? ""}`;
+  wrapSpawners();
 
   const mark = () => writeFileSync(join(guardDir, "current"), Bun.main);
   beforeAll(mark);

@@ -58,6 +58,9 @@ import {
   type ItemKind,
   type ItemState,
 } from "../scripts/board-status-sweep";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 function item(
   number: number,

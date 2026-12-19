@@ -28,6 +28,9 @@ import {
   type WaiverInput,
   type WaiverRound,
 } from "../lib/ai-review-waiver";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 const ROOT = join(import.meta.dir, "..");
 

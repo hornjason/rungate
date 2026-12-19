@@ -13,6 +13,9 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { PROJECT_TOKEN_SECRET, type HumanStepProbes } from "../lib/scaffold/human-steps";
 import { LIVE_SETUP_PROBES, SETUP_STEPS, evaluateSteps, readSetup, setupReport, type SetupContext, type SetupProbes } from "../lib/scaffold/setup-steps";
 import { TOKEN_ENV, tokenReachState, tryToken, type GraphQLResponse, type GraphQLTransport } from "../lib/scaffold/setup-token-reach";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 const read = <T>(value: T) => ({ kind: "READ", value }) as const;
 const TOKEN = "ghp_SECRETVALUE123";

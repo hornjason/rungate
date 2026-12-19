@@ -37,6 +37,9 @@ import {
   type SetupStep,
   type StepState,
 } from "../lib/scaffold/setup-steps";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 const ROOT = join(import.meta.dir, "..");
 const read = <T>(value: T) => ({ kind: "READ", value }) as const;
