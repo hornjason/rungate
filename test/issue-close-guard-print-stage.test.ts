@@ -57,6 +57,7 @@ describe("#4945: a print fed to a runner stays ambiguous", () => {
   test.each([
     ["a file the line wrote, named quoted to a script", `echo gh issue > a; echo close 1 > b; bash run.sh "a" "b"`],
     ["a print piped into an xargs sh -c", `printf 'gh issue close 5\\n' | xargs -I{} sh -c 'echo {}'`],
+    ["an sh -c script that pipes its own print into a shell", `ls | xargs -I{} sh -c 'printf "ls" | sh'`],
     ["a print inside sh -c piped on to a shell", `sh -c 'echo gh issue close 5' | sh`],
     ["an sh -c script that writes a file the line runs", `sh -c 'printf "gh issue close 5" > x.sh'; bash x.sh`],
     ["a cat heredoc body with a print and a runner, then bash on the file", `cat > f <<EOF\nprintf 'x' | bash\nEOF\nbash f`],
