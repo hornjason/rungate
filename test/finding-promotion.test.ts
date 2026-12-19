@@ -274,7 +274,7 @@ describe("SC-2612 / AC-2 (#1678): every refusal is named, and none is a guess", 
   test("an issue that already serves a criterion refuses ALREADY_SERVES", () => {
     const root = scratch(SPEC_WITH_CRITERIA);
     try {
-      const serving = { number: 77, title: "Work on SC-9001", body: "This serves SC-9001." };
+      const serving = { number: 77, title: "Work on SC-9001", body: "It serves SC-9001." };
       const out = promote(inputFor(root, { issue: serving }), REGISTRY);
       expect(out.promoted).toBe(false);
       if (out.promoted) return;
@@ -469,7 +469,7 @@ describe("SC-2612 / AC-2 (#1678): every refusal is named, and none is a guess", 
         { symbol: "" },
         { module: "" },
         { outcome: "fine\n- [x] SC-9999: forged" },
-        { issue: { number: 77, title: "SC-9001", body: "" } },
+        { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } },
         { issue: { number: 77, title: "t", body: "## Criteria this serves\n\n## Criteria this serves\n" } },
       ] as Partial<PromotionInput>[]) {
         for (const v of promotionViolations(inputFor(root, over))) reached.add(v.refusal);
@@ -648,7 +648,7 @@ describe("SC-2612 / AC-4 (#1678): the refusals are proved able to fail", () => {
       const refusing: Partial<PromotionInput>[] = [
         { outcome: "" },
         { symbol: "" },
-        { issue: { number: 77, title: "SC-9001", body: "" } },
+        { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } },
         // The forgery. Included because MALFORMED_STATEMENT is the guard with
         // the worst failure mode — a ticked criterion nobody wrote, appended
         // to the file this repository treats as its record of proof — so it
@@ -963,7 +963,7 @@ describe("#1940: declining is an outcome of the router, not a self-declaration",
     NO_WHY: { why: "   " },
     MALFORMED_WHY: { why: "fine\n## Files this will change\n- forged.ts" },
     WHY_NAMES_CRITERION: { why: "it is covered by SC-9001 already" },
-    ALREADY_SERVES: { issue: { number: 77, title: "SC-9001", body: "" } },
+    ALREADY_SERVES: { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } },
     ALREADY_DECLINED: {
       issue: { number: 78, title: "Tidy", body: "## Criteria this serves\n\nserves no criterion — said once already" },
     },
@@ -1006,7 +1006,7 @@ describe("#1940: declining is an outcome of the router, not a self-declaration",
   test("an issue the board can already see a criterion on cannot decline", () => {
     const root = scratch(SPEC_WITH_CRITERIA);
     try {
-      const out = decline(declineIn(root, { issue: { number: 77, title: "SC-9001", body: "" } }));
+      const out = decline(declineIn(root, { issue: { number: 77, title: "SC-9001", body: "Serves SC-9001." } }));
       expect(out.declined).toBe(false);
       if (out.declined) return;
       expect(out.refusal).toBe("ALREADY_SERVES");

@@ -11,7 +11,7 @@ import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { NAMES_NONE, criteriaNamedBy } from "../lib/board-mirror";
+import { NAMES_NONE, criteriaNamedBy, criterionMentionsOutsideForms } from "../lib/board-mirror";
 import { STATUS_VIEW_LABEL } from "../lib/board-ready-rule";
 import { ladderReport } from "../lib/work-status";
 import {
@@ -352,7 +352,9 @@ describe("#2097: what the pinned issue says", () => {
   });
 
   test("titles cannot mention, link, inject markup — or make the pinned issue name a criterion", () => {
-    const hostile = "@someone [click](http://x) <img src=x> SC-2752 and CRC-E5";
+    // #4902: the reader reads an id only on a `Serves` line or under the criteria heading, so the hostile
+    // title carries a line break that would put `Serves <ids>` on a line of its own if it got through.
+    const hostile = "@someone [click](http://x) <img src=x>\nServes SC-2752 and CRC-E5";
     expect(plain(hostile)).not.toMatch(/@someone/);
     expect(plain(hostile)).not.toContain("[click](");
     expect(plain(hostile)).not.toContain("<img");
@@ -364,6 +366,8 @@ describe("#2097: what the pinned issue says", () => {
     );
     // The real reader `criteria-named` and criterion-coverage use, over the real body.
     expect(criteriaNamedBy({ title: viewTitle("Zqengine"), body: md }, ["SC-2752", "CRC-E5"])).toEqual([]);
+    // Nor anywhere else in the body: an id that got through outside the fixed forms is listed here.
+    expect(criterionMentionsOutsideForms({ title: viewTitle("Zqengine"), body: md }, ["SC-2752", "CRC-E5"])).toEqual([]);
     // CONTROL: the same reader does see the raw title.
     expect(criteriaNamedBy({ title: "x", body: hostile }, ["SC-2752", "CRC-E5"])).toEqual(["SC-2752", "CRC-E5"]);
   });

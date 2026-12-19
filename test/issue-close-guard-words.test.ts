@@ -511,8 +511,8 @@ describe("#4697: a path argument closes nothing", () => {
     ["a cd before gh", `cd /x && gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
     ["a PATH assignment in front of gh (round 5, :955)", `PATH=/x:$PATH gh issue view 5 --body-file "x; ${CLOSE} 5"`],
     ["an exported PATH, then gh (round 5, :955)", `export PATH=/x:$PATH; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["a gh defined with a quoted name (round 5, :953)", `function 'gh' { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["a gh defined with an escaped name (round 5, :953)", `g\\h() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with a quoted name (round 5, :953)", `function 'gh' { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with an escaped name (round 5, :953)", `g\\h() { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
     ["a head that is an expansion, beside a settled decoy (round 5, :1)", `gh issue create --title x --body-file /x/rg-${WORD}-guard.md; $GH issue ${WORD} 5 --repo o/r`],
     ["a quoted gh head", `"gh" issue view 5 --body-file /x/rg-${WORD}-guard.md`],
     ["a path-spelled gh head", `/tmp/gh issue view 5 --body-file /x/rg-${WORD}-guard.md`],
@@ -537,13 +537,13 @@ describe("#4697: a path argument closes nothing", () => {
 
   // A gh function defined on the line shadows gh: the settled skip must not trust the literal head (round 3, :991).
   test("a gh function shadowing gh does not read none", () => {
-    expect(parseCloseTarget(`gh() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
+    expect(parseCloseTarget(`gh() { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
   });
 
   test.each([
-    ["the function keyword", `function gh { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["the function keyword with parentheses", `function gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["a spaced definition", `gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["the function keyword", `function gh { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["the function keyword with parentheses", `function gh () { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a spaced definition", `gh () { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
     ["an alias", `alias gh="echo"; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
   ])("%s defining gh does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
@@ -1479,5 +1479,66 @@ describe("#4871: a print that can spell a close, written to an absolute file a s
     ["a print with a g and an h but not the other letters of a close, a script handed the path", `echo "gh high going" > /tmp/d/n.md; bash run.sh /tmp/d/n.md`],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
+  });
+});
+
+describe("#4906: a line that runs no gh reads none, whatever its nesting, literal variables or quoted words", () => {
+  const NESTED = 'for n in a b; do f=$(grep -l "$n" $(ls -t /tmp/*.jsonl | head -15) | head -1); done';
+  const LITERAL_SCRIPT = "A=~/x/append.sh; F=/tmp/f; echo hi; bash $A $F /tmp/v.md >/dev/null";
+  const QUOTED_VARS = `cd ~/Projects/fleetglass && X=':(exclude)test/remote-guard.ts' && Y=':(exclude)test/remote-guard.test.ts' && echo "1950 old/new (excl. remote-guard):" && git diff c3ed8cf8 d60fa1ee -- . "$X" "$Y" | git patch-id --stable | cut -c1-12`;
+
+  test.each([
+    ["a substitution nested in a substitution", NESTED],
+    ["a nested substitution three deep", 'f=$(cat $(ls $(ls -t /tmp | head -1)) | head -1)'],
+    ["a shell run on a variable that holds one literal path", LITERAL_SCRIPT],
+    ["a quoted variable in the same place", 'A=/x/run.sh; bash "$A" /tmp/v.md'],
+    ["quoted variable words handed to git diff", QUOTED_VARS],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, true)).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["a close in a substitution nested in another", `for n in a b; do f=$(${CLOSE} $(echo 5)); done`],
+    ["a verb built by a nested substitution", 'for n in a b; do f=$(gh issue $(echo clo)$(echo se) 5); done'],
+    ["a variable in command position, a literal assigned beside it", 'A=/x/run.sh; G=gh; $G issue close 5 --repo o/r'],
+    ["a command word that is a nested substitution", 'x=$($(echo gh) issue list)'],
+    ["an eval of a built string", 'for n in a b; do eval "$(echo $n)"; done'],
+    ["a backtick body", 'f=`ls $(ls)`; echo $f'],
+    ["a git given a config before its subcommand", "git -c alias.d='!gh issue close 5' d"],
+    ["a variable assigned twice before the shell runs it", 'A=/x/run.sh; A=$(echo gh); bash $A issue close 5'],
+    ["a script variable that is not one literal path", 'A=$(echo /x/run.sh); bash $A $F issue close 5'],
+    ["a close between two single-quoted strings that hold `$(` and `)`", `V=close; : '$(cat ' ; gh issue $V 5 ; : ')'`],
+    ["the same, the verb spelled in ANSI-C quotes", `: '$(cat ' ; gh issue $'\\x63lose' 5 ; : ')'`],
+    ["the same, the closing paren in a comment", `V=close; : '$(cat ' ; gh issue $V 5 # ')'`],
+    ["a script variable that a for loop reassigns", 'G=gh; V=close; A=/x/run.sh; for A in -c; do bash $A "$G issue $V 5"; done'],
+    ["a script variable that mapfile reassigns", 'G=gh; V=close; A=/x/run.sh; mapfile -t A < f; bash $A "$G issue $V 5"'],
+    ["a script variable appended to", 'G=gh; V=close; A=/x/run.sh; A+=" -c"; bash $A "$G issue $V 5"'],
+    ["git ls-remote handed a program with -u, inside a loop's substitution", "for n in a b; do f=$(git ls-remote -u gh $(ls -t /tmp | head -1)); done"],
+    ["git grep handed a pager with a bundled -O", "for n in a b; do f=$(git grep -iOgh x $(ls -t /tmp | head -1)); done"],
+    ["an abbreviated long option naming a program", "for n in a b; do f=$(git diff --ext-di $(ls -t /tmp | head -1)); done"],
+    ["sort handed an abbreviated --compress-prog", "for n in a b; do f=$(sort --compress-prog=gh $(ls -t /tmp | head -1)); done"],
+    ["test -v evaluating a substitution in single quotes", "for n in a b; do f=$(test -v 'a[$(gh issue $V 5)]' $(ls -t /tmp | head -1)); done"],
+    ["printf -v evaluating a substitution in single quotes", "for n in a b; do f=$(printf -v 'a[$(gh issue $V 5)]' x $(ls -t /tmp | head -1)); done"],
+    ["cat redefined as a function that runs gh", "cat() { gh issue $V 5; }; for n in a b; do f=$(cat $(ls -t /tmp | head -1)); done"],
+    ["the function keyword redefining cat", "function cat { gh issue $V 5; }; for n in a b; do f=$(cat $(ls -t /tmp | head -1)); done"],
+    ["a sort option assembled by expansion", "O=--compress-program; for n in a b; do f=$(sort $O=gh $(ls -t /tmp | head -1)); done"],
+    ["a sort option held whole by a variable", "for n in a b; do f=$(sort $O gh $(ls -t /tmp | head -1)); done"],
+    ["a sort option produced by a substitution", "for n in a b; do f=$(sort $(echo --compress-program=gh) $(ls -t /tmp | head -1)); done"],
+    ["a script variable holding a double-quoted tilde path", 'A="~/x/append.sh"; F=/tmp/f; echo hi; bash $A $F /tmp/v.md >/dev/null'],
+    ["a git option produced by a substitution", "for n in a b; do f=$(git ls-remote $(echo -u) gh $(ls -t /tmp | head -1)); done"],
+    ["a git option held by a variable", "O=-u; for n in a b; do f=$(git ls-remote $O gh $(ls -t /tmp | head -1)); done"],
+  ])("%s stays refused", (_label, command) => {
+    expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
+  });
+
+  test("a close spelled through quotes inside its words is still refused, and says so", () => {
+    const r = parseCloseTarget(`for n in a; do f=$(echo hi); g''h issue c''lose 5 --repo o/r; done`, env, true);
+    expect(r.kind).toBe("ambiguous");
+  });
+
+  test("the quotes-or-escapes reason is not given for a line with no close word in it", () => {
+    const r = parseCloseTarget('G=gh; V=close; $G issue $V 5 --repo o/r', env, true);
+    expect(r.kind).toBe("ambiguous");
+    expect((r as { reason: string }).reason).not.toMatch(/quotes or escapes/);
   });
 });

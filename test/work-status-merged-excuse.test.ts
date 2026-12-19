@@ -13,7 +13,7 @@ function pr(number: number, body: string | undefined, id = "SC-2"): MergedPullRe
     title: "p",
     ...(body === undefined ? {} : { body }),
     closesTruncated: false,
-    closes: [{ number: number * 10, title: "t", body: `Criterion: ${id}` }],
+    closes: [{ number: number * 10, title: "t", body: `Serves ${id}` }],
   };
 }
 

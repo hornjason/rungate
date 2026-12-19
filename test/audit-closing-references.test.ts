@@ -1483,6 +1483,22 @@ describe("#4846: a body that says Part of #N and links #N is refused", () => {
     expect(r.err).toContain("Development");
   });
 
+  test("#4902: a near-miss spelling is not refused; the output names its line and says it was not read", () => {
+    const r = run(SCRIPT, pr({ headRefName: "feature-x", body: "Intro.\nthis is part of the work on #1624\n" }), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("Out-of-form reference (not read)");
+    expect(r.out).toContain("line 2");
+    expect(r.out).toContain("nothing was decided");
+  });
+
+  test("#4902: an issue naming a criterion outside a fixed form passes, and the line is named", () => {
+    const issue = closes(1624, THIS_REPO, "Serves no criterion.\nMentioned, not served: SC-2737.\n");
+    const r = run(SCRIPT, pr({ headRefName: "feature-x", body: "Fixes #1624\n", closingIssuesReferences: [issue] }), THIS_REPO, ON);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("Out-of-form criterion (not read)");
+    expect(r.out).toContain("#1624 line 2 names SC-2737");
+  });
+
   test("the same bodies with no linked issue pass", () => {
     for (const body of ["Part of #1624 (#592 A.3): **PR A of three**\n\nOnly C closes #1624.\n", "Part of #1624\n\nPR 3 closes #1624.\n"]) {
       const r = run(SCRIPT, pr({ body, closingIssuesReferences: [] }), THIS_REPO, {});

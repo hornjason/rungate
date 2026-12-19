@@ -123,10 +123,12 @@ import {
   strayClosingReferences,
   refsLinkedConflicts,
   refsLinkedMessage,
+  refsNearMissLine,
+  refsNearMisses,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
-import { specFilesIn } from "../lib/board-mirror";
+import { criterionMentionsOutsideForms, outOfFormLine, specFilesIn } from "../lib/board-mirror";
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
@@ -724,6 +726,15 @@ async function main(): Promise<void> {
           return node === null ? [] : [{ issue: n, ...node }];
         })
       : [];
+  // #4902: a line that looks like a reference but is outside the fixed forms is named, never decided on.
+  for (const m of refsNearMisses(linkedIssues, pr.body, repoNameWithOwner)) {
+    console.log(`::notice title=Out-of-form reference (not read)::${refsNearMissLine(prNumber, m)}`);
+  }
+  for (const [n, issue] of issues) {
+    for (const m of criterionMentionsOutsideForms(issue, criteria.ids)) {
+      console.log(`::notice title=Out-of-form criterion (not read)::${outOfFormLine(n, m)}`);
+    }
+  }
   const failure = closingRequirement(
     changedPaths,
     author,

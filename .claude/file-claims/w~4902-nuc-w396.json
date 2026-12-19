@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4902-nuc-w396",
+      "paths": [
+        "lib/closing-reference-audit.ts",
+        "test/closing-reference-audit.test.ts",
+        "test/audit-closing-references.test.ts"
+      ],
+      "issue": 4902
+    }
+  ]
+}

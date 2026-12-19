@@ -33,6 +33,7 @@
  */
 import { readdirSync, readFileSync } from "fs";
 import { join, relative, sep } from "path";
+import { readFences } from "./markdown-fence";
 import { readMilestoneTitle } from "./milestone-title";
 import { idBoundedPattern, oneScMentionPattern } from "./sc-ids";
 import { parseCriteria } from "./spec-evidence";
@@ -401,79 +402,65 @@ export function specPathSweep(
   };
 }
 
+/**
+ * #4902: the cell for an issue that names a criterion only outside the fixed forms. It is not `NAMES_NONE`: the author
+ * never said "serves no criterion", and the reader declining a spelling is not that judgement. No id, so a column
+ * scan does not mistake it for one.
+ */
+export const NAMED_OUTSIDE_FORMS = "criterion named outside a fixed form, not read";
+
 export function mirrorText(criteria: readonly string[]): string {
   if (criteria.length === 0) return NAMES_NONE;
   return criteria.join(" ");
 }
 
-/**
- * An issue STATING a criterion of its own, rather than naming one it serves.
- *
- * `- [ ] SC-1 — A test fails when a hook name exists in both trees` is #713
- * writing its own acceptance criteria in the shape a spec uses. It is not a
- * reference to `specs/bootstrap-data-flow/success-criteria.md`'s `SC-1`, and
- * the two are indistinguishable to a bare mention test. Measured 2026-10-30:
- * reading every spec made #713's cell read `SC-1 SC-2 SC-3 SC-4 SC-5 SC-6`,
- * six criteria it has nothing to do with.
- *
- * A wrong cell is worse than the blank one SC-2609 is about. A blank says
- * "nothing known"; a populated cell is read as a fact.
- *
- * The checkbox is the whole signal, and it is the right one: ADR-003 step 3
- * says an issue names what it serves under a CRITERIA heading as plain text.
- * Nothing in this repository's issue template writes a served criterion as a
- * task checkbox.
- */
-export function declaresOwnCriterion(text: string, id: string): boolean {
-  return idBoundedPattern("^[ \\t]*[-*][ \\t]*\\[[ xX]\\][ \\t]*", id, "m").test(text);
-}
+/** The heading a filer writes a served criterion under (`lib/issue-repair.ts` CRITERIA_HEADING, `lib/criterion-successor.ts`). */
+const CRITERIA_SECTION_TEXT = "Criteria this serves";
 
-/** A task-checkbox line, whatever label it opens with (#4847): the shape `declaresOwnCriterion` anchors on. */
-function isCheckboxLine(line: string): boolean {
-  return /^[ \t]*[-*][ \t]*\[[ xX]\]/.test(line);
+/** Any markdown heading line, to end the criteria section. */
+const HEADING_LINE = /^#{1,6}\s/;
+const CRITERIA_HEADING_LINE = new RegExp(`^#{1,6}\\s+${CRITERIA_SECTION_TEXT}\\s*$`);
+
+/**
+ * The second fixed form: a line that begins `It serves` or `Serves` (any letter case, after an
+ * optional list marker or quote mark), the form `issue-filing-gate` tells a filer to write
+ * (`It serves SC-<id>: …`). `Serves no criterion` carries no id, so it is read by {@link DECLARATION}.
+ */
+const SERVES_LINE = /^[ \t]*(?:[-*>][ \t]+)?(?:\*\*)?(?:it[ \t]+)?serves\b/i;
+
+/** One line of an issue body that names a criterion id outside the fixed forms (#4902). */
+export interface OutOfFormMention {
+  /** 1-based, in the body. */
+  readonly line: number;
+  readonly ids: readonly string[];
+  readonly text: string;
 }
 
 /**
- * #4631: `Release <semver>` titles the issue a release files for itself (RELEASING.md step 0).
- * Kept beside the reader rather than imported from `closing-reference-audit`, which imports this file.
+ * #4902: what the board reads of an issue's criterion answer. It decides from two fixed forms only,
+ * the same two the filers write: a line under the heading `## Criteria this serves`, and a line that
+ * begins `It serves` / `Serves`. Both count in prose only, never inside a fenced block. A criterion id
+ * written anywhere else in the BODY (another issue's `#N (<id>)`, a checkbox naming a sibling, a sentence)
+ * is not read for meaning: {@link criterionMentionsOutsideForms} lists it, in words, and nothing decides
+ * on it. The title is neither read nor listed: it has no lines to number. Each of #4421, #4631, #4427 and #4847 added a spelling to a reader of that free text.
  */
-const RELEASE_ISSUE_TITLE_RE = /^Release\s+v?\d+\.\d+\.\d+/i;
-
-/**
- * `#<N>` followed by criterion-shaped ids, in the four spellings #4427 names: `#N (ids)`,
- * `#N: ids`, `#N — ids`, `#N ids` (ids joined by `,`, `/`, `&` or `and`). Same line only: an id on the
- * next line is not this mention's. An id needs a digit, so a hyphenated word
- * (`follow-up`) never starts a list, and an id with several hyphens is read whole.
- */
-function otherIssuesIds(): RegExp {
-  // Any criterion-shaped id (hyphenated, at least one digit), not only those asked about: an unasked id in the
-  // same list must not end the match, and `follow-up` (no digit) never starts one.
-  const id = "(?=[A-Za-z0-9-]*\\d)[A-Za-z][A-Za-z0-9]*(?:-[A-Za-z0-9]+)+(?![A-Za-z0-9-])";
-  const list = `${id}(?:[ \\t]*(?:[,/&]|\\band\\b)[ \\t]*${id})*`;
-  return new RegExp(
-    `#(\\d+)(?:[ \\t]*\\([ \\t]*${list}[ \\t]*\\)|[ \\t]*:[ \\t]*${list}|[ \\t]*[—–][ \\t]*${list}|[ \\t]+${list})`,
-    "g",
-  );
+function readLines(issue: IssueText): { readonly lines: readonly string[]; readonly read: readonly boolean[] } {
+  const lines = (issue.body ?? "").split("\n");
+  const { roles } = readFences(lines);
+  let inSection = false;
+  const read = lines.map((line, i) => {
+    if (roles[i] !== "prose") return false;
+    if (HEADING_LINE.test(line)) {
+      inSection = CRITERIA_HEADING_LINE.test(line.trimEnd());
+      return false;
+    }
+    return inSection || SERVES_LINE.test(line);
+  });
+  return { lines, read };
 }
 
 /**
- * What the board reads of an issue: its title and body, and, for the release issue only,
- * without the ids written after another issue's number — its "what this release carries" list names
- * what ANOTHER issue serves. `criteriaNamedBy` and `criterionAnswer` both read through this, so the
- * one decider reads a release issue the way the closing-references gate does. A non-release issue is
- * read whole. `issue.number`, when the caller has it, keeps the issue's own `#<number> (<id>)`;
- * without it (an issue not yet filed has none) every `#N <id>` is another issue's.
- */
-function readOf(issue: IssueText): string {
-  const text = `${issue.title}\n${issue.body ?? ""}`;
-  if (!RELEASE_ISSUE_TITLE_RE.test(issue.title.trim())) return text;
-  return text.replace(otherIssuesIds(), (whole, n: string) => (Number(n) === issue.number ? whole : `#${n}`));
-}
-
-type IssueText = { readonly title: string; readonly body?: string | null; readonly number?: number };
-
-/**
- * Which of `criterionIds` this issue's text names.
+ * Which of `criterionIds` this issue's text names, from the fixed forms only ({@link readLines}).
  *
  * Order follows `criterionIds`, so the column reads in spec order rather than
  * in whatever order the issue's prose happened to mention them. Two issues
@@ -484,28 +471,35 @@ export function criteriaNamedBy(
   issue: IssueText,
   criterionIds: readonly string[],
 ): string[] {
-  const lines = readOf(issue).split("\n");
-  // Scored per mention, not per text (#1683): one checkbox stating an id must
-  // not suppress a mention elsewhere that serves it. A declaring checkbox
-  // accounts for the one mention it opens with and no other, so a second
-  // mention on the same line still counts (review of PR #2190). The id is
-  // named when ANY mention is not the one a checkbox states.
-  //
-  // #4847: once a checkbox of this issue declares the id, that id is the issue's own label, and another
-  // CHECKBOX line mentioning it ("... at least one SC-1 test turns red") is a cross-reference inside the
-  // checklist, not the issue naming the spec criterion. Prose and the title still count (#1683), as does
-  // a second mention on the declaring line itself. An id no checkbox declares counts on any line.
+  const { lines, read } = readLines(issue);
+  const mine = lines.filter((_, i) => read[i]);
   return criterionIds.filter(id => {
     const one = oneScMentionPattern(id);
-    const every = new RegExp(one.source, one.flags.includes("g") ? one.flags : `${one.flags}g`);
-    const declared = lines.some(line => declaresOwnCriterion(line, id));
-    return lines.some(line => {
-      const mentions = line.match(every)?.length ?? 0;
-      if (declaresOwnCriterion(line, id)) return mentions > 1;
-      if (declared && isCheckboxLine(line)) return false;
-      return mentions > 0;
-    });
+    return mine.some(line => one.test(line));
   });
+}
+
+/**
+ * #4902: the lines of the body that mention one of `criterionIds` and sit outside the fixed forms,
+ * outside fenced blocks, with the ids they mention. Pure and read by no decider: the caller words it.
+ */
+export function criterionMentionsOutsideForms(issue: IssueText, criterionIds: readonly string[]): OutOfFormMention[] {
+  const { lines, read } = readLines(issue);
+  const { roles } = readFences(lines);
+  const out: OutOfFormMention[] = [];
+  lines.forEach((text, i) => {
+    if (read[i] || roles[i] !== "prose") return;
+    const ids = criterionIds.filter(id => oneScMentionPattern(id).test(text));
+    if (ids.length > 0) out.push({ line: i + 1, ids, text: text.trim() });
+  });
+  return out;
+}
+
+type IssueText = { readonly title: string; readonly body?: string | null; readonly number?: number };
+
+/** The words for one {@link OutOfFormMention}, for a check's output. */
+export function outOfFormLine(issue: number, m: OutOfFormMention): string {
+  return `#${issue} line ${m.line} names ${m.ids.join(", ")} outside a "## ${CRITERIA_SECTION_TEXT}" section or an "It serves" line; it is not read`;
 }
 
 /**
@@ -594,7 +588,8 @@ export function criterionAnswer(
   criterionIds: readonly string[],
 ): { names: string[]; servesNone: boolean; answered: boolean } {
   const names = criteriaNamedBy(issue, criterionIds);
-  // The declaration is read from the raw text: it carries no ids, so the release strip cannot touch it.
+  // The declaration is the one phrase still read as free text, title and body, as before #4902: it carries no ids,
+  // so a misread cannot name a wrong criterion. It is deliberately not moved onto the fixed forms here.
   const servesNone = DECLARATION.test(`${issue.title}\n${issue.body ?? ""}`);
   return { names, servesNone, answered: names.length > 0 || servesNone };
 }
@@ -605,7 +600,11 @@ export function mirrorRows(
 ): MirrorRow[] {
   return issues.map(i => {
     const criteria = criteriaNamedBy(i, criterionIds);
-    return { number: i.number, criteria, text: mirrorText(criteria) };
+    const unread =
+      criteria.length === 0 &&
+      !DECLARATION.test(`${i.title}\n${i.body ?? ""}`) &&
+      criterionMentionsOutsideForms(i, criterionIds).length > 0;
+    return { number: i.number, criteria, text: unread ? NAMED_OUTSIDE_FORMS : mirrorText(criteria) };
   });
 }
 
