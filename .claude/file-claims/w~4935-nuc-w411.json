@@ -4,7 +4,17 @@
       "owner": "w/4935-nuc-w411",
       "paths": [
         "test/preload-live-login.ts",
-        "test/preload-live-login.test.ts"
+        "test/preload-live-login.test.ts",
+        "test/helpers/no-gh-login.ts",
+        "test/work-status.test.ts",
+        "test/board-hold.test.ts",
+        "test/issue-close-guard-fail-closed.test.ts",
+        "test/active-workflow.test.ts",
+        "test/ai-review-waiver.test.ts",
+        "test/contract-negative.test.ts",
+        "test/setup-token-reach.test.ts",
+        "test/setup-steps.test.ts",
+        "test/board-status-sweep.test.ts"
       ],
       "issue": 4935
     }
