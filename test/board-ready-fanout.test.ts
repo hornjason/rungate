@@ -1469,13 +1469,13 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
 
   test("BR-38: the detector finds the whole population", () => {
     // Anti-vacuity, and the reason BR-39 is a census rather than a spot check.
-    // A third fetch arriving here must be checked too, and a zero means the
+    // A fifth fetch arriving here must be checked too, and a zero means the
     // helpers were renamed and BR-39 is ranging over nothing.
     expect(
       SITES.length,
-      "expected exactly three `await fetch(` sites in scripts/board-ready.ts — " +
-        "`gql`, `actorPermission` and `issueComments` (#3250). A new one must carry its own status check.",
-    ).toBe(3);
+      "expected exactly four `await fetch(` sites in scripts/board-ready.ts — " +
+        "`gql`, `actorPermission`, `issueComments` (#3250) and `leaveRunMarker` (#4867). A new one must carry its own status check.",
+    ).toBe(4);
   });
 
   test("BR-42: a --write run with nothing to move resolves no Status field", () => {

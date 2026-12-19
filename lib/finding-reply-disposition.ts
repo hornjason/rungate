@@ -141,6 +141,54 @@ export function threadDisposition(opener: string | null, replies: readonly Threa
   return threadDecision(opener, replies).disposition;
 }
 
+/**
+ * #4857: the digest a keyed reply names: `<Word> (finding <12 hex>)`, straight after the first word and its
+ * emphasis. The split reply writes its digest after `split to #N` instead, so it never matches here: that reply
+ * is the split gate's, and a thread's reading takes its word as a plain reply, as it always did.
+ */
+const NAMED_FINDING = /^[\s*_]*[A-Za-z]+[\s*_]*\(finding ([0-9a-f]{12})\)/i;
+
+/** The lower-case digest of the one finding a reply answers, or null for a reply that answers the thread. */
+export function replyNamedFinding(body: string): string | null {
+  return NAMED_FINDING.exec(body)?.[1]?.toLowerCase() ?? null;
+}
+
+/** One finding's reading: `digest` is null for a finding no reply names. */
+export interface FindingDecision extends ThreadDecision {
+  digest: string | null;
+}
+
+/**
+ * #4857: where each finding of a thread lands. `held` is the digests of the findings the thread's first
+ * comment holds (empty when not known). A thread no reply names a finding on reads as `threadDecision`,
+ * one row, whatever it holds. Otherwise there is one row per named finding the thread holds (any named
+ * digest when `held` is empty), each under the LATEST reply that names it and carries a bucket word, then one
+ * row per held finding no reply names, each read from the thread's plain replies alone: a keyed reply never
+ * answers a finding it did not name.
+ */
+export function findingDecisions(opener: string | null, replies: readonly ThreadReply[], held: readonly string[] = []): FindingDecision[] {
+  const heldSet = new Set(held.map(d => d.toLowerCase()));
+  const counts = (d: string) => heldSet.size === 0 || heldSet.has(d);
+  const answers = replies.filter(r => (opener === null || r.author !== opener) && r.body.trim() !== "");
+  const named = new Map<string, ThreadDecision>();
+  for (const r of answers) {
+    const digest = replyNamedFinding(r.body);
+    const bucket = replyDisposition(r.body);
+    if (digest === null || !counts(digest) || bucket === UNDECLARED) continue;
+    named.set(digest, { disposition: bucket, decider: r });
+  }
+  if (named.size === 0) return [{ digest: null, ...threadDecision(opener, replies) }];
+  const plain = threadDecision(
+    opener,
+    replies.filter(r => replyNamedFinding(r.body) === null),
+  );
+  const unnamed = [...heldSet].filter(d => !named.has(d)).length;
+  return [
+    ...[...named].map(([digest, d]) => ({ digest, ...d })),
+    ...Array.from({ length: unnamed }, () => ({ digest: null, ...plain })),
+  ];
+}
+
 /** Who wrote a reply, as far as a reading can tell (#3146). */
 export type ReplyAuthorship = "person" | "agent" | "unattributed";
 

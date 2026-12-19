@@ -21,8 +21,8 @@ import { join } from "node:path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
 import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
-import { appendReviewNote, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine } from "../scripts/ai-review-reply";
-import { replyDisposition } from "../lib/finding-reply-disposition";
+import { appendReviewNote, notesLinesRecoverable, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine, type ReviewCommentRow } from "../scripts/ai-review-reply";
+import { replyDisposition, replyNamedFinding } from "../lib/finding-reply-disposition";
 import { productionSuppression } from "../lib/ai-review-suppression";
 import {
   AI_REVIEW_FINDING_FIELDS,
@@ -596,6 +596,13 @@ describe("ai-review-reply --thread (#3848)", () => {
       path: "lib/x.ts",
       line: 12,
       ...over,
+    });
+
+    test("a keyed Noted reply (#4857) on a merged PR ends up on the list too", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted (finding d721a8cf84b1): a keyed edge case")], merged: { "7": MERGED } });
+      expect(r.code).toBe(0);
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — a keyed edge case\n");
     });
 
     test("a Noted reply on a merged PR that no push carried ends up on the list", () => {
@@ -1370,9 +1377,9 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out).toContain("no same-finding verifier");
     });
 
-    test("--key is refused without --split, or when it is not a position or 12 hex digits", () => {
+    test("--key parses without --split (#4857), and is refused when it is not a position or 12 hex digits", () => {
       const base = ["--thread", "T0", "--word", "Intentional", "--reason", "x", "--repo", "o/r", "--pr", "7"];
-      expect(parseArgs([...base, "--key", "1"])).toEqual({ error: expect.stringContaining("--key goes with --split") });
+      expect(parseArgs([...base, "--key", "1"])).toMatchObject({ mode: "reply", key: "1", split: null });
       for (const bad of ["abc", "1.5", "-1", "0123456789abc", "01"]) {
         expect(parseArgs([...base, "--split", "9", "--key", bad])).toEqual({ error: expect.stringContaining("--key is a finding's") });
       }
@@ -1571,17 +1578,20 @@ describe("ai-review-reply --split (#4305)", () => {
     // #4792 item 2: a plain reply answers the whole thread; the refusal for --key and --split names the form that works.
     describe("--key and --split with a word other than Intentional name the form that works (#4792)", () => {
       const base = ["--repo", "o/r", "--pr", "7", "--thread", "T0", "--reason", "x"];
-      test("--word Fixed --key <digest> is refused with the plain form named, and posts nothing", () => {
-        const r = run(["--thread", "T0", "--word", "Fixed", "--key", findingId(keyFor("one")), "--reason", "fixed in abc1234"], { threads: [shared()] });
-        expect(r.code).toBe(1);
-        expect(r.posts).toBe(0);
-        expect(r.out).toContain("--word Fixed");
-        expect(r.out).toContain("answers every finding on the thread");
-        expect(r.out).toContain("--split <N> --word Intentional");
+      test("--word Fixed --key <digest> posts the keyed form (#4857), and a digest the thread lacks posts nothing, naming the form", () => {
+        const digest = findingId(keyFor(SUMMARIES[0]!));
+        const ok = run(["--thread", "T0", "--word", "Fixed", "--key", digest, "--reason", "fixed in abc1234"], { threads: [shared()], echoPost: true });
+        expect(ok.code).toBe(0);
+        expect(ok.posts).toBe(1);
+        expect(ok.body).toBe(`Fixed (finding ${digest}): fixed in abc1234`);
+        const bad = run(["--thread", "T0", "--word", "Fixed", "--key", findingId(keyFor("one")), "--reason", "fixed in abc1234"], { threads: [shared()] });
+        expect(bad.code).toBe(1);
+        expect(bad.posts).toBe(0);
+        expect(bad.out).toContain("matches no finding on thread T0");
       });
-      test("--split with --word Fixed is refused with the same two forms", () => {
+      test("--split with --word Fixed is refused with the form that works", () => {
         const e = parseArgs([...base, "--word", "Fixed", "--split", "9"]);
-        expect("error" in e && e.error).toContain("answers every finding on the thread");
+        expect("error" in e && e.error).toContain("add --key <position|digest> to any word");
         expect("error" in e && e.error).toContain("--word Intentional");
       });
       test("control: the plain Fixed reply on the same shared thread posts", () => {
@@ -1839,5 +1849,156 @@ describe("ai-review-reply reads the pipeline account from the checkout --repo na
   test("--list from a directory that is no checkout prints a one-key thread with no reply as before", () => {
     const r = run(["--list"], { threads: [T0], cwd: bareDir() });
     expect(r.out).not.toContain("UNMEASURED");
+  });
+});
+
+// #4857: `--key` goes with any word. A keyed reply without --split names one finding of a shared thread.
+describe("ai-review-reply --key without --split (#4857)", () => {
+  const LINE_TEXT = "function creategithooks() {";
+  const keyFor = (summary: string) => `scripts/install-hooks.ts\u0000t:${LINE_TEXT}\u0000${summary}`;
+  const SUMMARIES = ["fix at the consumer not the producer", "an approach assessment"];
+  const digestOf = (i: number) => findingId(keyFor(SUMMARIES[i]!));
+  const shared = (replies: Fixture["replies"] = []): Fixture => ({
+    title: "x",
+    key: keyFor(SUMMARIES[0]!),
+    extraKeys: [keyFor(SUMMARIES[1]!)],
+    path: "scripts/install-hooks.ts",
+    line: 70,
+    replies,
+  });
+  const go = (word: string, key: string, over: { threads?: Fixture[]; viewer?: string } = {}) =>
+    run(["--thread", "T0", "--word", word, "--key", key, "--reason", "r"], { threads: over.threads ?? [shared()], echoPost: true, ...over });
+  const base = ["--thread", "T0", "--word", "Intentional", "--reason", "r", "--repo", "o/r", "--pr", "7"];
+
+  test("--key parses with a plain word, and a malformed key is still refused", () => {
+    expect(parseArgs([...base, "--key", "2"])).toMatchObject({ mode: "reply", key: "2", split: null, word: "Intentional" });
+    expect(parseArgs([...base, "--word", "Fixed", "--key", "2"])).toMatchObject({ mode: "reply", key: "2", split: null });
+    expect(parseArgs([...base, "--key", "abc"])).toEqual({ error: expect.stringContaining("--key is a finding's") });
+  });
+
+  test("--word Intentional --key 2 posts `Intentional (finding <digest>): <reason>` naming the second finding", () => {
+    const r = go("Intentional", "2");
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.body).toBe(`Intentional (finding ${digestOf(1)}): r`);
+    expect(replyDisposition(r.body ?? "")).toBe("intentional");
+    expect(replyNamedFinding(r.body ?? "")).toBe(digestOf(1));
+  });
+
+  test("the digest spelling picks the same finding, for every word", () => {
+    for (const word of ["Fixed", "Wrong", "Intentional", "Unimportant"]) {
+      const r = go(word, digestOf(0).toUpperCase());
+      expect(r.code).toBe(0);
+      expect(r.body).toBe(`${word} (finding ${digestOf(0)}): r`);
+    }
+  });
+
+  test("a key that matches nothing on the thread posts nothing", () => {
+    for (const k of ["0123456789ab", "3", "0"]) {
+      const r = go("Intentional", k);
+      expect(r.code).toBe(1);
+      expect(r.posts).toBe(0);
+      if (k !== "0") expect(r.out).toContain("matches no finding on thread T0");
+    }
+  });
+
+  test("a second keyed reply goes on a thread the first already answered", () => {
+    const answered = shared([{ body: `Intentional (finding ${digestOf(0)}): meant`, login: "x" }]);
+    const r = go("Unimportant", "2", { threads: [answered] });
+    expect(r.out).not.toContain("owes no reply");
+    expect(r.code).toBe(0);
+    expect(r.body).toBe(`Unimportant (finding ${digestOf(1)}): r`);
+  });
+
+  test("a keyed reply demotes nothing in the split gate: both keys keep blocking", () => {
+    const r = go("Intentional", "2");
+    const marker = (k: string) => `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(k).toString("base64")} -->`;
+    const text = JSON.stringify([
+      {
+        id: "T0",
+        body: `**medium** — x\n\n${SUMMARIES.map(s => marker(keyFor(s))).join("\n")}`,
+        replies: [{ body: r.body ?? "", login: PIPELINE }],
+        issues: { "4299": { state: "open", body: "Move it.", author: PIPELINE, pullRequest: false } },
+      },
+    ]);
+    for (const summary of SUMMARIES) {
+      const finding = { file: "scripts/install-hooks.ts", line: 70, summary };
+      expect(splitDemotionFromThreads(text, PIPELINE, () => LINE_TEXT)(finding).demote).toBe(false);
+    }
+  });
+
+  test("a keyed reply answers the thread for ai-review-answered, as a plain reply does", () => {
+    const r = go("Intentional", "2");
+    expect(r.out).toContain("replied on T0");
+    expect(r.out).not.toContain("still owes");
+  });
+
+  test("a plain reply on the same thread is unchanged: no digest in its body", () => {
+    const r = run(["--thread", "T0", "--word", "Fixed", "--reason", "fixed in abc1234"], { threads: [shared()] });
+    expect(r.code).toBe(0);
+    expect(r.body).toBe("Fixed: fixed in abc1234");
+  });
+});
+
+/** #4862: `notesLinesRecoverable` says a worktree's added notes lines are all ones `--sync-notes --pr <n>` writes back. */
+describe("#4862: notesLinesRecoverable", () => {
+  const trusted = ["owner", "pipeline-bot"];
+  const reply = (pr: number, body: string, login = "pipeline-bot", extra: Partial<ReviewCommentRow> = {}): ReviewCommentRow => ({
+    user: { login, type: "User" },
+    pull_request_url: `https://api.github.com/repos/o/r/pulls/${pr}`,
+    in_reply_to_id: 1,
+    body,
+    path: "lib/x.ts",
+    line: 3,
+    ...extra,
+  });
+  const LINE = "- PR #12 lib/x.ts:3 — an edge case";
+  const readers = (rows: ReviewCommentRow[] | null, merged: boolean | null = true) => ({
+    rows: (_repo: string, _pr: number) => rows,
+    merged: (_repo: string, _pr: number) => merged,
+  });
+
+  test("a line a Noted reply on the merged PR writes is recoverable", () => {
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: an edge case")]))).toBe(true);
+  });
+  test("the place may differ: sync-notes writes the reply's place back", () => {
+    expect(notesLinesRecoverable("o/r", trusted, ["- PR #12 lib/x.ts:9 — an edge case"], readers([reply(12, "Noted: an edge case")]))).toBe(true);
+  });
+  test("a line with no matching reply is not", () => {
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: another reason")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([]))).toBe(false);
+  });
+  test("a reply that is not Noted, not trusted, or not a reply is not a match", () => {
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Fixed: an edge case")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: an edge case", "stranger")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: an edge case", "pipeline-bot", { in_reply_to_id: null })]))).toBe(false);
+  });
+  test("a PR that is not merged, or whose state cannot be read, is not recoverable", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows, false))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows, null))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(null))).toBe(false);
+  });
+  test("a line already committed for the same PR and reason uses up a reply, so one reply cannot cover two lines", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    const committed = "- PR #12 lib/y.ts:9 — an edge case\n";
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows), committed)).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([...rows, reply(12, "Noted: an edge case")]), committed)).toBe(true);
+  });
+  test("two lines with one reason need two replies", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #12 lib/y.ts:1 — an edge case"], readers(rows))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #12 lib/y.ts:1 — an edge case"], readers([...rows, reply(12, "Noted: an edge case", "owner", { path: "lib/y.ts", line: 1 })]))).toBe(true);
+  });
+  test("a line that is not a notes line, and no lines at all, are not recoverable", () => {
+    expect(notesLinesRecoverable("o/r", trusted, ["some prose"], readers([reply(12, "Noted: an edge case")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [], readers([]))).toBe(false);
+  });
+  test("lines of two PRs are each read against their own PR", () => {
+    const rows = (_r: string, pr: number) => (pr === 12 ? [reply(12, "Noted: an edge case")] : [reply(13, "Noted: second")]);
+    const both = { rows, merged: () => true };
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #13 lib/x.ts:3 — second"], both)).toBe(true);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #13 lib/x.ts:3 — nope"], both)).toBe(false);
   });
 });

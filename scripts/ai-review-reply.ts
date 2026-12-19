@@ -31,8 +31,9 @@
  * `--list`; after the post it reads the threads again and exits non-zero unless the thread
  * holds one more person's reply with exactly that body and owes none.
  *
- * (#4792) Use `--key` when `--list` prints indented choice lines under the thread; it takes no plain
- * Fixed, Wrong, Unimportant or Noted, which answer the whole thread.
+ * (#4857) `--key` goes with any word. Without `--split` it answers the one finding it names: the reply is
+ * `<Word> (finding <digest>): <reason>`, the key is checked as a split's key is (one that matches nothing posts
+ * nothing), the split gate demotes nothing for it, and `ai-review-answered` counts the thread answered as for a plain reply.
  * `--key` (#4521) is for a thread that holds several distinct findings at one
  * line: it is the finding's 1-based position in the comment or the 12 hex digits
  * of its key (`findingId`), and the reply writes `split to #N (finding <digest>)`.
@@ -74,6 +75,10 @@
 import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+
+import { notedRows, notesLinesRecoverable, remoteRepoOf, reviewNoteLine, type NoteReaders, type ReviewCommentRow } from "../lib/review-notes-recovery";
+
+export { notedRows, notesLinesRecoverable, reviewNoteLine, type NoteReaders, type ReviewCommentRow };
 
 import {
   SAME_FINDING_BALLOT_DIR_VAR,
@@ -120,13 +125,6 @@ const WORDS = ["Fixed", "Wrong", "Intentional", "Unimportant", "Noted"] as const
 /** #4815: the notes list a `Noted` reply appends one line to. */
 export const REVIEW_NOTES_PATH = "docs/review-notes.md";
 
-/** One notes-list line: `- PR #N path:line — one sentence`, the reason folded to one line. */
-export function reviewNoteLine(pr: number, path: string | null, line: number | null, reason: string): string {
-  const place = path === null || path === "" ? "(no file)" : line === null ? path : `${path}:${line}`;
-  const sentence = reason.replace(/\s+/g, " ").trim();
-  return `- PR #${pr} ${place} — ${sentence}`;
-}
-
 /** Appends `line` to the notes list under `root`, creating it; false when that exact line is already there. */
 export function appendReviewNote(root: string, line: string): boolean {
   const file = join(root, REVIEW_NOTES_PATH);
@@ -148,39 +146,39 @@ function listedCount(text: string, pr: number, sentence: string): number {
   return text.split("\n").filter(l => l.startsWith(head) && l.indexOf(" — ") >= 0 && l.slice(l.indexOf(" — ") + 3) === sentence).length;
 }
 
-/** One review comment as the REST API serves it: only what a note needs. */
-export interface ReviewCommentRow {
-  user?: { login?: string; type?: string } | null;
-  pull_request_url?: string;
-  in_reply_to_id?: number | null;
-  body?: string;
-  path?: string | null;
-  line?: number | null;
-  original_line?: number | null;
+/** #4862: a read-only `gh` call with a timeout, so a stalled read cannot hang a sweep. Never used for a post. */
+function ghRead(args: string[]) {
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
 }
 
+const ghNoteReaders: NoteReaders = {
+  rows(repo, pr) {
+    const read = ghRead(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`]);
+    if (read.status !== 0) return null;
+    try {
+      const pages: unknown = JSON.parse(read.stdout);
+      return Array.isArray(pages) ? ((pages as unknown[]).flat() as ReviewCommentRow[]) : null;
+    } catch {
+      return null;
+    }
+  },
+  merged(repo, pr) {
+    const r = ghRead(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merged_at"]);
+    return r.status !== 0 ? null : /^\d{4}-\d{2}-\d{2}T/.test(r.stdout.trim());
+  },
+};
+
 /**
- * #4832: the notes-list lines the `Noted` replies in `rows` call for, in reading order, as `{ pr, line, sentence }`.
- * A row counts only when it is a reply (an opening comment starting `Noted` is a finding, not an answer) whose
- * body starts with the word, as `replyBody` writes it: `Noted: <reason>`, and whose author is in `trusted` and not a bot.
+ * #4862: `notesLinesRecoverable` for the checkout at `root`, read from GitHub: its repository from its `origin` URL
+ * (the caller reads it through its own isolated git call), whose Noted replies to trust from its owner and its
+ * configured pipeline account. `committed` is the notes list at the worktree's HEAD. Anything unreadable is `false`.
+ * A caller that removes worktrees passes this as `cleanupWorktrees`' `noteRecovery`; lib/ never reaches GitHub (SC-893).
  */
-export function notedRows(rows: ReviewCommentRow[], trusted: readonly string[]): { pr: number; line: string; sentence: string }[] {
-  const out: { pr: number; line: string; sentence: string }[] = [];
-  for (const r of rows) {
-    if (r.in_reply_to_id === null || r.in_reply_to_id === undefined) continue;
-    // The repository is public: only the pipeline account or the owner, never a bot, writes into the list.
-    const login = r.user?.login ?? "";
-    if (!trusted.some(t => t.toLowerCase() === login.toLowerCase()) || r.user?.type === "Bot" || login.endsWith("[bot]")) continue;
-    // `replyBody` may add `\n\npopulation: …` after the reason; the reply tool's note holds the reason alone.
-    const m = /^Noted:([\s\S]*)/.exec(r.body ?? "");
-    const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
-    if (m === null || pr === undefined) continue;
-    const reason = m[1]!.split("\n\npopulation:")[0]!;
-    if (reason.trim() === "") continue;
-    const line = reviewNoteLine(Number(pr), r.path ?? null, r.line ?? r.original_line ?? null, reason);
-    out.push({ pr: Number(pr), line, sentence: reason.replace(/\s+/g, " ").trim() });
-  }
-  return out;
+export function notesRecoverableAt(root: string, originUrl: string, lines: readonly string[], committed: string = ""): boolean {
+  const repo = remoteRepoOf(originUrl);
+  const pipeline = readPipelineAccount(root);
+  if (repo === null || pipeline === null) return false;
+  return notesLinesRecoverable(repo, [repo.split("/")[0]!, pipeline], lines, ghNoteReaders, committed);
 }
 
 /** The numbers of the PRs among `prs` that GitHub says are merged, or why one could not be read. */
@@ -376,7 +374,6 @@ export function parseArgs(argv: string[]): Args {
     if (again) return { error: "--again does not go with --split: --split already takes an answered thread" };
   }
   if (key !== null) {
-    if (split === null) return { error: `--key goes with --split: it names which finding on a shared thread the split is for. ${PLAIN_FORM}` };
     // A 12-hex digest, or a 1-based position. A twelve-digit position cannot be one: no thread holds that many findings.
     if (!FINDING_DIGEST_ARG.test(key) && !/^[1-9]\d{0,5}$/.test(key)) {
       return {
@@ -392,15 +389,16 @@ export function parseArgs(argv: string[]): Args {
 const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
 
 /**
- * #4792: what a shepherd who wants one finding of a shared thread answered `Fixed` needs to be told. The gate
- * demotes a finding only on a `split to #N` reply, so `--key` has no Fixed form; a plain reply answers the thread.
+ * #4792, #4857: what a shepherd who wants one finding of a shared thread answered needs to be told. `--key` goes with
+ * any word: without `--split` it writes `<Word> (finding <digest>): <reason>`, which the review's count reads for that
+ * finding alone and the split gate does not read as a demotion (only a `split to #N` reply demotes a finding).
  */
 const PLAIN_FORM =
-  "To answer a shared thread Fixed, Wrong, Unimportant or Noted, drop --key and --split: one plain `--thread <id> --word Fixed --reason <text>` " +
-  "answers every finding on the thread (name the finding's digest in the reason if only one was fixed). " +
-  "A single finding is singled out only by `--split <N> --word Intentional --key <position|digest>`.";
+  "To answer one finding of a shared thread, add --key <position|digest> to any word: `--thread <id> --word Fixed --key <position|digest> --reason <text>` " +
+  "posts `Fixed (finding <digest>): <text>`; without --key a plain reply answers every finding on the thread. " +
+  "A finding split into its own issue is `--split <N> --word Intentional --key <position|digest>`, the only form the split gate demotes.";
 
-/** The reply's body: `<Word>: <reason>`, then the population line when given. */
+/** The reply's body: `<Word>: <reason>` (`<Word> (finding <digest>): <reason>` for a keyed one, #4857), then the population line when given. */
 export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, digest?: string): string {
   // The gate reads `split to #N` and, from the reply or the issue, the thread's `file:line` (#4226): write both.
   // #4521: on a shared thread the digest of the one finding split comes straight after the number.
@@ -408,7 +406,7 @@ export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, 
     const named = digest === undefined ? "" : ` (finding ${digest})`;
     return `${a.word}: split to #${a.split}${named} (${quoted}): ${a.reason}`;
   }
-  const head = `${a.word}: ${a.reason}`;
+  const head = a.split === null && digest !== undefined ? `${a.word} (finding ${digest}): ${a.reason}` : `${a.word}: ${a.reason}`;
   return a.population === null
     ? head
     : `${head}\n\npopulation: ${a.population.sites} sites, ${a.population.defective} defective — search: ${a.population.search}`;
@@ -505,11 +503,6 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   }
   if (open.length > 0) console.log(SPLIT_HINT);
   return uncovered === null ? 0 : refuse(uncovered);
-}
-
-/** `owner/name` from a GitHub remote URL, or null. */
-function remoteRepoOf(url: string): string | null {
-  return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1] ?? null;
 }
 
 /**
@@ -974,20 +967,21 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
  * owes none). After the post the threads are read again, and the call fails unless the thread holds one more
  * person's reply with exactly that body.
  */
-function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThread[], citedText: CitedTextReader | undefined): number {
+function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThread[], citedText: CitedTextReader | undefined, digest?: string): number {
   const reading = findingThreadStates(threads, citedText);
   if (reading.status === "UNMEASURED") return refuse(`thread states not read: ${reading.reason}`);
   const entry = reading.entries.find(e => e.thread.id === args.thread);
+  const via = digest === undefined ? "--again" : "a keyed reply on an answered thread";
   if (entry === undefined) {
     return refuse(
       threads.some(t => t.id === args.thread)
-        ? `thread ${args.thread} is not a finding thread, so --again has nothing to answer and nothing is posted`
+        ? `thread ${args.thread} is not a finding thread, so ${via} has nothing to answer and nothing is posted`
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list --all`,
     );
   }
   if (entry.state === "owes") return refuse(`thread ${args.thread} still owes a reply, so nothing is posted: drop --again`);
-  if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so --again posts nothing: a reply on a resolved thread is read by no one`);
-  const body = replyBody(args);
+  if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so ${via} posts nothing: a reply on a resolved thread is read by no one`);
+  const body = replyBody(args, undefined, digest);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 
   const people = (t: AnsweredThread) => (t.replies ?? []).filter(r => !r.bot).map(r => r.body);
@@ -1015,6 +1009,32 @@ function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThre
   return 0;
 }
 
+/**
+ * #4857: the digest a keyed reply without `--split` names, checked as a split's `--key` is: a position or a digest
+ * that matches no finding the thread offers is a refusal, posting nothing. No account is needed to read the thread's
+ * own keys; the pipeline account only adds the keys its repeat-finding replies recorded (as `--list` offers them).
+ */
+function keyedDigest(args: Extract<Args, { mode: "reply" }>): { digest: string } | { refusal: string } {
+  const read = readSplitThreads(args.repo, args.pr);
+  if (!("threads" in read)) return { refusal: `review threads not read: ${read.reason}` };
+  const thread = read.threads.find(t => t.id === args.thread);
+  if (thread === undefined) return { refusal: `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list` };
+  const acct = pipelineAccountOf(args.repo);
+  const account = "account" in acct && acct.account !== null ? acct.account : "";
+  const found = findingChoices(thread, account);
+  if ("reason" in found) return { refusal: found.reason.replace(/, so there is no finding to split$/, ", so there is no finding for --key to name") };
+  const { choices } = found;
+  const at = FINDING_DIGEST_ARG.test(args.key!) ? choices.findIndex(k => findingId(k) === args.key!.toLowerCase()) : Number(args.key) - 1;
+  const chosen = choices[at];
+  if (chosen === undefined) {
+    return {
+      refusal:
+        `--key ${args.key} matches no finding on thread ${args.thread}, which holds ${choices.length} (${choices.map((k, i) => `${i + 1}: ${findingId(k)}`).join(", ")}); the ai-review gate's \`finding N\` number is not a position, its digest is: nothing is posted`,
+    };
+  }
+  return { digest: findingId(chosen) };
+}
+
 export function main(argv: string[]): number {
   const parsed = parseArgs(argv);
   if ("error" in parsed) return refuse(parsed.error);
@@ -1029,6 +1049,13 @@ export function main(argv: string[]): number {
   if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
   // #4449: a numeric comment id names the thread that holds it; every later match is on the node id.
   const args = { ...parsed, thread: resolveThreadId(parsed.thread, read.threads) };
+  // #4857: a keyed reply without --split names one finding; the key is checked before anything is posted.
+  let digest: string | undefined;
+  if (args.key !== null && read.threads.some(t => t.id === args.thread)) {
+    const keyed = keyedDigest(args);
+    if ("refusal" in keyed) return refuse(keyed.refusal);
+    digest = keyed.digest;
+  }
   // CRC-B18: the same reader the status uses, so a reply and the status read one decision.
   const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
   const citedText =
@@ -1041,7 +1068,7 @@ export function main(argv: string[]): number {
 
   const target = before.owing.find(o => read.threads[o.index]!.id === args.thread);
   if (target === undefined) {
-    if (args.again) return againMode(args, read.threads, citedText);
+    if (args.again || digest !== undefined) return againMode(args, read.threads, citedText, digest);
     const known = read.threads.some(t => t.id === args.thread);
     return refuse(
       known
@@ -1063,7 +1090,7 @@ export function main(argv: string[]): number {
         "(population: N sites, M defective — search: <what>)",
     );
   }
-  const body = replyBody(args);
+  const body = replyBody(args, undefined, digest);
   // The two readers the status uses must accept what is about to be posted, or
   // the post would leave the thread owing and add a reply nobody can use.
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");

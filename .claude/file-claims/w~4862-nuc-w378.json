@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4862-nuc-w378",
+      "paths": [
+        "lib/worktree-cleanup.ts",
+        "scripts/ai-review-reply.ts",
+        "test/worktree-cleanup.test.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4862
+    }
+  ]
+}
