@@ -138,4 +138,13 @@ describe("test/preload-live-login.ts", () => {
     expect(r.out).not.toContain(REFUSED);
     expect(r.code).toBe(0);
   });
+
+  test("a nested run under an outer guard adds none: the token its test planted stays and its own stub stays first", () => {
+    // the outer run's ORIG_PATH marker is set, as it is in a child that a guarded test spawns
+    const r = runProbe("nested", { preload: true, env: { RUNGATE_LIVE_LOGIN_ORIG_PATH: "/usr/bin:/bin", GH_TOKEN: "planted" } });
+    expect(r.out).toContain("TOKEN_SEEN:planted");
+    expect(r.out).toContain("GH_OUT:TOKEN:planted");
+    expect(r.out).not.toContain(REFUSED);
+    expect(r.code).toBe(0);
+  });
 });

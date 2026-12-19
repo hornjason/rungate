@@ -89,6 +89,8 @@ export function refusalReport(calls: RefusedCall[]): string {
 function install(): void {
   const optedIn = process.env[LIVE_LOGIN_ENV] === "1";
   if (optedIn) return;
+  // A nested `bun test` (a test spawning one) meets an outer guard already first on PATH: it adds none, so the nested test's own stub gh and a token it plants on purpose stay as it set them.
+  if (process.env[ORIG_PATH_ENV] !== undefined) return;
   const onActions = process.env.GITHUB_ACTIONS === "true";
   const root = mkdtempSync(join(tmpdir(), "rg-live-login-"));
 
