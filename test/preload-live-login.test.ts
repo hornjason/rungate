@@ -39,10 +39,53 @@ test("probe reaches gh", () => {
 });
 `;
 
+/**
+ * #4935: every route a test reaches gh with NO \`env\` option. In bun 1.3.14 a preload's \`process.env\`
+ * writes do not reach such a child, so the preload wraps these entry points. Each line prints the gh
+ * answer; a guarded run prints no \`LOGIN:live\` on any of them.
+ */
+const PROBE_DEFAULT_ENV = `import { test } from "bun:test";
+import { exec, execFile, execFileSync, execSync, spawn, spawnSync } from "node:child_process";
+import * as cp from "node:child_process";
+import { promisify } from "node:util";
+test("probe reaches gh with no env option", async () => {
+  const out = async (tag: string, f: () => string | Promise<string>) => {
+    let s: string;
+    try { s = await f(); } catch (e: any) { s = "ERR:" + String(e?.stdout ?? ""); }
+    console.log(tag + ":" + s.trim());
+  };
+  await out("OUT_bunSpawnSync", () => Bun.spawnSync(["gh", "auth", "status"]).stdout.toString());
+  await out("OUT_bunSpawnSyncObj", () => Bun.spawnSync({ cmd: ["gh", "auth", "status"] }).stdout.toString());
+  await out("OUT_bunSpawn", async () => await new Response(Bun.spawn(["gh", "auth", "status"], { stdout: "pipe" }).stdout).text());
+  await out("OUT_spawnSync", () => spawnSync("gh", ["auth", "status"]).stdout.toString());
+  await out("OUT_spawnSyncOpts", () => spawnSync("gh", ["auth", "status"], { cwd: "." }).stdout.toString());
+  await out("OUT_nsSpawnSync", () => cp.spawnSync("gh", ["auth", "status"]).stdout.toString());
+  await out("OUT_execSync", () => execSync("gh auth status").toString());
+  await out("OUT_execFileSync", () => execFileSync("gh", ["auth", "status"]).toString());
+  await out("OUT_exec", async () => (await promisify(exec)("gh auth status")).stdout);
+  await out("OUT_execFile", async () => (await promisify(execFile)("gh", ["auth", "status"])).stdout);
+  const c = spawn("gh", ["auth", "status"]);
+  let s = "";
+  c.stdout.on("data", d => (s += d));
+  await new Promise(r => c.on("close", r));
+  await out("OUT_spawn", () => s);
+});
+`;
+
+/** An explicit \`env\` is the test's own: the wrapper leaves it alone. */
+const PROBE_EXPLICIT_ENV = `import { test } from "bun:test";
+import { spawnSync } from "node:child_process";
+test("probe passes its own env", () => {
+  const env = { PATH: process.env.PROBE_OWN_STUB + ":/usr/bin:/bin", MARKER: "own" };
+  console.log("OUT_explicit:" + spawnSync("sh", ["-c", "gh; echo MARKER=$MARKER"], { env }).stdout.toString().replace(/\\n/g, " ").trim());
+  console.log("OUT_explicitBun:" + Bun.spawnSync(["sh", "-c", "gh"], { env }).stdout.toString().trim());
+});
+`;
+
 type Run = { code: number; out: string };
 
 /** One probe run in its own folder. \`preload: false\` is the control. */
-function runProbe(name: string, opts: { preload: boolean; withTmpdirPreload?: boolean; env?: Record<string, string>; ownStub?: boolean }): Run {
+function runProbe(name: string, opts: { preload: boolean; withTmpdirPreload?: boolean; env?: Record<string, string>; ownStub?: boolean; probe?: string }): Run {
   const dir = join(scratch, name);
   const home = join(dir, "home");
   const stubs = join(dir, "stubs");
@@ -58,7 +101,7 @@ function runProbe(name: string, opts: { preload: boolean; withTmpdirPreload?: bo
   writeFileSync(join(own, "gh"), stub("echo OWN-STUB"));
   chmodSync(join(stubs, "gh"), 0o755);
   chmodSync(join(own, "gh"), 0o755);
-  writeFileSync(join(dir, "probe.test.ts"), PROBE);
+  writeFileSync(join(dir, "probe.test.ts"), opts.probe ?? PROBE);
   const tmp = join(dir, "tmp");
   mkdirSync(tmp);
   const env: Record<string, string> = {
@@ -149,6 +192,38 @@ describe("test/preload-live-login.ts", () => {
   test("a probe that puts its own stub gh first never meets the guard", () => {
     const r = runProbe("own-stub", { preload: true, ownStub: true });
     expect(r.out).toContain("GH_OUT:OWN-STUB");
+    expect(r.out).not.toContain(REFUSED);
+    expect(r.code).toBe(0);
+  });
+
+  test("#4935 control: with no preload every default-env route reaches the login", () => {
+    const r = runProbe("default-env-control", { preload: false, probe: PROBE_DEFAULT_ENV });
+    for (const tag of ["bunSpawnSync", "bunSpawnSyncObj", "bunSpawn", "spawnSync", "spawnSyncOpts", "nsSpawnSync", "execSync", "execFileSync", "exec", "execFile", "spawn"]) {
+      expect(r.out).toContain(`OUT_${tag}:LOGIN:live`);
+    }
+    expect(r.code).toBe(0);
+  });
+
+  test("#4935 default env: a spawn of gh with no env option is refused on every route, and the run fails naming it", () => {
+    const r = runProbe("default-env", { preload: true, probe: PROBE_DEFAULT_ENV });
+    expect(r.out).not.toContain("LOGIN:live");
+    expect(r.out).toContain(REFUSED);
+    expect(r.out).toContain("probe.test.ts");
+    expect(r.out).toContain("gh auth status");
+    expect(r.code).not.toBe(0);
+  });
+
+  test("#4935 default env: a token off Actions does not reach a spawn that passes no env", () => {
+    const r = runProbe("default-env-token", { preload: true, probe: PROBE_DEFAULT_ENV, env: { GH_TOKEN: "x" } });
+    expect(r.out).not.toContain("TOKEN:x");
+    expect(r.out).toContain(REFUSED);
+    expect(r.code).not.toBe(0);
+  });
+
+  test("#4935 an explicit env is the test's own: it is left alone, so a stub gh in its PATH answers and nothing is refused", () => {
+    const r = runProbe("explicit-env", { preload: true, probe: PROBE_EXPLICIT_ENV, ownStub: true });
+    expect(r.out).toContain("OUT_explicit:OWN-STUB MARKER=own");
+    expect(r.out).toContain("OUT_explicitBun:OWN-STUB");
     expect(r.out).not.toContain(REFUSED);
     expect(r.code).toBe(0);
   });

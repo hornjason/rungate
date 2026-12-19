@@ -88,6 +88,76 @@ function realTmpRoot(): string {
   return t && /\/rungate-test-run-[^\/]+\/?$/.test(t) ? dirname(t.replace(/\/+$/, "")) : tmpdir();
 }
 
+const isOptions = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
+
+/** Node-style arguments (`file, args?, options?, callback?`): options get `env: process.env` when they name no `env`. Never mutates the caller's object. */
+export function withDefaultEnvNode(args: unknown[]): unknown[] {
+  const out = [...args];
+  let i = 1;
+  if (Array.isArray(out[i])) i++;
+  if (isOptions(out[i])) {
+    if ((out[i] as { env?: unknown }).env === undefined) out[i] = { ...(out[i] as object), env: process.env };
+  } else {
+    out.splice(i, 0, { env: process.env });
+  }
+  return out;
+}
+
+/** Bun-style arguments (`[cmd], options?` or `{ cmd, ...options }`): the same rule. */
+export function withDefaultEnvBun(args: unknown[]): unknown[] {
+  const out = [...args];
+  if (Array.isArray(out[0])) {
+    if (isOptions(out[1])) {
+      if ((out[1] as { env?: unknown }).env === undefined) out[1] = { ...(out[1] as object), env: process.env };
+    } else {
+      out[1] = { env: process.env };
+    }
+  } else if (isOptions(out[0]) && (out[0] as { env?: unknown }).env === undefined) {
+    out[0] = { ...(out[0] as object), env: process.env };
+  }
+  return out;
+}
+
+const NODE_SPAWNERS = ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const;
+
+/**
+ * bun 1.3.14 hands a child spawned with no `env` option the env bun started with, not `process.env`, so
+ * every write above reaches only a child that passes `env: process.env` (measured, #4935). Wrap each
+ * spawn entry point so an absent `env` becomes `process.env`; an explicit one is the test's own and is
+ * left alone. The node functions are patched on the CJS module object (`require`), because the ESM
+ * namespace is read-only; a named import (`import { spawnSync } from "node:child_process"`) reads that object.
+ */
+function wrapSpawners(): void {
+  const cp = require("node:child_process") as Record<string, (...a: unknown[]) => unknown>;
+  for (const name of NODE_SPAWNERS) {
+    const orig = cp[name];
+    if (typeof orig !== "function") continue;
+    const wrapped = function (this: unknown, ...a: unknown[]) {
+      return orig.apply(this, withDefaultEnvNode(a));
+    };
+    // `util.promisify(exec)` finds its custom promisifier by symbol: carry every own property over.
+    for (const key of Reflect.ownKeys(orig)) {
+      if (key === "length" || key === "name" || key === "prototype") continue;
+      const d = Object.getOwnPropertyDescriptor(orig, key);
+      if (d) Object.defineProperty(wrapped, key, d);
+    }
+    // the custom promisifier calls the original `exec`/`execFile` by closure: wrap it too
+    const custom = (orig as unknown as Record<symbol, unknown>)[Symbol.for("nodejs.util.promisify.custom")];
+    if (typeof custom === "function") {
+      Object.defineProperty(wrapped, Symbol.for("nodejs.util.promisify.custom"), {
+        value: (...a: unknown[]) => (custom as (...x: unknown[]) => unknown)(...withDefaultEnvNode(a)),
+        enumerable: false,
+        configurable: true,
+      });
+    }
+    cp[name] = wrapped;
+  }
+  for (const name of ["spawn", "spawnSync"] as const) {
+    const orig = Bun[name] as (...a: unknown[]) => unknown;
+    (Bun as unknown as Record<string, unknown>)[name] = (...a: unknown[]) => orig.apply(Bun, withDefaultEnvBun(a));
+  }
+}
+
 function install(): void {
   const optedIn = process.env[LIVE_LOGIN_ENV] === "1";
   if (optedIn) return;
@@ -121,6 +191,7 @@ function install(): void {
   const original = process.env[ORIG_PATH_ENV] ?? (process.env.PATH ?? "").split(":").filter(p => !/\/rg-live-login-[^\/]+\/guard$/.test(p)).join(":");
   process.env[ORIG_PATH_ENV] = original;
   process.env.PATH = `${guardDir}:${process.env.PATH ?? ""}`;
+  wrapSpawners();
 
   const mark = () => writeFileSync(join(guardDir, "current"), Bun.main);
   beforeAll(mark);
