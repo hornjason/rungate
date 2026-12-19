@@ -108,6 +108,8 @@ import { spawnSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
 
 import { readReviewAgentLogins } from "../../lib/config-readers";
+import { findingId } from "../../lib/ai-review-split";
+import { threadKeysFrom } from "../../lib/ai-review-threads";
 import { threadKeyFrom } from "../../lib/scaffold/ai-review-findings";
 import {
   REVIEW_OUTCOME_PLANTS,
@@ -394,6 +396,8 @@ export function threadCorpus(pulls: readonly unknown[]): ThreadCorpus {
         openedAt: epoch(first.createdAt),
         opener: first.author,
         replies: comments.slice(1).map(c => ({ author: c.author, authorType: c.authorType, body: c.body })),
+        // #4857: a reply naming one of these answers that finding alone.
+        findingDigests: threadKeysFrom(first.body).map(findingId),
       });
     }
     if (findings > 0) corpus.pullsWithThreads += 1;

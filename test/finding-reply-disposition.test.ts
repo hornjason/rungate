@@ -13,8 +13,11 @@
  */
 import { describe, expect, test } from "bun:test";
 
+import { readThreadOutcomes, type FindingThread } from "../evals/ai-review-control/outcomes";
 import {
   REPLY_CONVENTION,
+  findingDecisions,
+  replyNamedFinding,
   replyAuthorship,
   replyDisposition,
   threadDecision,
@@ -188,5 +191,82 @@ describe("#3146: who wrote the reply that decided a thread", () => {
     expect(replyAuthorship(reply("Wrong.", null), [])).toBe("unattributed");
     expect(replyAuthorship(reply("Wrong.", "ghost-import", "Mannequin"), [])).toBe("unattributed");
     expect(replyAuthorship({ author: "alice", body: "Wrong." }, [])).toBe("unattributed");
+  });
+});
+
+// #4857: a reply that names a finding by its digest answers that finding alone, and the thread reads once per finding.
+describe("#4857: a thread whose replies name findings by digest reads once per named finding", () => {
+  const A = "aaaaaaaaaaaa";
+  const B = "bbbbbbbbbbbb";
+  const C = "cccccccccccc";
+  const reply = (body: string, author: string | null = PERSON) => ({ author, body });
+
+  test("replyNamedFinding reads `<Word> (finding <digest>)` and nothing else", () => {
+    expect(replyNamedFinding(`Intentional (finding ${A}): meant`)).toBe(A);
+    expect(replyNamedFinding(`**Unimportant** (finding ${B.toUpperCase()}): x`)).toBe(B);
+    expect(replyNamedFinding("Intentional: meant")).toBeNull();
+    // The split form names its digest after `split to #N`, and that reply is the gate's, not a word's.
+    expect(replyNamedFinding(`Intentional: split to #9 (finding ${A}) (lib/x.ts:1): r`)).toBeNull();
+    expect(replyNamedFinding("Intentional: see (finding aaaaaaaaaaaa) later")).toBeNull();
+  });
+
+  test("two findings, two keyed replies: one intentional and one didnt-matter", () => {
+    const got = findingDecisions(BOT, [reply(`Intentional (finding ${A}): meant`), reply(`Unimportant (finding ${B}): meh`)], [A, B]);
+    expect(got.map(d => [d.digest, d.disposition])).toEqual([
+      [A, "intentional"],
+      [B, "didnt-matter"],
+    ]);
+  });
+
+  test("a finding no reply names takes the plain reply's reading, and a keyed reply never leaks into it", () => {
+    const got = findingDecisions(BOT, [reply("Fixed in abc."), reply(`Wrong (finding ${B}): no producer`)], [A, B, C]);
+    expect(got.map(d => [d.digest, d.disposition])).toEqual([
+      [B, "wrong"],
+      [null, "fixed"],
+      [null, "fixed"],
+    ]);
+  });
+
+  test("an unnamed finding with only keyed replies on the thread is UNANSWERED, not the keyed word", () => {
+    const got = findingDecisions(BOT, [reply(`Intentional (finding ${A}): meant`)], [A, B]);
+    expect(got.map(d => [d.digest, d.disposition])).toEqual([
+      [A, "intentional"],
+      [null, "UNANSWERED"],
+    ]);
+  });
+
+  test("the latest reply naming a digest decides that finding", () => {
+    const got = findingDecisions(BOT, [reply(`Wrong (finding ${A}): a`), reply(`Fixed (finding ${A}): b`)], [A]);
+    expect(got.map(d => [d.digest, d.disposition])).toEqual([[A, "fixed"]]);
+  });
+
+  test("a digest the thread does not hold reads nothing", () => {
+    const got = findingDecisions(BOT, [reply(`Wrong (finding ${C}): a`), reply("Fixed in abc.")], [A, B]);
+    expect(got.map(d => d.disposition)).toEqual(["fixed"]);
+  });
+
+  test("a thread with only plain replies reads exactly as threadDecision, one row, however many findings it holds", () => {
+    const replies = [reply("Wrong: no."), reply("Fixed in abc.")];
+    expect(findingDecisions(BOT, replies, [A, B])).toEqual([{ digest: null, ...threadDecision(BOT, replies) }]);
+    expect(findingDecisions(BOT, [], [A, B])).toEqual([{ digest: null, ...threadDecision(BOT, []) }]);
+  });
+
+  test("the opener's own keyed reply is not an answer", () => {
+    const got = findingDecisions(BOT, [reply(`Fixed (finding ${A}): self`, BOT)], [A, B]);
+    expect(got.map(d => d.disposition)).toEqual(["UNANSWERED"]);
+  });
+
+  test("readThreadOutcomes counts the two-finding thread as two findings, each under its own word", () => {
+    const keyed: FindingThread = {
+      id: "7/T0",
+      openedAt: 0,
+      opener: BOT,
+      replies: [reply(`Intentional (finding ${A}): meant`), reply(`Unimportant (finding ${B}): meh`)],
+      findingDigests: [A, B],
+    };
+    const run = readThreadOutcomes([keyed], "one keyed thread", []);
+    expect([run.summary.intentional, run.summary.didntMatter, run.summary.population]).toEqual([1, 1, 2]);
+    const plain = readThreadOutcomes([{ ...keyed, replies: [reply("Unimportant: both.")] }], "one plain thread", []);
+    expect([plain.summary.didntMatter, plain.summary.population]).toEqual([1, 1]);
   });
 });

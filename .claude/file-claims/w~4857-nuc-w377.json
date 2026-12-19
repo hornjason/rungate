@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/4857-nuc-w377",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "lib/finding-reply-disposition.ts",
+        "evals/ai-review-control/outcomes.ts",
+        "test/ai-review-reply.test.ts",
+        "test/finding-reply-disposition.test.ts",
+        "evals/ai-review-control/outcomes-run.ts",
+        "test/ai-review-answered.test.ts"
+      ],
+      "issue": 4857
+    }
+  ]
+}
