@@ -89,6 +89,24 @@ describe("#4933 line 3: a quoted cat heredoc written to a data file is data", ()
   test("a script written then run reads what main reads: the close it holds is vetted", () => {
     expect(read(`cat > /tmp/x.sh <<'EOF'\n${CLOSE} 1 -R o/r\nEOF\nbash /tmp/x.sh`)).toEqual({ kind: "one", issue: "1", repo: "o/r" });
   });
+  // Review round 1: a later command that reaches the file without spelling its name still reads the body, as on main.
+  test.each([
+    ["a glob names it", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nsh /tmp/r.m*`],
+    ["a ? glob names it", `cat > /tmp/r.md <<'EOF'\nexec ${CLOSE} 5 -R a/b\nEOF\nsh /tmp/r.m?`],
+    ["a loop over a glob", `cat > /tmp/r.md <<'EOF'\n(${CLOSE} 5 -R a/b)\nEOF\nfor f in /tmp/*.md; do . $f; done`],
+    ["make --file", `cat > /tmp/M.md <<'EOF'\nall:\n\t@${CLOSE} 5 -R a/b\nEOF\nmake --file /tmp/M.md`],
+    ["make --file=", `cat > /tmp/M.md <<'EOF'\nall:\n\t@${CLOSE} 5 -R a/b\nEOF\nmake --file=/tmp/M.md`],
+    ["a path built from a variable", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\ne=md; sh /tmp/r.$e`],
+    ["find -exec", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nfind /tmp -name 'r.m*' -exec sh {} \\;`],
+  ])("a body that holds a close is still read when %s", (_why, line) => {
+    expect(read(line).kind).not.toBe("none");
+  });
+  test("a body line made of many assignments does not stall the reader", () => {
+    const line = `cat > /tmp/r.md <<'EOF'\n${"a=b=c=d=e=f=g=h= ".repeat(14)}x\nEOF`;
+    const t0 = performance.now();
+    read(line);
+    expect(performance.now() - t0).toBeLessThan(1000);
+  });
   test("the printf body written to a script and run is refused", () => {
     expect(read(`cat > /tmp/x.sh <<'EOF'\nprintf '${CLOSE} 1'\nEOF\nbash /tmp/x.sh`).kind).toBe("ambiguous");
   });

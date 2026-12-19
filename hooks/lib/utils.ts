@@ -2248,19 +2248,37 @@ function unquotedBodyText(body: string, prefix: string, stage: string): string |
  * #4933: `cat > notes.md <<'EOF'` writes prose to a data file. Its body is dropped even when it spells a close inside
  * a sentence (a ruling quoting a guard finding's line), when (1) the quoted heredoc is the whole stage and nothing is
  * piped on, (2) the file has a data extension, (3) no other word of the command names that file except as the value of
- * `--body-file`/`--file`/`-F` (a `bash notes.md`, `. notes.md` or `$(cat notes.md)` reads it as before), and (4) no body
+ * `--body-file` (a `bash notes.md`, `. notes.md`, `make --file notes.md` or `$(cat notes.md)` reads it as before; so does
+ * a glob that matches it, a `$` beside a path, `find` and `xargs`), and (4) no body
  * line BEGINS with a close, once its quotes and escapes are gone: a line that is one stays read, as it is on main.
  */
 function writesOnlyDataFile(stage: string, rest: string, body: string, others: string): boolean {
   const m = /^\s*cat\s+>>?\s*(['"]?)([\w.\/~+@%-]+\.(?:md|txt|json|ya?ml|log|out|body|csv|html))\1\s*$/.exec(stage);
   if (!m || !/^\s*(?:$|[;&])/.test(rest)) return false;
-  const startsWithClose = (line: string) => /^\s*(?:\S+=\S*\s+)*(?:\S*\/)?gh\b.*\bissue\b.*\bclose\b/i.test(decodeShellEscapes(line).replace(/["'$\\]/g, ""));
+  const startsWithClose = (line: string) => /^\s*(?:[A-Za-z_]\w*=\S*\s+)*(?:\S*\/)?gh\b.*\bissue\b.*\bclose\b/i.test(decodeShellEscapes(line).replace(/["'$\\]/g, ""));
   if (body.split("\n").some(startsWithClose)) return false;
   const name = m[2].split("/").pop() ?? m[2];
-  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  for (const hit of others.matchAll(new RegExp(escaped, "g"))) {
-    const before = others.slice(0, hit.index).replace(/['"]?[\w.\/~+@%-]*$/, "");
-    if (!/(?:--body-file|--file|-F)(?:[ \t]+|=)$/.test(before)) return false;
+  // A word that could spell the file without naming it (a glob that matches it, a `$` beside a path, `find`, `xargs`)
+  // is a reader this function cannot see: the body stays read.
+  for (const word of others.split(/[\s;&|()<>]+/)) {
+    const bare = word.replace(/['"]/g, "");
+    if (/^(?:find|xargs)$/.test(bare) || (/\$/.test(bare) && /[./]/.test(bare))) return false;
+    if (/[*?[]/.test(bare)) {
+      const last = bare.split("/").pop() ?? bare;
+      if (/\[/.test(last) || last.split("*").length > 4) return false;
+      const glob = last.replace(/[.+^${}()|\\\]]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".");
+      if (new RegExp(`^${glob}$`).test(name)) return false;
+    }
+  }
+  let from = 0;
+  for (;;) {
+    const at = others.indexOf(name, from);
+    if (at < 0) break;
+    from = at + name.length;
+    let i = at;
+    while (i > 0 && /[\w.\/~+@%-]/.test(others[i - 1])) i--;
+    if (i > 0 && /['"]/.test(others[i - 1])) i--;
+    if (!/--body-file(?:[ \t]+|=)$/.test(others.slice(Math.max(0, i - 16), i))) return false;
   }
   return true;
 }
