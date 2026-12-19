@@ -1961,17 +1961,31 @@ function openSubstitution(prefix: string): boolean {
   return /`|[$<>]\(/.test(p);
 }
 
+/** A `$NAME` on a comment or bullet line is text only when NAME holds no newline a later command could start after: every `NAME=` in the command is a `$(date …)` or a plain word, and nothing else (`read`, `for`, `printf -v`) sets it. */
+function expansionsAreInert(line: string, command: string): boolean {
+  const names = line.match(/\$[^\s]?/g) ?? [];
+  for (const d of names) if (!/^\$[A-Za-z_]$/.test(d)) return false;
+  for (const m of line.matchAll(/\$([A-Za-z_][A-Za-z0-9_]*)/g)) {
+    const name = m[1];
+    const all = [...command.matchAll(new RegExp(`(?<![\\w$])${name}=`, "g"))].length;
+    const safe = [...command.matchAll(new RegExp(`(?<![\\w$])${name}=(?:\\$\\(date(?: [^()\\n]*)?\\)|[\\w./:@%+,~-]*)(?=[\\s;&|)]|$)`, "g"))].length;
+    if (all !== safe) return false;
+    if (new RegExp(`\\b(?:read|for|mapfile|readarray|getopts|declare|typeset|local|export)\\b[^\\n;|&]*\\b${name}\\b|printf\\s+-v\\s+${name}\\b`).test(command)) return false;
+  }
+  return true;
+}
+
 /**
  * #4873: an unquoted tag expands its body, yet a body that builds no command is text for the sink all the same (a carry file
  * whose comment line says `written $T`). A `$` may stand only on a `#` comment or a `- ` bullet line free of `;&|<>(){}` and `\` (a second command could follow): anywhere else an expansion
  * can spell the close (`gh issue $A 5`, `gh iss$E close`), which `bodySpellsClose` cannot see. No substitution (`$(`, `${`, a backtick: a comment line expands too),
  * and no print, shell or sourcing word that could build text a later run reads.
  */
-function unquotedBodyIsText(body: string): boolean {
+function unquotedBodyIsText(body: string, command: string): boolean {
   if (/`|\$[({]/.test(body)) return false;
   const flat = body.replace(/["'\\]/g, "");
   if (PRINT_STAGE.test(flat) || TEXT_RUNNER.test(flat) || sourcesWithDot(flat)) return false;
-  return body.split("\n").every(l => !l.includes("$") || /^\s*#/.test(l) || (/^\s*- /.test(l) && !/[;&|<>(){}\\\n]/.test(l)));
+  return body.split("\n").every(l => !l.includes("$") || (/^\s*#/.test(l) && expansionsAreInert(l, command)) || (/^\s*- /.test(l) && expansionsAreInert(l, command) && !/[;&|<>(){}\\\n]/.test(l)));
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
@@ -1995,7 +2009,7 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       const rest = line.slice(op.end);
       const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
       const body = lines.slice(next, end).join("\n");
-      const consumer = (op.quoted || unquotedBodyIsText(body)) && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
+      const consumer = (op.quoted || unquotedBodyIsText(body, command)) && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
       if (consumer && !bodySpellsClose(body)) cuts.push(op);
       else {
         if (consumer) spelled = true;
