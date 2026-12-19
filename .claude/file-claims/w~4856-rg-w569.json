@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4856-rg-w569",
+      "paths": [
+        "test/tree-under-test.test.ts",
+        ".gitignore"
+      ],
+      "issue": 4856
+    }
+  ]
+}
