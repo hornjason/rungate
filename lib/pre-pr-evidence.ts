@@ -68,6 +68,7 @@ export interface PrePrEvidenceInput {
  * decision 4). The one site the refusal reads, so a test can turn it off and
  * watch the body pass (`.claude/rules/checks-must-be-able-to-fail.md`).
  * CRC-A1's rule never refuses (ADR-053 decision 3).
+ * A consumer may still annotate it with `ci.prePrReview: "annotate"` (#4882).
  */
 export const PRE_PR_REVIEW_REFUSES = true;
 
@@ -334,7 +335,8 @@ export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
 
 /**
  * The violations that refuse (ADR-053): CRC-A2's, when `PRE_PR_REVIEW_REFUSES`
- * is on and the reading is of every changed file or of a path outside
+ * is on, the consumer has not set `ci.prePrReview` to "annotate" (#4882),
+ * and the reading is of every changed file or of a path outside
  * `docs/adr/`. The rest of `prePrEvidenceViolations` stays an annotation.
  */
 export function prePrEvidenceRefusals(pr: PrePrEvidenceInput): string[] {

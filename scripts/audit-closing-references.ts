@@ -705,10 +705,12 @@ async function main(): Promise<void> {
     prePrReview = readPrePrReview(process.cwd());
   } catch (e) {
     // A config that did not load at all was already named above; one warning says it.
-    if (!configUnreadable) evidenceWarning(
-      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: \`ci.prePrReview\` could not be read from ${process.cwd()} ` +
-        `(${(e as Error).message}), so a missing review section is refused, as by default.`,
-    );
+    if (!configUnreadable) {
+      evidenceWarning(
+        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: \`ci.prePrReview\` could not be read from ${process.cwd()} ` +
+          `(${(e as Error).message}), so a missing review section is refused, as by default.`,
+      );
+    }
   }
   const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted, prePrReview };
   // ADR-053: a missing review section is refused, whatever RUNGATE_REQUIRE_CLOSING_REF says (it comes before refusals 4 and 5, so an author may meet the next refusal after fixing it); every other violation
