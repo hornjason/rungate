@@ -1962,17 +1962,16 @@ function openSubstitution(prefix: string): boolean {
 }
 
 /**
- * #4873: an unquoted tag expands its body, yet a body that runs nothing and builds no command is text for the sink all the same
- * (a carry file with `written $T` in it). It holds no substitution (`$(`, `${`, a backtick), no print or shell word that could
- * build text a later `bash f` runs, no line headed by an expansion (`$G iss$E close`), and the rest of the line runs no shell.
+ * #4873: an unquoted tag expands its body, yet a body that builds no command is text for the sink all the same (a carry file
+ * whose comment line says `written $T`). A `$` may stand only on a `#` comment or a `- ` bullet line: anywhere else an expansion
+ * can spell the close (`gh issue $A 5`, `gh iss$E close`), which `bodySpellsClose` cannot see. No substitution (`$(`, `${`, a backtick: a comment line expands too),
+ * and no print, shell or sourcing word that could build text a later run reads.
  */
-function unquotedBodyIsText(body: string, others: string): boolean {
+function unquotedBodyIsText(body: string): boolean {
   if (/`|\$[({]/.test(body)) return false;
   const flat = body.replace(/["'\\]/g, "");
   if (PRINT_STAGE.test(flat) || TEXT_RUNNER.test(flat) || sourcesWithDot(flat)) return false;
-  if (body.split("\n").some(l => /^\s*[^\s#]*\$/.test(l))) return false;
-  const otherFlat = others.replace(/["'\\]/g, "");
-  return !TEXT_RUNNER.test(otherFlat) && !sourcesWithDot(otherFlat);
+  return body.split("\n").every(l => !l.includes("$") || /^\s*(?:#|- )/.test(l));
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
@@ -1996,7 +1995,7 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       const rest = line.slice(op.end);
       const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
       const body = lines.slice(next, end).join("\n");
-      const consumer = (op.quoted || unquotedBodyIsText(body, lines.filter((_, k) => k < next || k > end).join("\n"))) &&!/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
+      const consumer = (op.quoted || unquotedBodyIsText(body)) && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
       if (consumer && !bodySpellsClose(body)) cuts.push(op);
       else {
         if (consumer) spelled = true;
