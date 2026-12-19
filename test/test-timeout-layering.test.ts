@@ -41,6 +41,14 @@
  * `)`), an indented `const` inside a `describe`, `import X, { Y_TIMEOUT_MS }`, a `.js`
  * specifier, and a `{ retry: 2, timeout: n }` options object (its `timeout:` then reads
  * as a bound, a false positive, so rewrite the call).
+ *
+ * Two limits of the design, both stated here rather than hidden. A bound in a helper outside every
+ * test is judged against the file default, not the budget of whichever test calls it, so a test
+ * with a shorter per-test budget than the helper's bound is not seen. The baseline is a multiset
+ * of `file|bound text`, not of locations (a line number churns on every edit), so a PR that fixes
+ * one baselined bound and adds another with the same text in the same file reads as no change.
+ * A test whose own trailing timeout argument is there but unreadable has an unknown budget, and
+ * its bounds are skipped.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
@@ -185,6 +193,8 @@ interface TestCall {
   budget: number | null;
   /** The span of the trailing timeout argument, which is a budget and not an inner bound. */
   budgetSpan: [number, number] | null;
+  /** A trailing non-callback argument is there but the reader cannot evaluate it: the budget is unknown, not the default. */
+  unreadable: boolean;
 }
 
 const TEST_OPEN = /\b(?:test|it)(?:\.(?:only|serial|concurrent|failing|each|if|skipIf|runIf)(?:\([^()]*\))?)*\s*\(/g;
@@ -208,6 +218,7 @@ function testCallsOf(masked: string, resolveName: (name: string) => number | nul
     }
     if (close === -1) continue;
     let budget: number | null = null;
+    let unreadable = false;
     let budgetSpan: [number, number] | null = null;
     // A trailing comma (`}, 70_000,\n  );`) leaves nothing after the last one: the argument is before it.
     if (lastComma !== -1 && masked.slice(lastComma + 1, close).trim() === "") lastComma = prevComma;
@@ -217,9 +228,10 @@ function testCallsOf(masked: string, resolveName: (name: string) => number | nul
         const opts = optionsTimeout(tail);
         const value = evalNumberExpr(opts ?? tail, resolveName);
         if (value !== null) { budget = value; budgetSpan = [lastComma + 1, close]; }
+        else if (tail.trim() !== "") unreadable = true;
       }
     }
-    calls.push({ start: open, end: close, budget, budgetSpan });
+    calls.push({ start: open, end: close, budget, budgetSpan, unreadable });
   }
   return calls;
 }
@@ -353,6 +365,8 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
     if (inner && inner.budget !== null) {
       return { ms: inner.budget, from: `the test at line ${lineOf(masked, inner.start)}'s own timeout argument` };
     }
+    // A test whose own trailing argument is there and unreadable has an unknown budget: skipped, never read as the file default.
+    if (inner && inner.unreadable) return { ms: null, from: "an unreadable per-test timeout argument" };
     return { ms: defaultMs, from: defaultFrom };
   };
 
@@ -592,6 +606,12 @@ describe("#4901: the reader", () => {
     expect(v).toHaveLength(1);
     expect(v[0].at).toBe("test/e.test.ts:9");
     expect(v[0].budgetMs).toBe(5_000);
+  });
+
+  test("a test whose own timeout argument is unreadable is skipped, not read as the file default", () => {
+    const src = ["const T = compute();", "test(\"x\", () => {", "  spawnSync(y, { timeout: 15_000 });", "}, T);"].join("\n");
+    expect(layeringViolations(fixtureTree({ "test/k.test.ts": src }), "test/k.test.ts", BUNFIG_MS)).toEqual([]);
+    expect(layeringViolations(fixtureTree({ "test/k.test.ts": src.replace(", T);", ");") }), "test/k.test.ts", BUNFIG_MS)).toHaveLength(1);
   });
 
   test("a trailing comma after the timeout argument does not hide it", () => {
