@@ -1269,6 +1269,9 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a grep written to a file, run by xargs fed from find", `grep '${CLOSE} 5 -R o/r' t > r.sh; find . -type f | xargs sh`],
     ["a grep written to a file, run by parallel fed from ls", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | parallel sh`],
     ["a grep written to a Makefile, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; make`],
+    // #4859: a script argument that reads a file this line wrote is not data.
+    ["a printf written to an absolute file, then a script handed a plain read of it", `printf 'gh issue c%se 5 -R o/r\\n' los > /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
+    ["the same with a cat of the file between", `printf 'gh issue c%se 5 -R o/r\\n' los > /tmp/d/x; cat /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
     // #4859: a statement that names the file is no proof no finder reads it.
     ["a grep written to a Makefile, read by cat, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; cat Makefile; make`],
     ["a grep written to an absolute Makefile, read by cat, then make", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/Makefile; cat /tmp/d/Makefile; make -C /tmp/d`],

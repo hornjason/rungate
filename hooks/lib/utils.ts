@@ -757,7 +757,7 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     // `sed` or `jq` holding `"$(date) hello world"` runs nothing, and reading
     // its first word as a command head refused ordinary commands (#4617).
     // A call of a function whose body runs what it is given is such a command.
-    const inner = runs && (runsItsArguments(words) || calls.some(runsItsArguments));
+    const inner = runs && (runsItsArguments(words, src) || calls.some(c => runsItsArguments(c, src)));
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
       if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
@@ -780,18 +780,23 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
  */
 const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
-function runsItsArguments(words: ShellWord[]): boolean {
+function runsItsArguments(words: ShellWord[], src: string): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
-  if (runsAScriptFile(words)) return false;
+  if (runsAScriptFile(words, src)) return false;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
 }
 
 /** A substitution that only reads: `$(cat ~/log)`, `$(date -u +%H)`. It builds no text, so what it prints is a file's or a clock's, never this line's. */
 const PLAIN_READ_SUBST = /\$\((?:cat|head|tail|wc|date|pwd|basename|dirname)(?: +[\w.\/~+%:=,@-]+)*\)/g;
 
+/** A redirect to a file other than /dev/null, or a `tee`: the line writes a file. */
+const LINE_WRITES = /(?:^|[^>&\d])\d*>>?[ \t]*(?![ \t&]|\/dev\/null)\S|\btee\b/;
+
 /** An argument that holds no expansion but a plain read, and no `gh` or `issue` word a script could run (`eval "$1"`). */
-function inertArgument(w: ShellWord): boolean {
+function inertArgument(w: ShellWord, src: string): boolean {
+  // A plain read is data because what the file holds was not written by this line: a line that writes a file (`> f`, `tee`) may have written it.
   const rest = w.text.replace(PLAIN_READ_SUBST, "");
+  if (rest !== w.text && LINE_WRITES.test(src)) return false;
   return !/[$`]/.test(rest) && !/\b(?:gh|issue)\b/i.test(w.text);
 }
 
@@ -802,7 +807,7 @@ function inertArgument(w: ShellWord): boolean {
  * argument with any other expansion (`"gh issue $V 5"`, `"$(printf 'g%s' h)"`, `$G`) is read as before, as is a
  * shell given `-c`, `-s`, an option before its script, or another runner word.
  */
-function runsAScriptFile(words: ShellWord[]): boolean {
+function runsAScriptFile(words: ShellWord[], src: string): boolean {
   const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
   const head = words[h];
   if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
@@ -810,7 +815,7 @@ function runsAScriptFile(words: ShellWord[]): boolean {
   if (rest.some(w => /^-[a-zA-Z]*[cs]|^--(?:command|rcfile|init-file)/.test(w.text) || RUNNERS.has(baseOf(w)) && !w.meta)) return false;
   const script = scriptOperand(rest);
   if (!script || (script.meta && !homePath(script.text)) || /^[-+]/.test(script.text) || rest.indexOf(script) !== rest.findIndex(w => !/^-/.test(w.text))) return false;
-  return rest.slice(rest.indexOf(script) + 1).every(inertArgument);
+  return rest.slice(rest.indexOf(script) + 1).every(w => inertArgument(w, src));
 }
 
 
@@ -1769,7 +1774,7 @@ function onlyIdleAssignments(command: string): boolean {
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
     // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
     // runs what the substitution printed, with or without arguments.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(runsItsArguments));
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
     let depth = 0;
     let end = -1;
     // Quote-aware: a paren in quotes or after a backslash is text, so it
