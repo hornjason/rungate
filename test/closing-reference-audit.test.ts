@@ -593,6 +593,12 @@ describe("#4902: a near-miss of Refs / Part of is named, not read", () => {
     });
   }
 
+  for (const body of ["Fixes #1624 — part of the work", "see refs/heads, closes #1624", "Fixes #1624, refs #3"]) {
+    test(`a plain closing line \`${body}\` is not named as a near-miss`, () => {
+      expect(refsNearMisses(linked, body, "o/r")).toEqual([]);
+    });
+  }
+
   test("an issue GitHub does not link, one in code, and another repository's are not named", () => {
     expect(refsNearMisses(linked, "part of the work on #7", "o/r")).toEqual([]);
     expect(refsNearMisses(linked, "`part of the work on #1624`", "o/r")).toEqual([]);

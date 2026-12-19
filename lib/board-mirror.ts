@@ -433,9 +433,9 @@ export interface OutOfFormMention {
  * #4902: what the board reads of an issue's criterion answer. It decides from two fixed forms only,
  * the same two the filers write: a line under the heading `## Criteria this serves`, and a line that
  * begins `It serves` / `Serves`. Both count in prose only, never inside a fenced block. A criterion id
- * written anywhere else (a title, another issue's `#N (<id>)`, a checkbox naming a sibling, a sentence)
+ * written anywhere else in the BODY (another issue's `#N (<id>)`, a checkbox naming a sibling, a sentence)
  * is not read for meaning: {@link criterionMentionsOutsideForms} lists it, in words, and nothing decides
- * on it. Each of #4421, #4631, #4427 and #4847 added a spelling to a reader of that free text.
+ * on it. The title is neither read nor listed: it has no lines to number. Each of #4421, #4631, #4427 and #4847 added a spelling to a reader of that free text.
  */
 function readLines(issue: IssueText): { readonly lines: readonly string[]; readonly read: readonly boolean[] } {
   const lines = (issue.body ?? "").split("\n");
@@ -581,7 +581,8 @@ export function criterionAnswer(
   criterionIds: readonly string[],
 ): { names: string[]; servesNone: boolean; answered: boolean } {
   const names = criteriaNamedBy(issue, criterionIds);
-  // The declaration is read from the raw text: it carries no ids, so the release strip cannot touch it.
+  // The declaration is the one phrase still read as free text, title and body, as before #4902: it carries no ids,
+  // so a misread cannot name a wrong criterion. It is deliberately not moved onto the fixed forms here.
   const servesNone = DECLARATION.test(`${issue.title}\n${issue.body ?? ""}`);
   return { names, servesNone, answered: names.length > 0 || servesNone };
 }
