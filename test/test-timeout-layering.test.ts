@@ -25,7 +25,8 @@
  *    module, valued at that module's `export const`.
  *
  * Each bound is compared with the budget of the test it sits inside, or the
- * file's default when it sits outside every test (a helper). The budget must be
+ * budget of the tests that reach it when it sits in a helper, or the file's default
+ * anywhere else outside every test. The budget must be
  * strictly greater. A file that is not names itself, its budget, and the bound
  * with its source line.
  *
@@ -39,13 +40,19 @@
  * A budget or constant the reader cannot evaluate is skipped, never guessed, so the file
  * goes unchecked: `setDefaultTimeout(2 * (A + B))` (the argument is cut at the first
  * `)`), an indented `const` inside a `describe`, `import X, { Y_TIMEOUT_MS }`, a `.js`
- * specifier, and a `{ retry: 2, timeout: n }` options object (its `timeout:` then reads
- * as a bound, a false positive, so rewrite the call).
+ * specifier. An options object is read for its `timeout` key wherever it sits
+ * (`{ retry: 2, timeout: n }`); one carrying a spread is unknown.
  *
  * Limits of the design, stated here rather than hidden (#4911 closed two earlier ones):
  *
- *  - A bound in a helper outside every test is judged against the file default, not the budget of
- *    whichever test calls it (#4920 carries that).
+ *  - A bound in a named top-level helper is judged against the tightest budget among the tests
+ *    that name it (a bare reference, `test("x", runCase)`, included) and the helpers that call it,
+ *    transitively (#4920). A use in a hook, a `describe` body or a load-time constant runs under the
+ *    file default. A caller whose budget cannot be read makes the bound unknown (skipped), never judged
+ *    by the callers whose budget reads. Names are matched as words in masked source, not resolved: a
+ *    property or local that shares a helper's name adds a caller, which can only tighten the budget.
+ *    A helper nothing names reads the file default. A helper exported to other test files is judged
+ *    only by this file's callers.
  *  - The baseline key is `file|scope|bound text`, the scope being the enclosing test's title or
  *    the helper's name, never a line number. Fixing one baselined bound and adding another with
  *    the same text in a DIFFERENT test or helper reads as a new violation; adding it in the SAME
@@ -211,17 +218,40 @@ export function evalNumberExpr(expr: string, resolveName: (name: string) => numb
   return ok && p === tokens.length && Number.isFinite(v) ? v : null;
 }
 
-/** `{ timeout: <expr> }` (a trailing comma allowed) to its expression text, else null. A character walk, no regex. */
-function optionsTimeout(tail: string): string | null {
+/** The top-level comma-separated parts of `s` (commas inside (), [] and {} do not split). A character walk. */
+function topLevelParts(s: string): string[] {
+  const parts: string[] = [];
+  let depth = 0;
+  let from = 0;
+  for (let k = 0; k < s.length; k++) {
+    const ch = s[k];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") depth--;
+    else if (ch === "," && depth === 0) { parts.push(s.slice(from, k)); from = k + 1; }
+  }
+  parts.push(s.slice(from));
+  return parts.map((p) => p.trim()).filter((p) => p !== "");
+}
+
+/**
+ * An options object (`{ retry: 2, timeout: n }`) read for its `timeout` key, wherever it sits in it:
+ * `expr` its text; `none` when the object has no such key (the test then runs under the default);
+ * `unreadable` when a spread could carry one. Null when the text is no options object. A character walk.
+ */
+function optionsBudget(tail: string): { kind: "expr"; expr: string } | { kind: "none" } | { kind: "unreadable" } | null {
   const t = tail.trim();
   if (!t.startsWith("{") || !t.endsWith("}")) return null;
-  let inner = t.slice(1, -1).trim();
-  if (!inner.startsWith("timeout")) return null;
-  inner = inner.slice("timeout".length).trim();
-  if (!inner.startsWith(":")) return null;
-  inner = inner.slice(1).trim();
-  if (inner.endsWith(",")) inner = inner.slice(0, -1).trim();
-  return inner === "" || inner.includes(",") || inner.includes("}") ? null : inner;
+  let expr: string | null = null;
+  let spread = false;
+  for (const part of topLevelParts(t.slice(1, -1))) {
+    if (part.startsWith("...")) { spread = true; continue; }
+    if (!part.startsWith("timeout")) continue;
+    const rest = part.slice("timeout".length).trim();
+    if (rest === "") expr = "timeout"; // shorthand: `{ timeout }`
+    else if (rest.startsWith(":")) expr = rest.slice(1).trim();
+  }
+  if (expr !== null) return { kind: "expr", expr };
+  return spread ? { kind: "unreadable" } : { kind: "none" };
 }
 
 /** Top-level `const NAME = <expr>;` lines (exported or not), name to expression text. */
@@ -247,39 +277,88 @@ interface TestCall {
   unreadable: boolean;
 }
 
-const TEST_OPEN = /\b(?:test|it)(?:\.(?:only|serial|concurrent|failing|each|if|skipIf|runIf)(?:\([^()]*\))?)*\s*\(/g;
+/** Modifiers that take an argument (`test.each(table)(...)`, `test.skipIf(cond)(...)`) and those that take none. */
+const MODIFIERS_WITH_ARGUMENT = new Set(["each", "if", "skipIf", "runIf"]);
+const MODIFIERS = new Set(["only", "serial", "concurrent", "failing", ...MODIFIERS_WITH_ARGUMENT]);
+
+/** The offset of the `)` closing the group opened at `open`, with the depth-1 commas on the way, or null. */
+function scanGroup(masked: string, open: number): { close: number; commas: number[] } | null {
+  let depth = 0;
+  const commas: number[] = [];
+  for (let k = open; k < masked.length; k++) {
+    const ch = masked[k];
+    if (ch === "(" || ch === "[" || ch === "{") depth++;
+    else if (ch === ")" || ch === "]" || ch === "}") {
+      depth--;
+      if (depth === 0) return { close: k, commas };
+    } else if (ch === "," && depth === 1) commas.push(k);
+  }
+  return null;
+}
+
+/**
+ * The `(` that opens each `test(...)` / `it(...)` call, with any modifier chain read by a walk, so a
+ * modifier whose argument holds a call (`test.each([[f(1)]])(...)`, `test.skipIf(f())(...)`) is
+ * read, and a `.test(` (a regex's or a method's) is not a test.
+ */
+function testOpensOf(masked: string): number[] {
+  const opens: number[] = [];
+  const name = /(?<![.\w$])(?:test|it)(?![\w$])/g;
+  for (let m = name.exec(masked); m; m = name.exec(masked)) {
+    let k = m.index + m[0].length;
+    const skipSpace = () => { while (k < masked.length && /\s/.test(masked[k])) k++; };
+    for (;;) {
+      skipSpace();
+      if (masked[k] !== ".") break;
+      k++;
+      skipSpace();
+      const word = /^[A-Za-z_$][\w$]*/.exec(masked.slice(k, k + 24))?.[0] ?? "";
+      if (!MODIFIERS.has(word)) { k = -1; break; }
+      k += word.length;
+      skipSpace();
+      if (MODIFIERS_WITH_ARGUMENT.has(word)) {
+        if (masked[k] !== "(") { k = -1; break; }
+        const group = scanGroup(masked, k);
+        if (!group) { k = -1; break; }
+        k = group.close + 1;
+      }
+    }
+    if (k === -1) continue;
+    skipSpace();
+    if (masked[k] === "(") opens.push(k);
+  }
+  return opens;
+}
 
 function testCallsOf(src: string, masked: string, resolveName: (name: string) => number | null): TestCall[] {
   const calls: TestCall[] = [];
-  TEST_OPEN.lastIndex = 0;
-  for (let m = TEST_OPEN.exec(masked); m; m = TEST_OPEN.exec(masked)) {
-    const open = m.index + m[0].length - 1;
-    let depth = 0;
-    let lastComma = -1;
-    let prevComma = -1;
-    let firstComma = -1;
-    let close = -1;
-    for (let k = open; k < masked.length; k++) {
-      const ch = masked[k];
-      if (ch === "(" || ch === "[" || ch === "{") depth++;
-      else if (ch === ")" || ch === "]" || ch === "}") {
-        depth--;
-        if (depth === 0) { close = k; break; }
-      } else if (ch === "," && depth === 1) { prevComma = lastComma; lastComma = k; if (firstComma === -1) firstComma = k; }
-    }
-    if (close === -1) continue;
+  for (const open of testOpensOf(masked)) {
+    const group = scanGroup(masked, open);
+    if (!group) continue;
+    const { close } = group;
+    const commas = [...group.commas];
+    // A trailing comma (`}, 70_000,\n  );`) leaves nothing after the last one: the argument is before it.
+    if (commas.length > 0 && masked.slice(commas[commas.length - 1] + 1, close).trim() === "") commas.pop();
+    const argCount = commas.length + 1;
+    const lastComma = commas.length > 0 ? commas[commas.length - 1] : -1;
+    const firstComma = commas.length > 0 ? commas[0] : -1;
     let budget: number | null = null;
     let unreadable = false;
     let budgetSpan: [number, number] | null = null;
-    // A trailing comma (`}, 70_000,\n  );`) leaves nothing after the last one: the argument is before it.
-    if (lastComma !== -1 && masked.slice(lastComma + 1, close).trim() === "") lastComma = prevComma;
-    if (lastComma !== -1) {
+    // The second argument of a two-argument call is the callback, never a budget: `test("x", runCase)`.
+    if (argCount >= 3) {
       const tail = masked.slice(lastComma + 1, close).replace(/,\s*$/, "");
       if (!/=>|\bfunction\b/.test(tail)) {
-        const opts = optionsTimeout(tail);
-        const value = evalNumberExpr(opts ?? tail, resolveName);
-        if (value !== null) { budget = value; budgetSpan = [lastComma + 1, close]; }
-        else if (tail.trim() !== "") unreadable = true;
+        const opts = optionsBudget(tail);
+        if (opts?.kind === "none") {
+          // An options object with no `timeout` key (`{ retry: 2 }`): the test runs under the default.
+        } else if (opts?.kind === "unreadable") {
+          unreadable = true;
+        } else {
+          const value = evalNumberExpr(opts?.expr ?? tail, resolveName);
+          if (value !== null) { budget = value; budgetSpan = [lastComma + 1, close]; }
+          else if (tail.trim() !== "") unreadable = true;
+        }
       }
     }
     const title = src.slice(open + 1, firstComma === -1 ? close : firstComma).trim().replace(/\s+/g, " ");
@@ -370,6 +449,8 @@ interface TopStatement {
   end: number;
   /** The function or constant a statement declares, else null (a `describe(...)`, a bare call). */
   name: string | null;
+  /** A function declaration, or a constant holding a function: calling it is not running its body at load. */
+  isFunction: boolean;
 }
 
 /**
@@ -389,7 +470,14 @@ function topLevelStatements(masked: string): TopStatement[] {
     };
     const fn = at(/(?:export\s+(?:default\s+)?)?(?:async\s+)?function[\s*]*([A-Za-z_$][\w$]*)/y);
     const decl = at(/(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/y);
-    return { start, end, name: fn?.[1] ?? decl?.[1] ?? null };
+    let isFunction = fn !== null;
+    if (!isFunction && decl) {
+      // `const run = async (a, b) => ...`, `const run = x => ...`, `const run = function ...`.
+      const eq = masked.indexOf("=", start + decl[0].length);
+      const head = eq === -1 || eq >= end ? "" : masked.slice(eq + 1, Math.min(end, eq + 400)).trimStart();
+      isFunction = /^(?:async\s+)?(?:function\b|[A-Za-z_$][\w$]*\s*=>|\()/.test(head) && /^[^;{]*?=>|^(?:async\s+)?function\b/.test(head);
+    }
+    return { start, end, name: fn?.[1] ?? decl?.[1] ?? null, isFunction };
   });
 }
 
@@ -448,18 +536,69 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
     return fileDefault;
   };
 
-  /**
-   * The budget a bound at `o` is judged against, and the scope that keys it in the baseline.
-   * Inside a test: that test's. Anywhere else (a helper, a hook, file level): the file default;
-   * a helper is not judged by the tests that call it (#4920).
-   */
-  const budgetAt = (o: number): { ms: number | null; from: string; scope: string } => {
+  const innermostTest = (o: number): TestCall | null => {
     let inner: TestCall | null = null;
     for (const c of calls) if (o >= c.start && o <= c.end && (!inner || c.start >= inner.start)) inner = c;
+    return inner;
+  };
+
+  /**
+   * The budgets of everything that reaches the top-level name `name`: each test whose text
+   * names it (a bare reference, `test("x", runCase)`, included), and, through a function
+   * that names it, whatever reaches that function. A reference anywhere else (a hook, a
+   * `describe` body, a constant evaluated at load) runs under the file default. A name nothing
+   * references has no callers, and the caller then reads the file default. Cycles end at the
+   * name already visited.
+   */
+  const reachCache = new Map<string, Array<{ ms: number | null; from: string }>>();
+  const reaching = (name: string): Array<{ ms: number | null; from: string }> => {
+    const cached = reachCache.get(name);
+    if (cached) return cached;
+    const found: Array<{ ms: number | null; from: string }> = [];
+    const visited = new Set<string>();
+    const walk = (target: string) => {
+      if (visited.has(target)) return;
+      visited.add(target);
+      const own = statements.find((s) => s.name === target);
+      const use = new RegExp(`(?<![.\\w$])${target.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`, "g");
+      for (let m = use.exec(masked); m; m = use.exec(masked)) {
+        if (own && m.index >= own.start && m.index < own.end) continue; // its own declaration and recursion
+        if (inImport(m.index)) continue;
+        const test = innermostTest(m.index);
+        if (test) {
+          const b = ownBudget(test);
+          found.push({ ms: b.ms, from: b.ms === null ? b.from : `the test at line ${lineOf(masked, test.start)} (${b.from})` });
+          continue;
+        }
+        const stmt = statements.find((s) => m!.index >= s.start && m!.index < s.end);
+        if (stmt && stmt.name !== null && stmt.isFunction) walk(stmt.name);
+        else found.push({ ms: fileDefault.ms, from: `a hook or load-time use at line ${lineOf(masked, m.index)}, under ${fileDefault.from}` });
+      }
+    };
+    walk(name);
+    reachCache.set(name, found);
+    return found;
+  };
+
+  /**
+   * The budget a bound at `o` is judged against, and the scope that keys it in the baseline.
+   * Inside a test: that test's. In a named top-level helper: the tightest budget among the tests
+   * and hooks that reach it, and unknown when any one of them has a budget the reader cannot
+   * read (never the callers whose budget reads); a helper nothing reaches reads the file default.
+   * Anywhere else (a hook, file level): the file default.
+   */
+  const budgetAt = (o: number): { ms: number | null; from: string; scope: string } => {
+    const inner = innermostTest(o);
     if (inner) return { ...ownBudget(inner), scope: `test ${inner.title}` };
     const stmt = statements.find((s) => o >= s.start && o < s.end);
     if (!stmt || stmt.name === null) return { ...fileDefault, scope: "file level" };
-    return { ...fileDefault, scope: `helper ${stmt.name}` };
+    const scope = `helper ${stmt.name}`;
+    const callers = reaching(stmt.name);
+    if (callers.length === 0) return { ...fileDefault, scope };
+    const unknown = callers.find((c) => c.ms === null);
+    if (unknown) return { ms: null, from: `a caller with no readable budget: ${unknown.from}`, scope };
+    const tightest = callers.reduce((a, b) => (b.ms! < a.ms! ? b : a));
+    return { ms: tightest.ms, from: `the tightest caller of ${stmt.name}: ${tightest.from}`, scope };
   };
 
   const out: Violation[] = [];
@@ -826,11 +965,81 @@ describe("#4911: two precision refinements", () => {
     expect(maskSource("i++ / 2; y = a / b;")).toBe("i++ / 2; y = a / b;");
   });
 
-  test("a template closing in column 0 does not cut a helper in two: the bound after it is keyed to the helper, judged by the file default", () => {
+  test("a template closing in column 0 does not cut a helper in two: the bound after it is keyed to the helper, judged by the budget of the test that reaches it", () => {
     const helper = [`function run() {`, "  const s = `", "x", "`;", `  return spawnSync("a", [], { timeout: 15_000 });`, `}`].join("\n");
     const v = read([helper, `test("b", () => { run(); }, 10_000);`].join("\n"));
     expect(v).toHaveLength(1);
-    expect(v[0].budgetMs).toBe(5_000);
+    expect(v[0].budgetMs).toBe(10_000);
     expect(v[0].key).toContain("helper run");
+  });
+});
+
+describe("#4920: a helper's bound is judged by the budget of the tests that reach it", () => {
+  const read = (src: string) => layeringViolations(fixtureTree({ "test/n.test.ts": src }), "test/n.test.ts", BUNFIG_MS);
+  const helper = (name = "run", bound = "15_000") => `function ${name}() {\n  return spawnSync("a", [], { timeout: ${bound} });\n}`;
+  const budgets = (src: string) => read(src).map((v) => v.budgetMs);
+
+  test("a test with a larger budget than the file default clears the helper it reaches, and one with a smaller budget does not", () => {
+    expect(read([helper(), `test("x", () => { run(); }, 60_000);`].join("\n"))).toEqual([]);
+    const v = read([`setDefaultTimeout(60_000);`, helper(), `test("x", () => { run(); }, 10_000);`].join("\n"));
+    expect(v.map((x) => x.budgetMs)).toEqual([10_000]);
+    expect(v[0].key).toContain("helper run");
+    expect(v[0].budgetFrom).toContain("the test at line 5");
+  });
+
+  test("a bare function reference is a callback, not an unreadable budget: the helper is judged by the test that names it", () => {
+    const base = [`setDefaultTimeout(30_000);`, helper("runCase", "20_000")];
+    expect(read([...base, `test("x", runCase);`].join("\n"))).toEqual([]);
+    expect(budgets([...base, `test("x", runCase, 10_000);`].join("\n"))).toEqual([10_000]);
+    // under bun's own default a bare reference runs under that default
+    expect(budgets([helper("runCase"), `test("x", runCase);`].join("\n"))).toEqual([5_000]);
+  });
+
+  test("an options object is read for `timeout` wherever it sits, and one with no `timeout` runs under the default", () => {
+    const body = (opts: string) => `test("x", () => { spawnSync("a", [], { timeout: 15_000 }); }, ${opts});`;
+    expect(budgets(body("{ retry: 2, timeout: 10_000 }"))).toEqual([10_000]);
+    expect(read(body("{ retry: 2, timeout: 60_000 }"))).toEqual([]);
+    expect(read(body("{ timeout: 60_000, retry: 2 }"))).toEqual([]);
+    expect(budgets(body("{ retry: 2 }"))).toEqual([5_000]);
+    // a spread may carry the timeout: unknown, never the default
+    expect(read(body("{ ...shared }"))).toEqual([]);
+    // a helper under such a caller is judged by its `timeout`
+    expect(budgets([`setDefaultTimeout(30_000);`, helper(), `test("x", () => { run(); }, { retry: 2, timeout: 10_000 });`].join("\n"))).toEqual([10_000]);
+  });
+
+  test("a modifier whose argument holds a call still opens a test, and a `.test(` that is no test does not", () => {
+    const each = `test.each([[f(1)]])("t %s", (n) => { spawnSync("a", [], { timeout: 15_000 }); });`;
+    const skipIf = `test.skipIf(f())("s", () => { spawnSync("a", [], { timeout: 15_000 }); });`;
+    expect(read(each).map((v) => v.key)).toEqual([`test/n.test.ts|test "t %s"|timeout: 15_000`]);
+    expect(read(skipIf).map((v) => v.key)).toEqual([`test/n.test.ts|test "s"|timeout: 15_000`]);
+    // `re.test("a", cb, 90_000)` is a method call, not a test with a 90 s budget
+    const notATest = `re.test("a", () => { spawnSync("a", [], { timeout: 15_000 }); }, 90_000);`;
+    expect(read(notATest).map((v) => v.key)).toEqual([`test/n.test.ts|file level|timeout: 15_000`]);
+  });
+
+  test("a hook runs under the file default: a helper it calls is judged by that, whatever the test that also calls it has", () => {
+    const src = [`setDefaultTimeout(10_000);`, helper(), `beforeAll(() => { run(); });`, `test("x", () => { run(); }, 60_000);`].join("\n");
+    const v = read(src);
+    expect(v.map((x) => x.budgetMs)).toEqual([10_000]);
+    expect(v[0].budgetFrom).toContain("a hook or load-time use at line 5");
+  });
+
+  test("a caller whose budget cannot be read makes the bound unknown, never judged by the callers whose budget reads", () => {
+    const known = `test("a", () => { run(); }, 10_000);`;
+    expect(budgets([helper(), known].join("\n"))).toEqual([10_000]);
+    expect(read([helper(), known, `test("b", () => { run(); }, computed());`].join("\n"))).toEqual([]);
+    expect(read([helper(), `test("b", () => { run(); }, computed());`, known].join("\n"))).toEqual([]);
+  });
+
+  test("the tightest known caller is the budget, through a helper that calls a helper and through a function constant", () => {
+    const callers = `test("loose", () => { outer(); }, 60_000);\ntest("tight", () => { outer(); }, 10_000);`;
+    expect(budgets([helper("inner"), `function outer() { inner(); }`, callers].join("\n"))).toEqual([10_000]);
+    const arrow = [`const inner = async (n: number) => {`, `  return spawnSync("a", [], { timeout: 15_000 });`, `};`, `const outer = () => inner(1);`, callers].join("\n");
+    expect(budgets(arrow)).toEqual([10_000]);
+  });
+
+  test("a helper no test names is judged by the file default, as before", () => {
+    expect(budgets(helper())).toEqual([5_000]);
+    expect(budgets(`setDefaultTimeout(60_000);\n${helper()}\nfunction other() { run(); }`)).toEqual([]);
   });
 });
