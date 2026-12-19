@@ -18,7 +18,7 @@ import {
 } from "../lib/ai-review-split";
 import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { carryKey } from "../lib/ai-review-rounds";
-import { replyBody } from "../scripts/ai-review-reply";
+import { parseArgs, replyBody } from "../scripts/ai-review-reply";
 import {
   AI_REVIEW_FINDING_FIELDS,
   AI_REVIEW_FINDINGS_KEY,
@@ -1432,5 +1432,11 @@ describe("#4903: a split segment naming a digest the thread holds, with no file:
   test("a digest the thread does not hold names nothing: no `names no file:line` line for a finding it is not about", () => {
     const stray = thread(`Intentional: split to #1955 (finding ${"0".repeat(12)}) at the same line`);
     expect(read4903(stray, two[1]!).detail.join("\n")).not.toContain("of its own, and");
+  });
+
+  test("the reply tool's refusal text says one finding per reply, each naming its file:line", () => {
+    const r = parseArgs(["--repo", "o/r", "--pr", "7", "--thread", "PRRT_x", "--word", "Fixed", "--split", "9", "--reason", "x"]);
+    expect(r).toHaveProperty("error");
+    expect((r as { error: string }).error).toContain("one finding per reply, each naming its own file:line");
   });
 });
