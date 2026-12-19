@@ -162,7 +162,7 @@ export function suiteReportReading(report: string): { reading: Reading; detail: 
   if (f.failCount === null) {
     return { reading: "UNMEASURED", detail: "the report has no ` N fail` summary line, so the count of failures is unknown (a truncated report)." };
   }
-  if (!/^\s*Ran \d+ tests? across \d+ files?\./m.test(report)) {
+  if (!report.split("\n").some(l => /^Ran \d+ tests? across \d+ files?\./.test(l.trim()))) {
     return { reading: "UNMEASURED", detail: "the report has no `Ran N tests across N files` line, so it may be cut short." };
   }
   if (f.errorCount > 0) return { reading: "REFUSED", detail: `the report has ${f.errorCount} error(s) outside any test.` };

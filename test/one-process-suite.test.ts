@@ -9,7 +9,7 @@
  * spawned over a report file, against a mutant whose exit code is zeroed), and
  * the workflow's shape read from the file.
  */
-import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -24,7 +24,25 @@ const [CASE_A, CASE_B] = [...EXPECTED_FAIL_NAMES];
 
 /** The workflow with comment lines and trailing comments gone (release-guard.test.ts does the same). */
 const workflowSteps = (src: string): string =>
-  src.split("\n").filter(l => !/^\s*#/.test(l)).map(l => l.replace(/\s+#.*$/, "")).join("\n");
+  src
+    .split("\n")
+    .filter(l => !l.trimStart().startsWith("#"))
+    .map(l => (l.includes(" #") ? l.slice(0, l.indexOf(" #")).trimEnd() : l))
+    .join("\n");
+
+/** The lines indented under a top-level key, trimmed: `keyLines(body, "on")`. */
+function keyLines(body: string, key: string): string[] {
+  const lines = body.split("\n");
+  const at = lines.indexOf(`${key}:`);
+  if (at < 0) return [];
+  const out: string[] = [];
+  for (const l of lines.slice(at + 1)) {
+    if (l.trim() === "") continue;
+    if (!l.startsWith(" ")) break;
+    out.push(l.trim());
+  }
+  return out;
+}
 
 /** One string per step. */
 function stepBlocks(src: string): string[] {
@@ -106,6 +124,8 @@ describe("release-rehearsal-read.ts --report", () => {
   const mutant = join(dir, "mutant.ts");
   writeFileSync(mutant, source.replace("export const REFUSE_EXIT = 1;", "export const REFUSE_EXIT = 0;"));
 
+  afterAll(() => rmSync(dir, { recursive: true, force: true }));
+
   test("the mutant differs, and the script has no relative import a copy would lose", () => {
     expect(readFileSync(mutant, "utf-8")).not.toBe(source);
     expect(source).not.toMatch(/from "\.\.?\//);
@@ -128,10 +148,6 @@ describe("release-rehearsal-read.ts --report", () => {
     expect(empty.err).toContain("UNMEASURED");
   });
 
-  test("--report never touches a release marker", () => {
-    expect(source).toMatch(/--report/);
-    rmSync(dir, { recursive: true, force: true });
-  });
 });
 
 describe("the workflow", () => {
@@ -139,11 +155,12 @@ describe("the workflow", () => {
   const body = () => workflowSteps(yml());
 
   test("it triggers on push to main and workflow_dispatch, and cancels a superseded main run", () => {
-    const on = /^on:\s*\n((?:[ \t]+.*\n|\s*\n)*)/m.exec(`${body()}\n`)?.[1] ?? "";
-    expect(on).toMatch(/^\s*push:\s*\n\s*branches:\s*\[\s*main\s*\]/m);
-    expect(on).toMatch(/^\s*workflow_dispatch:/m);
-    expect(on).not.toMatch(/pull_request|schedule|release:|workflow_run/);
-    expect(body()).toMatch(/concurrency:\s*\n\s*group:[^\n]*\n\s*cancel-in-progress: true/);
+    const on = keyLines(body(), "on");
+    expect(on, "the `on:` block was not read").not.toEqual([]);
+    expect(on).toEqual(["push:", "branches: [main]", "workflow_dispatch:"]);
+    const concurrency = keyLines(body(), "concurrency");
+    expect(concurrency.some(l => l.startsWith("group:"))).toBe(true);
+    expect(concurrency).toContain("cancel-in-progress: true");
   });
 
   test("it runs `bun test` under suite-shell into a report file, then reads it with the rehearsal's reader", () => {
@@ -155,14 +172,13 @@ describe("the workflow", () => {
     expect(read, "no step reads the report").toBeGreaterThan(suite);
     expect(steps[suite]).toContain("shell: bash scripts/suite-shell.sh {0}");
     expect(steps[suite]).toMatch(/bun test > "\$REPORT" 2>&1/);
-    // The read step runs although the suite step did not exit 0 is moot: the
-    // suite step swallows bun's status into the report, the reader decides.
+    // The suite step echoes bun's status into the report instead of returning it; the reader decides.
     expect(steps[read]).toContain('"$REPORT"');
   });
 
   test("it can be neither a required check nor a writer: no token write, publish or tag", () => {
     expect(body()).not.toMatch(/continue-on-error/);
-    expect(body()).toMatch(/permissions:\s*\n\s*contents: read/);
+    expect(keyLines(body(), "permissions")).toEqual(["contents: read"]);
     expect(body()).not.toMatch(/:\s*write\b|id-token|npm publish|git (tag|push)/);
   });
 });
