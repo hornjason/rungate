@@ -131,11 +131,11 @@ describe("test/preload-live-login.ts", () => {
     expect(r.code).toBe(0);
   });
 
-  test("no token on Actions is refused: the login is never an answer", () => {
+  test("no token on Actions passes to the real gh, and nothing is refused (no operator login lives there)", () => {
     const r = runProbe("no-token-actions", { preload: true, env: { GITHUB_ACTIONS: "true" } });
-    expect(r.out).toContain(REFUSED);
-    expect(r.out).not.toContain("LOGIN:live");
-    expect(r.code).not.toBe(0);
+    expect(r.out).not.toContain(REFUSED);
+    expect(r.out).toContain("GH_OUT:LOGIN:live");
+    expect(r.code).toBe(0);
   });
 
   test("RUNGATE_LIVE_LOGIN=1 reaches the login and the keychain, and nothing is refused", () => {

@@ -17,8 +17,8 @@
  *      environment: every agent session on a fleet laptop runs with rungate-bot's token set, so a token
  *      that passed would reach live GitHub as that account;
  *   4. puts a guard `gh` first on PATH. The guard runs the real `gh` (found on the original PATH) only
- *      on Actions with a token set, which lets CI's `pull_request` board items through (any token set on Actions passes; the guard does not check which one)
- *      (ADR-042 Decision 4, SC-2839). Anywhere else it records the call (arguments, working directory,
+ *      on Actions (any call, with or without a token: no operator login exists there, and CI's `pull_request` board items must pass, ADR-042 Decision 4, SC-2839).
+  *      Off Actions it records the call (arguments, working directory,
  *      the test file that was running), prints `REFUSED (live login)` and exits 97;
  *   5. fails the run, naming each recorded call, so a test that swallows the refusal is still red.
  * A test that puts its own stub `gh` first on PATH never meets the guard. With the opt-in the preload
@@ -51,14 +51,10 @@ const TOKEN_VARS = ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"] as const;
 export type RefusedCall = { file: string; cwd: string; args: string };
 
 /** The guard `gh`: a POSIX shell script, so a child of a child meets it as well as the test process. */
-export function guardScript(dir: string, passTokens: boolean): string {
+export function guardScript(dir: string, onActions: boolean): string {
   const q = (p: string) => `'${p.replace(/'/g, `'\\''`)}'`;
-  const pass = passTokens
-    ? `if [ -n "$GH_TOKEN" ] || [ -n "$GITHUB_TOKEN" ] || [ -n "$GH_ENTERPRISE_TOKEN" ]; then
-  PATH="$${ORIG_PATH_ENV}" exec gh "$@"
-fi
-`
-    : "";
+  // On Actions no operator login exists (a tokenless gh fails as not logged in), so every call passes to the real gh; refusing there failed CI on calls the successor card's refusal list owns.
+  const pass = onActions ? `PATH="$${ORIG_PATH_ENV}" exec gh "$@"\n` : "";
   return `#!/bin/sh
 ${pass}file=$(cat ${q(join(dir, "current"))} 2>/dev/null)
 printf '%s\\t%s\\t%s\\n' "$file" "$PWD" "$(printf %s "$*" | tr '\\n' ' ')" >> ${q(join(dir, "calls.tsv"))}

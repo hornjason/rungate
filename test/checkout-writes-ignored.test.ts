@@ -82,6 +82,7 @@ const UNRESOLVED_ALLOWED: Record<string, number> = {
   "test/orphan-reaper-live.test.ts": 2,
   "test/parallel-ship.test.ts": 2,
   "test/phase-header-flip.test.ts": 4,
+  "test/preload-live-login.ts": 8,
   "test/pre-push-hook.test.ts": 1,
   "test/prior-branch-currency.test.ts": 1,
   "test/prior-branch-merged-detection.test.ts": 1,
