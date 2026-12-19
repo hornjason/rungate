@@ -16,6 +16,7 @@ setDefaultTimeout(30_000);
 const CHILD_TIMEOUT_MS = 20_000;
 
 const PRELOAD = join(import.meta.dir, "preload-live-login.ts");
+const TMPDIR_PRELOAD = join(import.meta.dir, "preload-tmpdir.ts");
 const REFUSED = "REFUSED (live login)";
 
 const scratch = mkdtempSync(join(tmpdir(), "rg-preload-live-login-test-"));
@@ -41,7 +42,7 @@ test("probe reaches gh", () => {
 type Run = { code: number; out: string };
 
 /** One probe run in its own folder. \`preload: false\` is the control. */
-function runProbe(name: string, opts: { preload: boolean; env?: Record<string, string>; ownStub?: boolean }): Run {
+function runProbe(name: string, opts: { preload: boolean; withTmpdirPreload?: boolean; env?: Record<string, string>; ownStub?: boolean }): Run {
   const dir = join(scratch, name);
   const home = join(dir, "home");
   const stubs = join(dir, "stubs");
@@ -67,7 +68,7 @@ function runProbe(name: string, opts: { preload: boolean; env?: Record<string, s
     ...(opts.ownStub ? { PROBE_OWN_STUB: own } : {}),
     ...opts.env,
   };
-  const args = [process.execPath, "test", ...(opts.preload ? ["--preload", PRELOAD] : []), "probe.test.ts"];
+  const args = [process.execPath, "test", ...(opts.withTmpdirPreload ? ["--preload", TMPDIR_PRELOAD] : []), ...(opts.preload ? ["--preload", PRELOAD] : []), "probe.test.ts"];
   const r = Bun.spawnSync(args, { cwd: dir, env, timeout: CHILD_TIMEOUT_MS });
   return { code: r.exitCode ?? -1, out: `${r.stdout.toString()}\n${r.stderr.toString()}` };
 }
@@ -96,6 +97,13 @@ describe("test/preload-live-login.ts", () => {
     expect(r.out).toContain("gh auth status");
     // the test's own gh call fails at the call, not only at the end of the run
     expect(r.out).toMatch(/GH_EXIT:[1-9]/);
+    expect(r.code).not.toBe(0);
+  });
+
+  test("with the tmpdir preload first, as bunfig.toml loads them, the refusal is still reported", () => {
+    const r = runProbe("two-preloads", { preload: true, withTmpdirPreload: true });
+    expect(r.out).toContain(REFUSED);
+    expect(r.out).toContain("gh auth status");
     expect(r.code).not.toBe(0);
   });
 

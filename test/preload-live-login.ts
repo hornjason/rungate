@@ -1,6 +1,6 @@
 /**
  * Test preload (#4919, goal 4.3; the ruling is https://github.com/hornjason/rungate/issues/4747#issuecomment-7867946743):
- * no default test run reads the operator's live gh login, keychain or HOME.
+ * a test process, and a child it spawns with `env: process.env`, reads no live gh login, keychain or HOME. A child spawned with no `env` option is NOT covered (bun 1.3.14: it sees the env bun started with; successor card).
  *
  * A local run that answers from the operator's login reports on the login, its keychain and its rate
  * limit, not on the committed tree (SUCCESS.md Claim 2), and a suite that can act as the owner's
@@ -17,7 +17,7 @@
  *      environment: every agent session on a fleet laptop runs with rungate-bot's token set, so a token
  *      that passed would reach live GitHub as that account;
  *   4. puts a guard `gh` first on PATH. The guard runs the real `gh` (found on the original PATH) only
- *      on Actions with a token set, which keeps CI's `pull_request` board items on `RUNGATE_BOARD_TOKEN`
+ *      on Actions with a token set, which lets CI's `pull_request` board items through (any token set on Actions passes; the guard does not check which one)
  *      (ADR-042 Decision 4, SC-2839). Anywhere else it records the call (arguments, working directory,
  *      the test file that was running), prints `REFUSED (live login)` and exits 97;
  *   5. fails the run, naming each recorded call, so a test that swallows the refusal is still red.
@@ -37,7 +37,7 @@
 import { afterAll, beforeAll, beforeEach } from "bun:test";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 /** The opt-in. `bun run test:live` sets it; agent-test removes it from the suite's environment. */
 export const LIVE_LOGIN_ENV = "RUNGATE_LIVE_LOGIN";
@@ -86,13 +86,20 @@ export function refusalReport(calls: RefusedCall[]): string {
   return `${REFUSED_PREFIX}: ${calls.length} test call(s) ran gh with no token, which answers from the operator's login:\n${lines.join("\n")}\nPut a stub gh first on PATH in each, or run bun run test:live.`;
 }
 
+/** The temp root the tmpdir preload cut its per-run dir from: its parent when TMPDIR names that dir, else tmpdir(). */
+function realTmpRoot(): string {
+  const t = process.env.TMPDIR;
+  return t && /\/rungate-test-run-[^\/]+\/?$/.test(t) ? dirname(t.replace(/\/+$/, "")) : tmpdir();
+}
+
 function install(): void {
   const optedIn = process.env[LIVE_LOGIN_ENV] === "1";
   if (optedIn) return;
   // A nested `bun test` (a test spawning one) meets an outer guard already first on PATH: it adds none, so the nested test's own stub gh and a token it plants on purpose stay as it set them.
   if (process.env[ORIG_PATH_ENV] !== undefined) return;
   const onActions = process.env.GITHUB_ACTIONS === "true";
-  const root = mkdtempSync(join(tmpdir(), "rg-live-login-"));
+  // The guard's record must outlive the tmpdir preload's removal of the run dir (it runs first, in registration order, and would delete calls.tsv before report() reads it): keep the root beside that run dir, in the real temp root, and remove it in report().
+  const root = mkdtempSync(join(realTmpRoot(), "rg-live-login-"));
 
   const ghDir = join(root, "gh-config");
   mkdirSync(ghDir);
