@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4903-nuc-w397",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 4903
+    }
+  ]
+}

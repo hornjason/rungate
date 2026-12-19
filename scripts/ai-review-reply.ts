@@ -398,7 +398,8 @@ const FINDING_DIGEST_ARG = /^[0-9a-f]{12}$/i;
 const PLAIN_FORM =
   "To answer one finding of a shared thread, add --key <position|digest> to any word: `--thread <id> --word Fixed --key <position|digest> --reason <text>` " +
   "posts `Fixed (finding <digest>): <text>`; without --key a plain reply answers every finding on the thread. " +
-  "A finding split into its own issue is `--split <N> --word Intentional --key <position|digest>`, the only form the split gate demotes.";
+  "A finding split into its own issue is `--split <N> --word Intentional --key <position|digest>`, the only form the split gate demotes. " +
+  "Post one finding per reply, each naming its own file:line: a split segment that names a digest and no file:line of its own demotes nothing (#4903).";
 
 /** The reply's body: `<Word>: <reason>` (`<Word> (finding <digest>): <reason>` for a keyed one, #4857), then the population line when given. */
 export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, digest?: string): string {
