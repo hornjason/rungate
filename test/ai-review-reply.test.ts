@@ -21,7 +21,7 @@ import { join } from "node:path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
 import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
-import { appendReviewNote, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine } from "../scripts/ai-review-reply";
+import { appendReviewNote, notesLinesRecoverable, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine, type ReviewCommentRow } from "../scripts/ai-review-reply";
 import { replyDisposition } from "../lib/finding-reply-disposition";
 import { productionSuppression } from "../lib/ai-review-suppression";
 import {
@@ -1839,5 +1839,67 @@ describe("ai-review-reply reads the pipeline account from the checkout --repo na
   test("--list from a directory that is no checkout prints a one-key thread with no reply as before", () => {
     const r = run(["--list"], { threads: [T0], cwd: bareDir() });
     expect(r.out).not.toContain("UNMEASURED");
+  });
+});
+
+/** #4862: `notesLinesRecoverable` says a worktree's added notes lines are all ones `--sync-notes --pr <n>` writes back. */
+describe("#4862: notesLinesRecoverable", () => {
+  const trusted = ["owner", "pipeline-bot"];
+  const reply = (pr: number, body: string, login = "pipeline-bot", extra: Partial<ReviewCommentRow> = {}): ReviewCommentRow => ({
+    user: { login, type: "User" },
+    pull_request_url: `https://api.github.com/repos/o/r/pulls/${pr}`,
+    in_reply_to_id: 1,
+    body,
+    path: "lib/x.ts",
+    line: 3,
+    ...extra,
+  });
+  const LINE = "- PR #12 lib/x.ts:3 — an edge case";
+  const readers = (rows: ReviewCommentRow[] | null, merged: boolean | null = true) => ({
+    rows: (_repo: string, _pr: number) => rows,
+    merged: (_repo: string, _pr: number) => merged,
+  });
+
+  test("a line a Noted reply on the merged PR writes is recoverable", () => {
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: an edge case")]))).toBe(true);
+  });
+  test("the place may differ: sync-notes writes the reply's place back", () => {
+    expect(notesLinesRecoverable("o/r", trusted, ["- PR #12 lib/x.ts:9 — an edge case"], readers([reply(12, "Noted: an edge case")]))).toBe(true);
+  });
+  test("a line with no matching reply is not", () => {
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: another reason")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([]))).toBe(false);
+  });
+  test("a reply that is not Noted, not trusted, or not a reply is not a match", () => {
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Fixed: an edge case")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: an edge case", "stranger")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([reply(12, "Noted: an edge case", "pipeline-bot", { in_reply_to_id: null })]))).toBe(false);
+  });
+  test("a PR that is not merged, or whose state cannot be read, is not recoverable", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows, false))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows, null))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(null))).toBe(false);
+  });
+  test("a line already committed for the same PR and reason uses up a reply, so one reply cannot cover two lines", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    const committed = "- PR #12 lib/y.ts:9 — an edge case\n";
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows), committed)).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([...rows, reply(12, "Noted: an edge case")]), committed)).toBe(true);
+  });
+  test("two lines with one reason need two replies", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #12 lib/y.ts:1 — an edge case"], readers(rows))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #12 lib/y.ts:1 — an edge case"], readers([...rows, reply(12, "Noted: an edge case", "owner", { path: "lib/y.ts", line: 1 })]))).toBe(true);
+  });
+  test("a line that is not a notes line, and no lines at all, are not recoverable", () => {
+    expect(notesLinesRecoverable("o/r", trusted, ["some prose"], readers([reply(12, "Noted: an edge case")]))).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [], readers([]))).toBe(false);
+  });
+  test("lines of two PRs are each read against their own PR", () => {
+    const rows = (_r: string, pr: number) => (pr === 12 ? [reply(12, "Noted: an edge case")] : [reply(13, "Noted: second")]);
+    const both = { rows, merged: () => true };
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #13 lib/x.ts:3 — second"], both)).toBe(true);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #13 lib/x.ts:3 — nope"], both)).toBe(false);
   });
 });

@@ -75,6 +75,10 @@ import { spawnSync } from "node:child_process";
 import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
+import { notedRows, notesLinesRecoverable, remoteRepoOf, reviewNoteLine, type NoteReaders, type ReviewCommentRow } from "../lib/review-notes-recovery";
+
+export { notedRows, notesLinesRecoverable, reviewNoteLine, type NoteReaders, type ReviewCommentRow };
+
 import {
   SAME_FINDING_BALLOT_DIR_VAR,
   type SameFindingVerifier,
@@ -120,13 +124,6 @@ const WORDS = ["Fixed", "Wrong", "Intentional", "Unimportant", "Noted"] as const
 /** #4815: the notes list a `Noted` reply appends one line to. */
 export const REVIEW_NOTES_PATH = "docs/review-notes.md";
 
-/** One notes-list line: `- PR #N path:line — one sentence`, the reason folded to one line. */
-export function reviewNoteLine(pr: number, path: string | null, line: number | null, reason: string): string {
-  const place = path === null || path === "" ? "(no file)" : line === null ? path : `${path}:${line}`;
-  const sentence = reason.replace(/\s+/g, " ").trim();
-  return `- PR #${pr} ${place} — ${sentence}`;
-}
-
 /** Appends `line` to the notes list under `root`, creating it; false when that exact line is already there. */
 export function appendReviewNote(root: string, line: string): boolean {
   const file = join(root, REVIEW_NOTES_PATH);
@@ -148,39 +145,39 @@ function listedCount(text: string, pr: number, sentence: string): number {
   return text.split("\n").filter(l => l.startsWith(head) && l.indexOf(" — ") >= 0 && l.slice(l.indexOf(" — ") + 3) === sentence).length;
 }
 
-/** One review comment as the REST API serves it: only what a note needs. */
-export interface ReviewCommentRow {
-  user?: { login?: string; type?: string } | null;
-  pull_request_url?: string;
-  in_reply_to_id?: number | null;
-  body?: string;
-  path?: string | null;
-  line?: number | null;
-  original_line?: number | null;
+/** #4862: a read-only `gh` call with a timeout, so a stalled read cannot hang a sweep. Never used for a post. */
+function ghRead(args: string[]) {
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
 }
 
+const ghNoteReaders: NoteReaders = {
+  rows(repo, pr) {
+    const read = ghRead(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`]);
+    if (read.status !== 0) return null;
+    try {
+      const pages: unknown = JSON.parse(read.stdout);
+      return Array.isArray(pages) ? ((pages as unknown[]).flat() as ReviewCommentRow[]) : null;
+    } catch {
+      return null;
+    }
+  },
+  merged(repo, pr) {
+    const r = ghRead(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merged_at"]);
+    return r.status !== 0 ? null : /^\d{4}-\d{2}-\d{2}T/.test(r.stdout.trim());
+  },
+};
+
 /**
- * #4832: the notes-list lines the `Noted` replies in `rows` call for, in reading order, as `{ pr, line, sentence }`.
- * A row counts only when it is a reply (an opening comment starting `Noted` is a finding, not an answer) whose
- * body starts with the word, as `replyBody` writes it: `Noted: <reason>`, and whose author is in `trusted` and not a bot.
+ * #4862: `notesLinesRecoverable` for the checkout at `root`, read from GitHub: its repository from its `origin` URL
+ * (the caller reads it through its own isolated git call), whose Noted replies to trust from its owner and its
+ * configured pipeline account. `committed` is the notes list at the worktree's HEAD. Anything unreadable is `false`.
+ * A caller that removes worktrees passes this as `cleanupWorktrees`' `noteRecovery`; lib/ never reaches GitHub (SC-893).
  */
-export function notedRows(rows: ReviewCommentRow[], trusted: readonly string[]): { pr: number; line: string; sentence: string }[] {
-  const out: { pr: number; line: string; sentence: string }[] = [];
-  for (const r of rows) {
-    if (r.in_reply_to_id === null || r.in_reply_to_id === undefined) continue;
-    // The repository is public: only the pipeline account or the owner, never a bot, writes into the list.
-    const login = r.user?.login ?? "";
-    if (!trusted.some(t => t.toLowerCase() === login.toLowerCase()) || r.user?.type === "Bot" || login.endsWith("[bot]")) continue;
-    // `replyBody` may add `\n\npopulation: …` after the reason; the reply tool's note holds the reason alone.
-    const m = /^Noted:([\s\S]*)/.exec(r.body ?? "");
-    const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
-    if (m === null || pr === undefined) continue;
-    const reason = m[1]!.split("\n\npopulation:")[0]!;
-    if (reason.trim() === "") continue;
-    const line = reviewNoteLine(Number(pr), r.path ?? null, r.line ?? r.original_line ?? null, reason);
-    out.push({ pr: Number(pr), line, sentence: reason.replace(/\s+/g, " ").trim() });
-  }
-  return out;
+export function notesRecoverableAt(root: string, originUrl: string, lines: readonly string[], committed: string = ""): boolean {
+  const repo = remoteRepoOf(originUrl);
+  const pipeline = readPipelineAccount(root);
+  if (repo === null || pipeline === null) return false;
+  return notesLinesRecoverable(repo, [repo.split("/")[0]!, pipeline], lines, ghNoteReaders, committed);
 }
 
 /** The numbers of the PRs among `prs` that GitHub says are merged, or why one could not be read. */
@@ -505,11 +502,6 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   }
   if (open.length > 0) console.log(SPLIT_HINT);
   return uncovered === null ? 0 : refuse(uncovered);
-}
-
-/** `owner/name` from a GitHub remote URL, or null. */
-function remoteRepoOf(url: string): string | null {
-  return /github\.com[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/.exec(url.trim())?.[1] ?? null;
 }
 
 /**
