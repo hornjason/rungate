@@ -22,7 +22,7 @@ const CLAUSES = {
   2: /when it names no such path, the finding is `medium` and names the producer/i,
   3: /when the behaviour it names is what the producer already does on main for its other callers, it is `medium` too/i,
   4: /a `medium` one is not anchored inside the diff to keep it blocking, and one whose line the diff does not change is Pre-existing/i,
-  5: /this rule ranks only this shape: a wrong result the diff itself brings in, on a path that real use reaches, is ranked by the triage rule as before/i,
+  5: /this rule ranks only this shape: a wrong result the diff itself brings in, on a path that real use reaches, is ranked as before: `high` only when you can name the input that reaches it/i,
 } as const;
 
 interface Fixture {
@@ -73,7 +73,7 @@ const FIXTURES: Fixture[] = [
     clause: null,
     severity: "low",
     finding:
-      "The final refusal reason omits the shared-thread notes (not confirmed / no verifier) whenever another thread already selected the finding.",
+      "The final refusal reason omits the shared-thread notes (not confirmed / no verifier) whenever another thread already selected the finding, so the reason line does not say why the shared thread kept the finding blocking.",
   },
 ];
 
@@ -96,6 +96,15 @@ describe("the severity rule ranks a guard over an untouched producer by the path
       expect(n, `clause ${f.clause} must be in both committed copies (first and second pass)`).toBe(2);
     });
   }
+
+  test("clause 4: a `medium` one is not anchored inside the diff to keep it blocking, in both copies", () => {
+    expect(section).toMatch(CLAUSES[4]);
+    expect(committed.match(new RegExp(CLAUSES[4].source, "gi"))?.length ?? 0).toBe(2);
+  });
+
+  test("clause 3 says why it differs from clause 1: a kept rule, not a wrong result", () => {
+    expect(section).toMatch(/made nothing worse, so it is a kept rule, not a wrong result/i);
+  });
 
   test("a finding that names no path is no longer `high, never medium`", () => {
     expect(section).not.toMatch(/never `medium`/i);

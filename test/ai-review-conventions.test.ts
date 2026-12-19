@@ -1161,8 +1161,8 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
   test("R-6: a guarded caller over an untouched producer is `high` only on a named live path, else `medium` naming the producer (#3102, #4907)", () => {
     // #3093 and #3095 graded this `medium` as "the second caller lacks a
     // fallback"; #3091 blocked at `high` but anchored on the second caller.
-    // The paragraph already said `high` once, mid-sentence, and the reviewer
-    // did not apply it. So the rule gets its own clause, with all four parts.
+    // The paragraph once said `high` mid-sentence, and the reviewer
+    // did not apply it. So the rule gets its own clause; since #4907 it ranks by the path named.
     const s = rootCauseSection();
     expect(s).toMatch(/severity rule/i);
     expect(s).toMatch(/guards one\s+caller/i);

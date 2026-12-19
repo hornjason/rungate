@@ -2771,11 +2771,12 @@ producer's file is among the changed files; when it is not, anchor it at the
 guard the diff added and name the producer's file and line in the text.
 When it names no such path, the finding is \`medium\` and names the producer.
 When the behaviour it names is what the producer already does on main for its
-other callers, it is \`medium\` too: the diff left that rule as it was. A
-\`medium\` one is not anchored inside the diff to keep it blocking, and one whose
-line the diff does not change is Pre-existing. This rule ranks only this shape:
-a wrong result the diff itself brings in, on a path that real use reaches, is
-ranked by the triage rule as before.
+other callers, it is \`medium\` too: the diff left that rule as it was and made
+nothing worse, so it is a kept rule, not a wrong result. A \`medium\` one is not
+anchored inside the diff to keep it blocking, and one whose line the diff does
+not change is Pre-existing. This rule ranks only this shape: a wrong result
+the diff itself brings in, on a path that real use reaches, is ranked as
+before: \`high\` only when you can name the input that reaches it.
 
 A cause that is out of scope is a legitimate answer, and the pull request
 should say so. A fix that is silent about its own cause is the finding.`;
