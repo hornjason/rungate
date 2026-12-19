@@ -3070,6 +3070,79 @@ describe("FG-79..FG-89: a filing names the claim it moves", () => {
     );
     expect(SUCCESS_CLAIM_COUNT).toBe(stated.length);
   });
+
+  // #4905: a NO_CLAIM says which tree it read, so a checkout behind origin
+  // is diagnosed from the refusal alone. Planted repositories only (P-055).
+  describe("#4905: NO_CLAIM names the SUCCESS.md it read, that checkout's HEAD, and how far behind origin it is", () => {
+    const claimsDoc = (n: number) =>
+      Array.from({ length: n }, (_, i) => `### Claim ${i + 1} — the dashboard refreshes every account within the hour, ${i + 1}\n\n**How it fails:** a stale row\n`).join("\n");
+
+    /** A checkout with SUCCESS.md at three claims; origin/main (when `ahead`) holds a second commit stating four. */
+    const planted = (ahead: boolean) => {
+      const dir = mkdtempSync(join(tmpdir(), "fg-claim-source-"));
+      const git = (...a: string[]) => {
+        const r = Bun.spawnSync(["git", "-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", ...a], { env: { ...process.env } });
+        expect(r.exitCode, a.join(" ")).toBe(0);
+        return new TextDecoder().decode(r.stdout).trim();
+      };
+      git("init", "-q", "-b", "main");
+      writeFileSync(join(dir, "SUCCESS.md"), claimsDoc(3));
+      git("add", ".");
+      git("commit", "-q", "-m", "three claims");
+      const head = git("rev-parse", "--short", "HEAD");
+      if (ahead) {
+        writeFileSync(join(dir, "SUCCESS.md"), claimsDoc(4));
+        git("commit", "-q", "-am", "a fourth claim");
+        git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+        git("reset", "-q", "--hard", "HEAD~1");
+      } else {
+        git("update-ref", "refs/remotes/origin/main", git("rev-parse", "HEAD"));
+      }
+      return { dir, head };
+    };
+    const refuse = async (dir: string, n: number) => {
+      const cmd = `gh issue create --title "pullRequestCache is never invalidated" --body ${shellQuoted(`\`pullRequestCache\` in lib/pr-cache.ts holds 72 entries for 36 hours. Claim ${n}. ${DECLARED}`)}`;
+      return filingGate(cmd, { projectRoot: dir, readExisting: async () => measuredCorpus([]) });
+    };
+
+    test("a checkout one commit behind origin/main refuses Claim 4 and names path, HEAD and the lag", async () => {
+      const { dir, head } = planted(true);
+      try {
+        const r = await refuse(dir, 4);
+        expect(r.rows[0].refusal).toBe("NO_CLAIM");
+        const reason = r.refusal ?? "";
+        expect(reason, "the path it read").toContain(join(dir, "SUCCESS.md"));
+        expect(reason, "the HEAD it read").toContain(head);
+        expect(reason, "the lag").toContain("HEAD 1 behind origin/main: pull, then retry");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("a checkout level with origin/main names path and HEAD and says nothing about lag", async () => {
+      const { dir, head } = planted(false);
+      try {
+        const r = await refuse(dir, 4);
+        expect(r.rows[0].refusal).toBe("NO_CLAIM");
+        const reason = r.refusal ?? "";
+        expect(reason).toContain(join(dir, "SUCCESS.md"));
+        expect(reason).toContain(head);
+        expect(reason).not.toContain("behind");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+
+    test("what passes and what refuses does not change: Claim 3 still passes the claim stage on the stale checkout", async () => {
+      const { dir } = planted(true);
+      try {
+        const r = await refuse(dir, 3);
+        expect(r.rows[0].refusal).not.toBe("NO_CLAIM");
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  });
 });
 
 /**

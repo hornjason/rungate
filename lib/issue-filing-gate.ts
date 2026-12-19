@@ -340,11 +340,19 @@ export function namedClaim(text: string, claims: ClaimReading = OWN_CLAIMS): num
  * - `unreadable`: present and could not be read. Refused — a gate that needs
  *   a read must not fail open when the read does.
  */
-export type ClaimReading =
+export type ClaimReading = (
   | { kind: "claims"; numbers: number[] }
   | { kind: "unwritten" }
   | { kind: "absent" }
-  | { kind: "unreadable" };
+  | { kind: "unreadable" }
+) & {
+  /**
+   * #4905: which tree the reading came from — the SUCCESS.md path, that
+   * checkout's HEAD and, when it lags its origin ref, by how much. Only the
+   * NO_CLAIM refusal text reads it; absent for a caller that did not ask.
+   */
+  source?: string;
+};
 
 /** This repository's own reading, and the absent-file default. */
 const OWN_CLAIMS: ClaimReading = { kind: "absent" };
@@ -388,13 +396,39 @@ export function acceptedAdrClaimNumbers(adrTexts: readonly string[]): number[] {
  * SUCCESS.md states Claim N the ADR adds nothing for N. An absent or
  * unreadable SUCCESS.md keeps its reading.
  */
-export function claimsIn(text: string | null, adrTexts: readonly string[] = []): ClaimReading {
-  if (text === null) return { kind: "absent" };
-  if (text === SUCCESS_UNREADABLE) return { kind: "unreadable" };
-  const own = successClaimNumbers(text);
-  const proposed = acceptedAdrClaimNumbers(adrTexts).filter(n => !own.includes(n));
-  const numbers = [...own, ...proposed].sort((a, b) => a - b);
-  return numbers.length === 0 ? { kind: "unwritten" } : { kind: "claims", numbers };
+export function claimsIn(text: string | null, adrTexts: readonly string[] = [], source?: string): ClaimReading {
+  const reading = ((): ClaimReading => {
+    if (text === null) return { kind: "absent" };
+    if (text === SUCCESS_UNREADABLE) return { kind: "unreadable" };
+    const own = successClaimNumbers(text);
+    const proposed = acceptedAdrClaimNumbers(adrTexts).filter(n => !own.includes(n));
+    const numbers = [...own, ...proposed].sort((a, b) => a - b);
+    return numbers.length === 0 ? { kind: "unwritten" } : { kind: "claims", numbers };
+  })();
+  return source === undefined ? reading : { ...reading, source };
+}
+
+/**
+ * #4905: where a claim reading came from, as one sentence for the NO_CLAIM
+ * refusal: the SUCCESS.md path, the checkout's short HEAD and, when HEAD lags
+ * the origin default branch's LAST-FETCHED ref, how far. Local refs only — no
+ * fetch, no network. A git read that fails drops its part rather than the
+ * sentence: the path is always said.
+ */
+export function claimSourceNote(root: string): string {
+  const git = (...args: string[]): string | null => {
+    const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", timeout: COMMITTED_READ_TIMEOUT_MS });
+    return r.error !== undefined || r.status !== 0 ? null : String(r.stdout ?? "").trim();
+  };
+  const path = join(root, "SUCCESS.md");
+  const head = git("rev-parse", "--short", "HEAD");
+  if (head === null || head === "") return `SUCCESS.md read at ${path} (HEAD unread: not a git checkout)`;
+  const originDefault = git("symbolic-ref", "--short", "refs/remotes/origin/HEAD") ?? "origin/main";
+  const behind = git("rev-list", "--count", `HEAD..${originDefault}`);
+  const lag = behind !== null && /^\d+$/.test(behind) && Number(behind) > 0
+    ? `; HEAD ${behind} behind ${originDefault}: pull, then retry`
+    : "";
+  return `SUCCESS.md read at ${path}, HEAD ${head}${lag}`;
 }
 
 /**
@@ -4379,6 +4413,8 @@ export async function adjudicateFiling(
   // declaration too. A half-recipe that still worked would be worse than
   // either.
   if (namedClaim(`${attempt.title}\n${body}`, claims) === null) {
+    // #4905: which tree the claims were read from, so a checkout behind origin is told apart from a gate bug.
+    const read = claims.source === undefined ? "" : ` (${claims.source})`;
     // #2317: say which claims THIS repository states, or why it states none.
     const ask =
       claims.kind === "unwritten"
@@ -4392,7 +4428,7 @@ export async function adjudicateFiling(
       outcome: "REFUSE",
       refusal: "NO_CLAIM",
       reason:
-        `the filing is novel, and names no SUCCESS.md claim — nothing says what it moves. ${ask} Genuine cleanup ` +
+        `the filing is novel, and names no SUCCESS.md claim — nothing says what it moves. ${ask}${read} Genuine cleanup ` +
         `is still postable by a route that is deliberately not spelled in a refusal, and that ` +
         `route is recorded against this run and counted later`,
     };
@@ -5436,7 +5472,11 @@ export async function filingGate(
   const overrideLabel = filingOverrideLabelFor(() => readFilingOverrideLabel(root));
   // #2317: the claims THIS repository states, read once per command. A
   // consumer names its own claims, not this package's seven.
-  const claims = claimsIn(readSuccessDoc(root), options.readAdrTexts?.() ?? committedAdrTexts(root, anchor()));
+  const claims = claimsIn(
+    readSuccessDoc(root),
+    options.readAdrTexts?.() ?? committedAdrTexts(root, anchor()),
+    claimSourceNote(root),
+  );
   // #3053: the criterion ids THIS checkout's specs state, swept once per
   // command — the same sweep the board's `criteria-named` reads. The origin
   // is read only when a clause names a `--repo`, and at most once.
