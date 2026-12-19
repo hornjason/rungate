@@ -1,0 +1,95 @@
+# Not managed by rungate: caller-owned, like release.yml and release-rehearsal.yml,
+# and carried forward untouched on re-scaffold.
+#
+# #4931 — CI's required `test` job runs `bun test --shard=<n>/4`, so no run on a
+# pull request or on main puts every test file in one bun process. A test that
+# leaks into another file only in one process (#4603: a left-over @octokit/rest
+# mock; #4827: four tests writing a probe at module load) therefore reached main
+# green and was first seen when it refused a release candidate's rehearsal.
+# This workflow runs the rehearsal's one-process `bun test` on each push to main,
+# so that failure is found on main days earlier and filed as a main red.
+#
+# It is a READING, never a required check: a superseded main run is cancelled,
+# which costs no gate. Like the rehearsal it never tags, never publishes and
+# never writes: no `id-token`, no `npm publish`, no token, `contents: read`
+# (test/release-guard.test.ts refuses the file if it gains one). The rehearsal
+# keeps its dispatch-only trigger; this one is not a rehearsal and tags nothing.
+#
+# The suite runs under scripts/suite-shell.sh (#3672) with bun's report written
+# to a file, and `scripts/release-rehearsal-read.ts --report` reads that file by
+# the rehearsal's rule: nothing failing, or only step 4's two distribution-standing
+# cases, passes; any other `(fail)` line is named; an empty or truncated report is
+# UNMEASURED and fails the run.
+#
+# Setup steps are the same as release-rehearsal.yml's.
+name: One-process suite
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-process-suite-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  one-process:
+    runs-on: "ubuntu-24.04"
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      actions: read
+      issues: read # the suite's own token answers the issue readings, as in the rehearsal
+    env:
+      REPORT: ${{ runner.temp }}/one-process-suite.log
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          fetch-depth: 0   # full history: a depth-1 clone reads UNMEASURED in CRC-M3 IO-16
+
+      - name: Fetch the comparison base and the published tag
+        run: git fetch origin '+refs/heads/main:refs/remotes/origin/main' '+refs/tags/*:refs/tags/*'
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
+        with:
+          bun-version-file: ".bun-version"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: "22"
+          registry-url: "https://registry.npmjs.org"
+
+      - name: Install pinned global tools
+        run: |
+          set -uo pipefail
+          status=0
+          npm install -g 'agnix@0.59.0' '@reporails/cli@0.6.10' || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "::warning title=Global tools UNMEASURED::npm install -g exited $status, so the tools pinned by ci.globalTools are absent from this runner and the compliance checks that shell out to them will report it."
+          fi
+
+      - run: bun install
+
+      # bun's report goes to $REPORT, a file, so the reader sees all of it. The
+      # step's own exit is bun's status echoed, not returned: the reader decides.
+      - name: Run the suite in one process
+        run: bun test > "$REPORT" 2>&1 || echo "bun test exited $?"
+        shell: bash scripts/suite-shell.sh {0}
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          RELEASE_RUN_TOKEN: ${{ github.token }}
+          RUNGATE_REGISTRY_READING: reading
+          AILS_API_KEY: ${{ secrets.AILS_API_KEY }}
+
+      - name: Read the report by the rehearsal's rule
+        run: |
+          status=0
+          bun scripts/release-rehearsal-read.ts --report "$REPORT" || status=$?
+          if [ "$status" -ne 0 ]; then
+            echo "--- (fail) lines of the report ---"
+            grep -E '^\(fail\) ' "$REPORT" | head -50 || true
+          fi
+          exit "$status"

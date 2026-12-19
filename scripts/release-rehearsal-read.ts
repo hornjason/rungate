@@ -29,7 +29,7 @@
  * inside the git dir (`git rev-parse --git-path`), so it is never committed.
  */
 
-import { rmSync, writeFileSync } from "fs";
+import { readFileSync, rmSync, writeFileSync } from "fs";
 
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -148,6 +148,32 @@ export function rehearsalReading(input: RehearsalInput): { reading: Reading; det
   return { reading: "ACCEPTED", detail: "" };
 }
 
+/**
+ * What a suite-shell report file says (#4931): the one-process suite run on each
+ * push to main. The rehearsal's rule, minus the run: nothing failing passes, and
+ * so does a failure of only `EXPECTED_FAIL_NAMES` (on main either, both or
+ * neither may fail, so unlike the rehearsal none is required). Any other name is
+ * REFUSED. A report with no ` N fail` summary or no `Ran N tests` line is a
+ * truncated one (oven-sh/bun#41782), so it is UNMEASURED, never a pass.
+ */
+export function suiteReportReading(report: string): { reading: Reading; detail: string } {
+  if (report.trim() === "") return { reading: "UNMEASURED", detail: "the report is empty, so what the suite did is unknown." };
+  const f = readFailures(report);
+  if (f.failCount === null) {
+    return { reading: "UNMEASURED", detail: "the report has no ` N fail` summary line, so the count of failures is unknown (a truncated report)." };
+  }
+  if (!/^\s*Ran \d+ tests? across \d+ files?\./m.test(report)) {
+    return { reading: "UNMEASURED", detail: "the report has no `Ran N tests across N files` line, so it may be cut short." };
+  }
+  if (f.errorCount > 0) return { reading: "REFUSED", detail: `the report has ${f.errorCount} error(s) outside any test.` };
+  if (f.failCount !== f.names.length) {
+    return { reading: "REFUSED", detail: `the report summarises ${f.failCount} failure(s) but names ${f.names.length}: a failure with no (fail) line.` };
+  }
+  const unexpected = f.names.filter(n => !isExpectedFail(n));
+  if (unexpected.length > 0) return { reading: "REFUSED", detail: `failing in one process:\n  ${unexpected.join("\n  ")}` };
+  return { reading: "ACCEPTED", detail: "" };
+}
+
 // ── the I/O half ────────────────────────────────────────────
 
 function run(cmd: string[]): { out: string; ok: boolean } {
@@ -179,9 +205,29 @@ function defaultMarker(): string | undefined {
   }
 }
 
-const USAGE = "usage: release-rehearsal-read.ts --run <id> --sha <40-hex> [--repo owner/name] [--marker <path>]";
+const USAGE = "usage: release-rehearsal-read.ts --run <id> --sha <40-hex> [--repo owner/name] [--marker <path>] | --report <suite-report-file>";
+
+/** `--report <file>`: read a suite-shell report. Touches no marker: it accepts nothing for a tag. */
+function mainReport(path: string): number {
+  let text: string;
+  try {
+    text = readFileSync(path, "utf-8");
+  } catch (e) {
+    console.error(`UNMEASURED: report ${path} could not be read (${(e as Error).message}). Nothing was read.`);
+    return REFUSE_EXIT;
+  }
+  const verdict = suiteReportReading(text);
+  if (verdict.reading !== "ACCEPTED") {
+    console.error(`${verdict.reading}: one-process suite: ${verdict.detail}`);
+    return REFUSE_EXIT;
+  }
+  console.log("ACCEPTED: the one-process suite has no failure beyond step 4's two cases.");
+  return 0;
+}
 
 export function main(argv: string[]): number {
+  const report = arg("report", argv);
+  if (report !== undefined) return mainReport(report);
   const runId = arg("run", argv);
   const sha = arg("sha", argv);
   const repo = arg("repo", argv);
