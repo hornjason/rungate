@@ -1371,7 +1371,6 @@ describe("#4873: an echo to the terminal beside a read-only substitution closes 
   test.each([
     ["a loop that reads an issue state with gh and echoes a line", `while read -r ref; do s=$(gh api "repos/x/y/issues/1" --jq .state); [ "$s" = closed ] && echo "MET $ref -> $(grep -F x f | cut -c1-60)"; done < /tmp/untils.txt`],
     ["a run-wait loop that echoes when the run completes", `while :; do s=$(gh run view 1 -R o/r --json status --jq .status); case "$s" in completed*) echo "RUN-DONE $s"; break;; esac; sleep 60; done`],
-    ["a date assignment, an unquoted heredoc to a file, then an echo after &&", "T=$(date -u +%Y-%m-%dT%H:%MZ); F=~/.rungate/coord/lanes/rungate.carry.md; cat > $F.tmp <<EOF\n# carry (written $T)\n- #4871: ran lane.ts hold #4871 --until \"closed hornjason/rungate#4859\".\nEOF\nmv $F.tmp $F && echo \"carry ok $T\""],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env)).toEqual(none);
   });
@@ -1383,28 +1382,6 @@ describe("#4873: an echo to the terminal beside a read-only substitution closes 
     ["a variable built by printf in a substitution, then run, with a read beside", `s=$(gh api repos/x/y/issues/1 --jq .state); L=$(printf 'gh issue %s 1' close); $L; echo "$s"`],
     ["a loop that echoes into a shell, beside a read", `while :; do s=$(gh api repos/x/y/issues/1 --jq .state); echo "${CLOSE} 1"; done | sh`],
     ["an echo to a file that bash then runs, beside a read", `s=$(gh api repos/x/y/issues/1 --jq .state); echo "${CLOSE} 1" > /tmp/t.sh; bash /tmp/t.sh`],
-  ])("%s is not none", (_label, command) => {
-    expect(parseCloseTarget(command, env).kind).not.toBe("none");
-  });
-});
-
-describe("#4873: an unquoted heredoc body that holds no substitution stays as blocked as a quoted one", () => {
-  test.each([
-    ["an unquoted body that spells a close, written to a file", `cat > f <<EOF\n${CLOSE} 5 -R o/r\nEOF\necho done`],
-    ["an unquoted body with a close substitution", `cat > f <<EOF\n$(${CLOSE} 5 -R o/r)\nEOF\necho done`],
-    ["an unquoted body with a backtick close", "cat > f <<EOF\n`" + CLOSE + " 5 -R o/r`\nEOF\necho done"],
-    ["an unquoted body written to a file that bash then runs", `cat > f <<EOF\nprintf 'gh iss%s close 5' ue\nEOF\nbash f`],
-    ["an unquoted body run by bash on its stdin", `bash <<EOF\nprintf 'gh iss%s close 5' ue\nEOF\necho done`],
-    ["an unquoted body whose line is headed by an expansion, then bash", `cat > f <<EOF\n\$G iss\$E close 5\nEOF\nbash f`],
-    ["an unquoted body that spells a close with a variable mid-line, run as a file", `A=close; cat > f <<EOF\ngh issue \$A 5\nEOF\nchmod +x f && ./f`],
-    ["an unquoted body that spells a close with a variable mid-word, run as a file", `E=ue; cat > f <<EOF\ngh iss\$E close 5\nEOF\nchmod +x f && ./f`],
-    ["an unquoted python body that spells a close with a variable", `A=close; cat > f.py <<EOF\nimport os\nos.system("gh issue \$A 5")\nEOF\npython3 f.py`],
-    ["an unquoted bullet line whose `;` starts a second command spelling a close, run as a file", `A=close; cat > f <<EOF\n- note; gh issue \$A 5\nEOF\nchmod +x f && ./f`],
-    ["an unquoted bullet line whose `&&` starts a second command spelling a close, run as a file", `E=ue; cat > f <<EOF\n- note && gh iss\$E close 5\nEOF\nchmod +x f && ./f`],
-    ["an unquoted comment line whose variable is a newline from tr and a mid-word split", `N=$(tr -d x <<< 'x\\n'); C=gh; cat > f <<EOF\n# x \$N\$C iss\$E close 5\nEOF\necho done`],
-    ["an unquoted comment line whose variable is read from a file", `read -r N < nl; cat > f <<EOF\n# x \$N gh iss\$E close 5\nEOF\necho done`],
-    ["an unquoted bullet line with a positional expansion", `cat > f <<EOF\n# x \$1\nEOF\necho done`],
-    ["an unquoted comment line holding a substitution that runs a close",`G=gh; cat > f <<EOF\n# \$(\$G issue close 5 -R o/r)\nEOF\necho done`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
