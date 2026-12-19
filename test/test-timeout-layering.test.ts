@@ -250,7 +250,7 @@ interface TestCall {
   unreadable: boolean;
 }
 
-const TEST_OPEN = /\b(?:test|it)(?:\.(?:only|serial|concurrent|failing|each|if|skipIf|runIf)(?:\([^()]*\))?)*\s*\(/g;
+const TEST_OPEN = /\b(?:test|it|beforeAll|beforeEach|afterAll|afterEach)(?:\.(?:only|serial|concurrent|failing|each|if|skipIf|runIf)(?:\([^()]*\))?)*\s*\(/g;
 
 function testCallsOf(src: string, masked: string, resolveName: (name: string) => number | null): TestCall[] {
   const calls: TestCall[] = [];
@@ -285,7 +285,8 @@ function testCallsOf(src: string, masked: string, resolveName: (name: string) =>
         else if (tail.trim() !== "") unreadable = true;
       }
     }
-    const title = src.slice(open + 1, firstComma === -1 ? close : firstComma).trim().replace(/\s+/g, " ");
+    const hook = /^(?:before|after)(?:All|Each)$/.exec(m[0].replace(/\s*\($/, ""));
+    const title = hook ? hook[0] : src.slice(open + 1, firstComma === -1 ? close : firstComma).trim().replace(/\s+/g, " ");
     calls.push({ start: open, end: close, title, budget, budgetSpan, unreadable });
   }
   return calls;
@@ -457,7 +458,7 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
   };
 
   /** The tests that reach a top-level helper: those naming it, or a helper that names it, to any depth. */
-  const testsReaching = (helper: string): TestCall[] => {
+  const reaching = (helper: string): { tests: TestCall[]; hooks: boolean } => {
     const names = new Set([helper]);
     for (let grew = true; grew; ) {
       grew = false;
@@ -470,7 +471,19 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
         }
       }
     }
-    return calls.filter((c) => [...names].some((n) => namedIn(masked.slice(c.start, c.end), n)));
+    const tests = calls.filter((c) => [...names].some((n) => namedIn(masked.slice(c.start, c.end), n)));
+    // A hook or file-level statement that names it runs under the file default, whatever the tests' budgets are.
+    const helperSpans = statements.filter((s) => s.name !== null && names.has(s.name));
+    const hooks = [...names].some((n) => {
+      const use = new RegExp(`(?<![.\\w$])${n.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`, "g");
+      for (let m = use.exec(masked); m; m = use.exec(masked)) {
+        const o = m.index;
+        if (calls.some((c) => o >= c.start && o < c.end) || helperSpans.some((s) => o >= s.start && o < s.end)) continue;
+        return true;
+      }
+      return false;
+    });
+    return { tests, hooks };
   };
 
   /**
@@ -485,10 +498,13 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
     const stmt = statements.find((s) => o >= s.start && o < s.end);
     if (!stmt || stmt.name === null) return { ...fileDefault, scope: "file level" };
     const scope = `helper ${stmt.name}`;
-    const readable = testsReaching(stmt.name).map((c) => ({ c, b: ownBudget(c) }));
+    const { tests, hooks } = reaching(stmt.name);
+    const readable = tests.map((c) => ({ c, b: ownBudget(c) }));
+    if (hooks) readable.push({ c: null as unknown as TestCall, b: fileDefault });
     if (readable.length === 0) return { ...fileDefault, scope };
     const known = readable.filter((r) => r.b.ms !== null);
-    if (known.length === 0) return { ms: null, from: "an unreadable per-test timeout argument", scope };
+    // One reaching test with an unreadable budget makes the whole bound unknown, never a bound judged by the others.
+    if (known.length < readable.length) return { ms: null, from: "an unreadable per-test timeout argument", scope };
     const tight = known.reduce((a, b) => (b.b.ms! < a.b.ms! ? b : a));
     return { ms: tight.b.ms, from: `${tight.b.from}, which reaches ${stmt.name}`, scope };
   };
@@ -848,6 +864,20 @@ describe("#4911: the three precision refinements", () => {
     expect(v[0].budgetMs).toBe(10_000);
     expect(v[0].budgetFrom).toContain("line 5");
     expect(v[0].key).toContain("probe");
+  });
+
+  test("(b) a helper one caller reaches with an unreadable budget is unknown, never judged by the callers whose budget reads", () => {
+    const helper = [`function probe() {`, `  return spawnSync("gh", [], { timeout: 15_000 });`, `}`].join("\n");
+    const readable = `test("small", () => { probe(); }, 10_000);`;
+    expect(read([helper, readable].join("\n"))).toHaveLength(1);
+    expect(read([helper, readable, `test("odd", () => { probe(); }, budgetFor());`].join("\n"))).toEqual([]);
+  });
+
+  test("(b) a hook is a call with its own budget: a helper it reaches is judged by that budget, a bound inside it too", () => {
+    const helper = [`function probe() {`, `  return spawnSync("gh", [], { timeout: 15_000 });`, `}`].join("\n");
+    expect(read([helper, `beforeAll(() => { probe(); }, 60_000);`].join("\n"))).toEqual([]);
+    expect(read([helper, `beforeAll(() => { probe(); });`].join("\n"))).toHaveLength(1);
+    expect(read([`setDefaultTimeout(60_000);`, helper, `test("big", () => { probe(); }, 60_000);`, `beforeAll(() => { probe(); }, 10_000);`].join("\n"))).toHaveLength(1);
   });
 
   test("(b) a helper reached through another helper is judged against the test at the end of the chain; one no test calls keeps the file default", () => {
