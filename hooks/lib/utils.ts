@@ -1486,7 +1486,8 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): bool
   const rest = withoutRedirects(words.slice(at + 1));
   if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text) || /^[<>]\(/.test(w.text))) return false;
   const script = scriptOperand(rest);
-  return !!script && !script.meta && !/[$`*?[{~]/.test(script.text);
+  // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
+  return !!script && !script.meta && !/[$`*?[{~]/.test(script.text) && rest.indexOf(script) === rest.length - 1;
 }
 
 /**

@@ -1568,6 +1568,7 @@ describe("#4921: a print beside a script run, and a function definition, run no 
     ["a function whose body runs its argument", `h() { "$@"; }; echo x; h bash`],
     ["a function whose body pipes a print to a shell", `h() { printf '%s' "$1" | bash; }; h 'gh issue close 1'`],
     ["a function whose body evals its argument", `h() { eval "$1"; }; echo x`],
+    ["print-built files handed to a literal script as operands", "echo gh issue > a; echo close 1 > b; bash run.sh a b"],
   ])("%s stays refused", (_label, command) => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
   });
