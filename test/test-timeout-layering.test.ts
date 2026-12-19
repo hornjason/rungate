@@ -386,9 +386,12 @@ function topLevelStatements(masked: string): TopStatement[] {
   for (let m = line.exec(masked); m; m = line.exec(masked)) starts.push(m.index);
   return starts.map((start, n) => {
     const end = n + 1 < starts.length ? starts[n + 1] : masked.length;
-    const head = masked.slice(start, start + 200);
-    const fn = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function[\s*]*([A-Za-z_$][\w$]*)/.exec(head);
-    const decl = /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(head);
+    const at = (re: RegExp): RegExpExecArray | null => {
+      re.lastIndex = start;
+      return re.exec(masked);
+    };
+    const fn = at(/(?:export\s+(?:default\s+)?)?(?:async\s+)?function[\s*]*([A-Za-z_$][\w$]*)/y);
+    const decl = at(/(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/y);
     return { start, end, name: fn?.[1] ?? decl?.[1] ?? null };
   });
 }
