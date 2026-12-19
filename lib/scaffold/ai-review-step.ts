@@ -2757,19 +2757,28 @@ So answer two questions, and say which one you could not:
     computed the wrong value — not in the narrative.
   - Does the diff reach that line, or only the place where it surfaced? A
     guard added at the point of observation while the producer is untouched
-    is a finding, and a \`high\` one when the producer is still reachable by
-    another caller, per THE SEVERITY RULE below.
+    is a finding, ranked by THE SEVERITY RULE below.
 
 THE SEVERITY RULE, which you apply and do not skip: when the diff guards one
-caller, the producer is untouched, and another caller still reaches it, the
-finding is \`high\`, never \`medium\`. It is not "the other caller lacks a
+caller and the producer is untouched, the finding is \`high\` only when the diff
+leaves the wrong behaviour live on another path that real use reaches, and the
+finding names that path: the other caller, its file and line, and the input
+that still gets the wrong result. It is not "the other caller lacks a
 fallback" — that frames the defect as the second caller's. A finding that cites a
 file the diff does not change is demoted to Pre-existing and cannot block, so
-anchor it at the producer's line, not at a caller's, when the producer's file
-is among the changed files. When it is not,
-anchor it at the guard the diff added, still \`high\`, and name the producer's
-file and line in the text. Either way, name the producer and the caller that
-still reads it.
+anchor a \`high\` one at the producer's line, not at a caller's, when the
+producer's file is among the changed files; when it is not, anchor it at the
+guard the diff added and name the producer's file and line in the text.
+When it names no such path, the finding is \`medium\` and names the producer.
+When the behaviour it names is what the producer already does on main for its
+other callers, and you cannot name an input for which that behaviour gives a
+result nobody wants, it is \`medium\` too: the diff left that rule as it was and
+made nothing worse, so it is a kept rule, not a wrong result. When you can name
+such an input, the first clause applies, not this one. A \`medium\` one is not
+anchored inside the diff to keep it blocking, and one whose line the diff does
+not change is Pre-existing. This rule ranks only this shape: a wrong result
+the diff itself brings in, on a path that real use reaches, is ranked as
+before: \`high\` only when you can name the input that reaches it.
 
 A cause that is out of scope is a legitimate answer, and the pull request
 should say so. A fix that is silent about its own cause is the finding.`;
