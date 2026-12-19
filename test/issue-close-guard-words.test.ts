@@ -1461,8 +1461,8 @@ describe("#4871: a print that can spell a close, written to an absolute file a s
   // it cut the print even when its text could spell a close and a script was handed the file (`bash run.sh /tmp/d/x`).
   // The print that cannot spell one (`'title text'`, rows F and S of #4810) stays data: the separating reading is the letters of `gh issue close`.
   test.each([
-    ["a finder file the closed list never named, read by cat, then task", `printf 'gh issue c%se 5' los > /tmp/d/Taskfile.yml; cat /tmp/d/Taskfile.yml; task`],
-    ["a finder file nobody listed, then its finder", `printf 'gh issue c%se 5' los > /tmp/d/Brewfile; cat /tmp/d/Brewfile; brew bundle`],
+    ["a finder file the closed list never named, read by cat, then task", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/Taskfile.yml; cat /tmp/d/Taskfile.yml; task`],
+    ["a finder file nobody listed, then its finder", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/Brewfile; cat /tmp/d/Brewfile; brew bundle`],
     ["a literal path handed to a script after the write", `printf 'gh issue c%se 5' los > /tmp/d/x; bash run.sh /tmp/d/x`],
     ["an echo of the words whole, a literal path handed to a script", `echo "gh issue close 5" > /tmp/d/x; bash run.sh /tmp/d/x`],
     ["a printf whose pieces are separate arguments", `printf '%s %s %s %s' gh issue close 5 > /tmp/d/x; bash run.sh /tmp/d/x`],
