@@ -16,7 +16,11 @@
  *   4. runs THAT version's `scaffold . --fix`, from a clean directory so no
  *      `bunfig.toml` of the consumer's is read by the published package;
  *   5. commits both on one branch, pushes it, and opens ONE pull request
- *      labelled `rungate-upgrade`.
+ *      labelled `rungate-upgrade`;
+ *   6. arms squash auto-merge on it, pinned to the pushed commit, so it merges
+ *      once the consumer's required checks pass (ADR-050 decision 4). A refused
+ *      arm is UNMEASURED (exit 2): the pull request stays open and a merge by
+ *      hand is still owed.
  *
  * It files no issue: this module never runs a `gh issue` command, and
  * `test/rungate-upgrade.test.ts` holds that by listing every command run.
@@ -547,8 +551,17 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return EXIT_REFUSED;
   }
   const url = exec("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], { cwd: root }).stdout.trim();
+  // 9. Arm squash auto-merge on the commit this run pushed (ADR-050 decision 4), so a head someone else replaced is never merged.
+  const tip = git("rev-parse", "HEAD").stdout.trim();
+  const armed = exec("gh", ["pr", "merge", branch, "--auto", "--squash", "--match-head-commit", tip], { cwd: root });
   goHome();
-  out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}).`);
+  if (armed.code !== 0) {
+    // The pull request and the pushed branch stay: a merge by hand is still owed, and this never reads as done.
+    const why = (armed.stderr || armed.stdout).trim();
+    out(`UNMEASURED — opened ${url || "a pull request"}, but auto-merge was not armed: ${why.slice(0, 400)}`);
+    return EXIT_UNMEASURED;
+  }
+  out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}); auto-merge armed (squash).`);
   return 0;
   }
 }

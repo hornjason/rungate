@@ -110,6 +110,7 @@ interface Fakes {
   labelCreateError?: string;
   labelListed?: boolean;
   prCreateError?: string;
+  mergeError?: string;
 }
 
 async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
@@ -147,6 +148,7 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
       if (args[0] === "label" && args[1] === "list") return { code: 0, stdout: f.labelListed ? `bug\n${UPGRADE_LABEL}\n` : "bug\n", stderr: "" };
       if (args[0] === "pr" && args[1] === "create" && f.prCreateError) return { code: 1, stdout: "", stderr: f.prCreateError };
       if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: "https://github.com/o/r/pull/7\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge" && f.mergeError) return { code: 1, stdout: "", stderr: f.mergeError };
       return { code: 0, stdout: "", stderr: "" };
     }
     throw new Error(`unexpected command ${cmd}`);
@@ -194,6 +196,12 @@ describe("rungate upgrade", () => {
     expect(creates[0]).toContain(`--label ${UPGRADE_LABEL}`);
     expect(creates[0]).toContain("--base main");
     expect(r.out.join("\n")).toContain("https://github.com/o/r/pull/7");
+
+    // Auto-merge is armed once, after the pull request exists, on the pushed commit (SC-2859).
+    const merges = r.calls.filter(x => x.startsWith("gh pr merge"));
+    expect(merges).toEqual([`gh pr merge ${branch} --auto --squash --match-head-commit ${sh(c.remote, "rev-parse", branch)}`]);
+    expect(r.calls.indexOf(merges[0]!)).toBeGreaterThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
+    expect(r.out[r.out.length - 1]).toContain("auto-merge armed (squash)");
 
     // That version's scaffold, and no issue.
     expect(r.calls).toContain(`bunx rungate@0.8.54 scaffold ${c.root} --fix`);
@@ -331,7 +339,7 @@ describe("rungate upgrade", () => {
     const branch = upgradeBranch("0.8.54");
     expect(sh(m.root, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual([".github/workflows/ci.yml", "bun.lock", "package.json"]);
     expect(readFileSync(join(m.root, "package-lock.json"), "utf-8")).toBe(mirror());
-    const strip = (calls: string[]) => calls.map(c => c.replaceAll(/\S*\/consumer/g, "<root>"));
+    const strip = (calls: string[]) => calls.map(c => c.replaceAll(/\S*\/consumer/g, "<root>").replaceAll(/[0-9a-f]{40}/g, "<sha>"));
     // A consumer with no package-lock.json runs no probe at all, and one with an untracked file runs that one read-only git call and nothing more.
     expect(plain.calls.filter(x => x.includes("ls-files"))).toEqual([]);
     expect(r.calls.filter(x => x.includes("ls-files"))).toHaveLength(1);
@@ -432,6 +440,34 @@ describe("rungate upgrade", () => {
     expect(r.out.join("\n")).toContain("is pushed but gh pr create exited 1");
     expect(sh(c.remote, "rev-parse", "--verify", upgradeBranch("0.8.54"))).toBeTruthy();
     expect(sh(c.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+  });
+
+  // SC-2859: a refused arm is UNMEASURED, never done; the pull request and the pushed branch stay.
+  test("SC-2859: a refused auto-merge arm exits UNMEASURED, names the pull request and leaves the pushed branch", async () => {
+    for (const mergeError of ["Pull request is in clean status", "HTTP 403: Resource not accessible by personal access token"]) {
+      const r = await run(consumer().root, "0.8.54", { mergeError });
+      expect(r.code).toBe(EXIT_UNMEASURED);
+      const last = r.out[r.out.length - 1]!;
+      expect(last).toContain("UNMEASURED — opened https://github.com/o/r/pull/7, but auto-merge was not armed");
+      expect(last).toContain(mergeError);
+      expect(r.out.join("\n")).not.toContain("auto-merge armed");
+    }
+    const k = consumer();
+    const r = await run(k.root, "0.8.54", { mergeError: "Pull request is in clean status" });
+    expect(sh(k.remote, "rev-parse", "--verify", upgradeBranch("0.8.54"))).toBeTruthy();
+    expect(sh(k.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    expect(r.calls.filter(x => x.startsWith("gh pr merge"))).toHaveLength(1);
+  });
+
+  test("SC-2859: an open pull request, a refused version, a refused push and an already-pinned tree arm nothing", async () => {
+    const armCalls = (r: Run) => r.calls.filter(x => x.startsWith("gh pr merge"));
+    expect(armCalls(await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3\n" }))).toEqual([]);
+    expect(armCalls(await run(c.root, "9.9.9", { registry: "missing" }))).toEqual([]);
+    expect(armCalls(await run(consumer().root, "0.8.54", { pushError: "fatal: could not read Username" }))).toEqual([]);
+    const done = await run(c.root, "0.8.54");
+    expect(done.code).toBe(0);
+    sh(c.root, "merge", "-q", upgradeBranch("0.8.54"));
+    expect(armCalls(await run(c.root, "0.8.54"))).toEqual([]);
   });
 
   test("SC-2855: a range or tag is refused before the registry is asked", async () => {
