@@ -1558,9 +1558,11 @@ function runsBuiltText(text: string): boolean {
   // An escaped backtick is a literal one (a markdown code span in a heredoc body), and a backslash pair is one backslash: neither heads a command.
   if (sourcesWithDot(blankEscapedOutsideBackticks(blankSingleQuoted(raw)).replace(/["'\\]/g, ""))) return true;
   return (tokenizeShell(raw, true) ?? []).some(cmd => {
-    const words = commandWords([...cmd]);
+    let words = commandWords([...cmd]);
     let i = 0;
     while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
+    // #4873: assignments after a loop keyword (`do s=$(gh api …)`) are stepped over like leading ones: the substitution only reads into a variable.
+    if (i > 0 && i < words.length) { words = commandWords(words.slice(i)); i = 0; }
     const head = words[i];
     if (head && !head.meta && WRAPPERS.has(baseOf(head))) { const wrapped = words.slice(i + 1).find(w => !/^-/.test(w.text) && w.text !== "{}" && !/^\d+[smhd]?$/.test(w.text) && !ASSIGNMENT.test(w.text)); return !!wrapped?.meta && !wrapped.text.includes("/"); }
     return !!head?.meta && (!head.text.includes("/") || /[$`]/.test(baseOf(head)));
@@ -1979,8 +1981,8 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       if (end < 0) return same;
       const rest = line.slice(op.end);
       const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
-      const consumer = op.quoted && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
       const body = lines.slice(next, end).join("\n");
+      const consumer = op.quoted && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
       if (consumer && !bodySpellsClose(body)) cuts.push(op);
       else {
         if (consumer) spelled = true;
