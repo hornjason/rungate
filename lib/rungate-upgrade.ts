@@ -414,9 +414,15 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const goHome = () => (detached ? git("checkout", "-q", "--detach", headSha) : git("checkout", "-q", headRef));
 
   // One pull request per version: an open one is the answer.
-  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url // empty"], { cwd: root });
+  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url,autoMergeRequest", "-q", ".[0] // empty | (.url + (if .autoMergeRequest then \"\" else \" unarmed\" end))"], { cwd: root });
   if (existing.code === 0 && existing.stdout.trim() !== "") {
-    out(`${PINNED_PACKAGE} ${version}: a pull request is already open: ${existing.stdout.trim()}`);
+    const unarmed = existing.stdout.trim().endsWith(" unarmed");
+    const openUrl = existing.stdout.trim().replace(/ unarmed$/, "");
+    if (unarmed) {
+      out(`UNMEASURED — ${PINNED_PACKAGE} ${version}: a pull request is already open: ${openUrl}, but auto-merge is not armed on it; arm it, or close it and run again.`);
+      return EXIT_UNMEASURED;
+    }
+    out(`${PINNED_PACKAGE} ${version}: a pull request is already open: ${openUrl}`);
     return 0;
   }
 

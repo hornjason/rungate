@@ -141,7 +141,7 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
       if (args[0] === "auth") return { code: f.authToken ? 0 : 1, stdout: "", stderr: "" };
       if (args[0] === "pr" && args[1] === "list") {
         // gh prints jq's null as the text "null" unless the query says `// empty`.
-        const empty = args[args.indexOf("-q") + 1]?.endsWith("// empty");
+        const empty = args[args.indexOf("-q") + 1]?.includes("// empty");
         return { code: 0, stdout: f.openPr ?? (empty ? "" : "null\n"), stderr: "" };
       }
       if (args[0] === "label" && args[1] === "create" && f.labelCreateError) return { code: 1, stdout: "", stderr: f.labelCreateError };
@@ -463,6 +463,10 @@ describe("rungate upgrade", () => {
     const open = await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3\n" });
     expect(open.out.join("\n")).toContain("pull/3");
     expect(armCalls(open)).toEqual([]);
+
+    const unarmedOpen = await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3 unarmed\n" });
+    expect(unarmedOpen.code).toBe(EXIT_UNMEASURED);
+    expect(unarmedOpen.out.join("\n")).toContain("auto-merge is not armed");
 
     const refused = await run(c.root, "9.9.9", { registry: "missing" });
     expect(refused.code).toBe(EXIT_REFUSED);
