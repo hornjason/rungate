@@ -1793,8 +1793,17 @@ const IDLE_HEADS = new Set([...READ_COMMANDS, "cd", "true", "false", ":", "sleep
   "column", "md5sum", "sha1sum", "sha256sum", "du", "df", "file", "realpath"]);
 const GIT_READ = new Set(["diff", "log", "show", "status", "patch-id", "rev-parse", "ls-files", "ls-remote", "ls-tree", "grep", "blame",
   "describe", "merge-base", "cat-file", "rev-list", "shortlog"]);
-/** An option that names a program the command will run (`sort --compress-program=gh`, `git diff --ext-diff`). */
-const RUNS_A_PROGRAM = /^--(?:compress-program|ext-diff|textconv|exec|upload-pack|receive-pack|pager|open-files-in-pager)(?:=|$)/;
+const RUNS_A_PROGRAM_OPTIONS = ["compress-program", "ext-diff", "textconv", "exec", "exec-path", "upload-pack", "receive-pack", "pager", "open-files-in-pager"];
+/**
+ * An option that names a program the command will run (`sort --compress-program=gh`, `git diff --ext-diff`). GNU and git
+ * options may be cut to a unique prefix (`--compress-prog=`), so any prefix of those names counts; for git the short
+ * `-u` (ls-remote's upload-pack) and `-O` (grep's pager), alone or bundled (`-iO<cmd>`).
+ */
+function runsAProgram(w: ShellWord, git: boolean): boolean {
+  const long = /^--([A-Za-z][\w-]*)(?:=|$)/.exec(w.text);
+  if (long && RUNS_A_PROGRAM_OPTIONS.some(name => name.startsWith(long[1]))) return true;
+  return git && /^-[a-zA-Z]*[uO]/.test(w.text);
+}
 const LOOP_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{"]);
 
 /** The index of the `)` that closes the `(` at `open`, quote-aware (a paren in quotes or after a backslash is text); -1 when none. */
@@ -1820,23 +1829,32 @@ function closingParen(text: string, open: number): number {
  * substitution, an unbalanced `$(`, a head that could be `gh`.
  */
 function idleReadLine(command: string, depth = 0): boolean {
-  if (depth > 8 || /`|<<|[<>]\(/.test(command)) return false;
+  // `$'\x63lose'` spells a word the tokenizer does not unescape: not read.
+  if (depth > 8 || /`|<<|[<>]\(|\$['"]/.test(command)) return false;
   let flat = "";
+  let quote = "";
   for (let i = 0; i < command.length; i++) {
-    if (command[i] !== "$" || command[i + 1] !== "(") { flat += command[i]; continue; }
+    const ch = command[i];
+    // A `$(` inside single quotes is text: reading it as a substitution would swallow the commands between two quoted strings.
+    if (quote === "'") { flat += ch; if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { flat += ch + (command[i + 1] ?? ""); i++; continue; }
+    if (ch === "'" && quote === "") { quote = "'"; flat += ch; continue; }
+    if (ch === '"') { quote = quote === '"' ? "" : '"'; flat += ch; continue; }
+    if (ch !== "$" || command[i + 1] !== "(") { flat += ch; continue; }
     const end = closingParen(command, i + 1);
     if (end < 0 || !idleReadLine(command.slice(i + 2, end), depth + 1)) return false;
     flat += "x";
     i = end;
   }
   const commands = tokenizeShell(flat);
-  if (!commands) return false;
+  // What is left of a `$(` or backtick is text a command may still evaluate (`test -v 'a[$(cmd)]'`, `printf -v`): not read.
+  if (!commands || commands.some(words => words.some(w => /\$\(|`/.test(w.text)))) return false;
   return commands.every(words => {
     let k = 0;
     // Loop and test keywords and assignments, in either order (`do f=x`, `FOO=1 if`), come before the command word.
     while (k < words.length && (ASSIGNMENT.test(words[k].text) || (!words[k].quoted && LOOP_KEYWORDS.has(words[k].text)))) {
       const name = ASSIGNMENT.test(words[k].text) ? words[k].text.split("=")[0] : "";
-      if (EFFECTIVE_VARS.test(name) || /^GIT_/.test(name)) return false;
+      if (EFFECTIVE_VARS.test(name) || /^(?:GIT_|PAGER$|MANPAGER$|EDITOR$|VISUAL$|LESS)/.test(name)) return false;
       k++;
     }
     if (k >= words.length) return true;
@@ -1846,10 +1864,10 @@ function idleReadLine(command: string, depth = 0): boolean {
     if (head.text === "done" || head.text === "fi" || head.text === "}") return words.length === k + 1;
     if (!IDLE_HEADS.has(head.text) && head.text !== "git") return false;
     const rest = words.slice(k + 1);
-    if (rest.some(w => RUNS_A_PROGRAM.test(w.text))) return false;
+    if (rest.some(w => runsAProgram(w, head.text === "git"))) return false;
     if (head.text !== "git") return true;
     const sub = rest[0];
-    return !!sub && !sub.quoted && !sub.meta && GIT_READ.has(sub.text) && !(sub.text === "grep" && rest.some(w => /^-O/.test(w.text)));
+    return !!sub && !sub.quoted && !sub.meta && GIT_READ.has(sub.text);
   });
 }
 
@@ -1863,11 +1881,12 @@ function resolveScriptVars(command: string): string {
   for (const m of command.matchAll(/(?:^|[;&\n])[ \t]*([A-Za-z_][A-Za-z0-9_]*)=("?)([~\/\w.@%+:,=-]+)\2[ \t]*(?=$|[;&\n])/g)) {
     const [, name, , path] = m;
     if (EFFECTIVE_VARS.test(name)) continue;
-    // The name appears as an assignment once: a second one (`A=$(x)`, `A=a b`, `read A`) could be what runs.
-    if ((command.match(new RegExp(`(?:^|[^\\w$])${name}=`, "g")) ?? []).length !== 1 || new RegExp(`\\b(?:read|export|declare|local|unset|typeset)\\b[^;&\\n]*\\b${name}\\b`).test(command)) continue;
     const at = (m.index ?? 0) + m[0].length;
     const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
-    out = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
+    const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
+    // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
+    // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.
+    if (next !== out && (next.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length === 1) out = next;
   }
   return out;
 }

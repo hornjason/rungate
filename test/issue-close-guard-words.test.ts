@@ -1507,6 +1507,15 @@ describe("#4906: a line that runs no gh reads none, whatever its nesting, litera
     ["a git given a config before its subcommand", "git -c alias.d='!gh issue close 5' d"],
     ["a variable assigned twice before the shell runs it", 'A=/x/run.sh; A=$(echo gh); bash $A issue close 5'],
     ["a script variable that is not one literal path", 'A=$(echo /x/run.sh); bash $A $F issue close 5'],
+    ["a close between two single-quoted strings that hold `$(` and `)`", `V=close; : '$(cat ' ; gh issue $V 5 ; : ')'`],
+    ["the same, the verb spelled in ANSI-C quotes", `: '$(cat ' ; gh issue $'\\x63lose' 5 ; : ')'`],
+    ["the same, the closing paren in a comment", `V=close; : '$(cat ' ; gh issue $V 5 # ')'`],
+    ["a script variable that a for loop reassigns", 'G=gh; V=close; A=/x/run.sh; for A in -c; do bash $A "$G issue $V 5"; done'],
+    ["a script variable that mapfile reassigns", 'G=gh; V=close; A=/x/run.sh; mapfile -t A < f; bash $A "$G issue $V 5"'],
+    ["a script variable appended to", 'G=gh; V=close; A=/x/run.sh; A+=" -c"; bash $A "$G issue $V 5"'],
+    ["git ls-remote handed a program with -u", 'V=close; git ls-remote -u "gh issue $V 5" .; gh issue $V 5'],
+    ["git grep handed a pager with a bundled -O", 'V=close; git grep -iO"gh issue $V 5" x; gh issue $V 5'],
+    ["an abbreviated long option naming a program", 'V=close; git diff --ext-di x; gh issue $V 5'],
   ])("%s stays refused", (_label, command) => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
   });
