@@ -628,9 +628,10 @@ export function closingRequirementMessage(f: ClosingRequirementFailure, prNumber
   }
   return (
     `PR #${prNumber} closes issue(s) #${f.issues.join(", #")}, whose title and body name ` +
-    `neither a criterion any spec states nor "${NAMES_NONE}".\n\n` +
-    `Add the criterion it serves to the issue, or the exact words "${NAMES_NONE}" if it ` +
-    `is cleanup. ` +
+    `neither a criterion any spec states, in a fixed form, nor "${NAMES_NONE}".\n\n` +
+    `The fixed forms are a "## Criteria this serves" heading with the ids under it, or a line that begins ` +
+    `"It serves" or "Serves" followed by the ids (for example "It serves SC-123"); an id anywhere else is not read. ` +
+    `Add one of them to the issue, or the exact words "${NAMES_NONE}" if it is cleanup. ` +
     `Editing an issue fires no pull-request event, so re-run this check after: ` +
     `${f.rerun}${f.nearMisses}`
   );

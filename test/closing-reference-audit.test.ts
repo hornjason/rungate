@@ -270,6 +270,13 @@ describe("#3847: the criterion refusal names a near-miss declaration", () => {
     return closingRequirementMessage(f!, 9);
   };
 
+  test("#4902: the refusal names the fixed forms an issue may use", () => {
+    const msg = refuse("t", "Criteria served: SC-1");
+    expect(msg).toContain('"## Criteria this serves" heading');
+    expect(msg).toContain('"It serves" or "Serves"');
+    expect(msg).toContain("an id anywhere else is not read");
+  });
+
   // SC-2852: letter case no longer matters; spacing and spelling still do.
   test("SC-2852: 'Serves no criterion: x' answers, in any letter case", () => {
     for (const body of ["Serves no criterion: cleanup", "SERVES NO CRITERION", "Serves No Criterion"]) {
