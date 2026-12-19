@@ -148,6 +148,7 @@ describe("#4951: git options before the read subcommand", () => {
     ["-c core.pager", `git -c core.pager='${CLOSE} 5 -R o/r' log`],
     ["-C dir by expansion", `git -C "$R" show origin/main:README.md | grep -c -E 'bun (run )?scripts'`],
     ["-C dir by bare expansion", `git -C $R show origin/main:README.md ${PAT}`],
+    ["-C dir with an expansion inside it", `git -C /r/$d show origin/main:README.md ${PAT}`],
     ["--git-dir before the read", `git -C /r --git-dir=/x show HEAD:README.md ${PAT}`],
     ["--exec-path before the read", `git -C /r --exec-path=/x show HEAD:README.md ${PAT}`],
     ["-C with no dir and no subcommand", `git -C ${PAT}`],
