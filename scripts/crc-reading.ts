@@ -42,6 +42,7 @@ import { join } from "node:path";
 
 import {
   deltaLines,
+  ledgerBodyOf,
   premiseViolations,
   renderCrcReading,
   spliceCrcBlock,
@@ -49,12 +50,6 @@ import {
   type CrcEntry,
   type CrcReadingRow,
 } from "../lib/crc-reading.ts";
-import {
-  AI_REVIEW_LEDGER_READ,
-  isGraphqlLedgerComment,
-  wholeLedgerBody,
-  type GraphqlComment,
-} from "../lib/ai-review-rounds.ts";
 import { tryLoadRungateConfig } from "../lib/config-loader.ts";
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { writeSpec } from "../lib/write-spec.ts";
@@ -83,7 +78,7 @@ export const CRC_READING_REFUSED = 1;
  * `repo` is used; and a project that declares neither is UNMEASURED, which
  * refuses and says so rather than guessing.
  */
-function declaredRepo(root: string): string | null {
+export function declaredRepo(root: string): string | null {
   const repo = tryLoadRungateConfig(root)?.repo;
   return typeof repo === "string" && REPO_FORMAT.test(repo) ? repo : null;
 }
@@ -96,7 +91,7 @@ function declaredRepo(root: string): string | null {
  * newline, `${`), and a pattern written against one consumer's syntax stops
  * being right the moment the query is rewritten as a REST path.
  */
-const REPO_FORMAT = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
+export const REPO_FORMAT = /^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/;
 const DEFAULT_STORE = "specs/crc-readings.json";
 const DEFAULT_PAGE = 100;
 
@@ -225,22 +220,6 @@ interface RawNode {
   number: number;
   merged: boolean;
   comments: { totalCount: number; nodes: { author: { login: string } | null; body: string }[] };
-}
-
-/**
- * The entry's body: the LAST bot ledger comment, joined with its parts when it
- * is part 1 of a split ledger (#4568), so the reading, `--save` and a later
- * `--from` all see the whole ledger. A ledger that does not join (a part
- * missing, repeated or of another total) stays its part 1, which `readLedger`
- * refuses as LEDGER_UNREADABLE: it never reads as a shorter ledger. Still the
- * LAST ledger comment rather than `selectLedgerComment`'s refusal of two, so
- * which pull requests the O1 reading scores does not change.
- */
-function ledgerBodyOf(nodes: readonly GraphqlComment[]): string | null {
-  const last = nodes.filter(isGraphqlLedgerComment).pop();
-  if (last === undefined) return null;
-  const whole = wholeLedgerBody(last.body, nodes);
-  return whole.status === AI_REVIEW_LEDGER_READ ? whole.body : last.body;
 }
 
 /**

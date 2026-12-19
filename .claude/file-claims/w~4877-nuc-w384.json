@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4877-nuc-w384",
+      "paths": [
+        "scripts/follow-up-reading.ts",
+        "lib/follow-up-reading.ts",
+        "lib/crc-reading.ts",
+        "scripts/crc-reading.ts",
+        "test/follow-up-reading.test.ts"
+      ],
+      "issue": 4877
+    }
+  ]
+}
