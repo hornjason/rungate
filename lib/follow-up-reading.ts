@@ -14,11 +14,15 @@
  *   review rounds, and an UNMEASURED line, never a count of one, for one whose
  *   ledger cannot be read.
  *
- * The classifier below `FLEETGLASS_SHA` is a port, verbatim but for one change
+ * The classifier below `FLEETGLASS_SHA` is a port, verbatim but for two changes. The first
  * (#4888): the `decisions-split` and `ai-review-finding` rules place an issue
  * only when its text names an origin (`namesOrigin`), so a card that merely talks
  * about the split route is no follow-up. fleetglass #1945 makes the same change
- * to the plugin's copy, so both readings of the goal agree. `rulesVersion()` prints the hash fleetglass calls `RULES_V`, so a
+ * to the plugin's copy, so both readings of the goal agree. The second (#4898): the
+ * `followups` rule and `readOrigin` also read the body's `Cannot be a comment:` line, as
+ * a whole, for four shapes (`PR #N's Follow-ups`, `its` or `the PR's Follow-ups`,
+ * `under Follow-ups`, `as a follow-up`), so a runway card that states its origin there
+ * is counted. `rulesVersion()` prints the hash fleetglass calls `RULES_V`, so a
  * reading taken after either copy changes shows a different one.
  */
 
@@ -28,7 +32,7 @@ import { distinctRoundsTaken } from "./rounds-to-pass";
 
 /** The fleetglass commit the classifier was copied from. */
 export const FLEETGLASS_SHA = "d896989c";
-/** `RULES_V` at that commit. This copy differs since #4888: `decisions-split` and `ai-review-finding` read the origin, so `RULES_V` no longer equals it. */
+/** `RULES_V` at that commit. This copy differs since #4888: `decisions-split` and `ai-review-finding` read the origin, so `RULES_V` no longer equals it, and since #4898 `followups` and `readOrigin` also read the origin line. */
 export const FLEETGLASS_RULES_V = "25c79c11";
 
 /** The goal's two targets. */
@@ -145,7 +149,7 @@ export const RULES: Rule[] = [
   { b: "Review split / PR follow-up", id: "decisions-split", fn: i => { if (!namesOrigin(i)) return false; const l = (i.title + "\n" + i.body.slice(0, 900)).replace(/https?:\/\/\S+/g, "URL").replace(/drafted by the Decisions agent for Ops'? \S+ RUNWAY round \d+/gi, ""); return /\b(split|successor|carries the half)\b[^.\n]{0,120}(Decisions|\bruling\b|rule 5)|(Decisions|\bruling\b|rule 5)[^.\n]{0,120}\b(split|successor)\b/i.test(l); } },
   { b: "Review split / PR follow-up", id: "split-from-pr", fn: i => namesOrigin(i) && /split (out )?(of|from) (#\d+ ?\/ ?)?PR #\d+|split by the Decisions|by Decisions'? ruling|per the Decisions ruling|Why it is split out/i.test(i.body.slice(0, 1400)) },
   { b: "Review split / PR follow-up", id: "title-split", t: /\((split|successor) (from|of) #\d+|split from PR #\d+|\bsuccessor of #\d+/i },
-  { b: "Review split / PR follow-up", id: "followups", fn: i => /PR #\d+( \(#\d+\))? (lists?|listed|has listed)\b[^.]{0,40}\bunder (its )?(first )?`?#*\s*Follow-ups|PR #\d+'s (first )?Follow-ups? (name|named|ask|say|says|record|carry)|comes from PR #\d+'s (first )?Follow-up|Where it comes from: PR #\d+|PR #\d+ lists (the same gap|this) under/i.test(i.title + "\n" + i.body.slice(0, 1400)) },
+  { b: "Review split / PR follow-up", id: "followups", fn: i => /PR #\d+( \(#\d+\))? (lists?|listed|has listed)\b[^.]{0,40}\bunder (its )?(first )?`?#*\s*Follow-ups|PR #\d+'s (first )?Follow-ups? (name|named|ask|say|says|record|carry)|comes from PR #\d+'s (first )?Follow-up|Where it comes from: PR #\d+|PR #\d+ lists (the same gap|this) under/i.test(i.title + "\n" + i.body.slice(0, 1400)) || lineHits(cannotLine(i.body)).length > 0 },
   { b: "Review split / PR follow-up", id: "ai-review-finding", fn: i => namesOrigin(i) && /ai-review raised|ai-review (round|finding)|a finding (that )?ai-review/i.test(i.title + "\n" + i.body.slice(0, 700)) },
   { b: "Worker friction / HAND-FIX", id: "label", label: /friction|hand-?fix/i },
   { b: "Worker friction / HAND-FIX", id: "marker", body: /\bFRICTION\b|HAND-FIX|hand fix\b|worker friction|Friction line|friction (from|on|log|theme)|\bShepherd friction/ },
@@ -231,7 +235,7 @@ export function classify(i: Issue, owners: readonly string[]): { bucket: Bucket;
  */
 export function rulesVersion(): string {
   const text = JSON.stringify(RULES.map(r => [r.b, r.id, String(r.t), String(r.body), String(r.lead), String(r.label), String(r.fn)]))
-    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify, namesOrigin, readOrigin, SPLIT_SHAPES, FOLLOWUPS_SHAPES].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
+    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify, namesOrigin, readOrigin, CANNOT_LINE, cannotLine, lineHits, SPLIT_SHAPES, FOLLOWUPS_SHAPES, LINE_SHAPES].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
   let h = 0x811c9dc5;
   for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 0x01000193) >>> 0;
   return h.toString(16);
@@ -303,6 +307,38 @@ const FOLLOWUPS_SHAPES: readonly RegExp[] = [
   /\bWhere it comes from: (PR\s*)#(\d+)/gi,
 ];
 
+/** An issue's `Cannot be a comment:` line (read by `cannotLine`). */
+const CANNOT_LINE = /^.*Cannot be a comment:.*$/m;
+
+/** `Follow-ups` as the origin line writes it (backticks and `## ` allowed), unless "list other" or "name other" follows (a denial an earlier consumer card wrote). */
+const FU_TAIL = String.raw`\b(?!\s+(?:list|lists|name|names)\s+other\b)`;
+const LINE_FU = String.raw`\`?#*\s*Follow-ups${FU_TAIL}`;
+/**
+ * The shapes of a runway card's `Cannot be a comment:` line (#4898), read on that line only and as a whole, never one
+ * sentence at a time. The first names its pull request (`PR #N's … Follow-ups`); the rest take the nearest `PR #N` before them.
+ */
+const LINE_SHAPES: readonly RegExp[] = [
+  new RegExp(String.raw`\b(PR\s*)#(\d+)(?: \(#\d+\))?'s (?:(?:own|first) )?\`?#*\s*Follow-ups?${FU_TAIL}`, "gi"),
+  new RegExp(String.raw`\b(?:its|(?:the|that) PR's) (?:own )?${LINE_FU}`, "gi"),
+  new RegExp(String.raw`\bunder (?:its |the )?(?:(?:own|first) )?${LINE_FU}`, "gi"),
+  /\bas a follow-up\b/gi,
+];
+
+/** The origin line's shapes as hits: the pull request each names, or the nearest `PR #N` written before it on the line. */
+function lineHits(line: string | null): ShapeHit[] {
+  if (line === null) return [];
+  const out: ShapeHit[] = [];
+  LINE_SHAPES.forEach((re, k) => {
+    for (const m of line.matchAll(re)) {
+      const index = m.index ?? 0;
+      if (k === 0) { out.push({ index, pr: Number(m[2]), bare: null }); continue; }
+      const before = [...line.slice(0, index).matchAll(/\bPR\s*#(\d+)/gi)].pop();
+      if (before) out.push({ index, pr: Number(before[1]), bare: null });
+    }
+  });
+  return out.sort((a, b) => a.index - b.index);
+}
+
 /** The hash of this copy of the classifier; read here, after the shapes it hashes are defined. */
 export const RULES_V = rulesVersion();
 
@@ -340,8 +376,10 @@ export interface OriginRead {
   readonly pr: number | null;
 }
 
-/** An issue's `Cannot be a comment:` line, or null. */
-const CANNOT_LINE = /^.*Cannot be a comment:.*$/m;
+/** The line's first 2,000 characters, or null: what `readOrigin` and the `followups` rule read. */
+function cannotLine(body: string): string | null {
+  return CANNOT_LINE.exec(body)?.[0].slice(0, 2000) ?? null;
+}
 
 /**
  * The origin of a review follow-up from its text. The `Cannot be a comment:` line is read first; when it holds no shape,
@@ -349,13 +387,13 @@ const CANNOT_LINE = /^.*Cannot be a comment:.*$/m;
  * the filing prep files split successors too, so its mark alone cannot tell a split from a runway card.
  */
 export function readOrigin(i: Pick<Issue, "title" | "body">): OriginRead {
-  const line = CANNOT_LINE.exec(i.body)?.[0].slice(0, 2000) ?? null;
+  const line = cannotLine(i.body);
   const lead = `${i.title}\n${i.body.slice(0, 1400)}`;
   const read = `${line ?? ""}\n${lead}`;
   for (const stage of line === null ? [lead] : [line, lead]) {
     const split = hitsOf(SPLIT_SHAPES, stage);
     if (split.length > 0) return { kind: "split", pr: prOf(split, read) };
-    const fu = hitsOf(FOLLOWUPS_SHAPES, stage);
+    const fu = stage === line ? [...hitsOf(FOLLOWUPS_SHAPES, stage), ...lineHits(stage)].sort((a, b) => a.index - b.index) : hitsOf(FOLLOWUPS_SHAPES, stage);
     if (fu.length > 0) return { kind: "followups", pr: prOf(fu, read) };
   }
   return { kind: line === null ? "unattributed" : "misread", pr: null };

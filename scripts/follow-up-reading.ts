@@ -209,7 +209,7 @@ export function main(argv: readonly string[], deps: Deps): number {
   }
 
   deps.out(`follow-up-reading: ${args.repo}, window (${instant(window.since)}, ${instant(window.until)}]`);
-  deps.out(`classifier: fleetglass ${FLEETGLASS_SHA}, rules hash ${rulesVersion()} (decisions-split, split-from-pr and ai-review-finding read the origin, #4888; fleetglass #1945 fixes its copy)`);
+  deps.out(`classifier: fleetglass ${FLEETGLASS_SHA}, rules hash ${rulesVersion()} (#4888: decisions-split, split-from-pr and ai-review-finding read the origin; #4898: followups and the origin read also read the Cannot be a comment: line; fleetglass #1945 fixes its copy of the first)`);
   deps.out(args.owners.length > 0 ? `owners: ${args.owners.join(", ")}` : "owners: none given");
 
   // Closes
