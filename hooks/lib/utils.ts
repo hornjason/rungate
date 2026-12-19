@@ -1789,7 +1789,9 @@ function onlyReadCommands(inner: string): boolean {
  * same kind; `git` only with a read-only subcommand straight after it (GIT_READ). No shell, runner, `find`, `xargs`, `awk`
  * or `sed`: each can run a word it is given.
  */
-const IDLE_HEADS = new Set([...READ_COMMANDS, "cd", "true", "false", ":", "sleep", "diff", "comm", "nl", "rev", "seq", "tac", "fold",
+/** `test -v 'a[$(cmd)]'`, `[ -v ... ]` and `printf -v` evaluate an operand as shell, so they are never idle (round 2). */
+const EVALUATES_OPERANDS = new Set(["test", "[", "printf"]);
+const IDLE_HEADS = new Set([...[...READ_COMMANDS].filter(c => !EVALUATES_OPERANDS.has(c)), "cd", "true", "false", ":", "sleep", "diff", "comm", "nl", "rev", "seq", "tac", "fold",
   "column", "md5sum", "sha1sum", "sha256sum", "du", "df", "file", "realpath"]);
 const GIT_READ = new Set(["diff", "log", "show", "status", "patch-id", "rev-parse", "ls-files", "ls-remote", "ls-tree", "grep", "blame",
   "describe", "merge-base", "cat-file", "rev-list", "shortlog"]);
@@ -1846,6 +1848,8 @@ function idleReadLine(command: string, depth = 0): boolean {
     flat += "x";
     i = end;
   }
+  // A function or alias defined on the line may shadow an idle head, so a body can run gh through it (round 2).
+  if (/\(\s*\)|(?:^|[\s;&|{(])(?:function|alias)\s/.test(flat)) return false;
   const commands = tokenizeShell(flat);
   // What is left of a `$(` or backtick is text a command may still evaluate (`test -v 'a[$(cmd)]'`, `printf -v`): not read.
   if (!commands || commands.some(words => words.some(w => /\$\(|`/.test(w.text)))) return false;
@@ -1864,6 +1868,8 @@ function idleReadLine(command: string, depth = 0): boolean {
     if (head.text === "done" || head.text === "fi" || head.text === "}") return words.length === k + 1;
     if (!IDLE_HEADS.has(head.text) && head.text !== "git") return false;
     const rest = words.slice(k + 1);
+    // sort and git take an option that names a program: an argument made by expansion may be that option (round 2).
+    if ((head.text === "sort" || head.text === "git") && rest.slice(0, rest.findIndex(w => w.text === "--") < 0 ? rest.length : rest.findIndex(w => w.text === "--")).some(w => w.text.includes("$") && (w.text.startsWith("-") || w.text.startsWith("$")))) return false;
     if (rest.some(w => runsAProgram(w, head.text === "git"))) return false;
     if (head.text !== "git") return true;
     const sub = rest[0];
