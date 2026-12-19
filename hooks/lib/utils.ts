@@ -1798,7 +1798,7 @@ const GIT_READ = new Set(["diff", "log", "show", "status", "patch-id", "rev-pars
 const RUNS_A_PROGRAM_OPTIONS = ["compress-program", "ext-diff", "textconv", "exec", "exec-path", "upload-pack", "receive-pack", "pager", "open-files-in-pager"];
 /**
  * An option that names a program the command will run (`sort --compress-program=gh`, `git diff --ext-diff`). GNU and git
- * options may be cut to a unique prefix (`--compress-prog=`), so any prefix of those names counts; for git the short
+ * options may be cut to a prefix (`--compress-prog=`), so every prefix of those names counts, ambiguous ones too (refusing more is the safe side); for git the short
  * `-u` (ls-remote's upload-pack) and `-O` (grep's pager), alone or bundled (`-iO<cmd>`).
  */
 function runsAProgram(w: ShellWord, git: boolean): boolean {
@@ -1885,9 +1885,11 @@ function idleReadLine(command: string, depth = 0): boolean {
 function resolveScriptVars(command: string): string {
   let out = command;
   for (const m of command.matchAll(/(?:^|[;&\n])[ \t]*([A-Za-z_][A-Za-z0-9_]*)=("?)([~\/\w.@%+:,=-]+)\2[ \t]*(?=$|[;&\n])/g)) {
-    const [, name, , path] = m;
+    const [, name, quote, path] = m;
     if (EFFECTIVE_VARS.test(name)) continue;
-    const at = (m.index ?? 0) + m[0].length;
+    const start = out.indexOf(m[0]);
+    if (start < 0 || (quote && path.startsWith("~"))) continue;
+    const at = start + m[0].length;
     const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
     const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
     // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
