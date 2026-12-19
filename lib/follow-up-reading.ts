@@ -14,9 +14,11 @@
  *   review rounds, and an UNMEASURED line, never a count of one, for one whose
  *   ledger cannot be read.
  *
- * The classifier below `FLEETGLASS_SHA` is a verbatim port: the goal is read
- * with it today, and the root-cause check compares a fix against the same
- * number. `rulesVersion()` prints the hash fleetglass calls `RULES_V`, so a
+ * The classifier below `FLEETGLASS_SHA` is a port, verbatim but for one change
+ * (#4888): the `decisions-split` and `ai-review-finding` rules place an issue
+ * only when its text names an origin (`namesOrigin`), so a card that merely talks
+ * about the split route is no follow-up. fleetglass #1945 makes the same change
+ * to the plugin's copy, so both readings of the goal agree. `rulesVersion()` prints the hash fleetglass calls `RULES_V`, so a
  * reading taken after either copy changes shows a different one.
  */
 
@@ -26,7 +28,7 @@ import { distinctRoundsTaken } from "./rounds-to-pass";
 
 /** The fleetglass commit the classifier was copied from. */
 export const FLEETGLASS_SHA = "d896989c";
-/** `RULES_V` at that commit. */
+/** `RULES_V` at that commit. This copy differs since #4888: `decisions-split` and `ai-review-finding` read the origin, so `RULES_V` no longer equals it. */
 export const FLEETGLASS_RULES_V = "25c79c11";
 
 /** The goal's two targets. */
@@ -140,11 +142,11 @@ export const RULES: Rule[] = [
     lead: /\b(a clean )?main (went|goes|turned|turns|is|was) red\b|\bturned (fleetglass |rungate |another repo's )?main('s)?( required)?( `?test`?)?( check)? red|reddened main|main's (push run|required `?test`? check) [^.]{0,60}red|red main\b|main red\b(?!-minutes)|a fix-forward (on|for)|opens a fix-forward/i },
   { b: "Fix-forward or refile", id: "refile", lead: /\bduplicate of #\d+|\brefil(ed|ing) (of )?#\d+|\bre-?files? #\d+|\breplacing #\d+|restores [A-Z]+-[A-Z0-9]+'s open issue|\breopen(s|ed)? #\d+/i },
   { b: "Fix-forward or refile", id: "repair-merged", lead: /this repairs #\d+|never print(s)? on a real run|#\d+'s merged reader|merged (code|fix) (that )?(never|does not) (works?|runs?)|a false refusal PR #\d+ introduced|refuses safe commands that|since PR #?\d+:|regression (from|since) #\d+/i },
-  { b: "Review split / PR follow-up", id: "decisions-split", fn: i => { const l = (i.title + "\n" + i.body.slice(0, 900)).replace(/https?:\/\/\S+/g, "URL").replace(/drafted by the Decisions agent for Ops'? \S+ RUNWAY round \d+/gi, ""); return /\b(split|successor|carries the half)\b[^.\n]{0,120}(Decisions|\bruling\b|rule 5)|(Decisions|\bruling\b|rule 5)[^.\n]{0,120}\b(split|successor)\b/i.test(l); } },
+  { b: "Review split / PR follow-up", id: "decisions-split", fn: i => { if (!namesOrigin(i)) return false; const l =(i.title + "\n" + i.body.slice(0, 900)).replace(/https?:\/\/\S+/g, "URL").replace(/drafted by the Decisions agent for Ops'? \S+ RUNWAY round \d+/gi, ""); return /\b(split|successor|carries the half)\b[^.\n]{0,120}(Decisions|\bruling\b|rule 5)|(Decisions|\bruling\b|rule 5)[^.\n]{0,120}\b(split|successor)\b/i.test(l); } },
   { b: "Review split / PR follow-up", id: "split-from-pr", body: /split (out )?(of|from) (#\d+ ?\/ ?)?PR #\d+|split by the Decisions|by Decisions'? ruling|per the Decisions ruling|Why it is split out/i },
   { b: "Review split / PR follow-up", id: "title-split", t: /\((split|successor) (from|of) #\d+|split from PR #\d+|\bsuccessor of #\d+/i },
   { b: "Review split / PR follow-up", id: "followups", fn: i => /PR #\d+( \(#\d+\))? (lists?|listed|has listed)\b[^.]{0,40}\bunder (its )?(first )?`?#*\s*Follow-ups|PR #\d+'s (first )?Follow-ups? (name|named|ask|say|says|record|carry)|comes from PR #\d+'s (first )?Follow-up|Where it comes from: PR #\d+|PR #\d+ lists (the same gap|this) under/i.test(i.title + "\n" + i.body.slice(0, 1400)) },
-  { b: "Review split / PR follow-up", id: "ai-review-finding", lead: /ai-review raised|ai-review (round|finding)|a finding (that )?ai-review/i },
+  { b: "Review split / PR follow-up", id: "ai-review-finding", fn: i => namesOrigin(i) && /ai-review raised|ai-review (round|finding)|a finding (that )?ai-review/i.test(i.title + "\n" + i.body.slice(0, 700)) },
   { b: "Worker friction / HAND-FIX", id: "label", label: /friction|hand-?fix/i },
   { b: "Worker friction / HAND-FIX", id: "marker", body: /\bFRICTION\b|HAND-FIX|hand fix\b|worker friction|Friction line|friction (from|on|log|theme)|\bShepherd friction/ },
   { b: "Worker friction / HAND-FIX", id: "marker-i", body: /serves no criterion:? worker friction|a worker (re-ran|reran|typed|had to)|by hand (every|each) (time|run)|every run there carries/i },
@@ -229,7 +231,7 @@ export function classify(i: Issue, owners: readonly string[]): { bucket: Bucket;
  */
 export function rulesVersion(): string {
   const text = JSON.stringify(RULES.map(r => [r.b, r.id, String(r.t), String(r.body), String(r.lead), String(r.label), String(r.fn)]))
-    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
+    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify, namesOrigin, readOrigin].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
   let h = 0x811c9dc5;
   for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 0x01000193) >>> 0;
   return h.toString(16);
@@ -355,6 +357,17 @@ export function readOrigin(i: Pick<Issue, "title" | "body">): OriginRead {
     if (fu.length > 0) return { kind: "followups", pr: prOf(fu, read) };
   }
   return { kind: line === null ? "unattributed" : "misread", pr: null };
+}
+
+/**
+ * Whether a follow-up's text names where it came from: a split shape or a Follow-ups shape. The `decisions-split` and
+ * `ai-review-finding` rules read prose that also turns up in cards which merely talk about the split route, so each
+ * places an issue only when this holds (#4888, Ops coord-ops-176 on the helm's word): a misread or unattributed card
+ * is then no follow-up and leaves M1. A function declaration, so the rules above can call it before it is reached.
+ */
+function namesOrigin(i: Pick<Issue, "title" | "body">): boolean {
+  const k = readOrigin(i).kind;
+  return k === "split" || k === "followups";
 }
 
 /**
