@@ -30,6 +30,7 @@
  * issue so each group is a `planSuccessors` call: one planner, so the two
  * modes cannot disagree about what a successor is or where it goes.
  */
+import { criterionMentionsOutsideForms, outOfFormLine } from "./board-mirror";
 import { howWeWillKnow, SUCCESSOR_ISSUE_MARKER } from "./issue-decomposition";
 import { parseCriteria } from "./spec-evidence";
 import { boardDeclaration, PHASE_VALUE, phaseInFamily, placementsById } from "./spec-placement";
@@ -369,6 +370,26 @@ export function unfiledReasons(
     if (ticked.has(id)) out.push({ id, why: "ticked" });
     else if (namers.length > 0) out.push({ id, why: `${namers.map(n => `#${n}`).join(", ")} still names it` });
     else out.push({ id, why: "owed by no one, yet no successor was planned: no opted-in spec places it in a phase, or it is not stated in any spec" });
+  }
+  return out;
+}
+
+/**
+ * #4915: the open issues that name an owed criterion only OUTSIDE the fixed forms (#4902), by id.
+ * `criterionAnswer.names` reads the fixed forms alone, so such an issue is not a carrier by that
+ * reader and a criterion it alone names read as carried by nobody: a successor was filed over live
+ * work. Such a mention is not read as service either, so the run does not file over it and says,
+ * in words, which line it saw. `owedIds` bounds the report to the criteria in play.
+ */
+export function outOfFormCarriers(
+  open: readonly { number: number; title: string; body: string | null }[],
+  owedIds: readonly string[],
+): Map<string, string[]> {
+  const out = new Map<string, string[]>();
+  for (const i of open) {
+    for (const m of criterionMentionsOutsideForms({ title: i.title, body: i.body, number: i.number }, owedIds)) {
+      for (const id of m.ids) out.set(id, [...(out.get(id) ?? []), outOfFormLine(i.number, m)]);
+    }
   }
   return out;
 }

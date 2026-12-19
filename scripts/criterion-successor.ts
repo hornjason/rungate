@@ -51,7 +51,7 @@ import { join, resolve } from "path";
 
 import { boardProjectFor, liveBoardMembership, putOnBoard, reportMembership, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { confirmOnDefaultBranch, decideCloses, planSuccessors, sweepSuccessors, unfiledReasons, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
+import { confirmOnDefaultBranch, decideCloses, outOfFormCarriers, planSuccessors, sweepSuccessors, unfiledReasons, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
@@ -225,6 +225,8 @@ export async function main(
   };
   // The open issues' citations of the last read, kept so a run that files nothing can name who still carries a criterion (#3888).
   let openNamers = new Map<string, number[]>();
+  // The owed criteria held back because an open issue names them outside the fixed forms, with the line (#4915).
+  let heldOutOfForm = new Map<string, string>();
   // `except` is the issue whose close this run answers: the listing can still show it open, and it must not count as its own carrier (#3888).
   const owedNow = async (except?: number) => {
     const open = (await api.openIssues(repo)).filter(i => i.number !== except);
@@ -234,9 +236,14 @@ export async function main(
     });
     openNamers = new Map<string, number[]>();
     for (const i of repoIssues) for (const id of i.names) openNamers.set(id, [...(openNamers.get(id) ?? []), i.number]);
-    return declaredWorkUnaccounted({ declaredWork: declared.declaredWork, repoIssues } as BoardSnapshot)
+    const owed = declaredWorkUnaccounted({ declaredWork: declared.declaredWork, repoIssues } as BoardSnapshot)
       .filter(w => w.kind === "criterion")
       .map(w => ({ id: w.id, source: w.source }));
+    // #4915: an open issue that names an owed criterion only outside the fixed forms is not a carrier by
+    // `criterionAnswer`, and is not read as service either: hold the criterion and say which line, never file over it.
+    const outside = outOfFormCarriers(open, owed.map(o => o.id));
+    heldOutOfForm = new Map([...outside].filter(([id]) => owed.some(o => o.id === id)).map(([id, lines]) => [id, lines.join("; ")]));
+    return owed.filter(o => !heldOutOfForm.has(o.id));
   };
 
   try {
@@ -299,6 +306,10 @@ export async function main(
     const confirmed = confirmOnDefaultBranch(plan, path => mainSpecs.get(path) ?? null);
     if ("why" in confirmed) return refuse(confirmed.why);
     plan = confirmed;
+
+    // #4915: a held criterion is a line in the run's report, in both modes; an event run reports only those its issue names.
+    const heldLeaves = [...heldOutOfForm].filter(([id]) => sweep || eventNames.includes(id)).map(([id, why]) => ({ id, why }));
+    plan = { file: plan.file, leave: [...plan.leave, ...heldLeaves] };
 
     // A close event owes a reading for every criterion its issue names (#3888): one that is ticked,
     // or that another open issue still names, is not in the plan at all, and said nothing.
