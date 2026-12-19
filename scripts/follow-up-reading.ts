@@ -155,7 +155,7 @@ function fetchMarks(deps: Deps, repo: string, numbers: readonly number[]): HelmM
   return marks;
 }
 
-const PR_QUERY =(repo: string, state: "MERGED" | "OPEN"): string => {
+const PR_QUERY = (repo: string, state: "MERGED" | "OPEN"): string => {
   const [owner, name] = repo.split("/");
   return (
     `query($after:String){repository(owner:"${owner}",name:"${name}"){pullRequests(states:${state},first:50,after:$after,` +

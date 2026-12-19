@@ -404,11 +404,11 @@ describe("8: a bad argument exits 2 and reads nothing", () => {
 
 describe("9: the rules hash", () => {
   test("is printed, and differs from fleetglass RULES_V at d896989c since #4888", () => {
-    expect(RULES_V).toBe("27c30165");
+    expect(RULES_V).toBe("17258ea3");
     expect(FLEETGLASS_RULES_V).toBe("25c79c11");
     expect(RULES_V).not.toBe(FLEETGLASS_RULES_V);
     const r = run([], {});
-    expect(r.out[1]).toBe("classifier: fleetglass d896989c, rules hash 27c30165 (decisions-split and ai-review-finding read the origin, #4888; fleetglass #1945 fixes its copy)");
+    expect(r.out[1]).toBe("classifier: fleetglass d896989c, rules hash 17258ea3 (decisions-split and ai-review-finding read the origin, #4888; fleetglass #1945 fixes its copy)");
   });
 
   test("changing one rule's pattern changes it", () => {
@@ -416,10 +416,10 @@ describe("9: the rules hash", () => {
     const was = rule.label;
     try {
       rule.label = /^(retro-lever|follow-through|retro|lever|extra)$/i;
-      expect(rulesVersion()).not.toBe("27c30165");
+      expect(rulesVersion()).not.toBe("17258ea3");
     } finally {
       rule.label = was;
     }
-    expect(rulesVersion()).toBe("27c30165");
+    expect(rulesVersion()).toBe("17258ea3");
   });
 });
