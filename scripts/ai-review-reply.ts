@@ -173,7 +173,7 @@ export function notedRows(rows: ReviewCommentRow[], trusted: readonly string[]):
     const login = r.user?.login ?? "";
     if (!trusted.some(t => t.toLowerCase() === login.toLowerCase()) || r.user?.type === "Bot" || login.endsWith("[bot]")) continue;
     // `replyBody` may add `\n\npopulation: …` after the reason; the reply tool's note holds the reason alone.
-    const m = /^Noted:([\s\S]*)/.exec(r.body ?? "");
+    const m = /^Noted(?: \(finding [0-9a-f]+\))?:([\s\S]*)/.exec(r.body ?? "");
     const pr = /\/pulls\/(\d+)$/.exec(r.pull_request_url ?? "")?.[1];
     if (m === null || pr === undefined) continue;
     const reason = m[1]!.split("\n\npopulation:")[0]!;

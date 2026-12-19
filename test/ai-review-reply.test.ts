@@ -598,6 +598,13 @@ describe("ai-review-reply --thread (#3848)", () => {
       ...over,
     });
 
+    test("a keyed Noted reply (#4857) on a merged PR ends up on the list too", () => {
+      const cwd = checkout("o/r", PIPELINE);
+      const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted (finding d721a8cf84b1): a keyed edge case")], merged: { "7": MERGED } });
+      expect(r.code).toBe(0);
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — a keyed edge case\n");
+    });
+
     test("a Noted reply on a merged PR that no push carried ends up on the list", () => {
       const cwd = checkout("o/r", PIPELINE);
       // The reply tool ran in a checkout that was then thrown away: this checkout's list holds nothing.
