@@ -1784,6 +1784,94 @@ function onlyReadCommands(inner: string): boolean {
   });
 }
 
+/**
+ * #4906: heads that print, measure or move about and run nothing they are handed as text. READ_COMMANDS and a few more of the
+ * same kind; `git` only with a read-only subcommand straight after it (GIT_READ). No shell, runner, `find`, `xargs`, `awk`
+ * or `sed`: each can run a word it is given.
+ */
+const IDLE_HEADS = new Set([...READ_COMMANDS, "cd", "true", "false", ":", "sleep", "diff", "comm", "nl", "rev", "seq", "tac", "fold",
+  "column", "md5sum", "sha1sum", "sha256sum", "du", "df", "file", "realpath"]);
+const GIT_READ = new Set(["diff", "log", "show", "status", "patch-id", "rev-parse", "ls-files", "ls-remote", "ls-tree", "grep", "blame",
+  "describe", "merge-base", "cat-file", "rev-list", "shortlog"]);
+/** An option that names a program the command will run (`sort --compress-program=gh`, `git diff --ext-diff`). */
+const RUNS_A_PROGRAM = /^--(?:compress-program|ext-diff|textconv|exec|upload-pack|receive-pack|pager|open-files-in-pager)(?:=|$)/;
+const LOOP_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{"]);
+
+/** The index of the `)` that closes the `(` at `open`, quote-aware (a paren in quotes or after a backslash is text); -1 when none. */
+function closingParen(text: string, open: number): number {
+  let depth = 0;
+  let quote = "";
+  for (let i = open; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") { if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { i++; continue; }
+    if (quote === '"') { if (ch === '"') quote = ""; continue; }
+    if (ch === "'" || ch === '"') quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/**
+ * #4906: a line whose every command is a plain read or move (IDLE_HEADS), at any depth of `$( )`, runs no `gh`: a command
+ * word that is not one of those, quoted, or an expansion, refuses it. The arguments of such a command are data, whatever
+ * quotes or expansions they hold. The line stays `ambiguous` for what it cannot read: a backtick, a heredoc, a process
+ * substitution, an unbalanced `$(`, a head that could be `gh`.
+ */
+function idleReadLine(command: string, depth = 0): boolean {
+  if (depth > 8 || /`|<<|[<>]\(/.test(command)) return false;
+  let flat = "";
+  for (let i = 0; i < command.length; i++) {
+    if (command[i] !== "$" || command[i + 1] !== "(") { flat += command[i]; continue; }
+    const end = closingParen(command, i + 1);
+    if (end < 0 || !idleReadLine(command.slice(i + 2, end), depth + 1)) return false;
+    flat += "x";
+    i = end;
+  }
+  const commands = tokenizeShell(flat);
+  if (!commands) return false;
+  return commands.every(words => {
+    let k = 0;
+    // Loop and test keywords and assignments, in either order (`do f=x`, `FOO=1 if`), come before the command word.
+    while (k < words.length && (ASSIGNMENT.test(words[k].text) || (!words[k].quoted && LOOP_KEYWORDS.has(words[k].text)))) {
+      const name = ASSIGNMENT.test(words[k].text) ? words[k].text.split("=")[0] : "";
+      if (EFFECTIVE_VARS.test(name) || /^GIT_/.test(name)) return false;
+      k++;
+    }
+    if (k >= words.length) return true;
+    const head = words[k];
+    if (head.quoted || head.meta) return false;
+    if (head.text === "for") return true;
+    if (head.text === "done" || head.text === "fi" || head.text === "}") return words.length === k + 1;
+    if (!IDLE_HEADS.has(head.text) && head.text !== "git") return false;
+    const rest = words.slice(k + 1);
+    if (rest.some(w => RUNS_A_PROGRAM.test(w.text))) return false;
+    if (head.text !== "git") return true;
+    const sub = rest[0];
+    return !!sub && !sub.quoted && !sub.meta && GIT_READ.has(sub.text) && !(sub.text === "grep" && rest.some(w => /^-O/.test(w.text)));
+  });
+}
+
+/**
+ * #4906: a shell run on `$A`, where `A` was given one literal path earlier in the line (`A=~/x/run.sh; bash $A f`), is run on
+ * that path. The path is written into the line, so the reading that already handles `bash ~/x/run.sh f` applies. A name
+ * assigned twice, assigned anything but a plain path, or one gh reads (EFFECTIVE_VARS) is left as typed.
+ */
+function resolveScriptVars(command: string): string {
+  let out = command;
+  for (const m of command.matchAll(/(?:^|[;&\n])[ \t]*([A-Za-z_][A-Za-z0-9_]*)=("?)([~\/\w.@%+:,=-]+)\2[ \t]*(?=$|[;&\n])/g)) {
+    const [, name, , path] = m;
+    if (EFFECTIVE_VARS.test(name)) continue;
+    // The name appears as an assignment once: a second one (`A=$(x)`, `A=a b`, `read A`) could be what runs.
+    if ((command.match(new RegExp(`(?:^|[^\\w$])${name}=`, "g")) ?? []).length !== 1 || new RegExp(`\\b(?:read|export|declare|local|unset|typeset)\\b[^;&\\n]*\\b${name}\\b`).test(command)) continue;
+    const at = (m.index ?? 0) + m[0].length;
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    out = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
+  }
+  return out;
+}
+
 function onlyIdleAssignments(command: string): boolean {
   if (/`|\$\{/.test(command)) return false;
   let from = 0;
@@ -2090,7 +2178,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
   if (blankProse) command = blankProseArguments(command);
-  command = withoutSearches(command);
+  command = resolveScriptVars(withoutSearches(command));
   // A close built as text and run holds no close to detect (#4716).
   if (runsBuiltText(command)) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
@@ -2103,6 +2191,8 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // `g''h issue close` has no `gh` in its raw text, and answering "none" there
   // steps the guard aside for a close that runs.
   if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(command, 0)) return { kind: "none" };
+  // #4906: no word spells a close, and every command is a plain read, at any depth of `$( )`: no gh runs.
+  if (!CLOSE_INVOCATION.test(command) && !CLOSE_INVOCATION.test(allWordsText(command)) && idleReadLine(command)) return { kind: "none" };
 
   const ambiguous = (reason: string): CloseTarget => ({ kind: "ambiguous", reason });
 
@@ -2126,6 +2216,8 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // prompted all of this.
   const closing = command.split(/[;|&\n]+/).filter(s => CLOSE_INVOCATION.test(s));
   if (closing.length === 0) {
+    // #4906: the quotes are named only when a word, once its quotes are gone, spells the close; otherwise an expansion is what the guard cannot place.
+    if (!CLOSE_INVOCATION.test(allWordsText(command))) return ambiguous("an expansion in a command word could stand for gh or its verb, so what this line closes cannot be read — run the close on its own");
     return ambiguous("the close is spelled with quotes or escapes inside its words, which the guard will not read — write `gh issue close` plainly, on its own");
   }
   if (closing.length !== 1) {

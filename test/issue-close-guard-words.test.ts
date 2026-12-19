@@ -1481,3 +1481,44 @@ describe("#4871: a print that can spell a close, written to an absolute file a s
     expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
   });
 });
+
+describe("#4906: a line that runs no gh reads none, whatever its nesting, literal variables or quoted words", () => {
+  const NESTED = 'for n in a b; do f=$(grep -l "$n" $(ls -t /tmp/*.jsonl | head -15) | head -1); done';
+  const LITERAL_SCRIPT = "A=~/x/append.sh; F=/tmp/f; echo hi; bash $A $F /tmp/v.md >/dev/null";
+  const QUOTED_VARS = `cd ~/Projects/fleetglass && X=':(exclude)test/remote-guard.ts' && Y=':(exclude)test/remote-guard.test.ts' && echo "1950 old/new (excl. remote-guard):" && git diff c3ed8cf8 d60fa1ee -- . "$X" "$Y" | git patch-id --stable | cut -c1-12`;
+
+  test.each([
+    ["a substitution nested in a substitution", NESTED],
+    ["a nested substitution three deep", 'f=$(cat $(ls $(ls -t /tmp | head -1)) | head -1)'],
+    ["a shell run on a variable that holds one literal path", LITERAL_SCRIPT],
+    ["a quoted variable in the same place", 'A=/x/run.sh; bash "$A" /tmp/v.md'],
+    ["quoted variable words handed to git diff", QUOTED_VARS],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, true)).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["a close in a substitution nested in another", `for n in a b; do f=$(${CLOSE} $(echo 5)); done`],
+    ["a verb built by a nested substitution", 'for n in a b; do f=$(gh issue $(echo clo)$(echo se) 5); done'],
+    ["a variable in command position, a literal assigned beside it", 'A=/x/run.sh; G=gh; $G issue close 5 --repo o/r'],
+    ["a command word that is a nested substitution", 'x=$($(echo gh) issue list)'],
+    ["an eval of a built string", 'for n in a b; do eval "$(echo $n)"; done'],
+    ["a backtick body", 'f=`ls $(ls)`; echo $f'],
+    ["a git given a config before its subcommand", "git -c alias.d='!gh issue close 5' d"],
+    ["a variable assigned twice before the shell runs it", 'A=/x/run.sh; A=$(echo gh); bash $A issue close 5'],
+    ["a script variable that is not one literal path", 'A=$(echo /x/run.sh); bash $A $F issue close 5'],
+  ])("%s stays refused", (_label, command) => {
+    expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
+  });
+
+  test("a close spelled through quotes inside its words is still refused, and says so", () => {
+    const r = parseCloseTarget(`for n in a; do f=$(echo hi); g''h issue c''lose 5 --repo o/r; done`, env, true);
+    expect(r.kind).toBe("ambiguous");
+  });
+
+  test("the quotes-or-escapes reason is not given for a line with no close word in it", () => {
+    const r = parseCloseTarget('G=gh; V=close; $G issue $V 5 --repo o/r', env, true);
+    expect(r.kind).toBe("ambiguous");
+    expect((r as { reason: string }).reason).not.toMatch(/quotes or escapes/);
+  });
+});
