@@ -44,22 +44,24 @@ test("probe reaches gh", () => {
  * writes do not reach such a child, so the preload wraps these entry points. Each line prints the gh
  * answer; a guarded run prints no \`LOGIN:live\` on any of them.
  */
+const DEFAULT_ENV_ROUTES = ["bunSpawnSync", "bunSpawnSyncObj", "bunSpawn", "spawnSync", "spawnSyncOpts", "nsSpawnSync", "execSync", "execFileSync", "exec", "execFile", "spawn"];
 const PROBE_DEFAULT_ENV = `import { test } from "bun:test";
 import { exec, execFile, execFileSync, execSync, spawn, spawnSync } from "node:child_process";
 import * as cp from "node:child_process";
 import { promisify } from "node:util";
+const both = (r: any) => String(r.stdout) + String(r.stderr);
 test("probe reaches gh with no env option", async () => {
   const out = async (tag: string, f: () => string | Promise<string>) => {
     let s: string;
-    try { s = await f(); } catch (e: any) { s = "ERR:" + String(e?.stdout ?? ""); }
+    try { s = await f(); } catch (e: any) { s = "ERR:" + String(e?.stdout ?? "") + String(e?.stderr ?? ""); }
     console.log(tag + ":" + s.trim());
   };
-  await out("OUT_bunSpawnSync", () => Bun.spawnSync(["gh", "auth", "status"]).stdout.toString());
-  await out("OUT_bunSpawnSyncObj", () => Bun.spawnSync({ cmd: ["gh", "auth", "status"] }).stdout.toString());
-  await out("OUT_bunSpawn", async () => await new Response(Bun.spawn(["gh", "auth", "status"], { stdout: "pipe" }).stdout).text());
-  await out("OUT_spawnSync", () => spawnSync("gh", ["auth", "status"]).stdout.toString());
-  await out("OUT_spawnSyncOpts", () => spawnSync("gh", ["auth", "status"], { cwd: "." }).stdout.toString());
-  await out("OUT_nsSpawnSync", () => cp.spawnSync("gh", ["auth", "status"]).stdout.toString());
+  await out("OUT_bunSpawnSync", () => both(Bun.spawnSync(["gh", "auth", "status"])));
+  await out("OUT_bunSpawnSyncObj", () => both(Bun.spawnSync({ cmd: ["gh", "auth", "status"] })));
+  await out("OUT_bunSpawn", async () => { const q = Bun.spawn(["gh", "auth", "status"], { stdout: "pipe", stderr: "pipe" }); return (await new Response(q.stdout).text()) + (await new Response(q.stderr).text()); });
+  await out("OUT_spawnSync", () => both(spawnSync("gh", ["auth", "status"])));
+  await out("OUT_spawnSyncOpts", () => both(spawnSync("gh", ["auth", "status"], { cwd: "." })));
+  await out("OUT_nsSpawnSync", () => both(cp.spawnSync("gh", ["auth", "status"])));
   await out("OUT_execSync", () => execSync("gh auth status").toString());
   await out("OUT_execFileSync", () => execFileSync("gh", ["auth", "status"]).toString());
   await out("OUT_exec", async () => (await promisify(exec)("gh auth status")).stdout);
@@ -67,6 +69,7 @@ test("probe reaches gh with no env option", async () => {
   const c = spawn("gh", ["auth", "status"]);
   let s = "";
   c.stdout.on("data", d => (s += d));
+  c.stderr.on("data", d => (s += d));
   await new Promise(r => c.on("close", r));
   await out("OUT_spawn", () => s);
 });
@@ -198,7 +201,7 @@ describe("test/preload-live-login.ts", () => {
 
   test("#4935 control: with no preload every default-env route reaches the login", () => {
     const r = runProbe("default-env-control", { preload: false, probe: PROBE_DEFAULT_ENV });
-    for (const tag of ["bunSpawnSync", "bunSpawnSyncObj", "bunSpawn", "spawnSync", "spawnSyncOpts", "nsSpawnSync", "execSync", "execFileSync", "exec", "execFile", "spawn"]) {
+    for (const tag of DEFAULT_ENV_ROUTES) {
       expect(r.out).toContain(`OUT_${tag}:LOGIN:live`);
     }
     expect(r.code).toBe(0);
@@ -207,6 +210,8 @@ describe("test/preload-live-login.ts", () => {
   test("#4935 default env: a spawn of gh with no env option is refused on every route, and the run fails naming it", () => {
     const r = runProbe("default-env", { preload: true, probe: PROBE_DEFAULT_ENV });
     expect(r.out).not.toContain("LOGIN:live");
+    // each route positively met the guard (a gh that was merely not found would also print no login)
+    for (const tag of DEFAULT_ENV_ROUTES) expect(r.out).toMatch(new RegExp(`OUT_${tag}:[^\\n]*REFUSED \\(live login\\)`));
     expect(r.out).toContain(REFUSED);
     expect(r.out).toContain("probe.test.ts");
     expect(r.out).toContain("gh auth status");
