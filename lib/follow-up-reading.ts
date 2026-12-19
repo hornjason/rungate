@@ -98,7 +98,7 @@ export type Bucket = typeof BUCKETS[number];
 /** One search item, slimmed to what the rules read. Every query carries is:issue, so no pull request is counted (:1181 (ii)). */
 export interface Issue { number: number; title: string; body: string; user: string; labels: string[]; created_at: string; closed_at: string | null }
 
-const FLEET_MARK = /🤖|Automated daily retro|Created by `rungate|Filed by `rungate|^\s*\*{0,2}Claim \d|Cannot be a comment|drafted by|coord-[a-z]+-\d+|\bhelm\b|rungate-bot/im;
+const FLEET_MARK = /🤖|Automated daily retro|Created by `rungate|Filed by `rungate|^\s*\*{0,2}Claim \d|Cannot be a comment|drafted by|coord-[a-z]+-\d+|\bhelm\b|rungate-bot/im; // regex-backtracking-ok: verbatim port of fleetglass open-close.ts at d896989c; inputs are issue titles and bodies cut to 1,400 characters
 /** A twin of the kit/plugin pair, not any duplicate ("twin rows" in a contact store do not count). */
 const TWIN = /\b(kit|plugin)\b[^.\n]{0,30}\btwins?\b|(~\/\.claude|agent-workbench)`? twin|\btwins?\b[^.\n]{0,60}(\b(kit|plugin|builder)\b|agent-workbench|~\/\.claude)/i;
 const CRIT_ID = String.raw`(?:SC-\d+|CRC-[A-Z]\d+|G\d+-\d+|AC-\d+)`;
@@ -123,7 +123,7 @@ export const RULES: Rule[] = [
   { b: "Retro lever", id: "label", label: /^(retro-lever|follow-through|retro|lever)$/i },
   { b: "Retro lever", id: "marker", fn: i => /^\W*Automated daily retro/i.test(i.body.slice(0, 120)), t: /^(?:Retro lever|Follow-through overdue)/i },
   { b: "Release", id: "title", t: /^Release\b|^RELEASING|^Bump rungate|\bpins? the rungate\b|release fleetglass plugin|\brungate \d+\.\d+\.\d+(-rc\.\d+)? (to|candidate|final)|\b(cut|publish) (the )?(v?\d+\.\d+|release)/i },
-  { b: "Release", id: "release-run", t: /\bv?\d+\.\d+\.\d+\b.*\b(release|publish|promot)|release\.yml|release run|release (canary|target|PR|candidate)|make release/i },
+  { b: "Release", id: "release-run", t: /\bv?\d+\.\d+\.\d+\b.*\b(release|publish|promot)|release\.yml|release run|release (canary|target|PR|candidate)|make release/i }, // regex-backtracking-ok: verbatim port of fleetglass open-close.ts at d896989c; inputs are issue titles and bodies cut to 1,400 characters
   { b: "Release", id: "body", body: /serves no criterion[:,]?\s*(it is |this is )?(a |the )?(release|consumer version bump|rungate (pin|bump))/i },
   // The owner's four name rules: the kit's patterns, with his names and label spliced in from the deps (#1624).
   { b: "Owner asked", id: "ask-label", body: o => new RegExp(String.raw`\b${o.ask}\b(?!\s*` + "`?" + String.raw`\s*(exemption|filing|waives))`, "i") },
@@ -168,7 +168,7 @@ function hits(r: Rule, i: Issue, o: Owner): boolean {
 }
 
 /** A filing's own `Source: <bucket>` line (bold or a list item allowed), read before any rule (:1177). */
-const SOURCE_LINE = /^[ \t>*_-]*Source[*_]*[ \t]*:[*_ \t]*([^\n]+)/im;
+const SOURCE_LINE = /^[ \t>*_-]*Source[*_]*[ \t]*:[*_ \t]*([^\n]+)/im; // regex-backtracking-ok: verbatim port of fleetglass open-close.ts at d896989c; inputs are issue titles and bodies cut to 1,400 characters
 /**
  * What a Source line may say for each bucket: its name, or a short alias, as a whole word. Only the end, whitespace,
  * `, ; : ( )` or a period before no word character ends one, so "retro.ts line 40" is a file name, not the retro, and the
