@@ -73,6 +73,10 @@ describe("1: a split reads the Cannot be a comment: line first", () => {
     const o = readOrigin({ title: `a successor (split from #${B + 50})`, body: body(`out-of-pr-diff, split from PR #${B + 1}`) });
     expect(o).toEqual({ kind: "split", pr: B + 1 });
   });
+  test("the line's PR wins over a different PR the title names", () => {
+    const o = readOrigin({ title: `a successor (split from PR #${B + 60})`, body: body(`out-of-pr-diff, split from PR #${B + 61}`) });
+    expect(o).toEqual({ kind: "split", pr: B + 61 });
+  });
 });
 
 describe("2: a split read from the lead, in each shape", () => {
