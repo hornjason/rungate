@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4889-nuc-w392",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-accident-guard.test.ts"
+      ],
+      "issue": 4889
+    }
+  ]
+}
