@@ -480,7 +480,7 @@ export function replyBody(a: Extract<Args, { mode: "reply" }>, quoted?: string, 
 
 function gh(args: string[]) {
   // #4792: no update notice on stderr; every parse below reads stdout only, so a hint block never enters one.
-  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
 }
 
 function refuse(message: string): number {

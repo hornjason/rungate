@@ -171,7 +171,12 @@ export function addedNotesLines(worktreePath: string): string[] | null {
   } else if (row === ` M ${REVIEW_NOTES_FILE}`) {
     const diff = cleanupGit(["diff", "-U0", "--no-color", "--", REVIEW_NOTES_FILE], worktreePath, 5000);
     if (diff.status !== 0) return null;
-    const body = diff.stdout.split("\n").filter(l => !/^(diff |index |--- |\+\+\+ |@@ |\\ )/.test(l));
+    // The header ends at the first hunk line. Filtering by content instead would drop a body line that looks like
+    // one (a deleted `-- x` renders `--- x`, an added `++ x` renders `+++ x`).
+    const all = diff.stdout.split("\n");
+    const firstHunk = all.findIndex(l => l.startsWith("@@ "));
+    if (firstHunk < 0) return null;
+    const body = all.slice(firstHunk).filter(l => !l.startsWith("@@ ") && !l.startsWith("\\ "));
     if (body.some(l => l.startsWith("-"))) return null;
     added = body.filter(l => l.startsWith("+")).map(l => l.slice(1));
   } else {

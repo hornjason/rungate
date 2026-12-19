@@ -802,4 +802,51 @@ describe("#4862: a notes line a merged PR's reply can rebuild does not keep the 
       expect(asked).toBe(0);
     } finally { rmSync(root, { recursive: true, force: true }); }
   });
+
+  test("an added line that looks like a diff header is still read as an added line", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n++ looks like a header\n`);
+      const seen: string[][] = [];
+      await run(repo, lines => { seen.push(lines); return false; });
+      expect(seen).toEqual([[LINE, "++ looks like a header"]]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a deleted line that looks like a diff header keeps the tree", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-notes-recover-hdr-"));
+    try {
+      const repo = join(root, "repo");
+      spawnSync("git", ["init", "-b", "main", repo], { env });
+      mkdirSync(join(repo, "docs"), { recursive: true });
+      writeFileSync(join(repo, NOTES), "-- old note\n");
+      git(repo, "add", "-A"); git(repo, "commit", "-m", "base");
+      const tree = join(repo, ".claude", "worktrees", "w");
+      git(repo, "worktree", "add", "-b", "feat/w", tree, "main");
+      writeFileSync(join(tree, NOTES), `${LINE}\n`);
+      const r = await run(repo, () => true);
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a reading that throws keeps the tree", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      const r = await run(repo, () => { throw new Error("gh is down"); });
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a staged notes change keeps the tree and never asks", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      git(tree, "add", NOTES);
+      let asked = 0;
+      const r = await run(repo, () => { asked++; return true; });
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+      expect(asked).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 });
