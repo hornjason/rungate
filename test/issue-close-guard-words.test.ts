@@ -1542,3 +1542,33 @@ describe("#4906: a line that runs no gh reads none, whatever its nesting, litera
     expect((r as { reason: string }).reason).not.toMatch(/quotes or escapes/);
   });
 });
+
+describe("#4921: a print beside a script run, and a function definition, run no built text", () => {
+  const FB = "/tmp/fb";
+  test.each([
+    ["a script run in the background, then an echo appended to another file", `bash ${FB}/b.sh & echo started >> ${FB}/log`],
+    ["the same behind nohup", `nohup bash ${FB}/b.sh & echo started >> ${FB}/log`],
+    ["the same with ; in place of &", `bash ${FB}/b.sh ; echo started >> ${FB}/log`],
+    ["a function whose body prints, defined alone", `h() { printf '%s' "$1"; }`],
+    ["a function whose body prints into a pipe, then called", `h() { printf '%s' "$1" | shasum; }; h foo`],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("none");
+  });
+
+  // P-072: fail closed stays. Each line below can run text a print built.
+  test.each([
+    ["a print piped to a shell", "printf 'gh issue close 1' | bash"],
+    ["a substitution of a print as a shell's -c text", `bash -c "$(echo gh issue close 1)"`],
+    ["an eval of a printed substitution", `eval "$(printf 'gh issue close 1')"`],
+    ["a printed file the same line then runs", `echo 'gh issue close 1' > ${FB}/x.sh; bash ${FB}/x.sh`],
+    ["a print to a file the same line then runs, beside a script run", `bash ${FB}/b.sh & echo started >> ${FB}/log; bash ${FB}/log`],
+    ["a print that can spell a close, beside a script run", `bash ${FB}/b.sh & echo 'gh issue close 1' >> ${FB}/log`],
+    ["a print beside a shell given -c text that reads the printed file", `bash -c 'bash ${FB}/log' & echo started >> ${FB}/log`],
+    ["a print beside a shell that reads the printed file on stdin", `echo started >> ${FB}/log; bash < ${FB}/log`],
+    ["a function whose body runs its argument", `h() { "$@"; }; echo x; h bash`],
+    ["a function whose body pipes a print to a shell", `h() { printf '%s' "$1" | bash; }; h 'gh issue close 1'`],
+    ["a function whose body evals its argument", `h() { eval "$1"; }; echo x`],
+  ])("%s stays refused", (_label, command) => {
+    expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
+  });
+});
