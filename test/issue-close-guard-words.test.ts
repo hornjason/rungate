@@ -511,8 +511,8 @@ describe("#4697: a path argument closes nothing", () => {
     ["a cd before gh", `cd /x && gh issue create --title 'x' --body-file /x/rg-${WORD}-guard.md`],
     ["a PATH assignment in front of gh (round 5, :955)", `PATH=/x:$PATH gh issue view 5 --body-file "x; ${CLOSE} 5"`],
     ["an exported PATH, then gh (round 5, :955)", `export PATH=/x:$PATH; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["a gh defined with a quoted name (round 5, :953)", `function 'gh' { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["a gh defined with an escaped name (round 5, :953)", `g\\h() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with a quoted name (round 5, :953)", `function 'gh' { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a gh defined with an escaped name (round 5, :953)", `g\\h() { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
     ["a head that is an expansion, beside a settled decoy (round 5, :1)", `gh issue create --title x --body-file /x/rg-${WORD}-guard.md; $GH issue ${WORD} 5 --repo o/r`],
     ["a quoted gh head", `"gh" issue view 5 --body-file /x/rg-${WORD}-guard.md`],
     ["a path-spelled gh head", `/tmp/gh issue view 5 --body-file /x/rg-${WORD}-guard.md`],
@@ -537,13 +537,13 @@ describe("#4697: a path argument closes nothing", () => {
 
   // A gh function defined on the line shadows gh: the settled skip must not trust the literal head (round 3, :991).
   test("a gh function shadowing gh does not read none", () => {
-    expect(parseCloseTarget(`gh() { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
+    expect(parseCloseTarget(`gh() { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`, env, false).kind).not.toBe("none");
   });
 
   test.each([
-    ["the function keyword", `function gh { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["the function keyword with parentheses", `function gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
-    ["a spaced definition", `gh () { bash -c "\$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["the function keyword", `function gh { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["the function keyword with parentheses", `function gh () { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
+    ["a spaced definition", `gh () { bash -c "$*"; }; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
     ["an alias", `alias gh="echo"; gh issue view 5 --body-file "x; ${CLOSE} 5"`],
   ])("%s defining gh does not read none", (_label, command) => {
     expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
