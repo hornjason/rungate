@@ -402,6 +402,13 @@ export function specPathSweep(
   };
 }
 
+/**
+ * #4902: the cell for an issue that names a criterion only outside the fixed forms. It is not `NAMES_NONE`: the author
+ * never said "serves no criterion", and the reader declining a spelling is not that judgement. No id, so a column
+ * scan does not mistake it for one.
+ */
+export const NAMED_OUTSIDE_FORMS = "criterion named outside a fixed form, not read";
+
 export function mirrorText(criteria: readonly string[]): string {
   if (criteria.length === 0) return NAMES_NONE;
   return criteria.join(" ");
@@ -593,7 +600,11 @@ export function mirrorRows(
 ): MirrorRow[] {
   return issues.map(i => {
     const criteria = criteriaNamedBy(i, criterionIds);
-    return { number: i.number, criteria, text: mirrorText(criteria) };
+    const unread =
+      criteria.length === 0 &&
+      !DECLARATION.test(`${i.title}\n${i.body ?? ""}`) &&
+      criterionMentionsOutsideForms(i, criterionIds).length > 0;
+    return { number: i.number, criteria, text: unread ? NAMED_OUTSIDE_FORMS : mirrorText(criteria) };
   });
 }
 

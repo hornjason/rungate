@@ -60,6 +60,7 @@ import {
   isUnblocked,
   mirrorRows,
   mirrorText,
+  NAMED_OUTSIDE_FORMS,
   NAMES_NONE,
   NOT_A_SPEC,
   openFrontier,
@@ -780,6 +781,22 @@ describe("#1647: the Criteria column", () => {
     // Against the literal too: the line above compares the row to the same
     // constant the row is built from, so it survives any value of it.
     expect(rows[1]!.text).not.toBe("");
+  });
+
+  test("#4902: a criterion named only outside the fixed forms is not written as serves no criterion", () => {
+    const rows = mirrorRows(
+      [
+        { number: 1, title: "t", body: "Criteria served: CRC-B3" },
+        { number: 2, title: "t", body: "Serves no criterion.\nContext: CRC-B3" },
+        { number: 3, title: "t", body: "Nothing here." },
+      ],
+      SPEC_ORDER,
+    );
+    expect(rows[0]!.text).toBe("criterion named outside a fixed form, not read");
+    expect(rows[0]!.text).not.toBe(NAMES_NONE);
+    expect(NAMED_OUTSIDE_FORMS).not.toMatch(/serves no criterion/i);
+    expect(rows[1]!.text).toBe(NAMES_NONE);
+    expect(rows[2]!.text).toBe(NAMES_NONE);
   });
 });
 
