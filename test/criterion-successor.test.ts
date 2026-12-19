@@ -481,6 +481,17 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(r.out).toContain("leave TST-3: #40 line 2 names TST-3 outside");
   });
 
+  // review of #4925: a successor's own body quotes its criterion's text in a blockquote, and that
+  // text can name a sibling id; the tool's own quote is not someone's work on that sibling.
+  test("#4915: a criterion named only inside a blockquote (a successor's quoted text) is not held", async () => {
+    const open = [{ number: 40, title: "x", body: "## What must become true\n\n> turns red when TST-3 is broken\n" }];
+    const { api, created } = gh({ open });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone), "TST-3 was held by a quoted criterion text").toEqual([11, 12]);
+    expect(r.out).not.toContain("leave TST-3: #40");
+  });
+
   test("#4915: CONTROL: a prose mention of a ticked criterion holds nothing", async () => {
     const open = [{ number: 40, title: "x", body: "Mentions TST-2 in a sentence, which is ticked." }];
     const { api, created } = gh({ open });

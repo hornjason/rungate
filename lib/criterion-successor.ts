@@ -388,6 +388,8 @@ export function outOfFormCarriers(
   const out = new Map<string, string[]>();
   for (const i of open) {
     for (const m of criterionMentionsOutsideForms({ title: i.title, body: i.body, number: i.number }, owedIds)) {
+      // A blockquote is the criterion's own text, as `successorBody` writes it: quoted, not worked on.
+      if (m.text.startsWith(">")) continue;
       for (const id of m.ids) out.set(id, [...(out.get(id) ?? []), outOfFormLine(i.number, m)]);
     }
   }
