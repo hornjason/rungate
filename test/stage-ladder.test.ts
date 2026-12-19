@@ -28,7 +28,7 @@ import { spawnSync } from "child_process";
 import { BOARD_SNAPSHOT_DIR_ENV, MEASURED_SHORT_MARKER as SCRIPT_MARKER, PENDING_PLACEMENT_MARKER } from "../scripts/board-conformance";
 import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { generateProjectState } from "../lib/scaffold/steps";
-import { AGENT_TEST_RUN_ENV, decideLiveBoard, isLiveBoardItem, mergeBaseReadApplies } from "../lib/live-board-items";
+import { decideLiveBoard, isLiveBoardItem, localLoginSkip, mergeBaseReadApplies } from "../lib/live-board-items";
 import {
   COMMAND_NOT_FOUND,
   ITEM_SCOPES,
@@ -461,16 +461,7 @@ const gitInRoot: GitRun = (args) => {
   const r = spawnSync("git", args, { cwd: ROOT, encoding: "utf-8", env: withoutAmbientGitOverrides(process.env) });
   return { status: r.status, stdout: r.stdout ?? "" };
 };
-/** #4497: an agent-test run (the marker, no CI event) reads the checkout, so an uncommitted change counts. */
-const checkoutReader = (p: string): string | null => {
-  try {
-    return readFileSync(join(ROOT, p), "utf-8");
-  } catch {
-    return null;
-  }
-};
-const diffReading = (): DiffReading =>
-  readLiveBoardDiff(gitInRoot, undefined, process.env.GITHUB_EVENT_NAME, process.env[AGENT_TEST_RUN_ENV] === "1" ? checkoutReader : undefined);
+const diffReading = (): DiffReading => readLiveBoardDiff(gitInRoot, undefined, process.env.GITHUB_EVENT_NAME);
 
 /**
  * ADR-048: on a pull request, the reader of one live item against the merge base's
@@ -1186,6 +1177,13 @@ describe("the live plan", () => {
     // owns is the CODE: that the command can still take a reading at all.
     // That is the regression #1718 fixed and the one worth guarding here.
     expect(doc.goal.verify.length, "the overall goal has no verify command").toBeGreaterThan(0);
+    // #4919: the goal's board read answers from the operator's gh login on a local run, so it
+    // runs only on a CI event or under the opt-in; otherwise it says so once and skips.
+    const loginSkip = localLoginSkip(process.env);
+    if (loginSkip.skip) {
+      console.log(loginSkip.why);
+      return;
+    }
     const g = runGoal(doc.goal.verify);
 
     // #1975: killed at the budget is a reading not taken, said with the

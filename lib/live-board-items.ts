@@ -17,7 +17,7 @@
 /** The done items whose command reads the live board (ADR-042 Decision 1). */
 export const LIVE_BOARD_ITEM_IDS: readonly string[] = ["B1", "B2", "B3", "B4", "B6", "E1", "E2", "E3", "E4", "F1", "F2"];
 
-/** The env value `scripts/agent-test.ts` sets (to "1") on the suite it spawns, so a local run decides the live items by its diff (#4497). */
+/** The env value `scripts/agent-test.ts` sets (to "1") on the suite it spawns. It no longer moves the live-board decision (#4919): a local run skips them unless it carries the opt-in. */
 export const AGENT_TEST_RUN_ENV = "RUNGATE_AGENT_TEST_RUN";
 
 /** Whether the plan item with this id reads the live board. */
@@ -33,8 +33,10 @@ export function isLiveBoardItem(id: string): boolean {
  *    own diff when it was queued) have no pull-request diff to keep them for.
  *  - `diff`: a pull_request run; ADR-042 Decision 4 decides from the diff it
  *    reads (SC-2839).
- *  - `run`: executed as today. Outside CI, or on an event not named here, a
- *    gate that cannot tell does not skip.
+ *  - `run`: executed as today. On an Actions event not named here, a gate that
+ *    cannot tell does not skip. With no event at all (a run on a dev box) they
+ *    are `skip` unless `RUNGATE_LIVE_LOGIN=1` (`bun run test:live`), because their
+ *    `gh` calls would answer from the operator's login (#4919).
  */
 export type LiveBoardRunMode = "skip" | "diff" | "run";
 
@@ -67,7 +69,17 @@ export function liveBoardRunMode(env: Record<string, string | undefined>): LiveB
   return { ...reading, run: reading.mode !== "skip" };
 }
 
-function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveBoardRunMode; why: string } {
+/** The opt-in a local run needs before the live-board items may read the operator's gh login (#4919). */
+export const LIVE_LOGIN_ENV = "RUNGATE_LIVE_LOGIN";
+/** The one command that sets it (package.json `test:live`). */
+export const LIVE_LOGIN_COMMAND = "bun run test:live";
+
+/**
+ * What the run's event alone decides, the Actions events (ADR-042) with no local rule: an event
+ * this does not name, and no event at all, read `run`. The project-state currency case reads this one, so a
+ * local run keeps that comparison whatever it does with the live items.
+ */
+function eventModeOf(env: Record<string, string | undefined>): { mode: LiveBoardRunMode; why: string } {
   const event = env.GITHUB_EVENT_NAME ?? "";
   if (event === "push") {
     return { mode: "skip", why: "a push to main or a release tag has no pull-request diff; the live-board readings run as their own reading (ADR-042 Decision 1)" };
@@ -81,10 +93,35 @@ function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveB
   if (event === "pull_request") {
     return { mode: "diff", why: "a pull_request run: the diff it carries decides whether the live-board items run (ADR-042 Decision 4)" };
   }
-  if (event === "" && env[AGENT_TEST_RUN_ENV] === "1") {
-    return { mode: "diff", why: "an agent-test run before a pull request: the diff it will carry decides whether the live-board items run, as the pull_request run's does (ADR-042 Decision 4)" };
-  }
   return { mode: "run", why: `event "${event || "none"}" is not one the split names, so the live-board items run as they did before it` };
+}
+
+/**
+ * The event's decision, then the local rule (#4919): a run with no CI event is a run on a dev box,
+ * where the items' `gh` calls answer from the operator's login, its keychain and its rate limit and
+ * not from the tree. It skips them unless the run is `bun run test:live` (`RUNGATE_LIVE_LOGIN=1`).
+ * The agent-test marker no longer moves the decision: agent-test drops the opt-in from its suite.
+ */
+function liveBoardModeOf(env: Record<string, string | undefined>): { mode: LiveBoardRunMode; why: string } {
+  if ((env.GITHUB_EVENT_NAME ?? "") !== "") return eventModeOf(env);
+  const local = localLoginSkip(env);
+  return { mode: local.skip ? "skip" : "run", why: local.why };
+}
+
+/**
+ * Whether this run is a local one that must not read the operator's gh login: no CI event and no
+ * opt-in. The stage-ladder's overall-goal case reads this and nothing else of the decision: its
+ * behaviour on an Actions event is not changed (#4919).
+ */
+export function localLoginSkip(env: Record<string, string | undefined>): { skip: boolean; why: string } {
+  if ((env.GITHUB_EVENT_NAME ?? "") !== "") return { skip: false, why: "a CI event decides, not the local rule" };
+  if (env[LIVE_LOGIN_ENV] === "1") {
+    return { skip: false, why: `${LIVE_LOGIN_ENV}=1: this run may read the operator's gh login (${LIVE_LOGIN_COMMAND})` };
+  }
+  return {
+    skip: true,
+    why: `a local run does not read the operator's gh login: set ${LIVE_LOGIN_ENV}=1 with \`${LIVE_LOGIN_COMMAND}\` to run the live-board items (#4919)`,
+  };
 }
 
 /**
@@ -121,8 +158,8 @@ export function currencyCaseRuns(env: Record<string, string | undefined>): { run
   if (isReleaseRun(env)) {
     return { run: true, why: "a release tag or the release rehearsal keeps the currency check: release.yml publishes on it (ADR-042 Decision 6 moves only the pull-request gate)" };
   }
-  // The agent-test marker (#4497) moves the live-board items to the diff, not this comparison: a local run keeps it.
-  const event = liveBoardModeOf({ ...env, [AGENT_TEST_RUN_ENV]: undefined });
+  // The local skip of the live-board items (#4919) never moves this comparison: a local run keeps it.
+  const event = eventModeOf(env);
   if (event.mode === "skip" || event.mode === "diff") {
     return { run: false, why: `the currency check runs in the live-board reading, not on this path (ADR-042 Decision 6): ${event.why}` };
   }

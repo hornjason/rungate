@@ -21,5 +21,6 @@
 # gets 120s.
 [test]
 timeout = 5000
-# One preload owns the run's scratch: a per-run TMPDIR, removed when the run ends (#4086).
-preload = ["./test/preload-tmpdir.ts"]
+# Two preloads, in this order. The first owns the run's scratch: a per-run TMPDIR, removed when the run ends (#4086).
+# The second keeps the run off the live gh login, keychain and HOME (#4919); it lives under that TMPDIR.
+preload = ["./test/preload-tmpdir.ts", "./test/preload-live-login.ts"]
