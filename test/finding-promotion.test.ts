@@ -307,7 +307,7 @@ describe("SC-2612 / AC-2 (#1678): every refusal is named, and none is a guess", 
     try {
       const plain = { number: 77, title: "Work", body: "Context.\nNo ids here." };
       const out = promote(inputFor(root, { issue: plain }), REGISTRY);
-      if (!out.promoted) expect(out.refusal).not.toBe("ALREADY_SERVES");
+      expect(out.promoted, JSON.stringify(out)).toBe(true);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

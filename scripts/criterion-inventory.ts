@@ -254,8 +254,9 @@ export function inventory(
     // #4915: an issue names a criterion when `criteriaNamedBy` says so, the reader the board decides with;
     // a title, or a body line outside the fixed forms, is listed apart as a mention and decides nothing.
     const issues = snapshot.issues.filter(x => criteriaNamedBy({ title: x.title, body: x.body, number: x.number }, [c.id]).length > 0);
+    const named = new Set(issues);
     const mentioned = snapshot.issues.filter(
-      x => !issues.includes(x) && (names.test(x.title) || criterionMentionsOutsideForms({ title: x.title, body: x.body, number: x.number }, [c.id]).length > 0),
+      x => !named.has(x) && (names.test(x.title) || criterionMentionsOutsideForms({ title: x.title, body: x.body, number: x.number }, [c.id]).length > 0),
     );
     const prs = hits(snapshot.prs);
     const partial: Omit<InventoryRow, "state"> = {
