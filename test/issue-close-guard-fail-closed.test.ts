@@ -33,6 +33,9 @@ import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { parseRepoSlug, parseCloseTarget, redactSecrets } from "../hooks/lib/utils";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const HOOK = join(REPO_ROOT, "hooks", "IssueCloseGuard.hook.ts");

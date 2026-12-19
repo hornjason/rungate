@@ -13,6 +13,9 @@ import {
 } from "../lib/board-hold";
 import { holdRunMarker, parseHoldRunMarker } from "../lib/hand-edits";
 import { EXIT_REFUSED, liveDeps, main, report } from "../scripts/board-hold";
+import { useNoGhLogin } from "./helpers/no-gh-login";
+
+useNoGhLogin();
 
 /**
  * #3789: a `Hold:` comment makes the pipeline label a payload issue and move

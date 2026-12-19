@@ -5,6 +5,7 @@
  * ahead of the real PATH, so the result does not depend on whose machine runs
  * the test (green in CI, where gh holds no login; red on a developer box).
  */
+import { afterAll, beforeAll } from "bun:test";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -15,4 +16,26 @@ export function noGhLogin(): { PATH: string; cleanup: () => void } {
   writeFileSync(gh, "#!/bin/sh\nexit 1\n");
   chmodSync(gh, 0o755);
   return { PATH: `${dir}:${process.env.PATH ?? ""}`, cleanup: () => rmSync(dir, { recursive: true, force: true }) };
+}
+
+/**
+ * #4935: the live-login guard (test/preload-live-login.ts) refuses a test that runs `gh` with no
+ * token, as the token fallback in lib/github.ts does. A file that never means to reach gh calls this
+ * once at its top level: PATH leads to a `gh` that is never logged in for the file's tests, and is
+ * put back after them (every file shares one bun process, so a PATH left changed would reach the next).
+ */
+export function useNoGhLogin(): void {
+  let saved: string | undefined;
+  let stub: { cleanup: () => void } | undefined;
+  beforeAll(() => {
+    saved = process.env.PATH;
+    const s = noGhLogin();
+    stub = s;
+    process.env.PATH = s.PATH;
+  });
+  afterAll(() => {
+    if (saved === undefined) delete process.env.PATH;
+    else process.env.PATH = saved;
+    stub?.cleanup();
+  });
 }
