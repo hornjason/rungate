@@ -60,11 +60,11 @@ function consumer(opts: { lock?: string; untrackedLock?: string } = {}): { root:
   sh(root, "-C", root, "config", "user.name", "T");
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", devDependencies: { rungate: "0.8.50" } }, null, 2) + "\n");
   writeFileSync(join(root, "bun.lock"), '{ "packages": { "rungate": ["rungate@0.8.50"] } }\n');
-  if (opts.lock !== undefined) writeFileSync(join(root, "package-lock.json"), opts.lock);
-  if (opts.untrackedLock !== undefined) {
-    writeFileSync(join(root, "package-lock.json"), opts.untrackedLock);
-    writeFileSync(join(root, ".gitignore"), "package-lock.json\n");
-  }
+  // The optional mirror: tracked, or present and git-ignored (so untracked).
+  const extra: [string, string][] = [];
+  if (opts.lock !== undefined) extra.push(["package-lock.json", opts.lock]);
+  if (opts.untrackedLock !== undefined) extra.push(["package-lock.json", opts.untrackedLock], [".gitignore", "package-lock.json\n"]);
+  for (const [name, text] of extra) writeFileSync(join(root, name), text);
   sh(root, "add", "-A");
   sh(root, "commit", "-q", "-m", "init");
   sh(root, "remote", "add", "origin", remote);
@@ -282,8 +282,8 @@ describe("rungate upgrade", () => {
     expect(sh(c.root, "status", "--porcelain")).toBe("");
   });
 
-  // SC-2859: asaCommandCenter's required `test` job reads package-lock.json's pin, so the upgrade sets it too.
-  test("SC-2859: a tracked package-lock.json mirror gets the pin in the same commit, two lines changed", async () => {
+  // #4942: asaCommandCenter's required `test` job reads package-lock.json's pin, so the upgrade sets it too. The criterion this serves, SC-2859, is proved live on two releases, not here.
+  test("#4942: a tracked package-lock.json mirror gets the pin in the same commit, two lines changed", async () => {
     const m = consumer({ lock: mirror() });
     const r = await run(m.root, "0.8.54");
     expect(r.code).toBe(0);
@@ -308,7 +308,7 @@ describe("rungate upgrade", () => {
     ["a file that names rungate nowhere", JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "c" } } }, null, 2) + "\n", "nowhere"],
     ["a lockfileVersion 2 legacy entry carrying integrity", mirror({ version: 2, legacy: { integrity: "sha512-x" } }), "dependencies.rungate"],
     ["a file not laid out the way JSON.stringify writes it", '{\n  "lockfileVersion": 3,\n  "packages": {\n    "": { "devDependencies": { "rungate": "0.8.50" } }\n  }\n}\n', "laid out"],
-  ])("SC-2859: %s is a failure that names package-lock.json, leaves the tree clean and pushes nothing", async (_name, lock, reason) => {
+  ])("#4942: %s is a failure that names package-lock.json, leaves the tree clean and pushes nothing", async (_name, lock, reason) => {
     const m = consumer({ lock });
     const r = await run(m.root, "0.8.54");
     expect(r.code).toBe(EXIT_REFUSED);
@@ -322,8 +322,9 @@ describe("rungate upgrade", () => {
     expect(readFileSync(join(m.root, "package.json"), "utf-8")).toContain('"rungate": "0.8.50"');
   });
 
-  test("SC-2859: an untracked package-lock.json changes nothing: the files and the commands are today's", async () => {
-    const plain = await run(consumer().root, "0.8.54");
+  test("#4942: an untracked package-lock.json changes nothing: the files and the commands are today's", async () => {
+    const p = consumer();
+    const plain = await run(p.root, "0.8.54");
     const m = consumer({ untrackedLock: mirror() });
     const r = await run(m.root, "0.8.54");
     expect(r.code).toBe(0);
@@ -338,7 +339,7 @@ describe("rungate upgrade", () => {
     expect(sh(m.root, "log", "-1", "--format=%B", branch)).not.toContain("package-lock.json");
   });
 
-  test("SC-2859: a mirror already at the version is not named by the commit", async () => {
+  test("#4942: a mirror already at the version is not named by the commit", async () => {
     const m = consumer({ lock: mirror().replaceAll("0.8.50", "0.8.54") });
     const r = await run(m.root, "0.8.54");
     expect(r.code).toBe(0);
