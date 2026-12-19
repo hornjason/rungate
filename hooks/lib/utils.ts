@@ -790,7 +790,7 @@ function runsItsArguments(words: ShellWord[], src: string): boolean {
 const PLAIN_READ_SUBST = /\$\((?:cat|head|tail|wc|date|pwd|basename|dirname)(?: +[\w.\/~+%:=,@-]+)*\)/g;
 
 /** A redirect to a file other than /dev/null, or a `tee`: the line writes a file. */
-const LINE_WRITES = /(?:^|[^>&\d])\d*>>?[ \t]*(?![ \t&]|\/dev\/null)\S|\btee\b/;
+const LINE_WRITES = /(?:^|[^>&\d]|&(?=>))\d*>>?[ \t]*(?![ \t&]|\/dev\/null)\S|\btee\b/;
 
 /** An argument that holds no expansion but a plain read, and no `gh` or `issue` word a script could run (`eval "$1"`). */
 function inertArgument(w: ShellWord, src: string): boolean {
@@ -1457,7 +1457,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   // The early return holds only for a file no tool finds by itself: an absolute path whose name is no convention name or dotfile,
   // and whose folder no other statement names (`make -C dir`). Any other file falls through to the plain-readers line below.
   const dirs = new Set(targets.map(t => posix.dirname(t)));
-  const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => dirs.has(w.text.replace(/\/+$/, "") || "/")));
+  const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => { const x = w.text.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~"); return /[$`]/.test(x) || dirs.has(normPath(x).replace(/\/+$/, "") || "/"); }));
   const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
   if (absolute && !foundByItself && !folderNamed && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
