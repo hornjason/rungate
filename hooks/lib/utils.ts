@@ -2044,11 +2044,12 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
       const body = lines.slice(next, end).join("\n");
       const stageText = line.slice(op.stage, op.start);
-      const written = op.quoted ? body : unquotedBodyText(body, lines.slice(0, n).concat(line.slice(0, op.stage)).join("\n"), stageText);
-      const consumer = written !== null && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(stageText) && piped.every(dataConsumerStage);
+      const written = op.quoted ? body : unquotedBodyText(body, lines.slice(0, n).concat(line.slice(0, op.stage)).join("\n"), [stageText, ...piped].join(" | "));
+      const shape = !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(stageText) && piped.every(dataConsumerStage);
+      const consumer = shape && written !== null;
       if (consumer && !bodySpellsClose(body) && !bodySpellsClose(written)) cuts.push(op);
       else {
-        if (consumer) spelled = true;
+        if (shape && (written === null ? bodySpellsClose(body) : true)) spelled = true;
         kept.push(...lines.slice(next, end + 1));
       }
       next = end + 1;

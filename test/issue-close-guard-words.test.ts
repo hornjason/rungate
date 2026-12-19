@@ -1430,6 +1430,9 @@ describe("#4876: an unquoted heredoc to a data sink whose body builds no command
     ["plain-body clause: a glob program word beside a date expansion", nb(`T=$(date -u +%H); cat > f <<EOF\n# $T\n/u*/*/g? issue close 5\nEOF\nbash f`)],
     ["interpreter sink: python builds the close", `python3 <<EOF\nimport os\nos.system(chr(103)+"h issue close 5")\nEOF`],
     ["interpreter sink: perl with a braced hex escape", String.raw`perl <<EOF` + "\n" + String.raw`system("\x{67}h issue close 5")` + "\nEOF"],
+    // Review round 2: the interpreter may sit on a piped stage, and an interpreter sink must still see a close spelled across lines.
+    ["piped interpreter clause: an unquoted body piped into python builds the close", `cat <<EOF | python3\nimport os\nos.system(chr(103)+"h issue close 5")\nEOF`],
+    ["interpreter sink spelling: a close spelled across a backslash-newline reaches the spelled refusal", String.raw`python3 <<EOF` + "\nimport os\nos.system(\"g\\\nh issue close 5\")\nEOF"],
     ["exported-name clause: PATH set before a date substitution", nb(`PATH=/tmp/evil:/usr/bin; cat > f <<EOF\n# $(date)\nEOF\necho ok`)],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
