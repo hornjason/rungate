@@ -2,7 +2,7 @@
 doc-type: reference
 governs: the notes list an AI-review reply of Noted appends to — edge cases answered and not acted on
 status: active
-updated: 2026-12-16
+updated: 2026-12-19
 ---
 
 # Review notes
