@@ -147,7 +147,7 @@ describe("4: runway and own, by the filing prep's mark", () => {
 
 describe("5: a split wins over a Follow-ups shape, and reads no comments", () => {
   test("the lead's split shape wins; the stub's call log shows no comments call", () => {
-    const text = body("out-of-pr-diff", `${RULING} I split this out of PR #${B + 5}, from the \`## Follow-ups\` draft in that PR's body.`);
+    const text = body("out-of-pr-diff", `${RULING} I split this out of PR #${B + 5}, from the \`## Follow-ups\` draft in that PR's body. PR #${B + 5}'s Follow-ups name this gap.`);
     const r = run([issue(B + 101, "t", text)], () => marked);
     expect(readOrigin({ title: "t", body: text })).toEqual({ kind: "split", pr: B + 5 });
     expect(r.out.join("\n")).toContain("follow-ups by origin: split 1, runway 0, own 0, misread 0, unattributed 0");
