@@ -694,3 +694,61 @@ describe("#4901: the tree", () => {
     expect(layeringViolations(fixtureTree({ "test/i.test.ts": src.replace(/^.*\n/, "") }), "test/i.test.ts", BUNFIG_MS)).toHaveLength(1);
   });
 });
+
+describe("#4911: the three precision refinements", () => {
+  const read = (src: string) => layeringViolations(fixtureTree({ "test/m.test.ts": src }), "test/m.test.ts", BUNFIG_MS);
+  const probe = (timeout: string) => `  spawnSync("a", [], { timeout: ${timeout} });`;
+
+  test("(a) fixing one baselined bound and adding a same-text one in another test is fresh, whatever the line churn", () => {
+    const before = [`test("one", () => {`, probe("9_000"), `});`].join("\n");
+    const after = [
+      `test("one", () => {`, probe("9_000"), `}, 20_000);`,
+      `test("two", () => {`, probe("9_000"), `});`,
+    ].join("\n");
+    const baseline = read(before).map((v) => v.key);
+    expect(baseline).toHaveLength(1);
+    const now = read(after);
+    expect(unbaselined(now, baseline).map((v) => v.at)).toEqual(["test/m.test.ts:5"]);
+    expect(staleKeys(now, baseline)).toEqual(baseline);
+    // the same debt after an edit above it reads as the same debt
+    expect(read(`// a\n// b\n// c\n${before}`).map((v) => v.key)).toEqual(baseline);
+    expect(baseline[0]).not.toMatch(/:\d+/);
+  });
+
+  test("(b) a helper's bound is judged against the test that calls it: larger than the file default passes, smaller is named", () => {
+    const helper = [`function probe() {`, `  return spawnSync("gh", [], { timeout: 15_000 });`, `}`].join("\n");
+    // the file default is bunfig's 5_000, below the bound, but the only caller holds 60_000
+    expect(read([helper, `test("big", () => { probe(); }, 60_000);`].join("\n"))).toEqual([]);
+    // the file default is 60_000, above the bound, but the caller holds 10_000
+    const v = read([`setDefaultTimeout(60_000);`, helper, `test("small", () => { probe(); }, 10_000);`].join("\n"));
+    expect(v).toHaveLength(1);
+    expect(v[0].budgetMs).toBe(10_000);
+    expect(v[0].budgetFrom).toContain("line 5");
+    expect(v[0].key).toContain("probe");
+  });
+
+  test("(b) a helper reached through another helper is judged against the test at the end of the chain; one no test calls keeps the file default", () => {
+    const helper = [`function inner() {`, `  return spawnSync("gh", [], { timeout: 15_000 });`, `}`, `const outer = () => inner();`].join("\n");
+    expect(read([helper, `test("big", () => { outer(); }, 60_000);`].join("\n"))).toEqual([]);
+    expect(read([helper, `test("small", () => { outer(); }, 10_000);`].join("\n"))).toHaveLength(1);
+    expect(read([helper, `test("unrelated", () => {}, 60_000);`].join("\n"))).toHaveLength(1);
+  });
+
+  test("(c) a timeout inside a regex literal is not a bound, and a division or a real bound next to one still is read", () => {
+    const src = [
+      `const RE = /spawnSync\\(.*\\{ timeout: 9999 \\}/;`,
+      `test("x", () => {`,
+      `  expect(/timeout: 9999|"|'/.test(src)).toBe(true);`,
+      `  const half = 1000 / 2; const third = half / 3;`,
+      probe("15_000"),
+      `});`,
+    ].join("\n");
+    const v = read(src);
+    expect(v).toHaveLength(1);
+    expect(v[0].boundMs).toBe(15_000);
+    expect(maskSource("const r = /a timeout: 1 [/] b/g;").includes("timeout")).toBe(false);
+    expect(maskSource("const n = a / b; // timeout: 1 /").includes("timeout")).toBe(false);
+    expect(maskSource("return /x/.test(y)").includes("x")).toBe(false);
+    expect(maskSource("const n = (a) / b / c;")).toBe("const n = (a) / b / c;");
+  });
+});
