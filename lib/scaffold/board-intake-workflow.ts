@@ -81,6 +81,7 @@ export const BOARD_ID_COMMAND = "board-id";
 export { NO_BOARD_REFUSAL } from "./board-ready-workflow";
 import { buildBoardReadyGateScript, NO_BOARD_REFUSAL } from "./board-ready-workflow";
 import { UPDATE_BOT_LOGIN } from "../github";
+import { holdRunMarker } from "../hand-edits";
 
 /** The add step's `run:` body. Exported so a test executes THIS text. */
 export function buildBoardIntakeAddScript(version: string): string {
@@ -131,6 +132,78 @@ echo "projectId=\${project}" >> "\${GITHUB_OUTPUT}"
 `;
 }
 
+/**
+ * The step ahead of the add (#4870): which boards the issue already sits on.
+ * An add onto a board the issue was already on is no new write, and a marker
+ * for it would excuse an earlier add by someone else. It writes `read=true`
+ * with the board ids (an empty list is a real answer), or `read=false` for a
+ * failed read, a list cut short, or a node that is not an issue: never an
+ * empty list in their place. Exported so a test executes THIS text.
+ */
+export function buildBoardIntakeBeforeScript(): string {
+  return `set -euo pipefail
+if [ -z "\${GH_TOKEN}" ]; then
+  echo "::notice title=Board intake::RUNGATE_PROJECT_TOKEN is not set, so the boards this issue sits on were not read and no run marker follows the add."
+  echo "read=false" >> "\${GITHUB_OUTPUT}"
+  exit 0
+fi
+# The filter prints "ok:<ids>" only when every board came back and the node is
+# an issue; anything else is UNREAD, which is not the same as no boards.
+reading=$(gh api graphql -f id="\${CONTENT_ID}" -f query='
+  query($id: ID!) {
+    node(id: $id) {
+      __typename
+      ... on Issue { projectItems(first: 50) { totalCount nodes { project { id } } } }
+    }
+  }' --jq 'if .data.node.__typename == "Issue" and (.data.node.projectItems.nodes | length) == .data.node.projectItems.totalCount then "ok:" + ([.data.node.projectItems.nodes[].project.id] | join(",")) else "UNREAD" end' 2>/dev/null) || reading="UNREAD"
+case "\${reading}" in
+  ok:*)
+    echo "read=true" >> "\${GITHUB_OUTPUT}"
+    echo "boards=\${reading#ok:}" >> "\${GITHUB_OUTPUT}"
+    ;;
+  *)
+    echo "::notice title=Board intake::the boards this issue sits on could not be read, so no run marker follows the add."
+    echo "read=false" >> "\${GITHUB_OUTPUT}"
+    ;;
+esac
+`;
+}
+
+/**
+ * The step after the add (#4870): leave the run marker the hand-edit reading
+ * accepts for the add (`lib/hand-edits.ts`, `MARKER_EXCUSABLE_KINDS`). Signed
+ * by the workflow's own token, never the board credential: a person cannot
+ * sign as the Bot `github-actions`, and rungate-bot's own marker excuses
+ * nothing. Posts only when the before step read the boards and this one was
+ * not among them. A refused post is red and names the write the reading will
+ * count; the item stays on the board. Exported so a test executes THIS text.
+ */
+export function buildBoardIntakeMarkerScript(): string {
+  const marker = holdRunMarker("\${RUN_ID}", [ADDED_TO_PROJECT]);
+  return `set -euo pipefail
+case "\${RUN_ID}" in ''|*[!0-9]*) echo "::error title=Board intake::RUN_ID is not a number, so no run marker was posted." >&2; exit 1;; esac
+case "\${ISSUE}" in ''|*[!0-9]*) echo "::error title=Board intake::the issue number is not a number, so no run marker was posted." >&2; exit 1;; esac
+if [ "\${READ_BEFORE}" != "true" ]; then
+  echo "::notice title=Board intake::the boards this issue sat on were not read before the add, so no run marker was posted and the add reads as a hand edit."
+  exit 0
+fi
+case ",\${BOARDS_BEFORE}," in
+  *",\${PROJECT_ID},"*)
+    echo "::notice title=Board intake::the issue was already on this board, so the add is no new write and no run marker was posted."
+    exit 0
+    ;;
+esac
+body="${marker}"
+if ! gh api "repos/\${REPO}/issues/\${ISSUE}/comments" -f "body=\${body}" > /dev/null; then
+  echo "::error title=Board intake::the run marker was refused, so '${ADDED_TO_PROJECT} on #\${ISSUE}' will read as a hand edit. The item is on the board." >&2
+  exit 1
+fi
+`;
+}
+
+/** The write kind the marker names; the hand-edit reading's spelling (`lib/hand-edits.ts`). */
+const ADDED_TO_PROJECT = "added to project";
+
 /** The CLI command the move step runs (#2193, #2183). */
 export const BOARD_INTAKE_MOVE_COMMAND = "board-intake-move";
 
@@ -179,6 +252,10 @@ export function buildBoardIntakeWorkflow(opts: BoardIntakeWorkflowOptions): stri
 # names no project id or URL: \`rungate ${BOARD_ID_COMMAND}\` reads board.id from the
 # default branch's config, and the add uses that node id.
 #
+# On an issue it also leaves a run marker after a new add (#4870): the add is
+# signed by the board credential, and the hand-edit reading counts it as a hand
+# edit unless a comment signed by this workflow's own token accounts for it.
+#
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
 # board, which GITHUB_TOKEN cannot. Without it, or without board.id, the run
 # is an UNMEASURED annotation, not a red run.
@@ -192,6 +269,8 @@ on:
 
 permissions:
   contents: read
+  # Only to leave the run marker (#4870): a comment on the issue that was added.
+  issues: write
 
 jobs:
   ${BOARD_INTAKE_JOB}:
@@ -221,6 +300,16 @@ ${indent(buildBoardReadyGateScript(), "          ")}
         with:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}
+      # Which boards an issue already sits on, read before the add (#4870), so the
+      # run marker after it is left only for an add that is new.
+      - id: before
+        name: Which boards is the issue on already?
+        if: steps.gate.outputs.trusted == 'true' && github.event_name == 'issues'
+        env:
+          GH_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          CONTENT_ID: \${{ github.event.issue.node_id }}
+        run: |
+${indent(buildBoardIntakeBeforeScript(), "          ")}
       - id: add
         name: Add the issue or pull request to the board
         if: steps.gate.outputs.trusted == 'true'
@@ -230,6 +319,22 @@ ${opts.setupBunEnv}
           AUTHOR_LOGIN: \${{ github.event.issue.user.login || github.event.pull_request.user.login }}
         run: |
 ${indent(buildBoardIntakeAddScript(opts.version), "          ")}
+      # The run marker for the add (#4870): the add is signed by the board
+      # credential (rungate-bot), which the hand-edit reading counts as a hand
+      # edit unless a marker from this run, signed by the workflow's own token,
+      # accounts for it. Issues only: the reading reads issues.
+      - name: Leave the run marker for the add
+        if: steps.gate.outputs.trusted == 'true' && github.event_name == 'issues' && steps.add.outputs.itemId != ''
+        env:
+          GH_TOKEN: \${{ github.token }}
+          REPO: \${{ github.repository }}
+          ISSUE: \${{ github.event.issue.number }}
+          RUN_ID: \${{ github.run_id }}
+          READ_BEFORE: \${{ steps.before.outputs.read }}
+          BOARDS_BEFORE: \${{ steps.before.outputs.boards }}
+          PROJECT_ID: \${{ steps.add.outputs.projectId }}
+        run: |
+${indent(buildBoardIntakeMarkerScript(), "          ")}
       # Only the opened -> In review edge; merged and closed stay with GitHub's
       # built-in workflows, so each transition has one decider. Not a draft:
       # a draft in \`In review\` says somebody is waiting on a reader when nobody is.
