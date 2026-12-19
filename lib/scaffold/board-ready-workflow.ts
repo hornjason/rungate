@@ -36,15 +36,16 @@
  *   `BOARD_PROJECT_TOKEN` (BR-13).** An absent secret is the empty string
  *   with no error, so a wrong name made the gate authorise nothing and go
  *   green (run `41950972882`).
- * - **One run at a time, never cancelling the running one.** Occupancy is
- *   read once and written later, so two overlapping runs over-fill Ready.
- *   The group is on the fill JOB, which a refused run never starts (#4883), so
- *   a run the gate refuses takes no pending place. A group keeps one pending
- *   run and a newer one replaces it: that loses nothing for a top-up, which is a
- *   pure function of live state, and loses the arguments of a `closed` or
- *   `assigned` run, so those two key on their event and issue
- *   (`BOARD_READY_CONCURRENCY_GROUP`). That keyed run is serialised only with
- *   its own kind on its own issue.
+ * - **One run at a time in a group, never cancelling the running one.**
+ *   Occupancy is read once and written later, so two overlapping runs
+ *   over-fill Ready. The group is on the fill JOB, which a refused run never
+ *   starts (#4883), so a run the gate refuses takes no pending place. A group
+ *   keeps one pending run and a newer one replaces it: that loses nothing for a
+ *   top-up, which is a pure function of live state, and loses the arguments of a
+ *   `closed` or `assigned` run, so those two key on their event and issue
+ *   (`BOARD_READY_CONCURRENCY_GROUP`). The price: a keyed run is serialised only
+ *   with its own kind on its own issue, so it can overlap a shared-group run and
+ *   over-fill Ready by up to one cap.
  * - **It leaves the run marker `board-hold.yml` leaves (#4867).** Its writes are
  *   signed by the board credential, `rungate-bot`, and the hand-edit reading
  *   counts such a write as a hand edit unless a marker from this run accounts
@@ -273,11 +274,12 @@ ${indent(buildBoardReadyGateScript(), "          ")}
     needs: ${BOARD_READY_GATE_JOB}
     # A refused run is skipped here, so it never reaches the group below.
     if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'
-    # One run at a time: occupancy is read once and written later, so overlapping
-    # runs over-fill Ready. Never cancel the running one — it can be mid-write.
-    # A group holds one pending run and a newer one replaces it. A run that names
-    # its event (a close, an assignment) keys on that event and that issue, so a
-    # later run of another kind cannot replace it (#4883).
+    # Runs in one group go one at a time, and the running one is never cancelled:
+    # occupancy is read once and written later, so overlapping runs over-fill Ready.
+    # A group holds one pending run and a newer one replaces it. A close or an
+    # assignment carries its issue in its arguments, so it keys on that event and
+    # issue and a later run of another kind cannot replace it. That keyed run can
+    # overlap a run in the shared group and over-fill Ready by up to one cap (#4883).
     concurrency:
       group: ${BOARD_READY_CONCURRENCY_GROUP}
       cancel-in-progress: false

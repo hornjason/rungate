@@ -81,11 +81,12 @@ jobs:
     needs: may-move-the-board
     # A refused run is skipped here, so it never reaches the group below.
     if: needs.may-move-the-board.outputs.trusted == 'true'
-    # One run at a time: occupancy is read once and written later, so overlapping
-    # runs over-fill Ready. Never cancel the running one — it can be mid-write.
-    # A group holds one pending run and a newer one replaces it. A run that names
-    # its event (a close, an assignment) keys on that event and that issue, so a
-    # later run of another kind cannot replace it (#4883).
+    # Runs in one group go one at a time, and the running one is never cancelled:
+    # occupancy is read once and written later, so overlapping runs over-fill Ready.
+    # A group holds one pending run and a newer one replaces it. A close or an
+    # assignment carries its issue in its arguments, so it keys on that event and
+    # issue and a later run of another kind cannot replace it. That keyed run can
+    # overlap a run in the shared group and over-fill Ready by up to one cap (#4883).
     concurrency:
       group: ${{ github.event_name == 'issues' && contains(fromJSON('["closed","assigned"]'), github.event.action) && format('board-ready-{0}-{1}', github.event.action, github.event.issue.number) || github.event_name == 'workflow_dispatch' && inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue) || 'board-ready' }}
       cancel-in-progress: false

@@ -1822,6 +1822,32 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
       expect(group).toContain("format('board-ready-{0}-{1}', github.event.action, github.event.issue.number)");
       expect(group).toContain("inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue)");
       expect(group, "every other run shares the `board-ready` group").toMatch(/\|\| 'board-ready' \}\}$/);
+      // Evaluate the expression, not just read it: a swapped `&&`/`||` or `{0}`/`{1}`
+      // keeps every fragment above and changes the group.
+      const js = group.replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+      const groupOf = new Function("github", "inputs", "contains", "fromJSON", "format", `return ${js};`) as (
+        ...a: unknown[]
+      ) => string;
+      const evalGroup = (github: object, inputs: object = {}) =>
+        groupOf(
+          github,
+          inputs,
+          (arr: unknown[], x: unknown) => arr.includes(x),
+          JSON.parse,
+          (f: string, ...a: unknown[]) => f.replace(/\{(\d)\}/g, (_m, i) => String(a[Number(i)])),
+        );
+      const issues = (action: string, number: number) => ({ event_name: "issues", event: { action, issue: { number } } });
+      expect(evalGroup(issues("closed", 10))).toBe("board-ready-closed-10");
+      expect(evalGroup(issues("assigned", 11))).toBe("board-ready-assigned-11");
+      expect(evalGroup(issues("closed", 12))).not.toBe(evalGroup(issues("closed", 10)));
+      for (const action of ["opened", "reopened", "labeled", "unassigned", "edited", "milestoned"]) {
+        expect(evalGroup(issues(action, 10)), `${action} shares the group`).toBe("board-ready");
+      }
+      expect(evalGroup({ event_name: "milestone", event: { action: "edited" } })).toBe("board-ready");
+      expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode: "closed", issue: "7" })).toBe(
+        "board-ready-closed-7",
+      );
+      expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode: "top-up", issue: "" })).toBe("board-ready");
     }
   });
 
@@ -1829,8 +1855,15 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
   // For a closed or assigned run that is false, and the comment says what is true.
   test("BR-91: the generator says a keyed run is serialised only with its own kind", () => {
     const src = readFileSync(join(ROOT, "lib/scaffold/board-ready-workflow.ts"), "utf-8");
-    expect(src).not.toMatch(/so a dropped PENDING run\s*\n \*\s+loses nothing\./);
-    expect(src).toContain("serialised only with");
+    // The header comment, not the constant's own doc (which also says it).
+    const header = src.slice(0, src.indexOf("export const BOARD_READY_WORKFLOW_FILE"));
+    expect(header).not.toMatch(/so a dropped PENDING run\s*\n \*\s+loses nothing\./);
+    expect(header).toContain("serialised only");
+    expect(header).toContain("over-fill Ready by up to one cap");
+    // And the comment the consumer's generated file carries.
+    const ymlRaw = readFileSync(join(ROOT, ".github/workflows/board-ready.yml"), "utf-8");
+    expect(ymlRaw).toContain("over-fill Ready by up to one cap");
+    expect(ymlRaw).not.toContain("# One run at a time:");
   });
 
   // #4883 claim 3: a consumer copy from before the move carries the group at the
@@ -1880,6 +1913,14 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
     // A consumer who named `concurrency` in ci.workflowOverrides keeps their block.
     const claimed = mergeManagedWorkflow(consumerCopy, generated, ["concurrency"]);
     expect(claimed).toMatch(/^concurrency:/m);
+    // The consumer's intro comment goes with the block it introduced.
+    expect(merged).not.toContain("# One run at a time: occupancy is read once and written later.");
+    // A block the harness did not write (another group, or cancelling) is the consumer's, and stays.
+    for (const own of ["  group: my-own-group\n  cancel-in-progress: false", "  group: board-ready\n  cancel-in-progress: true"]) {
+      const theirs = consumerCopy.replace("  group: board-ready\n  cancel-in-progress: false", own);
+      expect(theirs, "the fixture did not change").not.toBe(consumerCopy);
+      expect(mergeManagedWorkflow(theirs, generated), `a consumer block ${own} was withdrawn`).toMatch(/^concurrency:/m);
+    }
   });
 
   // ai-review round 1 of #1846, and it was right. Occupancy is read ONCE per

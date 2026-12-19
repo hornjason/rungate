@@ -1065,7 +1065,15 @@ export function mergeManagedWorkflowRecording(
 
   const ordered: string[] = [];
   for (const section of b) {
-    if (groupMovedIntoJobs && section.key === "concurrency") {
+    // Only the block the harness itself wrote: a consumer's own group name or
+    // `cancel-in-progress: true` is theirs and stays (it is not ours to revoke).
+    if (
+      groupMovedIntoJobs &&
+      section.key === "concurrency" &&
+      section.lines.some(l => l.trim() === "group: board-ready") &&
+      section.lines.some(l => l.trim() === "cancel-in-progress: false") &&
+      !section.lines.some(l => l.trim() === "cancel-in-progress: true")
+    ) {
       revoked.push({
         section: "concurrency",
         key: "group",
