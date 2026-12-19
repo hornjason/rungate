@@ -22,7 +22,7 @@ import { spawnSync } from "child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_REFUSES, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { GOAL_PREDICTED_RULE_NAME, PRE_PR_EVIDENCE_PREFIX, PRE_PR_RULE_CRITERIA, PRE_PR_REVIEW_REFUSES, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 
 const A1 = "CRC-A1";
 const A2 = "CRC-A2";
@@ -388,6 +388,152 @@ console.log(JSON.stringify({ refusals: prePrEvidenceRefusals(pr).length, violati
       // Off: the same body is annotated twice (A1 and A2) and refused never.
       expect(JSON.parse(r.stdout)).toEqual({ refusals: 0, violations: 2 });
       expect(refusals({ body: BARE })).toHaveLength(1);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#4940: a pull request closing a `Source: goal` card carries a `Predicted:` line", () => {
+  const G = GOAL_PREDICTED_RULE_NAME;
+  const PREDICTED = "Predicted: rounds at 3 or later move from about 23 a week to about 10, read over the 7 days after merge.";
+  // The body of PR #4932 (closes #4930) as merged: every section, and no `Predicted:` line.
+  const PR_4932 = [
+    "Fixes #4930",
+    "",
+    "Serves no criterion: it is lane goal 2's review-rounds reading (rounds per merged PR, follow-up share).",
+    "",
+    "## What changed",
+    "",
+    "- `lib/scaffold/ai-review-step.ts`: new `AI_REVIEW_COMPLETE_THE_CLASS_SECTION`, printed right after `AI_REVIEW_ROOT_CAUSE_SECTION`.",
+    "",
+    "## Proof",
+    "",
+    `${FENCE}`,
+    "$ bun test",
+    " 9476 pass",
+    `${FENCE}`,
+    REVIEWED,
+    "## Follow-ups",
+    "",
+    "- None.",
+    "",
+  ].join("\n");
+  // The card #4930 as filed: a `Source: goal` line, and the line to copy.
+  const CARD_4930 = `Source: goal (lane goal 2, PRs merge in 1 or 2 review rounds)\n\nClaim 3: a bad ship is stopped.\n\n${PREDICTED}\n`;
+  const CARD_4903 = "Source: goal (lane goal 2)\n\nClaim 3: a bad ship is stopped.\n";
+  const MILESTONE = "Source: milestone (Engine Phase 12)\n\nPredicted: not read from a non-goal card is irrelevant.\n";
+  const goalRefusals = (over: Partial<PrePrEvidenceInput>) => prePrEvidenceRefusals(input(over)).filter(r => r.includes(G));
+
+  test("PR #4932's real body, closing #4930's card, is refused, and the refusal says to copy the card's line", () => {
+    const r = goalRefusals({ body: PR_4932, closedIssues: [{ number: 4930, body: CARD_4930 }] });
+    expect(r).toHaveLength(1);
+    expect(r[0]!.startsWith(`${PRE_PR_EVIDENCE_PREFIX} ${G} not shown:`)).toBe(true);
+    expect(r[0]).toContain("#4930");
+    expect(r[0]).toContain("Copy the card's `Predicted:` line");
+    expect(prePrEvidenceViolations(input({ body: PR_4932, closedIssues: [{ number: 4930, body: CARD_4930 }] }))).toContain(r[0]!);
+  });
+
+  test("the same body with the card's line copied in passes, as a paragraph, a list item, in bold or after a CRLF edit", () => {
+    const closedIssues = [{ number: 4930, body: CARD_4930 }];
+    for (const line of [PREDICTED, `- ${PREDICTED}`, `**Predicted:** rounds move from 23 to 10`, `Serves no criterion: x\n${PREDICTED}`]) {
+      const body = PR_4932.replace("## What changed", `${line}\n\n## What changed`);
+      expect(goalRefusals({ body, closedIssues }), line).toEqual([]);
+      expect(goalRefusals({ body: body.replace(/\n/g, "\r\n"), closedIssues }), line).toEqual([]);
+    }
+  });
+
+  test("a goal card whose Source line is bold, a list item or quoted is read as a goal card", () => {
+    for (const source of ["**Source:** goal (lane goal 2)", "**Source: goal**", "- Source: goal", "* **Source:** goal", "> Source: goal", "__Source:__ goal"]) {
+      const closedIssues = [{ number: 4930, body: `${source}\n\nClaim 3: x.\n` }];
+      expect(goalRefusals({ body: PR_4932, closedIssues }), source).toHaveLength(1);
+    }
+  });
+
+  test("a card with no prediction (#4903's) is refused too, and the refusal says to write one", () => {
+    const r = goalRefusals({ body: PR_4932, closedIssues: [{ number: 4903, body: CARD_4903 }] });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain("write one");
+  });
+
+  test("a `Predicted:` that is not a line of what a reader sees does not count: in a comment, a fence, or mid-sentence", () => {
+    const closedIssues = [{ number: 4930, body: CARD_4930 }];
+    const hidden = ["Predicted:", "**Predicted:**", `<!-- ${PREDICTED} -->`, `${FENCE}\n${PREDICTED}\n${FENCE}`, `I wrote Predicted: it later.`, `## Predicted: heading text`];
+    for (const h of hidden) {
+      const body = PR_4932.replace("## What changed", `${h}\n\n## What changed`);
+      expect(goalRefusals({ body, closedIssues }), h).toHaveLength(1);
+    }
+  });
+
+  test("a PR closing no goal card reads as it does today: milestone, friction or no issue, with or without the line", () => {
+    for (const closedIssues of [
+      [{ number: 9, body: MILESTONE }],
+      [{ number: 9, body: "Source: worker friction (nuc-w1)\n" }],
+      [{ number: 9, body: "Source: goals are not a source\n" }],
+      [{ number: 9, body: "A body that mentions Source: goal mid-line only.\n" }],
+      [],
+      undefined,
+    ]) {
+      expect(goalRefusals({ body: PR_4932, closedIssues }), JSON.stringify(closedIssues)).toEqual([]);
+    }
+    expect(prePrEvidenceRefusals(input({ body: SHOWN, closedIssues: [{ number: 9, body: MILESTONE }] }))).toEqual([]);
+  });
+
+  test("one goal card among several closed issues is enough, and a CRLF card is read", () => {
+    const closedIssues = [{ number: 9, body: MILESTONE }, { number: 4930, body: CARD_4930.replace(/\n/g, "\r\n") }];
+    expect(goalRefusals({ body: PR_4932, closedIssues })).toHaveLength(1);
+  });
+
+  test("whoever owes no evidence is not refused here either, and an unread docs/adr/ list is annotated only", () => {
+    const closedIssues = [{ number: 4930, body: CARD_4930 }];
+    expect(goalRefusals({ body: PR_4932, closedIssues, changedPaths: ["project-state.json"] })).toEqual([]);
+    expect(goalRefusals({ body: PR_4932, closedIssues, changedPaths: ["package.json"], author: RENOVATE })).toEqual([]);
+    const adr = ["docs/adr/ADR-901-a-fixture.md"];
+    expect(goalRefusals({ body: PR_4932, closedIssues, changedPaths: adr, filesTotal: 101 })).toEqual([]);
+  });
+
+  test("an issue body that could not be read refuses with that reason, never passes", () => {
+    const r = goalRefusals({ body: PR_4932, closedIssues: [{ number: 4930, body: null }] });
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain("#4930 could not be read");
+    expect(r[0]).toContain("UNMEASURED");
+    // Even with the line shown: an unread body is not a card that owes nothing.
+    const withLine = PR_4932.replace("## What changed", `${PREDICTED}\n\n## What changed`);
+    expect(goalRefusals({ body: withLine, closedIssues: [{ number: 4930, body: null }] })).toHaveLength(1);
+  });
+
+  test("the rule is a name no criterion reads: the recorder's list holds the CRC ids and not it", () => {
+    expect(PRE_PR_RULE_CRITERIA).toEqual([A1, A2]);
+  });
+
+  test("dropped from RULES, the same body passes: the rule is listed once and the refusal comes from it (mutant)", () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "pre-pr-evidence.ts"), "utf-8");
+    const entry = "\n  GOAL_PREDICTED_RULE,\n];";
+    expect(src.split(entry).length - 1).toBe(1);
+    const dir = mkdtempSync(join(tmpdir(), "rungate-pre-pr-goal-"));
+    try {
+      const relative = /from "\.\/closing-reference-audit"/;
+      expect(relative.test(src)).toBe(true);
+      const abs = `from ${JSON.stringify(join(import.meta.dir, "..", "lib", "closing-reference-audit.ts"))}`;
+      const run = (name: string, source: string) => {
+        const file = join(dir, `${name}.ts`);
+        writeFileSync(file, source.replace(relative, abs));
+        const probeFile = join(dir, `${name}-probe.ts`);
+        writeFileSync(
+          probeFile,
+          `import { prePrEvidenceRefusals } from ${JSON.stringify(file)};
+const pr = { body: ${JSON.stringify(PR_4932)}, changedPaths: ["lib/x.ts"], author: { login: "a-person", __typename: "User" }, testCommand: "bun test", filesTotal: 1,
+  closedIssues: [{ number: 4930, body: ${JSON.stringify(CARD_4930)} }] };
+console.log(JSON.stringify(prePrEvidenceRefusals(pr).length));`,
+        );
+        const r = spawnSync(process.execPath, [probeFile], { encoding: "utf-8" });
+        expect(r.status, r.stderr).toBe(0);
+        return JSON.parse(r.stdout) as number;
+      };
+      expect(run("real", src)).toBe(1);
+      const mutant = src.replace(entry, "\n];");
+      expect(/from "\.\.?\//.test(mutant.replace(relative, abs))).toBe(false);
+      expect(run("mutant", mutant)).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
