@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4935-nuc-w411",
+      "paths": [
+        "test/preload-live-login.ts",
+        "test/preload-live-login.test.ts"
+      ],
+      "issue": 4935
+    }
+  ]
+}
