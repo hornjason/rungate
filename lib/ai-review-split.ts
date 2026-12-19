@@ -584,6 +584,10 @@ export function splitDemotionFromThreads(
     if (mine.length === 0) {
       return { demote: false, reason: `no thread carries this finding's key alone${shared}`, splitReplied };
     }
+    // #4903: a segment that names this finding's digest, on an issue that would hold it, but quotes no file:line of
+    // its own (and whose body does not either) demotes nothing; say so, so the silence ends. A later segment never
+    // borrows an earlier one's line ("at the same line"): prose is named, not parsed (P-072).
+    const unquoted: string[] = [];
     for (const { thread, byId, byCheck, byDigest, byDigestCheck } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
@@ -594,7 +598,13 @@ export function splitDemotionFromThreads(
         // so either may carry the finding's file:line. Same account wrote both.
         const bodyQuotes = quotesFileLine(issue.body, f.file, f.line);
         const replyQuotes = (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, f.line as number));
-        if (!bodyQuotes && !replyQuotes) continue;
+        if (!bodyQuotes && !replyQuotes) {
+          const digest = byDigest ?? byDigestCheck;
+          if (digest !== undefined) {
+            unquoted.push(`thread ${thread.id ?? "(unnamed)"}: the reply segment naming digest ${digest} for #${n} names no ${f.file}:${f.line} of its own, and #${n}'s body does not quote it, so this finding stays blocking (write one finding per reply, each naming its file:line)`);
+          }
+          continue;
+        }
         const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
         return {
           demote: true,
@@ -604,7 +614,7 @@ export function splitDemotionFromThreads(
     }
     return {
       demote: false,
-      reason: `no pipeline-account \`split to #N\` reply names an open issue that quotes this file:line${shared}`,
+      reason: `no pipeline-account \`split to #N\` reply names an open issue that quotes this file:line${unquoted.length === 0 ? "" : `; ${unquoted.join("; ")}`}${shared}`,
       splitReplied,
     };
   };

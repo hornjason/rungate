@@ -1377,3 +1377,60 @@ describe("#4680: the reply for a thread posted on another file than its key's na
     expect(gateWith(bare.finding).demote).toBe(false);
   });
 });
+
+describe("#4903: a split segment naming a digest the thread holds, with no file:line of its own, says why it demotes nothing", () => {
+  // fleetglass PR #1908, review comment 4986918883: one reply split two findings of one thread, the second "at the same line".
+  const LINE_TEXT = "const brief = readBrief();";
+  const lineText = () => LINE_TEXT;
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const two = ["fix at the consumer not the producer", "a handoff names no push target"].map(summary => finding({ summary, [F.defectClass]: `class-${summary.length}` }));
+  const keyOf = (f: Record<string, unknown>) => carryKey(f, LINE_TEXT) as string;
+  const digest = (i: number) => findingId(keyOf(two[i]!));
+  const issues = { "1955": { state: "open", author: ACCOUNT, body: "the pagination split, no line quoted" } };
+  const thread = (body: string): string =>
+    JSON.stringify([
+      {
+        id: "T9",
+        isResolved: false,
+        body: two.map(f => threadBody(f, keyOf(f))).join("\n\n---\n\n"),
+        replies: [{ bot: false, login: ACCOUNT, body }],
+        issues,
+      },
+    ]);
+  const read4903 = (text: string, raised: Record<string, unknown>) =>
+    readAiReviewFindings(payload(raised), undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, lineText));
+
+  const bothInOne = `Intentional: split to #1955 (finding ${"{0}"}) at ${FILE}:${LINE}, and split to #1955 (finding ${"{1}"}) at the same line`;
+  const body = bothInOne.replace("{0}", digest(0)).replace("{1}", digest(1));
+
+  test("PR #1908's two-digest body: the first demotes, the second blocks and the output names its thread, digest and reason", () => {
+    const text = thread(body);
+    expect(read4903(text, two[0]!).outcome).toBe("CLEAN");
+    const r = read4903(text, two[1]!);
+    expect(r.outcome).toBe("BLOCKED");
+    const out = r.detail.join("\n");
+    expect(out).toContain("thread T9");
+    expect(out).toContain(`digest ${digest(1)}`);
+    expect(out).toContain(`names no ${FILE}:${LINE} of its own`);
+    // the demoted one says nothing of the kind
+    expect(read4903(text, two[0]!).detail.join("\n")).not.toContain("of its own, and");
+  });
+
+  test("the 4987097168 shape: one digest, its own file:line, still demotes", () => {
+    const text = thread(`Intentional: split to #1955 (finding ${digest(1)}) at ${FILE}:${LINE}: ruled`);
+    expect(read4903(text, two[1]!).outcome).toBe("CLEAN");
+  });
+
+  test("a segment that names its own file:line gives no such line, and an issue body that quotes the line holds the finding", () => {
+    const own = `Intentional: split to #1955 (finding ${digest(0)}) at ${FILE}:${LINE}, split to #1955 (finding ${digest(1)}) at ${FILE}:${LINE}`;
+    expect(read4903(thread(own), two[1]!).outcome).toBe("CLEAN");
+    const quoted = JSON.parse(thread(body)) as Array<Record<string, unknown>>;
+    quoted[0]!.issues = { "1955": { ...issues["1955"], body: `${FILE}:${LINE}` } };
+    expect(read4903(JSON.stringify(quoted), two[1]!).outcome).toBe("CLEAN");
+  });
+
+  test("a digest the thread does not hold names nothing: no `names no file:line` line for a finding it is not about", () => {
+    const stray = thread(`Intentional: split to #1955 (finding ${"0".repeat(12)}) at the same line`);
+    expect(read4903(stray, two[1]!).detail.join("\n")).not.toContain("of its own, and");
+  });
+});
