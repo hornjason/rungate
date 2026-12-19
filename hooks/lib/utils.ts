@@ -1459,13 +1459,30 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   const dirs = new Set(targets.map(t => posix.dirname(t)));
   const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => { const x = w.text.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~"); return /[$`]/.test(x) || dirs.has(normPath(x).replace(/\/+$/, "") || "/"); }));
   const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
-  if (absolute && !foundByItself && !folderNamed && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
+  // #4871: a print whose literal text holds the letters of `gh issue close` may build one, so a file it wrote and a script was handed
+  // (`bash run.sh /tmp/d/x`), or a finder reads under a name no list holds (`Taskfile.yml`), is no data. A title print cannot spell one.
+  if (absolute && !foundByItself && !folderNamed && !printCouldSpellClose(s, ctx) && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   return ctx.all.every(o => {
     if (o === s) return true;
     const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
+}
+
+/**
+ * #4871: whether `s` is a print (`echo`, `printf`, `print`) or a search (`grep`, `rg`) whose literal words hold, between them, every letter of `gh issue close`
+ * (the letters `ghissueclose`, each as often as the phrase has it): `printf 'gh issue c%se 5' los` and `printf '%s %s' gh issue close`
+ * do, `printf '%s\n' 'title text'` does not. Text an expansion supplies is not read (`echo "exit $?"`), as before. A search is read by
+ * its pattern and operands (`grep 'gh issue close' t > Taskfile.yml`: its matches come from them); any other statement answers false.
+ */
+function printCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
+  const { words, head, at } = ctx.read(s);
+  if (!head || head.meta || head.quoted || !/^(?:echo|printf|print|grep|egrep|fgrep|rg)$/.test(head.text)) return false;
+  const letters = withoutRedirects(words.slice(at + 1)).map(w => w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ")).join("").toLowerCase();
+  const need: Record<string, number> = {};
+  for (const c of "ghissueclose") need[c] = (need[c] ?? 0) + 1;
+  return Object.entries(need).every(([c, n]) => letters.split(c).length - 1 >= n);
 }
 
 /** A file name a tool reads without being told (`make` reads Makefile, a shell its rc file, `bun test` a `*.test.ts`). */
