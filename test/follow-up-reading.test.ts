@@ -212,6 +212,11 @@ describe("4: an unmeasured pull request is in no round count", () => {
     expect("rounds" in cut).toBe(false);
   });
 
+  test("a cut-short list that shows the ledger is read: the ledger's place on the page is fixed (decided by default, #4877)", () => {
+    const shown = roundsOf(prNode(15, "2026-12-15T00:00:00Z", [ledgerOf([round(1), round(2)])], 130), true);
+    expect(shown).toEqual({ number: 15, rounds: 2 });
+  });
+
   test("a printed reading lists them UNMEASURED and counts only the measured", () => {
     const merged = [
       prNode(10, "2026-12-15T00:00:00Z", []),
