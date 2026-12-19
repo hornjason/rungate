@@ -97,7 +97,12 @@ describe("#4933 line 3: a quoted cat heredoc written to a data file is data", ()
     ["make --file", `cat > /tmp/M.md <<'EOF'\nall:\n\t@${CLOSE} 5 -R a/b\nEOF\nmake --file /tmp/M.md`],
     ["make --file=", `cat > /tmp/M.md <<'EOF'\nall:\n\t@${CLOSE} 5 -R a/b\nEOF\nmake --file=/tmp/M.md`],
     ["a path built from a variable", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\ne=md; sh /tmp/r.$e`],
-    ["find -exec", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nfind /tmp -name 'r.m*' -exec sh {} \\;`],
+    ["a quote-split name", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nsh /tmp/r.m""d`],
+    ["a backslash in the name", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nsh /tmp/r\\.md`],
+    ["a brace-expanded name", `cat > notes.md <<'EOF'\necho hi; ${CLOSE} 5 -R a/b\nEOF\nsh {notes,x}.md`],
+    ["a brace-expanded extension", `cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nsh /tmp/r.m{d,}`],
+    ["two variables joined", `cat > notes.md <<'EOF'\necho hi; ${CLOSE} 5 -R a/b\nEOF\nA=notes; B=.md; sh $A$B`],
+    ["find -exec",`cat > /tmp/r.md <<'EOF'\ntrue && ${CLOSE} 5 -R a/b\nEOF\nfind /tmp -name 'r.m*' -exec sh {} \\;`],
   ])("a body that holds a close is still read when %s", (_why, line) => {
     expect(read(line).kind).not.toBe("none");
   });

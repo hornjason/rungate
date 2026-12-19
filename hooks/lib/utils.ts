@@ -2263,6 +2263,9 @@ function writesOnlyDataFile(stage: string, rest: string, body: string, others: s
   for (const word of others.split(/[\s;&|()<>]+/)) {
     const bare = word.replace(/['"]/g, "");
     if (/^(?:find|xargs)$/.test(bare) || (/\$/.test(bare) && /[./]/.test(bare))) return false;
+    // A word the shell rewrites before it names a path (brace expansion, two variables joined) is a reader this
+    // function cannot see (#4933 review round 2).
+    if (/\{[^{}]*(?:,|\.\.)[^{}]*\}/.test(bare) || (bare.match(/\$/g) ?? []).length > 1) return false;
     if (/[*?[]/.test(bare)) {
       const last = bare.split("/").pop() ?? bare;
       if (/\[/.test(last) || last.split("*").length > 4) return false;
@@ -2270,17 +2273,21 @@ function writesOnlyDataFile(stage: string, rest: string, body: string, others: s
       if (new RegExp(`^${glob}$`).test(name)) return false;
     }
   }
-  let from = 0;
-  for (;;) {
-    const at = others.indexOf(name, from);
-    if (at < 0) break;
-    from = at + name.length;
-    let i = at;
-    while (i > 0 && /[\w.\/~+@%-]/.test(others[i - 1])) i--;
-    if (i > 0 && /['"]/.test(others[i - 1])) i--;
-    if (!/--body-file(?:[ \t]+|=)$/.test(others.slice(Math.max(0, i - 16), i))) return false;
-  }
-  return true;
+  // The shell drops quotes and backslashes before a word names a path: `r.m""d` and `no\tes.md` are the file. Look
+  // for the name in that spelling too, and treat a mention that is not a `--body-file` value as a reader.
+  const seen = (text: string) => {
+    let from = 0;
+    for (;;) {
+      const at = text.indexOf(name, from);
+      if (at < 0) return true;
+      from = at + name.length;
+      let i = at;
+      while (i > 0 && /[\w.\/~+@%-]/.test(text[i - 1])) i--;
+      if (i > 0 && /['"]/.test(text[i - 1])) i--;
+      if (!/--body-file(?:[ \t]+|=)$/.test(text.slice(Math.max(0, i - 16), i))) return false;
+    }
+  };
+  return seen(others) && seen(others.replace(/['"\\]/g, ""));
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
