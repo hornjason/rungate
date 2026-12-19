@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4922-nuc-w406",
+      "paths": [
+        "lib/review-notes-recovery.ts",
+        "scripts/ai-review-reply.ts",
+        "test/line-citation-ratchet.test.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 4922
+    }
+  ]
+}
