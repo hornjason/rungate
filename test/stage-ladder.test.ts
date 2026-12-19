@@ -1152,7 +1152,9 @@ describe("the live plan", () => {
     ).toEqual([]);
   }, LIVE_PLAN_WORST_CASE_MS);
 
-  test("the overall goal's command produces a VERDICT about the board, whichever verdict that is", () => {
+  // #4919: the goal's board read answers from the operator's gh login on a local run, so it runs only on
+  // a CI event or under the opt-in; otherwise bun reports the case as skipped, never as passed.
+  test.skipIf(localLoginSkip(process.env).skip)("the overall goal's command produces a VERDICT about the board, whichever verdict that is", () => {
     // **THIS CASE ASSERTED THE BOARD WAS CONFORMANT FOR ABOUT AN HOUR, AND
     // THAT WAS WRONG.** The history is worth keeping because the mistake
     // is the one the whole stage exists to stop.
@@ -1177,13 +1179,6 @@ describe("the live plan", () => {
     // owns is the CODE: that the command can still take a reading at all.
     // That is the regression #1718 fixed and the one worth guarding here.
     expect(doc.goal.verify.length, "the overall goal has no verify command").toBeGreaterThan(0);
-    // #4919: the goal's board read answers from the operator's gh login on a local run, so it
-    // runs only on a CI event or under the opt-in; otherwise it says so once and skips.
-    const loginSkip = localLoginSkip(process.env);
-    if (loginSkip.skip) {
-      console.log(loginSkip.why);
-      return;
-    }
     const g = runGoal(doc.goal.verify);
 
     // #1975: killed at the budget is a reading not taken, said with the
