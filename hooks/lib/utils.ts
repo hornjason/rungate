@@ -1932,6 +1932,11 @@ function heredocOps(line: string): HeredocOp[] | null {
 
 /** Does the body, read flat as another language's text, spell a close once quotes, `+`, commas and brackets are gone? */
 function bodySpellsClose(body: string): boolean {
+  const decoded = decodeShellEscapes(body);
+  return flatBodySpellsClose(body) || (decoded !== body && flatBodySpellsClose(decoded));
+}
+
+function flatBodySpellsClose(body: string): boolean {
   const flat = body.replace(/["'`\\+]/g, "").replace(/[^\w./:=-]+/g, " ");
   // `gh`, then `issue`, then `close`, each found after the last: a linear walk, where GH_CLOSE's lazy gaps
   // rescan a whole one-line body from every `gh` (a 20 KB runbook took 3.5 s).
@@ -1961,6 +1966,62 @@ function openSubstitution(prefix: string): boolean {
   return /`|[$<>]\(/.test(p);
 }
 
+/** A shell's escapes in a written body, decoded as the file's reader will: a backslash-newline pair joins, `\xNN`, `\NNN`, `\uNNNN` and `\UNNNNNNNN` are the character they name (#4876). */
+function decodeShellEscapes(body: string): string {
+  const chr = (code: number) => (code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : "");
+  return body
+    .replace(/\\\r?\n/g, "")
+    .replace(/\\x([0-9a-fA-F]{1,2})/g, (_m, h: string) => chr(parseInt(h, 16)))
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_m, h: string) => chr(parseInt(h, 16)))
+    .replace(/\\U([0-9a-fA-F]{8})/g, (_m, h: string) => chr(parseInt(h, 16)))
+    .replace(/\\0?([0-7]{1,3})/g, (_m, o: string) => chr(parseInt(o, 8)));
+}
+
+/** A `date` substitution whose output is digits, day and month names, `+`, `-`, `:`, `/`, `.`, `_` and a literal `T` or `Z`: no word, no newline, no text of the command's own. */
+const DATE_SUBSTITUTION = "\\$\\(date(?: -u)?(?: \\+(?:%[YmdHMSsjyUWuwaAbBpIlkez]|[-:/._TZ])+)?\\)";
+
+/** Prose and notes: no glob, pipe, brace, bracket, redirect, `%`, `!`, `~`, `;`, `&`, backslash or `$`, so a later `bash f` finds no word the shell would expand into another command (`g[h]`, a star-and-question glob path, `printf 'clos%s'`, `| rev`). */
+const PLAIN_BODY = /^[^*?\[\]{}|&;<>%!~\\$`]*$/;
+
+/** A name the shell or the loader reads before it runs `date`: set in the same statement list, it can swap the program a `$(date)` runs. */
+const EXPORTED_NAME = /^(?:PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|CDPATH|GLOBIGNORE|TZDIR|HOME|LD_\w*|LC_\w*|LANG\w*|BASH_FUNC_\w*)$/;
+
+/**
+ * #4876: the text an unquoted heredoc writes, or null when it could be a command the file's reader runs.
+ * An unquoted tag expands its body, so the body is data only when every expansion in it is one this function can name:
+ * (1) no backtick (a backslash is read by `decodeShellEscapes` and the substitution below); (2) a `$` only before a `date` substitution of the shape above,
+ * a variable name, or whitespace; (3) a variable only when it is a plain word or a date substitution assigned by a statement
+ * of its own BEFORE the sink, with every statement before the sink such an assignment (nothing else can set a name or define `date`);
+ * (4) the sink's own stage carries no assignment. The returned text has each expansion replaced by its value,
+ * and `dropDataHeredocBodies` reads it for a spelled close as it reads the raw body.
+ */
+function unquotedBodyText(body: string, prefix: string, stage: string): string | null {
+  if (body.includes("`")) return null;
+  if (/(?:^|[\s/=])(?:python[0-9.]*|node(?:js)?|bun|deno|perl|ruby|php|lua|Rscript)(?:\s|$)/.test(stage)) return null;
+  const date = new RegExp(DATE_SUBSTITUTION, "g");
+  let text = body.replace(date, "0");
+  if (/\$(?![A-Za-z_]|\s|$)/m.test(text)) return null;
+  if (text === body && !/\$[A-Za-z_]/.test(text)) return PLAIN_BODY.test(text) ? text : null;
+  if (/^\s*[A-Za-z_]\w*\+?=/.test(stage)) return null;
+  const values = new Map<string, string>();
+  for (const statement of prefix.split(/[;\n]/)) {
+    const s = statement.trim();
+    if (!s) continue;
+    const m = /^([A-Za-z_]\w*)=(.*)$/.exec(s);
+    if (!m || EXPORTED_NAME.test(m[1])) return null;
+    if (new RegExp(`^${DATE_SUBSTITUTION}$`).test(m[2])) values.set(m[1], "0");
+    else if (/^[\w./:@%+,~-]*$/.test(m[2])) values.set(m[1], m[2]);
+    else return null;
+  }
+  let unset = false;
+  text = text.replace(/\$([A-Za-z_]\w*)/g, (_m, name: string) => {
+    const v = values.get(name);
+    if (v === undefined) { unset = true; return ""; }
+    return v;
+  });
+  return unset || !PLAIN_BODY.test(text) ? null : text;
+}
+
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
   const same = { command, spelled: false };
   if (!command.includes("<<")) return same;
@@ -1982,10 +2043,13 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
       const rest = line.slice(op.end);
       const piped = rest.split(/(?<!\|)\|(?!\|)/).slice(1).map(s => s.split(/[;&]|\|\|/)[0]);
       const body = lines.slice(next, end).join("\n");
-      const consumer = op.quoted && !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(line.slice(op.stage, op.start)) && piped.every(dataConsumerStage);
-      if (consumer && !bodySpellsClose(body)) cuts.push(op);
+      const stageText = line.slice(op.stage, op.start);
+      const written = op.quoted ? body : unquotedBodyText(body, lines.slice(0, n).concat(line.slice(0, op.stage)).join("\n"), [stageText, ...piped].join(" | "));
+      const shape = !/`|\$\(|[<>]\(/.test(rest) && !openSubstitution(line.slice(0, op.start)) && dataConsumerStage(stageText) && piped.every(dataConsumerStage);
+      const consumer = shape && written !== null;
+      if (consumer && !bodySpellsClose(body) && !bodySpellsClose(written)) cuts.push(op);
       else {
-        if (consumer) spelled = true;
+        if (shape && (written === null ? bodySpellsClose(body) : true)) spelled = true;
         kept.push(...lines.slice(next, end + 1));
       }
       next = end + 1;
