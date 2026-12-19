@@ -1121,7 +1121,8 @@ export function declineViolations(input: DeclineInput): DeclineViolation[] {
   // Same decider again, pointed at the text about to be written. A reason
   // mentioning an id puts that id in the cell the moment this is appended,
   // so the declaration would contradict itself in the bytes it is made of.
-  const namedByWhy = criteriaNamedBy({ title: "", body: input.why }, allIds);
+  // #4902: read as it will be written (under the criteria heading), since only fixed forms are read.
+  const namedByWhy = criteriaNamedBy({ title: "", body: bodyWithDecline("", input.why) }, allIds);
   if (namedByWhy.length > 0) {
     out.push({
       refusal: "WHY_NAMES_CRITERION",

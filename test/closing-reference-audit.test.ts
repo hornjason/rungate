@@ -25,12 +25,14 @@ import {
   partOfIssueNumbers,
   refsLinkedConflicts,
   refsLinkedMessage,
+  refsNearMissLine,
+  refsNearMisses,
   releaseCandidateRefs,
   releaseCarriers,
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
-import { criterionAnswer, nearMissDeclaration } from "../lib/board-mirror";
+import { criterionAnswer, criterionMentionsOutsideForms, nearMissDeclaration, outOfFormLine } from "../lib/board-mirror";
 
 // A version no release cut will carry (#4363): a fixture naming the version in
 // package.json makes a final fail its own tree check (release-soak).
@@ -268,6 +270,13 @@ describe("#3847: the criterion refusal names a near-miss declaration", () => {
     return closingRequirementMessage(f!, 9);
   };
 
+  test("#4902: the refusal names the fixed forms an issue may use", () => {
+    const msg = refuse("t", "Criteria served: SC-1");
+    expect(msg).toContain('"## Criteria this serves" heading');
+    expect(msg).toContain('"It serves" or "Serves"');
+    expect(msg).toContain("an id anywhere else is not read");
+  });
+
   // SC-2852: letter case no longer matters; spacing and spelling still do.
   test("SC-2852: 'Serves no criterion: x' answers, in any letter case", () => {
     for (const body of ["Serves no criterion: cleanup", "SERVES NO CRITERION", "Serves No Criterion"]) {
@@ -464,86 +473,59 @@ describe("#4104: the release-carrier refusal gives each carrier the remedy that 
   });
 });
 
-// #4421: the 0.7.4 pin PR closed release issue #4346, whose line 9 read `- #<N> (<id>) reads ...`
-// for another issue; that id was counted as the release issue's own carrier.
-describe("#4421: an id written only after another issue's number is not this issue's carrier", () => {
-  const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
-  const release = (body: string) => ({ title: "Release 0.7.4", body });
-  const carriersOf = (issue: number, body: string) =>
-    releaseCarriers("chore(release): 0.7.4 — x", new Map([[issue, release(body)]]), criteria);
-
-  test("`- #<other> (<id>) reads ...` alone names no carrier, and the check passes", () => {
-    const body = "Carries:\n- #4300 (SC-12) reads the release issue\n- #4301 (SC-12, SC-13) reads two";
-    expect(carriersOf(4346, body)).toEqual([]);
-    const run = (prBody: string) =>
-      closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, prBody, 1, "o/r", "r", "chore(release): 0.7.4 — x");
-    // The release-carrier refusal is gone, and the issue names no criterion to the decider (#4631), so the gate asks it for one.
-    expect(run("")?.kind).toBe("NO_CRITERION");
-    expect(run("Fixes #4346. This PR does not complete SC-12. This PR does not complete SC-13.")?.kind).toBe("NO_CRITERION");
-    const declared = "Serves no criterion: a release.\n" + body;
-    expect(closingRequirement(["package.json"], null, new Map([[4346, release(declared)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.7.4 — x")).toBeNull();
-  });
-
-  test("the same id also named bare still makes the issue a carrier, and the check fails", () => {
-    const body = "Carries:\n- #4300 (SC-12) reads it\n\nThis release ships SC-12.";
-    expect(carriersOf(4346, body).map(c => c.ids)).toEqual([["SC-12"]]);
-    const f = closingRequirement(["package.json"], null, new Map([[4346, release(body)]]), criteria, "", 1, "o/r", "r", "chore(release): 0.7.4 — x");
-    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
-  });
-
-  test("a linked issue that is not the release issue is read whole: its `#<other> (<id>)` still makes it a carrier", () => {
-    const body = { title: "Wire the parser", body: "Follow-up to #80 (SC-12)." };
-    const got = releaseCarriers("chore(release): 0.7.4 — x", new Map([[77, body]]), criteria);
-    expect(got.map(c => [c.issue, c.ids, c.isReleaseIssue])).toEqual([[77, ["SC-12"], false]]);
-  });
-
-  test("the form with the issue's own number still counts", () => {
-    expect(carriersOf(4346, "- #4346 (SC-12) is this").map(c => c.ids)).toEqual([["SC-12"]]);
-  });
-
-  test("only the id named after another issue is dropped; a bare id beside it stays", () => {
-    const body = "- #4300 (SC-12) reads it\n- #4301 (SC-13, SC-12) reads it\nAlso SC-13.";
-    expect(carriersOf(4346, body).map(c => c.ids)).toEqual([["SC-13"]]);
-  });
-});
-
-// #4427: the strip covers the UNTICKED and NO_CRITERION reads, and four spellings.
-describe("#4427: the release issue's other-issue ids are stripped at every read, in four spellings", () => {
+// #4902 (was #4421 and #4427): an id written after another issue's number was patched out
+// one spelling at a time. The reader now takes an id only from a fixed form (a `Serves`
+// line or the `## Criteria this serves` section), so no spelling of prose is read.
+describe("#4902: a release or linked issue carries a criterion only through a fixed form", () => {
   const criteria = { ids: ["SC-12", "SC-13"], unticked: ["SC-12", "SC-13"] };
   const TITLE = "chore(release): 0.7.4 — x";
   const run = (issue: { title: string; body: string }, prBody = "") =>
     closingRequirement(["package.json"], null, new Map([[4346, issue]]), criteria, prBody, 1, "o/r", "r", TITLE);
-  const SPELLINGS = ["#4300 (SC-12)", "#4300: SC-12", "#4300 — SC-12", "#4300 SC-12", "#4300 (SC-12, SC-13)", "#4300: SC-12 and SC-13", "#4300 SC-12 / SC-13"];
+  const SPELLINGS = [
+    "#4300 (SC-12)",
+    "#4300: SC-12",
+    "#4300 — SC-12",
+    "#4300 SC-12",
+    "#4300 (SC-12, SC-13)",
+    "#4300: SC-12 and SC-13",
+    "#4300 SC-12 / SC-13",
+    "#4300 -> SC-12", // never patched on main: the denylist missed it
+    "see #4300, which reads SC-12", // never patched either
+  ];
 
   for (const spelling of SPELLINGS) {
-    test(`\`${spelling}\` on the release issue: no carrier, no UNTICKED, an empty PR body passes`, () => {
+    test(`\`${spelling}\` in prose names no carrier, on a release issue or any other: an empty PR body passes`, () => {
       const release = { title: "Release 0.7.4", body: `Serves no criterion: a release.\n- ${spelling} reads it` };
-      expect(releaseCarriers(TITLE, new Map([[4346, release]]), criteria)).toEqual([]);
-      expect(run(release)).toBeNull();
-    });
-
-    test(`\`${spelling}\` on a non-release linked issue is read whole: still refused`, () => {
       const other = { title: "Wire the parser", body: `Serves no criterion.\n- ${spelling} reads it` };
-      expect(run(other)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+      expect(releaseCarriers(TITLE, new Map([[4346, release], [4350, other]]), criteria)).toEqual([]);
+      expect(run(release)).toBeNull();
+      expect(run(other)).toBeNull();
     });
   }
 
-  test("the NO_CRITERION read is stripped too: a release issue naming only another issue's id answers nothing", () => {
+  test("a `Serves` line names a carrier, on any linked issue", () => {
+    const body = { title: "Release 0.7.4", body: "- #4300 (SC-12) reads it\nIt serves SC-13." };
+    expect(releaseCarriers(TITLE, new Map([[4346, body]]), criteria).map(c => c.ids)).toEqual([["SC-13"]]);
+    expect(run(body)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+    const other = { title: "Wire the parser", body: "Serves SC-12." };
+    expect(run(other)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  });
+
+  test("the `## Criteria this serves` section names a carrier; the same id in prose beside it does not", () => {
+    const body = { title: "Wire the parser", body: "Follow-up to #80 (SC-12).\n\n## Criteria this serves\n\n- SC-13\n" };
+    expect(releaseCarriers(TITLE, new Map([[77, body]]), criteria).map(c => [c.issue, c.ids])).toEqual([[77, ["SC-13"]]]);
+  });
+
+  test("a release issue naming only another issue's id in prose answers nothing: the gate asks for a criterion", () => {
     const release = { title: "Release 0.7.4", body: "- #4300 (SC-12) reads it" };
     expect(run(release)?.kind).toBe("NO_CRITERION");
   });
 
-  test("only the release issue is stripped when a release PR links it with another issue", () => {
-    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4300 (SC-12)" };
-    const other = { title: "Wire the parser", body: "Serves no criterion.\n- #4300 (SC-13)" };
-    const f = closingRequirement(["package.json"], null, new Map([[4346, release], [4350, other]]), criteria, "", 1, "o/r", "r", TITLE);
-    expect(f?.kind).toBe("RELEASE_CLOSES_CARRIER");
-    expect((f as { carriers: { issue: number }[] }).carriers.map(c => c.issue)).toEqual([4350]);
-  });
-
-  test("the issue's own number is not stripped", () => {
-    const release = { title: "Release 0.7.4", body: "Serves no criterion: a release.\n- #4346: SC-12" };
-    expect(run(release)?.kind).toBe("RELEASE_CLOSES_CARRIER");
+  test("the line is NAMED, not decided on: the near-miss lister reports the id outside a form", () => {
+    const body = { title: "Release 0.7.4", body: "Carries:\n- #4300 (SC-12) reads it" };
+    const mentions = criterionMentionsOutsideForms(body, criteria.ids);
+    expect(mentions.map(m => [m.line, m.ids])).toEqual([[2, ["SC-12"]]]);
+    expect(outOfFormLine(4346, mentions[0]!)).toContain("#4346 line 2");
   });
 });
 
@@ -597,5 +579,42 @@ describe("#4296: a criterion a spec tables as retired is not owed a tick", () =>
   test("a row outside the heading does not retire the id", () => {
     const text = "# C\n\n## Other\n\n| SC-9401 | not under the heading |\n\n- [ ] SC-9401: owed\n";
     expect(closingCriteria(checkout({ "C-SPEC.md": text }))!.unticked).toEqual(["SC-9401"]);
+  });
+});
+
+// #4902 (ruling: option B, issuecomment-7866394716): `Refs`/`Part of` written straight before a `#N` is still
+// refused; any other spelling beside a linked issue is NAMED with its line number, never decided on.
+describe("#4902: a near-miss of Refs / Part of is named, not read", () => {
+  const linked = new Set([1624]);
+  test("the fixed form is still a refusal, and is not also named", () => {
+    expect(refsLinkedConflicts(linked, "Part of #1624", "o/r").map(c => c.issue)).toEqual([1624]);
+    expect(refsNearMisses(linked, "Part of #1624", "o/r")).toEqual([]);
+  });
+
+  for (const body of ["This is part of the work on #1624", "Refs the list below: #1624", "see Refs (and #1624)"]) {
+    test(`\`${body}\` is not refused, and is named with its line`, () => {
+      expect(refsLinkedConflicts(linked, body, "o/r")).toEqual([]);
+      const named = refsNearMisses(linked, `intro\n${body}`, "o/r");
+      expect(named.map(m => [m.line, m.issue])).toEqual([[2, 1624]]);
+      expect(refsNearMissLine(1, named[0]!)).toContain("not read");
+    });
+  }
+
+  for (const body of ["Fixes #1624 — part of the work", "see refs/heads, closes #1624", "Fixes #1624, refs #3"]) {
+    test(`a plain closing line \`${body}\` is not named as a near-miss`, () => {
+      expect(refsNearMisses(linked, body, "o/r")).toEqual([]);
+    });
+  }
+
+  test("an issue GitHub does not link, one in code, and another repository's are not named", () => {
+    expect(refsNearMisses(linked, "part of the work on #7", "o/r")).toEqual([]);
+    expect(refsNearMisses(linked, "`part of the work on #1624`", "o/r")).toEqual([]);
+    expect(refsNearMisses(linked, "part of the work on other/repo#1624", "o/r")).toEqual([]);
+  });
+
+  test("named line quotes its line number and says nothing was decided", () => {
+    const [m] = refsNearMisses(linked, "x\ny\npart of the work on #1624", "o/r");
+    expect(m).toEqual({ line: 3, issue: 1624, text: "part of the work on #1624" });
+    expect(refsNearMissLine(9, m!)).toMatch(/line 3.*#1624.*nothing was decided/);
   });
 });

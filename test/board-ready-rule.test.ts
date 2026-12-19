@@ -2472,9 +2472,9 @@ describe("#4434: Ready ranks an issue that names an unticked criterion ahead of 
   const order = (xs: Rankable[]) => [...xs].sort(readyOrderFor(ENGINE, NO_WORK_NEXT)).map(i => i.number);
 
   test("rankableFromRestIssue reads true for a named unticked id, false for none and for a ticked one", () => {
-    expect(rest(1, "Moves ZQ-1.").servesUnticked).toBe(true);
+    expect(rest(1, "Serves ZQ-1.").servesUnticked).toBe(true);
     expect(rest(2, "Criterion: serves no criterion").servesUnticked).toBe(false);
-    expect(rest(3, "Moves ZQ-9, which is ticked.").servesUnticked).toBe(false);
+    expect(rest(3, "Serves ZQ-9, which is ticked.").servesUnticked).toBe(false);
   });
 
   test("with no unticked set the field is unread (null), never false", () => {
@@ -2483,20 +2483,20 @@ describe("#4434: Ready ranks an issue that names an unticked criterion ahead of 
   });
 
   test("in one phase, the issue naming an unticked criterion goes first, though it is newer", () => {
-    expect(order([rest(5, "serves no criterion"), rest(9, "Moves ZQ-2.")])).toEqual([9, 5]);
+    expect(order([rest(5, "serves no criterion"), rest(9, "Serves ZQ-2.")])).toEqual([9, 5]);
   });
 
   test("it never crosses a phase: an earlier phase that serves none still goes first", () => {
-    expect(order([rest(5, "serves no criterion", `${ENGINE} Phase 1`), rest(9, "Moves ZQ-2.", `${ENGINE} Phase 2`)])).toEqual([5, 9]);
+    expect(order([rest(5, "serves no criterion", `${ENGINE} Phase 1`), rest(9, "Serves ZQ-2.", `${ENGINE} Phase 2`)])).toEqual([5, 9]);
   });
 
   test("two unread, or two of the same reading, fall through to unblocks and number", () => {
     expect(order([item(8, 2), item(3, 2)])).toEqual([3, 8]);
-    expect(order([rest(8, "ZQ-1"), rest(3, "ZQ-2")])).toEqual([3, 8]);
+    expect(order([rest(8, "Serves ZQ-1"), rest(3, "Serves ZQ-2")])).toEqual([3, 8]);
   });
 
   test("servesCriterionLine counts the ready issues that serve one, and says UNMEASURED when none was read", () => {
-    expect(servesCriterionLine([rest(1, "ZQ-1"), rest(2, "serves no criterion"), rest(3, "ZQ-2")])).toContain("2 of 3");
+    expect(servesCriterionLine([rest(1, "Serves ZQ-1"), rest(2, "serves no criterion"), rest(3, "Serves ZQ-2")])).toContain("2 of 3");
     expect(servesCriterionLine([item(1, 2), item(2, 2)])).toContain("UNMEASURED");
     expect(servesCriterionLine([])).toContain("0 of 0");
   });
@@ -2506,7 +2506,7 @@ describe("#4434: work-status hands the specs' unticked ids to the ranking", () =
   test("workStatusCandidates carries servesUnticked through, and readyLaneOrder orders by it", () => {
     const issues = [
       { number: 5, title: "a", body: "serves no criterion", milestone: { title: `${ENGINE} Phase 2` }, labels: [] },
-      { number: 9, title: "b", body: "Moves ZQ-2.", milestone: { title: `${ENGINE} Phase 2` }, labels: [] },
+      { number: 9, title: "b", body: "Serves ZQ-2.", milestone: { title: `${ENGINE} Phase 2` }, labels: [] },
     ];
     const got = workStatusCandidates(issues, [], undefined, new Set(["ZQ-2"])).candidates;
     expect(got.map(r => [r.number, r.servesUnticked])).toEqual([[5, false], [9, true]]);
@@ -2532,7 +2532,7 @@ describe("#4440: the Ready draw takes issues naming an unticked criterion first 
   const UNTICKED = new Set(["ZQ-1", "ZQ-2"]);
   const mk = (n: number, body: string, milestone: string | null = `${ENGINE} Phase 2`): Rankable =>
     rankableReading({ number: n, title: `issue ${n}`, body, milestone: milestone === null ? null : { title: milestone }, labels: [] }, UNTICKED);
-  const serving = (n: number, m?: string | null) => mk(n, "Moves ZQ-1.", m);
+  const serving = (n: number, m?: string | null) => mk(n, "Serves ZQ-1.", m);
   const none = (n: number, m?: string | null) => mk(n, "Criterion: serves no criterion", m);
   const draw = (xs: Rankable[], free: number, honoured: ReadonlySet<number> = NO_WORK_NEXT) =>
     selectReady(xs, atDepth(0, free), ENGINE, honoured);

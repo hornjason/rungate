@@ -42,13 +42,20 @@
  * specifier, and a `{ retry: 2, timeout: n }` options object (its `timeout:` then reads
  * as a bound, a false positive, so rewrite the call).
  *
- * Two limits of the design, both stated here rather than hidden. A bound in a helper outside every
- * test is judged against the file default, not the budget of whichever test calls it, so a test
- * with a shorter per-test budget than the helper's bound is not seen. The baseline is a multiset
- * of `file|bound text`, not of locations (a line number churns on every edit), so a PR that fixes
- * one baselined bound and adds another with the same text in the same file reads as no change.
- * A test whose own trailing timeout argument is there but unreadable has an unknown budget, and
- * its bounds are skipped.
+ * Limits of the design, stated here rather than hidden (#4911 closed two earlier ones):
+ *
+ *  - A bound in a helper outside every test is judged against the file default, not the budget of
+ *    whichever test calls it (#4920 carries that).
+ *  - The baseline key is `file|scope|bound text`, the scope being the enclosing test's title or
+ *    the helper's name, never a line number. Fixing one baselined bound and adding another with
+ *    the same text in a DIFFERENT test or helper reads as a new violation; adding it in the SAME
+ *    test or helper still reads as no change, and renaming a test that holds a baselined bound
+ *    reads as a new violation until the bound is fixed.
+ *  - Regex literals are blanked by where a `/` can start one (after an operator, a comma, an
+ *    opening bracket, `return`...). A `/` after `)`, `]`, `}`, a name or a number is a division,
+ *    so a regex that follows `)` (`if (x) /a/.test(y)`) is read as code.
+ *  - A test whose own trailing timeout argument is there but unreadable has an unknown budget, and
+ *    its bounds are skipped.
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
@@ -61,11 +68,48 @@ const REPO_ROOT = join(TEST_DIR, "..");
 
 // ── reading source ────────────────────────────────────────────────────────
 
+const KEYWORDS_BEFORE_EXPRESSION = new Set([
+  "return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "else", "do", "yield", "await",
+]);
+
 /**
- * The source with comments and the text of string and template literals blanked
- * to spaces, newlines and every offset kept. Code inside a template's `${...}`
- * stays. What is left is code only, so `timeout:` in a fixture string or a
- * comment is never read as a bound.
+ * Whether a `/` at `i` opens a regex literal and not a division: it does after
+ * an operator, a bracket that opens, a comma, a colon, a semicolon, a brace, the
+ * start of the file, or a keyword that takes an expression; it does not after
+ * an identifier, a number, a closing `)` `]` `}` or a string.
+ */
+function regexMayStartAt(src: string, i: number): boolean {
+  let k = i - 1;
+  while (k >= 0 && /\s/.test(src[k])) k--;
+  if (k < 0) return true;
+  if (/[\w$]/.test(src[k])) {
+    let s = k;
+    while (s > 0 && /[\w$]/.test(src[s - 1])) s--;
+    return KEYWORDS_BEFORE_EXPRESSION.has(src.slice(s, k + 1));
+  }
+  if ((src[k] === "+" || src[k] === "-") && src[k - 1] === src[k]) return false;
+  return !")]}\"'`".includes(src[k]);
+}
+
+/** The offset of the `/` that closes the regex literal opened at `i` (a `/` inside `[...]` does not), or -1 when the line ends first: then it was a division. */
+function regexEnd(src: string, i: number): number {
+  let inClass = false;
+  for (let j = i + 1; j < src.length; j++) {
+    const ch = src[j];
+    if (ch === "\n") return -1;
+    if (ch === "\\") { j++; continue; }
+    if (ch === "[") inClass = true;
+    else if (ch === "]") inClass = false;
+    else if (ch === "/" && !inClass) return j;
+  }
+  return -1;
+}
+
+/**
+ * The source with comments, the text of string and template literals, and the
+ * body of regex literals blanked to spaces, newlines and every offset kept. Code
+ * inside a template's `${...}` stays. What is left is code only, so `timeout:`
+ * in a fixture string, a comment or a regex is never read as a bound.
  */
 export function maskSource(src: string): string {
   const out = src.split("");
@@ -94,6 +138,10 @@ export function maskSource(src: string): string {
       const end = src.indexOf("*/", i + 2);
       const to = end === -1 ? src.length : end + 2;
       blank(i, to); i = to; continue;
+    }
+    if (c === "/" && regexMayStartAt(src, i)) {
+      const end = regexEnd(src, i);
+      if (end !== -1) { blank(i + 1, end); i = end + 1; continue; }
     }
     if (c === '"' || c === "'") {
       let j = i + 1;
@@ -189,6 +237,8 @@ function constantsOf(masked: string): Map<string, { expr: string; offset: number
 interface TestCall {
   start: number;
   end: number;
+  /** The first argument as written, whitespace collapsed: what names the test in a baseline key. */
+  title: string;
   /** The test's own budget in ms, or null when it declares none. */
   budget: number | null;
   /** The span of the trailing timeout argument, which is a budget and not an inner bound. */
@@ -199,7 +249,7 @@ interface TestCall {
 
 const TEST_OPEN = /\b(?:test|it)(?:\.(?:only|serial|concurrent|failing|each|if|skipIf|runIf)(?:\([^()]*\))?)*\s*\(/g;
 
-function testCallsOf(masked: string, resolveName: (name: string) => number | null): TestCall[] {
+function testCallsOf(src: string, masked: string, resolveName: (name: string) => number | null): TestCall[] {
   const calls: TestCall[] = [];
   TEST_OPEN.lastIndex = 0;
   for (let m = TEST_OPEN.exec(masked); m; m = TEST_OPEN.exec(masked)) {
@@ -207,6 +257,7 @@ function testCallsOf(masked: string, resolveName: (name: string) => number | nul
     let depth = 0;
     let lastComma = -1;
     let prevComma = -1;
+    let firstComma = -1;
     let close = -1;
     for (let k = open; k < masked.length; k++) {
       const ch = masked[k];
@@ -214,7 +265,7 @@ function testCallsOf(masked: string, resolveName: (name: string) => number | nul
       else if (ch === ")" || ch === "]" || ch === "}") {
         depth--;
         if (depth === 0) { close = k; break; }
-      } else if (ch === "," && depth === 1) { prevComma = lastComma; lastComma = k; }
+      } else if (ch === "," && depth === 1) { prevComma = lastComma; lastComma = k; if (firstComma === -1) firstComma = k; }
     }
     if (close === -1) continue;
     let budget: number | null = null;
@@ -231,7 +282,8 @@ function testCallsOf(masked: string, resolveName: (name: string) => number | nul
         else if (tail.trim() !== "") unreadable = true;
       }
     }
-    calls.push({ start: open, end: close, budget, budgetSpan, unreadable });
+    const title = src.slice(open + 1, firstComma === -1 ? close : firstComma).trim().replace(/\s+/g, " ");
+    calls.push({ start: open, end: close, title, budget, budgetSpan, unreadable });
   }
   return calls;
 }
@@ -244,7 +296,7 @@ export interface Violation {
   budgetFrom: string;
   boundMs: number;
   bound: string;
-  /** What the baseline records: the file and the bound's own text, never a line number. */
+  /** What the baseline records: the file, the scope (the test's title or the helper's name) and the bound's own text, never a line number. */
   key: string;
   /** Where the bound is: the use in the test file, or the export's own line. */
   at: string;
@@ -313,6 +365,34 @@ function exportedTimeout(tree: Tree, module: string, name: string): { ms: number
   return live === undefined ? null : { ms: live, line };
 }
 
+interface TopStatement {
+  start: number;
+  end: number;
+  /** The function or constant a statement declares, else null (a `describe(...)`, a bare call). */
+  name: string | null;
+}
+
+/**
+ * The file's top-level statements, cut at each line that opens in column 0 with
+ * something other than a closer or a continuation. A helper's body, closing brace
+ * included, is one statement. Read on masked source, so a template's text never opens one.
+ */
+function topLevelStatements(masked: string): TopStatement[] {
+  const starts: number[] = [];
+  const line = /^[^\s}\])\.,;?:&|+\-*\/`]/gm;
+  for (let m = line.exec(masked); m; m = line.exec(masked)) starts.push(m.index);
+  return starts.map((start, n) => {
+    const end = n + 1 < starts.length ? starts[n + 1] : masked.length;
+    const at = (re: RegExp): RegExpExecArray | null => {
+      re.lastIndex = start;
+      return re.exec(masked);
+    };
+    const fn = at(/(?:export\s+(?:default\s+)?)?(?:async\s+)?function[\s*]*([A-Za-z_$][\w$]*)/y);
+    const decl = at(/(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/y);
+    return { start, end, name: fn?.[1] ?? decl?.[1] ?? null };
+  });
+}
+
 /** Every test file's violations, for one test file's source. */
 export function layeringViolations(tree: Tree, file: string, bunfigMs: number): Violation[] {
   const src = tree.read(file);
@@ -353,21 +433,33 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
   const sdtAll = /\bsetDefaultTimeout\s*\(([^)]*)\)/g;
   for (let m = sdtAll.exec(masked); m; m = sdtAll.exec(masked)) budgetSpans.push([m.index, m.index + m[0].length]);
 
-  const calls = testCallsOf(masked, resolveName);
+  const calls = testCallsOf(src, masked, resolveName);
   for (const c of calls) if (c.budgetSpan) budgetSpans.push(c.budgetSpan);
   const inBudgetSpan = (o: number) => budgetSpans.some(([a, b]) => o >= a && o < b);
   const importSpans = imports.map((i) => [i.importStart, i.importEnd] as const);
   const inImport = (o: number) => importSpans.some(([a, b]) => o >= a && o < b);
 
-  const budgetAt = (o: number): { ms: number | null; from: string } => {
+  const statements = topLevelStatements(masked);
+  const fileDefault = { ms: defaultMs, from: defaultFrom };
+  const ownBudget = (c: TestCall): { ms: number | null; from: string } => {
+    if (c.budget !== null) return { ms: c.budget, from: `the test at line ${lineOf(masked, c.start)}'s own timeout argument` };
+    // A test whose own trailing argument is there and unreadable has an unknown budget: skipped, never read as the file default.
+    if (c.unreadable) return { ms: null, from: "an unreadable per-test timeout argument" };
+    return fileDefault;
+  };
+
+  /**
+   * The budget a bound at `o` is judged against, and the scope that keys it in the baseline.
+   * Inside a test: that test's. Anywhere else (a helper, a hook, file level): the file default;
+   * a helper is not judged by the tests that call it (#4920).
+   */
+  const budgetAt = (o: number): { ms: number | null; from: string; scope: string } => {
     let inner: TestCall | null = null;
     for (const c of calls) if (o >= c.start && o <= c.end && (!inner || c.start >= inner.start)) inner = c;
-    if (inner && inner.budget !== null) {
-      return { ms: inner.budget, from: `the test at line ${lineOf(masked, inner.start)}'s own timeout argument` };
-    }
-    // A test whose own trailing argument is there and unreadable has an unknown budget: skipped, never read as the file default.
-    if (inner && inner.unreadable) return { ms: null, from: "an unreadable per-test timeout argument" };
-    return { ms: defaultMs, from: defaultFrom };
+    if (inner) return { ...ownBudget(inner), scope: `test ${inner.title}` };
+    const stmt = statements.find((s) => o >= s.start && o < s.end);
+    if (!stmt || stmt.name === null) return { ...fileDefault, scope: "file level" };
+    return { ...fileDefault, scope: `helper ${stmt.name}` };
   };
 
   const out: Violation[] = [];
@@ -376,7 +468,7 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
     if (b.ms === null || b.ms > boundMs) return;
     const seenKey = `${bound}|${b.ms}|${at}`;
     if (out.some((v) => `${v.bound}|${v.budgetMs}|${v.at}` === seenKey)) return;
-    out.push({ file, budgetMs: b.ms, budgetFrom: b.from, boundMs, bound, at, key: `${file}|${key}` });
+    out.push({ file, budgetMs: b.ms, budgetFrom: b.from, boundMs, bound, at, key: `${file}|${b.scope}|${key}` });
   };
 
   // A `timeout: <n>` on a call.
@@ -465,8 +557,8 @@ export async function treeViolations(root: string): Promise<Violation[]> {
 
 /**
  * More than a hundred files already declare a bound above their budget (most are safety
- * bounds a healthy run never reaches). They are recorded, by file and bound text, once per
- * occurrence (a second spawn with the same bound in one file is a new violation), so
+ * bounds a healthy run never reaches). They are recorded, by file, scope and bound text, once per
+ * occurrence (a second spawn with the same bound in one test is a new violation), so
  * the check goes red on the NEXT one without a hundred-file rewrite. The list
  * only shrinks: a bound that is fixed leaves it, and `TEST_TIMEOUT_LAYERING_WRITE=1`
  * writes only that removal (the first write, with no file yet, records the lot).
@@ -692,5 +784,53 @@ describe("#4901: the tree", () => {
     const src = `setDefaultTimeout(scanBudget());\ntest("x", () => { spawnSync("a", [], { timeout: 120_000 }); });\n`;
     expect(layeringViolations(fixtureTree({ "test/i.test.ts": src }), "test/i.test.ts", BUNFIG_MS)).toEqual([]);
     expect(layeringViolations(fixtureTree({ "test/i.test.ts": src.replace(/^.*\n/, "") }), "test/i.test.ts", BUNFIG_MS)).toHaveLength(1);
+  });
+});
+
+describe("#4911: two precision refinements", () => {
+  const read = (src: string) => layeringViolations(fixtureTree({ "test/m.test.ts": src }), "test/m.test.ts", BUNFIG_MS);
+  const probe = (timeout: string) => `  spawnSync("a", [], { timeout: ${timeout} });`;
+
+  test("(a) fixing one baselined bound and adding a same-text one in another test is fresh, whatever the line churn", () => {
+    const before = [`test("one", () => {`, probe("9_000"), `});`].join("\n");
+    const after = [
+      `test("one", () => {`, probe("9_000"), `}, 20_000);`,
+      `test("two", () => {`, probe("9_000"), `});`,
+    ].join("\n");
+    const baseline = read(before).map((v) => v.key);
+    expect(baseline).toHaveLength(1);
+    const now = read(after);
+    expect(unbaselined(now, baseline).map((v) => v.at)).toEqual(["test/m.test.ts:5"]);
+    expect(staleKeys(now, baseline)).toEqual(baseline);
+    // the same debt after an edit above it reads as the same debt
+    expect(read(`// a\n// b\n// c\n${before}`).map((v) => v.key)).toEqual(baseline);
+    expect(baseline[0]).not.toMatch(/:\d+/);
+  });
+
+  test("(c) a timeout inside a regex literal is not a bound, and a division or a real bound next to one still is read", () => {
+    const src = [
+      `const RE = /a, timeout: 9999, b/;`,
+      `test("x", () => {`,
+      `  expect(/x, timeout: 9999, y|"|'/.test(src)).toBe(true);`,
+      `  const half = 1000 / 2; const third = half / 3;`,
+      probe("15_000"),
+      `});`,
+    ].join("\n");
+    const v = read(src);
+    expect(v).toHaveLength(1);
+    expect(v[0].boundMs).toBe(15_000);
+    expect(maskSource("const r = /a timeout: 1 [/] b/g;").includes("timeout")).toBe(false);
+    expect(maskSource("const n = a / b; // timeout: 1 /").includes("timeout")).toBe(false);
+    expect(maskSource("return /x/.test(y)").includes("x")).toBe(false);
+    expect(maskSource("const n = (a) / b / c;")).toBe("const n = (a) / b / c;");
+    expect(maskSource("i++ / 2; y = a / b;")).toBe("i++ / 2; y = a / b;");
+  });
+
+  test("a template closing in column 0 does not cut a helper in two: the bound after it is keyed to the helper, judged by the file default", () => {
+    const helper = [`function run() {`, "  const s = `", "x", "`;", `  return spawnSync("a", [], { timeout: 15_000 });`, `}`].join("\n");
+    const v = read([helper, `test("b", () => { run(); }, 10_000);`].join("\n"));
+    expect(v).toHaveLength(1);
+    expect(v[0].budgetMs).toBe(5_000);
+    expect(v[0].key).toContain("helper run");
   });
 });

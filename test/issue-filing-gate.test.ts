@@ -8029,7 +8029,8 @@ describe("FG-296..FG-309: a filing names the criterion it serves (#3053)", () =>
     const RELEASE_TITLE = "Release 0.8.1: carries the zqxjCriterionProbe fixes since 0.8.0";
 
     test("FG-4573a: a release body naming SC-2813 outside another issue's number is REFUSED, quoting the line it wants", async () => {
-      const v = await run(RELEASE_TITLE, body("Claim 2. This release ships SC-2813 and nothing else."));
+      // #4902: named means a fixed form, here a `Serves` line.
+      const v = await run(RELEASE_TITLE, body("Claim 2. This release ships one thing and nothing else.\nServes SC-2813."));
 
       expect(v.outcome).toBe("REFUSE");
       expect(v.refusal).toBe("MALFORMED");
