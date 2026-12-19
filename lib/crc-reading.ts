@@ -55,8 +55,11 @@ import {
   AI_REVIEW_LEDGER_READ,
   AI_REVIEW_LEDGER_VERSION_KEY,
   AI_REVIEW_TRUNCATION_STATED,
+  isGraphqlLedgerComment,
   ledgerRawRounds,
   readLedger,
+  wholeLedgerBody,
+  type GraphqlComment,
   type LedgerTruncation,
 } from "./ai-review-rounds";
 import {
@@ -64,6 +67,23 @@ import {
   readRecordedUnmeasuredState,
 } from "./ai-review-unmeasured";
 import { LONG_REVIEW_ROUNDS, roundsTaken } from "./rounds-to-pass";
+
+/**
+ * The entry's body: the LAST bot ledger comment, joined with its parts when it
+ * is part 1 of a split ledger (#4568), so the reading, `--save` and a later
+ * `--from` all see the whole ledger. A ledger that does not join (a part
+ * missing, repeated or of another total) stays its part 1, which `readLedger`
+ * refuses as LEDGER_UNREADABLE: it never reads as a shorter ledger. Still the
+ * LAST ledger comment rather than `selectLedgerComment`'s refusal of two, so
+ * which pull requests the O1 reading scores does not change. Exported for
+ * `lib/follow-up-reading.ts` (#4877), which reads the same ledgers.
+ */
+export function ledgerBodyOf(nodes: readonly GraphqlComment[]): string | null {
+  const last = nodes.filter(isGraphqlLedgerComment).pop();
+  if (last === undefined) return null;
+  const whole = wholeLedgerBody(last.body, nodes);
+  return whole.status === AI_REVIEW_LEDGER_READ ? whole.body : last.body;
+}
 
 /**
  * One pull request as the fetch produced it.
