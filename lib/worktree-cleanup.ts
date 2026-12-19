@@ -13,7 +13,6 @@ import { readdirSync, realpathSync, statSync, existsSync, readFileSync, rmSync }
 import { join, isAbsolute } from "path";
 import { spawnSync } from "child_process";
 import { gitIsolatedArgs, gitIsolatedEnv, gitCredentialEnv } from "./git-isolation";
-import { notesRecoverableAt } from "./review-notes-recovery";
 
 /**
  * The ONE place this module runs `git` (#1097).
@@ -138,20 +137,12 @@ export interface CleanupOptions {
   /**
    * #4862: says whether every line in `lines`, added to `docs/review-notes.md` and nothing else changed in the
    * worktree, is one `ai-review-reply --sync-notes` writes back from a merged PR's Noted reply. True lets the
-   * tree go through the remaining checks instead of being kept for that change. Default: read GitHub.
+   * tree go through the remaining checks instead of being kept for that change. Default: none, so the tree stays (lib/ never reaches GitHub, SC-893); scripts/ai-review-reply.ts `notesRecoverableAt` is the reader to pass.
    */
   noteRecovery?: (lines: string[], projectRoot: string, worktreePath: string) => boolean | Promise<boolean>;
 }
 
 const REVIEW_NOTES_FILE = "docs/review-notes.md";
-
-async function defaultNoteRecovery(lines: string[], projectRoot: string, worktreePath: string): Promise<boolean> {
-  // Both reads go through cleanupGit, the one door to git here (#1097): a config that rewrites `origin` cannot steer them.
-  const url = cleanupGit(["remote", "get-url", "origin"], projectRoot, 5000);
-  if (url.status !== 0) return false;
-  const shown = cleanupGit(["show", `HEAD:${REVIEW_NOTES_FILE}`], worktreePath, 5000);
-  return notesRecoverableAt(projectRoot, String(url.stdout), lines, shown.status === 0 ? String(shown.stdout) : "");
-}
 
 /**
  * #4862: the lines added to the notes list when that is the worktree's ONLY uncommitted change and it only adds
@@ -559,7 +550,7 @@ export async function cleanupWorktrees(opts: CleanupOptions): Promise<CleanupRes
       let recoverable = false;
       if (added !== null) {
         try {
-          recoverable = await (opts.noteRecovery ?? defaultNoteRecovery)(added, projectRoot, worktreePath);
+          recoverable = opts.noteRecovery === undefined ? false : await opts.noteRecovery(added, projectRoot, worktreePath);
         } catch {
           recoverable = false; // a reading that threw is UNMEASURED, so the tree stays
         }

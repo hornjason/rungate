@@ -4,8 +4,6 @@
  * scripts/ai-review-reply.ts, which the package boundary table gives to `review` (SC-2837). The script re-exports
  * what it used to define, so its callers and tests read the same names.
  */
-import { spawnSync } from "node:child_process";
-import { readPipelineAccount } from "./config-readers";
 
 /** One notes-list line: `- PR #N path:line — one sentence`, the reason folded to one line. */
 export function reviewNoteLine(pr: number, path: string | null, line: number | null, reason: string): string {
@@ -60,29 +58,6 @@ export interface NoteReaders {
   merged(repo: string, pr: number): boolean | null;
 }
 
-/** A read-only `gh` call with a timeout, so a stalled call cannot hang a cleanup sweep. Reads only: never a post. */
-function ghRead(args: string[]) {
-  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
-}
-
-const ghNoteReaders: NoteReaders = {
-  rows(repo, pr) {
-    const read = ghRead(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`]);
-    if (read.status !== 0) return null;
-    try {
-      const pages: unknown = JSON.parse(read.stdout);
-      return Array.isArray(pages) ? ((pages as unknown[]).flat() as ReviewCommentRow[]) : null;
-    } catch {
-      return null;
-    }
-  },
-  merged(repo, pr) {
-    const r = ghRead(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merged_at"]);
-    if (r.status !== 0) return null;
-    return /^\d{4}-\d{2}-\d{2}T/.test(r.stdout.trim());
-  },
-};
-
 /** How many lines of `text` note PR `pr` with this reason, whatever place they name. */
 function listedCount(text: string, pr: number, sentence: string): number {
   const head = `- PR #${pr} `;
@@ -101,7 +76,7 @@ export function notesLinesRecoverable(
   repo: string,
   trusted: readonly string[],
   lines: readonly string[],
-  readers: NoteReaders = ghNoteReaders,
+  readers: NoteReaders,
   committed: string = "",
 ): boolean {
   if (lines.length === 0) return false;
@@ -128,14 +103,3 @@ export function notesLinesRecoverable(
   return true;
 }
 
-/**
- * #4862: `notesLinesRecoverable` for the checkout at `root`, whose `origin` URL the caller read (through its own
- * isolated git call): the repository from it, whose Noted replies to trust from its owner and its configured pipeline
- * account. Anything it cannot read is `false`.
- */
-export function notesRecoverableAt(root: string, originUrl: string, lines: readonly string[], committed: string = ""): boolean {
-  const repo = remoteRepoOf(originUrl);
-  const pipeline = readPipelineAccount(root);
-  if (repo === null || pipeline === null) return false;
-  return notesLinesRecoverable(repo, [repo.split("/")[0]!, pipeline], lines, ghNoteReaders, committed);
-}

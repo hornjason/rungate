@@ -145,6 +145,41 @@ function listedCount(text: string, pr: number, sentence: string): number {
   return text.split("\n").filter(l => l.startsWith(head) && l.indexOf(" — ") >= 0 && l.slice(l.indexOf(" — ") + 3) === sentence).length;
 }
 
+/** #4862: a read-only `gh` call with a timeout, so a stalled read cannot hang a sweep. Never used for a post. */
+function ghRead(args: string[]) {
+  return spawnSync("gh", args, { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, timeout: 60_000, env: { ...process.env, GH_NO_UPDATE_NOTIFIER: "1" } });
+}
+
+const ghNoteReaders: NoteReaders = {
+  rows(repo, pr) {
+    const read = ghRead(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`]);
+    if (read.status !== 0) return null;
+    try {
+      const pages: unknown = JSON.parse(read.stdout);
+      return Array.isArray(pages) ? ((pages as unknown[]).flat() as ReviewCommentRow[]) : null;
+    } catch {
+      return null;
+    }
+  },
+  merged(repo, pr) {
+    const r = ghRead(["api", `repos/${repo}/pulls/${pr}`, "--jq", ".merged_at"]);
+    return r.status !== 0 ? null : /^\d{4}-\d{2}-\d{2}T/.test(r.stdout.trim());
+  },
+};
+
+/**
+ * #4862: `notesLinesRecoverable` for the checkout at `root`, read from GitHub: its repository from its `origin` URL
+ * (the caller reads it through its own isolated git call), whose Noted replies to trust from its owner and its
+ * configured pipeline account. `committed` is the notes list at the worktree's HEAD. Anything unreadable is `false`.
+ * A caller that removes worktrees passes this as `cleanupWorktrees`' `noteRecovery`; lib/ never reaches GitHub (SC-893).
+ */
+export function notesRecoverableAt(root: string, originUrl: string, lines: readonly string[], committed: string = ""): boolean {
+  const repo = remoteRepoOf(originUrl);
+  const pipeline = readPipelineAccount(root);
+  if (repo === null || pipeline === null) return false;
+  return notesLinesRecoverable(repo, [repo.split("/")[0]!, pipeline], lines, ghNoteReaders, committed);
+}
+
 /** The numbers of the PRs among `prs` that GitHub says are merged, or why one could not be read. */
 function mergedAmong(repo: string, prs: number[]): { merged: Set<number> } | { reason: string } {
   const merged = new Set<number>();
