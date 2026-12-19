@@ -552,8 +552,12 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   }
   const url = exec("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], { cwd: root }).stdout.trim();
   // 9. Arm squash auto-merge on the commit this run pushed (ADR-050 decision 4), so a head someone else replaced is never merged.
-  const tip = git("rev-parse", "HEAD").stdout.trim();
-  const armed = exec("gh", ["pr", "merge", branch, "--auto", "--squash", "--match-head-commit", tip], { cwd: root });
+  const tipRead = git("rev-parse", "HEAD");
+  const tip = tipRead.stdout.trim();
+  // No readable tip means no pin to hold the merge to: never arm without one.
+  const armed = tipRead.code === 0 && /^[0-9a-f]{40,64}$/.test(tip)
+    ? exec("gh", ["pr", "merge", branch, "--auto", "--squash", "--match-head-commit", tip], { cwd: root })
+    : { code: 1, stdout: "", stderr: `git rev-parse HEAD gave no commit (${tipRead.stderr.trim().slice(0, 200) || "empty"})` };
   goHome();
   if (armed.code !== 0) {
     // The pull request and the pushed branch stay: a merge by hand is still owed, and this never reads as done.

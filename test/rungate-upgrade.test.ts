@@ -197,7 +197,7 @@ describe("rungate upgrade", () => {
     expect(creates[0]).toContain("--base main");
     expect(r.out.join("\n")).toContain("https://github.com/o/r/pull/7");
 
-    // Auto-merge is armed once, after the pull request exists, on the pushed commit (SC-2859).
+    // Auto-merge is armed once, after the pull request exists, on the pushed commit (#4942).
     const merges = r.calls.filter(x => x.startsWith("gh pr merge"));
     expect(merges).toEqual([`gh pr merge ${branch} --auto --squash --match-head-commit ${sh(c.remote, "rev-parse", branch)}`]);
     expect(r.calls.indexOf(merges[0]!)).toBeGreaterThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
@@ -442,32 +442,50 @@ describe("rungate upgrade", () => {
     expect(sh(c.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
   });
 
-  // SC-2859: a refused arm is UNMEASURED, never done; the pull request and the pushed branch stay.
-  test("SC-2859: a refused auto-merge arm exits UNMEASURED, names the pull request and leaves the pushed branch", async () => {
+  // #4942: a refused arm is UNMEASURED, never done; the pull request and the pushed branch stay.
+  test("#4942: a refused auto-merge arm exits UNMEASURED, names the pull request and leaves the pushed branch", async () => {
     for (const mergeError of ["Pull request is in clean status", "HTTP 403: Resource not accessible by personal access token"]) {
-      const r = await run(consumer().root, "0.8.54", { mergeError });
+      const k = consumer();
+      const r = await run(k.root, "0.8.54", { mergeError });
       expect(r.code).toBe(EXIT_UNMEASURED);
       const last = r.out[r.out.length - 1]!;
       expect(last).toContain("UNMEASURED — opened https://github.com/o/r/pull/7, but auto-merge was not armed");
       expect(last).toContain(mergeError);
       expect(r.out.join("\n")).not.toContain("auto-merge armed");
+      expect(r.calls.filter(x => x.startsWith("gh pr merge"))).toHaveLength(1);
+      expect(sh(k.remote, "rev-parse", "--verify", upgradeBranch("0.8.54"))).toBeTruthy();
+      expect(sh(k.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
     }
-    const k = consumer();
-    const r = await run(k.root, "0.8.54", { mergeError: "Pull request is in clean status" });
-    expect(sh(k.remote, "rev-parse", "--verify", upgradeBranch("0.8.54"))).toBeTruthy();
-    expect(sh(k.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
-    expect(r.calls.filter(x => x.startsWith("gh pr merge"))).toHaveLength(1);
   });
 
-  test("SC-2859: an open pull request, a refused version, a refused push and an already-pinned tree arm nothing", async () => {
+  test("#4942: an open pull request, a refused version, a refused push and an already-pinned tree arm nothing, each by its own path", async () => {
     const armCalls = (r: Run) => r.calls.filter(x => x.startsWith("gh pr merge"));
-    expect(armCalls(await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3\n" }))).toEqual([]);
-    expect(armCalls(await run(c.root, "9.9.9", { registry: "missing" }))).toEqual([]);
-    expect(armCalls(await run(consumer().root, "0.8.54", { pushError: "fatal: could not read Username" }))).toEqual([]);
-    const done = await run(c.root, "0.8.54");
-    expect(done.code).toBe(0);
-    sh(c.root, "merge", "-q", upgradeBranch("0.8.54"));
-    expect(armCalls(await run(c.root, "0.8.54"))).toEqual([]);
+    const open = await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3\n" });
+    expect(open.out.join("\n")).toContain("pull/3");
+    expect(armCalls(open)).toEqual([]);
+
+    const refused = await run(c.root, "9.9.9", { registry: "missing" });
+    expect(refused.code).toBe(EXIT_REFUSED);
+    expect(armCalls(refused)).toEqual([]);
+
+    const p = consumer();
+    const pushRefused = await run(p.root, "0.8.54", { pushError: "fatal: could not read Username" });
+    expect(pushRefused.code).toBe(EXIT_UNMEASURED);
+    expect(pushRefused.out.join("\n")).toContain("push was refused");
+    expect(armCalls(pushRefused)).toEqual([]);
+
+    // Pinned already: the first run's branch is merged into origin main and deleted here and on origin, so the second run reaches the no-op, not the branch refusal.
+    const k = consumer();
+    expect((await run(k.root, "0.8.54")).code).toBe(0);
+    sh(k.root, "merge", "-q", "--ff-only", upgradeBranch("0.8.54"));
+    sh(k.root, "push", "-q", "origin", "main");
+    sh(k.root, "branch", "-q", "-d", upgradeBranch("0.8.54"));
+    sh(k.root, "push", "-q", "origin", "--delete", upgradeBranch("0.8.54"));
+    const noop = await run(k.root, "0.8.54");
+    expect(noop.code).toBe(0);
+    expect(noop.out.join("\n")).toContain("already pinned");
+    expect(noop.calls.filter(x => x.startsWith("git push") || x.startsWith("gh pr create"))).toEqual([]);
+    expect(armCalls(noop)).toEqual([]);
   });
 
   test("SC-2855: a range or tag is refused before the registry is asked", async () => {

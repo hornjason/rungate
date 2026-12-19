@@ -40,7 +40,7 @@ Generated from the CLI's command registry. Run one as
 | `fleet-view` | Every live session, its helpers, and each one's issue, lane, PR and CI |
 | `verify-merge-ref` | Print the head to pin a merge to, or confirm after a merge that the work is on main |
 | `pr-wait` | Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review |
-| `upgrade` | Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request |
+| `upgrade` | Set the rungate pin in package.json, bun.lock and a tracked package-lock.json, run that version's scaffold --fix, open one rungate-upgrade pull request and arm squash auto-merge on it |
 | `plan-deps` | Write the blocked-by links accepted ADRs declare onto the tracker |
 | `board-ready` | Move work a closed blocker freed, or the backlog's top, into the Ready lane |
 | `board-flow` | Move an issue's card to the lane an issue or pull request event decides |
