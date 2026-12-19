@@ -470,6 +470,36 @@ describe("#2541: rungate criterion-successor --sweep, end to end over a real spe
     expect(created.map(c => c.milestone)).toEqual([11]);
   });
 
+  // #4915: `criterionAnswer.names` reads the fixed forms only (#4902), so an open issue that names
+  // a criterion in prose read as carrying nobody, and a successor was filed over live work.
+  test("#4915: a criterion an open issue names only in prose is held and named, never filed over", async () => {
+    const open = [{ number: 40, title: "x", body: "Some work.\nThis is the same work as TST-3, said in a sentence." }];
+    const { api, created } = gh({ open });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone), "a successor was filed for TST-3 while #40 names it in prose").toEqual([11]);
+    expect(r.out).toContain("leave TST-3: #40 line 2 names TST-3 outside");
+  });
+
+  // review of #4925: a successor's own body quotes its criterion's text in a blockquote, and that
+  // text can name a sibling id; the tool's own quote is not someone's work on that sibling.
+  test("#4915: a criterion named only inside a blockquote (a successor's quoted text) is not held", async () => {
+    const open = [{ number: 40, title: "x", body: "## What must become true\n\n> turns red when TST-3 is broken\n" }];
+    const { api, created } = gh({ open });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone), "TST-3 was held by a quoted criterion text").toEqual([11, 12]);
+    expect(r.out).not.toContain("leave TST-3: #40");
+  });
+
+  test("#4915: CONTROL: a prose mention of a ticked criterion holds nothing", async () => {
+    const open = [{ number: 40, title: "x", body: "Mentions TST-2 in a sentence, which is ticked." }];
+    const { api, created } = gh({ open });
+    const r = await run(["--sweep", "--repo", "o/n", "--write"], tree(), api);
+    expect(r.code, r.out).toBe(0);
+    expect(created.map(c => c.milestone)).toEqual([11, 12]);
+  });
+
   test("a second run, with the first run's successors open, files nothing and reads no closed issue", async () => {
     const { api, created, reads } = gh({
       open: [
@@ -982,6 +1012,18 @@ describe("#3888: a close that leaves a criterion owed re-carries it, and a run t
     expect(r.code, r.out).toBe(0);
     expect(created).toEqual([]);
     expect(r.out).toContain("TST-1: #9 still names it");
+  });
+
+  test("#4915: an open issue that names the criterion only in prose is the reason nothing was filed, with its line", async () => {
+    const { api, created } = gh({
+      closed: { number: 5, title: "TST-1: the first thing", body: MARKER_BODY },
+      open: [{ number: 9, title: "work on the first thing", body: "intro\nThis continues TST-1 in a sentence." }],
+    });
+    const r = await run(api);
+    expect(r.code, r.out).toBe(0);
+    expect(created, "a successor was filed over #9, which names TST-1 in prose").toEqual([]);
+    expect(r.out).toContain("TST-1: #9 line 2 names TST-1 outside");
+    expect(r.out, "the reason was the no-planner one").not.toContain("owed by no one");
   });
 
   test("a ticked criterion is the reason nothing was filed", async () => {

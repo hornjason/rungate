@@ -29,6 +29,43 @@ scripts/.*.mutant.ts
 lib/zz-mutant-1544-*.ts
 lib/zz-driver-1544-*.ts
 
+# Every other checkout-rooted test write (#4918). `test/checkout-writes-ignored.test.ts`
+# reads each test source's write targets and asks `git check-ignore` about the
+# stem, so a writer added without a line here fails that test, not a later
+# `git add -A`. One line per family, under the file that writes it.
+# test/gate-root-threading.test.ts
+gates/__run-gate-mutant-*.ts
+# test/board-file.test.ts
+scripts/.board-file-mutant-*.ts
+# test/typescript-project.test.ts
+lib/__sc1483-planted.ts
+# test/finding-promotion.test.ts
+lib/tmp-*-mutant-*/
+# test/derived-spec-guard.test.ts, spec-template-overwrite.test.ts,
+# spec-write-chokepoint.test.ts, scaffold-generators.test.ts and
+# scaffold-greenfield-config.test.ts: mkdtemp or fixed folders under test/
+test/.derived-*/
+test/.spec-template-*/
+test/.chokepoint-*/
+test/.tmp-*/
+# test/scaffold-make-targets.test.ts, sc-drift-retired.test.ts
+.scaffold-make-targets-*/
+.tmp-sc-drift-retired-*/
+# test/ceremony-overrides.test.ts, test/gap-scanner.test.ts
+.rungate-test/
+.gap-scanner-test/
+# test/grade-deterministic.test.ts, analyze-transcript.test.ts, canary.test.ts,
+# create-sc.test.ts, audit-specs*.test.ts, behavioral-cache.test.ts,
+# sync-sc-status.test.ts: untracked folders under test/fixtures/
+test/fixtures/transcripts/_tmp_*/
+test/fixtures/tmp-*/
+test/fixtures/create-sc-tmp/
+test/fixtures/audit-specs-lossless/
+test/fixtures/audit-specs-marker/
+test/fixtures/audit-specs-project/
+test/fixtures/behavioral-cache-fixture/
+test/fixtures/sync-sc-fixture/
+
 # Added by rungate scaffold
 dist/
 .env

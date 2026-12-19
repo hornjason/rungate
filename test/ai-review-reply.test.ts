@@ -20,6 +20,7 @@ import { join } from "node:path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
+import { LINE_CITATION } from "../lib/line-citation";
 import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
 import { appendReviewNote, notesLinesRecoverable, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine, type ReviewCommentRow } from "../scripts/ai-review-reply";
 import { replyDisposition, replyNamedFinding } from "../lib/finding-reply-disposition";
@@ -549,14 +550,20 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(r.body).toBe("Intentional: the cap is meant");
   });
 
-  test("#4815: a Noted reply posts, and appends one line to docs/review-notes.md naming the PR, the place and the reason", () => {
+  test("#4922: a Noted reply posts and writes nothing into the checkout, so a replay push finds it clean", () => {
     const cwd = checkout("o/r", PIPELINE);
     const r = run(["--thread", "T0", "--word", "noted", "--reason", "an empty body\nis an edge case no caller sends"], { cwd });
     expect(r.code).toBe(0);
     expect(r.posts).toBe(1);
     expect(r.body).toBe("Noted: an empty body\nis an edge case no caller sends");
-    const notes = readFileSync(join(cwd, "docs/review-notes.md"), "utf8");
-    expect(notes).toBe("- PR #7 lib/x.ts:10 — an empty body is an edge case no caller sends\n");
+    expect(existsSync(join(cwd, "docs/review-notes.md"))).toBe(false);
+    expect(r.out).toContain("the Noted reply is the record");
+    // A checkout of another repository posts too and writes nothing: the reply no longer needs a checkout.
+    const other = checkout("owner/b", PIPELINE);
+    const o = run(["--thread", "T0", "--word", "Noted", "--reason", "an edge case"], { cwd: other });
+    expect(o.code).toBe(0);
+    expect(o.posts).toBe(1);
+    expect(existsSync(join(other, "docs/review-notes.md"))).toBe(false);
   });
 
   test("#4815: a Fixed reply writes no note, and a refused Noted reply writes none either", () => {
@@ -567,12 +574,14 @@ describe("ai-review-reply --thread (#3848)", () => {
     expect(existsSync(join(cwd, "docs/review-notes.md"))).toBe(false);
   });
 
-  test("#4815: a Noted reply from another repository's checkout posts nothing and writes no note", () => {
-    const other = checkout("owner/b", PIPELINE);
-    const r = run(["--thread", "T0", "--word", "Noted", "--reason", "an edge case"], { cwd: other });
-    expect(r.code).toBe(1);
-    expect(r.posts).toBe(0);
-    expect(existsSync(join(other, "docs/review-notes.md"))).toBe(false);
+  test("#4922: a notes line never carries `path.ts:<N>`, the form the line-citation ratchet counts as a new citation", () => {
+    const line = reviewNoteLine(4912, "lib/board-mirror.ts", 448, "an edge case");
+    expect(line).toBe("- PR #4912 lib/board-mirror.ts (line 448) — an edge case");
+    // The reading the ratchet takes of a markdown line: today's form is counted, the new one is not.
+    expect([...`- PR #4912 lib/board-mirror.ts:448 — x`.matchAll(LINE_CITATION)]).toHaveLength(1);
+    expect([...line.matchAll(LINE_CITATION)]).toHaveLength(0);
+    // And a line the sweep writes for a path with the .json and .js endings reads the same way.
+    for (const p of ["a.js", "b/c.json", "d.ts"]) expect([...reviewNoteLine(1, p, 9, "x").matchAll(LINE_CITATION)]).toHaveLength(0);
   });
 
   test("#4815: reviewNoteLine and appendReviewNote keep one line per note and never duplicate it", () => {
@@ -602,7 +611,7 @@ describe("ai-review-reply --thread (#3848)", () => {
       const cwd = checkout("o/r", PIPELINE);
       const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted (finding d721a8cf84b1): a keyed edge case")], merged: { "7": MERGED } });
       expect(r.code).toBe(0);
-      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — a keyed edge case\n");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts (line 12) — a keyed edge case\n");
     });
 
     test("a Noted reply on a merged PR that no push carried ends up on the list", () => {
@@ -610,15 +619,14 @@ describe("ai-review-reply --thread (#3848)", () => {
       // The reply tool ran in a checkout that was then thrown away: this checkout's list holds nothing.
       const r = run(["--sync-notes"], { cwd, prComments: [reply(7, "Noted: an empty body\nis an edge case")], merged: { "7": MERGED } });
       expect(r.code).toBe(0);
-      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — an empty body is an edge case\n");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts (line 12) — an empty body is an edge case\n");
       expect(r.out).toContain("1 line(s) added");
       expect(r.out).toContain("reach main in a commit");
     });
 
-    test("a second run adds nothing, and a line the reply tool already wrote is not doubled", () => {
+    test("a second run adds nothing, and a line already on the list in the older path:line form is not doubled", () => {
       const cwd = checkout("o/r", PIPELINE);
-      const first = run(["--thread", "T0", "--word", "Noted", "--reason", "an edge case"], { cwd });
-      expect(first.code).toBe(0);
+      appendReviewNote(cwd, "- PR #7 lib/x.ts:99 — an edge case");
       const opts = { cwd, prComments: [reply(7, "Noted: an edge case", { line: 99 })], merged: { "7": MERGED } };
       const r = run(["--sync-notes"], opts);
       expect(r.out).toContain("0 line(s) added to docs/review-notes.md, 1 already there");
@@ -654,7 +662,7 @@ describe("ai-review-reply --thread (#3848)", () => {
         merged: { "7": MERGED },
       });
       expect(r.code).toBe(0);
-      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:12 — from the owner\n");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts (line 12) — from the owner\n");
     });
 
     test("a listed reason that ends in another reason does not stand for it, and a doubled reply at one place is counted", () => {
@@ -684,7 +692,7 @@ describe("ai-review-reply --thread (#3848)", () => {
         merged: { "7": MERGED, "9": MERGED },
       });
       expect(r.code).toBe(0);
-      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts:4 — a\n- PR #9 (no file) — b\n");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 lib/x.ts (line 4) — a\n- PR #9 (no file) — b\n");
     });
 
     test("a Noted reply on a population thread is listed by its reason alone, and not again by a second run", () => {
@@ -693,8 +701,11 @@ describe("ai-review-reply --thread (#3848)", () => {
       expect(first.code).toBe(0);
       const opts = { cwd, prComments: [reply(7, first.body!)], merged: { "7": MERGED } };
       expect(first.body).toContain("population:");
+      // The reply tool wrote nothing (#4922), so the sweep is what puts the one line on the list, and a rerun adds no second.
+      expect(existsSync(join(cwd, REVIEW_NOTES_PATH))).toBe(false);
+      expect(run(["--sync-notes"], opts).out).toContain("1 line(s) added");
       expect(run(["--sync-notes"], opts).out).toContain("0 line(s) added");
-      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8").trim().split("\n")).toEqual(["- PR #7 lib/x.ts:11 — a nit"]);
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8").trim().split("\n")).toEqual(["- PR #7 lib/x.ts (line 12) — a nit"]);
     });
 
     test("two Noted replies with one reason at two places are two lines, and a rerun adds neither", () => {
@@ -705,7 +716,7 @@ describe("ai-review-reply --thread (#3848)", () => {
         merged: { "7": MERGED },
       };
       expect(run(["--sync-notes"], opts).out).toContain("2 line(s) added");
-      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 a.ts:3 — no caller sends it\n- PR #7 b.ts:9 — no caller sends it\n");
+      expect(readFileSync(join(cwd, REVIEW_NOTES_PATH), "utf8")).toBe("- PR #7 a.ts (line 3) — no caller sends it\n- PR #7 b.ts (line 9) — no caller sends it\n");
       expect(run(["--sync-notes"], opts).out).toContain("0 line(s) added");
     });
 
