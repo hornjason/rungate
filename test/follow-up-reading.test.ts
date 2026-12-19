@@ -113,6 +113,7 @@ function run(argv: string[], stub: Stub): { code: number; out: string[]; err: st
         if (q.includes("states:MERGED")) return (stub.merged ?? [prPage([])])[mergedI++] ?? prPage([]);
         return (stub.open ?? [prPage([])])[openI++] ?? prPage([]);
       }
+      if (/\/comments\?/.test(args[1]!)) return ok([]);
       const page = Number(/&page=(\d+)/.exec(args[1]!)![1]);
       return (stub.issuePages ?? (() => ok([])))(page);
     },
@@ -151,7 +152,8 @@ describe("1: the classifier is fleetglass's", () => {
 describe("2: source pull request and files", () => {
   test("`split from PR #4577` gives 4577; `split from #4783` gives 4783", () => {
     expect(sourcePr({ title: "t", body: "This is split from PR #4577 by a ruling." })).toBe(4577);
-    expect(sourcePr({ title: "t", body: "(split from #4783)" })).toBe(4783);
+    expect(sourcePr({ title: "t", body: "split from PR #4783" })).toBe(4783);
+    expect(sourcePr({ title: "t", body: "(split from #4783)" })).toBeNull();
     expect(sourcePr({ title: "t", body: "nothing here" })).toBeNull();
   });
 
