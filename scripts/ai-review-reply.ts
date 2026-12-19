@@ -979,15 +979,16 @@ function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThre
   const reading = findingThreadStates(threads, citedText);
   if (reading.status === "UNMEASURED") return refuse(`thread states not read: ${reading.reason}`);
   const entry = reading.entries.find(e => e.thread.id === args.thread);
+  const via = digest === undefined ? "--again" : "a keyed reply on an answered thread";
   if (entry === undefined) {
     return refuse(
       threads.some(t => t.id === args.thread)
-        ? `thread ${args.thread} is not a finding thread, so --again has nothing to answer and nothing is posted`
+        ? `thread ${args.thread} is not a finding thread, so ${via} has nothing to answer and nothing is posted`
         : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list --all`,
     );
   }
   if (entry.state === "owes") return refuse(`thread ${args.thread} still owes a reply, so nothing is posted: drop --again`);
-  if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so --again posts nothing: a reply on a resolved thread is read by no one`);
+  if (entry.state === "resolved") return refuse(`thread ${args.thread} is resolved, so ${via} posts nothing: a reply on a resolved thread is read by no one`);
   const body = replyBody(args, undefined, digest);
   if (replyDisposition(body) === "UNDECLARED") return refuse("the reply's first word is not one the convention counts");
 

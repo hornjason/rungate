@@ -931,6 +931,17 @@ describe("ai-review-answered: a refused class-finding reply names the form it wa
   });
 });
 
+// #4857: a keyed reply (`<Word> (finding <digest>): <reason>`) answers the thread as a plain reply does.
+describe("ai-review-answered: a keyed reply answers the thread (#4857)", () => {
+  const keyed = "Intentional (finding 0123456789ab): meant";
+  test("a person's keyed reply leaves the thread owing nothing; the same reply from a bot still owes", () => {
+    const answered = owedReplies([finding("Shared", { replies: [person(keyed)] })]);
+    expect(answered.status === "MEASURED" && answered.owing).toEqual([]);
+    const byBot = owedReplies([finding("Shared", { replies: [bot(keyed)] })]);
+    expect(byBot.status === "MEASURED" && byBot.owing.map(o => o.form)).toEqual(["reply"]);
+  });
+});
+
 describe("ai-review-answered: the scaffold owns it", () => {
   test("the file is an owned file", () => {
     expect(OWNED_FILES.some(f => f.path === `.github/workflows/${AI_REVIEW_ANSWERED_WORKFLOW_FILE}`)).toBe(true);

@@ -1,21 +1,4 @@
-
-
 /**
- * #4857: a thread as one finding per finding a reply names by digest, then one per held finding none names, each
- * under its own reading (`findingDecisions`). A thread no reply names a digest on is one row, as `findingFromThread`.
- */
-export function findingsFromThread(t: FindingThread): ReturnType<typeof findingFromThread>[] {
-  const decisions = findingDecisions(t.opener, t.replies, t.findingDigests);
-  if (decisions.length === 1 && decisions[0]!.digest === null) return [findingFromThread(t)];
-  return decisions.map((d, i) => {
-    const declared = d.disposition === "UNDECLARED" || d.disposition === "UNANSWERED" ? null : d.disposition;
-    return {
-      finding: { id: `${t.id}#${d.digest ?? `unnamed-${i}`}`, filedAt: t.openedAt, closed: true, citations: [], closedInFavourOf: [], declared },
-      reply: d.disposition,
-      decider: d.decider,
-    };
-  });
-}/**
  * ai-review-control/outcomes.ts — what happened to the findings the reviewer
  * wrote, and the comparison a filter has to pass before it may claim it helped
  * (#1225).
@@ -603,6 +586,23 @@ export function findingFromThread(t: FindingThread): {
     reply,
     decider,
   };
+}
+
+/**
+ * #4857: a thread as one finding per finding a reply names by digest, then one per held finding none names, each
+ * under its own reading (`findingDecisions`). A thread no reply names a digest on is one row, as `findingFromThread`.
+ */
+export function findingsFromThread(t: FindingThread): ReturnType<typeof findingFromThread>[] {
+  const decisions = findingDecisions(t.opener, t.replies, t.findingDigests);
+  if (decisions.length === 1 && decisions[0]!.digest === null) return [findingFromThread(t)];
+  return decisions.map((d, i) => {
+    const declared = d.disposition === "UNDECLARED" || d.disposition === "UNANSWERED" ? null : d.disposition;
+    return {
+      finding: { id: `${t.id}#${d.digest ?? `unnamed-${i}`}`, filedAt: t.openedAt, closed: true, citations: [], closedInFavourOf: [], declared },
+      reply: d.disposition,
+      decider: d.decider,
+    };
+  });
 }
 
 /** Who wrote one bucket's deciding replies (#3146). The three counts add up to the bucket. */
