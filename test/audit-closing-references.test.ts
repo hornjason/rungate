@@ -1484,7 +1484,7 @@ describe("#4846: a body that says Part of #N and links #N is refused", () => {
   });
 
   test("#4902: a near-miss spelling is not refused; the output names its line and says it was not read", () => {
-    const r = run(SCRIPT, pr({ body: "Intro.\nthis is part of the work on #1624\n" }), THIS_REPO, ON);
+    const r = run(SCRIPT, pr({ headRefName: "feature-x", body: "Intro.\nthis is part of the work on #1624\n" }), THIS_REPO, ON);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("Out-of-form reference (not read)");
     expect(r.out).toContain("line 2");
@@ -1493,7 +1493,7 @@ describe("#4846: a body that says Part of #N and links #N is refused", () => {
 
   test("#4902: an issue naming a criterion outside a fixed form passes, and the line is named", () => {
     const issue = closes(1624, THIS_REPO, "Serves no criterion.\nMentioned, not served: SC-2737.\n");
-    const r = run(SCRIPT, pr({ body: "Fixes #1624\n", closingIssuesReferences: [issue] }), THIS_REPO, ON);
+    const r = run(SCRIPT, pr({ headRefName: "feature-x", body: "Fixes #1624\n", closingIssuesReferences: [issue] }), THIS_REPO, ON);
     expect(r.code, r.err).toBe(0);
     expect(r.out).toContain("Out-of-form criterion (not read)");
     expect(r.out).toContain("#1624 line 2 names SC-2737");
