@@ -90,6 +90,7 @@ function regexMayStartAt(src: string, i: number): boolean {
     while (s > 0 && /[\w$]/.test(src[s - 1])) s--;
     return KEYWORDS_BEFORE_EXPRESSION.has(src.slice(s, k + 1));
   }
+  if ((src[k] === "+" || src[k] === "-") && src[k - 1] === src[k]) return false;
   return !")]}\"'`".includes(src[k]);
 }
 
@@ -381,12 +382,12 @@ interface TopStatement {
  */
 function topLevelStatements(masked: string): TopStatement[] {
   const starts: number[] = [];
-  const line = /^[^\s}\])\.,;?:&|+\-*\/]/gm;
+  const line = /^[^\s}\])\.,;?:&|+\-*\/`]/gm;
   for (let m = line.exec(masked); m; m = line.exec(masked)) starts.push(m.index);
   return starts.map((start, n) => {
     const end = n + 1 < starts.length ? starts[n + 1] : masked.length;
     const head = masked.slice(start, start + 200);
-    const fn = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function\s*\*?\s*([A-Za-z_$][\w$]*)/.exec(head);
+    const fn = /^(?:export\s+(?:default\s+)?)?(?:async\s+)?function[\s*]*([A-Za-z_$][\w$]*)/.exec(head);
     const decl = /^(?:export\s+)?(?:const|let|var)\s+([A-Za-z_$][\w$]*)/.exec(head);
     return { start, end, name: fn?.[1] ?? decl?.[1] ?? null };
   });
@@ -394,7 +395,7 @@ function topLevelStatements(masked: string): TopStatement[] {
 
 /** Whether `name` appears as a whole word in `text`. */
 function namedIn(text: string, name: string): boolean {
-  return new RegExp(`(?<![\\w$])${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`).test(text);
+  return new RegExp(`(?<![.\\w$])${name.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}(?![\\w$])`).test(text);
 }
 
 /** Every test file's violations, for one test file's source. */
@@ -855,9 +856,9 @@ describe("#4911: the three precision refinements", () => {
 
   test("(c) a timeout inside a regex literal is not a bound, and a division or a real bound next to one still is read", () => {
     const src = [
-      `const RE = /spawnSync\\(.*\\{ timeout: 9999 \\}/;`,
+      `const RE = /a, timeout: 9999, b/;`,
       `test("x", () => {`,
-      `  expect(/timeout: 9999|"|'/.test(src)).toBe(true);`,
+      `  expect(/x, timeout: 9999, y|"|'/.test(src)).toBe(true);`,
       `  const half = 1000 / 2; const third = half / 3;`,
       probe("15_000"),
       `});`,
@@ -869,5 +870,19 @@ describe("#4911: the three precision refinements", () => {
     expect(maskSource("const n = a / b; // timeout: 1 /").includes("timeout")).toBe(false);
     expect(maskSource("return /x/.test(y)").includes("x")).toBe(false);
     expect(maskSource("const n = (a) / b / c;")).toBe("const n = (a) / b / c;");
+    expect(maskSource("i++ / 2; y = a / b;")).toBe("i++ / 2; y = a / b;");
+  });
+
+  test("(b) a property named like a helper is not a call of it, and a template closing in column 0 does not cut the helper in two", () => {
+    const helper = [`function run() {`, "  const s = `", "x", "`;", `  return spawnSync("a", [], { timeout: 15_000 });`, `}`].join("\n");
+    // `obj.run()` is not `run()`: no test reaches the helper, so it is judged by the 5_000 default and named once
+    const v = read([helper, `test("a", () => { obj.run(); }, 10_000);`].join("\n"));
+    expect(v).toHaveLength(1);
+    expect(v[0].budgetMs).toBe(5_000);
+    // the helper is whole: its caller's 10_000 is the budget, and its key names the helper
+    const w = read([helper, `test("b", () => { run(); }, 10_000);`].join("\n"));
+    expect(w).toHaveLength(1);
+    expect(w[0].budgetMs).toBe(10_000);
+    expect(w[0].key).toContain("helper run");
   });
 });
