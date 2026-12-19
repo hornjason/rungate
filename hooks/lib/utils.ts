@@ -2058,7 +2058,7 @@ function idleReadLine(command: string, depth = 0): boolean {
     while (s < rest.length) {
       const o = rest[s];
       if (!o.quoted && !o.meta && (o.text === "--no-pager" || o.text === "-P")) s++;
-      else if (!o.quoted && !o.meta && o.text === "-C" && rest[s + 1] && !rest[s + 1].meta && !/[$`]/.test(rest[s + 1].text)) s += 2;
+      else if (!o.quoted && !o.meta && o.text === "-C" && rest[s + 1] && !rest[s + 1].meta) s += 2;
       else break;
     }
     const sub = rest[s];
