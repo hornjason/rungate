@@ -22,6 +22,8 @@
 import { spawnSync } from "node:child_process";
 import { join } from "node:path";
 
+import { nextCursor } from "../lib/graphql-cursor.ts";
+
 import {
   FLEETGLASS_SHA,
   followUpsByPr,
@@ -155,7 +157,7 @@ function fetchPrs(deps: Deps, repo: string, state: "MERGED" | "OPEN", since: Dat
     if (after !== null) args.push("-f", `after=${after}`);
     const r = call(deps, `gh api graphql (${state} pull requests${after === null ? "" : ` after ${after}`})`, args);
     if ("unmeasured" in r) return r;
-    const conn = (r.ok as { data?: { repository?: { pullRequests?: { pageInfo?: { hasNextPage?: boolean; endCursor?: string | null }; nodes?: unknown } } } })
+    const conn = (r.ok as { data?: { repository?: { pullRequests?: { pageInfo?: unknown; nodes?: unknown } } } })
       ?.data?.repository?.pullRequests;
     if (!conn || !Array.isArray(conn.nodes)) {
       return { unmeasured: `gh api graphql (${state} pull requests) carries no pullRequests.nodes list` };
@@ -164,11 +166,11 @@ function fetchPrs(deps: Deps, repo: string, state: "MERGED" | "OPEN", since: Dat
     all.push(...nodes);
     const last = nodes[nodes.length - 1];
     const reached = since !== null && last !== undefined && Date.parse(last.updatedAt ?? "") <= since.getTime();
-    if (reached || conn.pageInfo?.hasNextPage !== true) return { ok: all };
-    if (typeof conn.pageInfo.endCursor !== "string") {
-      return { unmeasured: `gh api graphql (${state} pull requests) has a next page and no endCursor` };
-    }
-    after = conn.pageInfo.endCursor;
+    if (reached) return { ok: all };
+    const next = nextCursor(conn.pageInfo);
+    if (next.kind === "done") return { ok: all };
+    if (next.kind === "unreadable") return { unmeasured: `gh api graphql (${state} pull requests): ${next.why}` };
+    after = next.cursor;
   }
 }
 
