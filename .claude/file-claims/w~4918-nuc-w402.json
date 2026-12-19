@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4918-nuc-w402",
+      "paths": [
+        "lib/scratch-roots.ts",
+        "test/checkout-writes-ignored.test.ts",
+        ".gitignore",
+        ".claude/rules/self-referential-tests.md"
+      ],
+      "issue": 4918
+    }
+  ]
+}
