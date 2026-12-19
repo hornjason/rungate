@@ -74,7 +74,7 @@ bun scripts/census-routing.ts          # the `bun test …` line for YOUR diff
 bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
-It reads the diff (#990); its line carries `--timeout` (#4093); `bun scripts/agent-test.ts` reads it.
+It reads the diff (#990); `bun scripts/agent-test.ts` reads it.
 
 | what you did | what to run |
 |---|---|
