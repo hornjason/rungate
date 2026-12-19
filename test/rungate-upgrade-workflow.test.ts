@@ -237,6 +237,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     script?: string;
     /** files the pull request's head already carries before the re-scaffold */
     headFiles?: Record<string, string>;
+    /** files the base commit (the fork point) already carries */
+    baseFiles?: Record<string, string>;
+    /** files the base branch gained after the branch forked (the tip the job is told, not the fork point) */
+    baseMovedFiles?: Record<string, string>;
   }): Outcome {
     const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-step-"));
     try {
@@ -249,6 +253,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       git(work, "config", "user.name", "t");
       const pkg = (pin: string | null) => JSON.stringify({ name: "c", devDependencies: pin ? { rungate: pin } : {} });
       writeFileSync(join(work, "package.json"), pkg(opts.basePin));
+      for (const [rel, text] of Object.entries(opts.baseFiles ?? {})) {
+        mkdirSync(dirname(join(work, rel)), { recursive: true });
+        writeFileSync(join(work, rel), text);
+      }
       git(work, "add", "-A");
       git(work, "commit", "-qm", "base");
       git(work, "push", "-q", "origin", "HEAD:main");
@@ -273,7 +281,12 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       if (opts.baseMovedTo) {
         git(work, "checkout", "-q", "-b", "base-moved", baseSha);
         writeFileSync(join(work, "package.json"), pkg(opts.baseMovedTo));
-        git(work, "commit", "-qam", "base moves its pin");
+        for (const [rel, text] of Object.entries(opts.baseMovedFiles ?? {})) {
+          mkdirSync(dirname(join(work, rel)), { recursive: true });
+          writeFileSync(join(work, rel), text);
+        }
+        git(work, "add", "-A");
+        git(work, "commit", "-qm", "base moves its pin");
         tipSha = git(work, "rev-parse", "HEAD");
         git(work, "checkout", "-q", "--detach", headSha);
       }
@@ -532,17 +545,50 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.out).toContain("nothing owed");
   });
 
-  test("a check and a variable the head already had are not owed again", () => {
-    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered, scaffoldWrites: addsAnswered, changes: true });
+  test("a check and a variable the fork point already had are not owed again", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", baseFiles: addsAnswered, headFiles: addsAnswered, scaffoldWrites: addsAnswered, changes: true });
     expect(o.status, o.out).toBe(0);
     expect(o.owedBody).toBeNull();
   });
 
-  test("the snapshot is taken before the re-scaffold and the report after it, each by the new version, each from the clean folder", () => {
+  // #4943: a pull request opened by `rungate upgrade` already carries its re-scaffold, so the stub re-scaffold changes nothing.
+  test("a head that already carries its re-scaffold still owes what the fork point lacked, and pushes nothing", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered });
+    expect(o.status, o.out).toBe(0);
+    expect(o.owedBody).not.toBeNull();
+    expect(o.owedBody).toContain("gh api -X POST repos/fixture/fixture/branches/main/protection/required_status_checks/contexts -f 'contexts[]=ai-review-answered'");
+    expect(o.owedBody).toContain("gh variable set RUNGATE_AI_REVIEW_WAIVER_ACTORS -R fixture/fixture --body '<value>'");
+    expect(o.githubOutput).toContain("owed=true");
+    expect(o.githubOutput).not.toContain("push=");
+    expect(o.remoteCommits).toBe(1);
+  });
+
+  test("a head that already carries its re-scaffold, over a fork point that has the same workflows, owes nothing", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", baseFiles: addsAnswered, headFiles: addsAnswered });
+    expect(o.status, o.out).toBe(0);
+    expect(o.owedBody).toBeNull();
+    expect(o.githubOutput).toBe("");
+    expect(o.out).toContain("nothing owed");
+  });
+
+  test("a fork point with no .github/workflows owes every check and variable the head's workflows ask for", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered });
+    expect(o.owedBody).toContain("contexts[]=ai-review-answered");
+    expect(o.owedBody).toContain("RUNGATE_AI_REVIEW_WAIVER_ACTORS");
+    expect(o.out).not.toContain("UNMEASURED");
+  });
+
+  test("the fork point, not the base tip, is what the head is compared with", () => {
+    // the base moved on and now holds the workflows; the branch forked before that, so they are still owed
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered, baseMovedTo: "0.8.49", baseMovedFiles: addsAnswered });
+    expect(o.owedBody).toContain("contexts[]=ai-review-answered");
+  });
+
+  test("the snapshot is taken of the fork point's workflows before the re-scaffold and the report after it, each by the new version, each from the clean folder", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", scaffoldWrites: addsAnswered, changes: true });
     const calls = o.owedCalls.trim().split("\n");
     expect(calls.length).toBe(2);
-    expect(calls[0]).toMatch(/^rungate@0\.8\.51 upgrade-owed snapshot \/.*\/work --out \/.*settings-before\.json$/);
+    expect(calls[0]).toMatch(/^rungate@0\.8\.51 upgrade-owed snapshot \/.*\/rungate-upgrade-clean\/fork-tree --out \/.*settings-before\.json$/);
     expect(calls[1]).toMatch(/^rungate@0\.8\.51 upgrade-owed report \/.*\/work --before \/.*settings-before\.json --repo fixture\/fixture --branch main --out /);
   });
 
