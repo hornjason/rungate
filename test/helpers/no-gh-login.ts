@@ -23,17 +23,23 @@ export function noGhLogin(): { PATH: string; cleanup: () => void } {
  * token, as the token fallback in lib/github.ts does. A file that never means to reach gh calls this
  * once at its top level: PATH leads to a `gh` that is never logged in for the file's tests, and is
  * put back after them (every file shares one bun process, so a PATH left changed would reach the next).
+ * On Actions (no operator login exists there) and under `bun run test:live` (RUNGATE_LIVE_LOGIN=1, the
+ * run that means the real login) it changes nothing, so a case that asks the real gh keeps asking it there.
  */
+const realGh = (): boolean => process.env.GITHUB_ACTIONS === "true" || process.env.RUNGATE_LIVE_LOGIN === "1";
+
 export function useNoGhLogin(): void {
   let saved: string | undefined;
   let stub: { cleanup: () => void } | undefined;
   beforeAll(() => {
+    if (realGh()) return;
     saved = process.env.PATH;
     const s = noGhLogin();
     stub = s;
     process.env.PATH = s.PATH;
   });
   afterAll(() => {
+    if (stub === undefined) return;
     if (saved === undefined) delete process.env.PATH;
     else process.env.PATH = saved;
     stub?.cleanup();
