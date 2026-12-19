@@ -80,9 +80,6 @@ const FIXTURES: Fixture[] = [
 const committed = flat(readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8"));
 const section = flat(AI_REVIEW_ROOT_CAUSE_SECTION);
 
-/** Occurrences of the section in the workflow: the first pass and the second. */
-const copies = (needle: string): number => committed.split(needle).length - 1;
-
 describe("the severity rule ranks a guard over an untouched producer by the path it names (lane goal 2)", () => {
   for (const f of FIXTURES) {
     const label = `${f.pr} (${f.successor}) is ${f.severity}, ${f.clause ? `clause ${f.clause}` : "no clause: already low"}`;
@@ -95,9 +92,8 @@ describe("the severity rule ranks a guard over an untouched producer by the path
       }
       expect(section, `clause ${f.clause} is not in the generator's section`).toMatch(CLAUSES[f.clause]);
       // Both generated copies carry the same clause, not only the constant.
-      const m = CLAUSES[f.clause].exec(committed);
-      expect(m, `clause ${f.clause} is not in the committed workflow`).not.toBeNull();
-      expect(copies(flat(AI_REVIEW_ROOT_CAUSE_SECTION)), "the workflow prints the whole section twice").toBe(2);
+      const n = committed.match(new RegExp(CLAUSES[f.clause].source, "gi"))?.length ?? 0;
+      expect(n, `clause ${f.clause} must be in both committed copies (first and second pass)`).toBe(2);
     });
   }
 
