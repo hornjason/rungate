@@ -78,8 +78,8 @@ remote.
    blocking finding), **Intentional**, **Wrong**, **Unimportant** or **Noted**, then the reason; a reply that defers a
    true, high-impact finding starts with **Intentional** (leaving it for now is meant, and it is not noise) and names
    its line under `## Follow-ups` in the PR body, which you add. An edge case or low finding is **Noted**: reply,
-   resolve, and `ai-review-reply` appends one line to the notes list, docs/review-notes.md, created on first use; it files no issue, adds no
-   `## Follow-ups` line and needs no push of its own. A line written after the PR's last push is lost when the PR merges; the reply on the merged PR is the record, so `{{CLI}} ai-review-reply --sync-notes --pr <PR>` (with this repository's owner/name as its repo flag) rebuilds it, and `--since <date>` rebuilds every merged PR's.
+   resolve; the reply writes nothing into your worktree (#4922), and it files no issue, adds no
+   `## Follow-ups` line and needs no push of its own. The reply on the merged PR is the record of the notes list, docs/review-notes.md, so `{{CLI}} ai-review-reply --sync-notes --pr <PR>` (with this repository's owner/name as its repo flag) adds its line once the PR has merged, and `--since <date>` does it for every merged PR's.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, disarm with `gh pr merge <PR> --disable-auto`, push,
