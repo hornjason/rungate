@@ -1983,14 +1983,14 @@ const DATE_SUBSTITUTION = "\\$\\(date(?: -u)?(?: \\+(?:%[YmdHMSsjyUWuwaAbBpIlkez
 /**
  * #4876: the text an unquoted heredoc writes, or null when it could be a command the file's reader runs.
  * An unquoted tag expands its body, so the body is data only when every expansion in it is one this function can name:
- * (1) no backtick and no backslash (an escape, a joined line); (2) a `$` only before a `date` substitution of the shape above,
+ * (1) no backtick (a backslash is read by `decodeShellEscapes` and the substitution below); (2) a `$` only before a `date` substitution of the shape above,
  * a variable name, or whitespace; (3) a variable only when it is a plain word or a date substitution assigned by a statement
  * of its own BEFORE the sink, with every statement before the sink such an assignment (nothing else can set a name or define `date`);
  * (4) the sink's own stage carries no assignment. The returned text has each expansion replaced by its value,
  * and `dropDataHeredocBodies` reads it for a spelled close as it reads the raw body.
  */
 function unquotedBodyText(body: string, prefix: string, stage: string): string | null {
-  if (/[`\\]/.test(body)) return null;
+  if (body.includes("`")) return null;
   const date = new RegExp(DATE_SUBSTITUTION, "g");
   let text = body.replace(date, "0");
   if (/\$(?![A-Za-z_]|\s|$)/m.test(text)) return null;
