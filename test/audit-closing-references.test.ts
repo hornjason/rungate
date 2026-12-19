@@ -2332,6 +2332,10 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
         expect(r.code, JSON.stringify(ci) + r.err).toBe(REFUSE_EXIT);
         expect(r.err).toContain("CRC-A2");
       }
+      // A pull request that edits the config cannot switch the refusal off for itself.
+      const self = run(SCRIPT, pr(`${OUTPUT}`, [{ path: ".claude/rungate/config.json" }, ...CODE]), THIS_REPO, ON, withCi({ prePrReview: "annotate" }));
+      expect(self.code, self.err).toBe(REFUSE_EXIT);
+      expect(self.err).toContain("CRC-A2");
       // A value that cannot be read says so, and keeps the refusal.
       const bad = run(SCRIPT, body, THIS_REPO, ON, withCi({ prePrReview: "Annotate" }));
       expect(warnings(bad.out).some(w => w.includes("ci.prePrReview") && w.includes("UNMEASURED")), bad.out).toBe(true);
