@@ -1651,18 +1651,36 @@ function withoutDataHeredocs(raw: string): string {
   const out: string[] = [];
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
-    const m = /^(.*?(?:^|[;&|]|&&|\|\|)\s*cat(?:\s+>>?\s*(?:"[^"]*"|'[^']*'|[^\s<>|&;()'"]+))?)\s*<<(-?)\s*(['"]?)([A-Za-z_]\w*)\3\s*$/.exec(line);
-    if (!m || (m[1].match(/<</g) ?? []).length > 0) { out.push(line); continue; }
-    const strip = (l: string) => (m[2] === "-" ? l.replace(/^\t+/, "") : l);
+    const m = catHeredocOpener(line);
+    if (!m) { out.push(line); continue; }
+    const strip = (l: string) => (m.dash ? l.replace(/^\t+/, "") : l);
     let end = -1;
-    for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m[4]) { end = k; break; }
+    for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m.delimiter) { end = k; break; }
     const body = end < 0 ? [] : lines.slice(n + 1, end);
     // A body a later `bash f` may run is read as before: it builds no text (no print, no runner word), holds no substitution, and no line opens with an expansion or a glob (only a `#` line does here).
     if (end < 0 || body.some(l => /\$\(|`/.test(l) || PRINT_STAGE.test(l.replace(/["'\\]/g, "")) || TEXT_RUNNER.test(l.replace(/["'\\]/g, "")) || /^\s*[^\s#]*[$*?[{()~]/.test(l))) { out.push(line); continue; }
-    out.push(m[1]);
+    out.push(m.head);
     n = end;
   }
   return out.join("\n");
+}
+
+/**
+ * A line whose last stage is `cat` (or `cat > file`) opening one heredoc, as a character walk rather than one pattern (no
+ * backtracking): the stage after the last `;`, `&` or `|`, then `<<`, an optional `-`, a delimiter, and the line's end.
+ * `x=$(cat <<EOF`, `{ cat <<EOF`, a second `<<` and a delimiter followed by anything are not read here.
+ */
+function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string } | null {
+  const at = line.lastIndexOf("<<");
+  if (at < 0) return null;
+  const head = line.slice(0, at);
+  if (head.includes("<<")) return null;
+  const tail = /^(-?)[ \t]*(['"]?)([A-Za-z_]\w*)\2[ \t]*$/.exec(line.slice(at + 2));
+  if (!tail) return null;
+  const sep = Math.max(head.lastIndexOf(";"), head.lastIndexOf("&"), head.lastIndexOf("|"));
+  const stage = head.slice(sep + 1).trim();
+  if (stage !== "cat" && !/^cat[ \t]+>>?[ \t]*(?:"[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.test(stage)) return null;
+  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3] };
 }
 
 /** Whether a `<<` stands outside quotes: where one does not, no heredoc is opened. Unreadable quoting keeps the answer yes. */
