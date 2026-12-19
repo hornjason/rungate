@@ -312,7 +312,9 @@ function testOpensOf(masked: string): number[] {
       if (masked[k] !== ".") break;
       k++;
       skipSpace();
-      const word = /^[A-Za-z_$][\w$]*/.exec(masked.slice(k, k + 24))?.[0] ?? "";
+      const wordRe = /[A-Za-z_$][\w$]*/y;
+      wordRe.lastIndex = k;
+      const word = wordRe.exec(masked)?.[0] ?? "";
       if (!MODIFIERS.has(word)) { k = -1; break; }
       k += word.length;
       skipSpace();
