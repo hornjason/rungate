@@ -678,7 +678,7 @@ describe("BR-17..BR-20: UNMEASURED never moves, and the reads do not truncate", 
     expect(assignedArm, "unquoted $ISSUE word-splits into flags").not.toMatch(
       /--moving-issue \$ISSUE/,
     );
-    const otherArm = /\n\s*top-up \| unassigned \| opened \| reopened \| milestoned \| demilestoned \| labeled \| unlabeled\)\n([\s\S]*?);;/.exec(yml)?.[1];
+    const otherArm = /\n\s*top-up \| unassigned \| opened \| reopened \| milestoned \| demilestoned \| labeled \| unlabeled \| edited\)\n([\s\S]*?);;/.exec(yml)?.[1];
     expect(otherArm, "no combined arm for the non-relaning modes").toBeDefined();
     expect(otherArm, "a mode board-flow does not relane must not name a mover").not.toContain(
       "--moving-issue",
@@ -1731,6 +1731,33 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
         "run that first appears when that event fires in production. Add the arm " +
         "in the same edit as the trigger.",
     ).toEqual([]);
+  });
+
+  // #4878, as amended by the Decisions ruling (issuecomment-7860869153): a card
+  // whose body edit frees it for Ready got no run, because `edited` was no
+  // trigger. It is one now and EVERY edit, title or body, runs the top-up arm.
+  // A job-level `if:` that skipped a title-only edit would still take the
+  // workflow-level concurrency group's pending place and drop a trusted run.
+  const issuesTypes = (/types:\s*\[([^\]]*)\]/.exec(ymlLive)?.[1] ?? "")
+    .split(",").map(s => s.trim().replace(/['"]/g, "")).filter(s => s !== "");
+  const jobBlock = /^jobs:\n {2}[a-z][\w-]*:\n((?:(?: {4}[^\n]*)?\n)*)/m.exec(ymlLive)?.[1];
+
+  test("BR-85: the issues trigger includes `edited`", () => {
+    expect(issuesTypes).toContain("edited");
+  });
+
+  test("BR-86: no job-level `if:` skips an event, so a title-only edit is a top-up run, not a skipped one", () => {
+    expect(jobBlock, "the job header was not found — this row would pass vacuously").toContain("runs-on:");
+    expect(jobBlock, "the block must run past `steps:` to the job's end").toContain("steps:");
+    expect(jobBlock).not.toMatch(/^ {4}if:/m);
+  });
+
+  test("BR-87: edits arriving together queue and never cancel a run mid-write", () => {
+    expect(ymlLive).toMatch(/concurrency:\n {2}group: board-ready\n {2}cancel-in-progress: false\n/);
+  });
+
+  test("BR-88: the `edited` mode reads the whole board, like the other issue events", () => {
+    expect(ymlLive).toMatch(/^ {12}top-up \| [^\n]*\bedited\b[^\n]*\)$/m);
   });
 
   // ai-review round 1 of #1846, and it was right. Occupancy is read ONCE per
@@ -3344,7 +3371,10 @@ describe("SC-2741: a milestone created, edited or deleted refills Ready", () => 
     expect(live).toContain("format('milestone-{0}', github.event.action)");
     expect(live).toMatch(/WRITE:[^\n]*github\.event_name == 'milestone'/);
     // CONTROL: the unprefixed action is not an arm, so a step that forgot the
-    // prefix refuses instead of quietly topping up.
-    expect(fill("edited").code).toBe(1);
+    // prefix refuses instead of quietly topping up. `edited` is an issue arm
+    // since #4878, so `deleted` carries this control; `edited` carries the
+    // reason for the prefix: unprefixed, a milestone's would reach that arm.
+    expect(fill("deleted").code).toBe(1);
+    expect(fill("edited").code).toBe(0);
   });
 });
