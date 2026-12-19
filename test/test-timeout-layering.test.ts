@@ -379,7 +379,7 @@ export function layeringViolations(tree: Tree, file: string, bunfigMs: number): 
     const value = importedValue.get(imp.local);
     if (value === undefined) continue;
     const def = exportedTimeout(tree, imp.module, imp.exported)!;
-    const use = new RegExp(`\\b${imp.local.replace(/\$/g, "\\$")}\\b`, "g");
+    const use = new RegExp(`\\b${imp.local.replace(/[\\^$.*+?()[\]{}|]/g, "\\$&")}\\b`, "g");
     for (let m = use.exec(masked); m; m = use.exec(masked)) {
       if (inImport(m.index) || inBudgetSpan(m.index)) continue;
       // A constant defined from it in this file is read through that constant's own use.
