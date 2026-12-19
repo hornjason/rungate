@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4943-rg-w571",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "test/rungate-upgrade-workflow.test.ts"
+      ],
+      "issue": 4943
+    }
+  ]
+}
