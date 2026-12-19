@@ -1824,7 +1824,8 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
       expect(group, "every other run shares the `board-ready` group").toMatch(/\|\| 'board-ready' \}\}$/);
       // Evaluate the expression, not just read it: a swapped `&&`/`||` or `{0}`/`{1}`
       // keeps every fragment above and changes the group.
-      const js = group.replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
+      expect(group.startsWith("${{ ") && group.endsWith(" }}"), "the group is one `${{ … }}` expression").toBe(true);
+      const js = group.slice(4, -3);
       const groupOf = new Function("github", "inputs", "contains", "fromJSON", "format", `return ${js};`) as (
         ...a: unknown[]
       ) => string;
