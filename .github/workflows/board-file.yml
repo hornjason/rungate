@@ -1,0 +1,63 @@
+# Not managed by rungate — caller-owned, like board-hold.yml.
+#
+# #4852 — a filing's queue label and its phase milestone used to be written in
+# the filing itself, signed by whoever filed, so SC-2625's hand-edit reading
+# counted every filing as two hand edits (`labeled <queue label>` and
+# `milestoned <phase>`). Here the run that places the filing writes both with
+# the pipeline's board credential, and then posts the marker board-hold.yml
+# posts, under GITHUB_TOKEN, as the Bot `github-actions`, listing each write it
+# made. `lib/hand-edits.ts` reads that marker as the evidence a run made them.
+#
+# The filing is the declared source: the agent files the issue with its body
+# only. An agent's own token never writes the label or the milestone, so a
+# label or milestone written later by an agent still reads as a hand edit.
+#
+# Only a filing by the repository owner or `board.pipelineAccount` is placed;
+# the script ignores anyone else's and says so. A label or milestone the issue
+# already carries is left alone and the marker does not claim it.
+#
+# Needs the RUNGATE_PROJECT_TOKEN secret, as board-hold.yml does.
+name: Board — a filing's label and milestone are written by a marked run
+
+on:
+  issues:
+    types: [opened]
+
+# issues: write is for the marker comment only: it is posted under GITHUB_TOKEN,
+# after the label and milestone were written.
+permissions:
+  contents: read
+  issues: write
+
+# One at a time per issue, never cancelled: a run can be mid-write.
+concurrency:
+  group: board-file-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  place:
+    runs-on: "ubuntu-24.04"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          # Pinned by .bun-version — the project's single declaration (#622).
+          bun-version-file: ".bun-version"
+        env:
+          # A per-runner install path, so runners sharing a HOME cannot rewrite
+          # each other's bun mid-exec ("Text file busy").
+          HOME: ${{ runner.tool_cache }}/bun-home
+          USERPROFILE: ${{ runner.tool_cache }}/bun-home
+      - name: Write the filing's queue label and milestone, and leave the marker
+        env:
+          GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          MARKER_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+        run: |
+          if [ -z "$GH_TOKEN" ]; then
+            echo "::warning title=Board file::UNMEASURED — RUNGATE_PROJECT_TOKEN is not set, so nothing was written. This run is UNMEASURED, not clean."
+            exit 1
+          fi
+          bun scripts/board-file.ts

@@ -41,6 +41,8 @@
  * other pin. `ci-reading` first shipped in 0.8.51 (#2277).
  */
 
+import { lightWorkflowConcurrency } from "./light-workflow-concurrency";
+
 /** The file this module generates, under `.github/workflows/`. */
 export const CI_READING_WORKFLOW_FILE = "ci-reading.yml";
 
@@ -131,6 +133,7 @@ on:
   pull_request_target:
     types: [closed]
 
+${lightWorkflowConcurrency({ name: "ci-reading", pr: "pull_request_target" })}
 permissions:
   actions: read
   contents: read

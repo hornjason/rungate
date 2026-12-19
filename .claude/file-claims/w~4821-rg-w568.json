@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4821-rg-w568",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-words.test.ts"
+      ],
+      "issue": 4821
+    }
+  ]
+}

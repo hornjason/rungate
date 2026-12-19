@@ -497,9 +497,11 @@ describe("#4228: an edge a run wrote and left a marker for", () => {
     expect(verdictOf([added("2026-12-09T10:00:00Z"), forged]).status).toBe("short");
   });
 
-  test("a marker lists only kinds a run writes: a milestone it names is still a hand edit", () => {
+  test("a marker lists only kinds a run writes: a title edit it names is still a hand edit", () => {
+    // `milestoned` joined the kinds a marker may excuse in #4852; a rename never did.
     const ms = { __typename: "MilestonedEvent", createdAt: "2026-12-09T10:00:00Z", actor: { __typename: "User", login: OWNER }, milestoneTitle: "X" };
-    expect(verdictOf([ms, marker("2026-12-09T10:00:04Z", ["milestoned X"])]).status).toBe("short");
+    expect(verdictOf([ms, marker("2026-12-09T10:00:04Z", ["milestoned X"])]).status).toBe("met");
+    expect(verdictOf([ms, marker("2026-12-09T10:00:04Z", ["titled X"])]).status).toBe("short");
   });
 
   test("a mutant that drops the edge kinds from the marker excuse reads the first case SHORT", async () => {
@@ -565,9 +567,9 @@ describe("#4670: a dispatch start a run wrote and left a marker for", () => {
     expect(onlyLabel.status === "short" && onlyLabel.edits[0]).toContain("project status In progress");
     const stale = verdictOf([labeled("2026-12-14T09:00:00Z"), moved("2026-12-14T09:00:03Z"), marker("2026-12-14T10:00:06Z", START)]);
     expect(stale.status === "short" && stale.edits).toHaveLength(2);
-    // A milestone is not a kind a marker may excuse, even when a marker names it.
-    const ms = write({ issue: 9001, kind: "milestoned", detail: "X", at: "2026-12-14T10:00:00Z", holdRun: undefined });
-    const out = excuseHoldRunWrites([ms], [{ issue: 9001, run: "777", wrote: ["milestoned X"], at: "2026-12-14T10:00:05Z" }]);
+    // A kind outside the excusable set is a person's even when a marker names it.
+    const ms = write({ issue: 9001, kind: "title edited", detail: "X", at: "2026-12-14T10:00:00Z", holdRun: undefined });
+    const out = excuseHoldRunWrites([ms], [{ issue: 9001, run: "777", wrote: ["title edited X"], at: "2026-12-14T10:00:05Z" }]);
     expect(isPersonWrite(out[0]!, BOT)).toBe(true);
   });
 
@@ -576,5 +578,74 @@ describe("#4670: a dispatch start a run wrote and left a marker for", () => {
     expect(forged.status).toBe("short");
     const other = verdictOf([labeled("2026-12-14T10:00:00Z"), marker("2026-12-14T10:00:06Z", ["labeled worker:rg-w999"])]);
     expect(other.status).toBe("short");
+  });
+});
+
+/**
+ * #4852: a filing's `engine` label and milestone, written by the run
+ * `board-file.yml` starts, are the pipeline's only when that run's marker lists
+ * them. Covers SC-2625 for the filing kinds (SPEC-TO-BOARD-PIPELINE-SPEC.md).
+ */
+describe("#4852: a filing's label and milestone a run wrote and left a marker for", () => {
+  const ID = { account: BOT, since: "2026-12-05T05:19:29Z" };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const AS_BOT = { __typename: "User", login: BOT };
+  const TITLE = "Convergence Phase 1 — stop the repeats";
+  const labeled = (at: string, by = AS_BOT) => ({ __typename: "LabeledEvent", createdAt: at, actor: by, label: { name: "engine" } });
+  const milestoned = (at: string, by = AS_BOT) => ({ __typename: "MilestonedEvent", createdAt: at, actor: by, milestoneTitle: TITLE });
+  const marker = (at: string, wrote: string[], by = { __typename: "Bot", login: "github-actions" }) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: by,
+    body: holdRunMarker("888", wrote),
+  });
+  const FILING = ["labeled engine", `milestoned ${TITLE}`];
+  const opener = write({ kind: "project status", detail: "Ready", at: "2026-12-10T00:00:00Z", holdRun: "1" }); // opens the window
+  const verdictOf = (nodes: unknown[]) => {
+    const r = boardWritesOf({ number: 9002, createdAt: "2026-12-18T10:00:00Z", userContentEdits: pageOf([]), timelineItems: pageOf(nodes) });
+    if (!("writes" in r)) throw new Error(r.why);
+    return handEditVerdict([opener, ...r.writes], ID, null);
+  };
+
+  test("the label and the milestone at filing, inside a marked run, read 0 hand edits", () => {
+    const v = verdictOf([labeled("2026-12-18T10:00:00Z"), milestoned("2026-12-18T10:00:02Z"), marker("2026-12-18T10:00:05Z", FILING)]);
+    expect(v.status).toBe("met");
+  });
+
+  test("the same timeline with the marker posted by rungate-bot, or with no marker, reads 2", () => {
+    const forged = verdictOf([labeled("2026-12-18T10:00:00Z"), milestoned("2026-12-18T10:00:02Z"), marker("2026-12-18T10:00:05Z", FILING, AS_BOT)]);
+    expect(forged.status === "short" && forged.edits).toHaveLength(2);
+    const none = verdictOf([labeled("2026-12-18T10:00:00Z"), milestoned("2026-12-18T10:00:02Z")]);
+    expect(none.status === "short" && none.edits.map(e => e.split(" — by ")[0])).toEqual([
+      "#9002 labeled engine",
+      `#9002 milestoned ${TITLE}`,
+    ]);
+  });
+
+  test("a milestone written ten minutes after the filing, with no marker, is still a hand edit", () => {
+    const v = verdictOf([labeled("2026-12-18T10:00:00Z"), marker("2026-12-18T10:00:05Z", ["labeled engine"]), milestoned("2026-12-18T10:10:00Z")]);
+    expect(v.status === "short" && v.edits).toHaveLength(1);
+    expect(v.status === "short" && v.edits[0]).toContain(`milestoned ${TITLE}`);
+    // A marker that lists it does not reach back past the run's window either.
+    const late = verdictOf([milestoned("2026-12-18T10:00:00Z"), marker("2026-12-18T10:10:00Z", [`milestoned ${TITLE}`])]);
+    expect(late.status).toBe("short");
+  });
+
+  test("a mutant that drops milestoned from the excusable kinds reads the first case SHORT", async () => {
+    const src = readFileSync(join(import.meta.dir, "..", "lib", "hand-edits.ts"), "utf8");
+    const needle = '  "milestoned", // board-file.yml places a filing in its phase (#4852)\n';
+    expect(src.split(needle).length - 1).toBe(1);
+    const dir = mkdtempSync(join(tmpdir(), "hand-edits-mutant-"));
+    try {
+      const file = join(dir, "hand-edits.ts");
+      writeFileSync(file, src.replace(needle, ""));
+      const mutant = (await import(file)) as typeof import("../lib/hand-edits");
+      const w = write({ kind: "milestoned", detail: TITLE, actor: BOT, actorType: "User", holdRun: undefined, at: "2026-12-18T10:00:02Z", issue: 9002 });
+      const m = { issue: 9002, run: "888", wrote: [`milestoned ${TITLE}`], at: "2026-12-18T10:00:05Z" };
+      expect(isPersonWrite(excuseHoldRunWrites([w], [m])[0]!, BOT)).toBe(false);
+      expect(mutant.isPersonWrite(mutant.excuseHoldRunWrites([w], [m])[0]!, BOT)).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
