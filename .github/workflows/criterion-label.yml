@@ -1,4 +1,4 @@
-# generated-sha: da77e52c3a9a4f23
+# generated-sha: 50c1c582dcb79041
 # Managed by rungate — do not edit the generated job.
 #
 # #2020, generated since #2467: an issue that names no criterion and does not
@@ -31,6 +31,17 @@ concurrency:
 
 jobs:
   criterion-label:
+    # #4941: an `edited` event takes a runner only when the edit touched text that
+    # can carry a criterion answer. A job skipped by its `if:` takes no runner,
+    # where a step skipped inside it costs a checkout and setup-bun first. The
+    # answer is read from the declaration (`serves no criterion`, title and body)
+    # and two body forms, a `## Criteria this serves` section and a line that
+    # begins `Serves` or `It serves`: all contain the word, which `contains`
+    # finds in any letter case. An edit whose before and after of the edited field
+    # never hold it leaves the label and the placement as they were. An expression
+    # has no regular expression, so an edit to a body that holds the word runs.
+    # `closed` stays for the successor, and the daily run is the catch-all.
+    if: ${{ github.event_name != 'issues' || github.event.action != 'edited' || (github.event.changes.title && (contains(github.event.issue.title, 'serves') || contains(github.event.changes.title.from, 'serves'))) || (github.event.changes.body && (contains(github.event.issue.body, 'serves') || contains(github.event.changes.body.from, 'serves'))) }}
     runs-on: "ubuntu-24.04"
     # #3764: whether the placement step moved the issue, for the job below.
     outputs:

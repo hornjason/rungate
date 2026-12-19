@@ -63,6 +63,16 @@
  * step now skips `workflow_dispatch`, so a dispatched run, adr-accepted.yml's
  * or one by hand, runs the sweep alone, and labelling stays on the schedule
  * and the issue events.
+ *
+ * ## An edit that cannot change a criterion answer takes no runner (#4941)
+ *
+ * The job carries an `if:` ({@link CRITERION_LABEL_JOB_IF}): a job skipped by its
+ * own `if:` takes no runner, where a skipped step still costs a checkout and
+ * setup-bun on a consumer whose self-hosted runners carry every workflow. Every
+ * event but `edited` runs. An `edited` one runs when the edited title or body held
+ * the word `serves` before or after, the one word every reading of the answer
+ * contains; the expression language has no regular expression, so an edit inside a
+ * body that holds it still runs. The daily run is the catch-all.
  */
 
 import { boardProjectRun } from "./board-project-step";
@@ -83,6 +93,17 @@ export const CRITERION_LABEL_JOB = "criterion-label";
  * `edited` event reaches. The same shape as adr-accepted.yml's dispatch (#2997).
  */
 export const CRITERION_LABEL_DISPATCH_JOB = "start-phase-order";
+
+/**
+ * #4941: the label job's own `if:`. Any event but `edited` runs. An `edited` one runs
+ * only when the field it changed held the word `serves` before or after it (see the
+ * comment the job carries); `changes.<field>` is absent for a field not edited, so a
+ * payload that names neither a title nor a body edit is skipped.
+ */
+export const CRITERION_LABEL_JOB_IF =
+  "${{ github.event_name != 'issues' || github.event.action != 'edited' || " +
+  "(github.event.changes.title && (contains(github.event.issue.title, 'serves') || contains(github.event.changes.title.from, 'serves'))) || " +
+  "(github.event.changes.body && (contains(github.event.issue.body, 'serves') || contains(github.event.changes.body.from, 'serves'))) }}";
 
 /** The caller-owned workflow whose one token step writes every card's Criteria cell. */
 export const PHASE_ORDER_WORKFLOW_FILE = "phase-order.yml";
@@ -255,6 +276,17 @@ concurrency:
 
 jobs:
   ${CRITERION_LABEL_JOB}:
+    # #4941: an \`edited\` event takes a runner only when the edit touched text that
+    # can carry a criterion answer. A job skipped by its \`if:\` takes no runner,
+    # where a step skipped inside it costs a checkout and setup-bun first. The
+    # answer is read from the declaration (\`serves no criterion\`, title and body)
+    # and two body forms, a \`## Criteria this serves\` section and a line that
+    # begins \`Serves\` or \`It serves\`: all contain the word, which \`contains\`
+    # finds in any letter case. An edit whose before and after of the edited field
+    # never hold it leaves the label and the placement as they were. An expression
+    # has no regular expression, so an edit to a body that holds the word runs.
+    # \`closed\` stays for the successor, and the daily run is the catch-all.
+    if: ${CRITERION_LABEL_JOB_IF}
     runs-on: ${opts.runsOn}
     # #3764: whether the placement step moved the issue, for the job below.
     outputs:
