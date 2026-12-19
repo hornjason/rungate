@@ -44,7 +44,8 @@ export interface FilingIssue {
   isPullRequest: boolean;
   open: boolean;
   author: string;
-  labels: string[];
+  /** The label connection as GitHub returned it: `pageInfo` says whether the list was cut short (#1853). */
+  labels: { nodes: string[]; pageInfo: { hasNextPage: boolean } };
   milestone: string | null;
 }
 
@@ -110,15 +111,19 @@ export function liveDeps(repo: string, graphql: Graphql): FileDeps {
       };
       const i = r.repository?.issueOrPullRequest;
       if (!i) throw new Error(`#${issue} was not found in ${repo}`);
-      if (i.__typename !== "Issue") return { isPullRequest: true, open: false, author: "", labels: [], milestone: null };
+      if (i.__typename !== "Issue") return { isPullRequest: true, open: false, author: "", labels: { nodes: [], pageInfo: { hasNextPage: false } }, milestone: null };
       if (typeof i.id !== "string") throw new Error(`#${issue} carried no node id`);
-      if (i.labels?.pageInfo?.hasNextPage !== false) throw new Error(`#${issue}'s labels run past one page, so they were not read to the end`);
       issueIds.set(issue, i.id);
+      const page = i.labels?.pageInfo;
       return {
         isPullRequest: false,
         open: String(i.state).toUpperCase() === "OPEN",
         author: String(i.author?.login ?? ""),
-        labels: (i.labels.nodes ?? []).map(l => String(l?.name ?? "")),
+        labels: {
+          nodes: (i.labels?.nodes ?? []).map(l => String(l?.name ?? "")),
+          // Carried to `main`, which refuses a cut-short list; anything but a read `false` counts as cut short.
+          pageInfo: { hasNextPage: page?.hasNextPage !== false },
+        },
         milestone: typeof i.milestone?.title === "string" ? i.milestone.title : null,
       };
     },
@@ -156,12 +161,18 @@ export type FileOutcome =
   | { status: "ignored"; why: string }
   | { status: "refused"; why: string; wrote: string[] };
 
-/** The decision and the writes. Pure over its deps; no marker here. */
-export async function placeFiling(
-  input: { issue: number; owner: string; pipelineAccount: string | null; queueLabel: string | null; enginePrefix: string | null },
-  deps: FileDeps,
-): Promise<FileOutcome> {
-  const i = await deps.read(input.issue);
+type PlaceInput = { issue: number; owner: string; pipelineAccount: string | null; queueLabel: string | null; enginePrefix: string | null };
+
+/** Read the issue, then decide and write. Pure over its deps; no marker here. */
+export async function placeFiling(input: PlaceInput, deps: FileDeps): Promise<FileOutcome> {
+  return placeRead(input, await deps.read(input.issue), deps);
+}
+
+/** A title the marker format cannot carry: the reader would miss it or split it, and the write would read as a hand edit with nobody told. */
+const UNMARKABLE = /[|>\r\n]/;
+
+/** The decision and the writes for an issue already read. */
+export async function placeRead(input: PlaceInput, i: FilingIssue, deps: FileDeps): Promise<FileOutcome> {
   if (i.isPullRequest) return { status: "ignored", why: `#${input.issue} is a pull request` };
   if (!i.open) return { status: "ignored", why: `#${input.issue} is closed` };
   if (!holdAuthorised(i.author, input.owner, input.pipelineAccount)) {
@@ -171,19 +182,10 @@ export async function placeFiling(
   const failed: string[] = [];
   const notes: string[] = [];
 
-  if (input.queueLabel === null) {
-    notes.push("no `board.queueLabel` is configured, so no queue label was written (UNMEASURED, not clean)");
-  } else if (i.labels.some(l => l.toLowerCase() === input.queueLabel!.toLowerCase())) {
-    notes.push(`already labeled ${input.queueLabel}`);
-  } else {
-    try {
-      await deps.addLabel(input.issue, input.queueLabel);
-      wrote.push(`labeled ${input.queueLabel}`);
-    } catch (e) {
-      failed.push(`label ${input.queueLabel} was not written (${(e as Error).message})`);
-    }
-  }
-
+  // Every read comes before the first write: the marker is accepted only within
+  // HOLD_RUN_WINDOW_MS of the writes it lists, and a slow read between a write and
+  // its marker would push the first write outside that window.
+  let milestone: { title: string; id: string } | null = null;
   if (i.milestone !== null) {
     notes.push(`already in milestone ${i.milestone}`);
   } else {
@@ -195,16 +197,46 @@ export async function placeFiling(
         const title = activeMilestone(open, input.enginePrefix).title;
         if (title === null) {
           notes.push("no open issue sits in a phase milestone, so none was written");
+        } else if (UNMARKABLE.test(title)) {
+          failed.push(`milestone ${JSON.stringify(title)} holds a character the run marker cannot carry (| > or a line break), so it was not written`);
         } else {
-          const milestoneId = await deps.milestoneId(title);
-          if (milestoneId === null) {
-            failed.push(`milestone ${JSON.stringify(title)} is not an open milestone of the repository`);
-          } else {
-            await deps.setMilestone(input.issue, milestoneId);
-            wrote.push(`milestoned ${title}`);
-          }
+          const id = await deps.milestoneId(title);
+          if (id === null) failed.push(`milestone ${JSON.stringify(title)} is not an open milestone of the repository`);
+          else milestone = { title, id };
         }
       }
+    } catch (e) {
+      failed.push(`the milestone was not read (${(e as Error).message})`);
+    }
+  }
+
+  let label: string | null = null;
+  if (input.queueLabel === null) {
+    notes.push("no `board.queueLabel` is configured, so no queue label was written (UNMEASURED, not clean)");
+  } else if (i.labels.nodes.some(l => l.toLowerCase() === input.queueLabel!.toLowerCase())) {
+    notes.push(`already labeled ${input.queueLabel}`);
+  } else if (UNMARKABLE.test(input.queueLabel)) {
+    failed.push(`label ${JSON.stringify(input.queueLabel)} holds a character the run marker cannot carry (| > or a line break), so it was not written`);
+  } else {
+    label = input.queueLabel;
+  }
+
+  // A read or a check that failed means no write at all: a half-placed filing is a hand edit nobody explained.
+  if (failed.length > 0) return { status: "refused", why: `#${input.issue}: ${failed.join("; ")}`, wrote };
+
+  if (label !== null) {
+    try {
+      await deps.addLabel(input.issue, label);
+      wrote.push(`labeled ${label}`);
+    } catch (e) {
+      failed.push(`label ${label} was not written (${(e as Error).message})`);
+    }
+  }
+
+  if (milestone !== null) {
+    try {
+      await deps.setMilestone(input.issue, milestone.id);
+      wrote.push(`milestoned ${milestone.title}`);
     } catch (e) {
       failed.push(`the milestone was not written (${(e as Error).message})`);
     }
@@ -248,7 +280,13 @@ export async function main(
   }
   let outcome: FileOutcome;
   try {
-    outcome = await placeFiling(
+    const read = await deps.read(issue);
+    if (read.labels?.pageInfo?.hasNextPage !== false) {
+      // A label on page two would read as absent and be written again, and the marker would claim it (#1853).
+      out({ status: "refused", why: `#${issue}'s labels run past one page, so they were not read to the end and nothing was written`, wrote: [] });
+      return EXIT_REFUSED;
+    }
+    outcome = await placeRead(
       {
         issue,
         owner: repo.split("/")[0]!,
@@ -256,6 +294,7 @@ export async function main(
         queueLabel: readQueueLabel(root),
         enginePrefix: enginePrefixReading(root).prefix,
       },
+      read,
       deps,
     );
   } catch (e) {

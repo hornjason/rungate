@@ -17,16 +17,33 @@ const QUEUE = "engine";
 const PHASE_1 = "Convergence Phase 1 — stop the repeats";
 const PHASE_2 = "Convergence Phase 2 — later";
 
-function fakeDeps(issue: Partial<FilingIssue> = {}, over: Partial<FileDeps> = {}) {
+function fakeDeps(
+  issue: Partial<Omit<FilingIssue, "labels">> & { labels?: string[]; cutShort?: boolean } = {},
+  over: Partial<FileDeps> = {},
+) {
   const calls: string[] = [];
-  const i: FilingIssue = { isPullRequest: false, open: true, author: BOT, labels: [], milestone: null, ...issue };
+  const { labels = [], cutShort = false, ...rest } = issue;
+  const i: FilingIssue = {
+    isPullRequest: false,
+    open: true,
+    author: BOT,
+    labels: { nodes: labels, pageInfo: { hasNextPage: cutShort } },
+    milestone: null,
+    ...rest,
+  };
   const deps: FileDeps = {
     read: async n => {
       calls.push(`read #${n}`);
       return i;
     },
-    openMilestones: async () => [{ milestone: PHASE_2 }, { milestone: PHASE_1 }, { milestone: null }],
-    milestoneId: async t => (t === PHASE_1 ? "MI_1" : null),
+    openMilestones: async () => {
+      calls.push("read milestones");
+      return [{ milestone: PHASE_2 }, { milestone: PHASE_1 }, { milestone: null }];
+    },
+    milestoneId: async t => {
+      calls.push("read milestone id");
+      return t === PHASE_1 ? "MI_1" : null;
+    },
     addLabel: async (n, l) => void calls.push(`label #${n} ${l}`),
     setMilestone: async (n, m) => void calls.push(`milestone #${n} ${m}`),
     ...over,
@@ -48,7 +65,21 @@ describe("#4852: placing a filing", () => {
     const { deps, calls } = fakeDeps();
     const out = await placeFiling(input(), deps);
     expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`, `milestoned ${PHASE_1}`]);
-    expect(calls).toEqual(["read #7", `label #7 ${QUEUE}`, "milestone #7 MI_1"]);
+    // Every read comes before the first write, so the marker lands inside its window of the writes.
+    expect(calls).toEqual(["read #7", "read milestones", "read milestone id", `label #7 ${QUEUE}`, "milestone #7 MI_1"]);
+  });
+
+  test("a milestone or label the marker format cannot carry is refused before any write", async () => {
+    for (const bad of ["Phase 1 | x", "Phase 1 > x", "Phase 1\nx"]) {
+      const f = fakeDeps({}, { openMilestones: async () => [{ milestone: bad }], milestoneId: async () => "MI_x" });
+      const out = await placeFiling(input({ enginePrefix: null }), f.deps);
+      expect(out.status, JSON.stringify(bad)).toBe("refused");
+      expect(f.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
+    }
+    const f = fakeDeps();
+    const out = await placeFiling(input({ queueLabel: "a|b" }), f.deps);
+    expect(out.status).toBe("refused");
+    expect(f.calls.filter(c => c.startsWith("label"))).toEqual([]);
   });
 
   test("what the issue already carries is neither written nor claimed", async () => {
@@ -56,6 +87,7 @@ describe("#4852: placing a filing", () => {
     const out = await placeFiling(input(), both.deps);
     expect(out.status === "placed" && out.wrote).toEqual([]);
     expect(both.calls).toEqual(["read #7"]);
+    expect(both.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
     const half = await placeFiling(input(), fakeDeps({ labels: [QUEUE] }).deps);
     expect(half.status === "placed" && half.wrote).toEqual([`milestoned ${PHASE_1}`]);
   });
@@ -131,6 +163,18 @@ describe("#4852: the run leaves its marker, and a run that cannot is red", () =>
     expect(r.code).toBe(0);
     expect(posted).toEqual([{ repo: "o/r", issue: 7, body: holdRunMarker("555", WROTE) }]);
     expect(parseHoldRunMarker(posted[0]!.body)).toEqual({ run: "555", wrote: WROTE });
+  });
+
+  test("a cut-short label list is refused and nothing is written or marked", async () => {
+    const posted: string[] = [];
+    await withRoot(async root => {
+      const f = fakeDeps({ cutShort: true });
+      const r = await quiet(() => main(env(), root, { deps: f.deps, poster: async (_r, _i, b) => void posted.push(b) }));
+      expect(r.code).toBe(EXIT_REFUSED);
+      expect(r.text).toContain("one page");
+      expect(f.calls).toEqual(["read #7"]);
+    });
+    expect(posted).toEqual([]);
   });
 
   test("a no-op, an ignored filing and a bad REPO post no marker", async () => {

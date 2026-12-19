@@ -5,7 +5,6 @@
       "paths": [
         "lib/hand-edits.ts",
         "scripts/board-file.ts",
-        "lib/scaffold/board-file-workflow.ts",
         ".github/workflows/board-file.yml",
         "test/hand-edits.test.ts"
       ],
