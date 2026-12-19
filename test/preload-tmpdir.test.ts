@@ -27,7 +27,8 @@ describe("#4086: the per-run TMPDIR", () => {
   test("bunfig.toml names the preload under [test]", () => {
     const bunfig = readFileSync(join(REPO, "bunfig.toml"), "utf8");
     const testBlock = bunfig.slice(bunfig.indexOf("[test]"));
-    expect(testBlock).toMatch(/^preload\s*=\s*\[\s*"\.\/test\/preload-tmpdir\.ts"\s*\]/m);
+    // First in the list: preload-live-login.ts (#4919) puts its folders under this run's TMPDIR.
+    expect(testBlock).toMatch(/^preload\s*=\s*\[\s*"\.\/test\/preload-tmpdir\.ts"\s*[,\]]/m);
   });
 
   test("tmpdir() and mkdtempSync(join(tmpdir(), …)) return a path under the run's directory", () => {

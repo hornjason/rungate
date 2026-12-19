@@ -103,6 +103,7 @@
     "verify-merge": "bun scripts/verify-merge-content.ts",
     "build:packages": "bun scripts/build-packages.ts",
     "test:structure": "bun test test/structure.test.ts",
+    "test:live": "RUNGATE_LIVE_LOGIN=1 bun test test/stage-ladder.test.ts",
     "test:external-deps": "bun test test/external-deps.test.ts"
   },
   "dependencies": {
