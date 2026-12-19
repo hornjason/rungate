@@ -1,7 +1,7 @@
 import { test, expect, describe } from "bun:test";
 import { cleanupWorktrees, type CleanupResult, type CleanupOptions } from "../lib/worktree-cleanup";
 import { join } from "path";
-import { existsSync } from "fs";
+import { existsSync, appendFileSync, mkdirSync } from "fs";
 import { mkdtempSync, writeFileSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { spawnSync } from "child_process";
@@ -710,5 +710,143 @@ describe("#1038: commits that exist here and nowhere else", () => {
       else process.env.GIT_CONFIG_GLOBAL = saved;
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * #4862: a merged PR's worktree whose only uncommitted change is notes-list lines a Noted reply on that PR can
+ * write back (`ai-review-reply --sync-notes`) is removed; any other dirty state still keeps the tree.
+ */
+describe("#4862: a notes line a merged PR's reply can rebuild does not keep the worktree", () => {
+  const env = { ...process.env, GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t" };
+  const git = (cwd: string, ...a: string[]) => spawnSync("git", a, { cwd, encoding: "utf-8", env });
+  const NOTES = "docs/review-notes.md";
+  const LINE = "- PR #12 lib/x.ts:3 — an edge case, left";
+
+  /** A repo with main and one worktree `w` on a branch equal to main (so merged, and no origin to be ahead of). */
+  function plant(trackedNotes: boolean): { repo: string; tree: string; root: string } {
+    const root = mkdtempSync(join(tmpdir(), "rg-notes-recover-"));
+    const repo = join(root, "repo");
+    spawnSync("git", ["init", "-b", "main", repo], { env });
+    mkdirSync(join(repo, "docs"), { recursive: true });
+    writeFileSync(join(repo, "a.txt"), "a\n");
+    if (trackedNotes) writeFileSync(join(repo, NOTES), "- PR #3 old.ts:1 — older note\n");
+    git(repo, "add", "-A"); git(repo, "commit", "-m", "base");
+    git(repo, "worktree", "add", "-b", "feat/w", join(repo, ".claude", "worktrees", "w"), "main");
+    return { repo, tree: join(repo, ".claude", "worktrees", "w"), root };
+  }
+  const run = (repo: string, recover: (lines: string[], projectRoot: string) => boolean | Promise<boolean>) =>
+    cleanupWorktrees({ projectRoot: repo, noteRecovery: recover });
+
+  test("an added line on a tracked notes list is removed when the reply can rebuild it", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      const seen: string[][] = [];
+      const r = await run(repo, lines => { seen.push(lines); return true; });
+      expect(seen, "the reply check is asked with exactly the added lines").toEqual([[LINE]]);
+      expect(r.removed).toEqual(["w"]);
+      expect(existsSync(tree)).toBe(false);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a notes list created by the reply (untracked) is removed when the reply can rebuild it", async () => {
+    const { repo, tree, root } = plant(false);
+    try {
+      mkdirSync(join(tree, "docs"), { recursive: true });
+      writeFileSync(join(tree, NOTES), `${LINE}\n`);
+      const r = await run(repo, () => true);
+      expect(r.removed).toEqual(["w"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a line no Noted reply on the merged PR matches keeps the tree", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      const r = await run(repo, () => false);
+      expect(r.removed).toEqual([]);
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+      expect(existsSync(tree)).toBe(true);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("any other dirty file beside a matching notes line keeps the tree, and the reply is not asked", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      writeFileSync(join(tree, "b.txt"), "work\n");
+      let asked = 0;
+      const r = await run(repo, () => { asked++; return true; });
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+      expect(asked).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("an edit or deletion of an existing notes line keeps the tree", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      writeFileSync(join(tree, NOTES), `${LINE}\n`); // replaces the tracked line: one deleted, one added
+      const r = await run(repo, () => true);
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("another file with no notes change keeps the tree and never asks", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      writeFileSync(join(tree, "a.txt"), "changed\n");
+      let asked = 0;
+      const r = await run(repo, () => { asked++; return true; });
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+      expect(asked).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("an added line that looks like a diff header is still read as an added line", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n++ looks like a header\n`);
+      const seen: string[][] = [];
+      await run(repo, lines => { seen.push(lines); return false; });
+      expect(seen).toEqual([[LINE, "++ looks like a header"]]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a deleted line that looks like a diff header keeps the tree", async () => {
+    const root = mkdtempSync(join(tmpdir(), "rg-notes-recover-hdr-"));
+    try {
+      const repo = join(root, "repo");
+      spawnSync("git", ["init", "-b", "main", repo], { env });
+      mkdirSync(join(repo, "docs"), { recursive: true });
+      writeFileSync(join(repo, NOTES), "-- old note\n");
+      git(repo, "add", "-A"); git(repo, "commit", "-m", "base");
+      const tree = join(repo, ".claude", "worktrees", "w");
+      git(repo, "worktree", "add", "-b", "feat/w", tree, "main");
+      writeFileSync(join(tree, NOTES), `${LINE}\n`);
+      const r = await run(repo, () => true);
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a reading that throws keeps the tree", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      const r = await run(repo, () => { throw new Error("gh is down"); });
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
+
+  test("a staged notes change keeps the tree and never asks", async () => {
+    const { repo, tree, root } = plant(true);
+    try {
+      appendFileSync(join(tree, NOTES), `${LINE}\n`);
+      git(tree, "add", NOTES);
+      let asked = 0;
+      const r = await run(repo, () => { asked++; return true; });
+      expect(r.kept).toEqual(["w (uncommitted changes)"]);
+      expect(asked).toBe(0);
+    } finally { rmSync(root, { recursive: true, force: true }); }
   });
 });
