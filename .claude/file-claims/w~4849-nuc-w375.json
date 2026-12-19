@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4849-nuc-w375",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/closing-references-workflow.ts",
+        "lib/scaffold/intake-workflow.ts",
+        "lib/scaffold/ci-reading-workflow.ts",
+        ".github/workflows/gates.yml",
+        ".github/workflows/closing-references.yml",
+        ".github/workflows/intake.yml",
+        ".github/workflows/ci-reading.yml",
+        "test/ci-concurrency.test.ts"
+      ],
+      "issue": 4849
+    }
+  ]
+}

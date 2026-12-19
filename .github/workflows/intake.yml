@@ -1,4 +1,4 @@
-# generated-sha: 3727e8d24b50249e
+# generated-sha: 1b8687b32405dc03
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # Mines the default branch's fix commits into rule candidates on every push to
@@ -21,6 +21,12 @@ on:
   schedule:
     - cron: "17 6 * * 1"
   workflow_dispatch:
+
+# Every run keys on its own commit, so nothing else can cancel it (#4849; ci.yml's
+# group, #937 and #952). A re-run of the same event on a commit supersedes the older one.
+concurrency:
+  group: intake-${{ github.event_name }}-${{ github.sha }}
+  cancel-in-progress: true
 
 permissions:
   contents: read

@@ -27,6 +27,8 @@
  * did not take. A ref naming none is UNMEASURED and red.
  */
 
+import { lightWorkflowConcurrency } from "./light-workflow-concurrency";
+
 /** The file this module generates, under `.github/workflows/`. */
 export const CLOSING_REFERENCES_WORKFLOW_FILE = "closing-references.yml";
 
@@ -151,6 +153,7 @@ on:
   # forever. The queue run reads the pull request its ref names.
   merge_group:
 
+${lightWorkflowConcurrency({ name: "closing-references", pr: "pull_request" })}
 permissions:
   contents: read
   # \`closingIssuesReferences\` resolves through the GraphQL API and reads the
