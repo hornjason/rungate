@@ -82,6 +82,14 @@ describe("#4852: placing a filing", () => {
     expect(f.calls.filter(c => c.startsWith("label"))).toEqual([]);
   });
 
+  test("an engine milestone family that could not be read refuses before any write", async () => {
+    const f = fakeDeps();
+    const out = await placeFiling(input({ enginePrefix: null, enginePrefixUnmeasured: "UNMEASURED: no rungate config" }), f.deps);
+    expect(out.status).toBe("refused");
+    expect(out.status === "refused" && out.why).toContain("UNMEASURED: no rungate config");
+    expect(f.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
+  });
+
   test("what the issue already carries is neither written nor claimed", async () => {
     const both = fakeDeps({ labels: ["Engine"], milestone: PHASE_2 });
     const out = await placeFiling(input(), both.deps);

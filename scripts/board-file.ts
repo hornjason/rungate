@@ -161,7 +161,7 @@ export type FileOutcome =
   | { status: "ignored"; why: string }
   | { status: "refused"; why: string; wrote: string[] };
 
-type PlaceInput = { issue: number; owner: string; pipelineAccount: string | null; queueLabel: string | null; enginePrefix: string | null };
+type PlaceInput = { issue: number; owner: string; pipelineAccount: string | null; queueLabel: string | null; enginePrefix: string | null; enginePrefixUnmeasured?: string | null };
 
 /** Read the issue, then decide and write. Pure over its deps; no marker here. */
 export async function placeFiling(input: PlaceInput, deps: FileDeps): Promise<FileOutcome> {
@@ -190,6 +190,7 @@ export async function placeRead(input: PlaceInput, i: FilingIssue, deps: FileDep
     notes.push(`already in milestone ${i.milestone}`);
   } else {
     try {
+      if (input.enginePrefixUnmeasured) throw new Error(input.enginePrefixUnmeasured);
       const open = await deps.openMilestones();
       if (open === null) {
         failed.push("the open issues' milestones were not read to the end, so no phase was chosen");
@@ -292,7 +293,7 @@ export async function main(
         owner: repo.split("/")[0]!,
         pipelineAccount: readPipelineAccount(root),
         queueLabel: readQueueLabel(root),
-        enginePrefix: enginePrefixReading(root).prefix,
+        ...(() => { const r = enginePrefixReading(root); return { enginePrefix: r.prefix, enginePrefixUnmeasured: r.unmeasured }; })(),
       },
       read,
       deps,
