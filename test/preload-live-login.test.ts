@@ -91,6 +91,8 @@ describe("test/preload-live-login.ts", () => {
     expect(r.out).toContain(REFUSED);
     expect(r.out).toContain("probe.test.ts");
     expect(r.out).toContain("gh auth status");
+    // the test's own gh call fails at the call, not only at the end of the run
+    expect(r.out).toMatch(/GH_EXIT:[1-9]/);
     expect(r.code).not.toBe(0);
   });
 
