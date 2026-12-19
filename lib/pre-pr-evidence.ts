@@ -3,8 +3,9 @@
  * (#3193, ADR-033 decisions 1 to 3).
  *
  * `scripts/audit-closing-references.ts` prints each violation as a warning
- * annotation, except one: a body with no CRC-A2 review section is refused
- * (ADR-053, `prePrEvidenceRefusals`, `PRE_PR_REVIEW_REFUSES`). CRC-A1's rule
+ * annotation, except two: a body with no CRC-A2 review section is refused
+ * (ADR-053, `prePrEvidenceRefusals`, `PRE_PR_REVIEW_REFUSES`), and so is a body
+ * with no `Predicted:` line that closes a `Source: goal` card (`GOAL_PREDICTED_RULE`). CRC-A1's rule
  * never refuses: only 4 of 16 bodies carried test output after #3124
  * (ADR-033 decision 2). Every violation starts with `PRE_PR_EVIDENCE_PREFIX`,
  * so the check-run annotations can be counted.
@@ -265,7 +266,7 @@ function showsReview(seen: readonly Reading[]): boolean {
 export const GOAL_PREDICTED_RULE_NAME = "GOAL-PREDICTED";
 
 /** A line of an issue body that opens with `Source: goal` (and not `Source: goals` or `goal-x`). */
-const GOAL_SOURCE_LINE = /^[ \t]*Source:[ \t]*goal(?![\w-])/im;
+const GOAL_SOURCE_LINE = /^[ \t]*(?:>[ \t]*)?(?:[-*+][ \t]+)?(?:\*\*|__)?Source:(?:\*\*|__)?[ \t]*goal(?![\w-])/im;
 
 /** Whether some paragraph, list item or cell of the body has a line that opens with `Predicted:`. */
 function showsPrediction(seen: readonly Reading[]): boolean {
@@ -385,9 +386,9 @@ export function prePrEvidenceViolations(pr: PrePrEvidenceInput): string[] {
 }
 
 /**
- * The violations that refuse (ADR-053): CRC-A2's, when `PRE_PR_REVIEW_REFUSES`
+ * The violations that refuse: CRC-A2's (ADR-053), when `PRE_PR_REVIEW_REFUSES`
  * is on and the reading is of every changed file or of a path outside
- * `docs/adr/`. The rest of `prePrEvidenceViolations` stays an annotation.
+ * `docs/adr/`, and GOAL-PREDICTED's (#4940). The rest of `prePrEvidenceViolations` stays an annotation.
  */
 export function prePrEvidenceRefusals(pr: PrePrEvidenceInput): string[] {
   return findings(pr).flatMap(f => (f.refuses ? [f.text] : []));

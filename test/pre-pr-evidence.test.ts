@@ -443,6 +443,13 @@ describe("#4940: a pull request closing a `Source: goal` card carries a `Predict
     }
   });
 
+  test("a goal card whose Source line is bold, a list item or quoted is read as a goal card", () => {
+    for (const source of ["**Source:** goal (lane goal 2)", "**Source: goal**", "- Source: goal", "* **Source:** goal", "> Source: goal", "__Source:__ goal"]) {
+      const closedIssues = [{ number: 4930, body: `${source}\n\nClaim 3: x.\n` }];
+      expect(goalRefusals({ body: PR_4932, closedIssues }), source).toHaveLength(1);
+    }
+  });
+
   test("a card with no prediction (#4903's) is refused too, and the refusal says to write one", () => {
     const r = goalRefusals({ body: PR_4932, closedIssues: [{ number: 4903, body: CARD_4903 }] });
     expect(r).toHaveLength(1);
