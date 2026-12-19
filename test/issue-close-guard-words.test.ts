@@ -1523,6 +1523,8 @@ describe("#4906: a line that runs no gh reads none, whatever its nesting, litera
     ["the function keyword redefining cat", "function cat { gh issue $V 5; }; for n in a b; do f=$(cat $(ls -t /tmp | head -1)); done"],
     ["a sort option assembled by expansion", "O=--compress-program; for n in a b; do f=$(sort $O=gh $(ls -t /tmp | head -1)); done"],
     ["a sort option held whole by a variable", "for n in a b; do f=$(sort $O gh $(ls -t /tmp | head -1)); done"],
+    ["a sort option produced by a substitution", "for n in a b; do f=$(sort $(echo --compress-program=gh) $(ls -t /tmp | head -1)); done"],
+    ["a git option produced by a substitution", "for n in a b; do f=$(git ls-remote $(echo -u) gh $(ls -t /tmp | head -1)); done"],
     ["a git option held by a variable", "O=-u; for n in a b; do f=$(git ls-remote $O gh $(ls -t /tmp | head -1)); done"],
   ])("%s stays refused", (_label, command) => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");

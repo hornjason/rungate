@@ -1845,7 +1845,7 @@ function idleReadLine(command: string, depth = 0): boolean {
     if (ch !== "$" || command[i + 1] !== "(") { flat += ch; continue; }
     const end = closingParen(command, i + 1);
     if (end < 0 || !idleReadLine(command.slice(i + 2, end), depth + 1)) return false;
-    flat += "x";
+    flat += "$x";
     i = end;
   }
   // A function or alias defined on the line may shadow an idle head, so a body can run gh through it (round 2).
