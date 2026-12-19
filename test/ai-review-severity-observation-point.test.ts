@@ -20,7 +20,7 @@ const flat = (s: string): string => s.replace(/\s+/g, " ").trim();
 const CLAUSES = {
   1: /the finding is `high` only when the diff leaves the wrong behaviour live on another path that real use reaches, and the finding names that path: the other caller, its file and line, and the input that still gets the wrong result/i,
   2: /when it names no such path, the finding is `medium` and names the producer/i,
-  3: /when the behaviour it names is what the producer already does on main for its other callers, it is `medium` too/i,
+  3: /when the behaviour it names is what the producer already does on main for its other callers, and you cannot name an input for which that behaviour gives a result nobody wants, it is `medium` too/i,
   4: /a `medium` one is not anchored inside the diff to keep it blocking, and one whose line the diff does not change is Pre-existing/i,
   5: /this rule ranks only this shape: a wrong result the diff itself brings in, on a path that real use reaches, is ranked as before: `high` only when you can name the input that reaches it/i,
 } as const;
@@ -104,6 +104,7 @@ describe("the severity rule ranks a guard over an untouched producer by the path
 
   test("clause 3 says why it differs from clause 1: a kept rule, not a wrong result", () => {
     expect(section).toMatch(/made nothing worse, so it is a kept rule, not a wrong result/i);
+    expect(section).toMatch(/when you can name such an input, the first clause applies, not this one/i);
   });
 
   test("a finding that names no path is no longer `high, never medium`", () => {
