@@ -130,7 +130,7 @@ const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8",
 /** A stem names a tracked path: a write there creates no file. */
 function isTracked(stem: string): boolean {
   const re = new RegExp(
-    "^" + stem.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*") + "(/|$)",
+    "^" + stem.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*") + "(/|$)", // regex-backtracking-ok: the pattern is a literal-escaped stem from this repo's own test sources, not external input
   );
   return tracked.some((t) => re.test(t));
 }

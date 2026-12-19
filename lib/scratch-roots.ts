@@ -476,7 +476,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     list.push({ decl, pos, rhs, block: blockAt[pos]! });
     bindings.set(name, list);
   };
-  const bindRe = /(?<![\w$.])(?:(const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>[\]| ]+?)?\s*=(?![=>])/g;
+  const bindRe = /(?<![\w$.])(?:(const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>[\]| ]+?)?\s*=(?![=>])/g; // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
   for (const m of src.matchAll(bindRe)) {
     if (!mask[m.index!]) continue;
     const from = m.index! + m[0].length;
@@ -546,7 +546,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     list.push({ name, params, returns, from: i, to, declPos, declBlock: blockAt[declPos]! });
     funcs.set(name, list);
   };
-  for (const m of src.matchAll(/(?<![\w$.])function\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\(/g)) {
+  for (const m of src.matchAll(/(?<![\w$.])function\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\(/g)) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
     if (!mask[m.index!]) continue;
     const open = m.index! + m[0].length - 1;
     const end = closing(src, mask, open);
@@ -579,7 +579,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       params = one[1]!;
       after += one[0].length;
     }
-    const arrow = src.slice(after).match(/^\s*(?::[^=\n]+?)?\s*=>/);
+    const arrow = src.slice(after).match(/^\s*(?::[^=\n]+?)?\s*=>/); // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
     if (arrow) addFn(m[1]!, params, after + arrow[0].length, m.index!);
   }
 
@@ -658,7 +658,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       for (const h of fn.hostFns ?? []) {
         const cb = h.params[fn.host.argIdx];
         if (!cb) continue;
-        for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${cb.replace(/\$/g, "\\$")}\\s*(?:\\?\\.)?\\s*\\(`, "g"))) {
+        for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${cb.replace(/\$/g, "\\$")}\\s*(?:\\?\\.)?\\s*\\(`, "g"))) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
           if (!mask[c.index!] || c.index! < h.from || c.index! >= h.to) continue;
           const open = c[0].length + c.index! - 1;
           const end = closing(src, mask, open);
@@ -671,8 +671,8 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       if (sites === 0) out.push(UNK);
       return out;
     }
-    for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${fn.name.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) {
-      if (!mask[c.index!] || /function\s*\*?\s*$/.test(src.slice(Math.max(0, c.index! - 20), c.index!))) continue;
+    for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${fn.name.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
+      if (!mask[c.index!] || /function\s*\*?\s*$/.test(src.slice(Math.max(0, c.index! - 20), c.index!))) continue; // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
       if (!fnsAt(fn.name, c.index!).includes(fn)) continue;
       const open = c.index! + c[0].length - 1;
       const end = closing(src, mask, open);
@@ -752,7 +752,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
   };
   const evRaw = (text: string, seen: Set<string>, pos: number): PathVal[] => {
     let t = text.trim();
-    t = t.replace(/^await\s+/, "").replace(/\s+as\s+[\w$.<>[\]| ]+$/, "").replace(/!$/, "").trim();
+    t = t.replace(/^await\s+/, "").replace(/\s+as\s+[\w$.<>[\]| ]+$/, "").replace(/!$/, "").trim(); // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
     const m0 = codeMask(t);
     if (t.startsWith("(") && closing(t, m0, 0) === t.length - 1) return ev(t.slice(1, -1), seen, pos);
     // `cond ? a : b`, `a ?? b`, `a || b`: either side may be the value.
@@ -775,7 +775,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       if (q >= 0 && colon > q) return [...ev(t.slice(q + 1, colon), seen, pos), ...ev(t.slice(colon + 1), seen, pos)];
     }
     let m: RegExpMatchArray | null;
-    if ((m = t.match(/^(["'])((?:\\.|(?!\1).)*)\1$/))) return [{ k: "str", s: m[2]! }];
+    if ((m = t.match(/^(["'])((?:\\.|(?!\1).)*)\1$/))) return [{ k: "str", s: m[2]! }]; // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
     if (t.startsWith("`") && t.endsWith("`") && t.length >= 2) return template(t.slice(1, -1), seen, pos);
     if (/^(?:import\.meta\.dir(?:name)?|__dirname)$/.test(t)) return [{ k: "in", segs: dirSegs }];
     if (/^process\.cwd\(\)$/.test(t)) return [{ k: "in", segs: [] }];
