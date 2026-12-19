@@ -18,6 +18,8 @@ import {
   CRITERION_LABEL_WORKFLOW_FILE,
   buildCriterionLabelWorkflow,
 } from "../lib/scaffold/criterion-label-workflow";
+import { mergeManagedWorkflow } from "../lib/scaffold/managed-workflow";
+import { resolveManagedWrite } from "../lib/scaffold/steps";
 import { OWNED_FILES } from "../lib/scaffold/owned-files";
 import { workflowCensus } from "../lib/scaffold/workflow-census";
 import { stubBunx } from "./helpers/stub-bunx";
@@ -744,5 +746,30 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
     const committed = readFileSync(join(ROOT, ".github/workflows/criterion-label.yml"), "utf8");
     expect(committed).toContain(`    if: ${job().if}`);
     expect(committed).toContain(`  group: ${(doc() as unknown as { concurrency: { group: string } }).concurrency.group}`);
+  });
+
+  // ai-review round 1 on #4948: the per-run group is written at the top of the file, and the
+  // merge keeps a consumer's top-level `concurrency:`, so an existing copy took the job `if:` and
+  // kept the old group, where a skipped edit still takes the pending slot and cancels a real run.
+  test("#4941: a consumer copy with the old harness-written group ends with the generator's group", () => {
+    const generated = yml();
+    const legacy = generated.replace(
+      /^concurrency:\n {2}group: .*\n/m,
+      "concurrency:\n  group: criterion-label-${{ github.event.issue.number || 'all' }}\n",
+    );
+    expect(legacy, "the fixture did not change").not.toBe(generated);
+    const merged = mergeManagedWorkflow(legacy, generated);
+    const group = (text: string) => /^concurrency:\n {2}group: (.*)$/m.exec(text)?.[1];
+    expect(group(merged)).toBe(group(generated));
+    expect(merged.match(/^concurrency:/gm)?.length, "the group is in two places").toBe(1);
+    expect(resolveManagedWrite(legacy, generated).refusal).toBeNull();
+    // A group the harness did not write is the consumer's and stays.
+    for (const own of ["  group: my-own\n  cancel-in-progress: false", "  group: criterion-label-${{ github.event.issue.number || 'all' }}\n  cancel-in-progress: true"]) {
+      const theirs = legacy.replace(/^ {2}group: .*\n {2}cancel-in-progress: false/m, own);
+      expect(theirs, "the fixture did not change").not.toBe(legacy);
+      expect(group(mergeManagedWorkflow(theirs, generated)), `a consumer block ${own} was replaced`).not.toBe(group(generated));
+    }
+    // Naming `concurrency` in ci.workflowOverrides keeps the block.
+    expect(group(mergeManagedWorkflow(legacy, generated, ["concurrency"]))).not.toBe(group(generated));
   });
 });
