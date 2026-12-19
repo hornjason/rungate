@@ -261,6 +261,9 @@ export const UNWAIVABLE_REFUSALS: Partial<Record<ArbiterRefusal, string>> = {
   COMMENT_INSTEAD:
     "It answers a claim about a finding, and this refusal makes none — it reports " +
     "that no declaration was given. Write one of the three, or post the comment.",
+  RUNWAY_FOLLOW_UP:
+    "It answers a claim about a finding, and this refusal makes none — it reports " +
+    "that the card's origin is a pull request's Follow-ups. Name a high finding on a High line, or answer a low one Noted.",
 };
 
 /**
@@ -2965,6 +2968,55 @@ export function declaredExemption(text: string): CommentExemption | null {
   return null;
 }
 
+/**
+ * Runway cards (#4890; the rungate twin of fleetglass #1929, whose classifier at fleetglass PR #1936's 33798d88 this copies,
+ * so a card its prep refuses is a card this gate refuses). The lane goals' rule: a runway card comes from a goal step or a
+ * consumer's milestone, never from a merged pull request's `## Follow-ups`, and under #4815 only a high finding becomes a
+ * card. In asaCommandCenter's week to 2026-12-19, 21 of its 108 closes were runway cards (its #3116's goal-3.2 count).
+ *
+ * A card names its own origin on two lines: a line-start `Source:` line (bold or a list item allowed) and the
+ * `Cannot be a comment:` exemption line. Only those are read, one sentence at a time. The exemption line counts only when a
+ * token follows its colon, as `declaredExemption` reads it, so prose quoting the label mid-line opens no origin line.
+ * Known limit (asaCommandCenter #3043): a sentence's negation isn't read, so "PR #N's Follow-ups list other gaps, not the
+ * subject" refuses. That fails closed, and the refusal quotes the sentence and says to reword it.
+ */
+const RUNWAY_ORIGIN_LINE = /(?:^[ \t>*_-]*(Source)[*_]*[ \t]*:|cannot\s+be\s+a\s+comment\s*:(?=\s*`?[a-z][a-z-]*))([^\n]*)/gim;
+/** A sentence naming a pull request, and one naming its Follow-ups (or its issue's Not-in-this-issue list). */
+const RUNWAY_PR_REF = /\b(?:PR|pull request) ?#\d+/i;
+const RUNWAY_FOLLOW_UPS = /\bfollow[- ]?ups?\b|\bnot in this issue\b/i;
+/** A high finding, as #4815 words it: one of its four kinds at the start of a `High:` line, then where real use reaches it. */
+const RUNWAY_HIGH_LINE = /^[ \t>*_-]*High[*_]*[ \t]*:[*_ \t]*(?:(?:an?|the)[ \t]+)?(?:wrong behavior|data loss|security|broken gate)\b[^\n\w]*\w/im;
+
+/** The origin line and the sentence on it that names a pull request's Follow-ups as the card's source, or null when none does. */
+export function runwaySource(text: string): { line: "Source" | "Cannot be a comment"; sentence: string } | null {
+  for (const m of text.matchAll(RUNWAY_ORIGIN_LINE)) {
+    for (const s of m[2].split(/(?<=[.!?])\s+/)) {
+      if (RUNWAY_PR_REF.test(s) && RUNWAY_FOLLOW_UPS.test(s)) {
+        return { line: m[1] ? "Source" : "Cannot be a comment", sentence: s.trim() };
+      }
+    }
+  }
+  return null;
+}
+
+/**
+ * The refusal reason for a card whose origin line names a pull request's Follow-ups with no `High:` line, or null.
+ * The origin lines are read from the title and the body (the text `declaredExemption` reads); the High line from the body
+ * only, so a title cannot pass a card.
+ */
+export function runwayFollowUpReason(title: string, body: string): string | null {
+  const src = runwaySource(`${title}\n${body}`);
+  if (src === null || RUNWAY_HIGH_LINE.test(body)) return null;
+  return (
+    `its ${src.line} line names a pull request's Follow-ups as its source ("${src.sentence.slice(0, 200)}"), and a runway ` +
+    `card comes from a goal step or a consumer's milestone, never from a merged pull request's Follow-ups (rungate #4815: ` +
+    `only a high finding becomes work). A low finding is answered Noted onto docs/review-notes.md in its own pull request, ` +
+    `and nothing is filed. A high one passes with a line "High: <wrong behavior, data loss, security or broken gate>, ` +
+    `<where real use reaches it>". A card a goal step sources names that step on its Source line, with no Follow-ups wording: ` +
+    `reword the quoted sentence if it is not the card's source`
+  );
+}
+
 /** The recorded ask a `jason-ask` filing cites, read out of its body (#3881). */
 export interface JasonAskCitation {
   /** `Jason, <YYYY-MM-DD>: "<words>"` — the line the comment must open with. */
@@ -4395,6 +4447,16 @@ export async function adjudicateFiling(
         reason: exemptionReason(target),
       };
     }
+  }
+
+  // ── it can be filed. does it come from a pull request's Follow-ups, with no high finding named? (#4890) ──
+  //
+  // LAST among the policy stages and after `COMMENT_INSTEAD`, for the same reason that stage is: only an ALLOW reaches
+  // here, so a duplicate stays DUPLICATE and an unmeasured tracker stays UNMEASURED. It reads a declaration the filing
+  // made about itself (its origin lines), never an inference from its subject.
+  const runway = runwayFollowUpReason(attempt.title, body);
+  if (runway !== null) {
+    return { ...base, outcome: "REFUSE", refusal: "RUNWAY_FOLLOW_UP", reason: runway };
   }
 
   // ── it belongs on the tracker. is it READABLE by the things that read it? ──

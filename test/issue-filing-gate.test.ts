@@ -6058,10 +6058,11 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     // waivable and a member removed cannot go unnoticed. Two directions,
     // because membership and non-membership are different claims.
     const unwaivable = Object.keys(UNWAIVABLE_REFUSALS) as ArbiterRefusal[];
-    expect(unwaivable.sort(), "the four that make no claim about a finding").toEqual([
+    expect(unwaivable.sort(), "the five that make no claim about a finding").toEqual([
       "COMMENT_INSTEAD",
       "JASON_ASK_UNVERIFIED",
       "OVER_CAP",
+      "RUNWAY_FOLLOW_UP",
       "UNMEASURED_CAP",
     ]);
     for (const refusal of unwaivable) {

@@ -4,7 +4,8 @@
       "owner": "w/4890-nuc-w391",
       "paths": [
         "lib/issue-filing-gate.ts",
-        "test/issue-filing-gate.test.ts"
+        "test/issue-filing-gate.test.ts",
+        "lib/finding-arbiter.ts"
       ],
       "issue": 4890
     }
