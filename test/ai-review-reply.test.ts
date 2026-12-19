@@ -1881,6 +1881,12 @@ describe("#4862: notesLinesRecoverable", () => {
     expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows, null))).toBe(false);
     expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(null))).toBe(false);
   });
+  test("a line already committed for the same PR and reason uses up a reply, so one reply cannot cover two lines", () => {
+    const rows = [reply(12, "Noted: an edge case")];
+    const committed = "- PR #12 lib/y.ts:9 — an edge case\n";
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers(rows), committed)).toBe(false);
+    expect(notesLinesRecoverable("o/r", trusted, [LINE], readers([...rows, reply(12, "Noted: an edge case")]), committed)).toBe(true);
+  });
   test("two lines with one reason need two replies", () => {
     const rows = [reply(12, "Noted: an edge case")];
     expect(notesLinesRecoverable("o/r", trusted, [LINE, "- PR #12 lib/y.ts:1 — an edge case"], readers(rows))).toBe(false);
