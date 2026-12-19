@@ -626,13 +626,21 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
   type Payload = {
     event_name: string;
     action?: string;
-    issue?: { title?: string | null; body?: string | null };
+    issue?: { number?: number; title?: string | null; body?: string | null };
     changes?: { title?: { from: string }; body?: { from: string } };
   };
   const job = () => (doc().jobs as unknown as Record<string, { if?: string }>)[CRITERION_LABEL_JOB]!;
-  /** The job `if:` read over a payload: `||` `&&` `!=` `==` `!`, `contains` (case-insensitive, null is false) and context paths. */
-  const jobRuns = (cond: string, p: Payload): boolean => {
+  /** The expression held by a `${{ … }}` span of a value, with any text around the span removed. */
+  const innerOf = (value: string): string => {
+    const open = value.indexOf("${{");
+    const close = value.lastIndexOf("}}");
+    return open >= 0 && close > open ? value.slice(open + 3, close) : value;
+  };
+  /** An expression read over a payload: `||` `&&` `!=` `==` `!`, `contains` (case-insensitive, null is false) and context paths. */
+  const evalOver = (cond: string, p: Payload): unknown => {
     const ctx: Record<string, unknown> = {
+      "github.run_id": "RUN-ID",
+      "github.event.issue.number": p.issue?.number ?? null,
       "github.event_name": p.event_name,
       "github.event.action": p.action ?? null,
       "github.event.issue.title": p.issue?.title ?? null,
@@ -642,16 +650,20 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
       "github.event.changes.body": p.changes?.body ?? null,
       "github.event.changes.body.from": p.changes?.body?.from ?? null,
     };
-    const t = cond.trim();
-    const inner = t.startsWith("${{") && t.endsWith("}}") ? t.slice(3, -2) : t;
-    const js = inner
+    const js = innerOf(cond)
       .replace(/\bgithub(?:\.[a-z_]+)+/g, path => {
         if (!(path in ctx)) throw new Error(`a context this reader does not know: ${path} in ${cond}`);
         return `c[${JSON.stringify(path)}]`;
       });
     if (/[;`]|=>|\bnew\b|\bfunction\b/.test(js)) throw new Error(`a construct this reader does not know in ${cond}`);
     const contains = (hay: unknown, needle: string) => typeof hay === "string" && hay.toLowerCase().includes(needle.toLowerCase());
-    return Boolean(new Function("c", "contains", `return (${js});`)(ctx, contains));
+    return new Function("c", "contains", `return (${js});`)(ctx, contains);
+  };
+  const jobRuns = (cond: string, p: Payload): boolean => Boolean(evalOver(cond, p));
+  /** The concurrency group the workflow gives a payload. */
+  const groupOf = (p: Payload): string => {
+    const g = (doc() as unknown as { concurrency: { group: string } }).concurrency.group;
+    return g.slice(0, g.indexOf("${{")) + String(evalOver(g, p)) + g.slice(g.lastIndexOf("}}") + 2);
   };
   const edit = (issue: Payload["issue"], changes: Payload["changes"]): Payload => ({ event_name: "issues", action: "edited", issue, changes });
   const SERVES = "## Criteria this serves\n- SC-1\n";
@@ -675,6 +687,9 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
     ["edited, a body that keeps a criterion and changes another line (cannot be told apart: it runs)", edit({ title: "t", body: `${SERVES}Status: b` }, { body: { from: `${SERVES}Status: a` } }), true],
     ["edited, a title that gains the declaration", edit({ title: "Serves no criterion: x", body: "b" }, { title: { from: "x" } }), true],
     ["edited, a title that loses the declaration", edit({ title: "x", body: "b" }, { title: { from: "serves no criterion: x" } }), true],
+    ["edited, a title that loses the declaration, the body holding none (only changes.title.from holds the word)", edit({ title: "x", body: null }, { title: { from: "Serves no criterion: x" } }), true],
+    ["edited, a body that gains an all-capitals SERVES line", edit({ title: "t", body: "SERVES SC-1" }, { body: { from: "plain" } }), true],
+    ["edited, a body that loses an all-capitals SERVES line", edit({ title: "t", body: "plain" }, { body: { from: "SERVES SC-1" } }), true],
   ];
   for (const [name, payload, runs] of TABLE) {
     test(`#4941: ${name} — the job ${runs ? "takes a runner" : "is skipped"}`, () => {
@@ -688,7 +703,8 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
     const answer = (title: string | null | undefined, body: string | null | undefined) => JSON.stringify(criterionAnswer({ title: title ?? "", body: body ?? "" }, ["SC-1", "SC-2"]));
     let skipped = 0;
     for (const [name, p] of TABLE) {
-      if (p.action !== "edited" || jobRuns(job().if!, p)) continue;
+      // A payload with no changed field compares the issue with itself; it proves nothing, so it is left out.
+      if (p.action !== "edited" || !(p.changes?.title || p.changes?.body) || jobRuns(job().if!, p)) continue;
       skipped++;
       const beforeTitle = p.changes?.title?.from ?? p.issue?.title;
       const beforeBody = p.changes?.body ? p.changes.body.from : p.issue?.body;
@@ -697,7 +713,27 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
     expect(skipped, "no edited payload in the table is skipped, so this proved nothing").toBeGreaterThan(3);
   });
 
-  test("#4941: the follow-on job waits on the skipped one and takes no runner of its own", () => {
+  test("#4941: a payload the job skips gets a concurrency group of its own; one that runs keeps the issue's group", () => {
+    let own = 0;
+    let shared = 0;
+    const groups = new Set<string>();
+    for (const [name, p] of TABLE) {
+      const withIssue: Payload = p.event_name === "issues" ? { ...p, issue: { ...p.issue, number: 7 } } : p;
+      const g = groupOf(withIssue);
+      if (jobRuns(job().if!, withIssue)) {
+        shared++;
+        expect(g, `${name}: a run that does work must queue by issue`).toBe(p.event_name === "issues" ? "criterion-label-7" : "criterion-label-all");
+      } else {
+        own++;
+        expect(g, `${name}: a skipped run must not share the issue's group (it would cancel its pending run)`).toBe("criterion-label-RUN-ID");
+        groups.add(g);
+      }
+    }
+    expect(own, "no payload is skipped, so this proved nothing").toBeGreaterThan(3);
+    expect(shared).toBeGreaterThan(3);
+  });
+
+  test("#4941: the follow-on job waits on the skipped one and takes no runner of its own (a text check, not a run)", () => {
     const dispatch = (doc().jobs as unknown as Record<string, { needs?: string; if?: string }>)[CRITERION_LABEL_DISPATCH_JOB]!;
     expect(dispatch.needs).toBe(CRITERION_LABEL_JOB);
     // needs.<job>.outputs.moved is empty when the job is skipped, so it is skipped too.
@@ -707,5 +743,6 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
   test("#4941: the committed criterion-label.yml carries the generator's job condition", () => {
     const committed = readFileSync(join(ROOT, ".github/workflows/criterion-label.yml"), "utf8");
     expect(committed).toContain(`    if: ${job().if}`);
+    expect(committed).toContain(`  group: ${(doc() as unknown as { concurrency: { group: string } }).concurrency.group}`);
   });
 });
