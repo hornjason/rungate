@@ -1462,12 +1462,32 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   // #4871: a print whose literal text holds the letters of `gh issue close` may build one, so a file it wrote and a script was handed
   // (`bash run.sh /tmp/d/x`), or a finder reads under a name no list holds (`Taskfile.yml`), is no data. A title print cannot spell one.
   if (absolute && !foundByItself && !folderNamed && !printCouldSpellClose(s, ctx) && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
+  // #4921: a print that cannot spell a close, beside a shell run on a literal script (`bash run.sh & echo started >> log`): no loop above found the
+  // script naming the file, and a shell given a script reads that script, not the print, so the line holds no text a shell reads from it. A file a tool finds by itself (`~/.zshenv`, `Makefile`) keeps the print.
+  const spells = foundByItself || printCouldSpellClose(s, ctx);
   return ctx.all.every(o => {
     if (o === s) return true;
     const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
+    if (!spells && runsLiteralScript(o, ctx)) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
+}
+
+/** A shell run on one literal script, with no `-c` text, stdin, substitution or process substitution: what it runs is that script. */
+function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
+  if (o.subst || /</.test(o.bare)) return false;
+  const { words, at: first } = ctx.read(o);
+  // `nohup` and `setsid` take no option of their own that changes what the next word runs.
+  let at = first;
+  while (/^(?:nohup|setsid)$/.test(words[at]?.text ?? "") && !words[at].meta && !words[at].quoted) at++;
+  const head = words[at];
+  if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
+  const rest = withoutRedirects(words.slice(at + 1));
+  if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text) || /^[<>]\(/.test(w.text))) return false;
+  const script = scriptOperand(rest);
+  // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
+  return !!script && !script.meta && !/[$`*?[{~]/.test(script.text) && rest.indexOf(script) === rest.length - 1;
 }
 
 /**
@@ -1576,6 +1596,9 @@ function runsBuiltText(text: string): boolean {
   if (sourcesWithDot(blankEscapedOutsideBackticks(blankSingleQuoted(raw)).replace(/["'\\]/g, ""))) return true;
   return (tokenizeShell(raw, true) ?? []).some(cmd => {
     let words = commandWords([...cmd]);
+    // #4921: `name() { body; }` defines a function: `name()` is no command head (its parentheses read as meta), and the body reads like any command list.
+    const defLen = words.length && /^[A-Za-z_][\w.:-]*\(\s*\)$/.test(words[0].text) ? 1 : words.length > 1 && /^[A-Za-z_][\w.:-]*$/.test(words[0].text) && /^\(\s*\)$/.test(words[1].text) ? 2 : 0;
+    if (defLen && words[defLen]?.text === "{") words = commandWords(words.slice(defLen + 1));
     let i = 0;
     while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
     // #4873: assignments after a loop keyword (`do s=$(gh api …)`) are stepped over like leading ones: the substitution only reads into a variable.
