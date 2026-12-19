@@ -814,7 +814,9 @@ export function refsLinkedConflicts(
 
 /**
  * #4902: a body line that looks like `Refs #N` / `Part of #N` for an issue GitHub links, but is not one of the
- * two forms `refsLinkedConflicts` reads (`Part of: #N`, `Part of the work on #N`, `Refs the list: #N`). It is NAMED
+ * forms `refsLinkedConflicts` reads. Those forms are the keyword, an optional `:` or `(`, then the number
+ * (`Part of #N`, `Part of: #N`, `Refs: #N`); a near miss is a line with words between (`Part of the work on #N`,
+ * `Refs the list: #N`). It is NAMED
  * in the check's output and never decided on, so no new spelling is ever added to the refusal. A number the
  * fixed forms already read anywhere in the body is not named again (its conflict is the refusal's).
  */
