@@ -5790,8 +5790,13 @@ export async function filingGate(
     // (#4706 adds one stated exception: the origin issue of an open PR with no
     // closing reference, which names that PR as its closer; its row records
     // `exemption: null` and the ALLOW reason says why.)
+    // **The runway reading is a property of the ATTEMPT, so it is asked here too (#4890).** `RUNWAY_FOLLOW_UP` is issued
+    // only when every earlier stage allows, so a runway card that an earlier WAIVABLE stage (DUPLICATE, NO_CLAIM)
+    // refused first would have its label waive that stage and reach the tracker with the runway reading never run.
+    const runwayCard = runwayFollowUpReason(attempt.title, filingFinding(attempt, readBody).body ?? attempt.body) !== null;
     const overrideOf = (v: FilingAdjudication) =>
       labelled &&
+      !runwayCard &&
       v.exemption !== null &&
       waivableRefusal(v.refusal) &&
       (v.outcome === "REFUSE" || (prior !== null && waivableRefusal(prior.refusal)));

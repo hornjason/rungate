@@ -10216,4 +10216,24 @@ describe("#4890: a filing whose origin is a pull request's Follow-ups names a hi
   test("no label waives it", () => {
     expect(waivableRefusal("RUNWAY_FOLLOW_UP")).toBe(false);
   });
+
+  test("the override label does not carry a runway card past an earlier WAIVABLE refusal (NO_CLAIM first)", async () => {
+    // Claimless, so NO_CLAIM (waivable) is the first refusal and the runway stage never runs; the label must still not post it.
+    const cmd = filing("Source: PR #902's Follow-ups.").replace(" Claim 4.", "");
+    const unlabelled = await adjudicate(cmd);
+    expect(unlabelled.refusal, "control: the earlier stage is the one that fires").toBe("NO_CLAIM");
+    const r = await filingGate(`${cmd} --label ${FILING_OVERRIDE_LABEL}`, {
+      projectRoot: scratch,
+      readExisting: async () => measuredCorpus([]),
+    });
+    expect(r.rows[0].overridden, "the label waived nothing").toBe(false);
+    expect(r.rows[0].emitted, "so nothing reached the tracker").toBe(false);
+    // Control, one axis: the same claimless card without the runway line IS waived (FG-88), so the label is still honoured.
+    const clean = filing("Source: goal 3, step 3.3.").replace(" Claim 4.", "");
+    const ok = await filingGate(`${clean} --label ${FILING_OVERRIDE_LABEL}`, {
+      projectRoot: scratch,
+      readExisting: async () => measuredCorpus([]),
+    });
+    expect(ok.rows[0].overridden, "control: the label still waives a non-runway card").toBe(true);
+  });
 });
