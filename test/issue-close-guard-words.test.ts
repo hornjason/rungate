@@ -1387,3 +1387,16 @@ describe("#4873: an echo to the terminal beside a read-only substitution closes 
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
 });
+
+describe("#4873: an unquoted heredoc body that holds no substitution stays as blocked as a quoted one", () => {
+  test.each([
+    ["an unquoted body that spells a close, written to a file", `cat > f <<EOF\n${CLOSE} 5 -R o/r\nEOF\necho done`],
+    ["an unquoted body with a close substitution", `cat > f <<EOF\n$(${CLOSE} 5 -R o/r)\nEOF\necho done`],
+    ["an unquoted body with a backtick close", "cat > f <<EOF\n`" + CLOSE + " 5 -R o/r`\nEOF\necho done"],
+    ["an unquoted body written to a file that bash then runs", `cat > f <<EOF\nprintf 'gh iss%s close 5' ue\nEOF\nbash f`],
+    ["an unquoted body run by bash on its stdin", `bash <<EOF\nprintf 'gh iss%s close 5' ue\nEOF\necho done`],
+    ["an unquoted body whose line is headed by an expansion, then bash", `cat > f <<EOF\n\$G iss\$E close 5\nEOF\nbash f`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+});
