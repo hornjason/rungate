@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4867-nuc-w380",
+      "paths": [
+        "scripts/board-ready.ts",
+        "lib/scaffold/board-ready-workflow.ts",
+        ".github/workflows/board-ready.yml",
+        "test/board-ready-fanout.test.ts",
+        "test/board-ready-run-marker.test.ts"
+      ],
+      "issue": 4867
+    }
+  ]
+}
