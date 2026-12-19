@@ -1,4 +1,4 @@
-# generated-sha: 65b3e403f1bcb8c1
+# generated-sha: dd29cb6d92b6a40c
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # WHICH KIND of unmeasured each unmeasured AI review round was (#1488).
@@ -44,6 +44,15 @@ permissions:
 
 jobs:
   record-unmeasured:
+    # A run with nothing to classify takes no runner (#4897). Skipped:
+    #   - a `push` run: a squash merge's sha is no pull request's head, and the
+    #     head's own run already recorded the rounds;
+    #   - a `merge_group` run: the same, and it has no ledger at all;
+    #   - a run that ended `skipped`: it never reviewed;
+    #   - a run that ended `cancelled`: it left no finished round to read.
+    # Never skipped: a round the ledger marks unmeasured. A declined round
+    # SUCCEEDS, so no test on `success` or `failure` is written here.
+    if: github.event.workflow_run.event != 'push' && github.event.workflow_run.event != 'merge_group' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.conclusion != 'cancelled'
     runs-on: "ubuntu-24.04"
     steps:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -80,3 +89,11 @@ jobs:
             --repo "${AI_REVIEW_UNMEASURED_REPO}" \
             --head-sha "${AI_REVIEW_UNMEASURED_HEAD_SHA}" \
             --write
+
+# At most one run per head commit WAITS: a run that arrives while another for
+# the same head is queued replaces it, and a run that has started is never
+# cancelled (#4897). Safe only because each run reads every round of the pull
+# request, so the newest run covers the rounds of the one it replaced.
+concurrency:
+  group: ai-review-unmeasured-${{ github.event.workflow_run.head_sha }}
+  cancel-in-progress: false
