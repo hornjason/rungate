@@ -1428,7 +1428,7 @@ describe("#4876: an unquoted heredoc to a data sink whose body builds no command
     ["plain-body clause: a program word built by rev and xargs", `cat > f <<EOF\necho hg | rev | xargs -I@ @ issue close 5\nEOF\nbash f`],
     ["plain-body clause: a close built by printf", `cat > f <<EOF\nprintf 'gh issue clos%s 5' e | bash\nEOF\nbash f`],
     ["plain-body clause: a glob program word beside a date expansion", nb(`T=$(date -u +%H); cat > f <<EOF\n# $T\n/u*/*/g? issue close 5\nEOF\nbash f`)],
-    ["interpreter sink: python builds the close", `python3 <<EOF\nimport os; os.system(chr(103)+"h issue close 5")\nEOF`],
+    ["interpreter sink: python builds the close", `python3 <<EOF\nimport os\nos.system(chr(103)+"h issue close 5")\nEOF`],
     ["interpreter sink: perl with a braced hex escape", String.raw`perl <<EOF` + "\n" + String.raw`system("\x{67}h issue close 5")` + "\nEOF"],
     ["exported-name clause: PATH set before a date substitution", nb(`PATH=/tmp/evil:/usr/bin; cat > f <<EOF\n# $(date)\nEOF\necho ok`)],
   ])("%s is not none", (_label, command) => {
