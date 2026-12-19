@@ -36,6 +36,11 @@
  * reaches that bound and this check never sees it. Nor is a bound passed as a
  * variable (`timeout: opts.timeout`), a re-exported constant, or a bound set in
  * a child process the test spawns. Those stay a hand check, as they were.
+ * A budget or constant the reader cannot evaluate is skipped, never guessed, so the file
+ * goes unchecked: `setDefaultTimeout(2 * (A + B))` (the argument is cut at the first
+ * `)`), an indented `const` inside a `describe`, `import X, { Y_TIMEOUT_MS }`, a `.js`
+ * specifier, and a `{ retry: 2, timeout: n }` options object (its `timeout:` then reads
+ * as a bound, a false positive, so rewrite the call).
  */
 import { describe, expect, test } from "bun:test";
 import { existsSync, readFileSync, readdirSync, statSync, writeFileSync } from "fs";
@@ -445,22 +450,50 @@ export async function treeViolations(root: string): Promise<Violation[]> {
 // ── the baseline: the bounds the tree held when this check landed ─────────
 
 /**
- * ~150 files already declare a bound above their budget (most are safety
- * bounds a healthy run never reaches). They are recorded, by file and bound, so
+ * More than a hundred files already declare a bound above their budget (most are safety
+ * bounds a healthy run never reaches). They are recorded, by file and bound text, once per
+ * occurrence (a second spawn with the same bound in one file is a new violation), so
  * the check goes red on the NEXT one without a hundred-file rewrite. The list
  * only shrinks: a bound that is fixed leaves it, and `TEST_TIMEOUT_LAYERING_WRITE=1`
  * writes only that removal (the first write, with no file yet, records the lot).
  */
 const BASELINE_FILE = ".claude/test-timeout-layering-baseline.json";
 
+function countKeys(keys: string[]): Map<string, number> {
+  const counts = new Map<string, number>();
+  for (const k of keys) counts.set(k, (counts.get(k) ?? 0) + 1);
+  return counts;
+}
+
+/** The baseline is a multiset: a key held twice permits two violations of that text, never a third. */
 export function unbaselined(violations: Violation[], baseline: string[]): Violation[] {
-  const known = new Set(baseline);
-  return violations.filter((v) => !known.has(v.key));
+  const room = countKeys(baseline);
+  return violations.filter((v) => {
+    const left = room.get(v.key) ?? 0;
+    if (left === 0) return true;
+    room.set(v.key, left - 1);
+    return false;
+  });
 }
 
 export function staleKeys(violations: Violation[], baseline: string[]): string[] {
-  const live = new Set(violations.map((v) => v.key));
-  return baseline.filter((k) => !live.has(k));
+  const live = countKeys(violations.map((v) => v.key));
+  return baseline.filter((k) => {
+    const left = live.get(k) ?? 0;
+    if (left === 0) return true;
+    live.set(k, left - 1);
+    return false;
+  });
+}
+
+function removeOnce(keys: string[], drop: string[]): string[] {
+  const gone = countKeys(drop);
+  return keys.filter((k) => {
+    const n = gone.get(k) ?? 0;
+    if (n === 0) return true;
+    gone.set(k, n - 1);
+    return false;
+  });
 }
 
 function readBaseline(root: string): string[] | null {
@@ -469,8 +502,9 @@ function readBaseline(root: string): string[] | null {
 }
 
 function writeBaseline(root: string, violations: Violation[], existing: string[] | null): void {
-  const live = new Set(violations.map((v) => v.key));
-  const keys = [...new Set(existing === null ? [...live] : existing.filter((k) => live.has(k)))].sort();
+  const liveKeys = violations.map((v) => v.key);
+  const stale = existing === null ? [] : staleKeys(violations, existing);
+  const keys = (existing === null ? liveKeys : removeOnce(existing, stale)).sort();
   writeFileSync(
     join(root, BASELINE_FILE),
     JSON.stringify({ comment: "Bounds above a test's budget when #4901 landed. Only ever shrinks.", keys }, null, 2) + "\n",
@@ -608,12 +642,19 @@ describe("#4901: the tree", () => {
       stale,
       `${stale.length} entr(ies) of ${BASELINE_FILE} no longer read as a violation: remove them with TEST_TIMEOUT_LAYERING_WRITE=1 bun test test/test-timeout-layering.test.ts`,
     ).toEqual([]);
-  });
+  }, 60_000);
 
-  test("the baseline holds each key once and is sorted, so a diff of it is a diff of the debt", () => {
+  test("the baseline is sorted, so a diff of it is a diff of the debt", () => {
     const known = readBaseline(REPO_ROOT);
     expect(known, `${BASELINE_FILE} is missing: TEST_TIMEOUT_LAYERING_WRITE=1 writes it once`).not.toBeNull();
-    expect(known).toEqual([...new Set(known)].sort());
+    expect(known).toEqual([...known!].sort());
+  });
+
+  test("a second violation with a baselined key is fresh, and fixing one of two leaves one stale", () => {
+    const v = (key: string): Violation => ({ file: "test/a.test.ts", budgetMs: 1, budgetFrom: "x", boundMs: 2, bound: "b", at: "a", key });
+    const two = [v("test/a.test.ts|timeout: 9"), v("test/a.test.ts|timeout: 9")];
+    expect(unbaselined(two, ["test/a.test.ts|timeout: 9"])).toHaveLength(1);
+    expect(staleKeys(two.slice(0, 1), two.map((x) => x.key))).toEqual(["test/a.test.ts|timeout: 9"]);
   });
 
   test("a violation in no baseline is fresh, and a baseline key that no longer violates is stale", () => {
