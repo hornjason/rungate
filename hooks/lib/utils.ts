@@ -50,7 +50,6 @@ const AGENT_CONFIG: Record<string, { match: string[]; exclude: string[] }> = {
 };
 
 export function detectAgent(toolInput: { name?: string; subagent_type?: string; prompt?: string }): { key: string; name: string } | null {
-  if (/(?:^|[\s/=])(?:python[0-9.]*|node(?:js)?|bun|deno|perl|ruby|php|lua|Rscript)(?:\s|$)/.test(stage)) return null;
   const name = (toolInput.name || '').toLowerCase();
   const type = (toolInput.subagent_type || '').toLowerCase();
   const prompt = (toolInput.prompt || '').toLowerCase();
@@ -1938,7 +1937,7 @@ function bodySpellsClose(body: string): boolean {
 }
 
 function flatBodySpellsClose(body: string): boolean {
-  const flat =body.replace(/["'`\\+]/g, "").replace(/[^\w./:=-]+/g, " ");
+  const flat = body.replace(/["'`\\+]/g, "").replace(/[^\w./:=-]+/g, " ");
   // `gh`, then `issue`, then `close`, each found after the last: a linear walk, where GH_CLOSE's lazy gaps
   // rescan a whole one-line body from every `gh` (a 20 KB runbook took 3.5 s).
   const gh = /\bgh\b/i.exec(flat);
