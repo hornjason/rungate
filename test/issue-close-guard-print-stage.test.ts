@@ -12,7 +12,7 @@
  * Serves no criterion: lane goal 2's IssueCloseGuard over-refusal count.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { parseCloseTarget } from "../hooks/lib/utils";
+import { parseCloseTarget, runsBuiltText } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
 
@@ -66,6 +66,26 @@ describe("#4945: a print fed to a runner stays ambiguous", () => {
     ["an unquoted heredoc operator in a print's line", `printf x > f <<EOF\n# c\nEOF\nbash f`],
   ])("%s", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
+  });
+
+  // Rows with no close word, read through runsBuiltText itself: the refusal is the print-to-runner reading, not a close word in a layer.
+  test.each([
+    ["a script argument that decodes into a shell", `bash ssh-run.sh host 'echo Z2ggaXNzdWUgY2xvc2UgNQ== | base64 -d | sh'`],
+    ["a script argument that prints into a shell", `bash ssh-run.sh host 'printf ls | base64 -d | bash'`],
+    ["a script argument that prints into a shell, then an echo", `bash ssh-run.sh host 'printf ls | bash' && echo ok`],
+    ["a script argument that decodes into a shell, then an echo", `bash ssh-run.sh host 'echo bHM= | base64 -d | sh' && echo ok`],
+    ["an env sh -c whose print is piped to a shell", `env sh -c 'echo ls' | sh`],
+    ["an env sh -c whose print is written to a file the line runs", `env sh -c 'echo ls' > x.sh; bash x.sh`],
+    ["a cat heredoc body opening with an expansion, no close word", `A=ls; cat > f <<EOF\n$A -la\nEOF\necho hi; bash f`],
+  ])("runsBuiltText: %s", (_label, line) => {
+    expect(runsBuiltText(line)).toBe(true);
+  });
+
+  test("a hundred heredoc openers with no closer read in linear time", () => {
+    const line = Array.from({ length: 8000 }, () => "cat <<-EOF").join("\n");
+    const t = performance.now();
+    runsBuiltText(line);
+    expect(performance.now() - t).toBeLessThan(1000);
   });
 
   test.each([

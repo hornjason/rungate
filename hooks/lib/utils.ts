@@ -1649,10 +1649,13 @@ function withoutDataHeredocs(raw: string): string {
   if (!raw.includes("<<")) return raw;
   const lines = raw.split("\n");
   const out: string[] = [];
+  let openers = 0;
   for (let n = 0; n < lines.length; n++) {
     const line = lines[n];
-    const m = catHeredocOpener(line);
+    // Each opener scans on for its closer: past 100 openers the rest is kept as written (a line of that shape is read, not cut), so the scan stays linear.
+    const m = openers < 100 ? catHeredocOpener(line) : null;
     if (!m) { out.push(line); continue; }
+    openers++;
     const strip = (l: string) => (m.dash ? l.replace(/^\t+/, "") : l);
     let end = -1;
     for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m.delimiter) { end = k; break; }
@@ -1722,7 +1725,8 @@ function withoutDataArguments(raw: string): string {
       if (words.slice(at + 2).some(w => w.meta)) return false;
       // A word that could name a file the line wrote (`echo x > a; bash run.sh a`, quoted or not) stays. Only a quoted argument that is no file name is text the script reads.
       const rest = words.slice(at + 2);
-      const isText = (w: ShellWord) => w.quoted && !/^[\w.\/~+-]+$/.test(w.text);
+      // An argument that pipes, redirects, substitutes or builds text itself (`'printf x | base64 -d | sh'`) is no data: the script may run it, so it stays.
+      const isText = (w: ShellWord) => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && !/[|<>`;&]|\$\(/.test(w.text) && !runsBuiltText(w.text);
       return rest.some(isText) ? [head.text, operand.text, ...rest.filter(w => !isText(w)).map(w => w.text)].join(" ") : false;
     }
     if (!WRAPPERS.has(baseOf(head)) && !SCRIPT_SHELLS.has(baseOf(head))) return false;
