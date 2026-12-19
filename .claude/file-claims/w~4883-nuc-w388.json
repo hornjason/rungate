@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4883-nuc-w388",
+      "paths": [
+        "lib/scaffold/board-ready-workflow.ts",
+        "lib/scaffold/managed-workflow.ts",
+        ".github/workflows/board-ready.yml",
+        "test/board-ready-fanout.test.ts"
+      ],
+      "issue": 4883
+    }
+  ]
+}

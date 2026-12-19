@@ -989,3 +989,26 @@ describe("#923: a grant the generator stopped computing is withdrawn", () => {
     ).toBe(planted);
   });
 });
+
+/**
+ * #4883: the workflow-level `concurrency:` block of a pre-move board-ready.yml is
+ * withdrawn, and the notice must not offer the way to keep it: keeping it holds a
+ * pending place for runs the trust gate refuses, which is the defect the move fixes.
+ */
+describe("#4883: the withdrawn board-ready group offers no way to keep it", () => {
+  test("REVOKED for the workflow-level concurrency block does not advise ci.workflowOverrides", () => {
+    const { root } = scaffolded({ ...BASE_CI });
+    const target = join(root, ".github", "workflows", "board-ready.yml");
+    const before = readFileSync(target, "utf-8");
+    expect(before, "the before-state has no job-level group, so nothing here is measured").toMatch(/^ {4}concurrency:$/m);
+    writeFileSync(
+      target,
+      before.replace(/^jobs:$/m, "concurrency:\n  group: board-ready\n  cancel-in-progress: false\n\njobs:"),
+    );
+    const actions = rescaffoldWith(root, { ...BASE_CI });
+    const revoked = actions.filter(a => a.startsWith("REVOKED:") && a.includes("board-ready.yml") && a.includes("concurrency"));
+    expect(revoked.length, "no REVOKED line for the withdrawn block").toBe(1);
+    expect(revoked[0]).toContain("moved its group into the fill job");
+    expect(revoked[0], "advises the way to reinstate the defect").not.toContain("Name `concurrency`");
+  });
+});

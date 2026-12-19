@@ -36,10 +36,14 @@
  *   `BOARD_PROJECT_TOKEN` (BR-13).** An absent secret is the empty string
  *   with no error, so a wrong name made the gate authorise nothing and go
  *   green (run `41950972882`).
- * - **One run at a time, never cancelling the running one.** Occupancy is
- *   read once and written later, so two overlapping runs over-fill Ready.
- *   Every mode is a pure function of live state, so a dropped PENDING run
- *   loses nothing.
+ * - **One run at a time in a group, never cancelling the running one.**
+ *   Occupancy is read once and written later, so two overlapping runs
+ *   over-fill Ready. The group is on the fill JOB, which a refused run never
+ *   starts (#4883), so a run the gate refuses takes no pending place. A group
+ *   keeps one pending run and a newer one replaces it: the replacing run's
+ *   `--top-up` holds every candidate the replaced one could promote, so a writer
+ *   loses nothing. A report-only dispatch keys its own group, so it cannot drop a
+ *   pending write (`BOARD_READY_CONCURRENCY_GROUP`).
  * - **It leaves the run marker `board-hold.yml` leaves (#4867).** Its writes are
  *   signed by the board credential, `rungate-bot`, and the hand-edit reading
  *   counts such a write as a hand edit unless a marker from this run accounts
@@ -58,6 +62,23 @@ export const BOARD_READY_WORKFLOW_FILE = "board-ready.yml";
 
 /** The one job in it. */
 export const BOARD_READY_JOB = "move-freed-issues-to-ready";
+
+/** The trust gate's job: it runs before, and outside, the concurrency group (#4883). */
+export const BOARD_READY_GATE_JOB = "gate";
+
+/**
+ * The fill job's concurrency group (#4883).
+ *
+ * A group holds one pending run and a newer run replaces it. Every writing run
+ * shares `board-ready`, so two fills never overlap and Ready is never over-filled
+ * past the cap. A replaced pending run loses nothing a writer needs: the replacing
+ * run's `--top-up` holds every candidate the replaced one could promote
+ * (`scripts/board-ready.ts`), and a pending `assigned` run starts after
+ * `board-flow`'s move (#1905). A report-only dispatch writes nothing, so it keys
+ * its own group, `board-ready-report`, and cannot replace a pending write run.
+ */
+export const BOARD_READY_CONCURRENCY_GROUP =
+  "${{ github.event_name == 'workflow_dispatch' && !inputs.write && 'board-ready-report' || 'board-ready' }}";
 
 /**
  * The CLI command the step runs. `lib/cli-commands.ts` must register it, or
@@ -229,15 +250,14 @@ permissions:
   # Only to leave the run marker (#4867): a comment on the issue whose lane was written.
   issues: write
 
-# One run at a time: occupancy is read once and written later, so overlapping
-# runs over-fill Ready. Never cancel the running one — it can be mid-write.
-concurrency:
-  group: board-ready
-  cancel-in-progress: false
-
 jobs:
-  ${BOARD_READY_JOB}:
+  # The trust gate is its own job, ahead of the concurrency group (#4883). A
+  # group on the workflow, or on a job that always starts, holds a pending place
+  # for every run, so a run the gate refuses would displace a trusted one.
+  ${BOARD_READY_GATE_JOB}:
     runs-on: ${opts.runsOn}
+    outputs:
+      trusted: \${{ steps.gate.outputs.trusted }}
     steps:
       # Before any checkout: an untrusted trigger is refused with only gh.
       - id: gate
@@ -248,16 +268,27 @@ jobs:
           OWNER: \${{ github.repository_owner }}
         run: |
 ${indent(buildBoardReadyGateScript(), "          ")}
+  ${BOARD_READY_JOB}:
+    needs: ${BOARD_READY_GATE_JOB}
+    # A refused run is skipped here, so it never reaches the group below.
+    if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'
+    # Runs in one group go one at a time, and the running one is never cancelled:
+    # occupancy is read once and written later, so overlapping runs over-fill Ready.
+    # A group holds one pending run and a newer one replaces it: the replacing run's
+    # --top-up holds every candidate the replaced one could promote. A report-only
+    # dispatch writes nothing, so it keys its own group and cannot drop a write (#4883).
+    concurrency:
+      group: ${BOARD_READY_CONCURRENCY_GROUP}
+      cancel-in-progress: false
+    runs-on: ${opts.runsOn}
+    steps:
       # The checkout is the config the command reads the board from.
-      - if: steps.gate.outputs.trusted == 'true'
-        uses: ${opts.checkout}
-      - if: steps.gate.outputs.trusted == 'true'
-        uses: ${opts.setupBun}
+      - uses: ${opts.checkout}
+      - uses: ${opts.setupBun}
         with:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}
       - name: Fill Ready from whatever this event changed
-        if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           # The run marker (#4867): signed by the workflow's own token, never the board credential.
