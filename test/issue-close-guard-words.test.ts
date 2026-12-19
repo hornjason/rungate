@@ -1386,3 +1386,60 @@ describe("#4873: an echo to the terminal beside a read-only substitution closes 
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
 });
+
+describe("#4876: an unquoted heredoc to a data sink whose body builds no command reads none", () => {
+  const none = { kind: "none" as const };
+  const nb = (s: string) => s; // a body line is written out whole: a `$` in it is the shell's, not the template's
+  test.each([
+    ["coord-rungate-144's third shape: a date assignment, a carry file, a trailing echo", nb("T=$(date -u +%Y-%m-%dT%H:%MZ); F=~/.rungate/coord/lanes/rungate.carry.md; cat > $F.tmp <<EOF\n# rungate lane carry (written $T, lane DRAINED)\n- #4871: ran lane.ts hold #4871 --until \"closed hornjason/rungate#4859\" (Hold: comment posted).\nEOF\nmv $F.tmp $F && echo \"carry ok $T\"")],
+    ["coord-ops-172's fourth: date substitutions in the body, no close word anywhere", nb("cat > ~/carry.md <<EOF\n# carry written $(date -u +%Y-%m-%dT%H:%MZ)\n- test/issue-close-guard-words.test.ts, stamped $(date)\nEOF\necho done")],
+    ["an unquoted body with no expansion at all", "cat > f.md <<EOF\n- #4871 is closed upstream\nEOF\necho ok"],
+    ["a variable set to a plain word, named on a text line", nb("N=carry; cat > f.md <<EOF\n- the $N file\nEOF\necho ok")],
+  ])("%s", (_label, command) => {
+    expect(parseCloseTarget(command, env)).toEqual(none);
+  });
+
+  // Each row is a body the allowance must leave to the shell reader, and names the clause that refuses it.
+  test.each([
+    ["round 1: a bullet whose variable holds `x; gh` (a quoted value)", nb(`A='x; gh'; cat > f <<EOF\n- $A issue close 5\nEOF\nbash f`)],
+    ["round 1: a variable holding gh at the head of a body line", nb(`A=gh; cat > f <<EOF\n$A issue close 5\nEOF\nbash f`)],
+    ["round 1: a variable holding gh on a bullet line, `close` after it", nb(`A=gh; cat > f <<EOF\n- $A issue close 5\nEOF\nbash f`)],
+    ["round 2: a comment line expanding a variable that holds a newline", nb(`A=$'\\ngh issue close 5'; cat > f <<EOF\n# $A\nEOF\nbash f`)],
+    ["round 3: a value set by an earlier call, never assigned in this command", nb(`cat > f <<EOF\n$A issue close 5\nEOF\nbash f`)],
+    ["round 3: an exported variable set after the heredoc, so at its read it is the old one", nb(`cat > f <<EOF\n$A issue close 5\nEOF\nA=gh; bash f`)],
+    ["a variable assigned twice, the first to gh", nb(`A=gh; A=x; cat > f <<EOF\n$A issue close 5\nEOF\nbash f`)],
+    ["a variable assigned under a condition", nb(`true && A=gh; cat > f <<EOF\n$A issue close 5\nEOF\nbash f`)],
+    ["a variable assigned by read", nb(`read A; cat > f <<EOF\n$A issue close 5\nEOF\nbash f`)],
+    ["a variable assigned on the sink's own stage", nb(`A=gh cat > f <<EOF\n$A issue close 5\nEOF\nbash f`)],
+    ["a function named date, then a body that calls it", nb(`date() { gh issue close 5; }; cat > f <<EOF\n$(date)\nEOF\nbash f`)],
+    ["a substitution other than date", nb(`cat > f <<EOF\n# $(echo gh) issue close 5\nEOF\nbash f`)],
+    ["a date substitution with a format that prints text", nb(`cat > f <<EOF\n$(date +gh) issue close 5\nEOF\nbash f`)],
+    ["a date substitution with an argument that is a command", nb(`cat > f <<EOF\n$(date; gh issue close 5)\nEOF\nbash f`)],
+    ["a backtick substitution", nb("cat > f <<EOF\n# `gh issue close 5`\nEOF\nbash f")],
+    ["a braced expansion", nb(`A=gh; cat > f <<EOF\n\${A} issue close 5\nEOF\nbash f`)],
+    ["a backslash in an unquoted body", nb(`cat > f <<EOF\ng\\\nh issue close 5\nEOF\nbash f`)],
+    ["a literal close in an unquoted body, then bash on the file", nb(`T=$(date); cat > f <<EOF\n# $T\ngh issue close 5\nEOF\nbash f`)],
+    ["a write to a file piped to a shell", nb(`T=$(date); cat <<EOF | bash\n# $T\ngh issue close 5\nEOF`)],
+    ["an echo piped to bash", `echo "${CLOSE} 1" | bash`],
+    ["bash on a file a quoted heredoc wrote", `cat > f <<'EOF'\n${CLOSE} 1\nEOF\nbash f`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test.each([
+    ["a hex escape for the g", String.raw`cat > f <<'EOF'` + "\n" + String.raw`$'\x67h' issue close 5` + "\nEOF\nbash f"],
+    ["hex escapes for every letter of gh", String.raw`cat > f <<'EOF'` + "\n" + String.raw`$'\x67\x68' issue close 5` + "\nEOF\nbash f"],
+    ["an octal escape", String.raw`cat > f <<'EOF'` + "\n" + String.raw`$'\147h' issue close 5` + "\nEOF\nbash f"],
+    ["an octal escape with a leading zero", String.raw`cat > f <<'EOF'` + "\n" + String.raw`$'\0147h' issue close 5` + "\nEOF\nbash f"],
+    ["a unicode escape", String.raw`cat > f <<'EOF'` + "\n" + String.raw`$'\u0067h' issue close 5` + "\nEOF\nbash f"],
+    ["an escape in the verb", String.raw`cat > f <<'EOF'` + "\n" + String.raw`gh issue $'\x63lose' 5` + "\nEOF\nbash f"],
+    ["a backslash-newline between g and h", "cat > f <<'EOF'\ng\\\nh issue close 5\nEOF\nbash f"],
+    ["a backslash-newline inside close", "cat > f <<'EOF'\ngh issue clo\\\nse 5\nEOF\nbash f"],
+  ])("a quoted body spelling a close with %s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+
+  test("a quoted body of plain prose with a backslash and an escape-looking word still reads none", () => {
+    expect(parseCloseTarget("cat > f <<'EOF'\nthe path C:\\x\\y and a \\x41 letter\nEOF\necho ok", env)).toEqual(none);
+  });
+});
