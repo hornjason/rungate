@@ -26,12 +26,12 @@ function section(): string | undefined {
   if (start < 0) return undefined;
   const body = reviewMd.slice(start + 1 + HEADING.length);
   const next = body.search(/\n## /);
-  return (next < 0 ? body : body.slice(0, next)).replace(/\s*\n\s*/g, " ");
+  return (next < 0 ? body : body.slice(0, next)).replace(/\s+/g, " ");
 }
 
 /** Split prose into sentences, joining wrapped lines first. */
 function sentences(text: string): string[] {
-  return text.replace(/\s*\n\s*/g, " ").split(/(?<=[.:;])\s+/);
+  return text.split(/(?<=[.:;])\s+/);
 }
 
 describe("#4889: REVIEW.md says a local hook guards against accidents", () => {
@@ -57,7 +57,7 @@ describe("#4889: REVIEW.md says a local hook guards against accidents", () => {
   test("a hook let past by a command built on purpose is `low`, a Nit, answered Noted", () => {
     const s = sentences(section() ?? "").find(x => /on purpose/.test(x) && /`low`/.test(x));
     expect(s, "the 'on purpose' sentence does not rank the finding `low`").toBeDefined();
-    const text = (section() ?? "").replace(/\s*\n\s*/g, " ");
+    const text = (section() ?? "");
     expect(text).toMatch(/`low`, tagged `Nit`, and answered \*\*Noted\*\*/);
     expect(text).toMatch(/not "a security hole"/);
     expect(text).toMatch(/not "a gate that lets a bad merge through"/);
@@ -66,7 +66,7 @@ describe("#4889: REVIEW.md says a local hook guards against accidents", () => {
   });
 
   test("its `high` list keeps an over-refusal, an accidental spelling and a fail-open", () => {
-    const text = (section() ?? "").replace(/\s*\n\s*/g, " ");
+    const text = (section() ?? "");
     expect(text).toMatch(/refuses a command a session runs in ordinary work/);
     expect(text).toMatch(/lets through a spelling a session types by accident/);
     expect(text).toMatch(/fail open on an input it reads that is absent, empty or corrupt/);
@@ -74,7 +74,7 @@ describe("#4889: REVIEW.md says a local hook guards against accidents", () => {
   });
 
   test("it says a CI check or a generated workflow step is not covered", () => {
-    const text = (section() ?? "").replace(/\s*\n\s*/g, " ");
+    const text = (section() ?? "");
     expect(text).toMatch(/does not cover a CI check or a generated workflow step/);
     expect(text).toMatch(/gate row holds for them unchanged/);
   });
