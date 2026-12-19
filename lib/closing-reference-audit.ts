@@ -838,7 +838,7 @@ export function refsNearMisses(
       const issue = Number.parseInt(m[2]!, 10);
       if (!linked.has(issue) || decided.has(issue) || out.some(o => o.line === i + 1 && o.issue === issue)) continue;
       // `Fixes #N` is a closing line, not a near-miss of Refs/Part of: a keyword right before the number says so.
-      if (/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s*$/i.test(text.slice(0, m.index))) continue;
+      if (/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)[\s:]*$/i.test(text.slice(0, m.index))) continue;
       out.push({ line: i + 1, issue, text: text.trim() });
     }
   });
