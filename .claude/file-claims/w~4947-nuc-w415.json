@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4947-nuc-w415",
+      "paths": [
+        "test/scaffold-conformity.test.ts",
+        "lib/conformity.ts",
+        "test/preload-live-login.test.ts"
+      ],
+      "issue": 4947
+    }
+  ]
+}
