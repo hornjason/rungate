@@ -1814,56 +1814,40 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
   // #4883 claim 2: a newer run replaces the pending one in a group, and the
   // replaced run's `--closed-issue` or `--moving-issue` is gone with it. A run
   // that names its event keys on that event and its issue.
-  test("BR-90: a closed or assigned run keys its group on the event and the issue", () => {
+  test("BR-90: one shared group; a report-only dispatch keys its own so it cannot drop a write", () => {
     for (const fill of [fillBlock, renderedFill]) {
       const group = /^ {6}group: (.*)$/m.exec(fill ?? "")?.[1] ?? "";
       expect(group, "no group expression — this row would pass vacuously").not.toBe("");
-      expect(group).toContain(`contains(fromJSON('["closed","assigned"]'), github.event.action)`);
-      expect(group).toContain("format('board-ready-{0}-{1}', github.event.action, github.event.issue.number)");
-      expect(group).toContain("inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue)");
-      expect(group, "every other run shares the `board-ready` group").toMatch(/\|\| 'board-ready' \}\}$/);
-      // Evaluate the expression, not just read it: a swapped `&&`/`||` or `{0}`/`{1}`
-      // keeps every fragment above and changes the group.
       expect(group.startsWith("${{ ") && group.endsWith(" }}"), "the group is one `${{ … }}` expression").toBe(true);
       const js = group.slice(4, -3);
-      const groupOf = new Function("github", "inputs", "contains", "fromJSON", "format", `return ${js};`) as (
-        ...a: unknown[]
-      ) => string;
-      const evalGroup = (github: object, inputs: object = {}) =>
-        groupOf(
-          github,
-          inputs,
-          (arr: unknown[], x: unknown) => arr.includes(x),
-          JSON.parse,
-          (f: string, ...a: unknown[]) => f.replace(/\{(\d)\}/g, (_m, i) => String(a[Number(i)])),
-        );
+      const groupOf = new Function("github", "inputs", `return ${js};`) as (...a: unknown[]) => string;
+      const evalGroup = (github: object, inputs: object = {}) => groupOf(github, inputs);
       const issues = (action: string, number: number) => ({ event_name: "issues", event: { action, issue: { number } } });
-      expect(evalGroup(issues("closed", 10))).toBe("board-ready-closed-10");
-      expect(evalGroup(issues("assigned", 11))).toBe("board-ready-assigned-11");
-      expect(evalGroup(issues("closed", 12))).not.toBe(evalGroup(issues("closed", 10)));
-      for (const action of ["opened", "reopened", "labeled", "unassigned", "edited", "milestoned"]) {
-        expect(evalGroup(issues(action, 10)), `${action} shares the group`).toBe("board-ready");
+      for (const action of ["closed", "assigned", "opened", "reopened", "labeled", "unassigned", "edited", "milestoned"]) {
+        expect(evalGroup(issues(action, 10)), `${action} shares the one group`).toBe("board-ready");
+        expect(evalGroup(issues(action, 11)), `${action} on another issue shares it too`).toBe("board-ready");
       }
       expect(evalGroup({ event_name: "milestone", event: { action: "edited" } })).toBe("board-ready");
-      expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode: "closed", issue: "7" })).toBe(
-        "board-ready-closed-7",
-      );
-      expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode: "top-up", issue: "" })).toBe("board-ready");
+      for (const mode of ["closed", "top-up"]) {
+        expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode, issue: "7", write: true }), `${mode} write`).toBe("board-ready");
+        expect(evalGroup({ event_name: "workflow_dispatch", event: {} }, { mode, issue: "7", write: false }), `${mode} report-only`).toBe("board-ready-report");
+      }
     }
   });
 
   // The generator comment used to say a dropped pending run "loses nothing".
   // For a closed or assigned run that is false, and the comment says what is true.
-  test("BR-91: the generator says a keyed run is serialised only with its own kind", () => {
+  test("BR-91: the generator says a replaced pending run is covered by the replacing run, and a report-only dispatch has its own group", () => {
     const src = readFileSync(join(ROOT, "lib/scaffold/board-ready-workflow.ts"), "utf-8");
     // The header comment, not the constant's own doc (which also says it).
     const header = src.slice(0, src.indexOf("export const BOARD_READY_WORKFLOW_FILE"));
     expect(header).not.toMatch(/so a dropped PENDING run\s*\n \*\s+loses nothing\./);
-    expect(header).toContain("serialised only");
-    expect(header).toContain("over-fill Ready by up to one cap");
+    expect(header).toContain("--top-up` holds every candidate");
+    expect(header).not.toContain("over-fill Ready by up to one cap");
     // And the comment the consumer's generated file carries.
     const ymlRaw = readFileSync(join(ROOT, ".github/workflows/board-ready.yml"), "utf-8");
-    expect(ymlRaw).toContain("over-fill Ready by up to one cap");
+    expect(ymlRaw).toContain("the replacing run's");
+    expect(ymlRaw).not.toContain("over-fill Ready by up to one cap");
     expect(ymlRaw).not.toContain("# One run at a time:");
   });
 

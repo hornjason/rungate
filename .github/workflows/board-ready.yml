@@ -1,4 +1,4 @@
-# generated-sha: 25b670f8ad0b57f1
+# generated-sha: 6efcf21a19832d8a
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Keeps the board's Ready lane full from the events the repository already
@@ -83,12 +83,11 @@ jobs:
     if: needs.gate.outputs.trusted == 'true'
     # Runs in one group go one at a time, and the running one is never cancelled:
     # occupancy is read once and written later, so overlapping runs over-fill Ready.
-    # A group holds one pending run and a newer one replaces it. A close or an
-    # assignment carries its issue in its arguments, so it keys on that event and
-    # issue and a later run of another kind cannot replace it. That keyed run can
-    # overlap a run in the shared group and over-fill Ready by up to one cap (#4883).
+    # A group holds one pending run and a newer one replaces it: the replacing run's
+    # --top-up holds every candidate the replaced one could promote. A report-only
+    # dispatch writes nothing, so it keys its own group and cannot drop a write (#4883).
     concurrency:
-      group: ${{ github.event_name == 'issues' && contains(fromJSON('["closed","assigned"]'), github.event.action) && format('board-ready-{0}-{1}', github.event.action, github.event.issue.number) || github.event_name == 'workflow_dispatch' && inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue) || 'board-ready' }}
+      group: ${{ github.event_name == 'workflow_dispatch' && !inputs.write && 'board-ready-report' || 'board-ready' }}
       cancel-in-progress: false
     runs-on: "ubuntu-24.04"
     steps:

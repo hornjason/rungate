@@ -40,12 +40,10 @@
  *   Occupancy is read once and written later, so two overlapping runs
  *   over-fill Ready. The group is on the fill JOB, which a refused run never
  *   starts (#4883), so a run the gate refuses takes no pending place. A group
- *   keeps one pending run and a newer one replaces it: that loses nothing for a
- *   top-up, which is a pure function of live state, and loses the arguments of a
- *   `closed` or `assigned` run, so those two key on their event and issue
- *   (`BOARD_READY_CONCURRENCY_GROUP`). The price: a keyed run is serialised only
- *   with its own kind on its own issue, so it can overlap a shared-group run and
- *   over-fill Ready by up to one cap.
+ *   keeps one pending run and a newer one replaces it: the replacing run's
+ *   `--top-up` holds every candidate the replaced one could promote, so a writer
+ *   loses nothing. A report-only dispatch keys its own group, so it cannot drop a
+ *   pending write (`BOARD_READY_CONCURRENCY_GROUP`).
  * - **It leaves the run marker `board-hold.yml` leaves (#4867).** Its writes are
  *   signed by the board credential, `rungate-bot`, and the hand-edit reading
  *   counts such a write as a hand edit unless a marker from this run accounts
@@ -71,16 +69,16 @@ export const BOARD_READY_GATE_JOB = "gate";
 /**
  * The fill job's concurrency group (#4883).
  *
- * A group holds one pending run and a newer run replaces it. A run that carries
- * event-specific arguments (`closed` with `--closed-issue`, `assigned` with
- * `--moving-issue`) is keyed on its event and issue, so a later run of another
- * kind cannot replace it. Every other run shares `board-ready`: each is a pure
- * function of live state, so a replaced pending one loses nothing. The price is
- * that a keyed run may overlap a `board-ready` run: they are serialised only
- * with a run of the same event on the same issue.
+ * A group holds one pending run and a newer run replaces it. Every writing run
+ * shares `board-ready`, so two fills never overlap and Ready is never over-filled
+ * past the cap. A replaced pending run loses nothing a writer needs: the replacing
+ * run's `--top-up` holds every candidate the replaced one could promote
+ * (`scripts/board-ready.ts`), and a pending `assigned` run starts after
+ * `board-flow`'s move (#1905). A report-only dispatch writes nothing, so it keys
+ * its own group, `board-ready-report`, and cannot replace a pending write run.
  */
 export const BOARD_READY_CONCURRENCY_GROUP =
-  "${{ github.event_name == 'issues' && contains(fromJSON('[\"closed\",\"assigned\"]'), github.event.action) && format('board-ready-{0}-{1}', github.event.action, github.event.issue.number) || github.event_name == 'workflow_dispatch' && inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue) || 'board-ready' }}";
+  "${{ github.event_name == 'workflow_dispatch' && !inputs.write && 'board-ready-report' || 'board-ready' }}";
 
 /**
  * The CLI command the step runs. `lib/cli-commands.ts` must register it, or
@@ -276,10 +274,9 @@ ${indent(buildBoardReadyGateScript(), "          ")}
     if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'
     # Runs in one group go one at a time, and the running one is never cancelled:
     # occupancy is read once and written later, so overlapping runs over-fill Ready.
-    # A group holds one pending run and a newer one replaces it. A close or an
-    # assignment carries its issue in its arguments, so it keys on that event and
-    # issue and a later run of another kind cannot replace it. That keyed run can
-    # overlap a run in the shared group and over-fill Ready by up to one cap (#4883).
+    # A group holds one pending run and a newer one replaces it: the replacing run's
+    # --top-up holds every candidate the replaced one could promote. A report-only
+    # dispatch writes nothing, so it keys its own group and cannot drop a write (#4883).
     concurrency:
       group: ${BOARD_READY_CONCURRENCY_GROUP}
       cancel-in-progress: false
