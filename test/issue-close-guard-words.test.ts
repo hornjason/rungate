@@ -1414,7 +1414,7 @@ describe("#4876: an unquoted heredoc to a data sink whose body builds no command
     ["a function named date, then a body that calls it", nb(`date() { gh issue close 5; }; cat > f <<EOF\n$(date)\nEOF\nbash f`)],
     ["a substitution other than date", nb(`cat > f <<EOF\n# $(basename g)h $(basename i)ssue $(basename c)lose 5\nEOF\nbash f`)],
     ["a date substitution with a format that prints text", nb(`cat > f <<EOF\n$(date +g)h $(date +i)ssue $(date +c)lose 5\nEOF\nbash f`)],
-    ["a backtick substitution", nb("cat > f <<EOF\n# `basename g`h `basename i`ssue `basename c`lose 5\nEOF\nbash f")],
+    ["a backtick substitution", nb("cat > f <<EOF\n# g`true`h i`true`ssue c`true`lose 5\nEOF\nbash f")],
     ["a braced expansion", nb(`A=gh; cat > f <<EOF\n\${A} issue close 5\nEOF\nbash f`)],
     ["a variable holding a value that is a substitution, not a plain word", nb(`A=$(basename g); cat > f <<EOF\n$A h issue close 5\nEOF\nbash f`)],
     ["a variable named after its escaped dollar", nb(`A=gh; cat > f <<EOF\n\\$A issue close 5\nEOF\nbash f`)],
