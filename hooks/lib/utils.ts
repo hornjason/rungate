@@ -50,6 +50,7 @@ const AGENT_CONFIG: Record<string, { match: string[]; exclude: string[] }> = {
 };
 
 export function detectAgent(toolInput: { name?: string; subagent_type?: string; prompt?: string }): { key: string; name: string } | null {
+  if (/(?:^|[\s/=])(?:python[0-9.]*|node(?:js)?|bun|deno|perl|ruby|php|lua|Rscript)(?:\s|$)/.test(stage)) return null;
   const name = (toolInput.name || '').toLowerCase();
   const type = (toolInput.subagent_type || '').toLowerCase();
   const prompt = (toolInput.prompt || '').toLowerCase();
@@ -1980,6 +1981,12 @@ function decodeShellEscapes(body: string): string {
 /** A `date` substitution whose output is digits, day and month names, `+`, `-`, `:`, `/`, `.`, `_` and a literal `T` or `Z`: no word, no newline, no text of the command's own. */
 const DATE_SUBSTITUTION = "\\$\\(date(?: -u)?(?: \\+(?:%[YmdHMSsjyUWuwaAbBpIlkez]|[-:/._TZ])+)?\\)";
 
+/** Prose and notes: no glob, pipe, brace, bracket, redirect, `%`, `!`, `~`, `;`, `&`, backslash or `$`, so a later `bash f` finds no word the shell would expand into another command (`g[h]`, a star-and-question glob path, `printf 'clos%s'`, `| rev`). */
+const PLAIN_BODY = /^[^*?\[\]{}|&;<>%!~\\$`]*$/;
+
+/** A name the shell or the loader reads before it runs `date`: set in the same statement list, it can swap the program a `$(date)` runs. */
+const EXPORTED_NAME = /^(?:PATH|IFS|ENV|BASH_ENV|SHELLOPTS|BASHOPTS|PS4|PROMPT_COMMAND|CDPATH|GLOBIGNORE|TZDIR|HOME|LD_\w*|LC_\w*|LANG\w*|BASH_FUNC_\w*)$/;
+
 /**
  * #4876: the text an unquoted heredoc writes, or null when it could be a command the file's reader runs.
  * An unquoted tag expands its body, so the body is data only when every expansion in it is one this function can name:
@@ -1991,17 +1998,18 @@ const DATE_SUBSTITUTION = "\\$\\(date(?: -u)?(?: \\+(?:%[YmdHMSsjyUWuwaAbBpIlkez
  */
 function unquotedBodyText(body: string, prefix: string, stage: string): string | null {
   if (body.includes("`")) return null;
+  if (/(?:^|[\s/=])(?:python[0-9.]*|node(?:js)?|bun|deno|perl|ruby|php|lua|Rscript)(?:\s|$)/.test(stage)) return null;
   const date = new RegExp(DATE_SUBSTITUTION, "g");
   let text = body.replace(date, "0");
   if (/\$(?![A-Za-z_]|\s|$)/m.test(text)) return null;
-  if (text === body && !/\$[A-Za-z_]/.test(text)) return text;
+  if (text === body && !/\$[A-Za-z_]/.test(text)) return PLAIN_BODY.test(text) ? text : null;
   if (/^\s*[A-Za-z_]\w*\+?=/.test(stage)) return null;
   const values = new Map<string, string>();
   for (const statement of prefix.split(/[;\n]/)) {
     const s = statement.trim();
     if (!s) continue;
     const m = /^([A-Za-z_]\w*)=(.*)$/.exec(s);
-    if (!m) return null;
+    if (!m || EXPORTED_NAME.test(m[1])) return null;
     if (new RegExp(`^${DATE_SUBSTITUTION}$`).test(m[2])) values.set(m[1], "0");
     else if (/^[\w./:@%+,~-]*$/.test(m[2])) values.set(m[1], m[2]);
     else return null;
@@ -2012,7 +2020,7 @@ function unquotedBodyText(body: string, prefix: string, stage: string): string |
     if (v === undefined) { unset = true; return ""; }
     return v;
   });
-  return unset ? null : text;
+  return unset || !PLAIN_BODY.test(text) ? null : text;
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {
