@@ -138,7 +138,9 @@ const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8",
 function isTracked(stem: string): boolean {
   // An all-wildcard leaf (`gates/*`, from a name built by concatenation) names
   // no path, and would match every tracked sibling and hide the write.
-  if (/(^|\/)\*+$/.test(stem)) return false;
+  // A stem with any wildcard names a file not yet there, so a tracked sibling
+  // that fits the pattern proves nothing about it (review round 2, 'gates/*.ts').
+  if (stem.includes("*")) return false;
   const re = new RegExp(
     "^" + stem.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*") + "(/|$)", // regex-backtracking-ok: the pattern is a literal-escaped stem from this repo's own test sources, not external input
   );
@@ -288,6 +290,9 @@ describe("the reader and the .gitignore comparison can fail (#4918 mutants)", ()
     expect(w.length).toBe(1);
     expect(w[0].stem).not.toBeNull();
     expect(isTracked("gates/*")).toBe(false);
+    // Partly wildcarded: a tracked sibling fits `gates/*.ts` and must not hide it.
+    expect(tracked.some((t) => /^gates\/[^/]*\.ts$/.test(t))).toBe(true);
+    expect(isTracked("gates/*.ts")).toBe(false);
     expect(isTracked("gates/gate-root.ts")).toBe(tracked.includes("gates/gate-root.ts"));
   });
 
