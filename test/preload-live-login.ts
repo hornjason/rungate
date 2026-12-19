@@ -1,6 +1,6 @@
 /**
  * Test preload (#4919, goal 4.3; the ruling is https://github.com/hornjason/rungate/issues/4747#issuecomment-7867946743):
- * a test process, and a child it spawns with `env: process.env`, reads no live gh login, keychain or HOME. A child spawned with no `env` option is NOT covered (bun 1.3.14: it sees the env bun started with; successor card).
+ * a test process, and a child it spawns with `env: process.env`, reads no live gh login, keychain or HOME. A child spawned with no `env` option is covered too: `Bun.spawn` and `Bun.spawnSync` are wrapped so an absent `env` becomes `process.env` (#4935; bun 1.3.14 gives a sync child the env bun started with otherwise). An explicit `env` is the test's own and is left alone.
  *
  * A local run that answers from the operator's login reports on the login, its keychain and its rate
  * limit, not on the committed tree (SUCCESS.md Claim 2), and a suite that can act as the owner's
@@ -24,7 +24,7 @@
  * A test that puts its own stub `gh` first on PATH never meets the guard. With the opt-in the preload
  * does nothing at all: the opt-in is the one command that is allowed to read the login.
  *
- * Known limits. bun fixes the in-process `os.homedir()` when it starts (the measurement in fleetglass
+ * Known limits. A child a test spawns with an explicit `env` that holds no guard PATH, no strip of tokens and no fixture HOME is outside the guard by design. A spawn path that bun does not route through `Bun.spawn`/`Bun.spawnSync` (a worker thread, a native addon) is not seen. bun fixes the in-process `os.homedir()` when it starts (the measurement in fleetglass
  * `plugins/fleetglass/src/p055.ts`'s header), so the fixture HOME reaches child processes and
  * `process.env.HOME` readers only; a test that calls `homedir()` in its own process still sees the real
  * one. The guard sees `gh` started through PATH, not one started by an absolute path, and not one a test
@@ -90,20 +90,11 @@ function realTmpRoot(): string {
 
 const isOptions = (v: unknown): boolean => typeof v === "object" && v !== null && !Array.isArray(v);
 
-/** Node-style arguments (`file, args?, options?, callback?`): options get `env: process.env` when they name no `env`. Never mutates the caller's object. */
-export function withDefaultEnvNode(args: unknown[]): unknown[] {
-  const out = [...args];
-  let i = 1;
-  if (Array.isArray(out[i])) i++;
-  if (isOptions(out[i])) {
-    if ((out[i] as { env?: unknown }).env === undefined) out[i] = { ...(out[i] as object), env: process.env };
-  } else {
-    out.splice(i, 0, { env: process.env });
-  }
-  return out;
-}
-
-/** Bun-style arguments (`[cmd], options?` or `{ cmd, ...options }`): the same rule. */
+/**
+ * `Bun.spawn` / `Bun.spawnSync` arguments (`[cmd], options?` or `{ cmd, ...options }`): options get
+ * `env: process.env` when they name no `env` (an explicit one is the test's own and is left alone).
+ * Never mutates the caller's object.
+ */
 export function withDefaultEnvBun(args: unknown[]): unknown[] {
   const out = [...args];
   if (Array.isArray(out[0])) {
@@ -118,40 +109,15 @@ export function withDefaultEnvBun(args: unknown[]): unknown[] {
   return out;
 }
 
-const NODE_SPAWNERS = ["spawn", "spawnSync", "exec", "execSync", "execFile", "execFileSync", "fork"] as const;
-
 /**
- * bun 1.3.14 hands a child spawned with no `env` option the env bun started with, not `process.env`, so
- * every write above reaches only a child that passes `env: process.env` (measured, #4935). Wrap each
- * spawn entry point so an absent `env` becomes `process.env`; an explicit one is the test's own and is
- * left alone. The node functions are patched on the CJS module object (`require`), because the ESM
- * namespace is read-only; a named import (`import { spawnSync } from "node:child_process"`) reads that object.
+ * bun 1.3.14 hands a SYNCHRONOUS child spawned with no `env` option the env bun started with, not
+ * `process.env`, so every write below reaches only a child that passes `env: process.env` (measured, #4935:
+ * `Bun.spawnSync`, `spawnSync`, `execSync`, `execFileSync` leak; async `spawn`, `exec`, `execFile` read the live
+ * `process.env`). bun implements the node `child_process` sync functions on top of `Bun.spawnSync`, looked up
+ * at call time, so wrapping `Bun.spawn` and `Bun.spawnSync` covers every route; test/preload-live-login.test.ts
+ * spawns gh by each of the eleven and goes red if bun stops routing one through them.
  */
 function wrapSpawners(): void {
-  const cp = require("node:child_process") as Record<string, (...a: unknown[]) => unknown>;
-  for (const name of NODE_SPAWNERS) {
-    const orig = cp[name];
-    if (typeof orig !== "function") continue;
-    const wrapped = function (this: unknown, ...a: unknown[]) {
-      return orig.apply(this, withDefaultEnvNode(a));
-    };
-    // `util.promisify(exec)` finds its custom promisifier by symbol: carry every own property over.
-    for (const key of Reflect.ownKeys(orig)) {
-      if (key === "length" || key === "name" || key === "prototype") continue;
-      const d = Object.getOwnPropertyDescriptor(orig, key);
-      if (d) Object.defineProperty(wrapped, key, d);
-    }
-    // the custom promisifier calls the original `exec`/`execFile` by closure: wrap it too
-    const custom = (orig as unknown as Record<symbol, unknown>)[Symbol.for("nodejs.util.promisify.custom")];
-    if (typeof custom === "function") {
-      Object.defineProperty(wrapped, Symbol.for("nodejs.util.promisify.custom"), {
-        value: (...a: unknown[]) => (custom as (...x: unknown[]) => unknown)(...withDefaultEnvNode(a)),
-        enumerable: false,
-        configurable: true,
-      });
-    }
-    cp[name] = wrapped;
-  }
   for (const name of ["spawn", "spawnSync"] as const) {
     const orig = Bun[name] as (...a: unknown[]) => unknown;
     (Bun as unknown as Record<string, unknown>)[name] = (...a: unknown[]) => orig.apply(Bun, withDefaultEnvBun(a));
