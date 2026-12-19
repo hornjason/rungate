@@ -697,7 +697,9 @@ async function main(): Promise<void> {
     );
   }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
-  const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted };
+  // #4940: the bodies of the issues closed here, so a `Source: goal` card's PR must carry a `Predicted:` line.
+  const closedIssues = [...issues].map(([number, issue]) => ({ number, body: issue.body }));
+  const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted, closedIssues };
   // ADR-053: a missing review section is refused, whatever RUNGATE_REQUIRE_CLOSING_REF says (it comes before refusals 4 and 5, so an author may meet the next refusal after fixing it); every other violation
   // stays an annotation, and a refused one is not also printed as "not enforced".
   const refusals = prePrEvidenceRefusals(evidence);

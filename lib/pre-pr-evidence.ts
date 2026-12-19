@@ -9,6 +9,10 @@
  * (ADR-033 decision 2). Every violation starts with `PRE_PR_EVIDENCE_PREFIX`,
  * so the check-run annotations can be counted.
  *
+ * A third rule is no criterion's artefact (#4940): a pull request that closes a
+ * `Source: goal` issue is refused unless its body has a line that opens with
+ * `Predicted:` (`GOAL_PREDICTED_RULE`), the lane goals tracker's root-cause rule.
+ *
  * ## One rule per artefact
  *
  * CRC-A1's artefact is a fenced block holding the project's test command and
@@ -55,6 +59,13 @@ export interface PrePrEvidenceInput {
    * when this equals `changedPaths.length`.
    */
   readonly filesTotal: number | null;
+  /**
+   * The issues the pull request closes here, each with its body as GitHub sent
+   * it, or `null` when the body could not be read (#4940). Left out, nothing is
+   * known about them and the goal-prediction rule is not read: the run-proof
+   * recorder replays merged bodies with no issue payload.
+   */
+  readonly closedIssues?: readonly { readonly number: number; readonly body: string | null }[];
 }
 
 /**
@@ -66,7 +77,10 @@ export interface PrePrEvidenceInput {
 export const PRE_PR_REVIEW_REFUSES = true;
 
 interface PrePrEvidenceRule {
+  /** A criterion id, or the rule's own name when it is no criterion's artefact (`recordable: false`). */
   readonly criterion: string;
+  /** False for a rule no run-proof recorder reads; it stays out of `PRE_PR_RULE_CRITERIA`. */
+  readonly recordable?: boolean;
   /** Whether a missing artefact is refused rather than annotated. */
   readonly refuses: () => boolean;
   /** What the body is missing, or `null` when it shows the artefact. */
@@ -247,6 +261,49 @@ function showsReview(seen: readonly Reading[]): boolean {
   return false;
 }
 
+/** The name the goal-prediction rule's refusal carries; it is no criterion's id. */
+export const GOAL_PREDICTED_RULE_NAME = "GOAL-PREDICTED";
+
+/** A line of an issue body that opens with `Source: goal` (and not `Source: goals` or `goal-x`). */
+const GOAL_SOURCE_LINE = /^[ \t]*Source:[ \t]*goal(?![\w-])/im;
+
+/** Whether some paragraph, list item or cell of the body has a line that opens with `Predicted:`. */
+function showsPrediction(seen: readonly Reading[]): boolean {
+  return seen.some(r => r.kind === "text" && r.text.split("\n").some(line => /^\s*Predicted:/.test(withoutTags(line))));
+}
+
+/**
+ * The lane goals tracker's root-cause rule (fleetglass #1979 step 2.3, rungate
+ * #4940): a fix PR for a `Source: goal` card names the number it should move
+ * and by how much. A card's `Predicted:` line stayed on the card in all three
+ * goal-2 PRs merged on 2026-12-19 (#4904, #4932, #4934), so the reading that
+ * tests the fix's cause had no number to test against.
+ */
+const GOAL_PREDICTED_RULE: PrePrEvidenceRule = {
+  criterion: GOAL_PREDICTED_RULE_NAME,
+  recordable: false,
+  refuses: () => true,
+  missing: pr => {
+    const goal: number[] = [];
+    for (const issue of pr.closedIssues ?? []) {
+      if (issue.body === null) {
+        return (
+          `the body of closed issue #${issue.number} could not be read, so whether it is a \`Source: goal\` ` +
+          `card that owes a \`Predicted:\` line was never read. UNMEASURED, not clean.`
+        );
+      }
+      if (GOAL_SOURCE_LINE.test(issue.body.replace(/\r\n?/g, "\n"))) goal.push(issue.number);
+    }
+    if (goal.length === 0 || showsPrediction(pr.lines)) return null;
+    const cards = goal.map(n => `#${n}`).join(", ");
+    return (
+      `this pull request closes ${cards}, a \`Source: goal\` card, and its body has no line that opens with ` +
+      `\`Predicted:\`. Copy the card's \`Predicted:\` line into the body when the card has one; when it has ` +
+      `none, write one: the number this change should move, from what to what, and the day it is read.`
+    );
+  },
+};
+
 const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A1",
@@ -268,6 +325,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
           "the diff and the issue, and put its findings, or that it found none, under that heading " +
           "(ADR-033 decision 3).",
   },
+  GOAL_PREDICTED_RULE,
 ];
 
 /**
@@ -275,7 +333,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
  * list (#4178). The run-proof recorder (`scripts/pre-pr-evidence-reading.ts`) reads
  * a pre-PR artefact from merged PRs, so it can record these and no other criterion.
  */
-export const PRE_PR_RULE_CRITERIA: readonly string[] = RULES.map(rule => rule.criterion);
+export const PRE_PR_RULE_CRITERIA: readonly string[] = RULES.filter(rule => rule.recordable !== false).map(rule => rule.criterion);
 
 
 /** One artefact the body is missing: its criterion, the annotation text, and whether it is refused. */
