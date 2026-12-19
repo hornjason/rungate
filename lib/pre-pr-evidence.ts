@@ -269,7 +269,7 @@ const GOAL_SOURCE_LINE = /^[ \t]*Source:[ \t]*goal(?![\w-])/im;
 
 /** Whether some paragraph, list item or cell of the body has a line that opens with `Predicted:`. */
 function showsPrediction(seen: readonly Reading[]): boolean {
-  return seen.some(r => r.kind === "text" && r.text.split("\n").some(line => /^\s*Predicted:/.test(withoutTags(line))));
+  return seen.some(r => r.kind === "text" && r.text.split("\n").some(line => /^\s*Predicted:\s*\S/.test(withoutTags(line))));
 }
 
 /**
@@ -286,7 +286,7 @@ const GOAL_PREDICTED_RULE: PrePrEvidenceRule = {
   missing: pr => {
     const goal: number[] = [];
     for (const issue of pr.closedIssues ?? []) {
-      if (issue.body === null) {
+      if (typeof issue.body !== "string") {
         return (
           `the body of closed issue #${issue.number} could not be read, so whether it is a \`Source: goal\` ` +
           `card that owes a \`Predicted:\` line was never read. UNMEASURED, not clean.`

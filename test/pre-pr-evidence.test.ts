@@ -451,7 +451,7 @@ describe("#4940: a pull request closing a `Source: goal` card carries a `Predict
 
   test("a `Predicted:` that is not a line of what a reader sees does not count: in a comment, a fence, or mid-sentence", () => {
     const closedIssues = [{ number: 4930, body: CARD_4930 }];
-    const hidden = [`<!-- ${PREDICTED} -->`, `${FENCE}\n${PREDICTED}\n${FENCE}`, `I wrote Predicted: it later.`, `## Predicted: heading text`];
+    const hidden = ["Predicted:", "**Predicted:**", `<!-- ${PREDICTED} -->`, `${FENCE}\n${PREDICTED}\n${FENCE}`, `I wrote Predicted: it later.`, `## Predicted: heading text`];
     for (const h of hidden) {
       const body = PR_4932.replace("## What changed", `${h}\n\n## What changed`);
       expect(goalRefusals({ body, closedIssues }), h).toHaveLength(1);
