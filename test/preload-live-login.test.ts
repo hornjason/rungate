@@ -9,6 +9,7 @@
  */
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { guardedProtectionFacts } from "../lib/branch-protection";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -231,6 +232,54 @@ describe("test/preload-live-login.ts", () => {
     expect(r.out).toContain("OUT_explicitBun:OWN-STUB");
     expect(r.out).not.toContain(REFUSED);
     expect(r.code).toBe(0);
+  });
+
+  describe("#4947 PROTECT-1 (test/scaffold-conformity.test.ts) off Actions", () => {
+    /** The real conformity file, PROTECT-1 only, under the preload, a fixture HOME and the guard-visible stub gh first on PATH. */
+    function runProtectOne(name: string, env: Record<string, string> = {}): Run {
+      const dir = join(scratch, name);
+      const home = join(dir, "home");
+      const stubs = join(dir, "stubs");
+      const tmp = join(dir, "tmp");
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stubs, { recursive: true });
+      mkdirSync(tmp, { recursive: true });
+      writeFileSync(join(stubs, "gh"), "#!/bin/sh\necho LOGIN:live\n");
+      chmodSync(join(stubs, "gh"), 0o755);
+      const childEnv: Record<string, string> = {
+        PATH: [stubs, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
+        HOME: home,
+        TMPDIR: tmp,
+        ...env,
+      };
+      const root = join(import.meta.dir, "..");
+      const r = Bun.spawnSync([process.execPath, "test", "--preload", PRELOAD, "test/scaffold-conformity.test.ts", "-t", "PROTECT-1"], { cwd: root, env: childEnv, timeout: CHILD_TIMEOUT_MS });
+      return { code: r.exitCode ?? -1, out: `${r.stdout.toString()}\n${r.stderr.toString()}` };
+    }
+
+    test("guardedProtectionFacts: facts naming why under the guard, null on Actions, under the opt-in and with no guard", () => {
+      const guard = { RUNGATE_LIVE_LOGIN_ORIG_PATH: "/usr/bin" };
+      const under = guardedProtectionFacts("o/r", guard);
+      expect(under?.unreadable).toContain("live-login guard");
+      expect(under?.unreadable).toContain("RUNGATE_LIVE_LOGIN=1");
+      expect(guardedProtectionFacts("o/r", { ...guard, GITHUB_ACTIONS: "true" })).toBeNull();
+      expect(guardedProtectionFacts("o/r", { ...guard, RUNGATE_LIVE_LOGIN: "1" })).toBeNull();
+      expect(guardedProtectionFacts("o/r", {})).toBeNull();
+    });
+
+    test("a local run with no opt-in runs PROTECT-1 (it is observed), records no gh call, and exits 0", () => {
+      const r = runProtectOne("protect-one-local");
+      expect(r.out).toMatch(/\(pass\) Branch protection \(#909\) > PROTECT-1/);
+      expect(r.out).not.toContain(REFUSED);
+      expect(r.out).not.toContain("gh auth token");
+      expect(r.code).toBe(0);
+      // the child's own findings report: PROTECT-1 said UNMEASURED and why (not a pass, not the no-remote warning)
+      const report = JSON.parse(readFileSync(join(import.meta.dir, "..", ".rungate", "conformity-findings.json"), "utf8")) as { findings: { ruleId: string; message: string }[] };
+      const protectOne = report.findings.filter((f) => f.ruleId === "PROTECT-1");
+      expect(protectOne.length).toBe(1);
+      expect(protectOne[0].message).toContain("live-login guard");
+      expect(protectOne[0].message).not.toContain("names no owner/name");
+    });
   });
 
   test("a nested run under an outer guard adds none: the token its test planted stays and its own stub stays first", () => {
