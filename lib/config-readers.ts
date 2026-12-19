@@ -492,6 +492,33 @@ export function upgradeChannelIn(config: unknown): UpgradeChannelReading {
   return { channel: raw, unsetLine: null };
 }
 
+/** Whether a missing `Pre-PR review` section refuses or only annotates (ADR-053, #4882). */
+export type PrePrReviewMode = "refuse" | "annotate";
+
+/**
+ * `ci.prePrReview` (#4882): `"refuse"` (the default, ADR-053) or `"annotate"`, for a
+ * consumer whose pull requests carry no fresh-context review in the body. Absent
+ * reads `refuse`. Any other value throws, naming the key: a typo read as
+ * `annotate` would switch a refusal off in silence.
+ */
+export function readPrePrReview(projectRoot: string): PrePrReviewMode {
+  return prePrReviewIn(tryLoadRungateConfig(projectRoot));
+}
+
+export function prePrReviewIn(config: unknown): PrePrReviewMode {
+  const ci = (config as Record<string, unknown> | null | undefined)?.ci;
+  if (ci === undefined) return "refuse";
+  if (ci === null || typeof ci !== "object" || Array.isArray(ci)) {
+    throw new Error(`the rungate config's \`ci\` is ${JSON.stringify(ci)}, not an object, so \`ci.prePrReview\` cannot be read`);
+  }
+  const raw = (ci as Record<string, unknown>).prePrReview;
+  if (raw === undefined) return "refuse";
+  if (raw !== "refuse" && raw !== "annotate") {
+    throw new Error(`the rungate config's \`ci.prePrReview\` is ${JSON.stringify(raw)}: it must be "refuse" or "annotate"`);
+  }
+  return raw;
+}
+
 /** One `board.<key>` label: absent, blank and non-string are all `null`. */
 function readBoardLabel(projectRoot: string, key: string): string | null {
   return boardLabelIn(tryLoadRungateConfig(projectRoot), key);

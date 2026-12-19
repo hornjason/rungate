@@ -2311,4 +2311,42 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(warnings(reviewed.out), reviewed.out).toHaveLength(1);
     expect(warnings(reviewed.out)[0]).toContain("UNMEASURED");
   });
+
+  describe("#4882: the consumer's ci.prePrReview reaches the refusal", () => {
+    const withCi = (ci: unknown) => {
+      const root = checkout({});
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ ci }));
+      return root;
+    };
+
+    test("annotate: a body with no review section passes under one CRC-A2 warning; refuse, absent and a bad value still refuse; the mutant ignoring the key refuses", () => {
+      const body = pr(`${OUTPUT}`);
+      const annotated = run(SCRIPT, body, THIS_REPO, ON, withCi({ prePrReview: "annotate" }));
+      expect(annotated.code, annotated.err).toBe(0);
+      expect(annotated.out).toContain("closing references OK");
+      expect(warnings(annotated.out), annotated.out).toHaveLength(1);
+      expect(warnings(annotated.out)[0]).toContain("CRC-A2");
+      for (const ci of [{ prePrReview: "refuse" }, {}, { prePrReview: "Annotate" }]) {
+        const r = run(SCRIPT, body, THIS_REPO, ON, withCi(ci));
+        expect(r.code, JSON.stringify(ci) + r.err).toBe(REFUSE_EXIT);
+        expect(r.err).toContain("CRC-A2");
+      }
+      // A value that cannot be read says so, and keeps the refusal.
+      const bad = run(SCRIPT, body, THIS_REPO, ON, withCi({ prePrReview: "Annotate" }));
+      expect(warnings(bad.out).some(w => w.includes("ci.prePrReview") && w.includes("UNMEASURED")), bad.out).toBe(true);
+      // The mutant that does not hand the setting on refuses the same body.
+      const hand = "filesTotal: filesCounted, prePrReview };";
+      expect(SRC.split(hand).length - 1).toBe(1);
+      const mutant = join(scratch, "mutant-4882.ts");
+      const relative = /from "\.\.\/lib\/([^"]+)"/g;
+      writeFileSync(
+        mutant,
+        SRC.replace(hand, "filesTotal: filesCounted };").replace(relative, (_m, p: string) => `from ${JSON.stringify(join(LIB_DIR, `${p}.ts`))}`),
+      );
+      const m = run(mutant, body, THIS_REPO, ON, withCi({ prePrReview: "annotate" }));
+      expect(m.code, m.err).toBe(REFUSE_EXIT);
+      expect(m.err).toContain("CRC-A2");
+    });
+  });
 });

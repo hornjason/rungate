@@ -55,6 +55,12 @@ export interface PrePrEvidenceInput {
    * when this equals `changedPaths.length`.
    */
   readonly filesTotal: number | null;
+  /**
+   * The consumer's `ci.prePrReview` (#4882). `"annotate"` turns CRC-A2's
+   * refusal into an annotation; absent or `"refuse"` keeps ADR-053's refusal.
+   * The reading still records the criterion as missing either way.
+   */
+  readonly prePrReview?: "refuse" | "annotate";
 }
 
 /**
@@ -68,7 +74,7 @@ export const PRE_PR_REVIEW_REFUSES = true;
 interface PrePrEvidenceRule {
   readonly criterion: string;
   /** Whether a missing artefact is refused rather than annotated. */
-  readonly refuses: () => boolean;
+  readonly refuses: (pr: PrePrEvidenceInput) => boolean;
   /** What the body is missing, or `null` when it shows the artefact. */
   readonly missing: (pr: PrePrEvidenceInput & { readonly lines: readonly Reading[] }) => string | null;
 }
@@ -259,7 +265,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   },
   {
     criterion: "CRC-A2",
-    refuses: () => PRE_PR_REVIEW_REFUSES,
+    refuses: pr => PRE_PR_REVIEW_REFUSES && pr.prePrReview !== "annotate",
     missing: pr =>
       showsReview(pr.lines)
         ? null
@@ -315,7 +321,7 @@ function findings(pr: PrePrEvidenceInput): PrePrFinding[] {
       {
         criterion: rule.criterion,
         text: `${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`,
-        refuses: rule.refuses() && !unread,
+        refuses: rule.refuses(pr) && !unread,
       },
     ];
   });

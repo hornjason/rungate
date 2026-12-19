@@ -23,6 +23,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_REFUSES, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { prePrReviewIn } from "../lib/config-readers";
 
 const A1 = "CRC-A1";
 const A2 = "CRC-A2";
@@ -391,5 +392,48 @@ console.log(JSON.stringify({ refusals: prePrEvidenceRefusals(pr).length, violati
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#4882: ci.prePrReview chooses whether a missing review section refuses or annotates", () => {
+  const BARE = "Fixes #9\n";
+  const BARE_REVIEW = { body: BARE };
+  const refusals = (over: Partial<PrePrEvidenceInput> = {}) => prePrEvidenceRefusals(input(over));
+
+  test("annotate: the body with no review section is annotated once for CRC-A2 and refused never", () => {
+    const pr = input({ ...BARE_REVIEW, prePrReview: "annotate" });
+    expect(prePrEvidenceRefusals(pr)).toEqual([]);
+    expect(named({ ...BARE_REVIEW, prePrReview: "annotate" })).toEqual([A1, A2]);
+  });
+
+  test("the same body is refused with the key absent, and with it set to refuse", () => {
+    expect(refusals(BARE_REVIEW)).toHaveLength(1);
+    expect(refusals({ ...BARE_REVIEW, prePrReview: "refuse" })).toHaveLength(1);
+    expect(refusals({ ...BARE_REVIEW, prePrReview: "refuse" })[0]).toContain(A2);
+  });
+
+  test("annotate does not hide a body that shows its review: nothing is named for CRC-A2 either way", () => {
+    expect(named({ prePrReview: "annotate" })).toEqual([]);
+  });
+});
+
+describe("#4882: prePrReviewIn reads ci.prePrReview", () => {
+  test("absent config, absent ci and absent key all read refuse", () => {
+    expect(prePrReviewIn(null)).toBe("refuse");
+    expect(prePrReviewIn({})).toBe("refuse");
+    expect(prePrReviewIn({ ci: {} })).toBe("refuse");
+    expect(prePrReviewIn({ ci: { bunVersion: "1.3.0" } })).toBe("refuse");
+  });
+
+  test("the two values read as written", () => {
+    expect(prePrReviewIn({ ci: { prePrReview: "refuse" } })).toBe("refuse");
+    expect(prePrReviewIn({ ci: { prePrReview: "annotate" } })).toBe("annotate");
+  });
+
+  test("a value that is neither, and a ci that is not an object, throw naming the key: never read as annotate", () => {
+    expect(() => prePrReviewIn({ ci: { prePrReview: "Annotate" } })).toThrow("ci.prePrReview");
+    expect(() => prePrReviewIn({ ci: { prePrReview: true } })).toThrow("ci.prePrReview");
+    expect(() => prePrReviewIn({ ci: "annotate" })).toThrow("`ci`");
+    expect(() => prePrReviewIn({ ci: null })).toThrow("`ci`");
   });
 });

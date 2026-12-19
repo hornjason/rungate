@@ -131,6 +131,7 @@ import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unrea
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
 import { testCommandDecision } from "../lib/test-command";
+import { readPrePrReview } from "../lib/config-readers";
 
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -686,16 +687,30 @@ async function main(): Promise<void> {
   const evidenceWarning = (message: string) =>
     console.log(`::warning title=Pre-PR evidence (not enforced)::${message.replace(/\n/g, "%0A")}`);
   let testCommand: string | null = null;
+  let configUnreadable = false;
   try {
     testCommand = testCommandDecision(process.cwd()).command;
   } catch (e) {
+    configUnreadable = true;
     evidenceWarning(
       `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be read from ${process.cwd()} ` +
         `(${(e as Error).message}), so whether this body shows its output was never read.`,
     );
   }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
-  const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted };
+  // #4882: a consumer may set `ci.prePrReview` to "annotate". Absent is "refuse". A config value
+  // that cannot be read keeps the refusal (fail closed) and says so, never turns it off.
+  let prePrReview: "refuse" | "annotate" = "refuse";
+  try {
+    prePrReview = readPrePrReview(process.cwd());
+  } catch (e) {
+    // A config that did not load at all was already named above; one warning says it.
+    if (!configUnreadable) evidenceWarning(
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: \`ci.prePrReview\` could not be read from ${process.cwd()} ` +
+        `(${(e as Error).message}), so a missing review section is refused, as by default.`,
+    );
+  }
+  const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted, prePrReview };
   // ADR-053: a missing review section is refused, whatever RUNGATE_REQUIRE_CLOSING_REF says (it comes before refusals 4 and 5, so an author may meet the next refusal after fixing it); every other violation
   // stays an annotation, and a refused one is not also printed as "not enforced".
   const refusals = prePrEvidenceRefusals(evidence);
