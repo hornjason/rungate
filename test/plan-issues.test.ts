@@ -680,7 +680,10 @@ describe("SC-2779: an issue moves into the phase milestone its criteria hold", (
   test("an issue that says it serves no criterion is not placed by the ids it mentions", () => {
     // #2307 on 2026-11-17: cited two engine criteria in passing, said it serves
     // none, and would otherwise have gone into a finished phase.
-    const m = at("Unlike ZZ-1, this serves no criterion.");
+    // #4902: an id in passing is not on a fixed form, so it is not read at all and the issue names none.
+    expect(at("Unlike ZZ-1, this serves no criterion.").kind).toBe("none");
+    // Named on a fixed form and declaring none, the declaration still wins over the id.
+    const m = at("## Criteria this serves\n\nZZ-1\n\nThis serves no criterion.");
     expect(m.kind).toBe("left");
     expect("why" in m && m.why).toContain("serves no criterion");
   });
@@ -731,7 +734,7 @@ describe("SC-2779: plan-issues --place reads every opted-in spec and writes only
   const ISSUES = [
     { number: 30, title: "moves", body: "Serves ZZ-1.", milestone: null },
     { number: 31, title: "moves within its family", body: "Serves ZZ-2.", milestone: "Fam Phase 6 — the one" },
-    { number: 32, title: "two families", body: "ZZ-1 and YY-1.", milestone: null },
+    { number: 32, title: "two families", body: "Serves ZZ-1 and YY-1.", milestone: null },
     { number: 33, title: "held-back spec only", body: "Serves XX-1.", milestone: null },
     { number: 34, title: "in place", body: "Serves YY-1.", milestone: "Other Phase 6 — elsewhere" },
   ];
