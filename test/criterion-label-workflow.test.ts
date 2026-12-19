@@ -642,8 +642,9 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
       "github.event.changes.body": p.changes?.body ?? null,
       "github.event.changes.body.from": p.changes?.body?.from ?? null,
     };
-    const js = cond
-      .replace(/^\$\{\{\s*|\s*\}\}$/g, "")
+    const t = cond.trim();
+    const inner = t.startsWith("${{") && t.endsWith("}}") ? t.slice(3, -2) : t;
+    const js = inner
       .replace(/\bgithub(?:\.[a-z_]+)+/g, path => {
         if (!(path in ctx)) throw new Error(`a context this reader does not know: ${path} in ${cond}`);
         return `c[${JSON.stringify(path)}]`;
