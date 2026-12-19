@@ -63,6 +63,19 @@
  * step now skips `workflow_dispatch`, so a dispatched run, adr-accepted.yml's
  * or one by hand, runs the sweep alone, and labelling stays on the schedule
  * and the issue events.
+ *
+ * ## An edit that cannot change a criterion answer takes no runner (#4941)
+ *
+ * The job carries an `if:` ({@link CRITERION_LABEL_JOB_IF}): a job skipped by its
+ * own `if:` takes no runner, where a skipped step still costs a checkout and
+ * setup-bun on a consumer whose self-hosted runners carry every workflow. Every
+ * event but `edited` runs. An `edited` one runs when the edited title or body held
+ * the word `serves` before or after, the one word every reading of the answer
+ * contains; the expression language has no regular expression, so an edit inside a
+ * body that holds it still runs. A skipped edit leaves the label, and the placement
+ * for the same milestone state, as they were; the daily run recovers a stale label
+ * but does not place. The concurrency group is per run for a skipped payload
+ * ({@link CRITERION_LABEL_CONCURRENCY_GROUP}), so it cancels no pending run.
  */
 
 import { boardProjectRun } from "./board-project-step";
@@ -83,6 +96,31 @@ export const CRITERION_LABEL_JOB = "criterion-label";
  * `edited` event reaches. The same shape as adr-accepted.yml's dispatch (#2997).
  */
 export const CRITERION_LABEL_DISPATCH_JOB = "start-phase-order";
+
+/**
+ * #4941: the label job's own `if:`. Any event but `edited` runs. An `edited` one runs
+ * only when the field it changed held the word `serves` before or after it (see the
+ * comment the job carries); `changes.<field>` is absent for a field not edited, so a
+ * payload that names neither a title nor a body edit is skipped.
+ */
+export const CRITERION_LABEL_RUN_CONDITION =
+  "github.event_name != 'issues' || github.event.action != 'edited' || " +
+  "(github.event.changes.title && (contains(github.event.issue.title, 'serves') || contains(github.event.changes.title.from, 'serves'))) || " +
+  "(github.event.changes.body && (contains(github.event.issue.body, 'serves') || contains(github.event.changes.body.from, 'serves')))";
+
+/** The same condition as the job's `if:` value. */
+export const CRITERION_LABEL_JOB_IF = "${{ " + CRITERION_LABEL_RUN_CONDITION + " }}";
+
+/**
+ * #4941: the workflow's concurrency group. The group is taken before any job `if:`, so a
+ * run whose job is then skipped would still take the group's one pending slot and cancel
+ * an earlier pending run that has real work (run A in progress, edit B adds a criterion
+ * and waits, edit C changes a status line: C would cancel B, then be skipped). A payload
+ * the condition skips gets a group of its own, the run id, so it queues behind nothing
+ * and cancels nothing.
+ */
+export const CRITERION_LABEL_CONCURRENCY_GROUP =
+  "criterion-label-${{ (" + CRITERION_LABEL_RUN_CONDITION + ") && (github.event.issue.number || 'all') || github.run_id }}";
 
 /** The caller-owned workflow whose one token step writes every card's Criteria cell. */
 export const PHASE_ORDER_WORKFLOW_FILE = "phase-order.yml";
@@ -248,13 +286,27 @@ permissions:
   # The label and the one comment, a successor issue, and its queue label.
   issues: write
 
-# One run per issue at a time; the daily sweep has its own group.
+# One run per issue at a time; the daily sweep has its own group. #4941: an edit
+# the job's \`if:\` skips gets a group of its own (its run id), so it cannot cancel
+# the pending run of an earlier edit that has work to do.
 concurrency:
-  group: criterion-label-\${{ github.event.issue.number || 'all' }}
+  group: ${CRITERION_LABEL_CONCURRENCY_GROUP}
   cancel-in-progress: false
 
 jobs:
   ${CRITERION_LABEL_JOB}:
+    # #4941: an \`edited\` event takes a runner only when the edit touched text that
+    # can carry a criterion answer. A job skipped by its \`if:\` takes no runner,
+    # where a step skipped inside it costs a checkout and setup-bun first. The
+    # answer is read from the declaration (\`serves no criterion\`, title and body)
+    # and two body forms, a \`## Criteria this serves\` section and a line that
+    # begins \`Serves\` or \`It serves\`: all contain the word, which \`contains\`
+    # finds in any letter case. An edit whose before and after of the edited field
+    # never hold it leaves the label and, for the same milestone state, the
+    # placement as they were. An expression has no regular expression, so an edit to
+    # a body that holds the word runs. \`closed\` stays for the successor. The daily
+    # run recovers a label a skipped edit left stale; it does not place an issue.
+    if: ${CRITERION_LABEL_JOB_IF}
     runs-on: ${opts.runsOn}
     # #3764: whether the placement step moved the issue, for the job below.
     outputs:
