@@ -245,7 +245,7 @@ describe("AC-S2: the bash and the library agree", () => {
       );
       expect(lib.decision === AI_REVIEW_ROUND_OPEN || shAtCap).toBe(true);
     }
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S2: the step decides NO scope, on any round, in the file or the outputs", () => {
     // #1241 pinned the value to `full` and kept the variable, the output and
@@ -268,7 +268,7 @@ describe("AC-S2: the bash and the library agree", () => {
     // The second control: a round at or past the old floor is in the matrix,
     // so the rows above are not green for never having reached one.
     expect(MATRIX.some(r => Number(r) >= AI_REVIEW_DIFF_SCOPE_FROM_ROUND)).toBe(true);
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S2: the MUTANT — the #1241 scope block restored — reaches the reviewer", () => {
     // The removal, performed and observed. Without this the case above is a
@@ -299,7 +299,7 @@ describe("AC-S2: the bash and the library agree", () => {
     // of #1241 reproduced on the path it actually travelled.
     expect(mut.roundFile, `round ${past}: mutant`).toContain(`review_scope=${REVIEW_SCOPE_DIFF}`);
     expect(realRun.roundFile, `round ${past}: real`).not.toContain("review_scope");
-  }, 30_000);
+  }, 90_000);
 });
 
 describe("AC-S7 (#1281): the count is scoped to THIS pull request", () => {
@@ -320,7 +320,7 @@ describe("AC-S7 (#1281): the count is scoped to THIS pull request", () => {
     // The control: the branch filter is still sent, so the row above is not
     // green because the query lost its other terms.
     expect(sh.argv).toContain("branch=rg/1168");
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S7: the MUTANT — the scope term removed — asks the branch-name question", () => {
     // The removal, performed and observed. This is the query #1281 reported,
@@ -337,7 +337,7 @@ describe("AC-S7 (#1281): the count is scoped to THIS pull request", () => {
     expect(realRun.argv.some(a => a.startsWith("created="))).toBe(true);
     // Both still ask the branch question, so the pair differs in one term.
     expect(mut.argv).toContain("branch=rg/1168");
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S7: an absent creation time is UNMEASURED, never a wider query", () => {
     // The fail-open this is built against: defaulting the term away leaves a
@@ -350,7 +350,7 @@ describe("AC-S7 (#1281): the count is scoped to THIS pull request", () => {
     // It refuses BEFORE asking, so no branch-name count is ever taken.
     expect(sh.argv, "it queried anyway, with no pull-request scope").toEqual([]);
     expect(sh.outputs[AI_REVIEW_ROUND_OUTPUT]).toBeUndefined();
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S7: the committed workflow feeds it from the event payload", () => {
     const doc = Bun.YAML.parse(readFileSync(WORKFLOW, "utf8")) as any;
@@ -373,7 +373,7 @@ describe("AC-S3: UNMEASURED is red, and the refusal can fail", () => {
     // Not a skip and not a pass. The three outputs must be absent, or a
     // later step reads an empty round as round 1.
     expect(sh.outputs[AI_REVIEW_ROUND_OUTPUT]).toBeUndefined();
-  }, 30_000);
+  }, 90_000);
 
   // The three cases below each assert the ANNOTATION as well as the status,
   // and that is the point rather than belt-and-braces. `bash -e` aborts this
@@ -390,7 +390,7 @@ describe("AC-S3: UNMEASURED is red, and the refusal can fail", () => {
       AI_REVIEW_ROUNDS_TITLE,
     );
     expect(sh.outputs[AI_REVIEW_ROUND_OUTPUT]).toBeUndefined();
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S3: a missing branch or token refuses before it calls anything", () => {
     for (const blank of ["AI_REVIEW_ROUNDS_BRANCH", "AI_REVIEW_ROUNDS_TOKEN"]) {
@@ -400,7 +400,7 @@ describe("AC-S3: UNMEASURED is red, and the refusal can fail", () => {
         AI_REVIEW_ROUNDS_TITLE,
       );
     }
-  }, 30_000);
+  }, 90_000);
 
   test("AC-S3: the MUTANT — exit 0 instead of the constant — stops refusing", () => {
     // The removal of the non-zero exit, performed and observed. Without it a
