@@ -113,6 +113,7 @@ function run(argv: string[], stub: Stub): { code: number; out: string[]; err: st
         if (q.includes("states:MERGED")) return (stub.merged ?? [prPage([])])[mergedI++] ?? prPage([]);
         return (stub.open ?? [prPage([])])[openI++] ?? prPage([]);
       }
+      if (/\/comments\?/.test(args[1]!)) return ok([]);
       const page = Number(/&page=(\d+)/.exec(args[1]!)![1]);
       return (stub.issuePages ?? (() => ok([])))(page);
     },
@@ -151,7 +152,8 @@ describe("1: the classifier is fleetglass's", () => {
 describe("2: source pull request and files", () => {
   test("`split from PR #4577` gives 4577; `split from #4783` gives 4783", () => {
     expect(sourcePr({ title: "t", body: "This is split from PR #4577 by a ruling." })).toBe(4577);
-    expect(sourcePr({ title: "t", body: "(split from #4783)" })).toBe(4783);
+    expect(sourcePr({ title: "t", body: "split from PR #4783" })).toBe(4783);
+    expect(sourcePr({ title: "t", body: "(split from #4783)" })).toBeNull();
     expect(sourcePr({ title: "t", body: "nothing here" })).toBeNull();
   });
 
@@ -401,11 +403,12 @@ describe("8: a bad argument exits 2 and reads nothing", () => {
 // ───────────────────────────── 9. the rules hash ─────────────────────────────
 
 describe("9: the rules hash", () => {
-  test("is fleetglass's RULES_V at d896989c, and is printed", () => {
-    expect(RULES_V).toBe("25c79c11");
-    expect(RULES_V).toBe(FLEETGLASS_RULES_V);
+  test("is printed, and differs from fleetglass RULES_V at d896989c since #4888", () => {
+    expect(RULES_V).toBe("b5e30843");
+    expect(FLEETGLASS_RULES_V).toBe("25c79c11");
+    expect(RULES_V).not.toBe(FLEETGLASS_RULES_V);
     const r = run([], {});
-    expect(r.out[1]).toBe("classifier: fleetglass d896989c, rules hash 25c79c11");
+    expect(r.out[1]).toBe("classifier: fleetglass d896989c, rules hash b5e30843 (decisions-split, split-from-pr and ai-review-finding read the origin, #4888; fleetglass #1945 fixes its copy)");
   });
 
   test("changing one rule's pattern changes it", () => {
@@ -413,10 +416,10 @@ describe("9: the rules hash", () => {
     const was = rule.label;
     try {
       rule.label = /^(retro-lever|follow-through|retro|lever|extra)$/i;
-      expect(rulesVersion()).not.toBe("25c79c11");
+      expect(rulesVersion()).not.toBe("b5e30843");
     } finally {
       rule.label = was;
     }
-    expect(rulesVersion()).toBe("25c79c11");
+    expect(rulesVersion()).toBe("b5e30843");
   });
 });

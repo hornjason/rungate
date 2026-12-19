@@ -27,7 +27,9 @@ import { nextCursor } from "../lib/graphql-cursor.ts";
 import {
   FLEETGLASS_SHA,
   followUpsByPr,
+  HELM_FILE_MARK,
   instant,
+  needsComments,
   readCloses,
   readMergedRounds,
   readOpenRounds,
@@ -37,6 +39,7 @@ import {
   resolveWindow,
   rulesVersion,
   type CloseReading,
+  type HelmMarks,
   type PrNode,
   type RestIssue,
   type RoundsReading,
@@ -135,6 +138,23 @@ function fetchIssues(deps: Deps, repo: string, w: Window): Fetched<RestIssue[]> 
   }
 }
 
+/**
+ * For each follow-up whose text names a merged pull request's Follow-ups, whether one of its first five comments holds
+ * the filing prep's `helm-file after:` mark (runway) or none does (own). One failed or non-JSON page makes the whole
+ * answer unmeasured, naming the call: a count from a partial read would read a missing mark as "own".
+ */
+function fetchMarks(deps: Deps, repo: string, numbers: readonly number[]): HelmMarks {
+  const marks = new Map<number, boolean>();
+  for (const n of numbers) {
+    const path = `repos/${repo}/issues/${n}/comments?per_page=5`;
+    const r = call(deps, `gh api ${path}`, ["api", path]);
+    if ("unmeasured" in r) return r;
+    if (!Array.isArray(r.ok)) return { unmeasured: `gh api ${path} returned JSON that is not a list` };
+    marks.set(n, (r.ok as { body?: unknown }[]).some(c => typeof c?.body === "string" && HELM_FILE_MARK.test(c.body)));
+  }
+  return marks;
+}
+
 const PR_QUERY = (repo: string, state: "MERGED" | "OPEN"): string => {
   const [owner, name] = repo.split("/");
   return (
@@ -189,7 +209,7 @@ export function main(argv: readonly string[], deps: Deps): number {
   }
 
   deps.out(`follow-up-reading: ${args.repo}, window (${instant(window.since)}, ${instant(window.until)}]`);
-  deps.out(`classifier: fleetglass ${FLEETGLASS_SHA}, rules hash ${rulesVersion()}`);
+  deps.out(`classifier: fleetglass ${FLEETGLASS_SHA}, rules hash ${rulesVersion()} (decisions-split, split-from-pr and ai-review-finding read the origin, #4888; fleetglass #1945 fixes its copy)`);
   deps.out(args.owners.length > 0 ? `owners: ${args.owners.join(", ")}` : "owners: none given");
 
   // Closes
@@ -201,6 +221,8 @@ export function main(argv: readonly string[], deps: Deps): number {
     deps.out("M2 UNMEASURED (the closes were not read)");
   } else {
     closes = readCloses(issues.ok, window, args.owners);
+    const pending = needsComments(closes);
+    if (pending.length > 0) closes = readCloses(issues.ok, window, args.owners, fetchMarks(deps, args.repo, pending));
     for (const l of renderCloses(closes, args.owners.length > 0)) deps.out(l);
   }
 
