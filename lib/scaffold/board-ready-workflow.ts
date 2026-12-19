@@ -40,6 +40,10 @@
  *   read once and written later, so two overlapping runs over-fill Ready.
  *   Every mode is a pure function of live state, so a dropped PENDING run
  *   loses nothing.
+ * - **It leaves the run marker `board-hold.yml` leaves (#4867).** Its writes are
+ *   signed by the board credential, `rungate-bot`, and the hand-edit reading
+ *   counts such a write as a hand edit unless a marker from this run accounts
+ *   for it. The marker is signed by the workflow's own token (`issues: write`).
  * - **No `continue-on-error` (BR-20).** It swallowed every failure into a
  *   green run.
  * - **Every input reaches the script through `env:` (BR-16), and the
@@ -222,6 +226,8 @@ on:
 
 permissions:
   contents: read
+  # Only to leave the run marker (#4867): a comment on the issue whose lane was written.
+  issues: write
 
 # One run at a time: occupancy is read once and written later, so overlapping
 # runs over-fill Ready. Never cancel the running one — it can be mid-write.
@@ -254,6 +260,9 @@ ${opts.setupBunEnv}
         if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # The run marker (#4867): signed by the workflow's own token, never the board credential.
+          MARKER_TOKEN: \${{ github.token }}
+          RUN_ID: \${{ github.run_id }}
           ISSUE: \${{ github.event.issue.number || inputs.issue }}
           WRITE: \${{ (github.event_name == 'issues' || github.event_name == 'milestone' || inputs.write) && '--write' || '' }}
           MODE: \${{ github.event_name == 'milestone' && format('milestone-{0}', github.event.action) || github.event.action || inputs.mode }}
