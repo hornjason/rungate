@@ -1463,8 +1463,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   // (`bash run.sh /tmp/d/x`), or a finder reads under a name no list holds (`Taskfile.yml`), is no data. A title print cannot spell one.
   if (absolute && !foundByItself && !folderNamed && !printCouldSpellClose(s, ctx) && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   // #4921: a print that cannot spell a close, beside a shell run on a literal script (`bash run.sh & echo started >> log`): no loop above found the
-  // script naming the file, and a shell given a script reads that script, not the print, so the line holds no text a shell reads from it.
-  const spells = printCouldSpellClose(s, ctx);
+  // script naming the file, and a shell given a script reads that script, not the print, so the line holds no text a shell reads from it. A file a tool finds by itself (`~/.zshenv`, `Makefile`) keeps the print.
+  const spells = foundByItself || printCouldSpellClose(s, ctx);
   return ctx.all.every(o => {
     if (o === s) return true;
     const { head: h } = ctx.read(o);

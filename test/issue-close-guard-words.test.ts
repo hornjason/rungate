@@ -1572,3 +1572,16 @@ describe("#4921: a print beside a script run, and a function definition, run no 
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
   });
 });
+
+describe("#4921: a file a shell or tool finds by itself keeps the print beside a script run", () => {
+  test.each([
+    ["a variable written to ~/.zshenv, then zsh on a script", `echo "$X" > ~/.zshenv; zsh /tmp/fb/b.sh`],
+    ["a close split over two appends to ~/.zshenv", `echo gh issue > ~/.zshenv; echo close 1 >> ~/.zshenv; zsh /tmp/fb/b.sh`],
+    ["a variable written to ~/.bashrc, then an interactive bash on a script", `echo "$X" > ~/.bashrc; bash -i /tmp/fb/b.sh`],
+    ["a variable written to ~/.bash_profile, then a login bash", `echo "$X" > ~/.bash_profile; bash -l /tmp/fb/b.sh`],
+    ["a ZDOTDIR file", `echo gh issue > /tmp/fb/.zshenv; echo close 1 >> /tmp/fb/.zshenv; ZDOTDIR=/tmp/fb zsh /tmp/fb/b.sh`],
+    ["a close split over two appends to a Makefile", `echo gh issue > /tmp/fb/Makefile; echo close 1 >> /tmp/fb/Makefile; bash /tmp/fb/b.sh`],
+  ])("%s stays refused", (_label, command) => {
+    expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
+  });
+});
