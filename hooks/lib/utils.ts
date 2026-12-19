@@ -1963,7 +1963,7 @@ function openSubstitution(prefix: string): boolean {
 
 /**
  * #4873: an unquoted tag expands its body, yet a body that builds no command is text for the sink all the same (a carry file
- * whose comment line says `written $T`). A `$` may stand only on a `#` comment or a `- ` bullet line: anywhere else an expansion
+ * whose comment line says `written $T`). A `$` may stand only on a `#` comment or a `- ` bullet line free of `;&|<>(){}` and `\` (a second command could follow): anywhere else an expansion
  * can spell the close (`gh issue $A 5`, `gh iss$E close`), which `bodySpellsClose` cannot see. No substitution (`$(`, `${`, a backtick: a comment line expands too),
  * and no print, shell or sourcing word that could build text a later run reads.
  */
@@ -1971,7 +1971,7 @@ function unquotedBodyIsText(body: string): boolean {
   if (/`|\$[({]/.test(body)) return false;
   const flat = body.replace(/["'\\]/g, "");
   if (PRINT_STAGE.test(flat) || TEXT_RUNNER.test(flat) || sourcesWithDot(flat)) return false;
-  return body.split("\n").every(l => !l.includes("$") || /^\s*(?:#|- )/.test(l));
+  return body.split("\n").every(l => !l.includes("$") || /^\s*#/.test(l) || (/^\s*- /.test(l) && !/[;&|<>(){}\\\n]/.test(l)));
 }
 
 function dropDataHeredocBodies(command: string): { command: string; spelled: boolean } {

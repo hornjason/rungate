@@ -1399,7 +1399,9 @@ describe("#4873: an unquoted heredoc body that holds no substitution stays as bl
     ["an unquoted body that spells a close with a variable mid-line, run as a file", `A=close; cat > f <<EOF\ngh issue \$A 5\nEOF\nchmod +x f && ./f`],
     ["an unquoted body that spells a close with a variable mid-word, run as a file", `E=ue; cat > f <<EOF\ngh iss\$E close 5\nEOF\nchmod +x f && ./f`],
     ["an unquoted python body that spells a close with a variable", `A=close; cat > f.py <<EOF\nimport os\nos.system("gh issue \$A 5")\nEOF\npython3 f.py`],
-    ["an unquoted comment line holding a substitution that runs a close", `G=gh; cat > f <<EOF\n# \$(\$G issue close 5 -R o/r)\nEOF\necho done`],
+    ["an unquoted bullet line whose `;` starts a second command spelling a close, run as a file", `A=close; cat > f <<EOF\n- note; gh issue \$A 5\nEOF\nchmod +x f && ./f`],
+    ["an unquoted bullet line whose `&&` starts a second command spelling a close, run as a file", `E=ue; cat > f <<EOF\n- note && gh iss\$E close 5\nEOF\nchmod +x f && ./f`],
+    ["an unquoted comment line holding a substitution that runs a close",`G=gh; cat > f <<EOF\n# \$(\$G issue close 5 -R o/r)\nEOF\necho done`],
   ])("%s is not none", (_label, command) => {
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
