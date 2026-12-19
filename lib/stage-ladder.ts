@@ -287,7 +287,7 @@ function readWorkingTreeDiff(git: GitRun, workingTree: WorkingTreeReader): DiffR
  * request's. ADR-042 Decision 4 limits the skip to pull requests; the push and
  * release skips are Decision 1's and another change's. Renames are listed as a
  * delete and an add, so a board file moved away still counts. The plan is read
- * from HEAD, the same commits the diff is, never from the working tree (except an agent-test run, which reads it from disk: `readWorkingTreeDiff`).
+ * from HEAD, the same commits the diff is, never from the working tree (except a caller that passes a `workingTree` reader with no event: `readWorkingTreeDiff`; no suite does since #4919, which made a local run skip the live items).
  */
 export function readLiveBoardDiff(
   git: GitRun,
@@ -300,7 +300,7 @@ export function readLiveBoardDiff(
   if (event !== undefined && event !== "" && event !== "pull_request") {
     return { read: false, why: `the run is a ${event} event, not a pull request` };
   }
-  // An agent-test run (#4497): no CI event and a reader of the checkout, so the diff is what the
+  // A caller with a reader of the checkout and no CI event (#4497; no suite passes one since #4919), so the diff is what the
   // pull request will carry, committed or not.
   if (workingTree !== undefined && (event === undefined || event === "")) return readWorkingTreeDiff(git, workingTree);
   const names = git(["diff", "--name-only", "-z", "--no-renames", range]);

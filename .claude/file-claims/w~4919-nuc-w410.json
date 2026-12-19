@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4919-nuc-w410",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts",
+        "lib/live-board-items.ts",
+        "test/live-board-items.test.ts",
+        "test/stage-ladder.test.ts",
+        "test/preload-live-login.ts",
+        "test/preload-live-login.test.ts",
+        "bunfig.toml",
+        "package.json"
+      ],
+      "issue": 4919
+    }
+  ]
+}

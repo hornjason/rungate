@@ -3,7 +3,7 @@
  * files its diff changes, plus the `bun test` lines `scripts/census-routing.ts`
  * and `scripts/text-dependents.ts` print. AGENTS.md points here through `dev.agentTestCmd`.
  *
- *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--real-home] [--keep-going] [<test file>...]
+ *   bun scripts/agent-test.ts [--root <dir>] [--base <ref>] [--print] [--log <file>] [--timeout <ms>] [--keep-going] [<test file>...]
  *
  * A positional test file (#4387) joins the run beside what the routers chose, under the same fixture HOME
  * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
@@ -60,8 +60,8 @@
  * parsed is UNMEASURED by name (exit 2); no package.json, or none with a `typecheck` script, prints one line saying
  * the types were not checked and changes no exit code. `--print` does not run it.
  *
- * The suite it spawns is marked with `RUNGATE_AGENT_TEST_RUN=1` (#4497), so the stage-ladder live plan decides its
- * live-board items by the diff the pull request will carry, committed or not, as CI's pull_request run does.
+ * The suite it spawns is marked with `RUNGATE_AGENT_TEST_RUN=1` (#4497) and never carries `RUNGATE_LIVE_LOGIN` (#4919):
+ * no agent-test run reads the operator's gh login, so the live plan cases skip; `bun run test:live` runs them.
  *
  * Exits non-zero in the two cases a quiet exit would read as "nothing to run":
  *   - the merge base is unreadable under `--base` (#4337), and
@@ -76,7 +76,7 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
@@ -101,7 +101,7 @@ const flag = (n: string) => {
 // is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
 // refused by name, before any router runs.
 const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
-const BARE_FLAGS = new Set(["print", "real-home", "keep-going"]);
+const BARE_FLAGS = new Set(["print", "keep-going"]);
 const root = flag("root") ?? process.cwd();
 const givenAbs: string[] = [];
 for (let i = 0; i < argv.length; i++) {
@@ -336,7 +336,7 @@ if (argv.includes("--print")) {
 // would leave nothing to read a suite from, so the child runs without it.
 const logPath = flag("log") ?? join(mkdtempSync(join(tmpdir(), "rg-agent-test-")), "agent-test.log");
 writeFileSync(logPath, "");
-console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms)${argv.includes("--real-home") ? " — HOME is the real one" : " — HOME is a fixture"}`);
+console.log(`agent-test: log ${logPath} — per-test timeout ${timeoutMs} ms (CI keeps bun's 5000 ms) — HOME is a fixture`);
 // #4399: the command bun is given, so a body that fences this output holds the project's test command.
 console.log(`agent-test: runs bun test --timeout ${timeoutMs} ${tests.map(arg).map(quote).join(" ")}`);
 
@@ -414,54 +414,26 @@ async function pump(stream: ReadableStream<Uint8Array>) {
  * #4177: a fixture HOME, so a test that reads `~/.claude/settings.json` reads the same
  * file on every machine. On a fleet laptop that file holds the user's hooks and permissions;
  * 3 of one run's 4 failures read it, not the diff. Holds an empty settings file and the real
- * `.gitconfig` (tests that commit in a temp repo need an identity), plus a symlink to the real
- * `Library/Keychains` when there is one, so gh's macOS keychain login still works (#4476). `--real-home` runs on
- * the real one, to see whether a failure depends on it.
+ * `.gitconfig` (tests that commit in a temp repo need an identity), and nothing of the gh login (#4919: no keychain
+ * link, no real gh folder; the preload gives children an empty `GH_CONFIG_DIR`).
  */
 export function makeFixtureHome(real: string): string {
   const home = mkdtempSync(join(tmpdir(), "rg-agent-test-home-"));
   mkdirSync(join(home, ".claude"));
   writeFileSync(join(home, ".claude", "settings.json"), "{}\n");
   if (existsSync(join(real, ".gitconfig"))) copyFileSync(join(real, ".gitconfig"), join(home, ".gitconfig"));
-  // #4476: on a Mac gh's token sits in the login keychain, which `security` finds under $HOME/Library/Keychains.
-  // Linked, never copied: no credential is written to disk, and rmSync takes the link out, not its target.
-  const keychains = join(real, "Library", "Keychains");
-  if (existsSync(keychains)) {
-    mkdirSync(join(home, "Library"));
-    symlinkSync(keychains, join(home, "Library", "Keychains"));
-  }
   return home;
-}
-
-/**
- * #4379: where `gh` keeps its login, so a run under the fixture HOME can still reach it. The board reads
- * run `gh` with `GH_TOKEN` deleted (lib/live-issues.ts), so they read the login in gh's config folder,
- * which is under HOME; the fixture HOME holds none, and the stage-ladder live plan cases died with
- * `gh auth login` on every worker run. The folder is passed by `GH_CONFIG_DIR`, never copied: the fixture
- * still holds no hooks or permissions, and no credential is written to disk. `undefined` when the
- * environment already names one (it is inherited) or the real HOME holds none. Tradeoff: the suites get
- * the real, writable folder, so a test that ran `gh auth` subcommands could change the real login; a copy
- * would put a credential on disk instead. A keychain-held token (macOS) depends on HOME, so
- * `makeFixtureHome` links the real `Library/Keychains` into the fixture (#4476).
- */
-export function ghConfigDirFor(real: string, env: Record<string, string | undefined>): string | undefined {
-  if (env.GH_CONFIG_DIR) return undefined;
-  const candidates = [env.XDG_CONFIG_HOME ? join(env.XDG_CONFIG_HOME, "gh") : "", join(real, ".config", "gh")];
-  return candidates.find(c => c !== "" && existsSync(c));
 }
 
 async function runSuites(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
   const realHome = env.HOME ?? homedir();
-  const fixtureHome = argv.includes("--real-home") ? undefined : makeFixtureHome(realHome);
-  if (fixtureHome) {
-    const gh = ghConfigDirFor(realHome, env);
-    if (gh) env.GH_CONFIG_DIR = gh;
-    else if (!env.GH_CONFIG_DIR) console.error("agent-test: UNMEASURED — no gh config folder under the real HOME, so the stage-ladder live plan cases will fail with `gh auth login`: that is this machine's missing login, not your diff (#4379)");
-    env.HOME = fixtureHome;
-  }
-  // #4497: marks the suite as an agent-test run, so the stage-ladder live plan decides its live-board items by the diff.
+  const fixtureHome = makeFixtureHome(realHome);
+  env.HOME = fixtureHome;
+  // #4919: the suite never carries the opt-in, so no agent-test run reads the login; `bun run test:live` is the one route.
+  delete env.RUNGATE_LIVE_LOGIN;
+  // #4497: marks the suite as an agent-test run.
   env[AGENT_TEST_RUN_ENV] = "1";
   const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   try {
@@ -469,7 +441,7 @@ async function runSuites(): Promise<{ exitCode: number }> {
     endSuite();
     return { exitCode: (await child.exited) ?? REFUSED };
   } finally {
-    if (fixtureHome) rmSync(fixtureHome, { recursive: true, force: true });
+    rmSync(fixtureHome, { recursive: true, force: true });
   }
 }
 

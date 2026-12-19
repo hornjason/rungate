@@ -141,32 +141,47 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
     expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "pull_request" }).mode).toBe("diff");
   });
 
-  test("a run outside CI, or on an event this does not name, executes them as today: a gate that cannot tell does not skip", () => {
-    expect(liveBoardRunMode({}).mode).toBe("run");
-    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "" }).mode).toBe("run");
+  test("a run on an Actions event this does not name executes them as today: a gate that cannot tell does not skip", () => {
+    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "workflow_dispatch" }).mode).toBe("run");
+    expect(liveBoardRunMode({ GITHUB_EVENT_NAME: "schedule" }).mode).toBe("run");
   });
 
-  test("#4497: the agent-test marker with no CI event leaves the decision to the diff, and says why", () => {
-    const r = liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: "1" });
-    expect(r.mode).toBe("diff");
+  test("#4919: a run with no event and no opt-in skips them, and says which variable and command lift it", () => {
+    for (const env of [{}, { GITHUB_EVENT_NAME: "" }]) {
+      const r = liveBoardRunMode(env);
+      expect(r.mode, JSON.stringify(env)).toBe("skip");
+      expect(r.run).toBe(false);
+      expect(r.why).toContain("RUNGATE_LIVE_LOGIN");
+      expect(r.why).toContain("bun run test:live");
+    }
+  });
+
+  test("#4919: RUNGATE_LIVE_LOGIN=1 with no event runs them, and the opt-in is \"1\" and nothing else", () => {
+    const r = liveBoardRunMode({ RUNGATE_LIVE_LOGIN: "1" });
+    expect(r.mode).toBe("run");
     expect(r.run).toBe(true);
-    expect(r.why).toContain("agent-test");
-    expect(r.why).toContain("ADR-042 Decision 4");
-    expect(liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: "1", GITHUB_EVENT_NAME: "" }).mode).toBe("diff");
-    // The marker is "1" and nothing else.
-    for (const v of ["", "0", "true", "yes", "11"]) expect(liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: v }).mode, `value ${JSON.stringify(v)}`).toBe("run");
+    expect(liveBoardRunMode({ RUNGATE_LIVE_LOGIN: "1", GITHUB_EVENT_NAME: "" }).mode).toBe("run");
+    for (const v of ["", "0", "true", "yes", "11"]) expect(liveBoardRunMode({ RUNGATE_LIVE_LOGIN: v }).mode, `value ${JSON.stringify(v)}`).toBe("skip");
   });
 
-  test("#4497: a CI event decides before the marker, and the marker never turns on the merge-base read", () => {
+  test("#4919: the agent-test marker no longer moves the decision (it was the diff, #4497); only the opt-in does", () => {
     const m = { [AGENT_TEST_RUN_ENV]: "1" };
+    expect(liveBoardRunMode(m).mode).toBe("skip");
+    expect(liveBoardRunMode({ ...m, RUNGATE_LIVE_LOGIN: "1" }).mode).toBe("run");
+  });
+
+  test("#4919: a CI event decides before the opt-in and the marker, and neither turns on the merge-base read", () => {
+    const m = { [AGENT_TEST_RUN_ENV]: "1", RUNGATE_LIVE_LOGIN: "1" };
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "push" }).mode).toBe("skip");
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "merge_group" }).mode).toBe("skip");
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "workflow_dispatch" }).mode).toBe("run");
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW }).mode).toBe("skip");
     expect(liveBoardRunMode({ ...m, GITHUB_EVENT_NAME: "pull_request" }).mode).toBe("diff");
-    expect(mergeBaseReadApplies(m), "an agent-test run read a merge base").toBe(false);
-    // The marker moves the live items to the diff only: a local run keeps the project-state currency comparison.
-    expect(currencyCaseRuns(m).run, "the marker switched the currency comparison off").toBe(true);
+    expect(liveBoardRunMode({ [AGENT_TEST_RUN_ENV]: "1", GITHUB_EVENT_NAME: "pull_request" }).mode).toBe("diff");
+    expect(mergeBaseReadApplies({ RUNGATE_LIVE_LOGIN: "1" }), "an opted-in local run read a merge base").toBe(false);
+    // The local skip moves the live items only: a local run keeps the project-state currency comparison.
+    expect(currencyCaseRuns({}).run, "the local skip switched the currency comparison off").toBe(true);
+    expect(currencyCaseRuns({ ...m }).run).toBe(true);
     expect(currencyCaseRuns({ ...m, GITHUB_EVENT_NAME: "pull_request" }).run).toBe(false);
     expect(mergeBaseReadApplies({ ...m, GITHUB_EVENT_NAME: "pull_request" })).toBe(true);
   });
@@ -184,14 +199,17 @@ describe("SC-2841: the run's event decides whether the suite executes the live i
     expect(decideLiveBoard({ GITHUB_EVENT_NAME: "pull_request" }, diff)).toEqual({ run: false, why: "the diff said skip" });
     expect(reads).toBe(1);
     expect(decideLiveBoard({ GITHUB_EVENT_NAME: "pull_request" }, () => ({ run: true, why: "diff touches board" })).run).toBe(true);
-    for (const env of [{}, { GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "CI" }, { GITHUB_EVENT_NAME: "schedule" }]) {
+    for (const env of [{ GITHUB_EVENT_NAME: "workflow_dispatch", GITHUB_WORKFLOW: "CI" }, { GITHUB_EVENT_NAME: "schedule" }]) {
       expect(decideLiveBoard(env, diff).run, JSON.stringify(env)).toBe(true);
     }
     expect(reads, "an event that does not leave it to the diff read the diff").toBe(1);
+    expect(decideLiveBoard({}, diff).run, "a local run with no opt-in ran them").toBe(false);
+    expect(decideLiveBoard({ RUNGATE_LIVE_LOGIN: "1" }, diff).run).toBe(true);
+    expect(reads, "a local run read the diff").toBe(1);
   });
 
   test("`run` is false for a skip and for nothing else — it is the field verifyDoneItems reads", () => {
-    for (const [event, run] of [["push", false], ["merge_group", false], ["workflow_dispatch", true], ["pull_request", true], ["schedule", true], ["", true]] as const) {
+    for (const [event, run] of [["push", false], ["merge_group", false], ["workflow_dispatch", true], ["pull_request", true], ["schedule", true], ["", false]] as const) {
       expect(liveBoardRunMode({ GITHUB_EVENT_NAME: event }).run, event || "no event").toBe(run);
     }
   });
