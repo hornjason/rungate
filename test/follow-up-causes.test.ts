@@ -36,10 +36,10 @@ const issue = (number: number, title: string, text: string, extra: Partial<RestI
   ...extra,
 });
 
-/** A split ruling asked for: the `decisions-split` rule reads it, but places an issue only when the text names an origin (#4888). */
+/** A split ruling asked for: `decisions-split` reads it, but places an issue only when the text names an origin (#4888). */
 const RULING = "A Decisions ruling asked for a split reply.";
-/** Placed in the review bucket by the `split-from-pr` rule, whatever the text names, so a misread can still be a follow-up. */
-const PLACED = "Placed by Decisions' ruling.";
+/** A Source line places an issue in the review bucket whatever its text names, so a misread can still be a follow-up. */
+const PLACED = "Source: Review split";
 
 interface Run {
   code: number;
@@ -159,7 +159,7 @@ describe("6: misread", () => {
     expect(out).toContain("M1 review follow-ups 1/2 = 50.0%");
     expect(out).toContain("follow-ups by origin: split 0, runway 0, own 0, misread 1, unattributed 0");
     const list = run([issue(B + 102, "a reply change", text)], () => ok([]), [], ["--list"]).out.join("\n");
-    expect(list).toContain(`#${B + 102} Review split / PR follow-up Review:split-from-pr origin misread source unnamed`);
+    expect(list).toContain(`#${B + 102} Review split / PR follow-up source origin misread source unnamed`);
   });
   test("no line and no shape reads unattributed", () => {
     expect(readOrigin({ title: "t", body: "nothing" })).toEqual({ kind: "unattributed", pr: null });
@@ -235,10 +235,11 @@ describe("10: a card that only talks about the split route is no follow-up (Ops 
     ["a finding the reviewer raised", "fix a lookup", body(line, "ai-review raised a finding on the reply tool that no pull request carries.")],
     ["another finding card", "fix a second lookup", body(line, "A finding that ai-review reached on its own, with no split.")],
     ["a Decisions answer card", "carry an answer", body(line, "The Decisions agent's ruling is to split the reply in two; nothing was split.")],
+    ["a card that quotes an old split far down", "reviewer rule for a repeated block", body(line, `${"Background. ".repeat(140)}A Decisions ruling split out of PR #${B + 99} earlier.`)],
     ["a criterion card with no line", "Z-1: a split under a Decisions ruling is waived", "x"],
   ];
-  test("each of nine leaves the review bucket, so M1 does not count it", () => {
-    expect(talk).toHaveLength(9);
+  test("each of ten leaves the review bucket, so M1 does not count it", () => {
+    expect(talk).toHaveLength(10);
     for (const [what, title, text] of talk) {
       const got = classify(slimIssue(issue(B + 200, title, text)), ["Someone"]);
       expect({ what, bucket: got.bucket }).not.toEqual({ what, bucket: REVIEW_BUCKET });
@@ -251,10 +252,10 @@ describe("10: a card that only talks about the split route is no follow-up (Ops 
     expect(classify(fu, ["Someone"]).bucket).toBe(REVIEW_BUCKET);
     expect(readOrigin(fu)).toEqual({ kind: "followups", pr: B + 32 });
   });
-  test("M1 counts only the split among ten closes holding it and the nine", () => {
+  test("M1 counts only the split among eleven closes holding it and the ten", () => {
     const items = [issue(B + 210, "s", body(`out-of-pr-diff, successor to PR #${B + 41}`, RULING)), ...talk.map(([, t, x], k) => issue(B + 211 + k, t, x))];
     const out = run(items).out.join("\n");
-    expect(out).toContain("M1 review follow-ups 1/10 = 10.0%");
+    expect(out).toContain("M1 review follow-ups 1/11 = 9.1%");
     expect(out).toContain("follow-ups by origin: split 1, runway 0, own 0, misread 0, unattributed 0");
   });
 });
