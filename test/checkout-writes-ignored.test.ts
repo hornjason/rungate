@@ -20,6 +20,13 @@
  *    shape; `test/fixtures/phase-1-5/test.md`). Tracked stems are skipped.
  *  - A write made inside `lib/` or `scripts/` code that a test calls is out of
  *    scope: this reads test sources only.
+ *  - Only the sync write calls, `Bun.write` and the destinations of `cpSync`,
+ *    `copyFileSync`, `renameSync` and `symlinkSync` are read. `await writeFile`,
+ *    `fsp.*`, `createWriteStream`, `Bun.file().writer()`, `truncateSync`,
+ *    `linkSync` and an aliased import (`writeFileSync as wfs`) are not; none is
+ *    used against the checkout in test/ today.
+ *  - The ratchet counts distinct unresolved `call destination` pairs per file,
+ *    so swapping one unresolved write for another in a listed file passes.
  *  - A write call inside a string, template or regex literal is a fixture
  *    source the test plants, not the file's own write, so it is not read.
  *  - A destination that arrives through something the reader does not follow
@@ -129,6 +136,9 @@ const tracked = execFileSync("git", ["ls-files"], { cwd: ROOT, encoding: "utf8",
 
 /** A stem names a tracked path: a write there creates no file. */
 function isTracked(stem: string): boolean {
+  // An all-wildcard leaf (`gates/*`, from a name built by concatenation) names
+  // no path, and would match every tracked sibling and hide the write.
+  if (/(^|\/)\*+$/.test(stem)) return false;
   const re = new RegExp(
     "^" + stem.split("*").map((s) => s.replace(/[.+?^${}()|[\]\\]/g, "\\$&")).join("[^/]*") + "(/|$)", // regex-backtracking-ok: the pattern is a literal-escaped stem from this repo's own test sources, not external input
   );
@@ -268,6 +278,17 @@ describe("the reader and the .gitignore comparison can fail (#4918 mutants)", ()
     );
     expect(w.length).toBe(1);
     expect(w[0].stem).toBeNull();
+  });
+
+  test("an all-wildcard stem is not skipped as tracked", () => {
+    const w = checkoutWrites(
+      src(`writeFileSync(join(import.meta.dir, "..", "gates", "new-" + process.pid + ".ts"), "");`),
+      T,
+    );
+    expect(w.length).toBe(1);
+    expect(w[0].stem).not.toBeNull();
+    expect(isTracked("gates/*")).toBe(false);
+    expect(isTracked("gates/gate-root.ts")).toBe(tracked.includes("gates/gate-root.ts"));
   });
 
   test("a covered stem passes and an uncovered one is named", () => {
