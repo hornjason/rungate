@@ -452,6 +452,64 @@ describe("UD: the decide step", () => {
       rmSync(join(rig.dir, "compare.json"), { force: true });
     }
   });
+
+  // #4944: the conventions a blocked verdict was read under are part of what the base can change.
+  test("UD-9b (#4944): a base change to REVIEW.md gets a blocked round a fresh read, whatever files its findings name", () => {
+    const rig = makeRig();
+    const finding = (file: string) => ({ severity: "high", file, line: 1, summary: "s" });
+    const compare = (...files: string[]) =>
+      writeFileSync(join(rig.dir, "compare.json"), JSON.stringify({ files: files.map(filename => ({ filename })) }));
+    const decide = (script = buildUnchangedScript(PINNED)) => {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      return run(script, rig, decideEnv(rig, rig.base1));
+    };
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+
+      // REVIEW.md moved on the base and no blocked file did: a fresh round, and no repeat is recorded.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [finding("other.txt")] })]);
+      compare("REVIEW.md", "elsewhere.txt");
+      const moved = decide();
+      expect(moved.outputs).toMatchObject({ unchanged: "no", digest: d0 });
+      expect(moved.stdout).toContain("REVIEW.md, the conventions that verdict was read under");
+      expect(existsSync(join(rig.dir, "patch.json"))).toBe(false);
+
+      // The same compare without REVIEW.md repeats the verdict, as today.
+      compare("elsewhere.txt");
+      expect(decide().outputs.unchanged).toBe("yes");
+
+      // A blocked round whose findings name no file is still read afresh when REVIEW.md moved.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [] })]);
+      compare("REVIEW.md");
+      expect(decide().outputs.unchanged).toBe("no");
+
+      // A round that did not block is untouched: its green is repeated.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, verdict: "PASS" })]);
+      writeFileSync(join(rig.dir, "conclusion.txt"), "success");
+      expect(decide().outputs.unchanged).toBe("yes");
+      writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+
+      // Unreadable: a compare that cannot be read, or an entry with no base, leaves the repeat as it was.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [finding("other.txt")] })]);
+      rmSync(join(rig.dir, "compare.json"), { force: true });
+      expect(decide().outputs.unchanged).toBe("yes");
+      ledger(rig.dir, [entry(d0, { findings: [finding("other.txt")] })]);
+      compare("REVIEW.md");
+      expect(decide().outputs.unchanged).toBe("yes");
+
+      // The mutant: with the conventions clause removed the moved REVIEW.md is repeated like any other change.
+      ledger(rig.dir, [entry(d0, { base: rig.base0, findings: [finding("other.txt")] })]);
+      const real = buildUnchangedScript(PINNED);
+      const clause = 'if [ "${f}" = "REVIEW.md" ]; then conv_hit=yes; fi';
+      expect(real.split(clause).length - 1).toBe(1);
+      expect(decide(real.replace(clause, ":")).outputs.unchanged).toBe("yes");
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+      rmSync(join(rig.dir, "compare.json"), { force: true });
+    }
+  });
 });
 
 describe("UD-11 (#3693): a push that lands while the earlier round is still running waits for its ledger entry", () => {
