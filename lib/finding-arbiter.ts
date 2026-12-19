@@ -957,6 +957,12 @@ export type ArbiterRefusal =
    */
   | "COMMENT_INSTEAD"
   /**
+   * The filing's origin line names a pull request together with its Follow-ups, and no `High:` line names a high finding
+   * (#4890, rungate #4815's triage rule). A chokepoint refusal only, like `COMMENT_INSTEAD`: a review round's findings are
+   * adjudicated against a diff and carry no origin line.
+   */
+  | "RUNWAY_FOLLOW_UP"
+  /**
    * An earlier clause of the SAME command already files this finding's class
    * (#1595, CRC-N3's hook-side half).
    *
