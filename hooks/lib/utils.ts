@@ -1585,7 +1585,7 @@ function withoutEditReplacements(raw: string): string {
   });
 }
 
-function runsBuiltText(text: string): boolean {
+export function runsBuiltText(text: string): boolean {
   const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(text)));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
@@ -1598,7 +1598,12 @@ function runsBuiltText(text: string): boolean {
     let words = commandWords([...cmd]);
     // #4921: `name() { body; }` defines a function: `name()` is no command head (its parentheses read as meta), and the body reads like any command list.
     const defLen = words.length && /^[A-Za-z_][\w.:-]*\(\s*\)$/.test(words[0].text) ? 1 : words.length > 1 && /^[A-Za-z_][\w.:-]*$/.test(words[0].text) && /^\(\s*\)$/.test(words[1].text) ? 2 : 0;
-    if (defLen && words[defLen]?.text === "{") words = commandWords(words.slice(defLen + 1));
+    if (defLen && words[defLen]?.text === "{") {
+      const body = commandWords(words.slice(defLen + 1));
+      // A body opening with a compound keyword (`case`, `for` …) is not read here: it reads as running built text, as main reads every definition.
+      if (body[0] && !body[0].meta && /^(case|for|select|while|until|if)$/.test(body[0].text)) return true;
+      words = body;
+    }
     let i = 0;
     while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
     // #4873: assignments after a loop keyword (`do s=$(gh api …)`) are stepped over like leading ones: the substitution only reads into a variable.

@@ -11,7 +11,7 @@
  * None may return a different target.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { parseCloseTarget, parseRepoSlug } from "../hooks/lib/utils";
+import { parseCloseTarget, parseRepoSlug, runsBuiltText } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
 
@@ -1584,5 +1584,27 @@ describe("#4921: a file a shell or tool finds by itself keeps the print beside a
     ["a close split over two appends to a Makefile", `echo gh issue > /tmp/fb/Makefile; echo close 1 >> /tmp/fb/Makefile; bash /tmp/fb/b.sh`],
   ])("%s stays refused", (_label, command) => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
+  });
+});
+
+// #4921 round 3 (ruling https://github.com/hornjason/rungate/issues/4921#issuecomment-7869548125):
+// a function body opening with a compound keyword reads as running built text, as main reads every definition.
+// parseCloseTarget reads these lines ambiguous on both trees (a substitution hides the target), so the pin is one level down.
+describe("#4921 round 3: a function body that opens with a compound keyword runs built text", () => {
+  test.each([
+    ["case body", `printf 'gh issue close 5' > /tmp/fb/c; f() { case x in *) $(cat /tmp/fb/c);; esac; }; f`],
+    ["case body with a print and a call", `printf '%s\\n' ok | cat; h() { case "$1" in x) "$2";; esac; }; h x 'gh issue close 1'`],
+    ["for body", `printf '%s\\n' ok | cat; h() { for a in "$@"; do "$a"; done; }; h 'gh issue close 1'`],
+  ])("runsBuiltText: %s is true", (_l, command) => {
+    expect(runsBuiltText(command)).toBe(true);
+  });
+  test("a plain body keeps the gain: runsBuiltText false", () => {
+    expect(runsBuiltText(`h() { printf '%s' "$1" | shasum; }; h foo`)).toBe(false);
+  });
+  test.each([
+    `printf 'gh issue close 5' > /tmp/fb/c; f() { case x in *) $(cat /tmp/fb/c);; esac; }; f`,
+    `printf '%s\\n' ok | cat; h() { case "$1" in x) "$2";; esac; }; h x 'gh issue close 1'`,
+  ])("parseCloseTarget pins %s as ambiguous", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("ambiguous");
   });
 });
