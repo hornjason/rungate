@@ -109,6 +109,7 @@
  * survive that mutation and the case would go green having witnessed nothing.
  */
 
+import { createHash } from "crypto";
 import { readFileSync } from "fs";
 
 /**
@@ -2147,6 +2148,11 @@ export interface OwingThread {
   index: number;
   sentence: string;
   form: "reply" | "population";
+  /**
+   * #4866: on a `reply` thread that holds several findings and has keyed replies only, the digests of the findings
+   * none of them names. Absent when the thread has no reply from a person.
+   */
+  unnamed?: string[];
 }
 
 export const POPULATION_REPLIES_NOT_READ =
@@ -2288,6 +2294,37 @@ export interface RemovedThread {
   commit: string;
 }
 
+/**
+ * #4866: `<Word> (finding <12 hex>)` straight after a reply's first word, the form `ai-review-reply --key` writes
+ * (#4857). `lib/finding-reply-disposition.ts` reads the same form (`replyNamedFinding`); this module cannot import
+ * it (a battery copies this file alone), so `test/ai-review-answered.test.ts` holds the two to the same bodies.
+ */
+const NAMED_FINDING_REPLY = /^[\s*_]*[A-Za-z]+[\s*_]*\(finding ([0-9a-f]{12})\)/i;
+
+/** A finding's digest: the first 12 hex of the sha256 of its key, as `findingId` in `lib/ai-review-split.ts` writes it. */
+function findingDigest(key: string): string {
+  return createHash("sha256").update(key).digest("hex").slice(0, 12);
+}
+
+/**
+ * #4866: the digests of the findings a thread holds that no person's reply answers. A plain (unkeyed) reply answers
+ * the thread, so nothing is unnamed. Otherwise each keyed reply answers only the finding it names. A thread holding
+ * one finding or none is answered by any reply, as before: a keyed reply on it names that one, or a repeat-finding
+ * key the replay judges (#4589), which this reading cannot tell from a typo.
+ */
+function unnamedFindings(body: unknown, people: readonly { body: unknown }[]): string[] {
+  if (people.length === 0) return [];
+  const held = threadKeysFrom(body).map(findingDigest);
+  if (held.length < 2) return [];
+  const named = new Set<string>();
+  for (const r of people) {
+    const digest = typeof r.body === "string" ? NAMED_FINDING_REPLY.exec(r.body)?.[1]?.toLowerCase() : undefined;
+    if (digest === undefined) return [];
+    named.add(digest);
+  }
+  return held.filter(d => !named.has(d));
+}
+
 export const UNANSWERED_REPLIES_NOT_READ =
   "carried no replies, so whether a person answered them cannot be read";
 
@@ -2314,7 +2351,9 @@ export function findingsUnanswered(
       unread++;
       continue;
     }
-    if (t.replies.some(r => !r.bot)) continue;
+    const people = t.replies.filter(r => !r.bot);
+    const unnamed = unnamedFindings(t.body, people);
+    if (people.length > 0 && unnamed.length === 0) continue;
     const first = String(t.body).split("\n")[0]!.replace(/^\*\*[^*]+\*\* — /, "");
     const sentence = `"${first.length > 160 ? `${first.slice(0, 157)}...` : first}"`;
     // CRC-B18 (ADR-048): no reply, but the line the thread cites is gone at
@@ -2328,7 +2367,7 @@ export function findingsUnanswered(
       continue;
     }
     unanswered.push(sentence);
-    owing.push({ index, sentence, form: "reply" });
+    owing.push({ index, sentence, form: "reply", ...(people.length > 0 ? { unnamed } : {}) });
   }
   if (unanswered.length === 0 && unread > 0) {
     return { status: "UNMEASURED", reason: `${unread} of ${findings} finding thread(s) ${UNANSWERED_REPLIES_NOT_READ}` };
@@ -2684,6 +2723,27 @@ export function threadKeyFrom(body: unknown): string | null {
   // repeat of every other corrupt thread.
   if (Buffer.from(decoded, "utf-8").toString("base64") !== payload) return null;
   return decoded;
+}
+
+/**
+ * Every finding key a thread carries, in order and without repeats (#2838).
+ * `threadKeyFrom` reads only the last marker, which was the only one until
+ * findings that share a file and line went up as one thread. Each marker is
+ * still decoded by `threadKeyFrom`, over the body cut just past it, so the
+ * format keeps one reader. Model text cannot spell a marker: `threadBody`
+ * shows its `<!--` as `&lt;!--`.
+ */
+export function threadKeysFrom(body: unknown): string[] {
+  if (typeof body !== "string") return [];
+  const opener = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `;
+  const keys: string[] = [];
+  for (let at = body.indexOf(opener); at !== -1; at = body.indexOf(opener, at + opener.length)) {
+    const end = body.indexOf("-->", at);
+    if (end === -1) break;
+    const key = threadKeyFrom(body.slice(0, end + 3));
+    if (key !== null && !keys.includes(key)) keys.push(key);
+  }
+  return keys;
 }
 
 /**

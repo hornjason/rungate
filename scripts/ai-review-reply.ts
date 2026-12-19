@@ -1115,13 +1115,22 @@ export function main(argv: string[]): number {
   const after = owedReplies(reread.threads, citedText);
   if (after.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${after.reason}`);
   const still = after.owing.find(o => reread.threads[o.index]!.id === args.thread);
-  if (still !== undefined) {
+  const partial = still !== undefined && still.unnamed !== undefined && still.unnamed.length > 0 && digest !== undefined ? still.unnamed : null;
+  if (still !== undefined && partial === null) {
     return refuse(
       `reply posted, but thread ${args.thread} still owes a ${still.form} reply. ` +
         "A reply from a bot account does not count: reply as a person.",
     );
   }
-  console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
+  if (partial !== null) {
+    // #4866: the keyed reply is posted and counts for its finding; the thread still owes the findings no reply names.
+    console.log(
+      `ai-review-reply: replied on ${args.thread} for finding ${digest}; it still owes a reply for ${partial.length} finding(s): ${partial.join(", ")}. ` +
+        `Reply once per finding with --key <digest>, or once without --key to answer the thread. ${after.owing.length} thread(s) still owe a reply.`,
+    );
+  } else {
+    console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
+  }
   if (notesRoot !== null) {
     // #4815: the reply is posted and read back; the notes-list line is the one thing left.
     const t = reread.threads.find(x => x.id === args.thread) ?? read.threads[target.index]!;

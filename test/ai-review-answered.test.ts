@@ -47,6 +47,8 @@ import {
   populationOwed,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_LEDGER_UNCHANGED_KEY } from "../lib/ai-review-rounds";
+import { replyNamedFinding } from "../lib/finding-reply-disposition";
+import { findingId } from "../lib/ai-review-split";
 import { headCovered, jsonValues } from "../scripts/ai-review-answered";
 import {
   AI_REVIEW_LEDGER_UNCHANGED_FIELD,
@@ -941,6 +943,49 @@ describe("ai-review-answered: a keyed reply answers the thread (#4857)", () => {
     expect(byBot.status === "MEASURED" && byBot.owing.map(o => o.form)).toEqual(["reply"]);
   });
 });
+
+// #4866: a thread owes a reply until every finding it holds is named by a keyed reply, or a plain reply exists.
+describe("ai-review-answered: a keyed reply answers only the finding it names (#4866)", () => {
+  const two = (replies: AnsweredThread["replies"]): AnsweredThread => {
+    const marker = (t: string) => `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} ${Buffer.from(t).toString("base64")} -->`;
+    return { body: `**blocking** — A\n\n${marker("A")}\n${marker("B")}`, replies, commitOid: HEAD };
+  };
+  const [A, B] = [findingId("A"), findingId("B")];
+  const owing = (t: AnsweredThread) => {
+    const r = owedReplies([t]);
+    return r.status === "MEASURED" ? r.owing : null;
+  };
+
+  test("one keyed reply still owes the other finding; naming it too clears the thread", () => {
+    const one = owing(two([person(`Fixed (finding ${A}): ok`)]));
+    expect(one?.map(o => [o.form, o.unnamed])).toEqual([["reply", [B]]]);
+    expect(owing(two([person(`Fixed (finding ${A}): ok`), person(`Wrong (finding ${B}): r`)]))).toEqual([]);
+  });
+
+  test("one plain reply clears it, alone or beside a keyed one", () => {
+    expect(owing(two([person("Fixed: ok")]))).toEqual([]);
+    expect(owing(two([person(`Fixed (finding ${A}): ok`), person("Intentional: all of it")]))).toEqual([]);
+  });
+
+  test("a bot's keyed reply names nothing, and a digest the thread lacks names nothing", () => {
+    expect(owing(two([bot(`Fixed (finding ${A}): ok`)]))?.map(o => o.unnamed)).toEqual([undefined]);
+    expect(owing(two([person(`Fixed (finding ${A}): ok`), person("Fixed (finding 0123456789ab): x")]))?.map(o => o.unnamed)).toEqual([[B]]);
+  });
+
+  test("findingsUnanswered lists the half-answered thread", () => {
+    const u = findingsUnanswered([two([person(`Fixed (finding ${A}): ok`)])]);
+    expect(u.status === "MEASURED" && u.unanswered.length).toBe(1);
+  });
+
+  test("this module's reading of a keyed reply is lib/finding-reply-disposition's", () => {
+    for (const body of [`Fixed (finding ${A}): ok`, `**Wrong** (finding ${B.toUpperCase()}): r`, "Fixed: plain", "split to #4 (finding 0123456789ab)"]) {
+      const expected = replyNamedFinding(body);
+      const read = owing(two([person(body)]));
+      expect(expected === null ? read : read?.map(o => o.unnamed)).toEqual(expected === null ? [] : [[A, B].filter(d => d !== expected)]);
+    }
+  });
+});
+
 
 describe("ai-review-answered: the scaffold owns it", () => {
   test("the file is an owned file", () => {

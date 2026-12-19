@@ -6,7 +6,8 @@
         "scripts/ai-review-reply.ts",
         "lib/scaffold/ai-review-findings.ts",
         "test/ai-review-answered.test.ts",
-        "test/ai-review-reply.test.ts"
+        "test/ai-review-reply.test.ts",
+        "lib/ai-review-threads.ts"
       ],
       "issue": 4866
     }
