@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/4930-nuc-w407",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-conventions.test.ts",
+        "test/ai-review-workflow-size.test.ts"
+      ],
+      "issue": 4930
+    }
+  ]
+}
