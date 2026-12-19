@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4941-nuc-w413",
+      "paths": [
+        "lib/scaffold/criterion-label-workflow.ts",
+        "test/criterion-label-workflow.test.ts",
+        ".github/workflows/criterion-label.yml"
+      ],
+      "issue": 4941
+    }
+  ]
+}

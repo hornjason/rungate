@@ -522,6 +522,20 @@ function withoutRevoked(before: Section, revoked: readonly RevokedSubKey[]): Sec
   };
 }
 
+/** The group line criterion-label.yml carried before #4941. */
+const LEGACY_CRITERION_LABEL_GROUP = "group: criterion-label-${{ github.event.issue.number || 'all' }}";
+
+/** A top-level `concurrency:` block that is exactly the one the harness wrote (#4941). */
+function isLegacyCriterionLabelGroup(lines: string[]): boolean {
+  const body = lines.filter(l => l.trim() !== "" && !l.trimStart().startsWith("#")).map(l => l.trim());
+  return (
+    body.length === 3 &&
+    body[0] === "concurrency:" &&
+    body[1] === LEGACY_CRITERION_LABEL_GROUP &&
+    body[2] === "cancel-in-progress: false"
+  );
+}
+
 function mergeTopLevelSection(before: Section, generated: Section): string[] {
   // A scalar on the consumer's side (`permissions: read-all`, `on: [push]`)
   // has nowhere to put a sub-key, and appending one produces YAML that does
@@ -1080,6 +1094,29 @@ export function mergeManagedWorkflowRecording(
         lines: [...section.intro, ...section.lines],
         reason: "authored",
       });
+      continue;
+    }
+    // #4941: the criterion-label group the harness wrote before a skipped edit got a
+    // group of its own. Kept, it lets a skipped run take the one pending slot and cancel
+    // an earlier pending run that has work. Replaced by the generated block, and only
+    // when it is exactly the block the harness wrote (a consumer's own group, or one that
+    // cancels, is theirs) and the generator emits a different group at the top.
+    const genConcurrency = generatedByKey.get("concurrency");
+    if (
+      section.key === "concurrency" &&
+      genConcurrency !== undefined &&
+      !declined.has("concurrency") &&
+      isLegacyCriterionLabelGroup(section.lines) &&
+      !genConcurrency.lines.some(l => l.trim() === LEGACY_CRITERION_LABEL_GROUP)
+    ) {
+      revoked.push({
+        section: "concurrency",
+        key: "group",
+        lines: [...section.intro, ...section.lines],
+        reason: "authored",
+      });
+      ordered.push(...section.intro, ...splitTrailingBlanks(genConcurrency.lines)[0], "");
+      emitted.add("concurrency");
       continue;
     }
     if (section.key === "") {
