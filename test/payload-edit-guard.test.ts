@@ -13,6 +13,7 @@ import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { criteriaNamedBy } from "../lib/board-mirror";
 import { UNREADABLE_COMMAND } from "../lib/issue-create-override";
 import { BOARD_WRITE_FLAGS, payloadEditRefusal, payloadPrefix } from "../lib/payload-edit-guard";
 
@@ -466,6 +467,21 @@ describe("#4584: a body edit may not add a criterion id to a release issue", () 
     expect(await release(`gh issue edit 5001 --body-file ${bodyFile("No ids here")}`)).toBeNull();
     // Not a body or title write: nothing to read.
     expect(await release(`gh issue edit 5001 --add-assignee @me`)).toBeNull();
+  });
+
+  // #4915: the guard reads titles for WHICH issue is a release, and ids by `criteriaNamedBy`, which is
+  // the reader closing-references decides with. A title-only id is named by nothing, so it is admitted;
+  // the guard must give the same answer as that reader for every text, not its own.
+  test("#4915: the guard's answer is criteriaNamedBy's for the same title and body", async () => {
+    const cases: { cmd: string; title: string; body: string }[] = [
+      { cmd: `gh issue edit 5005 --title "Release 1.2.4: SC-9002"`, title: "Release 1.2.4: SC-9002", body: "This serves no criterion: a release." },
+      { cmd: `gh issue edit 5005 --body "Serves SC-9002."`, title: "Release 1.2.4: ship it", body: "Serves SC-9002." },
+      { cmd: `gh issue edit 5005 --body "Cuts it, like SC-9002 does."`, title: "Release 1.2.4: ship it", body: "Cuts it, like SC-9002 does." },
+    ];
+    for (const c of cases) {
+      const named = criteriaNamedBy({ title: c.title, body: c.body, number: 5005 }, ["SC-9001", "SC-9002"]).length > 0;
+      expect(await release(c.cmd) !== null, c.cmd).toBe(named);
+    }
   });
 
   test("#4902: an id after an issue's number in prose is named by nothing; on a `Serves` line it is named", async () => {

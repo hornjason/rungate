@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/4915-nuc-w403",
+      "paths": [
+        "lib/finding-promotion.ts",
+        "lib/payload-edit-guard.ts",
+        "scripts/criterion-inventory.ts",
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/finding-promotion.test.ts",
+        "test/payload-edit-guard.test.ts",
+        "test/criterion-inventory.test.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 4915
+    }
+  ]
+}
