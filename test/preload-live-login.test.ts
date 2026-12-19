@@ -3,7 +3,7 @@
  * test/preload-live-login.ts keeps a test run off the operator's live gh login, keychain and HOME.
  *
  * Every case spawns a child `bun test` on a probe file in a scratch folder, under a planted HOME that
- * holds `Library/Keychains/marker` and `.config/gh/hosts.yml`, with a stub `gh` last on PATH that prints
+ * holds `Library/Keychains/marker` and `.config/gh/hosts.yml`, with a stub `gh` first on the probe's original PATH (a box with its own gh in /usr/bin would otherwise shadow it) that prints
  * `LOGIN:live` when it is run with no token (standing in for the login answering). The control case
  * runs the probe with no preload and shows the premise: the probe reads the login and passes.
  */
@@ -22,7 +22,7 @@ const scratch = mkdtempSync(join(tmpdir(), "rg-preload-live-login-test-"));
 afterAll(() => rmSync(scratch, { recursive: true, force: true }));
 
 const PROBE = `import { test } from "bun:test";
-import { existsSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 test("probe reaches gh", () => {
   if (process.env.PROBE_OWN_STUB) process.env.PATH = process.env.PROBE_OWN_STUB + ":" + process.env.PATH;
@@ -31,6 +31,8 @@ test("probe reaches gh", () => {
   console.log("GH_EXIT:" + r.exitCode);
   console.log("KEYCHAIN_VISIBLE:" + existsSync(join(process.env.HOME ?? "", "Library", "Keychains", "marker")));
   console.log("GH_HOSTS_VISIBLE:" + existsSync(join(process.env.GH_CONFIG_DIR ?? process.env.HOME + "/.config/gh", "hosts.yml")));
+  const cfg = process.env.GH_CONFIG_DIR ?? "";
+  console.log("GH_CONFIG_DIR_EMPTY:" + (cfg !== "" && existsSync(cfg) && readdirSync(cfg).length === 0));
   console.log("TOKEN_SEEN:" + (process.env.GH_TOKEN ?? ""));
   console.log("ALL_TOKENS_SEEN:[" + ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"].map(v => process.env[v] ?? "").join("|") + "]");
 });
@@ -59,7 +61,7 @@ function runProbe(name: string, opts: { preload: boolean; env?: Record<string, s
   const tmp = join(dir, "tmp");
   mkdirSync(tmp);
   const env: Record<string, string> = {
-    PATH: [dirname(process.execPath), "/usr/bin", "/bin", stubs].join(":"),
+    PATH: [stubs, dirname(process.execPath), "/usr/bin", "/bin"].join(":"),
     HOME: home,
     TMPDIR: tmp,
     ...(opts.ownStub ? { PROBE_OWN_STUB: own } : {}),
@@ -101,6 +103,8 @@ describe("test/preload-live-login.ts", () => {
     const r = runProbe("default-home", { preload: true });
     expect(r.out).toContain("KEYCHAIN_VISIBLE:false");
     expect(r.out).toContain("GH_HOSTS_VISIBLE:false");
+    // the preload set it: an unset variable would also print GH_HOSTS_VISIBLE:false
+    expect(r.out).toContain("GH_CONFIG_DIR_EMPTY:true");
   });
 
   test("a token off Actions is refused too, and the run's environment no longer holds it", () => {
