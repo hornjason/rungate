@@ -193,11 +193,21 @@ export function setLockPin(root: string, version: string): { changed: boolean } 
   if (lock === null || typeof lock !== "object" || ![2, 3].includes(lock.lockfileVersion)) {
     return { error: `package-lock.json is lockfileVersion ${JSON.stringify(lock?.lockfileVersion)}, and only 2 and 3 can be set exactly` };
   }
+  // The file is rewritten from the parsed value, so one laid out any other way would change more than the pin lines.
+  const render = (value: unknown): string => {
+    let s = JSON.stringify(value, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : "");
+    if (text.includes("\r\n")) s = s.replace(/\r?\n/g, "\r\n");
+    return s;
+  };
+  if (render(lock) !== text) return { error: "package-lock.json is not laid out the way JSON.stringify writes it, so a rewrite would change more than the pin lines" };
   const entryKey = `node_modules/${PINNED_PACKAGE}`;
   const entry = lock.packages?.[entryKey];
-  if (entry && typeof entry === "object") {
+  // A lockfileVersion 2 file repeats the entry in its legacy `dependencies` section.
+  const legacy = lock.lockfileVersion === 2 ? lock.dependencies?.[PINNED_PACKAGE] : undefined;
+  for (const [where, holder] of [[`${entryKey} entry`, entry], ["dependencies.rungate entry", legacy]] as const) {
+    if (!holder || typeof holder !== "object") continue;
     for (const field of ["resolved", "integrity"]) {
-      if (field in entry) return { error: `package-lock.json's ${entryKey} entry carries ${field}, which would be stale after the pin moves` };
+      if (field in holder) return { error: `package-lock.json's ${where} carries ${field}, which would be stale after the pin moves` };
     }
   }
   let found = false;
@@ -215,16 +225,13 @@ export function setLockPin(root: string, version: string): { changed: boolean } 
     }
   }
   if (entry && typeof entry === "object") set(entry, "version");
+  if (legacy && typeof legacy === "object") set(legacy, "version");
   if (!found) return { error: `package-lock.json names ${PINNED_PACKAGE} nowhere (no dependency entry in packages[""] and no ${entryKey})` };
-  if (changed) {
-    let next = JSON.stringify(lock, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : "");
-    if (text.includes("\r\n")) next = next.replace(/\r?\n/g, "\r\n");
-    writeFileSync(path, next);
-  }
+  if (changed) writeFileSync(path, render(lock));
   return { changed };
 }
 
-const AUTH_FAILURE =/authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
+const AUTH_FAILURE = /authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
 
 export function parseArgs(argv: string[]): { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } {
   const out: { version?: string; root?: string; registry?: string; base?: string; check?: boolean; error?: string } = {};
@@ -461,7 +468,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   if (pin === null) return fail(`REFUSED — ${join(root, "package.json")} declares no ${PINNED_PACKAGE} pin (or cannot be read); there is nothing to upgrade.`);
   // A tracked package-lock.json is a mirror a consumer's own check reads (SC-2859): the pin is set there in the same step, or the run fails.
   let lockChanged = false;
-  if (git("ls-files", "--error-unmatch", "package-lock.json").code === 0) {
+  if (existsSync(join(root, "package-lock.json")) && git("ls-files", "--error-unmatch", "package-lock.json").code === 0) {
     const mirrored = setLockPin(root, version);
     if (mirrored === null) return fail(`FAILED — package-lock.json is tracked but cannot be read, so the pin would not be in every file.`);
     if ("error" in mirrored) return fail(`FAILED — ${mirrored.error}, so the pin would not be in every file.`);

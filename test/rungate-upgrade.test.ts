@@ -76,8 +76,8 @@ function consumer(opts: { lock?: string; untrackedLock?: string } = {}): { root:
  * A mirror `package-lock.json` the way asaCommandCenter keeps one: lockfileVersion 3, the pin in the root's
  * dependency list and in `node_modules/rungate`, and no `resolved` or `integrity` anywhere.
  */
-function mirror(over: { entry?: Record<string, unknown>; version?: number; eol?: string } = {}): string {
-  const lock = {
+function mirror(over: { entry?: Record<string, unknown>; legacy?: Record<string, unknown>; version?: number; eol?: string } = {}): string {
+  const lock: Record<string, unknown> = {
     name: "consumer",
     lockfileVersion: over.version ?? 3,
     requires: true,
@@ -87,6 +87,8 @@ function mirror(over: { entry?: Record<string, unknown>; version?: number; eol?:
       "node_modules/zod": { version: "3.1.0" },
     },
   };
+  // lockfileVersion 2 repeats each entry in the legacy `dependencies` section.
+  if (over.legacy) lock.dependencies = { rungate: { version: "0.8.50", dev: true, ...over.legacy } };
   return JSON.stringify(lock, null, 2).replace(/\n/g, over.eol ?? "\n") + (over.eol ?? "\n");
 }
 
@@ -303,7 +305,9 @@ describe("rungate upgrade", () => {
     ["an entry carrying resolved", mirror({ entry: { resolved: "https://r/rungate.tgz" } }), "resolved"],
     ["a lockfileVersion 1 file", mirror({ version: 1 }), "lockfileVersion"],
     ["a file that does not parse", "{ not json", "parse"],
-    ["a file that names rungate nowhere", JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "c" } } }, null, 2) + "\n", "rungate"],
+    ["a file that names rungate nowhere", JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "c" } } }, null, 2) + "\n", "nowhere"],
+    ["a lockfileVersion 2 legacy entry carrying integrity", mirror({ version: 2, legacy: { integrity: "sha512-x" } }), "dependencies.rungate"],
+    ["a file not laid out the way JSON.stringify writes it", '{\n  "lockfileVersion": 3,\n  "packages": {\n    "": { "devDependencies": { "rungate": "0.8.50" } }\n  }\n}\n', "laid out"],
   ])("SC-2859: %s is a failure that names package-lock.json, leaves the tree clean and pushes nothing", async (_name, lock, reason) => {
     const m = consumer({ lock });
     const r = await run(m.root, "0.8.54");
@@ -327,7 +331,10 @@ describe("rungate upgrade", () => {
     expect(sh(m.root, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual([".github/workflows/ci.yml", "bun.lock", "package.json"]);
     expect(readFileSync(join(m.root, "package-lock.json"), "utf-8")).toBe(mirror());
     const strip = (calls: string[]) => calls.map(c => c.replaceAll(/\S*\/consumer/g, "<root>"));
-    expect(strip(r.calls)).toEqual(strip(plain.calls));
+    // A consumer with no package-lock.json runs no probe at all, and one with an untracked file runs that one read-only git call and nothing more.
+    expect(plain.calls.filter(x => x.includes("ls-files"))).toEqual([]);
+    expect(r.calls.filter(x => x.includes("ls-files"))).toHaveLength(1);
+    expect(strip(r.calls.filter(x => !x.includes("ls-files")))).toEqual(strip(plain.calls));
     expect(sh(m.root, "log", "-1", "--format=%B", branch)).not.toContain("package-lock.json");
   });
 
@@ -515,6 +522,14 @@ describe("setLockPin", () => {
       expect(r && "error" in r ? r.error : "").toMatch(reason);
       expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(text);
     }
+  });
+
+  test("a lockfileVersion 2 file gets the pin in its legacy dependencies entry too", () => {
+    const d = lockAt(mirror({ version: 2, legacy: {} }));
+    expect(setLockPin(d, "0.8.54")).toEqual({ changed: true });
+    const lock = JSON.parse(readFileSync(join(d, "package-lock.json"), "utf-8"));
+    expect(lock.dependencies.rungate.version).toBe("0.8.54");
+    expect(lock.packages["node_modules/rungate"].version).toBe("0.8.54");
   });
 
   test("an absent file is null", () => {
