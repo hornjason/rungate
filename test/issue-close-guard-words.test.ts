@@ -1365,3 +1365,25 @@ describe("#4821: a print no shell reads, a group written to a file, and a substi
     expect(parseCloseTarget(command, env).kind).not.toBe("none");
   });
 });
+
+describe("#4873: an echo to the terminal beside a read-only substitution closes nothing", () => {
+  const none = { kind: "none" as const };
+  test.each([
+    ["a loop that reads an issue state with gh and echoes a line", `while read -r ref; do s=$(gh api "repos/x/y/issues/1" --jq .state); [ "$s" = closed ] && echo "MET $ref -> $(grep -F x f | cut -c1-60)"; done < /tmp/untils.txt`],
+    ["a run-wait loop that echoes when the run completes", `while :; do s=$(gh run view 1 -R o/r --json status --jq .status); case "$s" in completed*) echo "RUN-DONE $s"; break;; esac; sleep 60; done`],
+    ["a date assignment, an unquoted heredoc to a file, then an echo after &&", "T=$(date -u +%Y-%m-%dT%H:%MZ); F=~/.rungate/coord/lanes/rungate.carry.md; cat > $F.tmp <<EOF\n# carry (written $T)\n- #4871: ran lane.ts hold #4871 --until \"closed hornjason/rungate#4859\".\nEOF\nmv $F.tmp $F && echo \"carry ok $T\""],
+  ])("%s reads none", (_label, command) => {
+    expect(parseCloseTarget(command, env)).toEqual(none);
+  });
+
+  test.each([
+    ["an echo piped to bash", `echo "${CLOSE} 1" | bash`],
+    ["an eval of an echo substitution", `eval "$(echo ${CLOSE} 1)"`],
+    ["a printf substitution as the command head", `$(printf 'gh issue %s 1' close)`],
+    ["a variable built by printf in a substitution, then run, with a read beside", `s=$(gh api repos/x/y/issues/1 --jq .state); L=$(printf 'gh issue %s 1' close); $L; echo "$s"`],
+    ["a loop that echoes into a shell, beside a read", `while :; do s=$(gh api repos/x/y/issues/1 --jq .state); echo "${CLOSE} 1"; done | sh`],
+    ["an echo to a file that bash then runs, beside a read", `s=$(gh api repos/x/y/issues/1 --jq .state); echo "${CLOSE} 1" > /tmp/t.sh; bash /tmp/t.sh`],
+  ])("%s is not none", (_label, command) => {
+    expect(parseCloseTarget(command, env).kind).not.toBe("none");
+  });
+});
