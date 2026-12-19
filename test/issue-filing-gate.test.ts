@@ -10119,3 +10119,98 @@ describe("FG-325..FG-339: a verified recorded ask waives the cap for one filing"
     expect(text, "the refusal does not advertise the fourth route to every filer").not.toContain("jason-ask");
   });
 });
+
+/**
+ * #4890 (lane goal 3, step 3.3; the rungate twin of fleetglass #1929 / #1936): a card whose origin line names a pull request
+ * together with its Follow-ups is a runway card, and under #4815 only a high finding becomes work. FindingArbiter is the gate
+ * every filing passes, so the refusal lives here and not only in a prep script.
+ */
+describe("#4890: a filing whose origin is a pull request's Follow-ups names a high finding or is refused", () => {
+  const allow = async () => measuredCorpus([]);
+  /** An open body quote: each filing below appends its origin lines and closes the quote itself. */
+  const BASE =
+    'gh issue create --title "zqxjSweepBudget abandons a sweep it started" ' +
+    '--body "`zqxjSweepBudget` in lib/zqxj-sweep.ts drops 31 of 44 commands, over 9107 runs. ' +
+    `Claim 4.\n\n${SERVES_NONE}\n\n${FORM_SECTIONS}`;
+  /** The filing with `lines` appended to its body, and a declared exemption, so COMMENT_INSTEAD clears it. */
+  const filing = (lines: string, title?: string) => {
+    const cmd = `${BASE}\n\n${lines}\n${EXEMPTION_PREFIX} out-of-pr-diff"`;
+    return title === undefined ? cmd : cmd.replace("zqxjSweepBudget abandons a sweep it started", title);
+  };
+  const adjudicate = (cmd: string) => adjudicateFiling(filingAttempts(cmd)[0], allow);
+
+  test("CONTROL: the fixture with no origin line is ALLOWED, so each refusal below is the new stage", async () => {
+    const v = await adjudicate(filing("Source: goal 3, step 3.3."));
+    expect(v.refusal).toBeNull();
+    expect(v.outcome).toBe("ALLOW");
+  });
+
+  test.each([
+    ["a Source line: PR's Follow-ups", "Source: PR #902's Follow-ups."],
+    ["a Source line: lists under Follow-ups", "Source: PR #902 lists the gap under Follow-ups."],
+    ["a Source line: follow-up of PR", "Source: follow-up of PR #902."],
+    ["a Source line: follow up spaced, pull request spelled out", "Source: a follow up of pull request #902."],
+    ["a Source line: no space after PR, upper case", "Source: PR#902 FOLLOW-UPS."],
+    ["a bold, listed Source line", "- **Source:** PR #902's Follow-ups."],
+  ])("%s is refused RUNWAY_FOLLOW_UP", async (_name, line) => {
+    const v = await adjudicate(filing(line));
+    expect(v.refusal).toBe("RUNWAY_FOLLOW_UP");
+    expect(v.outcome).toBe("REFUSE");
+  });
+
+  test("the Cannot-be-a-comment line is read as an origin line, after its token", async () => {
+    const cmd = `${BASE}\n\n${EXEMPTION_PREFIX} out-of-pr-diff, and PR #902 lists the gap under Follow-ups."`;
+    expect((await adjudicate(cmd)).refusal).toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test("the title is read where the exemption is read", async () => {
+    const cmd = filing("Source: goal 3, step 3.3.", "Source: PR #902's Follow-ups: zqxjSweepBudget abandons a sweep it started");
+    expect((await adjudicate(cmd)).refusal).toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test("the refusal quotes the sentence, names #4815's route and tells the filer to reword", async () => {
+    const v = await adjudicate(filing("Source: PR #902's Follow-ups."));
+    expect(v.reason).toContain("PR #902's Follow-ups.");
+    expect(v.reason).toContain("Noted");
+    expect(v.reason).toContain("docs/review-notes.md");
+    expect(v.reason).toContain("High:");
+    expect(v.reason).toContain("reword");
+    expect(v.reason).toContain("#4815");
+  });
+
+  test("a High line naming the finding's impact admits it, and only a body line does", async () => {
+    const high = "High: wrong behavior, FindingArbiter admits it at lib/issue-filing-gate.ts when a run files it.";
+    const pass = await adjudicate(filing(`Source: PR #902's Follow-ups.\n${high}`));
+    expect(pass.refusal).toBeNull();
+    expect(pass.outcome).toBe("ALLOW");
+    const inTitle = filing("Source: goal 3, step 3.3.", `Source: PR #902's Follow-ups.\n${high}\nzqxjSweepBudget abandons a sweep`);
+    expect((await adjudicate(inTitle)).refusal, "a High line in the title passes nothing").not.toBeNull();
+    const bare = await adjudicate(filing("Source: PR #902's Follow-ups.\nHigh: it matters."));
+    expect(bare.refusal, "a High line naming none of the four impacts passes nothing").toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test.each([
+    ["a goal card", "Source: goal 3, step 3.3."],
+    ["a split successor", "Source: split from PR #902."],
+    ["a pull request mentioned without its Follow-ups", "Source: PR #902 changed other files."],
+    ["two sentences, each naming only one of them", "Source: Nothing here is a follow-up. PR #902 changes other files."],
+  ])("%s is admitted", async (_name, line) => {
+    const v = await adjudicate(filing(line));
+    expect(v.refusal).toBeNull();
+    expect(v.outcome).toBe("ALLOW");
+  });
+
+  test("prose that quotes the label mid-line opens no origin line, and a line outside Source reads as body", async () => {
+    const v = await adjudicate(filing("The Source: label of PR #902's Follow-ups is quoted here, not used.\nNote: PR #902's Follow-ups."));
+    expect(v.refusal).toBeNull();
+  });
+
+  test("Known limit (asaCommandCenter #3043): a negated sentence still refuses, by design", async () => {
+    const v = await adjudicate(filing("Source: PR #902's Follow-ups list other gaps, not the subject."));
+    expect(v.refusal).toBe("RUNWAY_FOLLOW_UP");
+  });
+
+  test("no label waives it", () => {
+    expect(waivableRefusal("RUNWAY_FOLLOW_UP")).toBe(false);
+  });
+});
