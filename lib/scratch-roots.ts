@@ -658,7 +658,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       for (const h of fn.hostFns ?? []) {
         const cb = h.params[fn.host.argIdx];
         if (!cb) continue;
-        for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${cb.replace(/\$/g, "\\$")}\\s*(?:\\?\\.)?\\s*\\(`, "g"))) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
+        for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${cb.replace(/[\\$]/g, "\\$&")}\\s*(?:\\?\\.)?\\s*\\(`, "g"))) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
           if (!mask[c.index!] || c.index! < h.from || c.index! >= h.to) continue;
           const open = c[0].length + c.index! - 1;
           const end = closing(src, mask, open);
@@ -671,7 +671,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       if (sites === 0) out.push(UNK);
       return out;
     }
-    for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${fn.name.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
+    for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${fn.name.replace(/[\\$]/g, "\\$&")}\\s*\\(`, "g"))) { // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
       if (!mask[c.index!] || /function\s*\*?\s*$/.test(src.slice(Math.max(0, c.index! - 20), c.index!))) continue; // regex-backtracking-ok: input is this repository's own test source (a source line, one expression or a 20-char slice), never external input
       if (!fnsAt(fn.name, c.index!).includes(fn)) continue;
       const open = c.index! + c[0].length - 1;
