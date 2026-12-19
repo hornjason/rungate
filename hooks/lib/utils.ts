@@ -782,7 +782,35 @@ const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "d
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
 function runsItsArguments(words: ShellWord[]): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
+  if (runsAScriptFile(words)) return false;
   return words.some(w => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? ""));
+}
+
+/** A substitution that only reads: `$(cat ~/log)`, `$(date -u +%H)`. It builds no text, so what it prints is a file's or a clock's, never this line's. */
+const PLAIN_READ_SUBST = /\$\((?:cat|head|tail|wc|date|pwd|basename|dirname)(?: +[\w.\/~+%:=,@-]+)*\)/g;
+
+/** An argument that holds no expansion but a plain read, and no `gh` or `issue` word a script could run (`eval "$1"`). */
+function inertArgument(w: ShellWord): boolean {
+  const rest = w.text.replace(PLAIN_READ_SUBST, "");
+  return !/[$`]/.test(rest) && !/\b(?:gh|issue)\b/i.test(w.text);
+}
+
+/**
+ * #4859: `bash post.sh o/r "$(cat log)" body.md` runs the file `post.sh` and hands it three arguments. The script reads
+ * them as data, unless it runs one (`eval "$1"`), which one command line cannot show. So an argument is data only when
+ * it builds no text: a literal, or a plain read of a file (what the file holds was not written by this line). An
+ * argument with any other expansion (`"gh issue $V 5"`, `"$(printf 'g%s' h)"`, `$G`) is read as before, as is a
+ * shell given `-c`, `-s`, an option before its script, or another runner word.
+ */
+function runsAScriptFile(words: ShellWord[]): boolean {
+  const h = words.findIndex(w => !ASSIGNMENT.test(w.text));
+  const head = words[h];
+  if (!head || head.meta || head.quoted || !SHELLS.has(baseOf(head))) return false;
+  const rest = words.slice(h + 1);
+  if (rest.some(w => /^-[a-zA-Z]*[cs]|^--(?:command|rcfile|init-file)/.test(w.text) || RUNNERS.has(baseOf(w)) && !w.meta)) return false;
+  const script = scriptOperand(rest);
+  if (!script || (script.meta && !homePath(script.text)) || /^[-+]/.test(script.text) || rest.indexOf(script) !== rest.findIndex(w => !/^-/.test(w.text))) return false;
+  return rest.slice(rest.indexOf(script) + 1).every(inertArgument);
 }
 
 
@@ -1470,8 +1498,44 @@ function blankSingleQuoted(raw: string): string {
   return out;
 }
 
+/**
+ * #4859: the text an in-place `perl -pi -e 's/OLD/NEW/' file` leaves in `file` is NEW, a program the file now holds. The
+ * statement is blanked (its print word `echo` is text of the file, not a print on this line) only when NEW is itself an
+ * inert print the file can run safely: it begins with a print word, has balanced quotes and no other shell syntax, and
+ * once its quotes are gone holds no runner, `gh`, `issue` or `close` word (so `g""h i""ssue c""lose 5` and `bash -c "` stay).
+ * Anything else, a program that is no single `s///`, a perl option other than `-i -p -n -l -0 -e`, or an `e` or `x` flag,
+ * keeps its words: it is read as before.
+ */
+function withoutEditReplacements(raw: string): string {
+  if (!/perl/.test(raw) || !/'/.test(raw) || !PRINT_STAGE.test(raw.replace(/["'\\]/g, ""))) return raw;
+  return cutStatements(raw, (s, ctx) => {
+    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    const { words, head, at } = ctx.read(s);
+    if (!head || head.meta || head.quoted || baseOf(head) !== "perl") return false;
+    let program: ShellWord | undefined;
+    for (let k = at + 1; k < words.length; k++) {
+      const w = words[k];
+      if (w.meta) return false;
+      if (/^-[0pnl]*e$/.test(w.text)) { if (program || !words[k + 1]) return false; program = words[++k]; continue; }
+      if (/^-[0pnl]*(?:i[\w.]*)?$/.test(w.text)) continue;
+      if (/^-/.test(w.text)) return false;
+    }
+    const literals = s.text.match(/'[^']*'/g) ?? [];
+    if (!program || literals.length !== 1 || literals[0] !== `'${program.text}'`) return false;
+    const m = /^s\/((?:[^\/\\]|\\.)*)\/([^\/\\]*)\/([gimsu]*)$/.exec(program.text);
+    if (!m || /\(\?\??\{/.test(m[1])) return false;
+    const replacement = m[2];
+    // Letters, digits, blanks, quotes and plain punctuation only; the double quotes balance.
+    if (!/^[\w \t".,:+-]*$/.test(replacement) || (replacement.match(/"/g) ?? []).length % 2 !== 0) return false;
+    if (!/^\s*(?:echo|printf|print)(?:\s|$)/.test(replacement)) return false;
+    const flat = replacement.replace(/"/g, "");
+    if (/\b(?:gh|issue|close|sh|bash|zsh|dash|ksh|ash|fish|csh|eval|source|exec|system|xargs|env|command|builtin|sudo|nohup|time)\b|^\s*\.\s/i.test(flat)) return false;
+    return blankSingleQuoted(s.text);
+  });
+}
+
 function runsBuiltText(text: string): boolean {
-  const raw = withoutDataFileWrites(withoutInertPrints(text));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(text)));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;

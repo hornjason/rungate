@@ -1299,6 +1299,8 @@ describe("#4810: a command that runs no close reads none", () => {
 describe("#4821: a print no shell reads, a group written to a file, and a substitution in a print, close nothing", () => {
   const home = "~/.rungate/coord";
   test.each([
+    ["P: a script file with a substitution as its argument", `bash ${home}/tmp/post-as-bot.sh hornjason/agent-workbench "$(cat ${home}/line-log)" ${home}/tmp/body.md`],
+    ["T: an in-place perl whose replacement text holds echo", `perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && bash x.sh`],
     ["Q: an echo to the terminal in a polling loop", `while true; do s=$(gh api repos/hornjason/fleetglass/issues/1703 --jq .state); if [ "$s" = "closed" ]; then echo "1703 closed at $(date -u +%H:%MZ)"; break; fi; sleep 900; done`],
     ["U: groups and a loop that print into files, then wc", `cd /tmp/x && { cat h.md; cat t.md; printf '\\n\\n<!-- fleet-agent: x -->\\n'; } > post.md; for i in 1 2 3; do { printf 'part %s of 3\\n\\n' "$i"; cat p-$i.md; } > post-$i.md; done; wc -c post-*.md`],
     ["W: an echo of a substitution in a loop over script paths", `for b in coordinator/mutation-battery.sh scripts/health/mutation-battery.sh; do echo "$b: $(bash $b --dead-only | tail -1)"; done`],
@@ -1334,12 +1336,15 @@ describe("#4821: a print no shell reads, a group written to a file, and a substi
     ["a built close written to ~/.profile, then a login bash", `printf 'gh issue c%se 5\\n' los > ~/.profile; bash --login other.sh`],
     // Review round 1 (ai-review): a perl program that is no plain s/// may print a built close; a script argument may spell a close by expansion.
     ["an in-place perl that prints a close built from chr codes, then bash", `perl -i -pe 'print join("", map { chr } 103,104,32,105,115,115,117,101,32,99,108,111,115,101,32,53,10)' x.sh; bash x.sh`],
-    // Review round 2: an in-place perl writes its replacement into a file the guard cannot see, so no perl literal is blanked (row T is split out).
-    ["T: an in-place perl whose replacement text holds echo", `perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && bash x.sh`],
     ["a perl replacement built from quote-split words, then bash", `echo ok; perl -i -pe 's/^/g""h i""ssue c""lose 5/' x.sh; bash x.sh`],
     ["a perl replacement holding bash after a print, then run", `printf 'gh iss%s close 5"\\n' ue > x.sh; perl -i -pe 's/^/bash -c "/' x.sh; chmod +x x.sh; ./x.sh`],
     ["a built close in ~/.bashrc, a harmless reader, then bash -i", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; cat ~/.bashrc; bash -i`],
     ["a script argument that spells a close by expansion", `V=close; bash run.sh "gh issue $V 5"`],
+    // #4859: a script argument is data only when it builds no text; the script may eval it.
+    ["a script argument built by a printf substitution", `bash ./run.sh "$(printf 'g%s i%ss close 5' h su)"`],
+    ["a script argument built from exported pieces", `bash post.sh "$G iss$E close 5"`],
+    ["a script argument that is a nested expansion head", `bash post.sh "$(g\${X}h is\${Y}sue close 5)"`],
+    ["an in-place perl with an e flag", `perl -i -pe 's/^/echo hi/e' x.sh; bash x.sh`],
     // Round 5 (:1146): an escaped dollar before a quote is no ANSI-C string, so its backslash-quote ends the quote.
     ["an escaped dollar then a quote that is not ANSI-C, then a built close piped to sh", String.raw`echo \$'a\'; printf 'gh issue c%se 5' los | sh; echo '`],
     // Round 3 (:1162): an escaped quote inside an ANSI-C string; main refuses these too, so this PR opens no gap.
