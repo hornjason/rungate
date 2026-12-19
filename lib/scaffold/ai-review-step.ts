@@ -2783,6 +2783,26 @@ before: \`high\` only when you can name the input that reaches it.
 A cause that is out of scope is a legitimate answer, and the pull request
 should say so. A fix that is silent about its own cause is the finding.`;
 
+/**
+ * The heading of the completeness section (#4930). Exported so a test finds
+ * the section by the string the prompt prints.
+ */
+export const AI_REVIEW_COMPLETE_THE_CLASS_HEADING = "NAME THE WHOLE CLASS IN THE ROUND YOU FIRST SEE IT (#4930).";
+
+/**
+ * Ten rungate pull requests took three or more rounds because each round named
+ * one more input a new reader misreads, or one more reader of a changed value.
+ * This asks for the whole class in the first finding. It ranks nothing: THE
+ * SEVERITY RULE above is untouched, and a misread that reads unknown as a pass
+ * stays \`high\` under the rules as they are.
+ */
+export const AI_REVIEW_COMPLETE_THE_CLASS_SECTION = `${AI_REVIEW_COMPLETE_THE_CLASS_HEADING} When the diff adds or changes
+code that reads text or source (a parser, a regex or token reader, a census)
+and you find one input it misreads, name in that same finding every other
+input shape its callers can pass that it misreads too, not only the first.
+When a finding says a value the diff changes is read elsewhere, name every
+reader of it in that finding, each with its file and line. This changes no severity.`;
+
 /** The reviewer read the intent file before it concluded. */
 export const AI_REVIEW_INTENT_TITLE = "AI review intent read";
 
@@ -8476,6 +8496,8 @@ infer an intent from the branch name or the commit subjects and then check
 the diff against something you made up.
 
 ${AI_REVIEW_ROOT_CAUSE_SECTION}
+
+${AI_REVIEW_COMPLETE_THE_CLASS_SECTION}
 
 If \`round_budget_spent\` is 1, THE ROUND BUDGET IS SPENT. This pull request
 has already had \`round_budget\` rounds of review and has not settled, so do

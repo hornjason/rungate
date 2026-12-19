@@ -447,6 +447,10 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
       // so a new test file that declares a fixed `/tmp/rungate-*` folder
       // reddens it.
       "test/phase-0-collection-stability.test.ts",
+      // #4918. It reads every test source's write targets, so a new test
+      // that writes inside the checkout at a path .gitignore does not cover
+      // reddens it.
+      "test/checkout-writes-ignored.test.ts",
     ],
     fires: c => c.isNew && /^test\/.*\.test\.tsx?$/.test(c.path),
   },

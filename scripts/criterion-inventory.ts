@@ -77,6 +77,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 
+import { criteriaNamedBy, criterionMentionsOutsideForms } from "../lib/board-mirror";
 import { ghWithoutGhToken } from "../lib/live-issues";
 import { hasContent, isIsoDay, parseCriteria } from "../lib/spec-evidence";
 import { oneScMentionPattern } from "../lib/sc-ids";
@@ -161,6 +162,8 @@ export interface InventoryRow {
   text: string;
   openIssues: number[];
   closedIssues: number[];
+  /** Issues that mention it in their title or outside the fixed forms (#4915): evidence of discussion, never of service. */
+  mentionedIssues?: number[];
   mergedPrs: number[];
   tests: string[];
   state: State;
@@ -232,7 +235,7 @@ export function classify(
   if (row.ticked && hasContent(row.provedBy ?? null)) return "DONE";
   if (row.tests.length > 0) return "BOUND";
   if (row.mergedPrs.some(n => prChangedCode[n] === true)) return "TOUCHED";
-  if (row.mergedPrs.length > 0 || row.openIssues.length > 0 || row.closedIssues.length > 0) {
+  if (row.mergedPrs.length > 0 || row.openIssues.length > 0 || row.closedIssues.length > 0 || (row.mentionedIssues ?? []).length > 0) {
     return "DOCUMENT ONLY";
   }
   return "NOT STARTED";
@@ -248,7 +251,13 @@ export function inventory(
     const names = oneScMentionPattern(c.id);
     const hits = (xs: readonly Tracked[]) =>
       xs.filter(x => names.test(x.title) || names.test(x.body ?? ""));
-    const issues = hits(snapshot.issues);
+    // #4915: an issue names a criterion when `criteriaNamedBy` says so, the reader the board decides with;
+    // a title, or a body line outside the fixed forms, is listed apart as a mention and decides nothing.
+    const issues = snapshot.issues.filter(x => criteriaNamedBy({ title: x.title, body: x.body, number: x.number }, [c.id]).length > 0);
+    const named = new Set(issues);
+    const mentioned = snapshot.issues.filter(
+      x => !named.has(x) && (names.test(x.title) || criterionMentionsOutsideForms({ title: x.title, body: x.body, number: x.number }, [c.id]).length > 0),
+    );
     const prs = hits(snapshot.prs);
     const partial: Omit<InventoryRow, "state"> = {
       id: c.id,
@@ -259,6 +268,7 @@ export function inventory(
       text: c.text,
       openIssues: issues.filter(i => i.state === "OPEN").map(i => i.number),
       closedIssues: issues.filter(i => i.state !== "OPEN").map(i => i.number),
+      mentionedIssues: mentioned.map(i => i.number),
       mergedPrs: prs.filter(p => p.mergedAt).map(p => p.number),
       tests: testFiles.filter(t => names.test(t.content)).map(t => t.file),
       waiverProblem: waiverProblem({ ticked: c.ticked }, c.waiver, today),
@@ -339,11 +349,12 @@ export function renderMarkdown(
     return desc.length > 4 ? `${shown} (+${desc.length - 4})` : shown;
   };
   const issues = (r: InventoryRow): string => {
-    if (r.openIssues.length === 0 && r.closedIssues.length === 0) return "—";
+    const mentioned = (r.mentionedIssues ?? []).length > 0 ? `mentioned: ${[...(r.mentionedIssues ?? [])].sort((a, b) => b - a).slice(0, 3).map(n => `#${n}`).join(" ")}` : "";
+    if (r.openIssues.length === 0 && r.closedIssues.length === 0) return mentioned || "—";
     const open = [...r.openIssues].sort((a, b) => b - a).map(n => `**#${n}**`);
     const closed = [...r.closedIssues].sort((a, b) => b - a).slice(0, 3).map(n => `#${n}`);
     const more = r.closedIssues.length > 3 ? ` (+${r.closedIssues.length - 3} closed)` : "";
-    return [...open, ...closed].join(" ") + more;
+    return [[...open, ...closed].join(" ") + more, mentioned].filter(Boolean).join("; ");
   };
   const evidence = (r: InventoryRow): string => {
     if (r.state === "DONE") return `\`${cell(r.provedBy ?? "")}\``;

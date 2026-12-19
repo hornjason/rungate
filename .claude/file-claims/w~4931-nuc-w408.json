@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4931-nuc-w408",
+      "paths": [
+        ".github/workflows/one-process-suite.yml",
+        "scripts/release-rehearsal-read.ts",
+        "test/release-guard.test.ts",
+        "test/one-process-suite.test.ts",
+        "test/bun-version-agreement.test.ts",
+        "test/ci-global-tools.test.ts"
+      ],
+      "issue": 4931
+    }
+  ]
+}

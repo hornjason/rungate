@@ -340,8 +340,10 @@ function writtenBySameCommand(path: string, command: string, edits: readonly Boa
  * body edit the payload guard refuses on a phase-milestone issue. The filing
  * gate refuses the same id at `gh issue create` (#4573); this is the edit path.
  *
- * Title and body are read together, as `criteriaNamedBy` reads an issue, so an
- * id moved into the title is caught too. Only an edit that writes a body or a
+ * Ids are read by `criteriaNamedBy`, the reader `closing-references` decides with, and it reads
+ * the fixed forms of the BODY only (#4902): an id moved into the title is named by nothing, so it is
+ * admitted, and a test pins this guard's answer to that reader's (#4915). The title is read for
+ * which issue is a release. Only an edit that writes a body or a
  * title is read; one that cannot be read (a missing file,
  * criteria that could not be swept) is refused for a release issue, not allowed.
  */

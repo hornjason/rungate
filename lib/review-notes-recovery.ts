@@ -5,9 +5,13 @@
  * what it used to define, so its callers and tests read the same names.
  */
 
-/** One notes-list line: `- PR #N path:line — one sentence`, the reason folded to one line. */
+/**
+ * One notes-list line: `- PR #N path (line N) — one sentence`, the reason folded to one line. The place is never written
+ * `path.ts:N`: the line-citation ratchet (lib/line-citation.ts) reads that as a new unguarded citation in a markdown
+ * document and fails CI when the line is committed (#4922). Nothing reads the place back: lines are matched by PR and reason.
+ */
 export function reviewNoteLine(pr: number, path: string | null, line: number | null, reason: string): string {
-  const place = path === null || path === "" ? "(no file)" : line === null ? path : `${path}:${line}`;
+  const place = path === null || path === "" ? "(no file)" : line === null ? path : `${path} (line ${line})`;
   const sentence = reason.replace(/\s+/g, " ").trim();
   return `- PR #${pr} ${place} — ${sentence}`;
 }

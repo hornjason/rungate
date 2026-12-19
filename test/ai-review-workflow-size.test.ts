@@ -131,8 +131,11 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * (`git show origin/main:.github/workflows/ai-review.yml | wc -c`). The shell is the part
  * that cannot shrink: the step has no published command to call the reader through, and
  * test/ai-review-waiver-disarm.test.ts holds it to `readPremergeRun` row by row.
+ *
+ * Moved from 450_000 to 452_000 by #4930: the review prompt gains a short completeness section,
+ * printed twice in the generated file, 1_054 bytes over main's 449_385 (615 spare under 450_000).
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 450_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 452_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");

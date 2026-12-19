@@ -213,9 +213,41 @@ Everything that is neither is `medium`, `low` or `info`, and is tagged `Nit`: an
 the diff's callers do not reach, a pre-existing quirk, a narrow input nobody
 sends. The author answers a `Nit` with one word, **Noted**, and it goes on the
 notes list (`docs/review-notes.md`); it files no issue and costs no push
-(#4815, CRC-M6); a line that no later push carried is appended to your checkout's list from the merged PR's reply by
-`ai-review-reply --sync-notes` (#4832), and reaches main in the next commit that holds the file. So rank an edge case by whether real use reaches it, and when
+(#4815, CRC-M6); the reply writes nothing into your worktree (#4922), and `ai-review-reply --sync-notes` (#4832)
+appends the line to a checkout's list from the merged PR's reply, and it reaches main in the next commit that holds the file. So rank an edge case by whether real use reaches it, and when
 you cannot name the real input that reaches it, it is not `high`.
+
+## A local hook guards against accidents
+
+A local hook (`hooks/*.hook.ts` and the readers it calls) is fast feedback
+against an agent's accident. It is not a boundary: CLAUDE.md's Non-goals,
+ADR-027 decision 1 and IssueCloseGuard's docblock (#144) each say so. CI
+decides merges, and for an issue close `scripts/audit-issue-closures.ts` reads
+the outcome. So rank a finding on a hook by the four kinds in "Only a
+high-impact finding blocks" above, and by the input that reaches it, not by
+what the hook could be made to miss.
+
+A finding whose only failure is that a local hook lets through a command an
+agent must build on purpose is `low`, tagged `Nit`, and answered **Noted**.
+"On purpose" means the guarded words are put together when the command runs:
+split across a variable or a format string, held in `$'…'`, written to a file or
+a function body that is then run, or spliced into a word by an expansion. Such a
+finding is not "a security hole" and not "a gate that lets a bad merge
+through", and the gate row's "passes on an input it never looked at" does not
+make it `high`.
+
+Still `high`:
+
+- a hook that refuses a command a session runs in ordinary work (wrong
+  behaviour on a path real use reaches);
+- a hook that lets through a spelling a session types by accident (a flag
+  order, a `--repo` or `-R` form, a close in a `&&` chain or a loop); name the
+  spelling a session would type, because a finding that cannot is `low`;
+- a change that makes a hook fail open on an input it reads that is absent,
+  empty or corrupt, whatever input can be named.
+
+This section does not cover a CI check or a generated workflow step. They
+decide merges, and the gate row holds for them unchanged.
 
 ## Cap the nits
 

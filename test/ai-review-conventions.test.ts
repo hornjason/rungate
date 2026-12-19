@@ -212,6 +212,8 @@ import { join } from "path";
 import {
   AI_REVIEW_CONVENTIONS_FILE,
   AI_REVIEW_CONVENTIONS_FILE_PATTERN,
+  AI_REVIEW_COMPLETE_THE_CLASS_HEADING,
+  AI_REVIEW_COMPLETE_THE_CLASS_SECTION,
   AI_REVIEW_CONVENTIONS_TITLE,
   AI_REVIEW_EXECUTION_FILE_VAR,
   AI_REVIEW_EXECUTION_LIST_VAR,
@@ -1182,5 +1184,42 @@ describe("#1654: on a bug fix the prompt asks what the cause was", () => {
     expect(flat(committed), "the committed prompt does not carry the whole root-cause section").toContain(
       flat(AI_REVIEW_ROOT_CAUSE_SECTION),
     );
+  });
+});
+
+describe("#4930: the prompt asks for the whole class in the round that first sees it", () => {
+  const prompt = buildReviewPrompt();
+  const flat = (s: string): string => s.replace(/\s+/g, " ").trim();
+
+  test("C-1: the section starts at its heading and the prompt prints it whole, after the root-cause section", () => {
+    expect(AI_REVIEW_COMPLETE_THE_CLASS_SECTION.startsWith(AI_REVIEW_COMPLETE_THE_CLASS_HEADING)).toBe(true);
+    expect(prompt).toContain(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(prompt.indexOf(AI_REVIEW_COMPLETE_THE_CLASS_SECTION)).toBeGreaterThan(
+      prompt.indexOf(AI_REVIEW_ROOT_CAUSE_SECTION),
+    );
+  });
+
+  test("C-2: it asks for every misread input of a new reader, in the same finding", () => {
+    const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(s).toMatch(/adds or changes code that reads text or source/i);
+    expect(s).toMatch(/a parser, a regex or token reader, a census/i);
+    expect(s).toMatch(/name in that same finding every other input shape its callers can pass that it misreads too/i);
+  });
+
+  test("C-3: it asks for every reader of a changed value", () => {
+    const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(s).toMatch(/a value the diff changes is read elsewhere, name every reader of it in that finding, each with its file and line/i);
+  });
+
+  test("C-4: it changes no severity", () => {
+    const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    expect(s).toMatch(/changes no severity/i);
+    expect(s).not.toMatch(/\b(high|medium|low)\b/i);
+  });
+
+  test("C-5: the COMMITTED workflow carries the whole section in both prompt copies", () => {
+    const committed = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
+    const copies = flat(committed).split(flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION)).length - 1;
+    expect(copies, "the committed workflow does not carry the completeness section in both prompt copies").toBe(2);
   });
 });

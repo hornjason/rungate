@@ -285,6 +285,34 @@ describe("SC-2612 / AC-2 (#1678): every refusal is named, and none is a guess", 
     }
   });
 
+  // #4915: `criteriaNamedBy` reads the fixed forms only (#4902), so an issue that named a criterion
+  // in a sentence stopped refusing promotion, though the refusal exists so one piece of work never
+  // gets two criteria. The refusal now names the out-of-form line.
+  test("#4915: an issue that names a criterion only in prose still refuses ALREADY_SERVES, naming the line", () => {
+    const root = scratch(SPEC_WITH_CRITERIA);
+    try {
+      const prose = { number: 77, title: "Work", body: "Context.\nThis is the work SC-9001 asks for." };
+      const out = promote(inputFor(root, { issue: prose }), REGISTRY);
+      expect(out.promoted).toBe(false);
+      if (out.promoted) return;
+      expect(out.refusal).toBe("ALREADY_SERVES");
+      expect(out.why).toContain("#77 line 2 names SC-9001 outside");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("#4915: CONTROL: an issue that names no criterion anywhere is not refused ALREADY_SERVES", () => {
+    const root = scratch(SPEC_WITH_CRITERIA);
+    try {
+      const plain = { number: 77, title: "Work", body: "Context.\nNo ids here." };
+      const out = promote(inputFor(root, { issue: plain }), REGISTRY);
+      expect(out.promoted, JSON.stringify(out)).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   /**
    * ## Swept, not enumerated
    *
