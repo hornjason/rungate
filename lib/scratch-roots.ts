@@ -440,17 +440,48 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
   const mask = codeMask(src);
   const dirSegs = fileDir.split("/").filter(Boolean);
 
-  // name -> right-hand sides, in code only.
-  const bindings = new Map<string, string[]>();
-  const bindRe = /(?<![\w$.])(?:(?:const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>[\]| ]+?)?\s*=(?![=>])/g;
+  // Block scoping: every code offset knows its innermost `{}` block, and a
+  // binding is in scope at a use when its block holds the use.
+  const blockAt = new Int32Array(src.length).fill(0);
+  const blockParent: number[] = [-1];
+  {
+    const stack: number[] = [0];
+    for (let i = 0; i < src.length; i++) {
+      blockAt[i] = stack[stack.length - 1]!;
+      if (!mask[i]) continue;
+      if (src[i] === "{") {
+        blockParent.push(stack[stack.length - 1]!);
+        stack.push(blockParent.length - 1);
+      } else if (src[i] === "}" && stack.length > 1) {
+        stack.pop();
+        blockAt[i] = stack[stack.length - 1]!;
+      }
+    }
+  }
+  const blockHolds = (outer: number, inner: number): boolean => {
+    for (let b = inner; b >= 0; b = blockParent[b]!) if (b === outer) return true;
+    return false;
+  };
+
+  interface Binding {
+    /** False for a bare assignment `x = …`, true for a declaration. */
+    decl: boolean;
+    pos: number;
+    rhs: string;
+    block: number;
+  }
+  const bindings = new Map<string, Binding[]>();
+  const addBinding = (name: string, pos: number, rhs: string, decl = true): void => {
+    const list = bindings.get(name) ?? [];
+    list.push({ decl, pos, rhs, block: blockAt[pos]! });
+    bindings.set(name, list);
+  };
+  const bindRe = /(?<![\w$.])(?:(const|let|var)\s+)?([A-Za-z_$][\w$]*)\s*(?::\s*[\w$.<>[\]| ]+?)?\s*=(?![=>])/g;
   for (const m of src.matchAll(bindRe)) {
     if (!mask[m.index!]) continue;
     const from = m.index! + m[0].length;
     const rhs = src.slice(from, rhsEnd(src, mask, from)).trim();
-    if (!rhs) continue;
-    const list = bindings.get(m[1]!) ?? [];
-    if (!list.includes(rhs)) list.push(rhs);
-    bindings.set(m[1]!, list);
+    if (rhs) addBinding(m[2]!, m.index!, rhs, !!m[1]);
   }
 
   // `const { root, live: l } = helper()`: each name is a property of what the
@@ -463,9 +494,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     for (const item of m[1]!.split(",")) {
       const [key, local] = item.replace(/=.*$/s, "").split(":").map(s => s.trim());
       if (!key || !/^[A-Za-z_$][\w$]*$/.test(local ?? key)) continue;
-      const list = bindings.get(local ?? key) ?? [];
-      list.push(`PROP<<${key}>>(${rhs})`);
-      bindings.set(local ?? key, list);
+      addBinding(local ?? key, m.index!, `PROP<<${key}>>(${rhs})`);
     }
   }
 
@@ -473,31 +502,48 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
   // call sites, so a path that arrives as a parameter or comes back from a
   // helper resolves through its callers instead of reading as unknown.
   interface Fn {
+    name: string;
     params: string[];
-    returns: string[];
+    returns: Array<{ text: string; pos: number }>;
+    /** Source range in which the parameters are in scope. */
+    from: number;
+    to: number;
+    /** For an anonymous callback: the function it is passed to, and as which argument. */
+    host?: { name: string; argIdx: number };
+    /** Where it is declared: its offset and innermost block. */
+    declPos: number;
+    declBlock: number;
+    /** For a callback: the declarations it may be passed to. */
+    hostFns?: Fn[];
   }
   const funcs = new Map<string, Fn[]>();
-  const addFn = (name: string, paramText: string, bodyFrom: number): void => {
+  const callbacks: Fn[] = [];
+  const addFn = (name: string, paramText: string, bodyFrom: number, declPos: number): void => {
     const params = paramText
       .split(",")
       .map(p => p.replace(/=.*$/s, "").replace(/:.*$/s, "").replace(/[?.\s]/g, ""))
       .filter(Boolean);
-    const returns: string[] = [];
+    const returns: Fn["returns"] = [];
     let i = bodyFrom;
     while (/\s/.test(src[i] ?? "")) i++;
+    let to: number;
     if (src[i] === "{") {
       const end = closing(src, mask, i);
+      to = end < 0 ? src.length : end;
       let depth = 0;
-      for (let j = i; j < (end < 0 ? src.length : end); j++) {
+      for (let j = i; j < to; j++) {
         if (!mask[j]) continue;
         if (src[j] === "{") depth++;
         else if (src[j] === "}") depth--;
         else if (depth === 1 && /^return\s/.test(src.slice(j, j + 7)) && !/[\w$]/.test(src[j - 1] ?? " "))
-          returns.push(src.slice(j + 7, rhsEnd(src, mask, j + 7)).trim());
+          returns.push({ text: src.slice(j + 7, rhsEnd(src, mask, j + 7)).trim(), pos: j });
       }
-    } else returns.push(src.slice(i, rhsEnd(src, mask, i)).trim());
+    } else {
+      to = rhsEnd(src, mask, i);
+      returns.push({ text: src.slice(i, to).trim(), pos: i });
+    }
     const list = funcs.get(name) ?? [];
-    list.push({ params, returns });
+    list.push({ name, params, returns, from: i, to, declPos, declBlock: blockAt[declPos]! });
     funcs.set(name, list);
   };
   for (const m of src.matchAll(/(?<![\w$.])function\s*\*?\s*([A-Za-z_$][\w$]*)\s*(?:<[^>(]*>)?\(/g)) {
@@ -505,8 +551,17 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     const open = m.index! + m[0].length - 1;
     const end = closing(src, mask, open);
     if (end < 0) continue;
-    const brace = src.slice(end + 1).search(/\{/);
-    if (brace >= 0) addFn(m[1]!, src.slice(open + 1, end), end + 1 + brace);
+    // The body's brace: not one that opens a return type (`): { a: string } {`).
+    let b = end + 1;
+    for (; b < src.length; b++) {
+      if (!mask[b] || src[b] !== "{") continue;
+      const before = src.slice(0, b).trimEnd();
+      if (!/[:|&]$/.test(before) && !before.endsWith("=>")) break;
+      const close = closing(src, mask, b);
+      if (close < 0) break;
+      b = close;
+    }
+    if (b < src.length) addFn(m[1]!, src.slice(open + 1, end), b, m.index!);
   }
   for (const m of src.matchAll(/(?<![\w$.])(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*(?::[^=\n]+)?=\s*(?:async\s*)?(\()?/g)) {
     if (!mask[m.index!]) continue;
@@ -525,33 +580,110 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       after += one[0].length;
     }
     const arrow = src.slice(after).match(/^\s*(?::[^=\n]+?)?\s*=>/);
-    if (arrow) addFn(m[1]!, params, after + arrow[0].length);
+    if (arrow) addFn(m[1]!, params, after + arrow[0].length, m.index!);
   }
 
-  /** Values of parameter `name`, read from the arguments its functions are called with. */
-  const paramVals = (name: string, seen: Set<string>): PathVal[] => {
-    if (seen.has(`param:${name}`)) return cut();
+  /**
+   * The declaration(s) of `name` a use at `pos` means: of those whose block holds
+   * the use, the nearest one before it; a file may declare `fixture` in each of
+   * its describe blocks.
+   */
+  const fnsAt = (name: string, pos: number): Fn[] => {
+    const all = funcs.get(name) ?? [];
+    const inScope = all.filter(fn => blockHolds(fn.declBlock, blockAt[pos]!));
+    const before = inScope.filter(fn => fn.declPos <= pos);
+    if (before.length) {
+      const nearest = Math.max(...before.map(fn => fn.declPos));
+      // Hoisted overloads at the same place stay together.
+      return before.filter(fn => fn.declPos === nearest);
+    }
+    return inScope.length ? inScope : all;
+  };
+
+  // `inScratch(base => { … })`: a callback passed straight to a function of this
+  // file. Its parameter is what that function passes when it calls it.
+  for (const m of src.matchAll(/(?:\(([^()]*)\)|(?<![\w$.])([A-Za-z_$][\w$]*))\s*=>/g)) {
+    if (!mask[m.index!]) continue;
+    const paramText = m[1] ?? m[2] ?? "";
+    if (!paramText.trim() || /[{[]/.test(paramText)) continue;
+    // Walk back to the call whose argument this is.
+    let k = m.index! - 1;
+    while (k >= 0 && /\s/.test(src[k]!)) k--;
+    if (src[k] !== "(" && src[k] !== ",") continue;
+    let depth = 0;
+    let argIdx = 0;
+    let open = -1;
+    for (let i = m.index! - 1; i >= 0; i--) {
+      if (!mask[i]) continue;
+      const c = src[i]!;
+      if (c === ")" || c === "]" || c === "}") depth++;
+      else if (c === "(" || c === "[" || c === "{") {
+        if (depth === 0) {
+          if (c === "(") open = i;
+          break;
+        }
+        depth--;
+      } else if (c === "," && depth === 0) argIdx++;
+    }
+    if (open < 0) continue;
+    const host = src.slice(Math.max(0, open - 60), open).match(/(?<![\w$.])([A-Za-z_$][\w$]*)\s*$/);
+    const hostFns = host ? fnsAt(host[1]!, m.index!) : [];
+    if (!host || hostFns.length === 0) continue;
+    let from = m.index! + m[0].length;
+    while (/\s/.test(src[from] ?? "")) from++;
+    const to = src[from] === "{" ? closing(src, mask, from) : rhsEnd(src, mask, from);
+    callbacks.push({
+      name: "",
+      params: paramText.split(",").map(p => p.replace(/=.*$/s, "").replace(/:.*$/s, "").replace(/[?.\s]/g, "")),
+      returns: [],
+      from,
+      to: to < 0 ? src.length : to,
+      host: { name: host[1]!, argIdx },
+      hostFns,
+      declPos: m.index!,
+      declBlock: blockAt[m.index!]!,
+    });
+  }
+
+  /** Values of `fn`'s parameter `name`, read from the arguments `fn` is called with. */
+  const paramVals = (name: string, fn: Fn, seen: Set<string>): PathVal[] => {
+    const key = `param:${fn.name}:${fn.from}:${name}`;
+    if (seen.has(key)) return cut();
+    const idx = fn.params.indexOf(name);
     const out: PathVal[] = [];
-    const next = new Set(seen).add(`param:${name}`);
-    for (const [fname, fns] of funcs) {
-      for (const fn of fns) {
-        const idx = fn.params.indexOf(name);
-        if (idx < 0) continue;
-        let sites = 0;
-        for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${fname.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) {
-          if (!mask[c.index!] || /function\s*\*?\s*$/.test(src.slice(Math.max(0, c.index! - 20), c.index!))) continue;
-          const open = c.index! + c[0].length - 1;
+    const next = new Set(seen).add(key);
+    let sites = 0;
+    if (fn.host) {
+      // The host's own calls of the parameter it received the callback as.
+      for (const h of fn.hostFns ?? []) {
+        const cb = h.params[fn.host.argIdx];
+        if (!cb) continue;
+        for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${cb.replace(/\$/g, "\\$")}\\s*(?:\\?\\.)?\\s*\\(`, "g"))) {
+          if (!mask[c.index!] || c.index! < h.from || c.index! >= h.to) continue;
+          const open = c[0].length + c.index! - 1;
           const end = closing(src, mask, open);
-          if (end < 0) continue;
-          const arg = splitArgs(src, mask, open + 1, end)[idx];
+          const arg = end < 0 ? undefined : splitArgs(src, mask, open + 1, end)[idx];
           if (arg === undefined) continue;
           sites++;
-          out.push(...ev(arg, next));
+          out.push(...ev(arg, next, c.index!));
         }
-        if (sites === 0) out.push(UNK);
       }
+      if (sites === 0) out.push(UNK);
+      return out;
     }
-    return out.length ? out : [UNK];
+    for (const c of src.matchAll(new RegExp(`(?<![\\w$.])${fn.name.replace(/\$/g, "\\$")}\\s*\\(`, "g"))) {
+      if (!mask[c.index!] || /function\s*\*?\s*$/.test(src.slice(Math.max(0, c.index! - 20), c.index!))) continue;
+      if (!fnsAt(fn.name, c.index!).includes(fn)) continue;
+      const open = c.index! + c[0].length - 1;
+      const end = closing(src, mask, open);
+      if (end < 0) continue;
+      const arg = splitArgs(src, mask, open + 1, end)[idx];
+      if (arg === undefined) continue;
+      sites++;
+      out.push(...ev(arg, next, c.index!));
+    }
+    if (sites === 0) out.push(UNK);
+    return out;
   };
 
   // Alternatives are deduplicated and capped, and a name is resolved once: a
@@ -565,19 +697,86 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     cuts++;
     return [];
   };
-  const ev = (text: string, seen: Set<string>): PathVal[] => {
+  const ev = (text: string, seen: Set<string>, pos: number): PathVal[] => {
     const uniq = new Map<string, PathVal>();
-    for (const v of evRaw(text, seen)) uniq.set(JSON.stringify(v), v);
+    for (const v of evRaw(text, seen, pos)) uniq.set(JSON.stringify(v), v);
     return [...uniq.values()].slice(0, 12);
   };
-  const evRaw = (text: string, seen: Set<string>): PathVal[] => {
+  /** What `name` means at `pos`: the nearest preceding binding in scope, or a parameter. */
+  const lookup = (name: string, pos: number, seen: Set<string>): PathVal[] => {
+    const all = bindings.get(name) ?? [];
+    // A bare assignment in a nested block (`beforeAll(() => { TMP = mkdtempSync(…) })`)
+    // is a value the declaration's scope sees, wherever it was written.
+    const decls = all.filter(b => b.decl && blockHolds(b.block, blockAt[pos]!));
+    const lastDecl = decls.length ? decls.reduce((a, b) => (b.pos > a.pos ? b : a)) : undefined;
+    const assigns = all.filter(
+      b => !b.decl && (lastDecl ? b.pos > lastDecl.pos && blockHolds(lastDecl.block, b.block) : decls.length === 0),
+    );
+    const inScope = [...decls, ...assigns];
+    const before = decls.filter(b => b.pos <= pos);
+    const best = before.length ? before.reduce((a, b) => (b.pos > a.pos ? b : a)) : undefined;
+    const fnParam = [...[...funcs.values()].flat(), ...callbacks]
+      .filter(fn => fn.params.includes(name) && fn.from <= pos && pos < fn.to)
+      .reduce<Fn | undefined>((a, b) => (a && a.from > b.from ? a : b), undefined);
+    if (fnParam && (!best || best.pos < fnParam.from)) return paramVals(name, fnParam, seen);
+    // The nearest declaration, plus every assignment its scope sees; with no
+    // declaration before the use, whatever is in scope; else every binding.
+    const chosen = best ? [best, ...assigns] : inScope.length ? inScope : all;
+    if (chosen.length === 0) {
+      // No binding at all, and not a parameter of the function around the use.
+      const any = [...funcs.values()].flat().filter(fn => fn.params.includes(name));
+      return any.length === 1 ? paramVals(name, any[0]!, seen) : [UNK];
+    }
+    const results: PathVal[] = [];
+    for (const b of chosen) {
+      const key = `${name}@${b.pos}`;
+      if (seen.has(key)) {
+        results.push(...cut());
+        continue;
+      }
+      const cached = identCache.get(key);
+      if (cached) {
+        results.push(...cached);
+        continue;
+      }
+      const cutsBefore = cuts;
+      const raw = ev(b.rhs, new Set(seen).add(key), b.pos);
+      // `let TMP = ""` before `TMP = mkdtempSync(…)`: an empty initialiser says nothing.
+      const got = raw.filter(v => !(v.k === "str" && v.s === ""));
+      if (got.length === 0 && (cuts !== cutsBefore || chosen.length > 1)) continue;
+      const res = got.length ? got : [UNK];
+      if (cuts === cutsBefore) identCache.set(key, res);
+      results.push(...res);
+    }
+    return results.length ? results : [UNK];
+  };
+  const evRaw = (text: string, seen: Set<string>, pos: number): PathVal[] => {
     let t = text.trim();
     t = t.replace(/^await\s+/, "").replace(/\s+as\s+[\w$.<>[\]| ]+$/, "").replace(/!$/, "").trim();
     const m0 = codeMask(t);
-    if (t.startsWith("(") && closing(t, m0, 0) === t.length - 1) return ev(t.slice(1, -1), seen);
+    if (t.startsWith("(") && closing(t, m0, 0) === t.length - 1) return ev(t.slice(1, -1), seen, pos);
+    // `cond ? a : b`, `a ?? b`, `a || b`: either side may be the value.
+    {
+      let depth = 0;
+      let q = -1;
+      let colon = -1;
+      for (let i = 0; i < t.length; i++) {
+        if (!m0[i]) continue;
+        const c = t[i]!;
+        if (c === "(" || c === "[" || c === "{") depth++;
+        else if (c === ")" || c === "]" || c === "}") depth--;
+        else if (depth === 0 && c === "?" && t[i + 1] !== "?" && t[i - 1] !== "?" && t[i + 1] !== ".") {
+          if (q < 0) q = i;
+        } else if (depth === 0 && c === ":" && q >= 0 && colon < 0) colon = i;
+        else if (depth === 0 && ((c === "?" && t[i + 1] === "?") || (c === "|" && t[i + 1] === "|")) && q < 0) {
+          return [...ev(t.slice(0, i), seen, pos), ...ev(t.slice(i + 2), seen, pos)];
+        }
+      }
+      if (q >= 0 && colon > q) return [...ev(t.slice(q + 1, colon), seen, pos), ...ev(t.slice(colon + 1), seen, pos)];
+    }
     let m: RegExpMatchArray | null;
     if ((m = t.match(/^(["'])((?:\\.|(?!\1).)*)\1$/))) return [{ k: "str", s: m[2]! }];
-    if (t.startsWith("`") && t.endsWith("`") && t.length >= 2) return template(t.slice(1, -1), seen);
+    if (t.startsWith("`") && t.endsWith("`") && t.length >= 2) return template(t.slice(1, -1), seen, pos);
     if (/^(?:import\.meta\.dir(?:name)?|__dirname)$/.test(t)) return [{ k: "in", segs: dirSegs }];
     if (/^process\.cwd\(\)$/.test(t)) return [{ k: "in", segs: [] }];
     if (/^(?:(?:os|node:os)\.)?tmpdir\(\)$/.test(t)) return [OUT];
@@ -585,63 +784,64 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
       const key = m[1]!;
       const inner = t.slice(m[0].length, -1).replace(/^\s*await\s+/, "").trim();
       const call = inner.match(/^([\w$]+)\s*\(/);
-      const fns = call ? funcs.get(call[1]!) : undefined;
+      const fns = call ? fnsAt(call[1]!, pos) : undefined;
+      if (fns && fns.length === 0) return [UNK];
       if (!fns) return [UNK];
       if (seen.has(`fn:${call![1]}`)) return cut();
       const next = new Set(seen).add(`fn:${call![1]}`);
       const out: PathVal[] = [];
       for (const r of fns.flatMap(fn => fn.returns)) {
-        if (!r.startsWith("{")) {
+        if (!r.text.startsWith("{")) {
           out.push(UNK);
           continue;
         }
-        const rm = codeMask(r);
-        const items = splitArgs(r, rm, 1, closing(r, rm, 0));
+        const rm = codeMask(r.text);
+        const items = splitArgs(r.text, rm, 1, closing(r.text, rm, 0));
         const item = items.map(s => s.trim()).find(s => s === key || s.startsWith(`${key}:`));
         if (item === undefined) out.push(UNK);
-        else out.push(...ev(item === key ? key : item.slice(key.length + 1), next));
+        else out.push(...ev(item === key ? key : item.slice(key.length + 1), next, r.pos));
       }
       return out.length ? out : [UNK];
     }
-    if (/^[A-Za-z_$][\w$]*$/.test(t)) {
-      if (seen.has(t)) return cut();
-      const cached = identCache.get(t);
-      if (cached) return cached;
-      const cutsBefore = cuts;
-      const rhs = bindings.get(t) ?? [];
-      const next = new Set(seen).add(t);
-      // A name bound in the file wins over a same-named parameter elsewhere: the
-      // reader has no scopes, and a union would let every `root` parameter
-      // poison a `root` that is plainly a temp directory.
-      const params =
-        rhs.length === 0 && [...funcs.values()].some(fs => fs.some(fn => fn.params.includes(t)))
-          ? paramVals(t, seen)
-          : [];
-      const all = [...rhs.flatMap(r => ev(r, next)), ...params].filter(v => !(v.k === "str" && v.s === ""));
-      // Empty because a cycle was cut, not because nothing was found: say nothing.
-      if (all.length === 0 && cuts !== cutsBefore) return [];
-      const res = all.length ? all : [UNK];
-      if (cuts === cutsBefore) identCache.set(t, res);
-      return res;
+    if (/^[A-Za-z_$][\w$]*$/.test(t)) return lookup(t, pos, seen);
+    // `f.home`: the object is not followed. Read the key off every object literal
+    // a function of this file returns; with none, it is unread.
+    if ((m = t.match(/^[A-Za-z_$][\w$]*\.([A-Za-z_$][\w$]*)$/)) && m[1] !== "env") {
+      const key = m[1]!;
+      const out: PathVal[] = [];
+      for (const r of [...funcs.values()].flat().flatMap(fn => fn.returns)) {
+        if (!r.text.startsWith("{")) continue;
+        const rm = codeMask(r.text);
+        const items = splitArgs(r.text, rm, 1, closing(r.text, rm, 0)).map(s => s.trim());
+        const item = items.find(s => s === key || s.startsWith(`${key}:`));
+        if (item === undefined) continue;
+        const k = `prop:${key}@${r.pos}`;
+        if (seen.has(k)) {
+          out.push(...cut());
+          continue;
+        }
+        out.push(...ev(item === key ? key : item.slice(key.length + 1), new Set(seen).add(k), r.pos));
+      }
+      return out.length ? out : [UNK];
     }
     if ((m = t.match(/^([\w$.]+)\s*\(/))) {
       const open = m[0].length - 1;
       if (closing(t, m0, open) !== t.length - 1) return [UNK];
       const name = m[1]!.replace(/^(?:fs|path|node:path|nodePath)\./, "");
       const args = splitArgs(t, m0, open + 1, t.length - 1);
-      if (/^(?:join|resolve|pjoin|presolve)$/.test(name)) return joinArgs(args, seen);
+      if (/^(?:join|resolve|pjoin|presolve)$/.test(name)) return joinArgs(args, seen, pos);
       if (name === "dirname" && args.length === 1)
-        return ev(args[0]!, seen).map(v => (v.k === "in" ? extend(v, "..") : v));
-      if ((name === "realpathSync" || name === "normalize") && args.length >= 1) return ev(args[0]!, seen);
-      const helper = funcs.get(name);
-      if (helper && seen.has(`fn:${name}`)) return cut();
-      if (helper && !seen.has(`fn:${name}`)) {
+        return ev(args[0]!, seen, pos).map(v => (v.k === "in" ? extend(v, "..") : v));
+      if ((name === "realpathSync" || name === "normalize") && args.length >= 1) return ev(args[0]!, seen, pos);
+      const helper = fnsAt(name, pos);
+      if (helper.length && seen.has(`fn:${name}`)) return cut();
+      if (helper.length && !seen.has(`fn:${name}`)) {
         const next = new Set(seen).add(`fn:${name}`);
-        const rets = helper.flatMap(fn => fn.returns.flatMap(r => ev(r, next)));
+        const rets = helper.flatMap(fn => fn.returns.flatMap(r => ev(r.text, next, r.pos)));
         return rets.length ? rets : [UNK];
       }
       if (name === "mkdtempSync" && args.length >= 1)
-        return ev(args[0]!, seen).map(v => {
+        return ev(args[0]!, seen, pos).map(v => {
           if (v.k === "in") {
             const segs = [...v.segs];
             segs[segs.length - 1] = `${segs[segs.length - 1] ?? ""}*`;
@@ -654,7 +854,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     return [UNK];
   };
 
-  const template = (body: string, seen: Set<string>): PathVal[] => {
+  const template = (body: string, seen: Set<string>, pos: number): PathVal[] => {
     const parts: Array<{ lit: string } | { expr: string }> = [];
     let lit = "";
     for (let i = 0; i < body.length; i++) {
@@ -673,7 +873,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     parts.push({ lit });
     let results: PathVal[] = [{ k: "str", s: "" }];
     parts.forEach((p, idx) => {
-      const alts: PathVal[] = "lit" in p ? [{ k: "str", s: p.lit }] : ev(p.expr, seen);
+      const alts: PathVal[] = "lit" in p ? [{ k: "str", s: p.lit }] : ev(p.expr, seen, pos);
       results = results.flatMap(acc =>
         alts.map((a): PathVal => {
           if (acc.k !== "str") return acc.k === "in" ? appendText(acc, a.k === "str" ? a.s : "*") : acc;
@@ -687,22 +887,25 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     return results.slice(0, 16);
   };
 
-  const joinArgs = (args: string[], seen: Set<string>): PathVal[] => {
+  const joinArgs = (args: string[], seen: Set<string>, pos: number): PathVal[] => {
     let acc: PathVal[] = [{ k: "str", s: "" }];
     let first = true;
     for (const a of args) {
-      const alts = ev(a, seen);
+      const alts = ev(a, seen, pos);
       acc = acc
         .flatMap(base =>
           alts.map((v): PathVal => {
-            if (base.k === "unk" || v.k === "unk") return UNK;
             if (base.k === "out") return OUT;
+            if (base.k === "unk") return UNK;
             if (first) {
+              if (v.k === "unk") return UNK;
               if (v.k === "str") return v.s.startsWith("/") ? OUT : extend({ k: "in", segs: [] }, v.s);
               return v;
             }
             if (v.k === "str") return extend(base, v.s);
-            return UNK; // a path joined as a later part: not read
+            // A part this reader cannot read, joined under a base inside the
+            // checkout: the stem is the base and a wildcard.
+            return extend(base, "*");
           }),
         )
         .slice(0, 16);
@@ -724,7 +927,7 @@ export function checkoutWrites(source: string, fileDir: string): CheckoutWrite[]
     const line = src.slice(0, m.index).split("\n").length;
     const expr = target.replace(/\s+/g, " ").trim();
     const seenStems = new Set<string>();
-    const vals = ev(target, new Set());
+    const vals = ev(target, new Set(), m.index!);
     for (const v of vals.length ? vals : [UNK]) {
       let stem: string | null;
       if (v.k === "out") continue;
