@@ -1052,8 +1052,28 @@ export function mergeManagedWorkflowRecording(
       : merged;
   };
 
+  // A group the generator moved from the workflow into its jobs (#4883). The
+  // consumer's workflow-level block is the one the harness wrote before the move,
+  // and keeping it beside the job's group would put the group in two places: the
+  // workflow-level one still takes a pending place for every run, which is what
+  // the move removed. Withdrawn only where the generated file puts `concurrency:`
+  // in a job and not at the top, and not when the consumer claimed the key.
+  const groupMovedIntoJobs =
+    !generatedKeys.has("concurrency") &&
+    !declined.has("concurrency") &&
+    (generatedByKey.get("jobs")?.lines ?? []).some(l => /^ {4}concurrency:\s*(#.*)?$/.test(l));
+
   const ordered: string[] = [];
   for (const section of b) {
+    if (groupMovedIntoJobs && section.key === "concurrency") {
+      revoked.push({
+        section: "concurrency",
+        key: "group",
+        lines: [...section.intro, ...section.lines],
+        reason: "authored",
+      });
+      continue;
+    }
     if (section.key === "") {
       // The consumer's leading preamble is replaced by the generated one,
       // which carries the managed banner. It is the one part of the file the

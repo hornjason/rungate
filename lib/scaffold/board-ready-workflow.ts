@@ -38,8 +38,13 @@
  *   green (run `41950972882`).
  * - **One run at a time, never cancelling the running one.** Occupancy is
  *   read once and written later, so two overlapping runs over-fill Ready.
- *   Every mode is a pure function of live state, so a dropped PENDING run
- *   loses nothing.
+ *   The group is on the fill JOB, which a refused run never starts (#4883), so
+ *   a run the gate refuses takes no pending place. A group keeps one pending
+ *   run and a newer one replaces it: that loses nothing for a top-up, which is a
+ *   pure function of live state, and loses the arguments of a `closed` or
+ *   `assigned` run, so those two key on their event and issue
+ *   (`BOARD_READY_CONCURRENCY_GROUP`). That keyed run is serialised only with
+ *   its own kind on its own issue.
  * - **It leaves the run marker `board-hold.yml` leaves (#4867).** Its writes are
  *   signed by the board credential, `rungate-bot`, and the hand-edit reading
  *   counts such a write as a hand edit unless a marker from this run accounts
@@ -58,6 +63,23 @@ export const BOARD_READY_WORKFLOW_FILE = "board-ready.yml";
 
 /** The one job in it. */
 export const BOARD_READY_JOB = "move-freed-issues-to-ready";
+
+/** The trust gate's job: it runs before, and outside, the concurrency group (#4883). */
+export const BOARD_READY_GATE_JOB = "may-move-the-board";
+
+/**
+ * The fill job's concurrency group (#4883).
+ *
+ * A group holds one pending run and a newer run replaces it. A run that carries
+ * event-specific arguments (`closed` with `--closed-issue`, `assigned` with
+ * `--moving-issue`) is keyed on its event and issue, so a later run of another
+ * kind cannot replace it. Every other run shares `board-ready`: each is a pure
+ * function of live state, so a replaced pending one loses nothing. The price is
+ * that a keyed run may overlap a `board-ready` run: they are serialised only
+ * with a run of the same event on the same issue.
+ */
+export const BOARD_READY_CONCURRENCY_GROUP =
+  "${{ github.event_name == 'issues' && contains(fromJSON('[\"closed\",\"assigned\"]'), github.event.action) && format('board-ready-{0}-{1}', github.event.action, github.event.issue.number) || github.event_name == 'workflow_dispatch' && inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue) || 'board-ready' }}";
 
 /**
  * The CLI command the step runs. `lib/cli-commands.ts` must register it, or
@@ -229,15 +251,14 @@ permissions:
   # Only to leave the run marker (#4867): a comment on the issue whose lane was written.
   issues: write
 
-# One run at a time: occupancy is read once and written later, so overlapping
-# runs over-fill Ready. Never cancel the running one — it can be mid-write.
-concurrency:
-  group: board-ready
-  cancel-in-progress: false
-
 jobs:
-  ${BOARD_READY_JOB}:
+  # The trust gate is its own job, ahead of the concurrency group (#4883). A
+  # group on the workflow, or on a job that always starts, holds a pending place
+  # for every run, so a run the gate refuses would displace a trusted one.
+  ${BOARD_READY_GATE_JOB}:
     runs-on: ${opts.runsOn}
+    outputs:
+      trusted: \${{ steps.gate.outputs.trusted }}
     steps:
       # Before any checkout: an untrusted trigger is refused with only gh.
       - id: gate
@@ -248,16 +269,27 @@ jobs:
           OWNER: \${{ github.repository_owner }}
         run: |
 ${indent(buildBoardReadyGateScript(), "          ")}
+  ${BOARD_READY_JOB}:
+    needs: ${BOARD_READY_GATE_JOB}
+    # A refused run is skipped here, so it never reaches the group below.
+    if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'
+    # One run at a time: occupancy is read once and written later, so overlapping
+    # runs over-fill Ready. Never cancel the running one — it can be mid-write.
+    # A group holds one pending run and a newer one replaces it. A run that names
+    # its event (a close, an assignment) keys on that event and that issue, so a
+    # later run of another kind cannot replace it (#4883).
+    concurrency:
+      group: ${BOARD_READY_CONCURRENCY_GROUP}
+      cancel-in-progress: false
+    runs-on: ${opts.runsOn}
+    steps:
       # The checkout is the config the command reads the board from.
-      - if: steps.gate.outputs.trusted == 'true'
-        uses: ${opts.checkout}
-      - if: steps.gate.outputs.trusted == 'true'
-        uses: ${opts.setupBun}
+      - uses: ${opts.checkout}
+      - uses: ${opts.setupBun}
         with:
 ${opts.setupBunWith}
 ${opts.setupBunEnv}
       - name: Fill Ready from whatever this event changed
-        if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: \${{ secrets.RUNGATE_PROJECT_TOKEN }}
           # The run marker (#4867): signed by the workflow's own token, never the board credential.

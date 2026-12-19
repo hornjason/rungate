@@ -38,15 +38,14 @@ permissions:
   # Only to leave the run marker (#4867): a comment on the issue whose lane was written.
   issues: write
 
-# One run at a time: occupancy is read once and written later, so overlapping
-# runs over-fill Ready. Never cancel the running one — it can be mid-write.
-concurrency:
-  group: board-ready
-  cancel-in-progress: false
-
 jobs:
-  move-freed-issues-to-ready:
+  # The trust gate is its own job, ahead of the concurrency group (#4883). A
+  # group on the workflow, or on a job that always starts, holds a pending place
+  # for every run, so a run the gate refuses would displace a trusted one.
+  may-move-the-board:
     runs-on: "ubuntu-24.04"
+    outputs:
+      trusted: ${{ steps.gate.outputs.trusted }}
     steps:
       # Before any checkout: an untrusted trigger is refused with only gh.
       - id: gate
@@ -78,11 +77,23 @@ jobs:
               echo "trusted=false" >> "$GITHUB_OUTPUT"
               ;;
           esac
+  move-freed-issues-to-ready:
+    needs: may-move-the-board
+    # A refused run is skipped here, so it never reaches the group below.
+    if: needs.may-move-the-board.outputs.trusted == 'true'
+    # One run at a time: occupancy is read once and written later, so overlapping
+    # runs over-fill Ready. Never cancel the running one — it can be mid-write.
+    # A group holds one pending run and a newer one replaces it. A run that names
+    # its event (a close, an assignment) keys on that event and that issue, so a
+    # later run of another kind cannot replace it (#4883).
+    concurrency:
+      group: ${{ github.event_name == 'issues' && contains(fromJSON('["closed","assigned"]'), github.event.action) && format('board-ready-{0}-{1}', github.event.action, github.event.issue.number) || github.event_name == 'workflow_dispatch' && inputs.mode == 'closed' && format('board-ready-closed-{0}', inputs.issue) || 'board-ready' }}
+      cancel-in-progress: false
+    runs-on: "ubuntu-24.04"
+    steps:
       # The checkout is the config the command reads the board from.
-      - if: steps.gate.outputs.trusted == 'true'
-        uses: actions/checkout@v4
-      - if: steps.gate.outputs.trusted == 'true'
-        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           # Pinned by .bun-version — the project's single declaration (#622).
           # setup-bun reads that file, so there is no version spelled here to drift from it.
@@ -93,7 +104,6 @@ jobs:
           HOME: ${{ runner.tool_cache }}/bun-home
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
       - name: Fill Ready from whatever this event changed
-        if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
           # The run marker (#4867): signed by the workflow's own token, never the board credential.
