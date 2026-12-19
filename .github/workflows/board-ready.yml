@@ -1,4 +1,4 @@
-# generated-sha: 8642cdbfd90b3c7d
+# generated-sha: 408e14ee01d33d5c
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Keeps the board's Ready lane full from the events the repository already
@@ -35,6 +35,8 @@ on:
 
 permissions:
   contents: read
+  # Only to leave the run marker (#4867): a comment on the issue whose lane was written.
+  issues: write
 
 # One run at a time: occupancy is read once and written later, so overlapping
 # runs over-fill Ready. Never cancel the running one — it can be mid-write.
@@ -94,6 +96,9 @@ jobs:
         if: steps.gate.outputs.trusted == 'true'
         env:
           BOARD_PROJECT_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          # The run marker (#4867): signed by the workflow's own token, never the board credential.
+          MARKER_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ github.run_id }}
           ISSUE: ${{ github.event.issue.number || inputs.issue }}
           WRITE: ${{ (github.event_name == 'issues' || github.event_name == 'milestone' || inputs.write) && '--write' || '' }}
           MODE: ${{ github.event_name == 'milestone' && format('milestone-{0}', github.event.action) || github.event.action || inputs.mode }}

@@ -33,6 +33,13 @@
  * than Status. Both are `board-mirror`'s, and an Action that grew either
  * would make the board's contents depend on which issues happened to close.
  *
+ * **It leaves the run marker `board-hold.yml` leaves (#4867).** Each lane write
+ * is signed by the board credential, `rungate-bot`, and the hand-edit reading
+ * counts such a write as a hand edit unless a marker from the workflow's own
+ * `GITHUB_TOKEN` accounts for it. A run with `RUN_ID` posts one after each
+ * accepted write; a run without it (a hand run) posts none, because its writes
+ * are hand edits.
+ *
  * Exits non-zero only on a refusal, through `EXIT_REFUSED`. An absent
  * credential is one: `GITHUB_TOKEN` cannot write ProjectsV2, and a run that
  * could not look has not found nothing.
@@ -49,7 +56,15 @@ import {
   type Dependent,
   type Incumbent,
 } from "../lib/board-ready-fanout";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
+import {
+  enginePrefixReading,
+  readBoardProjectId,
+  readExpediteLabel,
+  readHoldLabels,
+  readPipelineAccount,
+  readReadyFloor,
+} from "../lib/config-readers";
+import { holdRunMarker } from "../lib/hand-edits";
 import {
   heldByLabelLines,
   heldByDaOwnedLines,
@@ -227,6 +242,38 @@ async function issueComments(
     out.push(...(batch as IssueComment[]));
     if (batch.length < 100) return out;
   }
+}
+
+/**
+ * The run marker `board-hold.yml` and `board-flow.yml` leave (#4867), posted after
+ * a lane write GitHub accepted (`gql` throws on a non-200 or an `errors` reply).
+ * Signed with the workflow's own `GITHUB_TOKEN` (`MARKER_TOKEN`), never the board
+ * credential: that is the account a marker exists to tell from the pipeline's.
+ * Only `res.ok` is read; no body is parsed (BR-39).
+ *
+ * Returns why the marker was not left, or `null` once it was.
+ */
+async function leaveRunMarker(
+  base: string,
+  repo: string,
+  issue: number,
+  lane: string,
+  runId: string,
+): Promise<string | null> {
+  const token = (process.env.MARKER_TOKEN ?? "").trim();
+  if (!/^\d+$/.test(runId)) return `RUN_ID ${JSON.stringify(runId)} is not a run number`;
+  if (token === "") return "MARKER_TOKEN (the workflow's GITHUB_TOKEN) is not set";
+  try {
+    const res = await fetch(`${base}/repos/${repo}/issues/${issue}/comments`, {
+      method: "POST",
+      headers: { authorization: `Bearer ${token}`, accept: "application/vnd.github+json", "content-type": "application/json" },
+      body: JSON.stringify({ body: holdRunMarker(runId, [`project status ${lane}`]) }),
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  } catch (e) {
+    return `its marker comment was not posted (${(e as Error).message})`;
+  }
+  return null;
 }
 
 
@@ -1259,6 +1306,28 @@ async function main(): Promise<number> {
     return EXIT_REFUSED;
   }
 
+  // #4867: the run marker. A tree that names no pipeline account takes no
+  // hand-edit reading, so a marker there is one more comment per card for
+  // nothing. A run with no RUN_ID is a hand run, whose writes ARE hand edits and
+  // must not be marked (the workflow always passes one).
+  const pipelineAccount = readPipelineAccount(root);
+  const runId = (process.env.RUN_ID ?? "").trim();
+  const marking = pipelineAccount !== null && process.env.RUN_ID !== undefined && runId !== "";
+  let unmarked = false;
+  if (pipelineAccount !== null && !marking) {
+    console.log("RUN_ID is not set, so this run leaves no run marker: its writes read as hand edits.");
+  }
+  const mark = async (issue: number, lane: string): Promise<void> => {
+    if (!marking) return;
+    const why = await leaveRunMarker(apiBase, repo, issue, lane, runId);
+    if (why === null) return;
+    console.log(
+      `::warning::wrote "${lane}" to #${issue}, but ${why}, so the hand-edit reading ` +
+        `will count project status ${lane} on #${issue} as a hand edit. The lane stays written.`,
+    );
+    unmarked = true;
+  };
+
   // Demotions first, and the ordering is load-bearing: a demotion frees a
   // slot, and a promotion computed against the pre-demotion occupancy is
   // conservative — it under-promotes rather than exceeding the cap. (Hold-label
@@ -1291,6 +1360,7 @@ async function main(): Promise<number> {
       { p: project, i: target.itemId, f: statusField.id, o: to.id },
     );
     console.log(`  wrote #${dec.number} -> ${dec.to} (${dec.why})`);
+    await mark(dec.number, dec.to);
   }
 
   for (const dec of moving) {
@@ -1311,8 +1381,9 @@ async function main(): Promise<number> {
       { p: project, i: target.itemId, f: statusField.id, o: option.id },
     );
     console.log(`  wrote #${dec.number} -> ${READY_COLUMN}`);
+    await mark(dec.number, READY_COLUMN);
   }
-  return 0;
+  return unmarked ? EXIT_REFUSED : 0;
 }
 
 process.exit(await main());
