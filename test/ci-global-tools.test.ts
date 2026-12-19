@@ -264,7 +264,7 @@ describe("AC-1: one declaration, and it is a pin", () => {
     const declared = config?.ci?.globalTools?.["@reporails/cli"] ?? "";
     expect(atOrAboveFloor(declared), `ci.globalTools pins @reporails/cli@${declared || "(absent)"}, below the ${FLOOR.join(".")} floor`).toBe(true);
 
-    for (const file of ["ci.yml", "release.yml", "release-rehearsal.yml"]) {
+    for (const file of ["ci.yml", "release.yml", "release-rehearsal.yml", "one-process-suite.yml"]) {
       const yml = readFileSync(join(REPO_ROOT, ".github", "workflows", file), "utf-8");
       const installed = [...yml.matchAll(/'@reporails\/cli@([^']+)'/g)].map(m => m[1]);
       expect(installed.length, `${file} installs @reporails/cli nowhere`).toBeGreaterThan(0);
