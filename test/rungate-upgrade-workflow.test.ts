@@ -17,7 +17,7 @@
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
 import { execFileSync, spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
@@ -239,6 +239,8 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     headFiles?: Record<string, string>;
     /** files the base commit (the fork point) already carries */
     baseFiles?: Record<string, string>;
+    /** symlinks the base commit carries (path from the root -> target) */
+    baseSymlinks?: Record<string, string>;
     /** files the base branch gained after the branch forked (the tip the job is told, not the fork point) */
     baseMovedFiles?: Record<string, string>;
   }): Outcome {
@@ -256,6 +258,10 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       for (const [rel, text] of Object.entries(opts.baseFiles ?? {})) {
         mkdirSync(dirname(join(work, rel)), { recursive: true });
         writeFileSync(join(work, rel), text);
+      }
+      for (const [rel, target] of Object.entries(opts.baseSymlinks ?? {})) {
+        mkdirSync(dirname(join(work, rel)), { recursive: true });
+        symlinkSync(target, join(work, rel));
       }
       git(work, "add", "-A");
       git(work, "commit", "-qm", "base");
@@ -601,6 +607,27 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.out).toContain("::warning::UNMEASURED");
     expect(o.owedBody).toBeNull();
     expect(o.remoteFile).toBe("regenerated");
+  });
+
+  test("a head that already carries its re-scaffold is UNMEASURED, not silent, when the version has no upgrade-owed command or its report fails", () => {
+    const noCommand = buildRungateUpgradeScript().replaceAll("upgrade-owed snapshot", "no-such-command snapshot");
+    const a = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered, script: noCommand });
+    expect(a.status, a.out).toBe(0);
+    expect(a.out).toContain("::warning::UNMEASURED");
+    expect(a.githubOutput).toBe("");
+    const noReport = buildRungateUpgradeScript().replaceAll("upgrade-owed report", "no-such-command report");
+    const b = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", headFiles: addsAnswered, script: noReport });
+    expect(b.status, b.out).toBe(0);
+    expect(b.out).toContain("::warning::UNMEASURED");
+    expect(b.githubOutput).toBe("");
+  });
+
+  test("a symlink in the fork point's workflows is never followed: the snapshot is UNMEASURED", () => {
+    const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", baseFiles: { ".github/workflows/ai-review.yml": REVIEW_YML }, baseSymlinks: { ".github/workflows/link.yml": "/etc/hosts" }, headFiles: addsAnswered });
+    expect(o.status, o.out).toBe(0);
+    expect(o.out).toContain("::warning::UNMEASURED");
+    expect(o.owedCalls).not.toContain("snapshot");
+    expect(o.owedBody).toBeNull();
   });
 
   test("the comment step holds GITHUB_TOKEN and runs no Bun; the step that runs Bun never holds it", () => {

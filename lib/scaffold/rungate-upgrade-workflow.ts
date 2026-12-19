@@ -152,8 +152,14 @@ rm -rf "$forktree"
 rm -f "$before" "$owed"
 mkdir -p "$forktree"
 extracted=true
-if git cat-file -e "$fork:.github/workflows" 2>/dev/null; then
-  (set -o pipefail; git archive "$fork" .github/workflows | tar -x -C "$forktree") || extracted=false
+if forkdir=$(git ls-tree "$fork" -- .github/workflows 2>/dev/null); then
+  # Only an absent folder reads as no workflows; a git error (ls-tree failing) is not that. A symlink in the fork's tree is never followed: the snapshot would read what it points at.
+  if [ -n "$forkdir" ]; then
+    (set -o pipefail; git archive "$fork" .github/workflows | tar -x -C "$forktree") || extracted=false
+    if [ -n "$(find "$forktree" -type l 2>/dev/null)" ]; then extracted=false; fi
+  fi
+else
+  extracted=false
 fi
 if [ "$extracted" = "true" ]; then
   (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} snapshot "$forktree" --out "$before") || rm -f "$before"
