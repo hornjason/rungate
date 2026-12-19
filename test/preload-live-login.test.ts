@@ -241,7 +241,9 @@ describe("test/preload-live-login.ts", () => {
       const home = join(dir, "home");
       const stubs = join(dir, "stubs");
       const tmp = join(dir, "tmp");
-      for (const d of [home, stubs, tmp]) mkdirSync(d, { recursive: true });
+      mkdirSync(home, { recursive: true });
+      mkdirSync(stubs, { recursive: true });
+      mkdirSync(tmp, { recursive: true });
       writeFileSync(join(stubs, "gh"), "#!/bin/sh\necho LOGIN:live\n");
       chmodSync(join(stubs, "gh"), 0o755);
       const childEnv: Record<string, string> = {
