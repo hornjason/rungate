@@ -48,22 +48,55 @@
  * generated `ai-review.yml` renders its `name:` from it, and AC-8 asserts
  * the subscription names the workflow the generator actually produced.
  *
+ * ## Which runs take a runner, and the group (#4897)
+ *
+ * Every completed AI Review run fires this workflow, and each used to take a
+ * self-hosted runner and set up bun before it learned there was nothing to
+ * classify: 31 of 90 queued runs on a consumer on 2026-12-19. The job's `if:`
+ * skips four cases, each named in the template's comment: a `push` run and a
+ * `merge_group` run (the recorder resolves a squash merge's sha to the PR it
+ * merged, so a push run is not empty, but it read that pull request's rounds
+ * as `0 newly classified, 2 already recorded` on run 50466831532, 2026-12-19:
+ * the run for the PR's own head had recorded them first, and that run is what
+ * recovers the final head's round), and a run that ended `skipped` or `cancelled`. A
+ * round the ledger marks unmeasured is never skipped: a declined round SUCCEEDS
+ * (see the script below), and the `if:` tests no `success`.
+ *
+ * The group is one per pull request HEAD with `cancel-in-progress: false`: at
+ * most one run per head waits, and a run that has started is never cancelled.
+ * That is safe only because the recorder reads EVERY round in the pull
+ * request's ledger and skips those already recorded
+ * (`scripts/record-ai-review-unmeasured.ts`), so the newest run covers the
+ * rounds of any run it replaced. A recorder that read only its own round
+ * would make this group drop a round, and the unmeasured reading would look
+ * better than it is.
+ *
  * ## The known boundary: two of these jobs can lose one reading
  *
  * The ledger PATCH is a read-modify-write of one comment. Two review rounds
  * finishing close together fire two of these jobs, both read the ledger
  * before either writes, and the later write can drop the earlier round's
- * discriminator. Recorded rather than papered over, because the obvious fix
- * is worse: a `concurrency:` group holds at most one pending run and
- * **cancels** whatever arrives behind it, so a burst would classify nothing
- * at all — and a cancelled run and a run that found nothing to classify are
- * the same absence, which is this feature's own defect.
+ * discriminator. The group above serialises runs for the SAME head, so that
+ * pair no longer overlaps; two runs for different heads of one pull request
+ * still can.
  *
  * The recovery is the one #1488 already names. A round that lost its
  * reading still reads NOT_RECORDED, so the next round on that pull request
  * records it, and `scripts/record-ai-review-unmeasured.ts` over a window
  * catches whatever is left while its log still exists.
  */
+
+import { lightWorkflowConcurrency } from "./light-workflow-concurrency";
+
+// At most one run per finished head waits; a started run is never cancelled (#4897).
+const JOB_CONCURRENCY = lightWorkflowConcurrency({
+  name: "ai-review-unmeasured",
+  pr: "workflow_run",
+  cancelInProgress: false,
+})
+  .split("\n")
+  .map((l) => (l === "" ? l : `    ${l}`))
+  .join("\n");
 
 /**
  * The `name:` of the workflow that produces the rounds this one classifies.
@@ -119,7 +152,9 @@ export const AI_REVIEW_UNMEASURED_SHA_VAR = "AI_REVIEW_UNMEASURED_HEAD_SHA";
  * green check, which is this feature's own defect reintroduced in its
  * delivery mechanism.
  *
- * Note what is NOT here: no filter on the finished run's conclusion. A
+ * Note what is NOT here: no filter on the finished run's conclusion in this
+ * script, and none in the job's `if:` beyond `skipped` and `cancelled` (#4897),
+ * which have no round to read. A
  * declined run SUCCEEDS — the action exits zero on its own
  * workflow-validation guard — so `if: failure()` would skip exactly the
  * population #1455 is about, and `conclusion == 'success'` would admit it by
@@ -227,7 +262,16 @@ permissions:
 
 jobs:
   ${AI_REVIEW_UNMEASURED_JOB}:
-    runs-on: ${opts.runsOn}
+    # A run with nothing to classify takes no runner (#4897). Skipped:
+    #   - a \`push\` run: a squash merge's sha resolves to the merged pull request, but the
+    #     run for that pull request's own head already recorded the rounds;
+    #   - a \`merge_group\` run: the same, and it has no ledger at all;
+    #   - a run that ended \`skipped\`: it never reviewed;
+    #   - a run that ended \`cancelled\`: it left no finished round to read.
+    # Never skipped: a round the ledger marks unmeasured. A declined round
+    # SUCCEEDS, so no test on \`success\` or \`failure\` is written here.
+    if: github.event.workflow_run.event != 'push' && github.event.workflow_run.event != 'merge_group' && github.event.workflow_run.conclusion != 'skipped' && github.event.workflow_run.conclusion != 'cancelled'
+${JOB_CONCURRENCY}    runs-on: ${opts.runsOn}
     steps:
       - uses: ${opts.setupBun}
         with:

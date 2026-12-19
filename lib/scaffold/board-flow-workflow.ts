@@ -152,6 +152,9 @@ export function buildBoardFlowWorkflow(opts: BoardFlowWorkflowOptions): string {
 #
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
 # board, which GITHUB_TOKEN cannot.
+#
+# NO concurrency group (#4897): each run acts on its triggering payload (the event, its action and the issue's state_reason), not on the item's current state.
+# A run replaced by a newer one for the same item is a lane write nobody makes, so a group would lose one.
 name: Board — one decider writes every lane
 
 on:

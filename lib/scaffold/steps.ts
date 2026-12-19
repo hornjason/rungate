@@ -4175,6 +4175,9 @@ concurrency:
 /** gates.yml's group (#4849): the same two-arm shape as ci.yml's, named for the workflow. */
 const GATES_CONCURRENCY = lightWorkflowConcurrency({ name: "gates", pr: "pull_request" });
 
+/** ai-review.yml's group (#4897): a newer push replaces a QUEUED run, never a started review round. */
+const AI_REVIEW_CONCURRENCY = lightWorkflowConcurrency({ name: "ai-review", pr: "pull_request", cancelInProgress: false });
+
 export function createCiWorkflows(root: string, actions: string[], opts: { force?: boolean } = {}): void {
   const workflowsDir = join(root, ".github", "workflows");
   if (!existsSync(workflowsDir)) {
@@ -4880,6 +4883,7 @@ on:
 ${branchList}
 ${AI_REVIEW_PULL_REQUEST_TRIGGER}
 
+${AI_REVIEW_CONCURRENCY}
 ${aiReviewPermissions}
 
 jobs:

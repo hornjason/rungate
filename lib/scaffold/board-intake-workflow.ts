@@ -259,6 +259,9 @@ export function buildBoardIntakeWorkflow(opts: BoardIntakeWorkflowOptions): stri
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
 # board, which GITHUB_TOKEN cannot. Without it, or without board.id, the run
 # is an UNMEASURED annotation, not a red run.
+#
+# NO concurrency group (#4897): each run acts on its triggering payload (the event and the pull request's draft flag), not on the item's current state.
+# A run replaced by a newer one for the same item is a write nobody makes, so a group would lose one.
 name: Board intake
 
 on:

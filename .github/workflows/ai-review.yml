@@ -1,4 +1,4 @@
-# generated-sha: 2c70df213866ad19
+# generated-sha: 5902c521777375ab
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -81,6 +81,14 @@ on:
     # Only this workflow subscribes to label events, because only this
     # workflow reads a label. A label is not a code change.
     types: [opened, synchronize, reopened, labeled, unlabeled]
+
+# A newer push to a pull request replaces a run still QUEUED for an older head,
+# and never one that has started: a started review round is spent budget
+# (#4897). Every other run (push, merge queue, dispatch) keys on its own
+# commit, so nothing but a re-run of that same commit can replace it (ci.yml's group, #937 and #952).
+concurrency:
+  group: ai-review-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  cancel-in-progress: false
 
 permissions:
   contents: read
