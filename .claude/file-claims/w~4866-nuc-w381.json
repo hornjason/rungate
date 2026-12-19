@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/4866-nuc-w381",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "lib/scaffold/ai-review-findings.ts",
+        "test/ai-review-answered.test.ts",
+        "test/ai-review-reply.test.ts",
+        "lib/ai-review-threads.ts"
+      ],
+      "issue": 4866
+    }
+  ]
+}

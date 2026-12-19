@@ -1928,10 +1928,25 @@ describe("ai-review-reply --key without --split (#4857)", () => {
     }
   });
 
-  test("a keyed reply answers the thread for ai-review-answered, as a plain reply does", () => {
+  // #4866: a keyed reply answers the finding it names; the post-check reports the findings still unnamed.
+  test("a keyed reply on a two-finding thread reports the other finding as unnamed, and the second one clears it", () => {
     const r = go("Intentional", "2");
-    expect(r.out).toContain("replied on T0");
-    expect(r.out).not.toContain("still owes");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(`replied on T0 for finding ${digestOf(1)}`);
+    expect(r.out).toContain(`1 finding(s): ${digestOf(0)}`);
+    const both = go("Unimportant", "2", { threads: [shared([{ body: `Intentional (finding ${digestOf(0)}): meant`, login: "x" }])] });
+    expect(both.code).toBe(0);
+    expect(both.out).toContain("replied on T0;");
+    expect(both.out).not.toContain("finding(s)");
+  });
+
+  // The reply that read back does not count (a bot's): the half-answered thread must not read as a partial success.
+  test("a keyed reply that reads back as not counting is refused, not reported as partial", () => {
+    const answered = shared([{ body: `Intentional (finding ${digestOf(0)}): meant`, login: "x" }]);
+    const r = run(["--thread", "T0", "--word", "Unimportant", "--key", "2", "--reason", "r"], { threads: [answered], afterUnchanged: true });
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("A reply from a bot account does not count");
+    expect(r.out).not.toContain("finding(s)");
   });
 
   test("a plain reply on the same thread is unchanged: no digest in its body", () => {
