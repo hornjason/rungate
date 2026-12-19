@@ -2300,6 +2300,14 @@ export interface RemovedThread {
  * it (a battery copies this file alone), so `test/ai-review-answered.test.ts` holds the two to the same bodies.
  */
 const NAMED_FINDING_REPLY = /^[\s*_]*[A-Za-z]+[\s*_]*\(finding ([0-9a-f]{12})\)/i;
+/** The split reply `<Word>: split to #N (finding <digest>)`, which names its finding after the issue number, not after the word (review of #4874). */
+const SPLIT_FINDING_REPLY = /split to #\d+ \(finding ([0-9a-f]{12})\)/i;
+
+/** The lower-case digest of the one finding a reply names, in either form, or undefined. */
+function namedDigest(body: unknown): string | undefined {
+  if (typeof body !== "string") return undefined;
+  return (NAMED_FINDING_REPLY.exec(body)?.[1] ?? SPLIT_FINDING_REPLY.exec(body)?.[1])?.toLowerCase();
+}
 
 /** A finding's digest: the first 12 hex of the sha256 of its key, as `findingId` in `lib/ai-review-split.ts` writes it. */
 function findingDigest(key: string): string {
@@ -2318,7 +2326,7 @@ function unnamedFindings(body: unknown, people: readonly { body: unknown }[]): s
   if (held.length < 2) return [];
   const named = new Set<string>();
   for (const r of people) {
-    const digest = typeof r.body === "string" ? NAMED_FINDING_REPLY.exec(r.body)?.[1]?.toLowerCase() : undefined;
+    const digest = namedDigest(r.body);
     if (digest === undefined) return [];
     named.add(digest);
   }

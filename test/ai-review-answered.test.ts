@@ -972,13 +972,19 @@ describe("ai-review-answered: a keyed reply answers only the finding it names (#
     expect(owing(two([person(`Fixed (finding ${A}): ok`), person("Fixed (finding 0123456789ab): x")]))?.map(o => o.unnamed)).toEqual([[B]]);
   });
 
+  test("a split reply names the finding it carries after the issue number, and no other", () => {
+    const one = owing(two([person(`Intentional: split to #4 (finding ${A}): later`)]));
+    expect(one?.map(o => o.unnamed)).toEqual([[B]]);
+    expect(owing(two([person(`Intentional: split to #4 (finding ${A}): later`), person(`Wrong (finding ${B}): r`)]))).toEqual([]);
+  });
+
   test("findingsUnanswered lists the half-answered thread", () => {
     const u = findingsUnanswered([two([person(`Fixed (finding ${A}): ok`)])]);
     expect(u.status === "MEASURED" && u.unanswered.length).toBe(1);
   });
 
   test("this module's reading of a keyed reply is lib/finding-reply-disposition's", () => {
-    for (const body of [`Fixed (finding ${A}): ok`, `**Wrong** (finding ${B.toUpperCase()}): r`, "Fixed: plain", "split to #4 (finding 0123456789ab)"]) {
+    for (const body of [`Fixed (finding ${A}): ok`, `**Wrong** (finding ${B.toUpperCase()}): r`, "Fixed: plain"]) {
       const expected = replyNamedFinding(body);
       const read = owing(two([person(body)]));
       expect(expected === null ? read : read?.map(o => o.unnamed)).toEqual(expected === null ? [] : [[A, B].filter(d => d !== expected)]);
