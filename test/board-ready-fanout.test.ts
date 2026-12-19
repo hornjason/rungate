@@ -1740,7 +1740,7 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
   // workflow-level concurrency group's pending place and drop a trusted run.
   const issuesTypes = (/types:\s*\[([^\]]*)\]/.exec(ymlLive)?.[1] ?? "")
     .split(",").map(s => s.trim().replace(/['"]/g, "")).filter(s => s !== "");
-  const jobBlock = /^jobs:\n {2}[a-z][\w-]*:\n((?:(?: {4}[^\n]*)?\n)*?)(?: {4}steps:)/m.exec(ymlLive)?.[1];
+  const jobBlock = /^jobs:\n {2}[a-z][\w-]*:\n((?:(?: {4}[^\n]*)?\n)*)/m.exec(ymlLive)?.[1];
 
   test("BR-85: the issues trigger includes `edited`", () => {
     expect(issuesTypes).toContain("edited");
@@ -1748,6 +1748,7 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
 
   test("BR-86: no job-level `if:` skips an event, so a title-only edit is a top-up run, not a skipped one", () => {
     expect(jobBlock, "the job header was not found — this row would pass vacuously").toContain("runs-on:");
+    expect(jobBlock, "the block must run past `steps:` to the job's end").toContain("steps:");
     expect(jobBlock).not.toMatch(/^ {4}if:/m);
   });
 
