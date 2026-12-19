@@ -33,6 +33,7 @@ import {
   repoPathSpelling,
   reviewThreadPlan,
   threadKeyFrom,
+  threadKeysFrom,
 } from "./scaffold/ai-review-findings";
 import type {
   AiReviewFindingsReading,
@@ -104,25 +105,11 @@ export function threadReading(
 }
 
 /**
- * Every finding key a thread carries, in order and without repeats (#2838).
- * `threadKeyFrom` reads only the last marker, which was the only one until
- * findings that share a file and line went up as one thread. Each marker is
- * still decoded by `threadKeyFrom`, over the body cut just past it, so the
- * format keeps one reader. Model text cannot spell a marker: `threadBody`
- * shows its `<!--` as `&lt;!--`.
+ * #4866: `threadKeysFrom` lives in `lib/scaffold/ai-review-findings.ts`, beside `threadKeyFrom`, because the
+ * answered reading there must tell a thread's findings apart and that module imports nothing but `./ai-review-step`.
+ * Re-exported so this module's callers keep their import.
  */
-export function threadKeysFrom(body: unknown): string[] {
-  if (typeof body !== "string") return [];
-  const opener = `<!-- ${AI_REVIEW_THREAD_KEY_MARKER} `;
-  const keys: string[] = [];
-  for (let at = body.indexOf(opener); at !== -1; at = body.indexOf(opener, at + opener.length)) {
-    const end = body.indexOf("-->", at);
-    if (end === -1) break;
-    const key = threadKeyFrom(body.slice(0, end + 3));
-    if (key !== null && !keys.includes(key)) keys.push(key);
-  }
-  return keys;
-}
+export { threadKeysFrom };
 
 /** What separates the findings in a thread that holds more than one (#2838). */
 const THREAD_SECTION_RULE = "\n\n---\n\n";

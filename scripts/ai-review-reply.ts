@@ -69,7 +69,9 @@
  *
  * Exit 0: listed, or posted and the thread cleared. Exit REPLY_REFUSED: bad
  * arguments, a thread that owes nothing (without `--again`), a reply that would not clear its
- * thread, a post that failed, or a thread that still owes after the post.
+ * thread, a post that failed, or a thread that still owes after the post. One exception (#4866): a keyed reply
+ * (`--key`) that names one finding of a thread holding several exits 0 and prints the findings still unnamed,
+ * because it is progress the caller continues with; a reply that reads back as not counting (a bot's) is still refused.
  */
 
 import { spawnSync } from "node:child_process";
@@ -1115,13 +1117,27 @@ export function main(argv: string[]): number {
   const after = owedReplies(reread.threads, citedText);
   if (after.status === "UNMEASURED") return refuse(`reply posted, but replies were not read: ${after.reason}`);
   const still = after.owing.find(o => reread.threads[o.index]!.id === args.thread);
-  if (still !== undefined) {
+  // #4866: a bot-posted keyed reply names nothing, so its digest is still among the unnamed ones: that is the refusal below.
+  const partial =
+    still !== undefined && still.unnamed !== undefined && still.unnamed.length > 0 && digest !== undefined && !still.unnamed.includes(digest)
+      ? still.unnamed
+      : null;
+  const heldHere = threadKeysFrom(read.threads.find(t => t.id === args.thread)?.body).some(k => findingId(k) === digest);
+  if (still !== undefined && partial === null) {
     return refuse(
       `reply posted, but thread ${args.thread} still owes a ${still.form} reply. ` +
         "A reply from a bot account does not count: reply as a person.",
     );
   }
-  console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
+  if (partial !== null) {
+    // #4866: the keyed reply is posted and counts for its finding; the thread still owes the findings no reply names.
+    console.log(
+      `ai-review-reply: replied on ${args.thread} for finding ${digest};${heldHere ? "" : " (a repeat-finding key: it names none of the thread's own findings)"} it still owes a reply for ${partial.length} finding(s): ${partial.join(", ")}. ` +
+        `Reply once per finding with --key <digest>, or once without --key to answer the thread. ${after.owing.length} thread(s) still owe a reply.`,
+    );
+  } else {
+    console.log(`ai-review-reply: replied on ${args.thread}; ${after.owing.length} thread(s) still owe a reply.`);
+  }
   if (notesRoot !== null) {
     // #4815: the reply is posted and read back; the notes-list line is the one thing left.
     const t = reread.threads.find(x => x.id === args.thread) ?? read.threads[target.index]!;
