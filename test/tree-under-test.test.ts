@@ -1,7 +1,8 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { join } from "path";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { isAbsolute, join, relative, resolve, sep } from "path";
 
 /**
  * #314 defect 2 — the gate checks measured `projectRoot`, which is where
@@ -53,12 +54,15 @@ const GATE_SUITE = join(REPO_ROOT, "gates", "workflow.test.ts");
 let SCRATCH = "";
 
 /**
- * The mutant lives in gates/ so its relative imports (`./schema` and friends)
- * resolve unchanged, and it deliberately does NOT end in `.test.ts` so the
- * default `bun test` glob cannot pick it up if a run is interrupted before
- * cleanup. It is spawned by explicit path, which bun accepts.
+ * The mutant lives OUTSIDE the repository, in a fresh folder under the OS temp
+ * directory (#4856): a run killed before its hooks leaves at most that folder,
+ * never a file a later local run counts as part of the tree. `buildMutant`
+ * rewrites each relative import of the gate suite to the absolute path of the
+ * same module under gates/, so the mutant loads the real modules. It
+ * deliberately does NOT end in `.test.ts`, and is spawned by explicit path.
  */
-const MUTANT = join(REPO_ROOT, "gates", ".tree-under-test-mutant.ts");
+let MUTANT_DIR = "";
+let MUTANT = "";
 
 let WORK = "";
 let CONFIG_TREE = "";
@@ -66,21 +70,16 @@ let BRANCH_TREE = "";
 
 beforeAll(() => {
   SCRATCH = mkdtempSync(join(REPO_ROOT, ".tree-under-test-scratch-"));
+  MUTANT_DIR = mkdtempSync(join(tmpdir(), "tree-under-test-mutant-"));
+  MUTANT = join(MUTANT_DIR, "workflow-mutant.ts");
+  // A mutant an earlier killed run left behind (#4802), planted before the first
+  // beforeEach sweep. In a beforeAll, not at module load (#4827).
+  writeFileSync(MUTANT, "// left by a killed run\n");
 });
 
 afterAll(() => {
   if (SCRATCH) rmSync(SCRATCH, { recursive: true, force: true });
-  rmSync(MUTANT, { force: true });
-});
-
-/**
- * A mutant an earlier killed run left behind, planted before the first
- * beforeEach sweep (#4802). In a beforeAll, not at module load: bun runs a
- * module's top level while it collects every file, so a write there shows in
- * the tree every earlier test file reads (#4827).
- */
-beforeAll(() => {
-  writeFileSync(MUTANT, "// left by a killed run\n");
+  if (MUTANT_DIR) rmSync(MUTANT_DIR, { recursive: true, force: true });
 });
 
 beforeEach(() => {
@@ -99,16 +98,36 @@ afterEach(() => {
   rmSync(MUTANT, { force: true });
 });
 
-test("#4802: setup removes a mutant a killed run left, and git never lists one", () => {
-  // The file was written in a beforeAll, before the first sweep. Only the
-  // setup's removal makes it absent here.
+/** The names under gates/ that look like a mutant, or any dotfile a run left. */
+function gatesStrays(): string[] {
+  return readdirSync(join(REPO_ROOT, "gates")).filter(n => /mutant/i.test(n) || (n.startsWith(".") && n !== ".gitkeep"));
+}
+
+test("#4856: the mutant is built outside the repository and loads the real modules", () => {
+  const before = gatesStrays();
+  const rel = relative(REPO_ROOT, MUTANT);
+  expect(rel.startsWith("..") || isAbsolute(rel), "the mutant path is inside the repository: " + MUTANT).toBe(true);
+  expect(MUTANT.startsWith(REPO_ROOT + sep), "the mutant path is under REPO_ROOT").toBe(false);
+
+  // The stale mutant planted in beforeAll was removed by setup (#4802).
   expect(existsSync(MUTANT), "a stale mutant from a killed run survived setup").toBe(false);
-  // The mutant a run writes mid-test must not show in `git status`.
-  writeFileSync(MUTANT, "// this run's mutant\n");
+  buildMutant();
+  expect(existsSync(MUTANT), "buildMutant wrote nothing at MUTANT").toBe(true);
+  // Every relative import is now an absolute path to a module that exists.
+  const written = readFileSync(MUTANT, "utf-8");
+  expect(written.match(/(from\s+|require\()"\.{1,2}\//g) ?? [], "a relative import survived in the mutant").toEqual([]);
+  expect(written.includes("__dirname"), "__dirname would resolve to the temp folder").toBe(false);
+  const specs = [...written.matchAll(/(?:from\s+|require\()"(\/[^"]+)"/g)].map(m => m[1]);
+  expect(specs.length, "the mutant has no absolute import of a repo module").toBeGreaterThan(0);
+  for (const spec of specs) {
+    expect(existsSync(spec + ".ts") || existsSync(spec), "the mutant imports a module that does not exist: " + spec).toBe(true);
+    expect(spec.startsWith(REPO_ROOT + sep), "import not under the repository: " + spec).toBe(true);
+  }
+  // Nothing appeared under gates/, and git sees no new file anywhere.
+  expect(gatesStrays(), "a run wrote a file under gates/").toEqual(before);
   const gitStatus = spawnSync("git", ["-C", REPO_ROOT, "status", "--porcelain"], { encoding: "utf-8" });
-    expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
-    const status = gitStatus.stdout;
-  expect(status.split("\n").filter(l => l.includes(".tree-under-test-mutant"))).toEqual([]);
+  expect(gitStatus.status, "git status itself failed: " + gitStatus.stderr).toBe(0);
+  expect(gitStatus.stdout.split("\n").filter(l => l.startsWith("??") && l.includes("mutant"))).toEqual([]);
 });
 
 /** A project tsc will actually compile, clean or with one real type error. */
@@ -228,7 +247,14 @@ function buildMutant(): void {
     .replace(REFUSAL_HEAD, `${REFUSAL_HEAD}\n  if (true) return []; // MUTANT (#314): the refusal removed`)
     .replace(ROOT_BODY, '  const t = sf("projectRoot"); // MUTANT (#314): back to the config root\n  return typeof t === "string" && t.trim() !== "" ? t : null;');
 
-  writeFileSync(MUTANT, mutated);
+  // The mutant lives outside gates/, so each relative import must point at the
+  // same module under gates/ by absolute path, or it would not load (and a
+  // mutant that fails to load reads `ran` false, never green).
+  const GATES = join(REPO_ROOT, "gates");
+  const absolute = mutated
+    .replace(/(from\s+|require\()"(\.{1,2}\/[^"]+)"/g, (_m, pre: string, spec: string) => `${pre}"${resolve(GATES, spec)}"`)
+    .replace(/\b__dirname\b/g, JSON.stringify(GATES));
+  writeFileSync(MUTANT, absolute);
 }
 
 describe("#314: gate checks measure the tree under test, not the config root", () => {
