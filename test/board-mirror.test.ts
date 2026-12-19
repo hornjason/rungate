@@ -725,9 +725,9 @@ describe("#1647: the Criteria column", () => {
   });
 
   describe("criteriaNamedBy asks the question criterion-inventory already asks", () => {
-    test("a title mention counts", () => {
+    test("a title mention is not read (#4902: titles are prose, not a fixed form)", () => {
       expect(criteriaNamedBy({ title: "CRC-B4's jury never runs in CI", body: "" }, SPEC_ORDER)).toEqual(
-        ["CRC-B4"],
+        [],
       );
     });
 
@@ -751,8 +751,8 @@ describe("#1647: the Criteria column", () => {
     test("the order is the spec's, not the order the prose happens to mention them", () => {
       // Two issues serving the same pair must render identically, or the
       // column stops being scannable down a group.
-      const a = criteriaNamedBy({ title: "CRC-N2 then CRC-A4", body: "" }, SPEC_ORDER);
-      const b = criteriaNamedBy({ title: "CRC-A4 then CRC-N2", body: "" }, SPEC_ORDER);
+      const a = criteriaNamedBy({ title: "t", body: "Serves CRC-N2 then CRC-A4" }, SPEC_ORDER);
+      const b = criteriaNamedBy({ title: "t", body: "Serves CRC-A4 then CRC-N2" }, SPEC_ORDER);
       expect(a).toEqual(["CRC-A4", "CRC-N2"]);
       expect(a).toEqual(b);
     });
@@ -765,7 +765,7 @@ describe("#1647: the Criteria column", () => {
   test("mirrorRows pairs each issue with its own cell", () => {
     const rows = mirrorRows(
       [
-        { number: 1, title: "CRC-B3 and CRC-B4", body: "" },
+        { number: 1, title: "t1", body: "Serves CRC-B3 and CRC-B4" },
         { number: 2, title: "nothing", body: "" },
       ],
       SPEC_ORDER,
@@ -1001,7 +1001,7 @@ describe("SC-2722: the hand-run writer fills to the same depth as the workflow",
       item: { number, milestone: "Zqengine Phase 0", labels: [] as string[], status: "Backlog", title: `t${number}`, body },
       to: "Ready",
     });
-    const cards = [card(1, "serves no criterion"), card(2, "Moves ZQ-1.")];
+    const cards = [card(1, "serves no criterion"), card(2, "Serves ZQ-1.")];
     const held = splitReadyChanges(cards, 2, 0, "Zqengine", null, FOCUS0, null, new Set(["ZQ-1"]));
     expect(held.readyWritable.map(x => x.item.number)).toEqual([2]);
     expect(held.selection.heldNoCriterion).toEqual([1]);

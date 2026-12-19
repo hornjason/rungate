@@ -477,20 +477,6 @@ export const RELEASE_TITLE = /^chore\(release\)[:(!]/i;
 export const RELEASE_ISSUE_TITLE = /^Release\s+v?\d+\.\d+\.\d+/i;
 
 /**
- * #4421: `#<N> (<id>)` and `#<N> (<id>, <id>)` say what ANOTHER issue carries (a release issue's
- * "what this release carries" list), not what this issue does. Drop the parenthesised ids of such a
- * mention when `<N>` is not `issue`; an id the text names anywhere else is still read there, and the
- * issue's own `#<issue> (<id>)` stays. Only the release-carrier check calls this, and only on the release issue (title `Release <semver>`): `criterionAnswer`
- * reads a release issue without other issues' ids too (#4631), in four spellings, so this paren-only strip is a subset of that reading.
- */
-const OTHER_ISSUES_IDS = /#(\d+)\s*\(\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+(?:\s*,\s*[A-Za-z][A-Za-z0-9]*-[A-Za-z0-9]+)*\s*\)/g;
-
-function withoutOtherIssuesIds(issue: ClosedIssue, own: number): ClosedIssue {
-  const strip = (text: string) => text.replace(OTHER_ISSUES_IDS, (whole, n: string) => (Number(n) === own ? whole : `#${n}`));
-  return { ...issue, title: strip(issue.title), body: strip(issue.body) };
-}
-
-/**
  * #3888: a release closes the release issue filed for it (RELEASING.md step 0), never an
  * issue that carries a criterion. #3750 and #3768 were criterion-label carriers and also
  * a release's issue, so each release's merge closed a criterion's only open issue and
@@ -506,9 +492,8 @@ export function releaseCarriers(
     .sort(([a], [b]) => a - b)
     .map(([issue, body]) => {
       const isReleaseIssue = RELEASE_ISSUE_TITLE.test(body.title.trim());
-      // #4421: the strip is for the release issue's "what this release carries" list only; any other linked issue is read whole.
-      const read = isReleaseIssue ? withoutOtherIssuesIds(body, issue) : body;
-      return { issue, ids: criterionAnswer({ ...read, number: issue }, criteria.ids).names.filter(id => criteria.unticked.includes(id)), isReleaseIssue };
+      // #4902: `criterionAnswer` reads only the fixed forms, so an id a release issue lists after another issue's number (#4421) is never read.
+      return { issue, ids: criterionAnswer({ ...body, number: issue }, criteria.ids).names.filter(id => criteria.unticked.includes(id)), isReleaseIssue };
     })
     .filter(c => c.ids.length > 0);
 }
@@ -824,6 +809,46 @@ export function refsLinkedConflicts(
       keyword: refsSaid.has(issue) ? ("Refs" as const) : ("Part of" as const),
       phrases: phrases.get(issue) ?? [],
     }));
+}
+
+/**
+ * #4902: a body line that looks like `Refs #N` / `Part of #N` for an issue GitHub links, but is not one of the
+ * two forms `refsLinkedConflicts` reads (`Part of: #N`, `Part of the work on #N`, `Refs the list: #N`). It is NAMED
+ * in the check's output and never decided on, so no new spelling is ever added to the refusal. A number the
+ * fixed forms already read anywhere in the body is not named again (its conflict is the refusal's).
+ */
+export function refsNearMisses(
+  linked: ReadonlySet<number>,
+  body: string,
+  repoNameWithOwner: string,
+): { line: number; issue: number; text: string }[] {
+  if (!body || linked.size === 0) return [];
+  const ranges = maskedRanges(body);
+  const live = (index: number) => !ranges.some(r => index >= r.start && index < r.end);
+  const decided = new Set([...refsIssueNumbers(body, repoNameWithOwner, live), ...partOfIssueNumbers(body, repoNameWithOwner, live)]);
+  const out: { line: number; issue: number; text: string }[] = [];
+  let offset = 0;
+  body.split("\n").forEach((text, i) => {
+    const start = offset;
+    offset += text.length + 1;
+    if (!live(start) || !/\b(?:refs?|part[ \t]+of)\b/i.test(text)) return;
+    for (const m of text.matchAll(/(?:([\w.-]+\/[\w.-]+))?#(\d+)\b/g)) {
+      if (!live(start + m.index!)) continue;
+      if (m[1] !== undefined && m[1].toLowerCase() !== repoNameWithOwner.toLowerCase()) continue;
+      const issue = Number.parseInt(m[2]!, 10);
+      if (!linked.has(issue) || decided.has(issue) || out.some(o => o.line === i + 1 && o.issue === issue)) continue;
+      out.push({ line: i + 1, issue, text: text.trim() });
+    }
+  });
+  return out;
+}
+
+/** The words for one {@link refsNearMisses} entry, for a check's output. */
+export function refsNearMissLine(pr: number, m: { line: number; issue: number; text: string }): string {
+  return (
+    `PR #${pr} body line ${m.line} ("${m.text.slice(0, 120)}") sits near Refs/Part of beside #${m.issue}, which this merge closes. ` +
+    `Only "Refs #N" and "Part of #N" are read, so this line is not read and nothing was decided on it.`
+  );
 }
 
 /** The refusal for a body that says `Refs #N` or `Part of #N` while the merge closes #N. */
