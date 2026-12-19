@@ -241,11 +241,10 @@ Still `high`:
 - a hook that refuses a command a session runs in ordinary work (wrong
   behaviour on a path real use reaches);
 - a hook that lets through a spelling a session types by accident (a flag
-  order, a `--repo` or `-R` form, a close in a `&&` chain or a loop);
+  order, a `--repo` or `-R` form, a close in a `&&` chain or a loop); name the
+  spelling a session would type, because a finding that cannot is `low`;
 - a change that makes a hook fail open on an input it reads that is absent,
-  empty or corrupt.
-
-Name the ordinary input in the finding; a finding that cannot is `low`.
+  empty or corrupt, whatever input can be named.
 
 This section does not cover a CI check or a generated workflow step. They
 decide merges, and the gate row holds for them unchanged.

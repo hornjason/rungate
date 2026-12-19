@@ -42,7 +42,7 @@ describe("#4889: REVIEW.md says a local hook guards against accidents", () => {
     expect(reviewMd.indexOf(`\n${HEADING}\n`)).toBeGreaterThan(blocks);
   });
 
-  test("it names the four kinds of that section, so the two read as one rule", () => {
+  test("it points at 'Only a high-impact finding blocks', so the two read as one rule", () => {
     expect(section()).toContain("Only a high-impact finding blocks");
   });
 
@@ -66,11 +66,19 @@ describe("#4889: REVIEW.md says a local hook guards against accidents", () => {
   });
 
   test("its `high` list keeps an over-refusal, an accidental spelling and a fail-open", () => {
-    const text = (section() ?? "");
-    expect(text).toMatch(/refuses a command a session runs in ordinary work/);
-    expect(text).toMatch(/lets through a spelling a session types by accident/);
-    expect(text).toMatch(/fail open on an input it reads that is absent, empty or corrupt/);
-    expect(text).toMatch(/Still `high`/);
+    const text = section() ?? "";
+    const at = text.indexOf("Still `high`");
+    expect(at, "no 'Still `high`' list").toBeGreaterThan(-1);
+    const lowPart = text.slice(0, at);
+    const items = text.slice(at).split(/ - /).slice(1);
+    expect(items.length).toBe(3);
+    expect(items[0]).toMatch(/refuses a command a session runs in ordinary work/);
+    expect(items[1]).toMatch(/lets through a spelling a session types by accident/);
+    expect(items[1]).toMatch(/a finding that cannot is `low`/);
+    expect(items[2]).toMatch(/fail open on an input it reads that is absent, empty or corrupt/);
+    expect(items[2]).toMatch(/whatever input can be named/);
+    // none of the high clauses may sit in the `low` paragraph
+    expect(lowPart).not.toMatch(/fail open|ordinary work|types by accident/);
   });
 
   test("it says a CI check or a generated workflow step is not covered", () => {
