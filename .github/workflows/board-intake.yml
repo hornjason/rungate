@@ -1,4 +1,4 @@
-# generated-sha: 2abc87688e456971
+# generated-sha: e03bb5196c96ccd8
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Every new issue and pull request goes on the board, and a pull request
@@ -6,6 +6,10 @@
 # its Dependency Dashboard lists it (SC-2828). Generated since #2166, and it
 # names no project id or URL: `rungate board-id` reads board.id from the
 # default branch's config, and the add uses that node id.
+#
+# On an issue it also leaves a run marker after a new add (#4870): the add is
+# signed by the board credential, and the hand-edit reading counts it as a hand
+# edit unless a comment signed by this workflow's own token accounts for it.
 #
 # Needs the RUNGATE_PROJECT_TOKEN secret: a token that can write the project
 # board, which GITHUB_TOKEN cannot. Without it, or without board.id, the run
@@ -20,6 +24,8 @@ on:
 
 permissions:
   contents: read
+  # Only to leave the run marker (#4870): a comment on the issue that was added.
+  issues: write
 
 jobs:
   add-to-board:
@@ -76,6 +82,40 @@ jobs:
           # each other's bun mid-exec ("Text file busy").
           HOME: ${{ runner.tool_cache }}/bun-home
           USERPROFILE: ${{ runner.tool_cache }}/bun-home
+      # Which boards an issue already sits on, read before the add (#4870), so the
+      # run marker after it is left only for an add that is new.
+      - id: before
+        name: Which boards is the issue on already?
+        if: steps.gate.outputs.trusted == 'true' && github.event_name == 'issues'
+        env:
+          GH_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+          CONTENT_ID: ${{ github.event.issue.node_id }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "::notice title=Board intake::RUNGATE_PROJECT_TOKEN is not set, so the boards this issue sits on were not read and no run marker follows the add."
+            echo "read=false" >> "${GITHUB_OUTPUT}"
+            exit 0
+          fi
+          # The filter prints "ok:<ids>" only when every board came back and the node is
+          # an issue; anything else is UNREAD, which is not the same as no boards.
+          reading=$(gh api graphql -f id="${CONTENT_ID}" -f query='
+            query($id: ID!) {
+              node(id: $id) {
+                __typename
+                ... on Issue { projectItems(first: 50) { totalCount nodes { project { id } } } }
+              }
+            }' --jq 'if .data.node.__typename == "Issue" and (.data.node.projectItems.nodes | length) == .data.node.projectItems.totalCount then "ok:" + ([.data.node.projectItems.nodes[].project.id] | join(",")) else "UNREAD" end' 2>/dev/null) || reading="UNREAD"
+          case "${reading}" in
+            ok:*)
+              echo "read=true" >> "${GITHUB_OUTPUT}"
+              echo "boards=${reading#ok:}" >> "${GITHUB_OUTPUT}"
+              ;;
+            *)
+              echo "::notice title=Board intake::the boards this issue sits on could not be read, so no run marker follows the add."
+              echo "read=false" >> "${GITHUB_OUTPUT}"
+              ;;
+          esac
       - id: add
         name: Add the issue or pull request to the board
         if: steps.gate.outputs.trusted == 'true'
@@ -128,6 +168,39 @@ jobs:
           fi
           echo "itemId=${item}" >> "${GITHUB_OUTPUT}"
           echo "projectId=${project}" >> "${GITHUB_OUTPUT}"
+      # The run marker for the add (#4870): the add is signed by the board
+      # credential (rungate-bot), which the hand-edit reading counts as a hand
+      # edit unless a marker from this run, signed by the workflow's own token,
+      # accounts for it. Issues only: the reading reads issues.
+      - name: Leave the run marker for the add
+        if: steps.gate.outputs.trusted == 'true' && github.event_name == 'issues' && steps.add.outputs.itemId != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          RUN_ID: ${{ github.run_id }}
+          READ_BEFORE: ${{ steps.before.outputs.read }}
+          BOARDS_BEFORE: ${{ steps.before.outputs.boards }}
+          PROJECT_ID: ${{ steps.add.outputs.projectId }}
+        run: |
+          set -euo pipefail
+          case "${RUN_ID}" in ''|*[!0-9]*) echo "::error title=Board intake::RUN_ID is not a number, so no run marker was posted." >&2; exit 1;; esac
+          case "${ISSUE}" in ''|*[!0-9]*) echo "::error title=Board intake::the issue number is not a number, so no run marker was posted." >&2; exit 1;; esac
+          if [ "${READ_BEFORE}" != "true" ]; then
+            echo "::notice title=Board intake::the boards this issue sat on were not read before the add, so no run marker was posted and the add reads as a hand edit."
+            exit 0
+          fi
+          case ",${BOARDS_BEFORE}," in
+            *",${PROJECT_ID},"*)
+              echo "::notice title=Board intake::the issue was already on this board, so the add is no new write and no run marker was posted."
+              exit 0
+              ;;
+          esac
+          body="<!-- rungate-board-hold run=${RUN_ID} wrote=added to project -->"
+          if ! gh api "repos/${REPO}/issues/${ISSUE}/comments" -f "body=${body}" > /dev/null; then
+            echo "::error title=Board intake::the run marker was refused, so 'added to project on #${ISSUE}' will read as a hand edit. The item is on the board." >&2
+            exit 1
+          fi
       # Only the opened -> In review edge; merged and closed stay with GitHub's
       # built-in workflows, so each transition has one decider. Not a draft:
       # a draft in `In review` says somebody is waiting on a reader when nobody is.
