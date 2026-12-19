@@ -1476,6 +1476,7 @@ describe("#4871: a print that can spell a close, written to an absolute file a s
     ["21:14Z: a grep written to a file that a script reads", `grep "orders that can't be read print no stuck line" bat.sh > /tmp/b/rows1.txt; bash /tmp/b/mkbat.sh /tmp/b/rows1.txt /tmp/b/bat1.sh; grep -c '^run "' /tmp/b/bat1.sh; tail -1 /tmp/b/bat1.sh`],
     ["21:14Z: an echo of the exit code appended to a file", `cd ~/.claude && bash coordinator/battery-wait.sh >/dev/null 2>&1; perl -e 'alarm shift; exec @ARGV' 900 bun test --timeout 30000 scripts/health > /tmp/b/suite1.out 2>&1; echo "exit $?" >> /tmp/b/suite1.out; tail -3 /tmp/b/suite1.out`],
     ["a title print to an absolute file, a script handed the path", `echo "release notes" > /tmp/d/n.md; bash run.sh /tmp/d/n.md`],
+    ["a print with a g and an h but not the other letters of a close, a script handed the path", `echo "gh high going" > /tmp/d/n.md; bash run.sh /tmp/d/n.md`],
   ])("%s reads none", (_label, command) => {
     expect(parseCloseTarget(command, env)).toEqual({ kind: "none" });
   });
