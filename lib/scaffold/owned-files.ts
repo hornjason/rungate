@@ -207,8 +207,8 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/board-ready.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `move-freed-issues-to-ready`",
-    avoid: "Don't edit `move-freed-issues-to-ready`",
+    customize: "Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `may-move-the-board` and `move-freed-issues-to-ready`",
+    avoid: "Don't edit `may-move-the-board` or `move-freed-issues-to-ready`",
   },
   {
     // #2166, ADR-014 row 4. Hand-written with this repository's project URL
