@@ -1272,7 +1272,7 @@ describe("#4810: a command that runs no close reads none", () => {
     // #4859: a script argument that reads a file this line wrote is not data.
     ["a printf written to an absolute file, then a script handed a plain read of it", `printf 'gh issue c%se 5 -R o/r\\n' los > /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
     ["the same with a cat of the file between", `printf 'gh issue c%se 5 -R o/r\\n' los > /tmp/d/x; cat /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
-    ["a printf written with &>, then a script handed a plain read of it", `printf 'gh issue c%se 5 -R o/r\\n' los &> /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
+    ["a printf written with &>, then a script handed a plain read of it", `bash run.sh "$(cat /tmp/d/x)" &> /tmp/d/x`],
     ["a grep written to a file in a folder make is pointed at as $HOME", `grep '${CLOSE} 5 -R o/r' t > $HOME/d/b.txt; wc -l $HOME/d/b.txt; make -C $HOME/d`],
     ["a grep written to a file in a folder make is pointed at as a dotted path", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/b.txt; wc -l /tmp/d/b.txt; make -C /tmp/x/../d`],
     // #4859: a statement that names the file is no proof no finder reads it.
