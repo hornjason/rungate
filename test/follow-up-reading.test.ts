@@ -404,11 +404,11 @@ describe("8: a bad argument exits 2 and reads nothing", () => {
 
 describe("9: the rules hash", () => {
   test("is printed, and differs from fleetglass RULES_V at d896989c since #4888", () => {
-    expect(RULES_V).toBe("e9e84738");
+    expect(RULES_V).toBe("48dedd03");
     expect(FLEETGLASS_RULES_V).toBe("25c79c11");
     expect(RULES_V).not.toBe(FLEETGLASS_RULES_V);
     const r = run([], {});
-    expect(r.out[1]).toBe("classifier: fleetglass d896989c, rules hash e9e84738 (#4888: decisions-split, split-from-pr and ai-review-finding read the origin; #4898: followups and the origin read also read the Cannot be a comment: line; fleetglass #1945 fixes its copy of the first)");
+    expect(r.out[1]).toBe("classifier: fleetglass d896989c, rules hash 48dedd03 (#4888: decisions-split, split-from-pr and ai-review-finding read the origin; #4898: followups and the origin read also read the Cannot be a comment: line; fleetglass #1945 fixes its copy of the first)");
   });
 
   test("changing one rule's pattern changes it", () => {
@@ -416,10 +416,10 @@ describe("9: the rules hash", () => {
     const was = rule.label;
     try {
       rule.label = /^(retro-lever|follow-through|retro|lever|extra)$/i;
-      expect(rulesVersion()).not.toBe("e9e84738");
+      expect(rulesVersion()).not.toBe("48dedd03");
     } finally {
       rule.label = was;
     }
-    expect(rulesVersion()).toBe("e9e84738");
+    expect(rulesVersion()).toBe("48dedd03");
   });
 });

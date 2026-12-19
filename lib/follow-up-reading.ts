@@ -235,7 +235,7 @@ export function classify(i: Issue, owners: readonly string[]): { bucket: Bucket;
  */
 export function rulesVersion(): string {
   const text = JSON.stringify(RULES.map(r => [r.b, r.id, String(r.t), String(r.body), String(r.lead), String(r.label), String(r.fn)]))
-    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify, namesOrigin, readOrigin, cannotLine, lineHits, SPLIT_SHAPES, FOLLOWUPS_SHAPES, LINE_SHAPES].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
+    + [FLEET_MARK, TWIN, SOURCE_LINE, hits, ownerOf, ownerAliases, sourceOf, classify, namesOrigin, readOrigin, CANNOT_LINE, cannotLine, lineHits, SPLIT_SHAPES, FOLLOWUPS_SHAPES, LINE_SHAPES].map(String).join("\n") + JSON.stringify(SOURCE_ALIASES);
   let h = 0x811c9dc5;
   for (let k = 0; k < text.length; k++) h = Math.imul(h ^ text.charCodeAt(k), 0x01000193) >>> 0;
   return h.toString(16);
@@ -307,14 +307,18 @@ const FOLLOWUPS_SHAPES: readonly RegExp[] = [
   /\bWhere it comes from: (PR\s*)#(\d+)/gi,
 ];
 
-/** `Follow-ups` as the origin line writes it (backticks and `## ` allowed), unless "list other" or "name other" follows (the denial asaCommandCenter #3043 wrote). */
-const LINE_FU = String.raw`\`?#*\s*Follow-ups?\b(?!\s+(?:list|lists|name|names)\s+other\b)`;
+/** An issue's `Cannot be a comment:` line (read by `cannotLine`). */
+const CANNOT_LINE = /^.*Cannot be a comment:.*$/m;
+
+/** `Follow-ups` as the origin line writes it (backticks and `## ` allowed), unless "list other" or "name other" follows (a denial an earlier consumer card wrote). */
+const FU_TAIL = String.raw`\b(?!\s+(?:list|lists|name|names)\s+other\b)`;
+const LINE_FU = String.raw`\`?#*\s*Follow-ups${FU_TAIL}`;
 /**
  * The shapes of a runway card's `Cannot be a comment:` line (#4898), read on that line only and as a whole, never one
  * sentence at a time. The first names its pull request (`PR #N's … Follow-ups`); the rest take the nearest `PR #N` before them.
  */
 const LINE_SHAPES: readonly RegExp[] = [
-  new RegExp(String.raw`\b(PR\s*)#(\d+)(?: \(#\d+\))?'s (?:(?:own|first) )?${LINE_FU}`, "gi"),
+  new RegExp(String.raw`\b(PR\s*)#(\d+)(?: \(#\d+\))?'s (?:(?:own|first) )?\`?#*\s*Follow-ups?${FU_TAIL}`, "gi"),
   new RegExp(String.raw`\b(?:its|(?:the|that) PR's) (?:own )?${LINE_FU}`, "gi"),
   new RegExp(String.raw`\bunder (?:its |the )?(?:(?:own|first) )?${LINE_FU}`, "gi"),
   /\bas a follow-up\b/gi,
@@ -372,8 +376,6 @@ export interface OriginRead {
   readonly pr: number | null;
 }
 
-/** An issue's `Cannot be a comment:` line, or null. */
-const CANNOT_LINE = /^.*Cannot be a comment:.*$/m;
 /** The line's first 2,000 characters, or null: what `readOrigin` and the `followups` rule read. */
 function cannotLine(body: string): string | null {
   return CANNOT_LINE.exec(body)?.[0].slice(0, 2000) ?? null;

@@ -87,6 +87,16 @@ describe("3: guards", () => {
     const t2 = line("The code is merged and no open pull request names it.", "Evidence: PR #" + P + " lists it as a follow-up in its Follow-ups.");
     expect(readOrigin({ title: "a gap", body: t2 }).kind).toBe("misread");
   });
+  test("a shape inside the lead, with a line that names none, stays put (the rule reads the line only)", () => {
+    const t = line("The code is merged and no open pull request names it.", `PR #${P} is merged and its Follow-ups name this gap.`);
+    expect(read(t).rule).not.toBe("Review:followups");
+  });
+  test("the singular follow-up is no shape for its / under (the issue names the plural)", () => {
+    for (const l of [`PR #${P} is open; its follow-up is #${B + 9}.`, `PR #${P} is open. The cost is under follow-up review.`]) {
+      expect(read(line(l)).bucket).not.toBe(REVIEW_BUCKET);
+      expect(readOrigin({ title: "a gap", body: line(l) }).kind).toBe("misread");
+    }
+  });
   test("split from PR #N stays split", () => {
     const t = line(`This card is split from PR #${P}, whose Follow-ups name this gap.`);
     expect(readOrigin({ title: "a gap", body: t })).toEqual({ kind: "split", pr: P });
