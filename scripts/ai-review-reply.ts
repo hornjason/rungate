@@ -194,6 +194,70 @@ function mergedAmong(repo: string, prs: number[]): { merged: Set<number> } | { r
   return { merged };
 }
 
+/** What `notesLinesRecoverable` reads from GitHub; a test passes its own. `null` is "could not read", never "none". */
+export interface NoteReaders {
+  rows(repo: string, pr: number): ReviewCommentRow[] | null;
+  merged(repo: string, pr: number): boolean | null;
+}
+
+const ghNoteReaders: NoteReaders = {
+  rows(repo, pr) {
+    const read = gh(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/comments?per_page=100`]);
+    if (read.status !== 0) return null;
+    try {
+      const pages: unknown = JSON.parse(read.stdout);
+      return Array.isArray(pages) ? ((pages as unknown[]).flat() as ReviewCommentRow[]) : null;
+    } catch {
+      return null;
+    }
+  },
+  merged(repo, pr) {
+    const m = mergedAmong(repo, [pr]);
+    return "merged" in m ? m.merged.has(pr) : null;
+  },
+};
+
+/**
+ * #4862: whether every line in `lines` is one `--sync-notes --pr <n>` writes back from a merged PR's Noted reply, so a
+ * worktree holding only those lines loses no record when it is removed. Lines are matched as `listedCount` matches
+ * them: by PR and reason, whatever place they name, and two lines of one reason need two replies. A line that is not
+ * a notes line, a PR not merged, a reading that failed (UNMEASURED) and an empty list are all `false`: the tree stays.
+ */
+export function notesLinesRecoverable(repo: string, trusted: readonly string[], lines: readonly string[], readers: NoteReaders = ghNoteReaders): boolean {
+  if (lines.length === 0) return false;
+  const wanted = new Map<number, Map<string, number>>();
+  for (const l of lines) {
+    const m = /^- PR #(\d+) /.exec(l);
+    const cut = l.indexOf(" — ");
+    if (m === null || cut < 0) return false;
+    const bySentence = wanted.get(Number(m[1])) ?? new Map<string, number>();
+    const sentence = l.slice(cut + 3);
+    bySentence.set(sentence, (bySentence.get(sentence) ?? 0) + 1);
+    wanted.set(Number(m[1]), bySentence);
+  }
+  for (const [pr, bySentence] of wanted) {
+    if (readers.merged(repo, pr) !== true) return false;
+    const rows = readers.rows(repo, pr);
+    if (rows === null) return false;
+    const have = new Map<string, number>();
+    for (const n of notedRows(rows, trusted)) if (n.pr === pr) have.set(n.sentence, (have.get(n.sentence) ?? 0) + 1);
+    for (const [sentence, count] of bySentence) if ((have.get(sentence) ?? 0) < count) return false;
+  }
+  return true;
+}
+
+/**
+ * #4862: `notesLinesRecoverable` for the checkout at `root`: its repository from its `origin`, whose Noted replies to
+ * trust from its owner and its configured pipeline account. Anything it cannot read is `false`.
+ */
+export function notesRecoverableAt(root: string, lines: readonly string[]): boolean {
+  const url = spawnSync("git", ["-C", root, "remote", "get-url", "origin"], { encoding: "utf8" });
+  const repo = url.status === 0 ? remoteRepoOf(url.stdout) : null;
+  const pipeline = readPipelineAccount(root);
+  if (repo === null || pipeline === null) return false;
+  return notesLinesRecoverable(repo, [repo.split("/")[0]!, pipeline], lines);
+}
+
 /** #4832: `--sync-notes`, see the header. Exits non-zero when a reading failed: a list not rebuilt is UNMEASURED, not complete. */
 function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
   const at = checkoutOf(args.repo);

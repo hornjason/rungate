@@ -134,6 +134,50 @@ export interface CleanupOptions {
    * passes `removeOrphans: true`. `hooks/StaleTTLCleanup.hook.ts` does not.
    */
   removeOrphans?: boolean;
+  /**
+   * #4862: says whether every line in `lines`, added to `docs/review-notes.md` and nothing else changed in the
+   * worktree, is one `ai-review-reply --sync-notes` writes back from a merged PR's Noted reply. True lets the
+   * tree go through the remaining checks instead of being kept for that change. Default: read GitHub.
+   */
+  noteRecovery?: (lines: string[], projectRoot: string) => boolean | Promise<boolean>;
+}
+
+const REVIEW_NOTES_FILE = "docs/review-notes.md";
+
+async function defaultNoteRecovery(lines: string[], projectRoot: string): Promise<boolean> {
+  const { notesRecoverableAt } = await import("../scripts/ai-review-reply");
+  return notesRecoverableAt(projectRoot, lines);
+}
+
+/**
+ * #4862: the lines added to the notes list when that is the worktree's ONLY uncommitted change and it only adds
+ * lines (a tracked list appended to, or one the reply created); otherwise null. A deleted or edited line, a staged
+ * change, a blank added line, another file and a git failure are all null: the tree stays.
+ */
+export function addedNotesLines(worktreePath: string): string[] | null {
+  const st = cleanupGit(["status", "--porcelain", "--untracked-files=all"], worktreePath, 5000);
+  if (st.status !== 0) return null;
+  const rows = st.stdout.split("\n").filter(r => r !== "");
+  if (rows.length !== 1) return null;
+  const row = rows[0]!;
+  let added: string[];
+  if (row === `?? ${REVIEW_NOTES_FILE}`) {
+    try {
+      added = readFileSync(join(worktreePath, REVIEW_NOTES_FILE), "utf-8").split("\n");
+    } catch {
+      return null;
+    }
+    if (added[added.length - 1] === "") added.pop();
+  } else if (row === ` M ${REVIEW_NOTES_FILE}`) {
+    const diff = cleanupGit(["diff", "-U0", "--no-color", "--", REVIEW_NOTES_FILE], worktreePath, 5000);
+    if (diff.status !== 0) return null;
+    const body = diff.stdout.split("\n").filter(l => !/^(diff |index |--- |\+\+\+ |@@ |\\ )/.test(l));
+    if (body.some(l => l.startsWith("-"))) return null;
+    added = body.filter(l => l.startsWith("+")).map(l => l.slice(1));
+  } else {
+    return null;
+  }
+  return added.length > 0 && added.every(l => l.trim() !== "") ? added : null;
 }
 
 /**
@@ -500,9 +544,22 @@ export async function cleanupWorktrees(opts: CleanupOptions): Promise<CleanupRes
     }
 
     if (statusCheck.stdout.trim() !== "") {
-      // Has uncommitted changes — keep it
-      result.kept.push(`${entry} (uncommitted changes)`);
-      continue;
+      // #4862: the one dirty state that is not work: notes lines a Noted reply on the merged PR rewrites. Every
+      // other change keeps the tree, as before.
+      const added = addedNotesLines(worktreePath);
+      let recoverable = false;
+      if (added !== null) {
+        try {
+          recoverable = await (opts.noteRecovery ?? defaultNoteRecovery)(added, projectRoot);
+        } catch {
+          recoverable = false; // a reading that threw is UNMEASURED, so the tree stays
+        }
+      }
+      if (!recoverable) {
+        // Has uncommitted changes — keep it
+        result.kept.push(`${entry} (uncommitted changes)`);
+        continue;
+      }
     }
 
     // Get branch name
