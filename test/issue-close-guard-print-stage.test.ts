@@ -76,7 +76,13 @@ describe("#4945: a print fed to a runner stays ambiguous", () => {
     ["a script argument that decodes into a shell, then an echo", `bash ssh-run.sh host 'echo bHM= | base64 -d | sh' && echo ok`],
     ["an env sh -c whose print is piped to a shell", `env sh -c 'echo ls' | sh`],
     ["an env sh -c whose print is written to a file the line runs", `env sh -c 'echo ls' > x.sh; bash x.sh`],
-    ["a cat heredoc body opening with an expansion, no close word", `A=ls; cat > f <<EOF\n$A -la\nEOF\necho hi; bash f`],
+    ["an xargs sh -c whose print is piped to tee, then the file run", `ls | xargs -I{} sh -c 'printf "%s issue close %s\\n" gh 5 | tee o.sh'; bash o.sh`],
+    ["an env sh -c whose print is piped to tee, then the file run", `env sh -c 'printf "%s issue close %s\\n" gh 5 | tee o.sh'; bash o.sh`],
+    ["a non-cat stage opening a heredoc into a shell", `echo ls; sh <<EOF\n# c\nEOF`],
+    ["a heredoc body that prints to a file, then the file run", `cat > f <<EOF\necho ls > o.sh\nEOF\nbash f; bash o.sh`],
+    ["a heredoc body that runs a file a print wrote", `echo ls > o.sh; cat > f <<EOF\nbash o.sh\nEOF\n./f`],
+    ["a second heredoc on the line", `printf ls | cat <<A; cat > f <<EOF\n# c\nEOF\nA`],
+    ["a cat heredoc body opening with an expansion, no close word",`A=ls; cat > f <<EOF\n$A -la\nEOF\necho hi; bash f`],
   ])("runsBuiltText: %s", (_label, line) => {
     expect(runsBuiltText(line)).toBe(true);
   });

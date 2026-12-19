@@ -1733,7 +1733,7 @@ function withoutDataArguments(raw: string): string {
     const j = words.findIndex((w, k) => k >= at && !w.meta && !w.quoted && SCRIPT_SHELLS.has(baseOf(w)) && words[k + 1]?.text === "-c" && !words[k + 1].quoted);
     if (j < 0 || words.length !== j + 3 || !words[j + 2].quoted) return false;
     const script = words[j + 2].text;
-    if (script === "" || !s.text.includes(`'${script}'`) || /[<>`]|\$\(/.test(script) || runsBuiltText(script)) return false;
+    if (script === "" || !s.text.includes(`'${script}'`) || /[<>`|]|\$\(/.test(script) || runsBuiltText(script)) return false;
     return s.text.replace(`'${script}'`, "''");
   });
 }
