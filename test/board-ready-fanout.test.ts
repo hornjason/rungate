@@ -678,7 +678,7 @@ describe("BR-17..BR-20: UNMEASURED never moves, and the reads do not truncate", 
     expect(assignedArm, "unquoted $ISSUE word-splits into flags").not.toMatch(
       /--moving-issue \$ISSUE/,
     );
-    const otherArm = /\n\s*top-up \| unassigned \| opened \| reopened \| milestoned \| demilestoned \| labeled \| unlabeled\)\n([\s\S]*?);;/.exec(yml)?.[1];
+    const otherArm = /\n\s*top-up \| unassigned \| opened \| reopened \| milestoned \| demilestoned \| labeled \| unlabeled \| edited\)\n([\s\S]*?);;/.exec(yml)?.[1];
     expect(otherArm, "no combined arm for the non-relaning modes").toBeDefined();
     expect(otherArm, "a mode board-flow does not relane must not name a mover").not.toContain(
       "--moving-issue",
@@ -1771,7 +1771,7 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
   });
 
   test("BR-88: the `edited` mode reads the whole board, like the other issue events", () => {
-    expect(ymlLive).toMatch(/^\s{10,}top-up \| [^\n]*\bedited\b[^\n]*\)$/m);
+    expect(ymlLive).toMatch(/^ {12}top-up \| [^\n]*\bedited\b[^\n]*\)$/m);
   });
 
   // ai-review round 1 of #1846, and it was right. Occupancy is read ONCE per
@@ -3385,7 +3385,10 @@ describe("SC-2741: a milestone created, edited or deleted refills Ready", () => 
     expect(live).toContain("format('milestone-{0}', github.event.action)");
     expect(live).toMatch(/WRITE:[^\n]*github\.event_name == 'milestone'/);
     // CONTROL: the unprefixed action is not an arm, so a step that forgot the
-    // prefix refuses instead of quietly topping up.
-    expect(fill("edited").code).toBe(1);
+    // prefix refuses instead of quietly topping up. `edited` is an issue arm
+    // since #4878, so `deleted` carries this control; `edited` carries the
+    // reason for the prefix: unprefixed, a milestone's would reach that arm.
+    expect(fill("deleted").code).toBe(1);
+    expect(fill("edited").code).toBe(0);
   });
 });
