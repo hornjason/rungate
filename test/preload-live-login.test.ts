@@ -32,6 +32,7 @@ test("probe reaches gh", () => {
   console.log("KEYCHAIN_VISIBLE:" + existsSync(join(process.env.HOME ?? "", "Library", "Keychains", "marker")));
   console.log("GH_HOSTS_VISIBLE:" + existsSync(join(process.env.GH_CONFIG_DIR ?? process.env.HOME + "/.config/gh", "hosts.yml")));
   console.log("TOKEN_SEEN:" + (process.env.GH_TOKEN ?? ""));
+  console.log("ALL_TOKENS_SEEN:[" + ["GH_TOKEN", "GITHUB_TOKEN", "GH_ENTERPRISE_TOKEN"].map(v => process.env[v] ?? "").join("|") + "]");
 });
 `;
 
@@ -103,9 +104,10 @@ describe("test/preload-live-login.ts", () => {
   });
 
   test("a token off Actions is refused too, and the run's environment no longer holds it", () => {
-    const r = runProbe("token-local", { preload: true, env: { GH_TOKEN: "x" } });
+    const r = runProbe("token-local", { preload: true, env: { GH_TOKEN: "x", GITHUB_TOKEN: "y", GH_ENTERPRISE_TOKEN: "z" } });
     expect(r.out).toContain(REFUSED);
     expect(r.out).toContain("TOKEN_SEEN:\n");
+    expect(r.out).toContain("ALL_TOKENS_SEEN:[||]");
     expect(r.out).not.toContain("TOKEN:x");
     expect(r.code).not.toBe(0);
   });

@@ -61,7 +61,7 @@ fi
     : "";
   return `#!/bin/sh
 ${pass}file=$(cat ${q(join(dir, "current"))} 2>/dev/null)
-printf '%s\\t%s\\t%s\\n' "$file" "$PWD" "$*" >> ${q(join(dir, "calls.tsv"))}
+printf '%s\\t%s\\t%s\\n' "$file" "$PWD" "$(printf %s "$*" | tr '\\n' ' ')" >> ${q(join(dir, "calls.tsv"))}
 echo "${REFUSED_PREFIX}: a test ran gh with no token, which answers from the operator's login; put a stub gh first on PATH or run bun run test:live" >&2
 exit ${GUARD_EXIT}
 `;
@@ -114,7 +114,8 @@ function install(): void {
   writeFileSync(gh, guardScript(guardDir, onActions));
   chmodSync(gh, 0o755);
   writeFileSync(join(guardDir, "current"), "");
-  const original = process.env[ORIG_PATH_ENV] ?? process.env.PATH ?? "";
+  // A scrubbed nested env can keep an outer guard on PATH and lose the marker: never record a guard folder as the real PATH, or the guard would exec itself.
+  const original = process.env[ORIG_PATH_ENV] ?? (process.env.PATH ?? "").split(":").filter(p => !/\/rg-live-login-[^\/]+\/guard$/.test(p)).join(":");
   process.env[ORIG_PATH_ENV] = original;
   process.env.PATH = `${guardDir}:${process.env.PATH ?? ""}`;
 
