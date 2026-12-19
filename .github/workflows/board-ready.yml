@@ -1,4 +1,4 @@
-# generated-sha: e1c406c16ae13e58
+# generated-sha: 132df82a661ba1f9
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Keeps the board's Ready lane full from the events the repository already
@@ -46,9 +46,6 @@ concurrency:
 
 jobs:
   move-freed-issues-to-ready:
-    # #4878: `edited` starts a run only when the body changed; a title-only edit starts none.
-    # Every other event, `workflow_dispatch` and `milestone` included, runs as before.
-    if: github.event_name != 'issues' || github.event.action != 'edited' || github.event.changes.body
     runs-on: "ubuntu-24.04"
     steps:
       # Before any checkout: an untrusted trigger is refused with only gh.

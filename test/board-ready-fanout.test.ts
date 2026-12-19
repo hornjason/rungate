@@ -1733,37 +1733,22 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
     ).toEqual([]);
   });
 
-  // #4878: a card whose body edit frees it for Ready got no run, because
-  // `edited` was no trigger. It is one now, but only for an edit that changed
-  // the body: a title-only edit starts no run. The condition is read from the
-  // committed workflow and EXECUTED, not matched as text.
+  // #4878, as amended by the Decisions ruling (issuecomment-7860869153): a card
+  // whose body edit frees it for Ready got no run, because `edited` was no
+  // trigger. It is one now and EVERY edit, title or body, runs the top-up arm.
+  // A job-level `if:` that skipped a title-only edit would still take the
+  // workflow-level concurrency group's pending place and drop a trusted run.
   const issuesTypes = (/types:\s*\[([^\]]*)\]/.exec(ymlLive)?.[1] ?? "")
     .split(",").map(s => s.trim().replace(/['"]/g, "")).filter(s => s !== "");
-  const jobIf = /^  [a-z][\w-]*:\n(?:    (?!if:)[^\n]*\n)*?    if: (.+)$/m.exec(ymlLive)?.[1];
-  const runs = (ctx: Record<string, unknown>) => {
-    expect(jobIf, "no job-level `if:` found — this row would pass vacuously").toBeTruthy();
-    // Actions reads a missing property as null; `?.` is the same reading in JS.
-    const js = (jobIf ?? "false").replace(/\bgithub\b/g, "g").replace(/\$\{\{|\}\}/g, "")
-      .replace(/(\w)\.(?=[a-z_])/g, "$1?.");
-    return Boolean(new Function("g", `return (${js});`)(ctx));
-  };
+  const jobBlock = /^jobs:\n {2}[a-z][\w-]*:\n((?:(?: {4}[^\n]*)?\n)*?)(?: {4}steps:)/m.exec(ymlLive)?.[1];
 
   test("BR-85: the issues trigger includes `edited`", () => {
     expect(issuesTypes).toContain("edited");
   });
 
-  test("BR-86: an `edited` event runs only when the body changed; every other event runs", () => {
-    const issues = (action: string, changes?: Record<string, unknown>) =>
-      ({ event_name: "issues", event: { action, changes } });
-    expect(runs(issues("edited", { body: { from: "old" } })), "a body edit must start a run").toBe(true);
-    expect(runs(issues("edited", { body: { from: "" } })), "a body that was empty before is still a body edit").toBe(true);
-    expect(runs(issues("edited", { title: { from: "old" } })), "a title-only edit must start no run").toBe(false);
-    expect(runs(issues("edited", undefined)), "an edit with no changes payload must start no run").toBe(false);
-    for (const t of issuesTypes.filter(t => t !== "edited")) {
-      expect(runs(issues(t)), `${t} must run unchanged`).toBe(true);
-    }
-    expect(runs({ event_name: "workflow_dispatch", event: {} })).toBe(true);
-    expect(runs({ event_name: "milestone", event: { action: "edited" } })).toBe(true);
+  test("BR-86: no job-level `if:` skips an event, so a title-only edit is a top-up run, not a skipped one", () => {
+    expect(jobBlock, "the job header was not found — this row would pass vacuously").toContain("runs-on:");
+    expect(jobBlock).not.toMatch(/^ {4}if:/m);
   });
 
   test("BR-87: edits arriving together queue and never cancel a run mid-write", () => {

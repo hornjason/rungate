@@ -237,9 +237,6 @@ concurrency:
 
 jobs:
   ${BOARD_READY_JOB}:
-    # #4878: \`edited\` starts a run only when the body changed; a title-only edit starts none.
-    # Every other event, \`workflow_dispatch\` and \`milestone\` included, runs as before.
-    if: github.event_name != 'issues' || github.event.action != 'edited' || github.event.changes.body
     runs-on: ${opts.runsOn}
     steps:
       # Before any checkout: an untrusted trigger is refused with only gh.
