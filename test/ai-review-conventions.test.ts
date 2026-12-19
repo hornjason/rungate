@@ -1208,7 +1208,7 @@ describe("#4930: the prompt asks for the whole class in the round that first see
 
   test("C-3: it asks for every reader of a changed value", () => {
     const s = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
-    expect(s).toMatch(/a value the diff changes is read elsewhere, name every reader of it/i);
+    expect(s).toMatch(/a value the diff changes is read elsewhere, name every reader of it in that finding, each with its file and line/i);
   });
 
   test("C-4: it changes no severity", () => {

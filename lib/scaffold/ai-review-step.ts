@@ -2801,7 +2801,7 @@ code that reads text or source (a parser, a regex or token reader, a census)
 and you find one input it misreads, name in that same finding every other
 input shape its callers can pass that it misreads too, not only the first.
 When a finding says a value the diff changes is read elsewhere, name every
-reader of it there, each with its file and line. This changes no severity.`;
+reader of it in that finding, each with its file and line. This changes no severity.`;
 
 /** The reviewer read the intent file before it concluded. */
 export const AI_REVIEW_INTENT_TITLE = "AI review intent read";
