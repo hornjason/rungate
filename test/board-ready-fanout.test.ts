@@ -1805,7 +1805,7 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
       expect(fill, `${what}: the fill job must hold the group`).toMatch(/^ {4}concurrency:\n/m);
       expect(fill, `${what}: the fill job must wait for the gate`).toContain(`needs: ${BOARD_READY_GATE_JOB}`);
       expect(fill).toContain(`if: needs.${BOARD_READY_GATE_JOB}.outputs.trusted == 'true'`);
-      expect((text.match(/^\s*concurrency:/gm) ?? []).length, `${what}: the group is in one place`).toBe(1);
+      expect(text.split("\n").filter(l => l.trimStart().startsWith("concurrency:")).length, `${what}: the group is in one place`).toBe(1);
     }
     expect(renderedGate).toContain("trusted: ${{ steps.gate.outputs.trusted }}");
     expect(renderedFill).toContain(`group: ${BOARD_READY_CONCURRENCY_GROUP}`);
@@ -1870,7 +1870,7 @@ describe("BR-47..BR-52: an issue that was never blocked reaches Ready", () => {
       version: "9.9.9",
     });
     const merged = mergeManagedWorkflow(consumerCopy, generated);
-    expect((merged.match(/^\s*concurrency:/gm) ?? []).length, "the group is in two places").toBe(1);
+    expect(merged.split("\n").filter(l => l.trimStart().startsWith("concurrency:")).length, "the group is in two places").toBe(1);
     expect(merged).not.toMatch(/^concurrency:/m);
     expect(merged).toMatch(/^ {4}concurrency:\n/m);
     // The write must not refuse over the lines the merge withdrew.
