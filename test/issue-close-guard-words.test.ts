@@ -1269,6 +1269,17 @@ describe("#4810: a command that runs no close reads none", () => {
     ["a grep written to a file, run by xargs fed from find", `grep '${CLOSE} 5 -R o/r' t > r.sh; find . -type f | xargs sh`],
     ["a grep written to a file, run by parallel fed from ls", `grep '${CLOSE} 5 -R o/r' t > r.sh; ls | parallel sh`],
     ["a grep written to a Makefile, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; make`],
+    // #4859: a script argument that reads a file this line wrote is not data.
+    ["a printf written to an absolute file, then a script handed a plain read of it", `printf 'gh issue c%se 5 -R o/r\\n' los > /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
+    ["the same with a cat of the file between", `printf 'gh issue c%se 5 -R o/r\\n' los > /tmp/d/x; cat /tmp/d/x; bash run.sh "$(cat /tmp/d/x)"`],
+    ["a printf written with &>, then a script handed a plain read of it", `bash run.sh "$(cat /tmp/d/x)" &> /tmp/d/x`],
+    ["a grep written to a file in a folder make is pointed at as $HOME", `grep '${CLOSE} 5 -R o/r' t > $HOME/d/b.txt; wc -l $HOME/d/b.txt; make -C $HOME/d`],
+    ["a grep written to a file in a folder make is pointed at as a dotted path", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/b.txt; wc -l /tmp/d/b.txt; make -C /tmp/x/../d`],
+    // #4859: a statement that names the file is no proof no finder reads it.
+    ["a grep written to a Makefile, read by cat, then make", `grep '${CLOSE} 5 -R o/r' t > Makefile; cat Makefile; make`],
+    ["a grep written to an absolute Makefile, read by cat, then make", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/Makefile; cat /tmp/d/Makefile; make -C /tmp/d`],
+    ["a grep written to a bashrc, read by cat, then a shell that reads it", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.bashrc; cat /tmp/h/.bashrc; HOME=/tmp/h bash -ic true`],
+    ["a grep written to a file in a folder make is pointed at", `grep '${CLOSE} 5 -R o/r' t > /tmp/d/b.txt; wc -l /tmp/d/b.txt; make -C /tmp/d`],
     ["a grep written to a bashrc, read by an interactive bash", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.bashrc; HOME=/tmp/h bash -ic true`],
     ["a grep written to a profile, read by a login shell", `grep '${CLOSE} 5 -R o/r' t > /tmp/h/.profile; HOME=/tmp/h sh -l`],
     ["a grep written to a justfile, then just", `grep '${CLOSE} 5 -R o/r' t > justfile; just`],
@@ -1299,6 +1310,8 @@ describe("#4810: a command that runs no close reads none", () => {
 describe("#4821: a print no shell reads, a group written to a file, and a substitution in a print, close nothing", () => {
   const home = "~/.rungate/coord";
   test.each([
+    ["P: a script file with a substitution as its argument", `bash ${home}/tmp/post-as-bot.sh hornjason/agent-workbench "$(cat ${home}/line-log)" ${home}/tmp/body.md`],
+    ["T: an in-place perl whose replacement text holds echo", `perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && bash x.sh`],
     ["Q: an echo to the terminal in a polling loop", `while true; do s=$(gh api repos/hornjason/fleetglass/issues/1703 --jq .state); if [ "$s" = "closed" ]; then echo "1703 closed at $(date -u +%H:%MZ)"; break; fi; sleep 900; done`],
     ["U: groups and a loop that print into files, then wc", `cd /tmp/x && { cat h.md; cat t.md; printf '\\n\\n<!-- fleet-agent: x -->\\n'; } > post.md; for i in 1 2 3; do { printf 'part %s of 3\\n\\n' "$i"; cat p-$i.md; } > post-$i.md; done; wc -c post-*.md`],
     ["W: an echo of a substitution in a loop over script paths", `for b in coordinator/mutation-battery.sh scripts/health/mutation-battery.sh; do echo "$b: $(bash $b --dead-only | tail -1)"; done`],
@@ -1334,12 +1347,15 @@ describe("#4821: a print no shell reads, a group written to a file, and a substi
     ["a built close written to ~/.profile, then a login bash", `printf 'gh issue c%se 5\\n' los > ~/.profile; bash --login other.sh`],
     // Review round 1 (ai-review): a perl program that is no plain s/// may print a built close; a script argument may spell a close by expansion.
     ["an in-place perl that prints a close built from chr codes, then bash", `perl -i -pe 'print join("", map { chr } 103,104,32,105,115,115,117,101,32,99,108,111,115,101,32,53,10)' x.sh; bash x.sh`],
-    // Review round 2: an in-place perl writes its replacement into a file the guard cannot see, so no perl literal is blanked (row T is split out).
-    ["T: an in-place perl whose replacement text holds echo", `perl -0pi -e 's/echo "keep"/echo "closed-pr"/' x.sh && bash x.sh`],
     ["a perl replacement built from quote-split words, then bash", `echo ok; perl -i -pe 's/^/g""h i""ssue c""lose 5/' x.sh; bash x.sh`],
     ["a perl replacement holding bash after a print, then run", `printf 'gh iss%s close 5"\\n' ue > x.sh; perl -i -pe 's/^/bash -c "/' x.sh; chmod +x x.sh; ./x.sh`],
     ["a built close in ~/.bashrc, a harmless reader, then bash -i", `printf 'gh issue c%se 5\\n' los > ~/.bashrc; cat ~/.bashrc; bash -i`],
     ["a script argument that spells a close by expansion", `V=close; bash run.sh "gh issue $V 5"`],
+    // #4859: a script argument is data only when it builds no text; the script may eval it.
+    ["a script argument built by a printf substitution", `bash ./run.sh "$(printf 'g%s i%ss close 5' h su)"`],
+    ["a script argument built from exported pieces", `bash post.sh "$G iss$E close 5"`],
+    ["a script argument that is a nested expansion head", `bash post.sh "$(g\${X}h is\${Y}sue close 5)"`],
+    ["an in-place perl with an e flag", `perl -i -pe 's/^/echo hi/e' x.sh; bash x.sh`],
     // Round 5 (:1146): an escaped dollar before a quote is no ANSI-C string, so its backslash-quote ends the quote.
     ["an escaped dollar then a quote that is not ANSI-C, then a built close piped to sh", String.raw`echo \$'a\'; printf 'gh issue c%se 5' los | sh; echo '`],
     // Round 3 (:1162): an escaped quote inside an ANSI-C string; main refuses these too, so this PR opens no gap.
