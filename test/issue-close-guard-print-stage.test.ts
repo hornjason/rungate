@@ -188,3 +188,37 @@ describe("#5017: a printed note that only holds the letters of a close runs noth
     expect(runsBuiltText(line)).toBe(true);
   });
 });
+
+describe("#5017: the ordered reading holds past a few pieces", () => {
+  const NOTE = `'Not filed yet: the card' 'filed as rungate'`;
+  test.each([
+    ["four columns, so escapes and arguments make eight pieces", `printf '%s\\t%s\\t%s\\t%s\\n' ${NOTE} x y > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
+    ["two tsv writes, then the script", `printf '%s\\t%s\\n' ${NOTE} > /tmp/a.tsv; printf '%s\\t%s\\n' ${NOTE} > /tmp/b.tsv; bash /tmp/s.sh /tmp/a.tsv /tmp/b.tsv`],
+    ["an echo -e note", `echo -e 'Not filed yet:\\tthe card\\nfiled as rungate' > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["arguments in the reverse of the order that spells it, a %5s directive", `printf '%5s %s' 'issue close' gh > /tmp/f; bash run.sh /tmp/f`],
+    ["the spelled close behind four columns of notes", `printf '%s\\t%s\\t%s\\t%s\\n' 'Not filed yet' x 'gh issue' 'close 5' > /tmp/f; bash run.sh /tmp/f`],
+    ["a spelled close among thirteen pieces, read as a bag", `printf '%s %s %s %s %s %s %s %s %s %s %s %s %s' g h i s s u e c l o s e q > /tmp/f; bash run.sh /tmp/f`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a printf piped into bash", `printf '%s\\t%s\\n' ${NOTE} | bash`],
+    ["a printf in bash -c \"$(…)\"", `bash -c "$(printf '%s\\t%s\\n' ${NOTE})"`],
+  ])("%s is blocked by the hook's reading, not only by runsBuiltText", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test("twelve long pieces read in well under a second", () => {
+    const long = "x".repeat(5000);
+    const line = `printf '${Array.from({ length: 12 }, () => "%s").join(" ")}' ${Array.from({ length: 12 }, () => `'${long}h'`).join(" ")} > /tmp/f; bash run.sh /tmp/f`;
+    const t = performance.now();
+    read(line);
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
+});

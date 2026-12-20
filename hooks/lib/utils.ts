@@ -1640,26 +1640,45 @@ function printCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): b
 function printPieces(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string[] | null {
   const { words, head, at } = ctx.read(s);
   if (!head || head.meta || head.quoted || !/^(?:echo|printf|print|grep|egrep|fgrep|rg)$/.test(head.text)) return null;
-  const splits = /^(?:printf|print)$/.test(head.text);
-  return withoutRedirects(words.slice(at + 1)).flatMap(w => {
+  const isPrintf = /^(?:printf|print)$/.test(head.text);
+  const rest = withoutRedirects(words.slice(at + 1));
+  // The format is the first word that is no option (`-v name` takes the word after it): a directive in it (`%s`, `%-5.2s`, `%%`) is where an argument goes in, so its literal runs are pieces of their own.
+  let format = -1;
+  for (let k = 0; isPrintf && k < rest.length; k++) {
+    if (rest[k].text === "-v") { k++; continue; }
+    if (!rest[k].text.startsWith("-")) { format = k; break; }
+  }
+  return rest.flatMap((w, k) => {
     const text = w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ").toLowerCase();
-    // A directive (`%s`, `%-5.2s`, `%%`) is where an argument goes in: the runs on either side of it are pieces of their own.
-    return splits ? text.split(/%[-+ #0-9.*]*[a-z%]/) : [text];
+    return k === format ? text.split(/%[-+ #0-9.*]*[a-z%]/) : [text];
   });
 }
 
-/** Whether the pieces, in some order, hold the letters `ghissueclose` in sequence (more than six pieces are read as a bag of letters: a refusal, never a pass). */
+const CLOSE_LETTERS = "ghissueclose";
+
+/**
+ * Whether the pieces, in some order, hold the letters `ghissueclose` in sequence. A piece counts by the letters of that phrase it holds (`\t`, `\n`
+ * and the words of a note that have none are nothing). Taking the pieces in the order that reaches furthest is a walk over subsets of them, with
+ * what each piece advances from each position tabulated once; more than twelve pieces are read as a bag of letters: a refusal, never a pass.
+ */
 function spellsClose(pieces: string[] | null): boolean {
   if (pieces === null) return false;
-  const parts = pieces.filter(p => /[a-z]/.test(p));
-  const target = "ghissueclose";
-  if (parts.length > 6) {
+  const parts = pieces.map(p => [...p.replace(/\\[abefnrtv\\'"?]/g, "")].filter(c => CLOSE_LETTERS.includes(c)).join("")).filter(p => p !== "");
+  const n = CLOSE_LETTERS.length;
+  if (parts.length > 12) {
     const letters = parts.join("");
-    return [...new Set(target)].every(c => letters.split(c).length - 1 >= target.split(c).length - 1);
+    return [...new Set(CLOSE_LETTERS)].every(c => letters.split(c).length - 1 >= CLOSE_LETTERS.split(c).length - 1);
   }
-  const inSequence = (text: string) => { let k = 0; for (const c of text) if (c === target[k] && ++k === target.length) return true; return false; };
-  const permute = (rest: string[], text: string): boolean => inSequence(text) || rest.some((p, i) => permute([...rest.slice(0, i), ...rest.slice(i + 1)], text + p));
-  return permute(parts, "");
+  // advance[i][k]: the position in the phrase reached by a piece that starts at position k. A larger position is never worse for what follows.
+  const advance = parts.map(p => Array.from({ length: n }, (_, k0) => { let k = k0; for (const c of p) if (k < n && c === CLOSE_LETTERS[k]) k++; return k; }));
+  const best = new Array<number>(1 << parts.length).fill(0);
+  for (let mask = 1; mask < best.length; mask++) {
+    for (let i = 0; i < parts.length; i++) {
+      if (mask & (1 << i)) best[mask] = Math.max(best[mask], advance[i][best[mask & ~(1 << i)]]);
+    }
+    if (best[mask] === n) return true;
+  }
+  return false;
 }
 
 /** #4987: whether the prints that write a file, `s` among them, could spell a close between them (`echo gh issue > a; echo close 1 > b; bash run.sh a b`). */
