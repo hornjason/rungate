@@ -1787,8 +1787,10 @@ function trailingQuoted(text: string): { start: number; end: number; quote: stri
  */
 function withoutLiteralScripts(raw: string): string {
   if (!/['"]/.test(raw)) return raw;
-  return cutStatements(raw, s => {
+  return cutStatements(raw, (s, ctx) => {
     if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    // A literal may read or run a file another statement wrote (`printf x > f; bash -c 'sh f'`): that use is found by reading the literal's words, so the literal stays when any other statement writes or pipes.
+    if (ctx.all.some(o => o !== s && (o.pipeBefore || o.pipeAfter || /[<>]/.test(o.bare)))) return false;
     const lit = trailingQuoted(s.text.trimEnd());
     if (!lit) return false;
     const before = s.text.slice(0, lit.start).trim().split(/\s+/);
