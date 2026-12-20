@@ -1290,18 +1290,22 @@ export function closedIssueCounts(issue: {
  * is not a plan. Every test below is a string method or an anchored,
  * non-nested pattern, so none backtracks super-linearly.
  */
-/** A heading that is only the word (`Decomposition`, `4. Decomposition plan`): the one level-1 heading that is a section (#4985). */
-const BARE_DECOMPOSITION = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i;
+// A level-1 heading is a section when it opens on the word (`# Decomposition: the plan`, `# 4. Decomposition of X`), never when the
+// word is only inside the title (`# ADR-050: Service decomposition`). The one predicate both heading readers use (#4991).
+const STARTS_DECOMPOSITION = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition\b/i;
+const BARE_TITLE = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i;
+// The line a YAML frontmatter block closes on, or -1: no line at or above it is a heading, in either reader (#4991).
+function frontmatterEnd(lines: string[]): number {
+  if (lines[0]?.trim() !== "---") return -1;
+  const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  return close > 0 ? close : -1;
+}
 
 export function declaresADecomposition(text: string): boolean {
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
   const { roles } = readFences(lines);
   // A YAML frontmatter block is no heading: its closing `---` would make the key above it a setext heading.
-  let fmEnd = -1;
-  if (lines[0]?.trim() === "---") {
-    const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
-    if (close > 0) fmEnd = close;
-  }
+  const fmEnd = frontmatterEnd(lines);
   const prose = (i: number) => i > fmEnd && roles[i] === "prose";
   // The text of a heading line, or null. Quote marks, hashes, bold marks and a leading number go.
   // String methods and one anchored class only: no pattern here is retried from every start.
@@ -1330,8 +1334,8 @@ export function declaresADecomposition(text: string): boolean {
     while (n < t.length && (t[n] === "." || (t[n]! >= "0" && t[n]! <= "9"))) n++;
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && n < t.length && t[n] === ")") n++;
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
-    // A level-1 heading is a section only when it is the bare word (#4985, as `unreadablePlanHeader` reads it).
-    if (level1 && !BARE_DECOMPOSITION.test(t)) return null;
+    // A level-1 heading is a section only when it opens on the word (#4985, #4991, as `unreadablePlanHeader` reads it).
+    if (level1 && !BARE_TITLE.test(t)) return null;
     return t;
   };
   const headed = lines.some((l, i) => {
@@ -1436,6 +1440,8 @@ export function hasPlanTable(text: string): boolean {
  * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
  * The claim (#3827): any Markdown table under a Decomposition heading, in any
  * heading style, a level-1 heading only when it is the bare word (a longer one is a title, #4985), is read by {@link parseDecompositionPlan} or refused here.
+ * A non-bare level-1 title that opens on the word is a section only to the next ATX or
+ * setext heading (#4998); a bold-only label never closes it.
  * Under that heading every table is refused but the parser's own; anywhere
  * else a header whose first cell is Criterion and that names Outcome or Files
  * is a plan and refused. Every line goes through one normaliser (`cellsOf`):
@@ -1470,6 +1476,7 @@ export function unreadablePlanHeader(text: string): string | null {
   };
   // The shared fence reader (#2130): a quoted table is never read.
   const { roles, unclosedAt } = readFences(lines);
+  const fmEnd = frontmatterEnd(lines);
   // An unclosed fence runs to the end, so a plan-shaped line after it reads as code and would
   // pass; refuse it as `findFilesSection` does (#3813 round 12).
   if (unclosedAt !== null) {
@@ -1477,10 +1484,11 @@ export function unreadablePlanHeader(text: string): string | null {
     if (after !== undefined) return after.trim();
   }
   let section: number | null = null; // the level of the Decomposition heading we are inside
+  let sectionIsTitle = false; // the section was opened by a non-bare level-1 title (#4998)
   let parserTables = 0; // the tables the parser's own header matched so far
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
-    if (roles[i] !== "prose") continue;
+    if (roles[i] !== "prose" || i <= fmEnd) continue;
     // A quoted heading is still the author's heading: read the heading shapes through the quote strip.
     const unquote = (l: string) => l.replace(/^ {0,3}(>\s*)+/, "");
     const hl = unquote(line);
@@ -1496,14 +1504,29 @@ export function unreadablePlanHeader(text: string): string | null {
       // itself (`# Decomposition`, `# 4. Decomposition plan`) opens one at level 1, so a title that
       // merely ends in it (`# ADR-050: Service decomposition`) does not, and a bad table under the
       // bare heading is still refused rather than read as no plan.
-      const namesSection = heading.level > 1 || BARE_DECOMPOSITION.test(heading.text);
+      const namesSection = heading.level > 1 || STARTS_DECOMPOSITION.test(heading.text);
       if (/decomposition/i.test(heading.text) && namesSection) {
         // A nested heading that names Decomposition never narrows the section already open.
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
         // beneath it stays inside the section and only a `#`/`##` heading closes it.
         const opens = bold ? 2 : heading.level;
-        section = section === null ? opens : Math.min(section, opens);
-      } else if (section !== null && heading.level <= section) section = null;
+        // #4998: a non-bare level-1 title (`# Decomposition: the plan`) is a section only as far as the next
+        // heading; the bare word and every heading below level 1 keep their own reach.
+        const titleOnly = !bold && heading.level === 1 && !BARE_TITLE.test(heading.text);
+        if (section === null) {
+          section = opens;
+          sectionIsTitle = titleOnly;
+        } else if (sectionIsTitle && !titleOnly) {
+          // A real section opens inside the title's: it runs by its own level, not the title's.
+          section = opens;
+          sectionIsTitle = false;
+        } else section = Math.min(section, opens);
+      } else if (section !== null && (sectionIsTitle ? !bold : heading.level <= section)) {
+        // A title's section ends at any ATX or setext heading; a bold-only label has no level and never
+        // closes it (fails closed). Every other section ends at a heading of its own level or above.
+        section = null;
+        sectionIsTitle = false;
+      }
       continue;
     }
     if (!line.includes("|")) continue;
