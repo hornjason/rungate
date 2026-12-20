@@ -663,6 +663,53 @@ export function workflowOverrides(ci: unknown): string[] {
 
 const OVERRIDE_KEY = /^[A-Za-z_][A-Za-z0-9_.\-]*$/;
 
+/** The value of a `group:` line (or an inline `concurrency: name`), unquoted. */
+function groupValue(raw: string): string {
+  return raw.replace(/\s+#.*$/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
+}
+
+/**
+ * Group names a kept workflow-level `concurrency:` shares with a job-level
+ * group in the same file (#5013).
+ *
+ * GitHub's deadlock check fails a run at once, with no runner, when the
+ * workflow and one of its jobs name the same group. #4883 moved `board-ready`'s
+ * group from the workflow onto a job; a consumer whose
+ * `ci.workflowOverrides` keeps `concurrency` keeps its own `group: board-ready`
+ * beside it. Read from the MERGED text, so what is judged is what would land.
+ * A job group that is an expression collides when it spells the kept name as a
+ * quoted literal (`... || 'board-ready'`). Empty unless the consumer kept the
+ * key: an unkept block is withdrawn or merged by the generator, not the
+ * consumer's.
+ */
+export function keptGroupCollisions(merged: string, overrides: readonly string[]): string[] {
+  if (!overrides.includes("concurrency")) return [];
+  const lines = merged.split("\n");
+  const top = lines.findIndex(l => /^concurrency:/.test(l));
+  if (top < 0) return [];
+  let kept = groupValue(lines[top].replace(/^concurrency:/, ""));
+  if (kept === "" || kept.startsWith("#")) {
+    kept = "";
+    for (let i = top + 1; i < lines.length && (lines[i].trim() === "" || /^\s/.test(lines[i])); i++) {
+      const m = /^ {2}group:\s*(.*)$/.exec(lines[i]);
+      if (m) { kept = groupValue(m[1]); break; }
+    }
+  }
+  if (kept === "") return [];
+  const jobGroups: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const m = /^ {4}concurrency:\s*(.*)$/.exec(lines[i]);
+    if (!m) continue;
+    if (groupValue(m[1]) !== "" && !m[1].trim().startsWith("#")) jobGroups.push(groupValue(m[1]));
+    for (let j = i + 1; j < lines.length && (lines[j].trim() === "" || /^ {5,}/.test(lines[j])); j++) {
+      const g = /^ {6}group:\s*(.*)$/.exec(lines[j]);
+      if (g) { jobGroups.push(groupValue(g[1])); break; }
+    }
+  }
+  const collides = jobGroups.some(g => g === kept || g.includes(`'${kept}'`) || g.includes(`"${kept}"`));
+  return collides ? [kept] : [];
+}
+
 /*
  * There was an `overrideNoticeKeys` parser here (#915), reading the notices
  * back out of a workflow so `workflow-drift.ts` could treat them as a second
