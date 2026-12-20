@@ -1798,6 +1798,8 @@ function withoutLiteralScripts(raw: string): string {
     const n = before.length;
     const viaShell = n >= 2 && before[n - 1] === "-c" && SCRIPT_SHELLS.has(before[n - 2].split("/").pop() ?? "");
     if (!viaShell && (before[0].split("/").pop() ?? "") !== "ssh") return false;
+    // ssh runs its operand through the remote shell: a literal that is no `<shell> -c` script of its own keeps the #4964 reading (`ssh h 'echo a b sh'` stays ambiguous).
+    if (!viaShell && !/\s-c\s/.test(lit.body)) return false;
     let script = lit.body;
     if (lit.quote === '"') {
       // An unescaped `$` or backtick is an expansion the outer shell makes before the script runs.
