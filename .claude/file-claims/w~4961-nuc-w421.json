@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4961-nuc-w421",
+      "paths": [
+        "scripts/agent-test.ts",
+        "test/agent-test.test.ts"
+      ],
+      "issue": 4961
+    }
+  ]
+}
