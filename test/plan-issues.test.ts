@@ -1468,6 +1468,15 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     }
   });
 
+  test("#4991: unreadablePlanHeader refuses any table under a non-bare level-1 Decomposition heading", () => {
+    // Only the section reading refuses this table: it is plan-shaped for nobody (`Option | Cost`).
+    for (const head of ["# Decomposition: the plan", "# 4. Decomposition of the service", "Decomposition: the plan\n====================="]) {
+      const adr = ["", head, "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+      expect(unreadablePlanHeader(adr)).toBe("| Option | Cost |");
+      expect(declaresADecomposition(adr)).toBe(true);
+    }
+  });
+
   test("#4991: a level-1 title that merely ends in decomposition is still no section", () => {
     const adr = ["# ADR-050: Service decomposition", "", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
     expect(unreadablePlanHeader(adr)).toBeNull();
