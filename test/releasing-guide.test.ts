@@ -183,19 +183,21 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
   test("every step that uses the pair refuses to run when it is unset", () => {
     // A step may read the names only when it carries a `${BRANCH:?}` or
     // `${WT:?}`, so an unset pair stops it before it acts.
+    // Steps 4b, 5 and 6 read the pair inside scripts/release-step.ts (#5012), which
+    // refuses an unset BRANCH or WT before any git or gh call: test/release-step.test.ts.
     const steps = unguardedSteps(GUIDE);
-    expect(steps.guarded.length).toBeGreaterThanOrEqual(7);
+    expect(steps.guarded).toEqual(["2", "2b", "3", "4"]);
     expect(steps.unguarded).toEqual([]);
   });
 
   test("the guard can fail: a step that reads the pair with no `:?` is caught", () => {
-    const bad = GUIDE.replace(/\n {2}: "\$\{BRANCH:\?\}" "\$\{WT:\?\}"\n {2}cd "\$WT"\n(?: {2}rm -f [^\n]*\n)? {2}git diff/, '\n  cd "$WT"\n  git diff');
+    const bad = GUIDE.replace('  cd "${WT:?}"', '  cd "$WT"');
     expect(bad).not.toBe(GUIDE);
-    expect(unguardedSteps(bad).unguarded).toEqual(["4b"]);
+    expect(unguardedSteps(bad).unguarded).toEqual(["3"]);
   });
 
   test("the guard can fail: a guide that names the branch literally is caught", () => {
-    const bad = GUIDE.replace('git push -u origin "$BRANCH"', "git push -u origin rg/release-XYZ");
+    const bad = GUIDE.replace("bun scripts/release-step.ts 4b --version X.Y.Z", "git push -u origin rg/release-XYZ");
     expect(bad).not.toBe(GUIDE);
     expect(literalOutsideNaming(bad)).toHaveLength(1);
     const bad2 = GUIDE.replace('cd "$WT"', "cd ~/Projects/rg-wt-rel-XYZ");
@@ -208,86 +210,6 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
     // The `rg/release-089` line in the history section does not match: it has no XYZ.
     const outsideBlock = prose.filter((l) => !sequenceBlock(GUIDE).includes(l));
     expect(outsideBlock).toEqual([]);
-  });
-});
-
-/**
- * #4313: step 4b reads the run it dispatched, never an older run on the same head.
- *
- * A re-run of 4b on a clean tree makes no commit, so an earlier rehearsal run on
- * the same head sha already matches "the run on this head sha". The poll took it
- * before the fresh run existed (v0.8.62, #4191). So 4b records the newest run id
- * before it dispatches, and the poll takes only a run on the head newer than that.
- * Serves no criterion: it makes step 4b read the run it dispatched.
- */
-export function rehearsalPollBounded(step: string): { ok: boolean; why: string } {
-  const lines = step.split("\n");
-  const dispatch = lines.findIndex((l) => /gh workflow run release-rehearsal\.yml/.test(l));
-  if (dispatch === -1) return { ok: false, why: "no dispatch line" };
-  const record = lines.findIndex(
-    (l) => /^\s*BEFORE=\$\(gh run list --workflow release-rehearsal\.yml/.test(l),
-  );
-  const recordBlock = record === -1 ? "" : lines.filter((_, i) => i >= record && i < record + 3).join("\n");
-  if (record === -1 || record > dispatch) return { ok: false, why: "BEFORE is not recorded before the dispatch" };
-  if (!/--json databaseId/.test(recordBlock) || !/\.databaseId \/\/ 0/.test(recordBlock)) {
-    return { ok: false, why: "BEFORE does not read the highest databaseId, defaulting to 0" };
-  }
-  const poll = lines.slice(dispatch).join("\n");
-  const jq = poll.match(/--jq "([^\n]*)"\)/)?.[1] ?? "";
-  if (!/\.headSha == \\"\$HEAD_SHA\\"/.test(jq)) return { ok: false, why: "poll does not select on HEAD_SHA" };
-  if (!/ and \.databaseId > \$BEFORE\)/.test(jq)) return { ok: false, why: "poll jq has no `.databaseId > $BEFORE` bound" };
-  if (!/UNMEASURED: no rehearsal run/.test(poll)) return { ok: false, why: "no UNMEASURED when no newer run appears" };
-  return { ok: true, why: "" };
-}
-
-describe("RELEASING.md step 4b: the poll is bounded by a run id recorded before the dispatch (#4313)", () => {
-  const step4b = stepText("4b");
-
-  test("step 4b records the newest run id before it dispatches, and the poll takes only a newer one", () => {
-    expect(rehearsalPollBounded(step4b)).toEqual({ ok: true, why: "" });
-  });
-
-  test("step 4b clears an earlier accepted-SHA marker before any exit that precedes the reader", () => {
-    const lines = step4b.split("\n");
-    const clear = lines.findIndex((l) => /^\s*rm -f "\$\(git rev-parse --git-path release-rehearsal-accepted\)"/.test(l));
-    expect(clear).toBeGreaterThan(-1);
-    for (const re of [/git commit -am/, /git push -u/, /UNMEASURED: the branch.s rehearsal differs/, /gh workflow run release-rehearsal\.yml/]) {
-      const at = lines.findIndex((l) => re.test(l));
-      expect(at).toBeGreaterThan(-1);
-      expect(clear).toBeLessThan(at);
-    }
-  });
-
-  test("the no-run UNMEASURED exit (no tag) is kept", () => {
-    expect(step4b).toContain('echo "UNMEASURED: no rehearsal run for $HEAD_SHA');
-  });
-
-  test("the guard can fail: dropping the before-dispatch bound from the poll's jq is caught", () => {
-    const mutant = step4b.replace(/ and \.databaseId > \$BEFORE/, "");
-    expect(mutant).not.toBe(step4b);
-    expect(rehearsalPollBounded(mutant).why).toBe("poll jq has no `.databaseId > $BEFORE` bound");
-  });
-
-  test("the guard can fail: an `or` in place of the `and` bound is caught", () => {
-    const mutant = step4b.replace(/ and \.databaseId > \$BEFORE/, " or .databaseId > $BEFORE");
-    expect(mutant).not.toBe(step4b);
-    expect(rehearsalPollBounded(mutant).ok).toBe(false);
-  });
-
-  test("the guard can fail: a BEFORE with no `// 0` default is caught", () => {
-    const mutant = step4b.replace("// 0'", "// empty'");
-    expect(mutant).not.toBe(step4b);
-    expect(rehearsalPollBounded(mutant).why).toContain("BEFORE does not read the highest databaseId");
-  });
-
-  test("the guard can fail: recording BEFORE after the dispatch is caught", () => {
-    const lines = step4b.split("\n");
-    const rec = lines.findIndex((l) => /^\s*BEFORE=/.test(l));
-    expect(rec).toBeGreaterThan(-1);
-    const moved = lines.splice(rec, 2); // the assignment and its continuation line
-    const dis = lines.findIndex((l) => /gh workflow run release-rehearsal\.yml/.test(l));
-    lines.splice(dis + 1, 0, ...moved);
-    expect(rehearsalPollBounded(lines.join("\n")).why).toBe("BEFORE is not recorded before the dispatch");
   });
 });
 
