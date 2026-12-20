@@ -422,7 +422,7 @@ bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>
 #    One command (#5026): it writes the body, reads it as closing-references will, and opens the PR
 #    only if both readers pass it. `--review` is a file holding the text of the `## Pre-PR review`
 #    section, written from what the fresh-context review read; the command writes no finding itself.
-#    The title is `chore(release): <version> — <the issue title after "Release X.Y.Z: ">`. The label is
+#    The title is `chore(release): <version> — <the issue title after "Release X.Y.Z: ">`. The command passes `--label ai-review-override`, so the label is
 #    `ai-review-override`. A refusal prints the reader's own text, exits 1 and opens nothing.
 bun scripts/release-step.ts 8 --version X.Y.Z --issue <step-0 issue> --review <file>
 #    A final's body says `Fixes #<step-0 issue>`; the command writes it. It writes no "does not complete SC-N" line,
