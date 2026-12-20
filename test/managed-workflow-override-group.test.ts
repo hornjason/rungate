@@ -99,7 +99,7 @@ describe("a kept workflow-level concurrency group that a generated job group reu
 // whatever top-level section the consumer keeps last. Its own previous copy is
 // stripped before parsing and the blank line above it stays with that section,
 // so a blank line pushed again beside the notice made every run add one. A
-// consumer's pin-bump pull request (asaCommandCenter, 0.8.71) re-scaffolded on
+// consumer's pin-bump pull request (asaCommandCenter's) re-scaffolded on
 // every push and grew 37 of them.
 //
 // Break-it evidence: with the `while (…pop())` line of the declined-key branch
