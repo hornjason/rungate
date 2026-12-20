@@ -1486,7 +1486,8 @@ export function unreadablePlanHeader(text: string): string | null {
     const bold = !atx && !setext && !hl.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(hl) : null;
     const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: hl } : bold ? { level: 7, text: bold[1]! } : null;
     if (heading) {
-      if (/decomposition/i.test(heading.text)) {
+      // A level-1 heading is the document title, never a section (#4985, as `declaresADecomposition` reads it).
+      if (/decomposition/i.test(heading.text) && heading.level > 1) {
         // A nested heading that names Decomposition never narrows the section already open.
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
         // beneath it stays inside the section and only a `#`/`##` heading closes it.
