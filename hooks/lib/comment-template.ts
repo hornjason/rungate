@@ -22,6 +22,9 @@ export const TEMPLATE_RULES = [
   { marker: '## Sizing Outcome', required: ['Declared:', 'Actual:'] },
 ];
 
+// #4959: one source for the `"$(cat <path>)"` issue number, so the hook's comment match and the reader's rewrite agree.
+const CAT_NUMBER_SOURCE = String.raw`\$\(cat\s+(?:~\/)?[\w.\/@%+=:,][\w.\/@%+=:,-]*\)`;
+
 /**
  * Whether this command posts an issue comment.
  *
@@ -31,7 +34,7 @@ export const TEMPLATE_RULES = [
  * script instead. Matching only the first would have quietly exempted every
  * comment the harness itself posts, which is most of them.
  */
-export const COMMENT_INVOCATION = /gh\s+issue\s+comment\s+(?:\d+|"\$\(cat\s+(?:~\/)?[\w.\/@%+=:,][\w.\/@%+=:,-]*\)")|github-op\.ts\s+comment\b/;
+export const COMMENT_INVOCATION = new RegExp(String.raw`gh\s+issue\s+comment\s+(?:\d+|"${CAT_NUMBER_SOURCE}")|github-op\.ts\s+comment\b`);
 
 /**
  * #4959: the issue number a comment reads from a file, `"$(cat <path>)"`, as the
@@ -41,7 +44,7 @@ export const COMMENT_INVOCATION = /gh\s+issue\s+comment\s+(?:\d+|"\$\(cat\s+(?:~
  * cannot change the subcommand. An unquoted one, another reader and a variable
  * path are not matched, and read as the substitutions they are.
  */
-export const CAT_ISSUE_NUMBER = /^\$\(cat\s+(?:~\/)?[\w.\/@%+=:,][\w.\/@%+=:,-]*\)$/;
+export const CAT_ISSUE_NUMBER = new RegExp(`^${CAT_NUMBER_SOURCE}$`);
 
 /** The `--body` text of a comment command — heredoc, quoted, or a file. */
 export function extractCommentBody(
