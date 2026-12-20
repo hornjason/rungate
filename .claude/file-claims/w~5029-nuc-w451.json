@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5029-nuc-w451",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-merge-base-result.test.ts"
+      ],
+      "issue": 5029
+    }
+  ]
+}
