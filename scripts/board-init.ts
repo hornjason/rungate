@@ -30,7 +30,7 @@
 import { resolve } from "path";
 
 import {
-  boardInit, boardKeyProblem, boardSetupKeys, holdLabelsProblem, describeLeftOff, ensureLabels, parseBoardFlags, setupLabelsFor,
+  boardInit, boardKeyProblem, boardSetupKeys, holdLabelsProblem, describeLeftOff, ensureLabels, ensuredLabelsFor, parseBoardFlags, setupLabelsFor,
   type BoardApi, type LabelApi, type ProjectReading,
 } from "../lib/board-init";
 import { readBoardIdReading } from "../lib/config-readers";
@@ -281,7 +281,7 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
     if (keyProblem !== null) return refuse(keyProblem);
     const spec = expectedBoardKeys(projectRoot);
     keys = boardSetupKeys(current, { holdLabels, engineSpec: spec.engineSpec, milestonePrefix: spec.milestonePrefix });
-    wantedLabels = setupLabelsFor({ ...(current ?? {}), ...keys });
+    wantedLabels = ensuredLabelsFor({ ...(current ?? {}), ...keys });
   }
   const setupLines = async (): Promise<string[]> => {
     if (!setupKeys || !labels) return [];
