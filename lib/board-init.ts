@@ -527,9 +527,17 @@ export function setupLabelsFor(board: Record<string, unknown>): SetupLabel[] {
   return all;
 }
 
-/** The labels `ensureLabels` is given (#4970). */
+/** The labels the managed workflows read: a consumer that lacks one has a waiver or an intake that fails by hand (#4970). */
+export const WORKFLOW_LABELS: readonly SetupLabel[] = setupLabelData.workflowLabels;
+
+/**
+ * The labels `ensureLabels` is given: the setup labels, then each label a
+ * managed workflow reads that the setup labels do not already name (#4970).
+ */
 export function ensuredLabelsFor(board: Record<string, unknown>): SetupLabel[] {
-  return setupLabelsFor(board);
+  const all = setupLabelsFor(board);
+  for (const l of WORKFLOW_LABELS) if (!all.some(a => a.name.toLowerCase() === l.name.toLowerCase())) all.push({ ...l });
+  return all;
 }
 
 /** What setup needs of a repository's labels. Injected so a test never reaches the network. */
