@@ -2593,14 +2593,16 @@ export function resolveManagedWrite(existing: string | null, generated: string, 
   // deadlock check with no runner, every run (#5013). Refused rather than
   // renamed: a renamed job group would leave the kept top-level group
   // serializing the gate job, which #4883 removed.
-  const groupCollisions = keptGroupCollisions(content, overrides);
+  const groupCollisions = keptGroupCollisions(content);
   if (groupCollisions.length > 0) {
     return {
       ...unchanged, preservedJobs: [], droppedJobs: [], overwrittenLines: [], movedKeys: [], lineDelta,
       refusal:
         `the kept workflow-level \`concurrency:\` group ${groupCollisions.map(g => `\`${g}\``).join(", ")} ` +
         `is also a job-level group in the generated workflow, and GitHub fails every run of it at once with no runner. ` +
-        `Drop the kept \`concurrency:\` block, or take \`concurrency\` out of ci.workflowOverrides in .claude/rungate/config.json`,
+        (overrides.includes("concurrency")
+          ? `Drop the kept \`concurrency:\` block, or take \`concurrency\` out of ci.workflowOverrides in .claude/rungate/config.json`
+          : `Drop that \`concurrency:\` block from the workflow, or give it a group no job repeats, then re-run the scaffold (ci.workflowOverrides in .claude/rungate/config.json does not name \`concurrency\`, so the merge kept it as the consumer's own)`),
     };
   }
 

@@ -73,15 +73,21 @@ describe("a kept workflow-level concurrency group that a generated job group reu
     expect(w.refusal).toBeNull();
   });
 
+  test("a kept block that is not the harness's exact one is refused though no override names it", () => {
+    const w = resolveManagedWrite(consumerFile("board-ready", "true"), generated, []);
+    expect(w.refusal).not.toBeNull();
+    expect(w.refusal).toContain("board-ready");
+    expect(w.refusal).not.toContain("take \`concurrency\` out");
+  });
+
   test("a consumer that did not keep the key is not refused: the block is withdrawn (#4883)", () => {
     const w = resolveManagedWrite(consumerFile("board-ready"), generated, []);
     expect(w.refusal).toBeNull();
   });
 
-  test("keptGroupCollisions reads the merged text, not the config alone", () => {
-    expect(keptGroupCollisions(consumerFile("board-ready"), ["concurrency"])).toEqual(["board-ready"]);
-    expect(keptGroupCollisions(consumerFile('"board-ready"'), ["concurrency"])).toEqual(["board-ready"]);
-    expect(keptGroupCollisions(consumerFile("board-ready"), [])).toEqual([]);
-    expect(keptGroupCollisions(generated, ["concurrency"])).toEqual([]);
+  test("keptGroupCollisions reads the merged text, whatever the config says", () => {
+    expect(keptGroupCollisions(consumerFile("board-ready"))).toEqual(["board-ready"]);
+    expect(keptGroupCollisions(consumerFile('"board-ready"'))).toEqual(["board-ready"]);
+    expect(keptGroupCollisions(generated)).toEqual([]);
   });
 });

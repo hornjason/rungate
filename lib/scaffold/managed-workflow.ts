@@ -683,17 +683,17 @@ function groupValue(raw: string): string {
  * `ci.workflowOverrides` keeps `concurrency` keeps its own `group: board-ready`
  * beside it. Read from the MERGED text, so what is judged is what would land.
  * A job group that is an expression collides when it spells the kept name as a
- * quoted literal (`... || 'board-ready'`). Empty unless the consumer kept the
- * key: an unkept block is withdrawn or merged by the generator, not the
- * consumer's.
+ * quoted literal (`... || 'board-ready'`). Not gated on
+ * `ci.workflowOverrides`: the merge also keeps a top-level block that is not
+ * the exact one the harness wrote (a consumer's own group, or one that
+ * cancels), with no override named, and that file deadlocks the same way.
  *
  * Reads the block form (`group:` at two spaces under the top-level key, six
  * under a job) and the inline `concurrency: name` form. A flow mapping
  * (`{ group: x }`) or a differently indented block is not read: it is missed,
  * never wrongly refused.
  */
-export function keptGroupCollisions(merged: string, overrides: readonly string[]): string[] {
-  if (!overrides.includes("concurrency")) return [];
+export function keptGroupCollisions(merged: string): string[] {
   const lines = merged.split("\n");
   const top = lines.findIndex(l => /^concurrency:/.test(l));
   if (top < 0) return [];
