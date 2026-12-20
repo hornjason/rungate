@@ -14,7 +14,7 @@
  */
 
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -100,6 +100,10 @@ echo "gh $*" >> "$LOG"
 case "$1 $2" in
   "workflow run") touch "$FIX/dispatched"; exit 0;;
   "issue comment") exit \${COMMENT_EXIT:-0};;
+  "issue view") [ -f "$FIX/issue.json" ] && cat "$FIX/issue.json" || exit 1; exit 0;;
+  "pr create")
+    prev=""; for a in "$@"; do [ "$prev" = "--body-file" ] && cp "$a" "$FIX/pr-body.md"; prev="$a"; done
+    exit \${PR_EXIT:-0};;
   "run list")
     if [ -n "$LIST_BEFORE_EXIT" ] && [ ! -f "$FIX/dispatched" ]; then exit "$LIST_BEFORE_EXIT"; fi
     case "$*" in
@@ -389,6 +393,157 @@ describe("step 6: the reading is posted whatever it is, and the step ends on its
     expect(f.lines().some((l) => l.endsWith("no reading printed"))).toBe(true);
     const r2 = run(f, args, { COMMENT_EXIT: "1", WAIT_EXIT: "2", WAIT_STDERR: "NO_RUN none" });
     expect(r2.code).toBe(2);
+  });
+});
+
+describe("step 8: the release PR body is written here and read by the closing-references readers before the PR opens (#5026)", () => {
+  const ISSUE = { title: "Release 7.7.7: the review fixes", state: "OPEN", body: "Serves no criterion: a release.\n" };
+
+  /** A fixture with the step-0 issue stubbed, the branch's files changed as `paths` says, and a review file. */
+  function pr(paths: string[], issue: Record<string, string> = ISSUE) {
+    const f = fixture();
+    writeFileSync(join(f.fix, "issue.json"), JSON.stringify(issue));
+    for (const p of paths) write(join(f.wt, p), `${p}\n`);
+    git(f.wt, "add", "-A");
+    git(f.wt, "commit", "-q", "-m", "change");
+    const review = join(f.root, "review.md");
+    writeFileSync(review, "Read the release run and the pin diff: no findings.\n");
+    return { f, review };
+  }
+  const BUMP = ["package.json", "SUCCESS.md"];
+  const created = (f: Fix) => f.lines().filter((l) => l.startsWith("gh pr create"));
+  const SPEC = (id: string) => `# Scratch\n\n## Success Criteria\n\n- [ ] ${id}: a scratch criterion\n`;
+
+  test("a candidate: `Refs #N`, the review section as written, one gh pr create with the label and the title", () => {
+    const { f, review } = pr(BUMP);
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const r = run(f, ["8", "--version", "7.7.7-rc.0", "--issue", "9", "--review", review]);
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(created(f)).toHaveLength(1);
+    expect(created(f)[0]).toContain("--label ai-review-override");
+    expect(created(f)[0]).toContain("--title chore(release): 7.7.7-rc.0 — the review fixes");
+    const body = readFileSync(join(f.fix, "pr-body.md"), "utf-8");
+    expect(body).toMatch(/^Refs #9$/m);
+    expect(body).not.toMatch(/\bFixes #9/);
+    expect(body).toContain("## Pre-PR review\n\nRead the release run and the pin diff: no findings.");
+  });
+
+  test("a final: `Fixes #N`", () => {
+    const { f, review } = pr(BUMP);
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const r = run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", review]);
+    expect(r.err).toBe("");
+    expect(created(f)).toHaveLength(1);
+    const body = readFileSync(join(f.fix, "pr-body.md"), "utf-8");
+    expect(body).toMatch(/^Fixes #9$/m);
+    expect(body).not.toMatch(/\bRefs #9/);
+  });
+
+  for (const [name, review] of [
+    ["an empty --review file", ""],
+    ["a blank --review file", " \n\n"],
+  ] as const) {
+    test(`${name}: refused before any git or gh call`, () => {
+      const f = fixture();
+      const file = join(f.root, "review.md");
+      writeFileSync(file, review);
+      const r = run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", file]);
+      expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toContain("is empty");
+      expect(r.code).toBe(1);
+      expect(f.lines()).toEqual([]);
+    });
+  }
+
+  test("no --review, a --review that is no file, and no --issue: refused before any git or gh call", () => {
+    const f = fixture();
+    for (const [args, why] of [
+      [["8", "--version", "7.7.7", "--issue", "9"], "is required for step 8"],
+      [["8", "--version", "7.7.7", "--issue", "9", "--review", join(f.root, "nope.md")], "could not be read"],
+      [["8", "--version", "7.7.7", "--review", join(f.root, "nope.md")], "--issue N"],
+    ] as [string[], string][]) {
+      const r = run(f, args);
+      expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toContain(why);
+      expect(r.code).toBe(1);
+    }
+    expect(f.lines()).toEqual([]);
+  });
+
+  test("a candidate whose branch changes lib/x.ts: closing-references' own NO_ISSUE text, no gh pr create", () => {
+    const { f, review } = pr([...BUMP, "lib/x.ts"]);
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const r = run(f, ["8", "--version", "7.7.7-rc.0", "--issue", "9", "--review", review]);
+    expect(r.err).toContain("UNMEASURED:");
+    expect(r.err).toContain("closes no issue");
+    expect(r.code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+  });
+
+  test("a final whose issue names an unticked id: refused, naming it, no gh pr create", () => {
+    const { f, review } = pr(BUMP, { ...ISSUE, body: "## Criteria this serves\n\n- SC-9001\n" });
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const r = run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", review]);
+    expect(r.err).toContain("UNMEASURED:");
+    expect(r.err).toContain("carry an unticked criterion"); // RELEASE_CLOSES_CARRIER's own text: the id alone is printed either way
+    expect(r.err).toContain("SC-9001");
+    expect(r.code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+  });
+
+  test("a --version that is not the release the issue names: refused, no gh pr create (an -rc.N of the same X.Y.Z passes)", () => {
+    const { f, review } = pr(BUMP);
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const r = run(f, ["8", "--version", "7.7.8", "--issue", "9", "--review", review]);
+    expect(r.err).toContain("UNMEASURED:");
+    expect(r.err).toContain("is not the release issue #9 names");
+    expect(r.code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+    expect(run(f, ["8", "--version", "7.7.8-rc.1", "--issue", "9", "--review", review]).code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+  });
+
+  test("a --review text holding a closing keyword and #N: refused, no gh pr create (each keyword, a final and a candidate)", () => {
+    const { f } = pr(BUMP);
+    for (const [version, text] of [
+      ["7.7.7", "Fixes #4321 was checked."],
+      ["7.7.7-rc.0", "this closes #4972 on the rehearsal"],
+      ["7.7.7", "Resolved: hornjason/rungate#12"],
+    ] as const) {
+      const file = join(f.root, "kw.md");
+      writeFileSync(file, text);
+      const r = run(f, ["8", "--version", version, "--issue", "9", "--review", file]);
+      expect(r.err).toContain("holds a closing reference");
+      expect(r.code).toBe(1);
+    }
+    expect(created(f)).toHaveLength(0);
+  });
+
+  test("a step-0 issue that cannot be read refuses, and so does a title that is not `Release X.Y.Z: ...`", () => {
+    const { f, review } = pr(BUMP, { ...ISSUE, title: "Cut the thing" });
+    expect(run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", review]).code).toBe(1);
+    rmSync(join(f.fix, "issue.json"));
+    expect(run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", review]).code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+  });
+
+  test("the readers are what refuse: a mutant copy that skips both opens the lib/x.ts pull request", () => {
+    const { f, review } = pr([...BUMP, "lib/x.ts"]);
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const skip = "function readersRefuse(";
+    expect(SRC).toContain(skip);
+    // the copy sits in a scratch tree whose lib/ is a link to this checkout's, so its readers resolve
+    const dir = join(f.root, "mutant8");
+    mkdirSync(join(dir, "scripts"), { recursive: true });
+    symlinkSync(join(ROOT, "lib"), join(dir, "lib"));
+    const mutant = join(dir, "scripts/release-step.ts");
+    writeFileSync(mutant, SRC.replace(skip, "function readersRefuse(..._a: any[]): string[] { return []; }\nfunction readersRefuseUnused("));
+    const args = ["8", "--version", "7.7.7-rc.0", "--issue", "9", "--review", review];
+    expect(run(f, args).code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+    expect(run(f, args, {}, mutant).code).toBe(0);
+    expect(created(f)).toHaveLength(1);
   });
 });
 
