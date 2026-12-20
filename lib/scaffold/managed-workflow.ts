@@ -1245,6 +1245,7 @@ export function mergeManagedWorkflowRecording(
   // rather than `true` — and simplifying it to `true` is what made one
   // consumer cancel its own main-branch CI on every merge. Only brand-new
   // consumers, who get the generated file verbatim, ever saw the reason.
+  const declinedNotices: string[] = [];
   for (const section of g) {
     if (section.key === "" || emitted.has(section.key)) continue;
     if (declined.has(section.key)) {
@@ -1259,12 +1260,19 @@ export function mergeManagedWorkflowRecording(
       // job, which is kept as the consumer wrote it — so pushing a blank line
       // here as well added one more on every run, 37 on one consumer's pin
       // bump, and made a file the fixed point of nothing.
-      while (ordered.length > 0 && ordered[ordered.length - 1].trim() === "") ordered.pop();
-      ordered.push("", overrideNotice(section.key, ""), "");
+      //
+      // Held until every key the generator adds has been written, so the
+      // notice is last and a key that lands after it on this run is not
+      // re-ordered around it on the next (the file is a fixed point, #5038).
+      declinedNotices.push(overrideNotice(section.key, ""));
       continue;
     }
     ordered.push(...section.intro, ...splitTrailingBlanks(section.lines)[0]);
     ordered.push("");
+  }
+  for (const notice of declinedNotices) {
+    while (ordered.length > 0 && ordered[ordered.length - 1].trim() === "") ordered.pop();
+    ordered.push("", notice, "");
   }
   // A `before` with no top-level key at all — empty, or something that is not
   // a workflow — has no layout to preserve and nothing to carry, so the

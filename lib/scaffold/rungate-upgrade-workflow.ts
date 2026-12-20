@@ -186,7 +186,13 @@ git -c user.name="${RUNGATE_UPGRADE_AUTHOR_NAME}" -c user.email="${RUNGATE_UPGRA
 # A re-scaffold that cannot finish pushes itself forever: the push starts this workflow again and the next run writes one more blank line (#5038). A commit that changes nothing but blank lines and the generated-sha header is noise; the second one in a row, after this workflow's own, is not pushed.
 noise_only() {
   [ -n "$(git diff --no-renames --name-only "$1^" "$1")" ] || return 1
-  [ -z "$(git diff --no-renames --no-prefix -U0 "$1^" "$1" | grep -E '^[+-]' | grep -vE '^(\\+\\+\\+|---) ' | grep -vE '^[+-][[:space:]]*$' | grep -vE '^[+-]# generated-sha: [0-9a-f]+[[:space:]]*$')" ]
+  # A mode change, a file added or removed, or a binary file is content, never noise.
+  [ -z "$(git diff --no-renames --summary "$1^" "$1")" ] || return 1
+  if git diff --no-renames --numstat "$1^" "$1" | grep -q '^-'; then return 1; fi
+  lines="$(git diff --no-renames --no-color -U0 "$1^" "$1" | awk '/^diff --git /{h=0} /^@@/{h=1; next} h')"
+  [ -z "$(printf '%s\\n' "$lines" | grep -E '^[+-]' | grep -vE '^[+-][[:space:]]*$' | grep -vE '^[+-]# generated-sha: [0-9a-f]+[[:space:]]*$')" ] || return 1
+  # Growth only: a commit that takes blank lines out is the repair, and is pushed.
+  [ "$(printf '%s\\n' "$lines" | grep -cE '^[+][[:space:]]*$')" -ge "$(printf '%s\\n' "$lines" | grep -cE '^-[[:space:]]*$')" ]
 }
 if git rev-parse -q --verify HEAD~1 >/dev/null \\
   && [ "$(git log -1 --format=%ae HEAD~1)" = "${RUNGATE_UPGRADE_AUTHOR_EMAIL}" ] \\

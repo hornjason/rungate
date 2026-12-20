@@ -533,6 +533,28 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.remoteCommits).toBe(3);
   });
 
+  test("the run that heals a branch the loop grew (blank lines taken out) is pushed, though the commit before it was noise (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 38) } },
+      scaffoldWrites: { [GATES]: wf("cccc", 1) },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(3);
+  });
+
+  test("a file the re-scaffold adds is content, even when it holds only a blank line (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 2) } },
+      scaffoldWrites: { [GATES]: wf("cccc", 3), ".github/workflows/new.yml": "\n" },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(3);
+  });
+
   test("a scaffold that fails fails the step: the tool is broken, and that is not hidden", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true, stubExit: 1 });
     expect(o.status).not.toBe(0);

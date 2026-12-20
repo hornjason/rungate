@@ -173,3 +173,20 @@ describe("a declined top-level key the consumer does not have writes one notice 
     expect(mergeManagedWorkflow(merged, declinedGenerated, [])).toBe(merged);
   });
 });
+
+describe("a declined key next to a key the consumer is missing too (#5038)", () => {
+  // `permissions:` is in the generator and not yet in the consumer's file, so this run
+  // appends it, and the notice must already stand where the next run will put it.
+  const consumerWithoutBoth = declinedConsumer.replace(/\npermissions:\n {2}contents: read\n/, "");
+
+  test("the premise: the consumer has neither key", () => {
+    expect(consumerWithoutBoth).not.toMatch(/^permissions:/m);
+    expect(consumerWithoutBoth).not.toMatch(/^concurrency:/m);
+  });
+
+  test("the notice is written after the appended key, and a second run changes no byte", () => {
+    const once = mergeManagedWorkflow(consumerWithoutBoth, declinedGenerated, DECLINED);
+    expect(once.indexOf(NOTICE_PREFIX)).toBeGreaterThan(once.indexOf("permissions:"));
+    expect(mergeManagedWorkflow(once, declinedGenerated, DECLINED)).toBe(once);
+  });
+});
