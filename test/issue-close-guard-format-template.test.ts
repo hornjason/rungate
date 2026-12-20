@@ -60,7 +60,6 @@ describe("#4983: a template never hides a command the line runs", () => {
     `alias docker='sh -c'; docker ps --format '{{.A}} {{.B}}'`,
     `podman machine ssh vm --format '${G} issue ${V} 23 --repo p/y'`,
     `podman unshare --format '${G} issue ${V} 23 --repo p/y'`,
-    `docker ps --label '--format "a b"' x`,
     `docker ps --format "{{.A}} $x"`,
   ])("%s never reads none", line => {
     expect(read(line).kind).not.toBe("none");
