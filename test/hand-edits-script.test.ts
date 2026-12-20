@@ -200,7 +200,7 @@ describe("#1722: the hand-edit reader", () => {
       lastEditedAt: null,
       body: "<!-- fleet-board-write tool=lane.ts wrote=project status Ready -->",
     };
-    const run = async (events: unknown[]) => {
+    const run = async (events: Record<string, unknown>[]) => {
       const b = board({ milestones: [{ title: "Convergence Phase 1", issues: [9001] }], issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z"), ...events] }] });
       return main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
     };
