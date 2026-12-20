@@ -13,6 +13,7 @@ import { isRunDirectory } from '../../lib/active-workflow';
 // Imported as well as re-exported: `findWorkflowState` below reads it, and a
 // bare `export ... from` would not bind it in this module's scope.
 import { WORK_DIR } from './paths';
+import { CAT_ISSUE_NUMBER } from './comment-template';
 export { WORK_DIR };
 export const HARNESS_ROOT = process.env.HARNESS_ROOT || join(process.env.HOME!, 'Projects', 'rungate');
 
@@ -1849,6 +1850,11 @@ function collectCloses(
     }
     if (!words.length) continue;
     const base = words[0].text.split("/").pop() ?? "";
+    // #4959: `gh issue comment "$(cat <literal path>)"` is read as the same comment with a typed number. A quoted
+    // word is one argument, so what `cat` prints cannot change the subcommand. Nothing else of the line changes.
+    if (skipComments && base === "gh" && words[1]?.text === "issue" && words[2]?.text === "comment" && words[3]?.quoted && CAT_ISSUE_NUMBER.test(words[3].text)) {
+      words = [...words.slice(0, 3), { ...words[3], text: "0", meta: false, quoted: false }, ...words.slice(4)];
+    }
     // A comment command's quoted body only mentions a close; the hook has
     // already checked its template. Every OTHER command of the line is still read.
     const opAt = words.findIndex((_, i) => isOpScript(words, i));

@@ -31,7 +31,17 @@ export const TEMPLATE_RULES = [
  * script instead. Matching only the first would have quietly exempted every
  * comment the harness itself posts, which is most of them.
  */
-export const COMMENT_INVOCATION = /gh\s+issue\s+comment\s+\d+|github-op\.ts\s+comment\b/;
+export const COMMENT_INVOCATION = /gh\s+issue\s+comment\s+(?:\d+|"\$\(cat\s+(?:~\/)?[\w.\/@%+=:,][\w.\/@%+=:,-]*\)")|github-op\.ts\s+comment\b/;
+
+/**
+ * #4959: the issue number a comment reads from a file, `"$(cat <path>)"`, as the
+ * fleet's start brief prints its line-log comment. The text of that one word
+ * (its quotes already stripped). The path is a literal: no `$`, backtick, glob,
+ * brace, space or `)`. A quoted word is one argument, so whatever `cat` prints
+ * cannot change the subcommand. An unquoted one, another reader and a variable
+ * path are not matched, and read as the substitutions they are.
+ */
+export const CAT_ISSUE_NUMBER = /^\$\(cat\s+(?:~\/)?[\w.\/@%+=:,][\w.\/@%+=:,-]*\)$/;
 
 /** The `--body` text of a comment command — heredoc, quoted, or a file. */
 export function extractCommentBody(
