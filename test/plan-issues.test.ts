@@ -1405,6 +1405,20 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(r.code).toBe(0);
   });
 
+  test("an ADR whose H1 title ends in decomposition declares no plan (round 1)", async () => {
+    const adr = ["---", "status: accepted", "---", "", "# ADR-050: Service decomposition", "", "## Decision", "", "We decide.", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.code).toBe(0);
+  });
+
+  test("a Criterion table with no Outcome or Files column is still refused, not skipped (round 1)", async () => {
+    const adr = [...FM, "| Criterion | Task | Owner |", "|---|---|---|", "| SC-1 | do it | me |", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).not.toContain("nothing to decompose");
+    expect(r.code).toBe(1);
+  });
+
   test("a Decomposition heading with no table still reads UNMEASURED and exits 1", async () => {
     const r = await run([...FM, "## Decomposition", "", "Prose, no table.", ""].join("\n"), ["--dry-run"]);
     expect(r.out).toContain("UNMEASURED");

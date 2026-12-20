@@ -1302,12 +1302,13 @@ export function declaresADecomposition(text: string): boolean {
     while (t.startsWith(">")) t = t.slice(1).trimStart();
     let hashes = 0;
     while (hashes < t.length && t[hashes] === "#") hashes++;
-    const atx = hashes >= 1 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
+    // Level 1 is the document title, not a section: an ADR titled "Service decomposition" plans nothing (round 1).
+    const atx = hashes >= 2 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
     const mark = t.slice(0, 2);
     const bold = (mark === "**" || mark === "__") && t.length > 4 && t.endsWith(mark);
     let underline = (next ?? "").trim();
     while (underline.startsWith(">")) underline = underline.slice(1).trimStart();
-    const setext = !atx && !bold && t !== "" && /^(?:=+|-+)$/.test(underline);
+    const setext = !atx && !bold && t !== "" && /^-+$/.test(underline);
     if (!atx && !bold && !setext) return null;
     if (atx) {
       t = t.slice(hashes).trim();
@@ -1336,7 +1337,10 @@ export function declaresADecomposition(text: string): boolean {
     const t = headingText(l, lines[i + 1]);
     return t !== null && endsWithDecomposition(t);
   });
-  return headed || hasPlanTable(text) || unreadablePlanHeader(text) !== null;
+  // The adr-accepted plans listing opens on a prose line whose first cell is Criterion, so any such table
+  // is a plan the loop hands to --decompose, whatever its other columns (round 1).
+  const criterionTable = lines.some((l, i) => prose(i) && /^ {0,3}\|\s*criterion\s*\|/i.test(l));
+  return headed || criterionTable || hasPlanTable(text) || unreadablePlanHeader(text) !== null;
 }
 
 /**
