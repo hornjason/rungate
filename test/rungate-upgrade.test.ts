@@ -521,15 +521,17 @@ describe("rungate upgrade", () => {
     expect(body).not.toContain("neither a dependency manifest");
   });
 
-  test("#5025: a path that is neither a manifest nor scaffold-owned is named in its own bullet, and the pull request still opens and is still armed", async () => {
+  test("#5025: a path that is neither a manifest nor scaffold-owned is listed under Unowned files with no Pre-PR review section, so CRC-A2 refuses it, and the pull request still opens and is still armed", async () => {
     const r = await run(c.root, "0.8.54", { scaffoldExtra: ["notes/extra.md"] });
     expect(r.code).toBe(0);
     const body = r.prBody!;
-    expect(body).toContain("- `notes/extra.md`: neither a dependency manifest nor a file this rungate's scaffold owns; read it before this merges.");
-    expect(body.match(/neither a dependency manifest/g)).toHaveLength(1);
+    expect(body).toContain("## Unowned files");
+    expect(body).toContain("- `notes/extra.md`: neither a dependency manifest nor a file this rungate's scaffold owns.");
+    expect(body.match(/neither a dependency manifest/g)).toHaveLength(2);
     expect(body).not.toContain("Found none");
+    expect(body).not.toContain("No agent wrote this diff");
     expect(r.calls.filter(x => x.startsWith("gh pr merge"))).toHaveLength(1);
-    expect(refusals(r, c.root)).toEqual([]);
+    expect(refusals(r, c.root).join("\n")).toContain("CRC-A2");
   });
 
   test("#5025: a changed-path read that fails restores the tree and runs no push and no pull request", async () => {

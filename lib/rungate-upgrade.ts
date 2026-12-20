@@ -550,14 +550,23 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     "",
     "Opened by `rungate upgrade` (SC-2855). It files no issue.",
     "",
-    // Last in the body: text after the section's own lines would count as review text to `showsReview`, and an empty section would then pass CRC-A2.
-    "## Pre-PR review",
-    "",
-    `No agent wrote this diff, so no fresh-context subagent read it. It is the pin and \`${PINNED_PACKAGE}@${version} scaffold . --fix\` output, read here by the file rule closing-references applies to an update bot's bump (SC-2827).`,
-    "",
     ...(unowned.length === 0
-      ? [`Found none: each of the ${changedPaths.length} changed files is a dependency manifest or a file the scaffold owns.`]
-      : unowned.map(p => `- \`${p}\`: neither a dependency manifest nor a file this ${PINNED_PACKAGE}'s scaffold owns; read it before this merges.`)),
+      ? [
+        // Last in the body: text after the section's own lines would count as review text to `showsReview`, and an empty section would then pass CRC-A2.
+        "## Pre-PR review",
+        "",
+        `No agent wrote this diff, so no fresh-context subagent read it. It is the pin and \`${PINNED_PACKAGE}@${version} scaffold . --fix\` output, read here by the file rule closing-references applies to an update bot's bump (SC-2827).`,
+        "",
+        `Found none: each of the ${changedPaths.length} changed files is a dependency manifest or a file the scaffold owns.`,
+      ]
+      : [
+        // A file the update-bot rule does not cover is owed a human read: write no Pre-PR review section, so CRC-A2 refuses as it does on main (#5025 round 3 ruling).
+        "## Unowned files",
+        "",
+        "These files are neither a dependency manifest nor a file this rungate's scaffold owns, so no review section is written. Whoever reads them adds a `## Pre-PR review` section saying what the read found.",
+        "",
+        ...unowned.map(p => `- \`${p}\`: neither a dependency manifest nor a file this ${PINNED_PACKAGE}'s scaffold owns.`),
+      ]),
   ].join("\n");
   const pr = exec(
     "gh",
