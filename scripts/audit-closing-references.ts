@@ -79,7 +79,10 @@
  * A body with no `Pre-PR review` section saying what the review found is
  * REFUSED (`prePrEvidenceRefusals`, ADR-053), whatever `RUNGATE_REQUIRE_CLOSING_REF` says, unless
  * the changed-file list is unread and holds only `docs/adr/` paths, which is
- * annotated. A run refused before that point, by refusals 1 to 3 or by a
+ * annotated, or unless the BASE branch's committed rungate config sets
+ * `closingReferences.prePrReview` to `"off"` (#5031), which makes that one refusal an
+ * annotation naming the key. GOAL-PREDICTED and CRC-A1 never read it. Offline
+ * (`--fixture`) the base is `--base-tree <dir>`, or nothing. A run refused before that point, by refusals 1 to 3 or by a
  * reading that could not be taken (an UNMEASURED payload field or spec sweep),
  * prints none.
  *
@@ -131,8 +134,9 @@ import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { criterionMentionsOutsideForms, outOfFormLine, specFilesIn } from "../lib/board-mirror";
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
-import { PRE_PR_EVIDENCE_PREFIX, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_SETTING, prePrEvidenceRefusals, prePrEvidenceViolations, prePrReviewOff } from "../lib/pre-pr-evidence";
 import { testCommandDecision } from "../lib/test-command";
+import { type CommittedFiles, readCommittedConfig } from "../lib/config-loader";
 
 /** The one exit code every refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -241,6 +245,44 @@ function readRulingComment(repo: string, id: number, issue: number, fail: (messa
   }
 }
 
+/**
+ * The BASE branch's committed files, for the one consumer setting this check reads (#5031).
+ *
+ * Never the checkout: that is the pull request's merge commit, so a config read there is one the
+ * pull request can write. Offline (`--fixture`) the tracker is never asked, and the base is the
+ * directory `--base-tree` names, or nothing. A file the tracker answers 404 for is absent; any other
+ * failure is pushed on `problems` and reads as absent, which keeps CRC-A2 refusing: an unread setting
+ * is never a switch-off.
+ */
+function baseCommittedFiles(
+  repo: string,
+  baseRef: string | null,
+  offline: boolean,
+  baseTree: string | null,
+  problems: string[],
+): CommittedFiles {
+  const ref = baseRef ?? "the default branch";
+  const show = (rel: string): string | null => {
+    if (baseTree !== null) {
+      const file = join(baseTree, rel);
+      return existsSync(file) ? readFileSync(file, "utf-8") : null;
+    }
+    if (offline) return null;
+    const query = baseRef === null ? "" : `?ref=${encodeURIComponent(baseRef)}`;
+    const r = spawnSync(
+      "gh",
+      ["api", "-H", "Accept: application/vnd.github.raw+json", `repos/${repo}/contents/${rel}${query}`],
+      { encoding: "utf-8", timeout: 30_000 },
+    );
+    if (r.status === 0) return String(r.stdout);
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    if (r.status !== null && /\b404\b|Not Found/.test(said)) return null;
+    problems.push(`${rel}: ${said || `exit ${r.status}`}`);
+    return null;
+  };
+  return { ref, readable: true, show };
+}
+
 async function readPayload(): Promise<string> {
   const fixture = arg("fixture");
   if (fixture) return readFileSync(fixture, "utf-8");
@@ -254,7 +296,7 @@ async function main(): Promise<void> {
   const raw = (await readPayload()).trim();
   if (!raw) refuse("the payload is empty, so no reading was taken. This is UNMEASURED, not a clean pull request.");
 
-  let pr: { number?: number; title?: string; body?: string; files?: unknown; closingIssuesReferences?: unknown };
+  let pr: { number?: number; title?: string; body?: string; baseRefName?: unknown; files?: unknown; closingIssuesReferences?: unknown };
   try {
     pr = JSON.parse(raw);
   } catch (e) {
@@ -699,7 +741,46 @@ async function main(): Promise<void> {
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
   // #4940: the bodies of the issues closed here, so a `Source: goal` card's PR must carry a `Predicted:` line.
   const closedIssues = [...issues].map(([number, issue]) => ({ number, body: issue.body }));
-  const evidence = { body: pr.body, changedPaths, author, testCommand, filesTotal: filesCounted, closedIssues };
+  // #5031: whether CRC-A2 refuses is the consumer's setting in the BASE branch's committed config. Read
+  // once, and only if the body is missing its review section (the rule asks), so a clean body costs no read.
+  let prePrReviewRefuses: boolean | null = null;
+  const readPrePrReviewRefuses = (): boolean => {
+    if (prePrReviewRefuses !== null) return prePrReviewRefuses;
+    const problems: string[] = [];
+    const files = baseCommittedFiles(
+      repoNameWithOwner,
+      typeof pr.baseRefName === "string" && pr.baseRefName !== "" ? pr.baseRefName : null,
+      arg("fixture") !== null,
+      arg("base-tree"),
+      problems,
+    );
+    const reading = readCommittedConfig(files);
+    let refuses = true;
+    if (reading.status === "unreadable") {
+      evidenceWarning(
+        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the base branch's rungate config could not be read (${reading.why}), ` +
+          `so \`${PRE_PR_REVIEW_SETTING}\` was not read and CRC-A2 stays a refusal.`,
+      );
+    } else if (problems.length > 0) {
+      evidenceWarning(
+        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the base branch's rungate config could not be fetched ` +
+          `(${problems.join("; ")}), so \`${PRE_PR_REVIEW_SETTING}\` was not read and CRC-A2 stays a refusal.`,
+      );
+    } else if (reading.status === "resolved") {
+      refuses = !prePrReviewOff(reading.config);
+    }
+    prePrReviewRefuses = refuses;
+    return refuses;
+  };
+  const evidence = {
+    body: pr.body,
+    changedPaths,
+    author,
+    testCommand,
+    filesTotal: filesCounted,
+    closedIssues,
+    prePrReviewRefuses: readPrePrReviewRefuses,
+  };
   // ADR-053: a missing review section is refused, whatever RUNGATE_REQUIRE_CLOSING_REF says (it comes before refusals 4 and 5, so an author may meet the next refusal after fixing it); every other violation except GOAL-PREDICTED (#4940)
   // stays an annotation, and a refused one is not also printed as "not enforced".
   const refusals = prePrEvidenceRefusals(evidence);
