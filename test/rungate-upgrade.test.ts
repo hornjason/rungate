@@ -473,17 +473,34 @@ describe("rungate upgrade", () => {
     expect(r.code).toBe(0);
     expect(r.prBody).not.toBeNull();
     expect(refusals(r, c.root)).toEqual([]);
-    // The reading is the one that refuses: the same body without its section is refused on CRC-A2.
-    const bare = r.prBody!.replace(/## Pre-PR review[\s\S]*?(\n\nOpened by|$)/, "$1");
-    expect(bare).not.toContain("Pre-PR review");
-    const refused = prePrEvidenceRefusals({
-      body: bare,
-      changedPaths: [".github/workflows/ci.yml", "bun.lock", "package.json"],
-      author: { login: "rungate-bot", __typename: "User" },
-      testCommand: null,
-      filesTotal: 3,
-    });
-    expect(refused.join("\n")).toContain("CRC-A2");
+    // The reading is the one that refuses: the body with no section, and with the heading and nothing under it, are each refused on CRC-A2.
+    const at = r.prBody!.indexOf("## Pre-PR review");
+    expect(at).toBeGreaterThan(0);
+    for (const bare of [r.prBody!.slice(0, at), r.prBody!.slice(0, at) + "## Pre-PR review\n"]) {
+      const refused = prePrEvidenceRefusals({
+        body: bare,
+        changedPaths: [".github/workflows/ci.yml", "bun.lock", "package.json"],
+        author: { login: "rungate-bot", __typename: "User" },
+        testCommand: null,
+        filesTotal: 3,
+      });
+      expect(refused.join("\n")).toContain("CRC-A2");
+    }
+  });
+
+  test("#5025: nothing follows the review section's lines, so an emptied section cannot pass on a footer", async () => {
+    const r = await run(c.root, "0.8.54");
+    const lines = r.prBody!.split("\n");
+    const at = lines.indexOf("## Pre-PR review");
+    expect(lines.slice(at + 1).some(l => l.startsWith("#"))).toBe(false);
+    expect(lines.slice(at + 1).join("\n")).not.toContain("Opened by");
+  });
+
+  test("#5025: a path with a space or a non-ASCII letter is read whole (NUL-separated), not as a quoted git path", async () => {
+    const r = await run(c.root, "0.8.54", { scaffoldExtra: ["notes/ä b.md"] });
+    expect(r.code).toBe(0);
+    expect(r.prBody).toContain("- `notes/ä b.md`: neither a dependency manifest");
+    expect(r.prBody).not.toContain("\\303");
   });
 
   test("#5025: every changed path being a manifest or a scaffold-owned file reads \"Found none\" over its count, and claims no fresh-context review", async () => {

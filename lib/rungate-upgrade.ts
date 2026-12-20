@@ -547,6 +547,9 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     lockChanged ? `- \`package.json\`, \`bun.lock\` and \`package-lock.json\` carry the new pin.` : `- \`package.json\` and \`bun.lock\` carry the new pin.`,
     `- \`${PINNED_PACKAGE}@${version} scaffold . --fix\` was run, and its output is in the same commit.`,
     "",
+    "Opened by `rungate upgrade` (SC-2855). It files no issue.",
+    "",
+    // Last in the body: text after the section's own lines would count as review text to `showsReview`, and an empty section would then pass CRC-A2.
     "## Pre-PR review",
     "",
     `No agent wrote this diff, so no fresh-context subagent read it. It is the pin and \`${PINNED_PACKAGE}@${version} scaffold . --fix\` output, read here by the file rule closing-references applies to an update bot's bump (SC-2827).`,
@@ -554,8 +557,6 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     ...(unowned.length === 0
       ? [`Found none: each of the ${changedPaths.length} changed files is a dependency manifest or a file the scaffold owns.`]
       : unowned.map(p => `- \`${p}\`: neither a dependency manifest nor a file this ${PINNED_PACKAGE}'s scaffold owns; read it before this merges.`)),
-    "",
-    "Opened by `rungate upgrade` (SC-2855). It files no issue.",
   ].join("\n");
   const pr = exec(
     "gh",
