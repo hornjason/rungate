@@ -450,6 +450,7 @@ describe("step 8: the release PR body is written here and read by the closing-re
       writeFileSync(file, review);
       const r = run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", file]);
       expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toContain("is empty");
       expect(r.code).toBe(1);
       expect(f.lines()).toEqual([]);
     });
@@ -457,13 +458,14 @@ describe("step 8: the release PR body is written here and read by the closing-re
 
   test("no --review, a --review that is no file, and no --issue: refused before any git or gh call", () => {
     const f = fixture();
-    for (const args of [
-      ["8", "--version", "7.7.7", "--issue", "9"],
-      ["8", "--version", "7.7.7", "--issue", "9", "--review", join(f.root, "nope.md")],
-      ["8", "--version", "7.7.7", "--review", join(f.root, "nope.md")],
-    ]) {
+    for (const [args, why] of [
+      [["8", "--version", "7.7.7", "--issue", "9"], "is required for step 8"],
+      [["8", "--version", "7.7.7", "--issue", "9", "--review", join(f.root, "nope.md")], "could not be read"],
+      [["8", "--version", "7.7.7", "--review", join(f.root, "nope.md")], "--issue N"],
+    ] as [string[], string][]) {
       const r = run(f, args);
       expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toContain(why);
       expect(r.code).toBe(1);
     }
     expect(f.lines()).toEqual([]);
