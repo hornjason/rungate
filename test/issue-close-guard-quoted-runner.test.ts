@@ -54,6 +54,7 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
     `su -c "echo hi bash" root`,
     `ssh h 'echo a b sh'`,
     `echo "gh issue close 5 $(echo x) -R o/r bash"`,
+    `echo "x $(printf y) bash" > f`,
     `echo 'x'; eval "echo y; bash"`,
   ])("%s", line => {
     expect(read(line)).toBe("ambiguous");
