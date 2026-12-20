@@ -45,6 +45,7 @@ import {
 import type { IssueMove, PlacingFamily, RepairRow } from "../lib/issue-repair";
 import {
   closedIssueCounts,
+  declaresADecomposition,
   hasDecompositionTable,
   adrPlacement,
   parseDecompositionPlan,
@@ -840,7 +841,17 @@ async function decompose(
 ): Promise<number> {
   const refuse = refusalReporter(json);
 
-  const reading = parseDecompositionPlan(readFileSync(planPath, "utf-8"));
+  const planText = readFileSync(planPath, "utf-8");
+  // #4981: an ADR that decides something and plans no issues has no Decomposition
+  // section, so nothing is left to create. That is not the unfound table of a
+  // plan that has the section, which stays UNMEASURED below.
+  if (!declaresADecomposition(planText)) {
+    const line = `nothing to decompose: ${planLabel} has no Decomposition section`;
+    if (json) console.log(JSON.stringify({ reading: "MEASURED", nothingToDecompose: true, reason: line }));
+    else console.log(line);
+    return 0;
+  }
+  const reading = parseDecompositionPlan(planText);
   if (reading.reading === "UNMEASURED") {
     return refuse(
       `UNMEASURED — the decomposition plan could not be read:`,
