@@ -49,9 +49,10 @@ import {
 import { AI_REVIEW_LEDGER_UNCHANGED_KEY } from "../lib/ai-review-rounds";
 import { replyNamedFinding } from "../lib/finding-reply-disposition";
 import { findingId } from "../lib/ai-review-split";
-import { headCovered, jsonValues } from "../scripts/ai-review-answered";
+import { headCovered, headWaived, jsonValues } from "../scripts/ai-review-answered";
 import {
   AI_REVIEW_LEDGER_UNCHANGED_FIELD,
+  AI_REVIEW_OVERRIDE_LABEL,
   AI_REVIEW_THREAD_KEY_MARKER,
   AI_REVIEW_THREAD_UNKEYED_MARKER,
 } from "../lib/scaffold/ai-review-step";
@@ -897,6 +898,57 @@ describe("ai-review-answered: a head skipped for an unchanged diff is covered by
     expect(headCovered([carried], HEAD, ["8"])).toBe(false);
     expect(headCovered([carried], HEAD, [])).toBe(false);
     expect(headCovered([{ ...carried, measured: false }], HEAD, ["7"])).toBe(false);
+  });
+
+  // #4969: a head AI Review passed by the override-label waiver measured no round.
+  describe("the override waiver covers a head with no measured round", () => {
+    const LABEL = AI_REVIEW_OVERRIDE_LABEL;
+    const answered = [finding("Done", { replies: [person("fixed")] })];
+    // The shape fleetglass #2003's round 9 had: on the head's sha, findings null.
+    const unmeasuredOwn = { sha: HEAD, measured: false };
+    const repeated = { sha: OLD, measured: false, unchangedRuns: ["7"] };
+
+    test("waived, unchanged-diff route, run success: success, naming the waiver", () => {
+      const waived = headWaived([repeated], HEAD, ["7"], [LABEL]);
+      expect(waived).toBe(true);
+      const d = answeredStatus({
+        trigger: "review",
+        threads: answered,
+        head: { completedConclusions: ["success"], roundMeasured: false, waived },
+        headSha: HEAD,
+      });
+      expect(d.write && d.state).toBe("success");
+      expect(d.write && d.description).toContain(LABEL);
+      expect(d.write && d.description).toContain("waiver");
+      expect(headWaived([unmeasuredOwn], HEAD, ["9"], [LABEL])).toBe(true);
+    });
+
+    test("no waiver, run success, no measured round: the error stays, word for word", () => {
+      expect(headWaived([unmeasuredOwn], HEAD, ["9"], [])).toBe(false);
+      expect(headWaived([unmeasuredOwn], HEAD, ["9"], ["bug"])).toBe(false);
+      const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["success"], roundMeasured: false, waived: false }, headSha: HEAD });
+      expect(d).toEqual({
+        write: true,
+        state: "error",
+        description:
+          "AI Review ended success but no review ran (no measured round). Push an unchanged-diff commit; a re-run replays the same merge commit.",
+      });
+    });
+
+    test("the label present but the run ended failure: still not covered", () => {
+      // readHead gathers success run ids only, so a failed run yields none.
+      expect(headWaived([unmeasuredOwn], HEAD, [], [LABEL])).toBe(false);
+      const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["failure"], roundMeasured: false, waived: true }, headSha: HEAD });
+      expect(d.write && d.state).toBe("error");
+      expect(d.write && d.description).not.toContain("waiver");
+    });
+
+    test("waived earlier, but a later head with a changed diff and no round: not covered", () => {
+      // The label is standing, so it is not enough alone: the head needs a round.
+      const earlier = { sha: OLD, measured: false };
+      expect(headWaived([earlier], HEAD, ["9"], [LABEL])).toBe(false);
+      expect(headWaived([], HEAD, ["9"], [LABEL])).toBe(false);
+    });
   });
 
   test("the ledger key the reader uses is the field the skip step writes", () => {

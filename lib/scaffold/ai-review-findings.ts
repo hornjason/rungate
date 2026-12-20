@@ -134,6 +134,7 @@ import {
   AI_REVIEW_FINDINGS_KEY,
   AI_REVIEW_OPTIONAL_FINDING_FIELDS,
   AI_REVIEW_OUTCOME_LINE,
+  AI_REVIEW_OVERRIDE_LABEL,
   AI_REVIEW_PASS_VERDICT,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_SEVERITIES,
@@ -2547,6 +2548,12 @@ export interface AnsweredHeadFacts {
   completedConclusions: readonly string[];
   /** True when the ledger comment holds a round for the head with a measured verdict. */
   roundMeasured: boolean;
+  /**
+   * #4969: the head's `AI Review` passed by the `AI_REVIEW_OVERRIDE_LABEL` waiver:
+   * the label is on the pull request, a run on the head ended `success`, and the
+   * ledger puts the head on a round that measured nothing. Absent: not waived.
+   */
+  waived?: boolean;
   /** #4022: why the ledger could not be read, when it was asked for and not read. Absent: it was read. */
   ledgerUnread?: string;
 }
@@ -2661,7 +2668,11 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
   // blocking finding was posted, and the round is unread. That head needs a
   // push, which AI Review's own red already demands. A cancelled or failed
   // sibling cannot overwrite a success another run on the head earned.
-  const succeeded = completedConclusions.includes("success") && roundMeasured;
+  // #4969: a run the override label waived passes having measured nothing, so
+  // its head has no measured round; the waiver is what covers it, and the status
+  // says so. A run that ended `failure` is never covered by it.
+  const waived = input.head.waived === true && completedConclusions.includes("success");
+  const succeeded = completedConclusions.includes("success") && (roundMeasured || waived);
   if (!succeeded) {
     if (completedConclusions.length === 0) return err("No AI Review run finished on this head. Push, or re-run the review.");
     // #4022: a ledger that was not read is not a ledger with no round. Say which.
@@ -2676,6 +2687,14 @@ export function answeredStatus(input: AnsweredInput): AnsweredDecision {
       write: true,
       state: "error",
       description: describeWithRemedy("No review covered this head: AI Review ", [...new Set(completedConclusions)].join(", "), `. ${remedy}`),
+    };
+  }
+
+  if (waived && !roundMeasured) {
+    return {
+      write: true,
+      state: "success",
+      description: cutDescription(`Every finding thread has a reply. AI Review passed by the ${AI_REVIEW_OVERRIDE_LABEL} waiver; no round was measured.`),
     };
   }
 

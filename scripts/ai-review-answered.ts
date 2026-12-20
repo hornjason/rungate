@@ -43,7 +43,7 @@ import {
   type CitedTextReader,
   openFindingLines,
 } from "../lib/scaffold/ai-review-findings";
-import { AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_OVERRIDE_LABEL, AI_REVIEW_THREAD_KEY_MARKER } from "../lib/scaffold/ai-review-step";
 import { AI_REVIEW_WORKFLOW_NAME } from "../lib/scaffold/ai-review-unmeasured-workflow";
 
 /** The one exit code for "a status was due and was not written". */
@@ -272,6 +272,28 @@ export function headCovered(
 }
 
 /**
+ * #4969: whether the head's `AI Review` passed BY WAIVER. A waived run
+ * (`AI_REVIEW_OVERRIDE_LABEL` on the pull request) passes having measured
+ * nothing, so the ledger holds the head's round with no findings list, or no
+ * round of its own when the unchanged-diff route repeated an earlier one.
+ * Three facts must hold together: the label is on the pull request, a run on
+ * the head ended `success`, and the ledger puts the head on a round (its sha,
+ * or a successful run id on that round's `unchangedRuns`). A head with no round
+ * at all (a later push whose diff changed and was reviewed by no one) is not
+ * waived: the label alone is standing and would cover it.
+ */
+export function headWaived(
+  rounds: readonly { sha: string; unchangedRuns?: readonly string[] }[],
+  sha: string,
+  successRunIds: readonly string[],
+  labels: readonly string[],
+): boolean {
+  if (!labels.includes(AI_REVIEW_OVERRIDE_LABEL)) return false;
+  if (successRunIds.length === 0) return false;
+  return rounds.some(r => r.sha === sha || (r.unchangedRuns ?? []).some(id => successRunIds.includes(id)));
+}
+
+/**
  * #4289: whether the head's `AI Review` has finished, from the run list the
  * status reads. `unfinished` names why: a run still queued or running, or no
  * run at all (not started, or the list holds none for this sha). A completed run
@@ -348,6 +370,7 @@ export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFac
   // is still the uncovered, error-side reading, but it says WHY (#4022): it
   // is not "no measured round", which means the ledger was read and holds none.
   let roundMeasured = false;
+  let waived = false;
   let ledgerUnread: string | undefined;
   if (completedConclusions.includes("success")) {
     // No `--slurp`: it needs gh 2.48, and a gh older than that (Ubuntu 24.04
@@ -365,8 +388,18 @@ export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFac
         );
         if (sel.status === AI_REVIEW_LEDGER_READ) {
           const ledger = readLedger(sel.comment.body);
-          if (ledger.status === AI_REVIEW_LEDGER_READ) roundMeasured = headCovered(ledger.rounds, sha, successRunIds);
-          else ledgerUnread = "the ledger comment is unreadable";
+          if (ledger.status === AI_REVIEW_LEDGER_READ) {
+            roundMeasured = headCovered(ledger.rounds, sha, successRunIds);
+            // #4969: no measured round, but the label may have waived the run.
+            // A label list that cannot be read is not a waiver.
+            if (!roundMeasured) {
+              const l = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/labels`, "--jq", ".[].name"]);
+              if (l.status === 0) {
+                const labels = (l.stdout ?? "").split("\n").map(s => s.trim()).filter(s => s !== "");
+                waived = headWaived(ledger.rounds, sha, successRunIds, labels);
+              }
+            }
+          } else ledgerUnread = "the ledger comment is unreadable";
         } else if (sel.status !== AI_REVIEW_LEDGER_ABSENT) {
           ledgerUnread = "which comment is the ledger could not be established";
         }
@@ -375,7 +408,7 @@ export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFac
       }
     }
   }
-  return { completedConclusions, roundMeasured, ...(ledgerUnread ? { ledgerUnread } : {}) };
+  return { completedConclusions, roundMeasured, ...(waived ? { waived } : {}), ...(ledgerUnread ? { ledgerUnread } : {}) };
 }
 
 /**
