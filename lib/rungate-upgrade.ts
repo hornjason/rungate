@@ -16,7 +16,10 @@
  *   4. runs THAT version's `scaffold . --fix`, from a clean directory so no
  *      `bunfig.toml` of the consumer's is read by the published package;
  *   5. commits both on one branch, pushes it, and opens ONE pull request
- *      labelled `rungate-upgrade`;
+ *      labelled `rungate-upgrade`. Its body carries a `## Pre-PR review`
+ *      section only when every path of the commit passes the update-bot file
+ *      rule (#5025); otherwise it carries `## Unowned files` and
+ *      closing-references' CRC-A2 refuses it, as on main;
  *   6. arms squash auto-merge on it, pinned to the pushed commit, so it merges
  *      once the consumer's required checks pass (ADR-050 decision 4). A refused
  *      arm is UNMEASURED (exit 2): the pull request stays open and a merge by
@@ -43,9 +46,11 @@
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
+import { isDependencyManifest } from "./closing-reference-audit";
 import { readUpgradeChannel } from "./config-readers";
 import { resolveGitHubToken } from "./github";
 import { join, resolve } from "node:path";
+import { ownedFileFor } from "./scaffold/owned-files";
 
 /** The package whose pin an upgrade sets. */
 export const PINNED_PACKAGE = "rungate";
@@ -513,6 +518,12 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     "-m", `Sets the ${PINNED_PACKAGE} pin in ${lockChanged ? "package.json, bun.lock and package-lock.json" : "package.json and bun.lock"} and runs ${PINNED_PACKAGE}@${version} scaffold --fix (rungate upgrade, SC-2855).`,
   );
   if (commit.code !== 0) return fail(`FAILED — git commit exited ${commit.code}: ${commit.stderr.trim()}`);
+  // The commit's own paths, read by the file rule closing-references applies to an update bot's bump: the body below says what that reading found (#5025).
+  const changedRead = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD");
+  if (changedRead.code !== 0) return fail(`FAILED — git diff-tree exited ${changedRead.code}: ${changedRead.stderr.trim().slice(0, 400)}; nothing was pushed.`);
+  const changedPaths = changedRead.stdout.split("\0").filter(p => p !== "");
+  // The package-lock.json mirror this run set the pin in is a dependency manifest (lib/risk-tier.ts lists it), though the update-bot rule's own list omits it: never tell a reviewer to read the pin the command wrote (#5025 review).
+  const unowned = changedPaths.filter(p => !isDependencyManifest(p) && !(lockChanged && p === "package-lock.json") && ownedFileFor(p) === null);
 
   // 7. The label must exist before anything is pushed: a push followed by a pull request that cannot carry its label is a branch nobody opened.
   const labelled = exec("gh", ["label", "create", UPGRADE_LABEL, "--description", "A rungate pin upgrade with its re-scaffold", "--color", "0e8a16", "--force"], { cwd: root });
@@ -539,6 +550,24 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     `- \`${PINNED_PACKAGE}@${version} scaffold . --fix\` was run, and its output is in the same commit.`,
     "",
     "Opened by `rungate upgrade` (SC-2855). It files no issue.",
+    "",
+    ...(unowned.length === 0
+      ? [
+        // Last in the body: text after the section's own lines would count as review text to `showsReview`, and an empty section would then pass CRC-A2.
+        "## Pre-PR review",
+        "",
+        `No agent wrote this diff, so no fresh-context subagent read it. It is the pin and \`${PINNED_PACKAGE}@${version} scaffold . --fix\` output; its changed paths are checked here against the file rule closing-references applies to an update bot's bump (SC-2827).`,
+        "",
+        `Found none: each of the ${changedPaths.length} changed files is a dependency manifest or a file the scaffold owns.`,
+      ]
+      : [
+        // A file the update-bot rule does not cover is owed a human read: write no Pre-PR review section, so CRC-A2 refuses as it does on main (#5025 round 3 ruling).
+        "## Unowned files",
+        "",
+        "These files are neither a dependency manifest nor a file this rungate's scaffold owns, so no review section is written. Whoever reads them adds a `## Pre-PR review` section saying what the read found.",
+        "",
+        ...unowned.map(p => `- \`${p}\`: neither a dependency manifest nor a file this ${PINNED_PACKAGE}'s scaffold owns.`),
+      ]),
   ].join("\n");
   const pr = exec(
     "gh",
