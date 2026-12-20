@@ -749,7 +749,7 @@ describe("#5021: a fleet tool's write ledger accounts for its board writes", () 
     expect(editsOf([ledger("2026-12-20T10:00:00Z", "labeled helm-hold"), label("2026-12-20T10:00:05Z")])).toHaveLength(1);
   });
 
-  test("a ledger never lists a title rename, and one for another issue's write is a different issue's", () => {
+  test("a ledger naming a title rename excuses nothing: only the kinds a run may write count", () => {
     const rename = {
       __typename: "RenamedTitleEvent",
       createdAt: T0,
@@ -767,7 +767,7 @@ describe("#5021: a fleet tool's write ledger accounts for its board writes", () 
     expect(readOf(nodes, "Rungate-Bot")[0]!.holdRun).toBe("fleet:lane.ts"); // logins compare without case
   });
 
-  test("a hand edit with a ledger is the only thing that opens the window when it is a rungate-bot write", () => {
+  test("a ledger-accounted write opens the window the way a run-accounted one does; the same write unaccounted does not", () => {
     const only = handEditVerdict(readOf([label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")]), ID, null);
     expect(only.status).toBe("met");
     const bare = handEditVerdict(readOf([label(T0)]), ID, null);

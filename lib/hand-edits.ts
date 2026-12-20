@@ -206,7 +206,8 @@ function sameLogin(a: string, b: string): boolean {
  * person. The pipeline account is a User on GitHub, and since #4227 its login
  * proves nothing: the lane coordinators, workers, shepherds and Ops all sign
  * as it. A write it signed is the pipeline's only when a run accounts for it
- * (`holdRun`, set from a marker only a Bot's comment can be); otherwise it is
+ * (`holdRun`, set from a marker only a Bot's comment can be, or from a fleet tool's
+ * ledger comment, #5021); otherwise it is
  * a hand edit, named with its signer. A write with no actor is counted as a
  * person's: nothing shows the pipeline made it, and this reading is allowed to
  * be wrong only toward refusing.
