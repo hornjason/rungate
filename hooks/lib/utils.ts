@@ -635,13 +635,16 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
  * holds no subshell, `$(...)` or backtick, no pipeline, no `eval` and no quoted command head. Anything else is not read as a
  * definition at all, so the line reads as it did on main.
  */
-function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
+function definitionsAllowed(src: string, commands: ShellWord[][], substitutions = false): boolean {
   const defs = new Map<string, number>();
   for (const words of commands) {
     for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) defs.set(d.name, (defs.get(d.name) ?? 0) + 1);
   }
   if (defs.size === 0) return true;
-  if (/\$\(|`|\$\{/.test(src) || /\beval\b/.test(src)) return false;
+  // #4993: only wordsMentionClose (`substitutions`) follows a call inside `$( )` into its body; the other readers do not, so for them a `$(` leaves the definitions unread.
+  if (/`|\$\{/.test(src) || /\beval\b/.test(src) || (!substitutions && /\$\(/.test(src))) return false;
+  const flatSrc = withoutSubstitutions(src);
+  if (flatSrc === null) return false;
   // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
   // `<( … )` / `>( … )` (no nesting) are read like any command's: `norm() { grep x "$1" | sort; }; diff <(norm a) <(norm b)`.
   const words = src.split(/[^\w.\/-]+/);
@@ -651,7 +654,7 @@ function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
   // A body that runs an expansion (`f() { $1; }; cat <(f $X)`) runs what its caller passes: a call inside `<( )` is not followed, so that line stays unread.
   if (inert && commands.some(ws => { for (let d = functionDefinition(ws); d; d = functionDefinition(d.body)) { if (d.body[callHead(d.body)]?.meta) return true; } return false; })) return false;
   // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
-  const parens = inert ? src.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : src;
+  const parens = inert ? flatSrc.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : flatSrc;
   if (/[()]/.test(parens.replace(/\(\s*\)/g, ""))) return false;
   for (const words of commands) {
     const at = callHead(words);
@@ -745,7 +748,7 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seen
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
   src = withoutFormatTemplates(src);
   const commands = tokenizeShell(src, true) ?? [];
-  const readDefs = definitionsAllowed(src, commands);
+  const readDefs = definitionsAllowed(src, commands, true);
   const funcs = new Map([...(outer ?? []), ...(readDefs ? definedFunctions(commands) : [])]);
   for (const raw of commands) {
     // A definition is read as its body's first command; a call of one, as that body with its arguments.
@@ -753,6 +756,8 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     if (readDefs) for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
     const calls = words === raw && funcs.size ? functionCalls(raw, funcs) : [];
     for (const call of calls) if (commandMentionsClose(call, runs, depth, true, funcs)) return true;
+    // #4993: inside a `$( )` a call of a function whose body runs its arguments (`G() { bash -c "$@"; }; B=$(G x)`) runs what it is given: a mention.
+    if (outer && calls.some(c => runsItsArguments(c, src))) return true;
     if (skip?.(words)) continue;
     if (commandMentionsClose(words, runs, depth, true, funcs)) return true;
     // A string argument is a command only to a command that runs it. `echo`,
@@ -1325,13 +1330,36 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     const next = ctx.all[n + 1];
     const { words: nextWords, head: nextHead } = ctx.read(next);
     // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
-    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return null;
+    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
+    // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program
+    // (a substitution, redirect or process substitution in its words was refused above).
+    if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) continue;
     // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
     // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
     if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return null;
     if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return null;
   }
   return { writes };
+}
+
+/** Text whose only expansions are bare `$NAME` or `${NAME}`: any other (`$(…)`, `${V:-x}`, a backtick) builds text. */
+const onlyVariables = (text: string) => !/[$`]/.test(text.replace(/\$(?:\w+|\{\w+\})/g, ""));
+const CONTAINER_PATH = /^(?:\/usr\/(?:local\/)?bin|\/bin|\/opt\/homebrew\/bin)\/(?:docker|podman)$/;
+/**
+ * #4988: the index of the `docker` or `podman` head, or -1. It may sit behind `sudo` (flags `-n -E -H -k -b -S`) or `env`
+ * (`-i` and `NAME=value` words), and be spelled by one of the system paths the program installs to. Any other option
+ * (`sudo -u X`, `env -S …`) takes a value or runs one, so it is not read.
+ */
+function containerHeadAt(words: ShellWord[], at: number): number {
+  const plain = (w?: ShellWord): w is ShellWord => !!w && !w.meta && !w.quoted;
+  let i = at;
+  const wrapper = words[i];
+  if (plain(wrapper) && /^(?:sudo|env)$/.test(wrapper.text)) {
+    const isSudo = wrapper.text === "sudo";
+    for (i++; plain(words[i]) && (isSudo ? /^-[nEHkbS]+$/.test(words[i].text) : words[i].text === "-i" || ASSIGNMENT.test(words[i].text)); i++);
+  }
+  const head = words[i];
+  return plain(head) && (/^(?:docker|podman)$/.test(head.text) || CONTAINER_PATH.test(head.text)) ? i : -1;
 }
 
 /**
@@ -1354,9 +1382,17 @@ function withoutFormatTemplates(raw: string): string {
     const replaced = s.text.replace(TEMPLATE, "--format=T");
     const words = commandProper((tokenizeShell(replaced, true) ?? []).flat());
     const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
-    const head = words[at];
-    if (!head || head.meta || head.quoted || !/^(?:docker|podman)$/.test(head.text)) return false;
-    if (words.some(w => w.meta || /^(?:run|exec|create|unshare|ssh|runlabel|play|kube|service)$/.test(w.text))) return false;
+    const headAt = containerHeadAt(words, at);
+    if (headAt < 0) return false;
+    if (words.some(w => /^(?:run|exec|create|unshare|ssh|runlabel|play|kube|service)$/.test(w.text))) return false;
+    // #4988: an operand may name a variable (`--filter name=$N`) only where the subcommand is literal and a listing's: a `$V` could be `run`.
+    const expands = words.filter(w => w.meta);
+    if (expands.length) {
+      if (!expands.every(w => onlyVariables(w.text))) return false;
+      // The subcommand is the word right after the head: a global option with a value (`docker -c ps $V …`) would shift it.
+      const sub = words[headAt + 1];
+      if (!sub || sub.meta || sub.quoted || !/^(?:ps|images|inspect|info|version|stats|top|logs|ls|port|history|diff|search|events)$/.test(sub.text)) return false;
+    }
     // Each `--format` the replacement took must be a word of its own, not text inside another quoted word.
     if (words.filter(w => w.text === "--format=T").length !== found.length) return false;
     return replaced;
@@ -2286,6 +2322,28 @@ function runsAProgram(w: ShellWord, git: boolean): boolean {
   return git && /^-[a-zA-Z]*[uO]/.test(w.text);
 }
 const LOOP_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{"]);
+
+/**
+ * #4993: the text with each `$( … )` replaced by `$x`, so the parentheses a substitution spells are not read as a subshell or a
+ * grouping. A `$(` in single quotes is text. `null` when a `$(` is never closed.
+ */
+function withoutSubstitutions(text: string): string | null {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") { out += ch; if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { out += ch + (text[i + 1] ?? ""); i++; continue; }
+    if (ch === "'" && quote === "") { quote = "'"; out += ch; continue; }
+    if (ch === '"') { quote = quote === '"' ? "" : '"'; out += ch; continue; }
+    if (ch !== "$" || text[i + 1] !== "(") { out += ch; continue; }
+    const end = closingParen(text, i + 1);
+    if (end < 0) return null;
+    out += "$x";
+    i = end;
+  }
+  return out;
+}
 
 /** The index of the `)` that closes the `(` at `open`, quote-aware (a paren in quotes or after a backslash is text); -1 when none. */
 function closingParen(text: string, open: number): number {
