@@ -1381,6 +1381,8 @@ describe("ai-review-reply --split (#4305)", () => {
         const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
         expect(r.code).toBe(0);
         expect(r.out).toContain("demote: 3 of 3");
+        // #5007: the one reply split every finding of the thread, so it is resolved too.
+        expect(r.resolves).toEqual(["T0"]);
         for (const s of SUMMARIES) expect(r.out).toContain(`demote: ${s}`);
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -1396,6 +1398,7 @@ describe("ai-review-reply --split (#4305)", () => {
         expect(r.out).toContain("demote: 0 of 3");
         for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
         expect(r.out).toContain("not confirmed");
+        expect(r.resolves).toEqual([]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
