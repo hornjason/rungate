@@ -521,7 +521,8 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const changedRead = git("diff-tree", "--no-commit-id", "--name-only", "-r", "-z", "HEAD");
   if (changedRead.code !== 0) return fail(`FAILED — git diff-tree exited ${changedRead.code}: ${changedRead.stderr.trim().slice(0, 400)}; nothing was pushed.`);
   const changedPaths = changedRead.stdout.split("\0").filter(p => p !== "");
-  const unowned = changedPaths.filter(p => !isDependencyManifest(p) && ownedFileFor(p) === null);
+  // The package-lock.json mirror this run set the pin in is a dependency manifest (lib/risk-tier.ts lists it), though the update-bot rule's own list omits it: never tell a reviewer to read the pin the command wrote (#5025 review).
+  const unowned = changedPaths.filter(p => !isDependencyManifest(p) && !(lockChanged && p === "package-lock.json") && ownedFileFor(p) === null);
 
   // 7. The label must exist before anything is pushed: a push followed by a pull request that cannot carry its label is a branch nobody opened.
   const labelled = exec("gh", ["label", "create", UPGRADE_LABEL, "--description", "A rungate pin upgrade with its re-scaffold", "--color", "0e8a16", "--force"], { cwd: root });

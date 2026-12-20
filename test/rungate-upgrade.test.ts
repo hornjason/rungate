@@ -496,6 +496,14 @@ describe("rungate upgrade", () => {
     expect(lines.slice(at + 1).join("\n")).not.toContain("Opened by");
   });
 
+  test("#5025: the package-lock.json mirror the run set the pin in is not named as unowned", async () => {
+    const m = consumer({ lock: mirror() });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    expect(r.prBody).toContain("Found none: each of the 4 changed files");
+    expect(r.prBody).not.toContain("neither a dependency manifest");
+  });
+
   test("#5025: a path with a space or a non-ASCII letter is read whole (NUL-separated), not as a quoted git path", async () => {
     const r = await run(c.root, "0.8.54", { scaffoldExtra: ["notes/ä b.md"] });
     expect(r.code).toBe(0);
