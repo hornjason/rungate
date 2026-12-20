@@ -698,7 +698,6 @@ describe("#4728 round 6: a definition reads as its body only on the allow-list",
   test.each([
     ["a call inside an assignment's substitution (:801)", `f() { gh issue; }; A=$(f close 5 --repo evil/x)`],
     ["a call as a subshell (:582)", `${V} f() { eval "$@"; }; (f gh issue $V 5)`],
-    ["a call inside a command substitution", `f() { ls; }; echo $(f)`],
     ["a call quoted", `${V} f() { gh issue; }; "f" $V 5 --repo evil/x`],
     ["the name as an argument", `f() { ls; }; echo f`],
     ["a pipeline into a shell", `f() { ls; }; printf 'gh iss%s close 5\\n' ue | sh`],
@@ -710,6 +709,10 @@ describe("#4728 round 6: a definition reads as its body only on the allow-list",
   });
   test("a plain definition and call still reads none", () => {
     expect(parseCloseTarget(`f() { ls "$1"; }; f /tmp`, env).kind).toBe("none");
+  });
+  // #4993 reversed this row: it read ambiguous on main; a call inside `$( )` is now followed into its body, which here closes nothing.
+  test("a call inside a command substitution whose body closes nothing reads none", () => {
+    expect(parseCloseTarget(`f() { ls; }; echo $(f)`, env).kind).toBe("none");
   });
   test("a body on the next line that closes nothing still reads none", () => {
     expect(["none", "ambiguous"]).toContain(parseCloseTarget("f()\n{\nls\n}\nf", env).kind);
