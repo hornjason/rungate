@@ -1496,7 +1496,10 @@ describe("#5001: a `carries` repeat is held within 3 lines of a thread split to 
   });
 
   test("another file blocks", () => {
-    expect(outcome(thread(), raised({ file: "lib/other.ts" })).outcome).toBe("BLOCKED");
+    // The split issue quotes the other file too, so only the file check can keep this blocking.
+    const both = thread({ issue: issue({ body: `Atomic write, ${FILE}:${EARLIER} and lib/other.ts:${EARLIER}.` }) });
+    expect(outcome(both, raised({ file: "lib/other.ts" })).outcome).toBe("BLOCKED");
+    expect(outcome(both, raised()).outcome).toBe("CLEAN");
   });
 
   test("a closed split issue blocks", () => {
