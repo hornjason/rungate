@@ -231,6 +231,12 @@ the line that gives the result is unchanged, or the diff only narrows it. A
 finding that does not name it cannot show the diff brought the result in, so it
 is not `high` on this ground.
 
+Code the diff adds has no base line and no base result, so this section does not
+apply to it: a wrong result there is ranked as before. Nor does it demote the
+bug-fix rule above (a guard at the point of observation while the producer is
+still reachable by another caller): that finding names a path the base also
+left open and stays `high`.
+
 It is `high` again when the head's result on that input is worse than the base's,
 or when the issue the pull request closes names that input (a row, a reproducer
 or a quoted line).
@@ -260,9 +266,9 @@ make it `high`.
 Still `high`:
 
 - a hook that refuses a command a session runs in ordinary work, where the
-  merge base ran it (wrong behaviour on a path real use reaches);
+  merge base ran it, or the closed issue names the input (wrong behaviour on a path real use reaches);
 - a hook that lets through a spelling a session types by accident, where the
-  merge base refused it (a flag
+  merge base refused it, or the closed issue names the input (a flag
   order, a `--repo` or `-R` form, a close in a `&&` chain or a loop); name the
   spelling a session would type, because a finding that cannot is `low`;
 - a change that makes a hook fail open on an input it reads that is absent,
