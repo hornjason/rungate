@@ -34,7 +34,7 @@ import {
 } from "../lib/issue-repair";
 import type { PlacingFamily } from "../lib/issue-repair";
 import { REFUSAL_EXIT, issueTitleMap, main as planIssuesMain } from "../scripts/plan-issues";
-import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
+import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, declaresADecomposition, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { WORKFLOW_BOT_LOGIN } from "../lib/github";
 import type { DecomposeGitHub, IssueState, PlaceGitHub, PlanIssuesGitHub } from "../scripts/plan-issues";
 
@@ -1454,6 +1454,44 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
       expect(r.out).not.toContain("nothing to decompose");
       expect(r.code).toBe(1);
     }
+  });
+
+  // #4991 (serves SC-2738; does not complete it): a non-bare level-1 `# Decomposition: ...` heading is a section,
+  // and both heading readers read a level-1 heading and a frontmatter block alike.
+  const NOT_CRITERION_FIRST = ["| ID | Outcome | Files |", "|---|---|---|", "| SC-1 | add the login route | lib/login.ts |", ""];
+  test("#4991: a non-bare `# Decomposition: ...` heading over a non-Criterion-first plan table reads UNMEASURED (exit 1)", async () => {
+    for (const head of [["# Decomposition: the plan", ""], ["# 4. Decomposition of the service", ""], ["Decomposition: the plan", "====================", ""]]) {
+      const r = await run(["---", "status: accepted", "---", "", ...head, ...NOT_CRITERION_FIRST].join("\n"), ["--dry-run"]);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toContain("nothing to decompose");
+      expect(r.code).toBe(1);
+    }
+  });
+
+  test("#4991: a level-1 title that merely ends in decomposition is still no section", () => {
+    const adr = ["# ADR-050: Service decomposition", "", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+    expect(unreadablePlanHeader(adr)).toBeNull();
+    expect(declaresADecomposition(adr)).toBe(false);
+  });
+
+  test("#4991: both readers read a level-1 heading alike", () => {
+    for (const head of ["# Decomposition", "# Decomposition: the plan", "# 4. Decomposition plan", "# ADR-050: Service decomposition", "## Service decomposition"]) {
+      const body = ["", head, "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+      // Over a non-plan table, `unreadablePlanHeader` refuses exactly when the heading is a section; so must `declaresADecomposition`.
+      expect(declaresADecomposition(body)).toBe(unreadablePlanHeader(body) !== null);
+    }
+  });
+
+  test("#4991: a frontmatter title naming decomposition is no heading in either reader", () => {
+    const adr = ["---", "status: accepted", "title: Plan decomposition", "---", "", "# ADR-050: customer identity", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+    expect(declaresADecomposition(adr)).toBe(false);
+    expect(unreadablePlanHeader(adr)).toBeNull();
+  });
+
+  test("#4991: a frontmatter title naming decomposition with no later H1 reads alike in both readers", () => {
+    const adr = ["---", "status: accepted", "title: Plan decomposition", "---", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+    expect(unreadablePlanHeader(adr)).toBeNull();
+    expect(declaresADecomposition(adr)).toBe(false);
   });
 
   test("a Criterion table with no Outcome or Files column is still refused, not skipped (round 1)", async () => {
