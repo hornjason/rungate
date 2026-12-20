@@ -460,6 +460,12 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    A final's body says `Fixes #<step-0 issue>`. For each SC-N the issue cites,
 #    it also says "does not complete SC-N", one phrase per id. A candidate's body
 #    says `Refs #<step-0 issue>` instead and closes nothing (#4303), and only while its files are the bump, SUCCESS.md and the workflow pins. Every other release PR, a final included, must name the closing keyword itself.
+#    The body also needs a `## Pre-PR review` section, in every release PR body, a candidate's and a final's:
+#    `closing-references` refuses a body without it whatever RUNGATE_REQUIRE_CLOSING_REF says (ADR-053,
+#    `prePrEvidenceRefusals` in scripts/audit-closing-references.ts), and its only exemption, a body whose
+#    changed files are all docs/adr/ paths, never covers a release. Under it say what the
+#    fresh-context review read and found: the release run (step 6's reading, or the candidate's run for a final)
+#    and the pin diff (the bump, SUCCESS.md and the workflow pins), or that it found none (#4980 was refused for the missing section).
 #    Beyond that one case closing-references exempts only a session record and
 #    a dependency bump (`owesNoClosingReference`,
 #    lib/closing-reference-audit.ts), so any other release PR without a closing keyword is refused.
