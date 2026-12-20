@@ -44,12 +44,14 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
     expect(at).toBeLessThan(hook);
   });
 
-  test("the same result at the merge base makes the finding `medium`, whatever line it cites", () => {
+  test("the same result at the merge base makes the finding `medium` only where no changed line gives it or is on its path", () => {
     const s = sentences(sectionOf(HEADING) ?? "").find(x => /same result at the merge base/.test(x));
     expect(s, "no sentence on the same result at the merge base").toBeDefined();
     expect(s).toMatch(/`medium`/);
-    expect(s).toMatch(/whatever line it cites/);
+    expect(s).toMatch(/no changed line is that line or on that path/);
     expect(s).toMatch(/the same refusal, the same pass, the same value/);
+    expect(s).not.toMatch(/whatever line it cites/);
+    expect(sectionOf(HEADING)).toMatch(/A line the diff rewrites, a new caller, and a new path that reaches an unchanged line are not that case/);
   });
 
   test("it is `high` again for a head result worse than the base's, and for an input the closed issue names", () => {

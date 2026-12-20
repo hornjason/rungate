@@ -220,15 +220,18 @@ you cannot name the real input that reaches it, it is not `high`.
 ## Rank wrong behaviour against the merge base
 
 A finding of the first kind (wrong behaviour on a path real use reaches) is
-ranked against the merge base, not against the head alone. When the input it
-names gets the same result at the merge base as at the head (the same refusal,
-the same pass, the same value) by the same path, the diff did not bring it in, and the finding is
-`medium`, tagged `Nit`, whatever line it cites. A line the diff rewrote can still
-give a result main already gave. A new caller or path that reaches an unchanged line is a new path, not the same one, and the finding is ranked as before.
+ranked against the merge base, not against the head alone, when the diff alone
+shows the base gave the result: the diff touches neither the line that gives the
+result nor the path that reaches it. When the input the finding names gets the
+same result at the merge base as at the head (the same refusal, the same pass,
+the same value) and no changed line is that line or on that path, the diff did
+not bring it in, and the finding is `medium`, tagged `Nit`. A line the diff
+rewrites, a new caller, and a new path that reaches an unchanged line are not
+that case: the finding is ranked as before.
 
 Code with no base line at all (a new file, function or branch) has no base
 result, so this section does not apply to it: a wrong result there is ranked as
-before. A rewritten line is not that: it has a base result on the input. Nor does it demote the
+before. Nor does this section demote the
 bug-fix rule above (a guard at the point of observation while the producer is
 still reachable by another caller): that finding names a path the base also
 left open and stays `high`.
