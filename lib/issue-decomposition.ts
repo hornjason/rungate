@@ -1280,6 +1280,66 @@ export function closedIssueCounts(issue: {
 }
 
 /**
+ * #4981: whether a document declares a plan at all, so `--decompose` has
+ * something to read. It does when it has a Decomposition heading outside a
+ * fenced block (ATX at any level, numbered, quoted or bold, or setext, containing the word, as `unreadablePlanHeader` reads it: `## 4.2 Issue decomposition`, `## Decomposition plan`; level 1 is the title and YAML frontmatter is no heading), a table the
+ * parser reads, or a table shaped like a plan that it refuses
+ * ({@link unreadablePlanHeader}). An accepted ADR that decides something and
+ * plans no issues has none of these: nothing to place. One that has any of
+ * them and no readable table is still UNMEASURED. A table quoted in a fence
+ * is not a plan. Every test below is a string method or an anchored,
+ * non-nested pattern, so none backtracks super-linearly.
+ */
+export function declaresADecomposition(text: string): boolean {
+  const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
+  const { roles } = readFences(lines);
+  // A YAML frontmatter block is no heading: its closing `---` would make the key above it a setext heading.
+  let fmEnd = -1;
+  if (lines[0]?.trim() === "---") {
+    const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+    if (close > 0) fmEnd = close;
+  }
+  const prose = (i: number) => i > fmEnd && roles[i] === "prose";
+  // The text of a heading line, or null. Quote marks, hashes, bold marks and a leading number go.
+  // String methods and one anchored class only: no pattern here is retried from every start.
+  const headingText = (l: string, next: string | undefined): string | null => {
+    let t = l.trim();
+    while (t.startsWith(">")) t = t.slice(1).trimStart();
+    let hashes = 0;
+    while (hashes < t.length && t[hashes] === "#") hashes++;
+    // Level 1 is the document title, not a section: an ADR titled "Service decomposition" plans nothing (round 1).
+    const atx = hashes >= 2 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
+    const mark = t.slice(0, 2);
+    const bold = (mark === "**" || mark === "__") && t.length > 4 && t.endsWith(mark);
+    let underline = (next ?? "").trim();
+    while (underline.startsWith(">")) underline = underline.slice(1).trimStart();
+    const setext = !atx && !bold && t !== "" && /^-+$/.test(underline);
+    if (!atx && !bold && !setext) return null;
+    if (atx) {
+      t = t.slice(hashes).trim();
+      let end = t.length;
+      while (end > 0 && t[end - 1] === "#") end--;
+      if (end < t.length && (end === 0 || /\s/.test(t[end - 1]!))) t = t.slice(0, end).trim();
+    } else if (bold) t = t.slice(2, -2).trim();
+    // A leading number: `4.`, `4.2`, `4)`, then a space.
+    let n = 0;
+    while (n < t.length && (t[n] === "." || (t[n]! >= "0" && t[n]! <= "9"))) n++;
+    if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && n < t.length && t[n] === ")") n++;
+    if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
+    return t;
+  };
+  const headed = lines.some((l, i) => {
+    if (!prose(i)) return false;
+    const t = headingText(l, lines[i + 1]);
+    return t !== null && /decomposition/i.test(t);
+  });
+  // The adr-accepted plans listing opens on a prose line whose first cell is Criterion, so any such table
+  // is a plan the loop hands to --decompose, whatever its other columns (round 1).
+  const criterionTable = lines.some((l, i) => prose(i) && /^ {0,3}\|\s*criterion\s*\|/i.test(l));
+  return headed || criterionTable || hasPlanTable(text) || unreadablePlanHeader(text) !== null;
+}
+
+/**
  * Whether a document carries a Decomposition table for `--decompose` to read.
  * Looser than the parser's header on purpose, so a table missing its Files
  * column is still handed to the parser and refused there by name; indented
