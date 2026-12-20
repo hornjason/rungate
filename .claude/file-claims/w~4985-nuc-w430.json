@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4985-nuc-w430",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "test/plan-issues.test.ts"
+      ],
+      "issue": 4985
+    }
+  ]
+}
