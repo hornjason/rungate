@@ -1,4 +1,4 @@
-# generated-sha: bd490246e79dd582
+# generated-sha: b2aebc5ffefa3de0
 # Managed by rungate — do not edit. Opt a spec in with
 # board: { scope: active, prefix: <Name> } in its frontmatter and give it a
 # placement table; nothing here names a spec.
@@ -69,7 +69,7 @@ jobs:
           while :; do
             poll=$((poll + 1))
             earlier=""
-            for status in pending waiting queued in_progress; do
+            for status in requested pending waiting queued in_progress; do
               ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/adr-accepted.yml/runs?status=$status&per_page=100" --jq ".workflow_runs[] | select(.status != \"completed\" and (.created_at < \"$mine\" or .head_sha == \"$GITHUB_SHA\")) | .id" | paste -sd ' ' -)
               earlier="$earlier $ids"
             done

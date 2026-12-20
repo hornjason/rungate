@@ -151,7 +151,7 @@ export interface SpecsPlacedWorkflowOptions {
  * unfinished status, never the history, so a poll costs a few REST calls
  * however many runs the workflow has (aCC: 5,370 runs, ~54 pages a poll). A
  * filtered read still pages, so more than 100 unfinished runs are all seen.
- * The reads go pending, waiting, queued, in_progress: a run only moves toward
+ * The reads go requested, pending, waiting, queued, in_progress: a run only moves toward
  * the later ones or to completed, so one that changes status between two
  * reads is read again and never missed (the reverse order could miss it).
  * The wait ends at a deadline taken from the clock when the step starts,
@@ -169,7 +169,7 @@ poll=0
 while :; do
   poll=$((poll + 1))
   earlier=""
-  for status in pending waiting queued in_progress; do
+  for status in requested pending waiting queued in_progress; do
     ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs?status=$status&per_page=100" --jq ".workflow_runs[] | select(.status != \\"completed\\" and (.created_at < \\"$mine\\" or .head_sha == \\"$GITHUB_SHA\\")) | .id" | paste -sd ' ' -)
     earlier="$earlier $ids"
   done

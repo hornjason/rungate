@@ -215,15 +215,15 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
   /** A `gh` stub: the run's own created_at, then the runs list from a file that the test rewrites. */
   // The poll counter is read with the `read` builtin: `$(cat polls)` forked
   // and exec'd once per poll, 90 times in the case that never finishes (#3168).
-  // A poll is four reads, one per unfinished status (#5023), so the counter
-  // moves on the poll's first read (`status=pending`) and the other three of
+  // A poll is five reads, one per unfinished status (#5023), so the counter
+  // moves on the poll's first read (`status=requested`) and the other four of
   // that poll reuse it. Every status answers the same list; the step dedupes.
   const gh = (lists: string[]) =>
     [
       'case "$*" in',
       '  *"actions/runs/77"*) echo "2026-11-17T12:00:00Z";;',
       "  *) n=0; [ -f polls ] && read -r n < polls;",
-      '     case "$*" in *status=pending*) n=$((n+1)); echo $n > polls;; esac',
+      '     case "$*" in *status=requested*) n=$((n+1)); echo $n > polls;; esac',
       ...lists.map((l, i) => `     [ $n -eq ${i + 1} ] && { echo "${l}"; exit 0; };`),
       `     echo "${lists[lists.length - 1]}";;`,
       "esac",
@@ -238,8 +238,8 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
   /**
    * A `sleep` stub that ends the step at its first wait, with an exit code
    * nothing else in the step produces (#3168). The cases that ask WHICH run
-   * holds the step stop there: with a fixed runs list, polls 2 to 90 repeat
-   * poll 1 exactly. Only the case that never finishes waits to its deadline,
+   * holds the step stop there: with a fixed runs list, every later poll repeats
+   * poll 1 exactly. Only the cases that never finish wait to the deadline,
    * and it is the one that proves the step keeps waiting and then goes red.
    */
   const HELD = 42;
@@ -270,6 +270,8 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
     const r = execute(wait, { gh: gh(["4242"]), sleep: "exit 0", date: clock(300) });
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("still unfinished after 30 minutes");
+    // Five reads each answer run 4242; the step names it once.
+    expect(r.out).toContain("run(s) 4242 are still unfinished");
     expect(r.out).toContain("wrote nothing");
     expect(r.out).toContain("held a runner");
     expect(r.calls.filter(c => c.startsWith("sleep")).length).toBe(5);
@@ -278,7 +280,7 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
 
   test("#5023: a slow read does not stretch the wait: the deadline is a clock, not a poll count", () => {
     // Each run-list read costs 10 minutes (aCC's whole-history read cost minutes
-    // a poll). A poll is four reads, so the first poll alone is 40 minutes
+    // a poll). A poll is five reads, so the first poll alone is 50 minutes
     // and the step ends there, naming the real elapsed minutes, not "30".
     const slowGh = [
       'case "$*" in',
@@ -288,9 +290,9 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
     ].join("\n");
     const r = execute(wait, { gh: slowGh, sleep: "exit 0", date: 't=0; [ -f clock ] && read -r t < clock; echo $t' });
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("still unfinished after 40 minutes");
+    expect(r.out).toContain("still unfinished after 50 minutes");
     expect(r.calls.filter(c => c.startsWith("sleep"))).toStrictEqual([]);
-    expect(r.calls.filter(c => c.startsWith("gh api") && c.includes("/runs?")).length).toBe(4);
+    expect(r.calls.filter(c => c.startsWith("gh api") && c.includes("/runs?")).length).toBe(5);
   });
 
   test("#5023: each poll reads only unfinished runs, one status at a time, never the whole history", () => {
@@ -298,7 +300,7 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
     expect(r.code, r.out).toBe(0);
     const reads = r.calls.filter(c => c.includes(`workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs`));
     const statuses = reads.map(c => /status=(\w+)/.exec(c)?.[1]);
-    expect(statuses.sort()).toStrictEqual(["in_progress", "pending", "queued", "waiting"]);
+    expect(statuses.sort()).toStrictEqual(["in_progress", "pending", "queued", "requested", "waiting"]);
     // Every read carries a filter, so none walks the history. A filtered read may page.
     for (const c of reads) expect(c).toMatch(/runs\?status=\w+&per_page=100/);
   });
