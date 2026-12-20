@@ -486,8 +486,21 @@ describe("step 8: the release PR body is written here and read by the closing-re
     write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
     const r = run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", review]);
     expect(r.err).toContain("UNMEASURED:");
+    expect(r.err).toContain("carry an unticked criterion"); // RELEASE_CLOSES_CARRIER's own text: the id alone is printed either way
     expect(r.err).toContain("SC-9001");
     expect(r.code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+  });
+
+  test("a --version that is not the release the issue names: refused, no gh pr create (an -rc.N of the same X.Y.Z passes)", () => {
+    const { f, review } = pr(BUMP);
+    write(join(f.wt, "specs/SCRATCH-SPEC.md"), SPEC("SC-9001")); // untracked: the readers sweep the tree, the branch diff stays the bump
+    const r = run(f, ["8", "--version", "7.7.8", "--issue", "9", "--review", review]);
+    expect(r.err).toContain("UNMEASURED:");
+    expect(r.err).toContain("is not the release issue #9 names");
+    expect(r.code).toBe(1);
+    expect(created(f)).toHaveLength(0);
+    expect(run(f, ["8", "--version", "7.7.8-rc.1", "--issue", "9", "--review", review]).code).toBe(1);
     expect(created(f)).toHaveLength(0);
   });
 

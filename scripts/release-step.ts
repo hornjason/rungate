@@ -212,9 +212,11 @@ export function step8(c: Ctx): void {
   if (typeof read.title !== "string" || typeof read.state !== "string" || typeof read.body !== "string") {
     throw new Refused(`could not read issue #${issue} (title, state, body): no pull request`);
   }
-  const what = /^Release\s+v?\d+\.\d+\.\d+(?:-rc\.\d+)?:\s*(\S.*)$/.exec(read.title.trim());
+  const what = /^Release\s+v?(\d+\.\d+\.\d+)(?:-rc\.\d+)?:\s*(\S.*)$/.exec(read.title.trim());
   if (!what) throw new Refused(`issue #${issue} is titled ${JSON.stringify(read.title)}, not "Release X.Y.Z: <what it ships>": no pull request`);
-  const title = `chore(release): ${version} — ${what[1]}`;
+  const base = (v: string) => v.replace(/-rc\.\d+$/, "");
+  if (base(version) !== what[1]) throw new Refused(`--version ${version} is not the release issue #${issue} names (${JSON.stringify(read.title)}): no pull request`);
+  const title = `chore(release): ${version} — ${what[2]}`;
   const isFinal = !version.includes("-rc.");
   const body = `${isFinal ? "Fixes" : "Refs"} #${issue}\n\n## Pre-PR review\n\n${review.trimEnd()}\n`;
   must("git", ["fetch", "-q", "origin", "main"], wt);
