@@ -686,6 +686,11 @@ function groupValue(raw: string): string {
  * quoted literal (`... || 'board-ready'`). Empty unless the consumer kept the
  * key: an unkept block is withdrawn or merged by the generator, not the
  * consumer's.
+ *
+ * Reads the block form (`group:` at two spaces under the top-level key, six
+ * under a job) and the inline `concurrency: name` form. A flow mapping
+ * (`{ group: x }`) or a differently indented block is not read: it is missed,
+ * never wrongly refused.
  */
 export function keptGroupCollisions(merged: string, overrides: readonly string[]): string[] {
   if (!overrides.includes("concurrency")) return [];

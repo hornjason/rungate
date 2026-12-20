@@ -9,7 +9,8 @@
  * name the file and the group.
  *
  * Break-it evidence: with `keptGroupCollisions` short-circuited to `return []`
- * the first three cases here fail (no refusal, file written).
+ * the refusal case, the writeManagedFile case and the reading case fail (no
+ * refusal, file written); the premise and the two no-refusal cases stay green.
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
