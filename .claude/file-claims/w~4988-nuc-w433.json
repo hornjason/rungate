@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4988-nuc-w433",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-format-template.test.ts"
+      ],
+      "issue": 4988
+    }
+  ]
+}
