@@ -419,10 +419,15 @@ bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>
 
 # 8. Open the PR, labelled when you open it. A final closes the step-0 issue;
 #    a candidate only refers to it.
-gh pr create -R hornjason/rungate --label ai-review-override \
-  --title "chore(release): X.Y.Z[-rc.N] — <what it ships>" --body-file <file>
-#    A final's body says `Fixes #<step-0 issue>`. For each SC-N the issue cites,
-#    it also says "does not complete SC-N", one phrase per id. A candidate's body
+#    One command (#5026): it writes the body, reads it as closing-references will, and opens the PR
+#    only if both readers pass it. `--review` is a file holding the text of the `## Pre-PR review`
+#    section, written from what the fresh-context review read; the command writes no finding itself.
+#    The title is `chore(release): <version> — <the issue title after "Release X.Y.Z: ">`. The label is
+#    `ai-review-override`. A refusal prints the reader's own text, exits 1 and opens nothing.
+bun scripts/release-step.ts 8 --version X.Y.Z --issue <step-0 issue> --review <file>
+#    A final's body says `Fixes #<step-0 issue>`; the command writes it. It writes no "does not complete SC-N" line:
+#    an issue that cites an unticked SC-N is refused with the id named (the filing gate keeps the set normally
+#    empty), and a person then ticks it or opens the PR by hand with one phrase per id. A candidate's body
 #    says `Refs #<step-0 issue>` instead and closes nothing (#4303), and only while its files are the bump, SUCCESS.md and the workflow pins. Every other release PR, a final included, must name the closing keyword itself.
 #    Beyond that one case closing-references exempts only a session record and
 #    a dependency bump (`owesNoClosingReference`,

@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * RELEASING.md steps 4b, 5 and 6 as one tested command (#5012).
+ * RELEASING.md steps 4b, 5, 6 and 8 as one tested command (#5012, #5026).
  *
- *   bun scripts/release-step.ts 4b|5|6 --version X.Y.Z[-rc.N] [--issue N]
+ *   bun scripts/release-step.ts 4b|5|6|8 --version X.Y.Z[-rc.N] [--issue N] [--review FILE]
  *
  * `BRANCH` and `WT` are read from the environment, as step 1b sets them. Until
  * now each step was a `( set -euo pipefail ... )` block in the guide with
@@ -20,7 +20,10 @@
  *    the head sha newer than the one recorded before the dispatch appears
  *    (#4313: an older run on the same sha must never be read as this one);
  *  - 5: no accepted-SHA marker, HEAD is not that SHA, uncommitted edits, or the
- *    release-guard preflight refuses.
+ *    release-guard preflight refuses;
+ *  - 8: closing-references would refuse the body this step wrote (the same two readers, run before
+ *    the PR opens), or the step-0 issue is unreadable or not titled `Release X.Y.Z: ...`. Refused
+ *    before any git or gh call: a missing or empty `--review` file.
  *
  * Step 6 ends on the exit code of `release-wait`, never on its comment's.
  * `RELEASE_STEP_POLL_MS` (default 10000) is the pause between polls for a run
@@ -28,12 +31,13 @@
  */
 
 import { spawnSync } from "child_process";
-import { existsSync, readFileSync, rmSync, statSync } from "fs";
-import { isAbsolute, resolve } from "path";
+import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { isAbsolute, join, resolve } from "path";
 
 export const REFUSE_EXIT = 1;
 export const REPO = "hornjason/rungate";
-export const STEPS = ["4b", "5", "6"] as const;
+export const STEPS = ["4b", "5", "6", "8"] as const;
 export type Step = (typeof STEPS)[number];
 const POLLS = 12;
 const READINGS = /^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)/;
@@ -80,6 +84,7 @@ interface Ctx {
   wt: string;
   version: string;
   issue: string;
+  review: string;
 }
 
 /** Step 4b: dispatch the rehearsal on this commit, wait, and let the reader accept or refuse. */
@@ -171,10 +176,65 @@ export function step6(c: Ctx): number {
   return r.status; // the reading's own exit code, never the comment's
 }
 
+/**
+ * What the closing-references check would refuse this release PR for, read before it is open (#5026):
+ * the same two readers `scripts/audit-closing-references.ts` calls, on the body and title written here.
+ * Each refusal is the reader's own text. Loaded with `require`, so the script's one static-import rule
+ * (none from a sibling, see the test) holds for the steps that need no reader.
+ */
+function readersRefuse(wt: string, isFinal: boolean, issueNo: number, issue: { title: string; state: string; body: string }, title: string, body: string, paths: string[]): string[] {
+  const evidence = require("../lib/pre-pr-evidence.ts") as typeof import("../lib/pre-pr-evidence");
+  const audit = require("../lib/closing-reference-audit.ts") as typeof import("../lib/closing-reference-audit");
+  const closedIssues = isFinal ? [{ number: issueNo, body: issue.body }] : [];
+  const evidenceRefusals = evidence.prePrEvidenceRefusals({ body, changedPaths: paths, author: null, testCommand: null, filesTotal: paths.length, closedIssues });
+  if (evidenceRefusals.length > 0) return evidenceRefusals;
+  const criteria = audit.closingCriteria(wt);
+  if (criteria === null) return [`the spec sweep of ${wt}/specs could not be taken, so no closed issue's criteria can be read`];
+  const linked = new Map(isFinal ? [[issueNo, { title: issue.title, body: issue.body }]] : []);
+  const refs = isFinal ? [] : [{ issue: issueNo, state: issue.state.toLowerCase(), title: issue.title }];
+  const failure = audit.closingRequirement(paths, null, linked, criteria, body, isFinal ? 1 : 0, REPO, "re-run this step", title, refs);
+  return failure === null ? [] : [audit.closingRequirementMessage(failure, 0).replace("PR #0", "this release PR")];
+}
+
+/**
+ * Step 8: write the release PR's body, read it as closing-references will, and only then open the PR.
+ * A candidate says `Refs #N` and a final `Fixes #N`; the `## Pre-PR review` section is the `--review` file as written.
+ */
+export function step8(c: Ctx): void {
+  const { wt, branch, version, issue, review } = c;
+  const raw = must("gh", ["issue", "view", issue, "-R", REPO, "--json", "title,state,body"], wt);
+  let read: { title?: unknown; state?: unknown; body?: unknown } = {};
+  try {
+    read = JSON.parse(raw);
+  } catch {
+    /* refused below */
+  }
+  if (typeof read.title !== "string" || typeof read.state !== "string" || typeof read.body !== "string") {
+    throw new Refused(`could not read issue #${issue} (title, state, body): no pull request`);
+  }
+  const what = /^Release\s+v?\d+\.\d+\.\d+(?:-rc\.\d+)?:\s*(\S.*)$/.exec(read.title.trim());
+  if (!what) throw new Refused(`issue #${issue} is titled ${JSON.stringify(read.title)}, not "Release X.Y.Z: <what it ships>": no pull request`);
+  const title = `chore(release): ${version} — ${what[1]}`;
+  const isFinal = !version.includes("-rc.");
+  const body = `${isFinal ? "Fixes" : "Refs"} #${issue}\n\n## Pre-PR review\n\n${review.trimEnd()}\n`;
+  must("git", ["fetch", "-q", "origin", "main"], wt);
+  const paths = must("git", ["diff", "--name-only", "origin/main...HEAD"], wt).split("\n").filter(Boolean);
+  const refusals = readersRefuse(wt, isFinal, Number(issue), { title: read.title, state: read.state, body: read.body }, title, body, paths);
+  if (refusals.length > 0) throw new Refused(`closing-references would refuse this body, so no pull request is open:\n${refusals.join("\n")}`);
+  const dir = mkdtempSync(join(tmpdir(), "release-pr-"));
+  try {
+    const file = join(dir, "body.md");
+    writeFileSync(file, body);
+    must("gh", ["pr", "create", "-R", REPO, "--head", branch, "--label", "ai-review-override", "--title", title, "--body-file", file], wt, true);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
 /** Everything that can be refused is refused here, before any git or gh call. */
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
-  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4b|5|6 --version X.Y.Z --issue N (got ${JSON.stringify(step ?? "")})`);
+  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4b|5|6|8 --version X.Y.Z --issue N [--review FILE] (got ${JSON.stringify(step ?? "")})`);
   const flag = (n: string): string => {
     const i = argv.indexOf(`--${n}`);
     return i === -1 ? "" : (argv[i + 1] ?? "");
@@ -183,12 +243,23 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   if (!/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) throw new Refused(`--version X.Y.Z (or X.Y.Z-rc.N) is required, got ${JSON.stringify(version)}`);
   const issue = flag("issue");
   if (step !== "4b" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
+  let review = "";
+  if (step === "8") {
+    const file = flag("review");
+    if (!file) throw new Refused("--review FILE (the text of the `## Pre-PR review` section) is required for step 8");
+    try {
+      review = readFileSync(file, "utf-8");
+    } catch (e) {
+      throw new Refused(`--review ${JSON.stringify(file)} could not be read: ${(e as Error).message}`);
+    }
+    if (!review.trim()) throw new Refused(`--review ${JSON.stringify(file)} is empty: the section holds what the fresh-context review read and found`);
+  }
   const branch = env.BRANCH ?? "";
   const wt = env.WT ?? "";
   if (!branch) throw new Refused("BRANCH is unset: set it as step 1b says");
   if (!wt) throw new Refused("WT is unset: set it as step 1b says");
   if (!isAbsolute(wt) || !existsSync(wt) || !statSync(wt).isDirectory()) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
-  return { step: step as Step, ctx: { branch, wt, version, issue } };
+  return { step: step as Step, ctx: { branch, wt, version, issue, review } };
 }
 
 export function main(argv: string[], env: Record<string, string | undefined> = process.env): number {
@@ -196,6 +267,7 @@ export function main(argv: string[], env: Record<string, string | undefined> = p
     const { step, ctx } = parse(argv, env);
     if (step === "4b") step4b(ctx);
     else if (step === "5") step5(ctx);
+    else if (step === "8") step8(ctx);
     else return step6(ctx);
     return 0;
   } catch (e) {
