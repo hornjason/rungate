@@ -547,6 +547,11 @@ describe("RELEASING.md step 8 names the Pre-PR review section every release PR b
     return "";
   }
 
+  test("step 8's one command is `bun scripts/release-step.ts 8`, with the version, the issue and the review file (#5026)", () => {
+    const cmds = step8Text(GUIDE).split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+    expect(cmds).toEqual(["bun scripts/release-step.ts 8 --version X.Y.Z --issue <step-0 issue> --review <file>"]);
+  });
+
   test("step 8 names the section, cites ADR-053, covers both cuts and says what it holds", () => {
     expect(preprReviewViolation(GUIDE)).toBe("");
   });
