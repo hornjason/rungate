@@ -5,7 +5,10 @@
  * 2. A jq write that names a variable `at` (a scheduling command, so a runner word) and rewrites a JSON file.
  * 3. `cat > r.md <<'EOF'` whose prose body quotes a guard finding's line, then `gh issue comment … --body-file r.md`.
  *
- * Each is read through `parseCloseTarget(line, {}, true)`, the way the hook calls it. The guard rows keep what a
+ * Each is read through `parseCloseTarget(line, {}, COMMENT_INVOCATION.test(line))`, the way the hook calls it (#4951: the
+ * hook passes `true` only for a `gh issue comment N` line; a row read with `true` always hides what the hook refuses).
+ * Known limit: a search whose pattern spells a close (`git grep`, `git log -S`/`-G`/`--grep`, a `grep` fed by a pipe) is still
+ * refused, with or without `git -C`; `withoutSearches` reads it, not `idleReadLine`. The guard rows keep what a
  * wider reading would let through: a `$( )` inside arithmetic still runs, a runner word that is a value still runs,
  * and a heredoc that is piped to a shell or whose file the line runs is still read.
  */
@@ -14,11 +17,12 @@ import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
+import { COMMENT_INVOCATION } from "../hooks/lib/comment-template";
 import { parseCloseTarget } from "../hooks/lib/utils";
 
 setDefaultTimeout(60_000);
 
-const read = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, true);
+const read = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, COMMENT_INVOCATION.test(line));
 const CLOSE = `gh issue ${["clos", "e"].join("")}`;
 
 // The exact line Ops saw refused on 2026-12-19 (#4933), as the test fixture.
@@ -117,6 +121,47 @@ describe("#4933 line 3: a quoted cat heredoc written to a data file is data", ()
   });
   test("the printf body written to a script and run is refused", () => {
     expect(read(`cat > /tmp/x.sh <<'EOF'\nprintf '${CLOSE} 1'\nEOF\nbash /tmp/x.sh`).kind).toBe("ambiguous");
+  });
+});
+
+describe("#4951: git options before the read subcommand", () => {
+  const PAT = `| grep -c 'bun (c d)'`;
+  test.each([
+    ["line 1: git -C, show, a pipeline", `git -C /Users/jhorn/Projects/rungate show origin/main:.github/workflows/closing-references.yml | grep -n -E 'rungate@|bun (run )?scripts|bun lib' | head -6 | cut -c1-260`],
+    ["line 2: git -C in a for loop", `for f in closing-references.yml ai-review-answered.yml; do echo "== $f"; git -C /Users/jhorn/Projects/rungate show origin/main:.github/workflows/$f | grep -n -E 'rungate@|bun (run )?scripts|bun lib' | head -6 | cut -c1-260; done`],
+    ["line 3: the smallest line", `git -C /r show HEAD:README.md ${PAT}`],
+    ["node (a b) pattern", `git -C /r show HEAD:README.md | grep -c 'node (a b)'`],
+    ["--no-pager", `git --no-pager show HEAD:README.md ${PAT}`],
+    ["-P", `git -P show HEAD:README.md ${PAT}`],
+    ["two -C pairs", `git -C /r -C sub show HEAD:README.md ${PAT}`],
+    ["-C with --no-pager", `git -C /r --no-pager log -1 ${PAT}`],
+  ])("%s reads none, as its cd spelling does", (_label, line) => {
+    expect(read(line)).toEqual({ kind: "none" });
+  });
+
+  test("the cd spelling of line 3 reads none (the reading to match)", () => {
+    expect(read(`cd /r && git show HEAD:README.md ${PAT}`)).toEqual({ kind: "none" });
+  });
+
+  test.each([
+    ["-c alias runs a close", `git -C /r -c alias.x='!${CLOSE} 5 -R o/r' x`],
+    ["grep -O pager runs a shell", `git -C /r grep -O'sh -c "${CLOSE} 5 -R o/r"' foo`],
+    ["--format holds a close piped to sh", `git -C /r log --format='${CLOSE} %s -R o/r' -1 | sh`],
+    ["-c core.pager", `git -c core.pager='${CLOSE} 5 -R o/r' log`],
+    ["-C dir by expansion", `git -C "$R" show origin/main:README.md | grep -c -E 'bun (run )?scripts'`],
+    ["-C dir by bare expansion", `git -C $R show origin/main:README.md ${PAT}`],
+    ["-C dir with an expansion inside it", `git -C /r/$d show origin/main:README.md ${PAT}`],
+    ["--git-dir before the read", `git -C /r --git-dir=/x show HEAD:README.md ${PAT}`],
+    ["--exec-path before the read", `git -C /r --exec-path=/x show HEAD:README.md ${PAT}`],
+    ["-C with no dir and no subcommand", `git -C ${PAT}`],
+    ["-C dir then a write subcommand", `git -C /r commit -m x ${PAT}`],
+    ["-C dir then a quoted subcommand", `git -C /r 'show' HEAD:README.md ${PAT}`],
+  ])("%s stays refused", (_label, line) => {
+    expect(read(line).kind).toBe("ambiguous");
+  });
+
+  test("a close after a -C read is still vetted as the close it is", () => {
+    expect(read(`git -C /r show HEAD:README.md; ${CLOSE} 5 -R o/r`)).toEqual({ kind: "one", issue: "5", repo: "o/r" });
   });
 });
 

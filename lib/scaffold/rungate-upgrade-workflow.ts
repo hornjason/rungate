@@ -100,7 +100,10 @@ export function pinsRungate(root: string): boolean {
  * The working tree is the pull request's head. It writes `push=true` to
  * `GITHUB_OUTPUT` only when there is a commit to push, and `owed=true` with
  * `owed_file` only when the new version adds a required check or a variable
- * the repository may not have (#4443).
+ * the repository may not have (#4443). The comparison is the fork point's
+ * workflows against the tree after the re-scaffold, and it runs whenever the
+ * pin changed, including when the head already carried its re-scaffold and
+ * there is nothing to push (#4943).
  *
  * Every outcome but a broken tool exits 0: an unchanged pin is a notice, a
  * missing token is UNMEASURED. A failing `scaffold` fails the step, which is
@@ -141,16 +144,27 @@ if ! [[ "$new" =~ $exact ]]; then
   exit 0
 fi
 echo "Re-scaffolding at ${PINNED_PACKAGE}@$new (was \${old:-unpinned})."
-# What the tree asks of the repository's settings, before and after (#4443). A version with no upgrade-owed command is UNMEASURED, never a failed upgrade.
+# What the tree asks of the repository's settings, before and after (#4443). "Before" is the fork point's workflows, never the head's: a pull request that already carries its re-scaffold (rungate upgrade, a hand bump) has a head equal to "after", so a head snapshot could never read anything as owed (#4943). Git alone extracts them, so no Bun runs in the checkout; a fork with no .github/workflows is an empty tree, which reads as no checks and no variables. A version with no upgrade-owed command is UNMEASURED, never a failed upgrade.
 before="$clean/settings-before.json"
 owed="$clean/settings-owed.md"
+forktree="$clean/fork-tree"
+rm -rf "$forktree"
 rm -f "$before" "$owed"
-(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} snapshot "$root" --out "$before") || rm -f "$before"
-(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" scaffold "$root" --fix)
-if [ -z "$(git status --porcelain)" ]; then
-  echo "The re-scaffold at $new changed nothing; the bump is already complete."
-  exit 0
+mkdir -p "$forktree"
+extracted=true
+if forkdir=$(git ls-tree "$fork" -- .github/workflows 2>/dev/null); then
+  # Only an absent folder reads as no workflows; a git error (ls-tree failing) is not that. A symlink in the fork's tree is never followed: the snapshot would read what it points at.
+  if [ -n "$forkdir" ]; then
+    (set -o pipefail; git archive "$fork" .github/workflows | tar -x -C "$forktree") || extracted=false
+    if [ -n "$(find "$forktree" -type l 2>/dev/null)" ]; then extracted=false; fi
+  fi
+else
+  extracted=false
 fi
+if [ "$extracted" = "true" ]; then
+  (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} snapshot "$forktree" --out "$before") || rm -f "$before"
+fi
+(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" scaffold "$root" --fix)
 if [ -f "$before" ]; then
   (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} report "$root" --before "$before" --repo "$GITHUB_REPOSITORY" --branch "$DEFAULT_BRANCH" --out "$owed") || { rm -f "$owed"; echo "::warning::UNMEASURED — ${PINNED_PACKAGE}@$new could not report the settings it asks for, so whether this upgrade owes a required check or a variable was not read."; }
 else
@@ -160,6 +174,10 @@ if [ -f "$owed" ]; then
   if [ -n "\${GITHUB_STEP_SUMMARY:-}" ]; then cat "$owed" >> "$GITHUB_STEP_SUMMARY"; fi
   echo "owed=true" >> "$GITHUB_OUTPUT"
   echo "owed_file=$owed" >> "$GITHUB_OUTPUT"
+fi
+if [ -z "$(git status --porcelain)" ]; then
+  echo "The re-scaffold at $new changed nothing; the bump is already complete."
+  exit 0
 fi
 git add -A
 git -c user.name="${RUNGATE_UPGRADE_AUTHOR_NAME}" -c user.email="${RUNGATE_UPGRADE_AUTHOR_EMAIL}" commit -q \\

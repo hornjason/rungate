@@ -11,11 +11,16 @@
  *      prints UNMEASURED naming the missing one when it does not (exit 2,
  *      nothing touched) — never success;
  *   3. sets the rungate pin in `package.json`, and in `bun.lock` by running
- *      `bun install --lockfile-only`;
+ *      `bun install --lockfile-only`, and in a tracked `package-lock.json`
+ *      by editing its pin fields (SC-2859);
  *   4. runs THAT version's `scaffold . --fix`, from a clean directory so no
  *      `bunfig.toml` of the consumer's is read by the published package;
  *   5. commits both on one branch, pushes it, and opens ONE pull request
- *      labelled `rungate-upgrade`.
+ *      labelled `rungate-upgrade`;
+ *   6. arms squash auto-merge on it, pinned to the pushed commit, so it merges
+ *      once the consumer's required checks pass (ADR-050 decision 4). A refused
+ *      arm is UNMEASURED (exit 2): the pull request stays open and a merge by
+ *      hand is still owed.
  *
  * It files no issue: this module never runs a `gh issue` command, and
  * `test/rungate-upgrade.test.ts` holds that by listing every command run.
@@ -167,6 +172,67 @@ export function setPin(root: string, version: string): { old: string[]; changed:
     writeFileSync(path, next);
   }
   return { old, changed };
+}
+
+/**
+ * Set the pin in a `package-lock.json` the consumer tracks as a mirror (SC-2859): the rungate entry in each
+ * dependency section of `packages[""]`, and `packages["node_modules/rungate"].version`. It edits those fields
+ * only and runs no `npm install`, which would add `resolved` and `integrity` to a mirror that has none. Indent,
+ * line endings and the final newline are kept, so the diff is the pin lines and nothing else.
+ *
+ * Returns null when there is no such file, `{ error }` when the file cannot be set exactly (it does not parse,
+ * is not lockfileVersion 2 or 3, carries a `resolved` or `integrity` that would go stale, or names rungate
+ * nowhere), and `{ changed }` otherwise. An error writes nothing.
+ */
+export function setLockPin(root: string, version: string): { changed: boolean } | { error: string } | null {
+  const path = join(root, "package-lock.json");
+  if (!existsSync(path)) return null;
+  const text = readFileSync(path, "utf-8");
+  let lock: any;
+  try {
+    lock = JSON.parse(text);
+  } catch (e) {
+    return { error: `package-lock.json does not parse (${e instanceof Error ? e.message : String(e)})` };
+  }
+  if (lock === null || typeof lock !== "object" || ![2, 3].includes(lock.lockfileVersion)) {
+    return { error: `package-lock.json is lockfileVersion ${JSON.stringify(lock?.lockfileVersion)}, and only 2 and 3 can be set exactly` };
+  }
+  // The file is rewritten from the parsed value, so one laid out any other way would change more than the pin lines.
+  const render = (value: unknown): string => {
+    let s = JSON.stringify(value, null, detectIndent(text)) + (text.endsWith("\n") ? "\n" : "");
+    if (text.includes("\r\n")) s = s.replace(/\r?\n/g, "\r\n");
+    return s;
+  };
+  if (render(lock) !== text) return { error: "package-lock.json is not laid out the way JSON.stringify writes it, so a rewrite would change more than the pin lines" };
+  const entryKey = `node_modules/${PINNED_PACKAGE}`;
+  const entry = lock.packages?.[entryKey];
+  // A lockfileVersion 2 file repeats the entry in its legacy `dependencies` section.
+  const legacy = lock.lockfileVersion === 2 ? lock.dependencies?.[PINNED_PACKAGE] : undefined;
+  for (const [where, holder] of [[`${entryKey} entry`, entry], ["dependencies.rungate entry", legacy]] as const) {
+    if (!holder || typeof holder !== "object") continue;
+    for (const field of ["resolved", "integrity"]) {
+      if (field in holder) return { error: `package-lock.json's ${where} carries ${field}, which would be stale after the pin moves` };
+    }
+  }
+  let found = false;
+  let changed = false;
+  const set = (holder: Record<string, unknown>, key: string) => {
+    found = true;
+    if (holder[key] !== version) changed = true;
+    holder[key] = version;
+  };
+  const root0 = lock.packages?.[""];
+  if (root0 && typeof root0 === "object") {
+    for (const section of DEP_SECTIONS) {
+      const deps = root0[section];
+      if (deps && typeof deps[PINNED_PACKAGE] === "string") set(deps, PINNED_PACKAGE);
+    }
+  }
+  if (entry && typeof entry === "object") set(entry, "version");
+  if (legacy && typeof legacy === "object") set(legacy, "version");
+  if (!found) return { error: `package-lock.json names ${PINNED_PACKAGE} nowhere (no dependency entry in packages[""] and no ${entryKey})` };
+  if (changed) writeFileSync(path, render(lock));
+  return { changed };
 }
 
 const AUTH_FAILURE = /authentication failed|could not read username|permission denied|\b403\b|denied to|terminal prompts disabled|bad credentials|requires authentication|not logged in|HTTP 401/i;
@@ -348,9 +414,15 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const goHome = () => (detached ? git("checkout", "-q", "--detach", headSha) : git("checkout", "-q", headRef));
 
   // One pull request per version: an open one is the answer.
-  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url", "-q", ".[0].url // empty"], { cwd: root });
+  const existing = exec("gh", ["pr", "list", "--head", branch, "--state", "open", "--json", "url,autoMergeRequest", "-q", ".[0] // empty | (.url + (if .autoMergeRequest then \"\" else \" unarmed\" end))"], { cwd: root });
   if (existing.code === 0 && existing.stdout.trim() !== "") {
-    out(`${PINNED_PACKAGE} ${version}: a pull request is already open: ${existing.stdout.trim()}`);
+    const unarmed = existing.stdout.trim().endsWith(" unarmed");
+    const openUrl = existing.stdout.trim().replace(/ unarmed$/, "");
+    if (unarmed) {
+      out(`UNMEASURED — ${PINNED_PACKAGE} ${version}: a pull request is already open: ${openUrl}, but auto-merge is not armed on it; arm it, or close it and run again.`);
+      return EXIT_UNMEASURED;
+    }
+    out(`${PINNED_PACKAGE} ${version}: a pull request is already open: ${openUrl}`);
     return 0;
   }
 
@@ -404,6 +476,14 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   // 4. The pin, then the lock.
   const pin = setPin(root, version);
   if (pin === null) return fail(`REFUSED — ${join(root, "package.json")} declares no ${PINNED_PACKAGE} pin (or cannot be read); there is nothing to upgrade.`);
+  // A tracked package-lock.json is a mirror a consumer's own check reads (SC-2859): the pin is set there in the same step, or the run fails.
+  let lockChanged = false;
+  if (existsSync(join(root, "package-lock.json")) && git("ls-files", "--error-unmatch", "package-lock.json").code === 0) {
+    const mirrored = setLockPin(root, version);
+    if (mirrored === null) return fail(`FAILED — package-lock.json is tracked but cannot be read, so the pin would not be in every file.`);
+    if ("error" in mirrored) return fail(`FAILED — ${mirrored.error}, so the pin would not be in every file.`);
+    lockChanged = mirrored.changed;
+  }
   const install = exec("bun", ["install", "--lockfile-only"], { cwd: root });
   if (install.code !== 0) return fail(`FAILED — bun install --lockfile-only exited ${install.code}: ${install.stderr.trim().slice(0, 400)}`);
   const lockPath = join(root, "bun.lock");
@@ -430,7 +510,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const commit = git(
     "commit", "-q",
     "-m", `Upgrade ${PINNED_PACKAGE} to ${version}`,
-    "-m", `Sets the ${PINNED_PACKAGE} pin in package.json and bun.lock and runs ${PINNED_PACKAGE}@${version} scaffold --fix (rungate upgrade, SC-2855).`,
+    "-m", `Sets the ${PINNED_PACKAGE} pin in ${lockChanged ? "package.json, bun.lock and package-lock.json" : "package.json and bun.lock"} and runs ${PINNED_PACKAGE}@${version} scaffold --fix (rungate upgrade, SC-2855).`,
   );
   if (commit.code !== 0) return fail(`FAILED — git commit exited ${commit.code}: ${commit.stderr.trim()}`);
 
@@ -455,7 +535,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const body = [
     `Upgrades the ${PINNED_PACKAGE} pin from ${pin.old.join(", ")} to ${version}.`,
     "",
-    `- \`package.json\` and \`bun.lock\` carry the new pin.`,
+    lockChanged ? `- \`package.json\`, \`bun.lock\` and \`package-lock.json\` carry the new pin.` : `- \`package.json\` and \`bun.lock\` carry the new pin.`,
     `- \`${PINNED_PACKAGE}@${version} scaffold . --fix\` was run, and its output is in the same commit.`,
     "",
     "Opened by `rungate upgrade` (SC-2855). It files no issue.",
@@ -477,8 +557,21 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return EXIT_REFUSED;
   }
   const url = exec("gh", ["pr", "view", branch, "--json", "url", "-q", ".url"], { cwd: root }).stdout.trim();
+  // 9. Arm squash auto-merge on the commit this run pushed (ADR-050 decision 4), so a head someone else replaced is never merged.
+  const tipRead = git("rev-parse", "HEAD");
+  const tip = tipRead.stdout.trim();
+  // No readable tip means no pin to hold the merge to: never arm without one.
+  const armed = tipRead.code === 0 && /^[0-9a-f]{40,64}$/.test(tip)
+    ? exec("gh", ["pr", "merge", branch, "--auto", "--squash", "--match-head-commit", tip], { cwd: root })
+    : { code: 1, stdout: "", stderr: `git rev-parse HEAD gave no commit (${tipRead.stderr.trim().slice(0, 200) || "empty"})` };
   goHome();
-  out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}).`);
+  if (armed.code !== 0) {
+    // The pull request and the pushed branch stay: a merge by hand is still owed, and this never reads as done.
+    const why = (armed.stderr || armed.stdout).trim();
+    out(`UNMEASURED — opened ${url || "a pull request"}, but auto-merge was not armed: ${why.slice(0, 400)}`);
+    return EXIT_UNMEASURED;
+  }
+  out(`${PINNED_PACKAGE} ${version}: opened ${url || "a pull request"} (label ${UPGRADE_LABEL}); auto-merge armed (squash).`);
   return 0;
   }
 }

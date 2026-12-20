@@ -18,6 +18,8 @@ import {
   CRITERION_LABEL_WORKFLOW_FILE,
   buildCriterionLabelWorkflow,
 } from "../lib/scaffold/criterion-label-workflow";
+import { mergeManagedWorkflow } from "../lib/scaffold/managed-workflow";
+import { resolveManagedWrite } from "../lib/scaffold/steps";
 import { OWNED_FILES } from "../lib/scaffold/owned-files";
 import { workflowCensus } from "../lib/scaffold/workflow-census";
 import { stubBunx } from "./helpers/stub-bunx";
@@ -608,5 +610,166 @@ describe("#3764: an issue an edited event placed has its Criteria cell written b
     const refused = runDispatch("exit 1");
     expect(refused.code).toBe(0);
     expect(refused.out).toContain("::warning");
+  });
+});
+
+/**
+ * #4941: a run whose only job is skipped by its job-level `if:` takes no runner. The consumer's sessions edit
+ * issue bodies often (status lines, Blocked by lines, checklists), and every `edited` event took a self-hosted
+ * runner for a checkout and setup-bun before the steps learned there was nothing to do.
+ *
+ * The expression language has no regular expression, so the criterion answer cannot be read in it. What it can
+ * tell is whether the edit touched any text that could carry one: `criterionAnswer` reads the declaration
+ * (`serves no criterion`, title and body) and two fixed body forms (`## Criteria this serves`, a line that
+ * begins `Serves` / `It serves`), and all three contain the word `serves`. An edit whose before and after of the
+ * edited field never hold that word leaves the answer, and so the label and the placement, as it was.
+ */
+describe("#4941: an edited event that cannot change a criterion answer takes no runner", () => {
+  type Payload = {
+    event_name: string;
+    action?: string;
+    issue?: { number?: number; title?: string | null; body?: string | null };
+    changes?: { title?: { from: string }; body?: { from: string } };
+  };
+  const job = () => (doc().jobs as unknown as Record<string, { if?: string }>)[CRITERION_LABEL_JOB]!;
+  /** The expression held by a `${{ … }}` span of a value, with any text around the span removed. */
+  const innerOf = (value: string): string => {
+    const open = value.indexOf("${{");
+    const close = value.lastIndexOf("}}");
+    return open >= 0 && close > open ? value.slice(open + 3, close) : value;
+  };
+  /** An expression read over a payload: `||` `&&` `!=` `==` `!`, `contains` (case-insensitive, null is false) and context paths. */
+  const evalOver = (cond: string, p: Payload): unknown => {
+    const ctx: Record<string, unknown> = {
+      "github.run_id": "RUN-ID",
+      "github.event.issue.number": p.issue?.number ?? null,
+      "github.event_name": p.event_name,
+      "github.event.action": p.action ?? null,
+      "github.event.issue.title": p.issue?.title ?? null,
+      "github.event.issue.body": p.issue?.body ?? null,
+      "github.event.changes.title": p.changes?.title ?? null,
+      "github.event.changes.title.from": p.changes?.title?.from ?? null,
+      "github.event.changes.body": p.changes?.body ?? null,
+      "github.event.changes.body.from": p.changes?.body?.from ?? null,
+    };
+    const js = innerOf(cond)
+      .replace(/\bgithub(?:\.[a-z_]+)+/g, path => {
+        if (!(path in ctx)) throw new Error(`a context this reader does not know: ${path} in ${cond}`);
+        return `c[${JSON.stringify(path)}]`;
+      });
+    if (/[;`]|=>|\bnew\b|\bfunction\b/.test(js)) throw new Error(`a construct this reader does not know in ${cond}`);
+    const contains = (hay: unknown, needle: string) => typeof hay === "string" && hay.toLowerCase().includes(needle.toLowerCase());
+    return new Function("c", "contains", `return (${js});`)(ctx, contains);
+  };
+  const jobRuns = (cond: string, p: Payload): boolean => Boolean(evalOver(cond, p));
+  /** The concurrency group the workflow gives a payload. */
+  const groupOf = (p: Payload): string => {
+    const g = (doc() as unknown as { concurrency: { group: string } }).concurrency.group;
+    return g.slice(0, g.indexOf("${{")) + String(evalOver(g, p)) + g.slice(g.lastIndexOf("}}") + 2);
+  };
+  const edit = (issue: Payload["issue"], changes: Payload["changes"]): Payload => ({ event_name: "issues", action: "edited", issue, changes });
+  const SERVES = "## Criteria this serves\n- SC-1\n";
+
+  // [name, payload, the job runs]
+  const TABLE: [string, Payload, boolean][] = [
+    ["opened", { event_name: "issues", action: "opened", issue: { title: "t", body: "b" } }, true],
+    ["reopened", { event_name: "issues", action: "reopened", issue: { title: "t", body: "b" } }, true],
+    ["closed (it serves the criterion successor)", { event_name: "issues", action: "closed", issue: { title: "t", body: "b" } }, true],
+    ["the daily schedule", { event_name: "schedule" }, true],
+    ["a dispatch", { event_name: "workflow_dispatch" }, true],
+    ["edited, a status line in a body that names no criterion", edit({ title: "t", body: "Status: running" }, { body: { from: "Status: queued" } }), false],
+    ["edited, a body that names no criterion, from an empty body", edit({ title: "t", body: "plain" }, { body: { from: "" } }), false],
+    ["edited, a body that holds no criterion, to an empty body", edit({ title: "t", body: null }, { body: { from: "plain" } }), false],
+    ["edited, a title only, in an issue that holds no declaration", edit({ title: "new", body: "b" }, { title: { from: "old" } }), false],
+    ["edited, a title only, the body naming a criterion (the title is never read for an id)", edit({ title: "new", body: SERVES }, { title: { from: "old" } }), false],
+    ["edited, with neither a title nor a body change in the payload", edit({ title: "t", body: SERVES }, {}), false],
+    ["edited, a body that gains a criterion", edit({ title: "t", body: SERVES }, { body: { from: "plain" } }), true],
+    ["edited, a body that loses its criterion", edit({ title: "t", body: "plain" }, { body: { from: SERVES } }), true],
+    ["edited, a body that gains the declaration", edit({ title: "t", body: "It Serves no criterion" }, { body: { from: "plain" } }), true],
+    ["edited, a body that keeps a criterion and changes another line (cannot be told apart: it runs)", edit({ title: "t", body: `${SERVES}Status: b` }, { body: { from: `${SERVES}Status: a` } }), true],
+    ["edited, a title that gains the declaration", edit({ title: "Serves no criterion: x", body: "b" }, { title: { from: "x" } }), true],
+    ["edited, a title that loses the declaration", edit({ title: "x", body: "b" }, { title: { from: "serves no criterion: x" } }), true],
+    ["edited, a title that loses the declaration, the body holding none (only changes.title.from holds the word)", edit({ title: "x", body: null }, { title: { from: "Serves no criterion: x" } }), true],
+    ["edited, a body that gains an all-capitals SERVES line", edit({ title: "t", body: "SERVES SC-1" }, { body: { from: "plain" } }), true],
+    ["edited, a body that loses an all-capitals SERVES line", edit({ title: "t", body: "plain" }, { body: { from: "SERVES SC-1" } }), true],
+  ];
+  for (const [name, payload, runs] of TABLE) {
+    test(`#4941: ${name} — the job ${runs ? "takes a runner" : "is skipped"}`, () => {
+      expect(job().if, "the job has no job-level if:").toBeDefined();
+      expect(jobRuns(job().if!, payload)).toBe(runs);
+    });
+  }
+
+  test("#4941: a skipped job is never one whose edit could change what the label and the placement read", async () => {
+    const { criterionAnswer } = await import("../lib/board-mirror");
+    const answer = (title: string | null | undefined, body: string | null | undefined) => JSON.stringify(criterionAnswer({ title: title ?? "", body: body ?? "" }, ["SC-1", "SC-2"]));
+    let skipped = 0;
+    for (const [name, p] of TABLE) {
+      // A payload with no changed field compares the issue with itself; it proves nothing, so it is left out.
+      if (p.action !== "edited" || !(p.changes?.title || p.changes?.body) || jobRuns(job().if!, p)) continue;
+      skipped++;
+      const beforeTitle = p.changes?.title?.from ?? p.issue?.title;
+      const beforeBody = p.changes?.body ? p.changes.body.from : p.issue?.body;
+      expect(answer(p.issue?.title, p.issue?.body), `${name}: the edit changed the answer the job reads`).toBe(answer(beforeTitle, beforeBody));
+    }
+    expect(skipped, "no edited payload in the table is skipped, so this proved nothing").toBeGreaterThan(3);
+  });
+
+  test("#4941: a payload the job skips gets a concurrency group of its own; one that runs keeps the issue's group", () => {
+    let own = 0;
+    let shared = 0;
+    const groups = new Set<string>();
+    for (const [name, p] of TABLE) {
+      const withIssue: Payload = p.event_name === "issues" ? { ...p, issue: { ...p.issue, number: 7 } } : p;
+      const g = groupOf(withIssue);
+      if (jobRuns(job().if!, withIssue)) {
+        shared++;
+        expect(g, `${name}: a run that does work must queue by issue`).toBe(p.event_name === "issues" ? "criterion-label-7" : "criterion-label-all");
+      } else {
+        own++;
+        expect(g, `${name}: a skipped run must not share the issue's group (it would cancel its pending run)`).toBe("criterion-label-RUN-ID");
+        groups.add(g);
+      }
+    }
+    expect(own, "no payload is skipped, so this proved nothing").toBeGreaterThan(3);
+    expect(shared).toBeGreaterThan(3);
+  });
+
+  test("#4941: the follow-on job waits on the skipped one and takes no runner of its own (a text check, not a run)", () => {
+    const dispatch = (doc().jobs as unknown as Record<string, { needs?: string; if?: string }>)[CRITERION_LABEL_DISPATCH_JOB]!;
+    expect(dispatch.needs).toBe(CRITERION_LABEL_JOB);
+    // needs.<job>.outputs.moved is empty when the job is skipped, so it is skipped too.
+    expect(dispatch.if).toContain(`needs.${CRITERION_LABEL_JOB}.outputs.moved == 'true'`);
+  });
+
+  test("#4941: the committed criterion-label.yml carries the generator's job condition", () => {
+    const committed = readFileSync(join(ROOT, ".github/workflows/criterion-label.yml"), "utf8");
+    expect(committed).toContain(`    if: ${job().if}`);
+    expect(committed).toContain(`  group: ${(doc() as unknown as { concurrency: { group: string } }).concurrency.group}`);
+  });
+
+  // ai-review round 1 on #4948: the per-run group is written at the top of the file, and the
+  // merge keeps a consumer's top-level `concurrency:`, so an existing copy took the job `if:` and
+  // kept the old group, where a skipped edit still takes the pending slot and cancels a real run.
+  test("#4941: a consumer copy with the old harness-written group ends with the generator's group", () => {
+    const generated = yml();
+    const legacy = generated.replace(
+      /^concurrency:\n {2}group: .*\n/m,
+      "concurrency:\n  group: criterion-label-${{ github.event.issue.number || 'all' }}\n",
+    );
+    expect(legacy, "the fixture did not change").not.toBe(generated);
+    const merged = mergeManagedWorkflow(legacy, generated);
+    const group = (text: string) => /^concurrency:\n {2}group: (.*)$/m.exec(text)?.[1];
+    expect(group(merged)).toBe(group(generated));
+    expect(merged.match(/^concurrency:/gm)?.length, "the group is in two places").toBe(1);
+    expect(resolveManagedWrite(legacy, generated).refusal).toBeNull();
+    // A group the harness did not write is the consumer's and stays.
+    for (const own of ["  group: my-own\n  cancel-in-progress: false", "  group: criterion-label-${{ github.event.issue.number || 'all' }}\n  cancel-in-progress: true"]) {
+      const theirs = legacy.replace(/^ {2}group: .*\n {2}cancel-in-progress: false/m, own);
+      expect(theirs, "the fixture did not change").not.toBe(legacy);
+      expect(group(mergeManagedWorkflow(theirs, generated)), `a consumer block ${own} was replaced`).not.toBe(group(generated));
+    }
+    // Naming `concurrency` in ci.workflowOverrides keeps the block.
+    expect(group(mergeManagedWorkflow(legacy, generated, ["concurrency"]))).not.toBe(group(generated));
   });
 });
