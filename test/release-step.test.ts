@@ -2,7 +2,7 @@
  * scripts/release-step.ts: RELEASING.md steps 4b, 5 and 6 as one tested command (#5012).
  *
  * The blocks used to live in the guide, where a worker re-typed them with the
- * version and the issue filled in (the 0.8.71-rc.0 cut, #4992), and a refusal
+ * version and the issue filled in (the cut of #4992), and a refusal
  * held only while the copy kept it. Here the command runs against a real git
  * worktree with a local bare origin; `gh` is a stub on PATH that reads JSON
  * fixtures, and `git` is a logging wrapper around the real one, so a case can
@@ -58,6 +58,7 @@ interface Fix {
   bin: string;
   head: () => string;
   marker: () => string;
+  setMarker: (text: string) => void;
   lines: () => string[];
 }
 
@@ -118,6 +119,7 @@ esac
     bin,
     head: () => git(wt, "rev-parse", "HEAD"),
     marker: markerPath,
+    setMarker: (text) => write(join(wt, ".git", "release-rehearsal-accepted"), text),
     lines: () => readFileSync(log, "utf-8").split("\n").filter(Boolean),
   };
 }
@@ -142,15 +144,15 @@ const tags = (f: Fix) => git(f.wt, "tag", "--list");
 describe("argument and environment refusals come before any git or gh call", () => {
   const cases: [string, string[], Record<string, string | undefined>][] = [
     ["no step", [], {}],
-    ["an unknown step", ["7", "--version", "0.8.72"], {}],
+    ["an unknown step", ["7", "--version", "7.7.7"], {}],
     ["step 4b with no --version", ["4b"], {}],
-    ["a malformed --version", ["4b", "--version", "v0.8.72"], {}],
-    ["step 5 with no --issue", ["5", "--version", "0.8.72"], {}],
-    ["step 6 with a non-numeric --issue", ["6", "--version", "0.8.72", "--issue", "x"], {}],
-    ["step 4b with BRANCH unset", ["4b", "--version", "0.8.72"], { BRANCH: "" }],
-    ["step 5 with WT unset", ["5", "--version", "0.8.72", "--issue", "9"], { WT: "" }],
-    ["step 6 with WT a relative path", ["6", "--version", "0.8.72", "--issue", "9"], { WT: "wt" }],
-    ["step 6 with WT a path that is not there", ["6", "--version", "0.8.72", "--issue", "9"], { WT: "/nope/not-here" }],
+    ["a malformed --version", ["4b", "--version", "v7.7.7"], {}],
+    ["step 5 with no --issue", ["5", "--version", "7.7.7"], {}],
+    ["step 6 with a non-numeric --issue", ["6", "--version", "7.7.7", "--issue", "x"], {}],
+    ["step 4b with BRANCH unset", ["4b", "--version", "7.7.7"], { BRANCH: "" }],
+    ["step 5 with WT unset", ["5", "--version", "7.7.7", "--issue", "9"], { WT: "" }],
+    ["step 6 with WT a relative path", ["6", "--version", "7.7.7", "--issue", "9"], { WT: "wt" }],
+    ["step 6 with WT a path that is not there", ["6", "--version", "7.7.7", "--issue", "9"], { WT: "/nope/not-here" }],
   ];
   for (const [name, args, env] of cases) {
     test(`${name}: UNMEASURED, exit 1, nothing called`, () => {
@@ -165,10 +167,10 @@ describe("argument and environment refusals come before any git or gh call", () 
 });
 
 describe("step 5: tag the accepted SHA, only when HEAD is it", () => {
-  const args = ["5", "--version", "0.8.72-rc.0", "--issue", "4992"];
+  const args = ["5", "--version", "7.7.7-rc.0", "--issue", "4992"];
 
   function accepted(f: Fix, sha = f.head()) {
-    writeFileSync(f.marker(), `${sha}\n`);
+    f.setMarker(`${sha}\n`);
     return sha;
   }
 
@@ -199,14 +201,14 @@ describe("step 5: tag the accepted SHA, only when HEAD is it", () => {
     write(join(dir, "release-step.ts"), SRC.replace(line, ""));
     const mutant = run(f, args, {}, join(dir, "release-step.ts"));
     expect(mutant.code).toBe(0); // dropped check: it tags the stale SHA
-    expect(tags(f)).toBe("v0.8.72-rc.0");
-    expect(git(f.wt, "rev-parse", "v0.8.72-rc.0^{commit}")).toBe(other);
+    expect(tags(f)).toBe("v7.7.7-rc.0");
+    expect(git(f.wt, "rev-parse", "v7.7.7-rc.0^{commit}")).toBe(other);
   });
 
   test("no marker, or a malformed one: refused, no tag", () => {
     const f = fixture();
     expect(run(f, args).err).toContain("step 4b accepted no commit");
-    writeFileSync(f.marker(), "not-a-sha\n");
+    f.setMarker("not-a-sha\n");
     const r = run(f, args);
     expect(r.err).toContain("step 4b accepted no commit");
     expect(r.code).toBe(1);
@@ -229,7 +231,7 @@ describe("step 5: tag the accepted SHA, only when HEAD is it", () => {
     const r = run(f, args, { GUARD_EXIT: "1" });
     expect(r.code).toBe(1);
     expect(tags(f)).toBe("");
-    expect(f.lines().some((l) => l.startsWith("guard --phase preflight --tag v0.8.72-rc.0"))).toBe(true);
+    expect(f.lines().some((l) => l.startsWith("guard --phase preflight --tag v7.7.7-rc.0"))).toBe(true);
   });
 
   test("the accepted SHA: fetch, then the guard, then the tag at that SHA, pushed, marker consumed, one comment with the run", () => {
@@ -238,16 +240,16 @@ describe("step 5: tag the accepted SHA, only when HEAD is it", () => {
     write(join(f.fix, "release-runs.json"), JSON.stringify([{ url: "https://x/other", headSha: "0".repeat(40) }, { url: "https://x/run/7", headSha: "__HEAD__" }]));
     const r = run(f, args);
     expect(r.code).toBe(0);
-    expect(git(f.wt, "rev-parse", "v0.8.72-rc.0^{commit}")).toBe(sha);
-    expect(git(f.root, "--git-dir", join(f.root, "origin.git"), "tag", "--list")).toBe("v0.8.72-rc.0");
+    expect(git(f.wt, "rev-parse", "v7.7.7-rc.0^{commit}")).toBe(sha);
+    expect(git(f.root, "--git-dir", join(f.root, "origin.git"), "tag", "--list")).toBe("v7.7.7-rc.0");
     expect(existsSync(f.marker())).toBe(false);
     const calls = f.lines();
     const at = (re: RegExp) => calls.findIndex((l) => re.test(l));
     expect(at(/^git fetch -q origin main --tags$/)).toBeGreaterThan(-1);
-    expect(at(/^guard --phase preflight --tag v0\.8\.72-rc\.0$/)).toBeGreaterThan(at(/^git fetch -q origin main --tags$/));
-    expect(at(/^git tag -a v0\.8\.72-rc\.0 /)).toBeGreaterThan(at(/^guard /));
-    expect(at(/^git push origin v0\.8\.72-rc\.0$/)).toBeGreaterThan(at(/^git tag -a /));
-    expect(calls).toContain(`gh issue comment 4992 -R hornjason/rungate --body Tagged v0.8.72-rc.0 at ${sha}; release run https://x/run/7`);
+    expect(at(/^guard --phase preflight --tag v7\.7\.7-rc\.0$/)).toBeGreaterThan(at(/^git fetch -q origin main --tags$/));
+    expect(at(/^git tag -a v7\.7\.7-rc\.0 /)).toBeGreaterThan(at(/^guard /));
+    expect(at(/^git push origin v7\.7\.7-rc\.0$/)).toBeGreaterThan(at(/^git tag -a /));
+    expect(calls).toContain(`gh issue comment 4992 -R hornjason/rungate --body Tagged v7.7.7-rc.0 at ${sha}; release run https://x/run/7`);
   });
 
   test("a comment that fails after the tag is pushed prints WARN and does not fail the step", () => {
@@ -256,14 +258,14 @@ describe("step 5: tag the accepted SHA, only when HEAD is it", () => {
     const r = run(f, args, { COMMENT_EXIT: "1" });
     expect(r.code).toBe(0);
     expect(r.out).toContain("WARN: the tag is pushed but the comment was not posted");
-    expect(tags(f)).toBe("v0.8.72-rc.0");
+    expect(tags(f)).toBe("v7.7.7-rc.0");
     // the run was never visible: the line says so
     expect(f.lines().some((l) => l.includes("release run not yet visible: step 6 looks again"))).toBe(true);
   });
 });
 
 describe("step 4b: dispatch the rehearsal, read only the run it dispatched", () => {
-  const args = ["4b", "--version", "0.8.72-rc.0", "--issue", "4992"];
+  const args = ["4b", "--version", "7.7.7-rc.0", "--issue", "4992"];
 
   test("a run on this head that already existed before the dispatch is ignored (#4313): UNMEASURED, the reader never runs", () => {
     const f = fixture();
@@ -308,7 +310,7 @@ describe("step 4b: dispatch the rehearsal, read only the run it dispatched", () 
 
   test("an earlier accepted-SHA marker is cleared before anything that can stop the step", () => {
     const f = fixture();
-    writeFileSync(f.marker(), `${f.head()}\n`);
+    f.setMarker(`${f.head()}\n`);
     const r = run(f, args); // no run ever appears: it stops at the poll
     expect(r.code).toBe(1);
     expect(existsSync(f.marker())).toBe(false);
@@ -324,7 +326,7 @@ describe("step 4b: dispatch the rehearsal, read only the run it dispatched", () 
     const r = run(f, args);
     expect(r.code).toBe(0);
     expect(f.head()).not.toBe(before);
-    expect(git(f.wt, "log", "-1", "--format=%s")).toBe("release: 0.8.72-rc.0");
+    expect(git(f.wt, "log", "-1", "--format=%s")).toBe("release: 7.7.7-rc.0");
     expect(f.lines().some((l) => l === `read --run 9 --sha ${f.head()}`)).toBe(true);
   });
 
@@ -340,22 +342,22 @@ describe("step 4b: dispatch the rehearsal, read only the run it dispatched", () 
 });
 
 describe("step 6: the reading is posted whatever it is, and the step ends on its exit code", () => {
-  const args = ["6", "--version", "0.8.72-rc.0", "--issue", "4992"];
+  const args = ["6", "--version", "7.7.7-rc.0", "--issue", "4992"];
 
   test("PUBLISHED on stdout: posted, exit 0", () => {
     const f = fixture();
-    const r = run(f, args, { WAIT_STDOUT: "PUBLISHED rungate@0.8.72-rc.0" });
+    const r = run(f, args, { WAIT_STDOUT: "PUBLISHED rungate@7.7.7-rc.0" });
     expect(r.code).toBe(0);
-    expect(r.out).toContain("PUBLISHED rungate@0.8.72-rc.0");
-    expect(f.lines()).toContain("wait --version 0.8.72-rc.0");
-    expect(f.lines()).toContain("gh issue comment 4992 -R hornjason/rungate --body release-wait v0.8.72-rc.0: PUBLISHED rungate@0.8.72-rc.0");
+    expect(r.out).toContain("PUBLISHED rungate@7.7.7-rc.0");
+    expect(f.lines()).toContain("wait --version 7.7.7-rc.0");
+    expect(f.lines()).toContain("gh issue comment 4992 -R hornjason/rungate --body release-wait v7.7.7-rc.0: PUBLISHED rungate@7.7.7-rc.0");
   });
 
   test("a refusal on stderr is posted too, and its exit code is the step's", () => {
     const f = fixture();
     const r = run(f, args, { WAIT_STDERR: "SPENT the run failed", WAIT_EXIT: "3" });
     expect(r.code).toBe(3);
-    expect(f.lines().some((l) => l.endsWith("--body release-wait v0.8.72-rc.0: SPENT the run failed"))).toBe(true);
+    expect(f.lines().some((l) => l.endsWith("--body release-wait v7.7.7-rc.0: SPENT the run failed"))).toBe(true);
   });
 
   test("no reading printed is said so, and a failing comment does not decide the exit code", () => {
@@ -376,7 +378,7 @@ describe("the script's refusals are one constant", () => {
     const f = fixture();
     const dir = join(f.root, "mutant0");
     write(join(dir, "release-step.ts"), SRC.replace("export const REFUSE_EXIT = 1;", "export const REFUSE_EXIT = 0;"));
-    const bad = ["5", "--version", "0.8.72"]; // no --issue
+    const bad = ["5", "--version", "7.7.7"]; // no --issue
     expect(run(f, bad).code).toBe(1);
     expect(run(f, bad, {}, join(dir, "release-step.ts")).code).toBe(0);
   });
