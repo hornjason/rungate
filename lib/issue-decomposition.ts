@@ -1293,6 +1293,7 @@ export function closedIssueCounts(issue: {
 // A level-1 heading is a section when it opens on the word (`# Decomposition: the plan`, `# 4. Decomposition of X`), never when the
 // word is only inside the title (`# ADR-050: Service decomposition`). The one predicate both heading readers use (#4991).
 const STARTS_DECOMPOSITION = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition\b/i;
+const BARE_TITLE = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i;
 // The line a YAML frontmatter block closes on, or -1: no line at or above it is a heading, in either reader (#4991).
 function frontmatterEnd(lines: string[]): number {
   if (lines[0]?.trim() !== "---") return -1;
@@ -1481,6 +1482,7 @@ export function unreadablePlanHeader(text: string): string | null {
     if (after !== undefined) return after.trim();
   }
   let section: number | null = null; // the level of the Decomposition heading we are inside
+  let titleSection = false; // the open section is a level-1 title that only opens on the word
   let parserTables = 0; // the tables the parser's own header matched so far
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -1500,6 +1502,8 @@ export function unreadablePlanHeader(text: string): string | null {
       // itself (`# Decomposition`, `# 4. Decomposition plan`) opens one at level 1, so a title that
       // merely ends in it (`# ADR-050: Service decomposition`) does not, and a bad table under the
       // bare heading is still refused rather than read as no plan.
+      // A title that merely opens on the word (`# Decomposition: the plan`) scopes only what sits directly under it: the next heading of any level closes it, so a table under a later `## Options` is not a plan (#4991, ai-review round 1). The bare word keeps its whole-document reach.
+      if (titleSection && heading.level > 1) { section = null; titleSection = false; }
       const namesSection = heading.level > 1 || STARTS_DECOMPOSITION.test(heading.text);
       if (/decomposition/i.test(heading.text) && namesSection) {
         // A nested heading that names Decomposition never narrows the section already open.
@@ -1507,7 +1511,8 @@ export function unreadablePlanHeader(text: string): string | null {
         // beneath it stays inside the section and only a `#`/`##` heading closes it.
         const opens = bold ? 2 : heading.level;
         section = section === null ? opens : Math.min(section, opens);
-      } else if (section !== null && heading.level <= section) section = null;
+        if (heading.level === 1 && section === 1 && !BARE_TITLE.test(heading.text)) titleSection = true;
+      } else if (section !== null && heading.level <= section) { section = null; titleSection = false; }
       continue;
     }
     if (!line.includes("|")) continue;
