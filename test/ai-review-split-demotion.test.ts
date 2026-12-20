@@ -1440,3 +1440,101 @@ describe("#4903: a split segment naming a digest the thread holds, with no file:
     expect((r as { error: string }).error).toContain("one finding per reply, each naming its own file:line");
   });
 });
+
+describe("#5001: a `carries` repeat is held within 3 lines of a thread split to an open issue (narrows the #3971 and #3979 rulings, Decisions ruling on #5001)", () => {
+  // fleetglass PR #2093 run 50589176380: round 4's finding at :434 has a thread
+  // with a pipeline-account `split to #N` reply; round 5 re-raises it at :436 in new words.
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const EARLIER = 434;
+  const textAt = (f: { file?: string; line?: number }): string | undefined => `source of ${f.file}:${f.line}`;
+  const earlier = finding({ line: EARLIER, summary: "the helm file write is not atomic" });
+  const earlierKey = carryKey(earlier, textAt({ file: FILE, line: EARLIER })) as string;
+  const id = findingId(earlierKey);
+  const raised = (over: Record<string, unknown> = {}) =>
+    finding({ line: 436, summary: "a crash mid-write leaves the helm file truncated", carries: id, ...over });
+  const issue = (over: Record<string, unknown> = {}) => ({ state: "open", author: ACCOUNT, body: `Atomic write, ${FILE}:${EARLIER}.`, ...over });
+  const thread = (o: { reply?: string; login?: string; issue?: Record<string, unknown> | null; keys?: Array<[Record<string, unknown>, string]> } = {}): string =>
+    JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: (o.keys ?? [[earlier, earlierKey]]).map(([f, k]) => threadBody(f, k)).join("\n\n---\n\n"),
+        replies: [{ body: o.reply ?? "split to #2117", bot: false, login: o.login ?? ACCOUNT }],
+        issues: o.issue === null ? {} : { "2117": o.issue ?? issue() },
+      },
+    ]);
+  const outcome = (text: string, f: Record<string, unknown>, verifier?: (x: unknown, k: string) => boolean) =>
+    readAiReviewFindings(payload(f), undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, textAt as never, verifier));
+
+  test("the run's shape: :436 marked as a repeat of the :434 finding reads held, reported not dropped", () => {
+    const r = outcome(thread(), raised());
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain(id);
+  });
+
+  test("held with no verifier and over a verifier that says it is a different defect", () => {
+    expect(outcome(thread(), raised(), undefined).outcome).toBe("CLEAN");
+    expect(outcome(thread(), raised(), () => false).outcome).toBe("CLEAN");
+  });
+
+  test("the distance bound is 3 lines either way: 437 and 431 hold; 438 and 440 block", () => {
+    expect(outcome(thread(), raised({ line: 437 })).outcome).toBe("CLEAN");
+    expect(outcome(thread(), raised({ line: 431 })).outcome).toBe("CLEAN");
+    expect(outcome(thread(), raised({ line: 438 })).outcome).toBe("BLOCKED");
+    expect(outcome(thread(), raised({ line: 440 })).outcome).toBe("BLOCKED");
+    expect(outcome(thread(), raised({ line: 430 })).outcome).toBe("BLOCKED");
+  });
+
+  test("a finding not marked a repeat blocks", () => {
+    expect(outcome(thread(), raised({ carries: undefined })).outcome).toBe("BLOCKED");
+  });
+
+  test("a `carries` id naming no thread blocks", () => {
+    expect(outcome(thread(), raised({ carries: "0123456789ab" })).outcome).toBe("BLOCKED");
+  });
+
+  test("another file blocks", () => {
+    expect(outcome(thread(), raised({ file: "lib/other.ts" })).outcome).toBe("BLOCKED");
+  });
+
+  test("a closed split issue blocks", () => {
+    expect(outcome(thread({ issue: issue({ state: "closed" }) }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a split issue the pipeline account did not open blocks", () => {
+    expect(outcome(thread({ issue: issue({ author: "someone-else" }) }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a split issue that quotes no line near the re-raise (a line far from the earlier one) blocks", () => {
+    expect(outcome(thread({ issue: issue({ body: `Atomic write, ${FILE}:300.` }) }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a reply from an account that is not the pipeline account blocks", () => {
+    expect(outcome(thread({ login: "someone-else" }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a thread with no split reply blocks", () => {
+    expect(outcome(thread({ reply: "will look at this" }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a critical repeat never holds this way (ADR-052 decision 6)", () => {
+    expect(outcome(thread(), raised({ [F.severity]: "critical" })).outcome).toBe("BLOCKED");
+  });
+
+  test("a shared thread holds the repeat only where a digest reply names the carried key", () => {
+    const sibling = finding({ line: EARLIER, summary: "an unrelated defect on the same line" });
+    const keys: Array<[Record<string, unknown>, string]> = [
+      [earlier, earlierKey],
+      [sibling, carryKey(sibling, textAt({ file: FILE, line: EARLIER })) as string],
+    ];
+    expect(outcome(thread({ keys }), raised()).outcome).toBe("BLOCKED");
+    expect(outcome(thread({ keys, reply: `split to #2117 (finding ${id}) (${FILE}:${EARLIER}): ruled` }), raised()).outcome).toBe("CLEAN");
+    const siblingId = findingId(keys[1]![1]);
+    expect(outcome(thread({ keys, reply: `split to #2117 (finding ${id}) (${FILE}:${EARLIER}): ruled` }), raised({ carries: siblingId })).outcome).toBe("BLOCKED");
+  });
+
+  test("a repeat with no `carries` at the thread's own line keeps the exact-key route (control)", () => {
+    expect(outcome(thread(), earlier).outcome).toBe("CLEAN");
+  });
+});
