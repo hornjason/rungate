@@ -5,7 +5,7 @@
  *
  * ## What counts as a split
  *
- * All four, read from the carry step's thread list:
+ * All four (a `carries` repeat of a finding whose own thread was split is the one bounded exception, see the #5001 paragraph below), read from the carry step's thread list:
  *
  * 1. the finding's own thread (matched by `carryKey`, the key the poster wrote
  *    into the thread) holds a reply saying `split to #N`;
@@ -34,11 +34,11 @@
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
- * One bounded exception (#5001, the Decisions ruling of 2026-12-20): a non-critical `carries` repeat
+ * #5001 paragraph. One bounded exception (#5001, the Decisions ruling of 2026-12-20): a non-critical `carries` repeat
  * is held with no verifier when it is in the same file, within `REPEAT_NEAR_LINES` of a finding whose
  * own thread the pipeline account split to an open issue, and that issue's body quotes the EARLIER line.
  *
- * Anything short of all four, and every way of failing to read one (no thread
+ * Anything short of all four (or of the #5001 exception's own bounds), and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
  * leaves the finding blocking, with the missing piece named in the reason.
  * That is the direction this gate is allowed to be wrong in.
