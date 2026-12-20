@@ -239,6 +239,12 @@ describe("AR-2: extraction refuses the shapes that are not readings", () => {
     expect(qty("ADR-042 Rule 3 forbids it")).toEqual([]);
     expect(qty("see ADR-042 data hygiene for the rule")).toEqual([]);
     expect(qty("CRC-107 bounds it, and CRC-12 rows follow")).toEqual([]);
+    // The ADR's file name is how a card cites it in prose (lower case).
+    expect(qty("`docs/adr/adr-042-data-hygiene.md` covers it")).toEqual([]);
+    // The date rule still takes a date whole when an identifier precedes it.
+    expect(qty("ADR-2026-12-19 notes")).toEqual([]);
+    // Not an identifier: a lower-case word, a hyphen, then a count.
+    expect(qty("the last-30 days saw it")).toEqual(["qty:30:days"]);
 
     const a: Finding = {
       id: "a",
