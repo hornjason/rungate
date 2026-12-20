@@ -1755,9 +1755,85 @@ function printsText(before: string): boolean {
   return head !== undefined && /^(?:echo|printf|print)$/.test(head.split("/").pop() ?? "");
 }
 
+/** The words of the last statement in `before` (outside quotes, a statement starts after `;`, `&`, `|`, `(`, a backtick, `{` or a newline), quotes kept in their word. */
+function lastStatementWords(before: string): string[] {
+  let q = "";
+  let start = 0;
+  for (let i = 0; i < before.length; i++) {
+    const c = before[i];
+    if (q === "'") { if (c === "'") q = ""; continue; }
+    if (c === "\\") { i++; continue; }
+    if (q === '"') { if (c === '"') q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; continue; }
+    if (/[;&|(`{\n]/.test(c)) start = i + 1;
+  }
+  const words: string[] = [];
+  let word = "";
+  q = "";
+  for (const c of before.slice(start)) {
+    if (q) { word += c; if (c === q) q = ""; continue; }
+    if (c === "'" || c === '"') { q = c; word += c; continue; }
+    if (/\s/.test(c)) { if (word) words.push(word); word = ""; continue; }
+    word += c;
+  }
+  if (word) words.push(word);
+  return words;
+}
+
+// gh's own flags whose value is free text, per subcommand (`gh issue close -c` is --comment: a note, never a shell's -c).
+const GH_TEXT_FLAGS: Record<string, RegExp> = {
+  "issue close": /^(?:-c|--comment)$/,
+  "pr close": /^(?:-c|--comment)$/,
+  "issue comment": /^(?:-b|--body)$/,
+  "pr comment": /^(?:-b|--body)$/,
+  "issue create": /^(?:-t|--title|-b|--body)$/,
+  "pr create": /^(?:-t|--title|-b|--body)$/,
+  "issue edit": /^(?:-t|--title|-b|--body)$/,
+  "pr edit": /^(?:-t|--title|-b|--body)$/,
+  "pr merge": /^(?:-t|--subject|-b|--body)$/,
+};
+
+/** #4968: is the quoted text that follows `before` the value of one of gh's own free-text flags (`--comment "…"`, `-c "…"`)? */
+function isGhTextArgument(before: string): boolean {
+  const words = lastStatementWords(before.replace(/=$/, " "));
+  if (words.length < 4 || (words[0].split("/").pop() ?? "") !== "gh") return false;
+  const sub = words.slice(1).filter(w => !w.startsWith("-"));
+  const flag = words[words.length - 1];
+  const re = GH_TEXT_FLAGS[`${sub[0]} ${sub[1]}`];
+  return !!re && re.test(flag);
+}
+
+/**
+ * #4968: `flat` holds a print whose text spans `[from, end)` and the line redirects output to a file. Can nothing on the line run that file?
+ * Yes only when every redirect outside the text names a plain literal file (or /dev/null, /dev/std*, /dev/fd/*), no other word of the line
+ * names it (`./r.sh`, `. r.sh`, `chmod +x r.sh`), and nothing else can reach it: no `$`, glob, backtick or `(` outside the text. Anything unreadable says no.
+ */
+function writtenFileRunsNowhere(flat: string, from: number, end: number): boolean {
+  const rest = `${flat.slice(0, from)} ${flat.slice(end)}`;
+  if (/[$`*?[(]/.test(rest)) return false;
+  const targets: string[] = [];
+  const others = rest.replace(/(?<!\d)(>>?)(?!&)\s*([^\s;&|<>]+)|\d+>>?(?!&)\s*([^\s;&|<>]+)|&>>?\s*([^\s;&|<>]+)/g, (_m, _op, a, b, c) => {
+    targets.push(a ?? b ?? c);
+    return " ";
+  });
+  // Every `>` of the rest was read as a redirect or as a descriptor copy (`2>&1`, `>&2`); a `<` (a heredoc, `bash < f`) is no data read.
+  if (/>(?!&)/.test(others) || /</.test(others)) return false;
+  const files = targets.filter(t => !/^\/dev\/(?:null|stdout|stderr|fd\/\d+)$/.test(t));
+  const base = (t: string) => t.split("/").pop()!;
+  // A pipeline that names the file may only read it: every command of it is a reader (`tail -1 n.log | cut -c1-80`), never a runner or an unknown program.
+  const chunks = others.split(/&&|\|\||[;&\n]/).map(ch => ch.split("|").map(c => c.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
+  const readers = /^(?:cat|tail|head|wc|grep|cut|sort|uniq|ls|stat|rm|diff|cmp|file|test|\[|less|more|tr|jq|echo|printf)$/;
+  return files.every(t => {
+    const b = base(t);
+    if (b === "") return false;
+    return others.split(/&&|\|\||[;&\n]/).every((chunk, i) => !chunk.includes(b) || chunks[i].every(h => readers.test(h)));
+  });
+}
+
 function holdsRunner(raw: string, flat: string): boolean {
   // Walk `raw` as `.replace(/["'\\]/g, "")` does, noting for each kept character the flat index where its prose quote began (-1: not prose).
   const seg: number[] = [];
+  const ghText = new Set<number>();
   let q = "";
   let proseFrom = -1;
   for (let i = 0; i < raw.length; i++) {
@@ -1770,9 +1846,13 @@ function holdsRunner(raw: string, flat: string): boolean {
       while (j < raw.length && raw[j] !== q) j += q === '"' && raw[j] === "\\" ? 2 : 1;
       const body = raw.slice(i + 1, j);
       const before = raw.slice(0, i);
-      const code = (q === '"' && /\$\(|`/.test(body)) || /(?:^|\s)-[A-Za-z]*c\s+$/.test(before)
+      // #4968: the value of gh's own comment/body/title flag is a note gh posts: a double-quoted one holding `$(` or a backtick is still built text.
+      const ghNote = isGhTextArgument(before);
+      const built = q === '"' && /\$\(|`/.test(body);
+      const code = built || (!ghNote && /(?:^|\s)-[A-Za-z]*c\s+$/.test(before))
         || /(?:^|[;&|(`\n]\s*)(?:\S*\/)?ssh\s[^;&|`\n]*$/.test(before);
       proseFrom = code ? -1 : seg.length;
+      if (ghNote && !code) ghText.add(seg.length);
       continue;
     }
     if (c === q) { q = ""; proseFrom = -1; continue; }
@@ -1785,9 +1865,12 @@ function holdsRunner(raw: string, flat: string): boolean {
     const nameStart = m.index + m[0].length - m.groups!.name.length;
     const from = seg[nameStart];
     if (from < 0) return true;
+    // #4968: gh's comment text is posted, never run: a name or a separator in it is text (a `$(` or backtick one is code, above).
+    if (ghText.has(from)) continue;
     // Text that is an argument of a print command is printed, never run: a separator inside it is literal (`echo "Done; bash x.sh"`).
     // Not when the line writes a file (`echo 'cd x\nbash y' > r.sh; ./r.sh`): the text may be a script that a later command runs.
-    if (!flat.includes(">") && printsText(flat.slice(0, from))) continue;
+    // #4968: a file-writing line keeps the exemption when no later command can run what it wrote (`echo "Done; bash x.sh" > log`).
+    if (printsText(flat.slice(0, from)) && (!flat.includes(">") || writtenFileRunsNowhere(flat, from, seg.lastIndexOf(from) + 1))) continue;
     // The word the name ends (`/bin/sh` is the command word `/bin/sh`), then what stands before it.
     let w = nameStart;
     while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
