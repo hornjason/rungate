@@ -179,8 +179,11 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    tag. Never delete or force-push the old branch.
 
 # 2. Branch off main in a worktree (never the primary checkout), and install.
-#    This is where the two cuts part. A candidate branches off origin/main. A
-#    final branches off the last candidate's tag, so its tree is the one that
+#    This is where the two cuts part. A candidate branches off origin/main, unless
+#    step 4 named a DA entry's merge commit as `BASE`, and then it branches off
+#    that commit (a lane worker then cuts BRANCH with the final's block below,
+#    BASE set to that commit, because its own `w/` branch starts at main's tip).
+#    A final branches off the last candidate's tag, so its tree is the one that
 #    soaked: set BASE to that tag, `BASE=vX.Y.Z-rc.N`. A final branched off
 #    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
@@ -284,7 +287,11 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md,
 #    #296), so a release worker cannot clear it: it posts `Blocked:` on the
 #    release issue, naming the DA session entry it needs, and stops before 4b
-#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128):
+#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128).
+#    If currency reads SHORT, ask the helm for the DA session entry. Once it
+#    merges, the cut's base is that entry's merge commit, not main's tip, so a
+#    later merge can't turn the rehearsal red: set `BASE=<the entry's merge
+#    commit>` and restart at step 2 (#4999; #4992 cut from #4984's merge commit):
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.
 
