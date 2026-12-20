@@ -80,6 +80,21 @@ export function parseHoldRunMarker(body: unknown): { run: string; wrote: string[
   return { run: m[1]!, wrote: m[2]!.split("|").map(s => s.trim()).filter(s => s !== "") };
 }
 
+/** The fleet tools' ledger marker (#5021): a tool names itself and the writes it made. */
+export const FLEET_WRITE_MARKER = "<!-- fleet-board-write";
+
+export function fleetWriteMarker(tool: string, wrote: readonly string[]): string {
+  return `${FLEET_WRITE_MARKER} tool=${tool} wrote=${wrote.join("|")} -->`;
+}
+
+/** The ledger a comment body is, or `null`. The body's first characters must be the marker. */
+export function parseFleetWriteMarker(body: unknown): { tool: string; wrote: string[] } | null {
+  if (typeof body !== "string") return null;
+  const m = /^<!-- fleet-board-write tool=([a-z0-9.-]+) wrote=([^\n>]*) -->/.exec(body);
+  if (!m) return null;
+  return { tool: m[1]!, wrote: m[2]!.split("|").map(s => s.trim()).filter(s => s !== "") };
+}
+
 function isActionsBot(actor: string | null, actorType: string | null): boolean {
   return actorType === "Bot" && actor !== null && /^github-actions(\[bot\])?$/i.test(actor);
 }
@@ -135,6 +150,44 @@ export function excuseHoldRunWrites(writes: readonly BoardWrite[], markers: read
   return out;
 }
 
+export interface FleetWriteLedger {
+  issue: number;
+  tool: string;
+  /** Each as a write reads, as in {@link HoldRunMarker.wrote}. */
+  wrote: string[];
+  at: string;
+}
+
+/**
+ * Mark the writes a fleet tool's ledger accounts for (#5021, D15 A). Like
+ * {@link excuseHoldRunWrites}, an entry accounts for at most one write of its
+ * own kind and detail, on its own issue, in the {@link HOLD_RUN_WINDOW_MS}
+ * before the ledger comment. Unlike it, the writer must be `account`: a ledger
+ * never accounts for a write by another login. The accounted write carries
+ * `holdRun: "fleet:<tool>"`, so the verdict opens its window on it as on a run's.
+ */
+export function excuseFleetWrites(writes: readonly BoardWrite[], ledgers: readonly FleetWriteLedger[], account: string): BoardWrite[] {
+  const out = writes.map(w => ({ ...w }));
+  for (const l of ledgers) {
+    const ledgerMs = Date.parse(l.at);
+    for (const said of l.wrote) {
+      const hit = out.find(
+        w =>
+          w.holdRun === undefined &&
+          w.actor !== null &&
+          sameLogin(w.actor, account) &&
+          MARKER_EXCUSABLE_KINDS.has(w.kind) &&
+          w.issue === l.issue &&
+          `${w.kind} ${w.detail}`.trim().toLowerCase() === said.toLowerCase() &&
+          Date.parse(w.at) <= ledgerMs &&
+          Date.parse(w.at) >= ledgerMs - HOLD_RUN_WINDOW_MS,
+      );
+      if (hit) hit.holdRun = `fleet:${l.tool}`;
+    }
+  }
+  return out;
+}
+
 export type HandEditVerdict =
   | { status: "unmeasured"; why: string }
   | { status: "met"; since: string; read: number }
@@ -153,7 +206,8 @@ function sameLogin(a: string, b: string): boolean {
  * person. The pipeline account is a User on GitHub, and since #4227 its login
  * proves nothing: the lane coordinators, workers, shepherds and Ops all sign
  * as it. A write it signed is the pipeline's only when a run accounts for it
- * (`holdRun`, set from a marker only a Bot's comment can be); otherwise it is
+ * (`holdRun`, set from a marker only a Bot's comment can be, or from a fleet tool's
+ * ledger comment, #5021); otherwise it is
  * a hand edit, named with its signer. A write with no actor is counted as a
  * person's: nothing shows the pipeline made it, and this reading is allowed to
  * be wrong only toward refusing.
@@ -318,7 +372,7 @@ export const BOARD_WRITE_EVENTS: Readonly<
  * time, or an event type this table does not describe would each make the
  * reading cleaner than the issue is.
  */
-export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: string } {
+export function boardWritesOf(raw: unknown, pipelineAccount: string | null = null): { writes: BoardWrite[] } | { why: string } {
   const n = raw as Node | null | undefined;
   if (!n || typeof n.number !== "number") return { why: "an issue node carried no number" };
   const issue = n.number;
@@ -334,6 +388,7 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
   }
   const writes: BoardWrite[] = [];
   const markers: HoldRunMarker[] = [];
+  const ledgers: FleetWriteLedger[] = [];
   for (const e of items.nodes as Node[]) {
     const type = typeof e?.__typename === "string" ? e.__typename : "an untyped event";
     if (type === "IssueComment") {
@@ -344,6 +399,16 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
       // marker; one with any edit time is not the run's evidence.
       const edited = e.lastEditedAt !== undefined && e.lastEditedAt !== null;
       const marker = isActionsBot(by.actor, by.actorType) && !edited ? parseHoldRunMarker(e.body) : null;
+      // A fleet tool's ledger (#5021) counts only from the pipeline account, never edited.
+      const ledger =
+        marker === null && !edited && pipelineAccount !== null && by.actor !== null && sameLogin(by.actor, pipelineAccount)
+          ? parseFleetWriteMarker(e.body)
+          : null;
+      if (ledger !== null) {
+        if (typeof e.createdAt !== "string") return { why: `#${issue}'s fleet-board-write ledger has no time` };
+        ledgers.push({ issue, ...ledger, at: e.createdAt });
+        continue;
+      }
       if (marker === null) continue;
       if (typeof e.createdAt !== "string") return { why: `#${issue}'s hold-run marker has no time` };
       markers.push({ issue, ...marker, at: e.createdAt });
@@ -366,5 +431,6 @@ export function boardWritesOf(raw: unknown): { writes: BoardWrite[] } | { why: s
     const editor = actorOf({ actor: e.editor });
     writes.push({ issue, kind: "body edited", detail: "", ...editor, at: e.editedAt });
   }
-  return { writes: excuseHoldRunWrites(writes, markers) };
+  const excused = excuseHoldRunWrites(writes, markers);
+  return { writes: pipelineAccount === null ? excused : excuseFleetWrites(excused, ledgers, pipelineAccount) };
 }

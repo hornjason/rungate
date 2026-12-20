@@ -191,6 +191,26 @@ describe("#1722: the hand-edit reader", () => {
     expect(out.lines[1]).toBe("  #9001 project status Ready — by rungate-bot (the pipeline account; no pipeline run accounts for it) at 2026-11-18T12:00:00Z");
   });
 
+  // #5021: a fleet tool's ledger comment (signed by the pipeline account) accounts for its write; the account reaches the reader.
+  test("MET: a fleet tool's write and its ledger comment read as the pipeline's; the same write with no ledger is SHORT", async () => {
+    const ledger = {
+      __typename: "IssueComment",
+      createdAt: "2026-11-18T12:00:20Z",
+      author: actor(BOT),
+      lastEditedAt: null,
+      body: "<!-- fleet-board-write tool=lane.ts wrote=project status Ready -->",
+    };
+    const run = async (events: Record<string, unknown>[]) => {
+      const b = board({ milestones: [{ title: "Convergence Phase 1", issues: [9001] }], issues: [{ number: 9001, events: [botMove("2026-11-18T10:00:00Z"), ...events] }] });
+      return main(["--prefix", "Convergence", "--repo", REPO], { source: b.source, identity: ID });
+    };
+    const withLedger = await run([agentMove("2026-11-18T12:00:00Z"), ledger]);
+    expect(withLedger.code, withLedger.lines.join("\n")).toBe(0);
+    expect(withLedger.lines[0]).toContain("MET");
+    const bare = await run([agentMove("2026-11-18T12:00:00Z")]);
+    expect(bare.code).toBe(HAND_EDITS_REFUSAL_EXIT);
+  });
+
   test("an issue taken out of a family milestone by hand after the window opens is still read, and its edit named", async () => {
     const b = board({
       milestones: [{ title: "Convergence Phase 1", issues: [9001] }],

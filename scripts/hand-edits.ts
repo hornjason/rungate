@@ -154,6 +154,7 @@ async function readIssueWrites(
   owner: string,
   name: string,
   number: number,
+  account: string | null,
 ): Promise<{ writes: BoardWrite[] } | { why: string }> {
   let first: Node | null = null;
   const items: unknown[] = [];
@@ -172,7 +173,7 @@ async function readIssueWrites(
     if (next.kind === "unreadable") return { why: `#${number}'s timeline: ${next.why}` };
     after = next.cursor;
   }
-  return boardWritesOf({ ...first, timelineItems: { pageInfo: { hasNextPage: false }, nodes: items } });
+  return boardWritesOf({ ...first, timelineItems: { pageInfo: { hasNextPage: false }, nodes: items } }, account);
 }
 
 /**
@@ -264,6 +265,7 @@ export async function readPayloadWrites(
   repo: string,
   prefix: string,
   since: string,
+  account: string | null = null,
 ): Promise<{ writes: BoardWrite[]; issues: number; inversionMs: number; limitedWhy?: string } | { why: string }> {
   const [owner, name] = repo.split("/");
   if (!owner || !name) return { why: `--repo ${JSON.stringify(repo)} is not owner/name` };
@@ -272,7 +274,7 @@ export async function readPayloadWrites(
   const writes: BoardWrite[] = [];
   const read = async (numbers: Iterable<number>): Promise<string | null> => {
     for (const n of numbers) {
-      const r = await readIssueWrites(src, owner, name, n);
+      const r = await readIssueWrites(src, owner, name, n, account);
       if ("why" in r) return r.why;
       writes.push(...r.writes);
     }
@@ -329,7 +331,7 @@ export async function main(
   const { since } = deps.identity;
   if (deps.identity.account !== null && since !== null && !Number.isNaN(Date.parse(since))) {
     try {
-      read = await readPayloadWrites(deps.source(repo), repo, prefix, since);
+      read = await readPayloadWrites(deps.source(repo), repo, prefix, since, deps.identity.account);
     } catch (e) {
       // A token without `read:project` is refused here by GitHub. That is
       // UNMEASURED: a status move by hand would be invisible to this read.
