@@ -17,7 +17,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { buildBoardReadyWorkflow } from "../lib/scaffold/board-ready-workflow";
-import { keptGroupCollisions } from "../lib/scaffold/managed-workflow";
+import { keptGroupCollisions, mergeManagedWorkflow } from "../lib/scaffold/managed-workflow";
 import { resolveManagedWrite, writeManagedFile } from "../lib/scaffold/steps";
 
 const generated = buildBoardReadyWorkflow({
@@ -89,5 +89,87 @@ describe("a kept workflow-level concurrency group that a generated job group reu
     expect(keptGroupCollisions(consumerFile("board-ready"))).toEqual(["board-ready"]);
     expect(keptGroupCollisions(consumerFile('"board-ready"'))).toEqual(["board-ready"]);
     expect(keptGroupCollisions(generated)).toEqual([]);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// #5038: a declined top-level key the consumer does not have.
+//
+// The notice that stands in for it is written at the end of the file, after
+// whatever top-level section the consumer keeps last. Its own previous copy is
+// stripped before parsing and the blank line above it stays with that section,
+// so a blank line pushed again beside the notice made every run add one. A
+// consumer's pin-bump pull request (asaCommandCenter, 0.8.71) re-scaffolded on
+// every push and grew 37 of them.
+//
+// Break-it evidence: with the `while (…pop())` line of the declined-key branch
+// in `mergeManagedWorkflowRecording` deleted, both cases below fail (one more
+// blank line per run; 37 blank lines stay 37).
+// ---------------------------------------------------------------------------
+
+const DECLINED = ["concurrency"];
+const NOTICE_PREFIX = "# rungate: ci.workflowOverrides in .claude/rungate/config.json declares this key";
+
+const declinedGenerated = [
+  "name: Gates",
+  "",
+  "on:",
+  "  pull_request:",
+  "",
+  "concurrency:",
+  "  group: gates-${{ github.ref }}",
+  "  cancel-in-progress: true",
+  "",
+  "jobs:",
+  "  gates:",
+  '    runs-on: "ubuntu-24.04"',
+  "    steps:",
+  "      - run: echo ok",
+  "",
+  "permissions:",
+  "  contents: read",
+  "",
+].join("\n");
+
+/** What a consumer who declined `concurrency` and keeps `permissions:` last has: no block of its own. */
+const declinedConsumer = declinedGenerated.replace(/^concurrency:\n {2}group:.*\n {2}cancel-in-progress:.*\n\n/m, "");
+
+function blankRunAboveNotice(text: string): number {
+  const lines = text.split("\n");
+  const at = lines.findIndex(l => l.startsWith(NOTICE_PREFIX));
+  let n = 0;
+  while (at - 1 - n >= 0 && lines[at - 1 - n] === "") n++;
+  return n;
+}
+
+describe("a declined top-level key the consumer does not have writes one notice and no more blank lines (#5038)", () => {
+  test("the premise: the consumer's file has no concurrency block and the notice goes after permissions", () => {
+    expect(declinedConsumer).not.toMatch(/^concurrency:/m);
+    const once = mergeManagedWorkflow(declinedConsumer, declinedGenerated, DECLINED);
+    expect(once).toContain(NOTICE_PREFIX);
+    expect(once.indexOf(NOTICE_PREFIX)).toBeGreaterThan(once.indexOf("permissions:"));
+    expect(blankRunAboveNotice(once)).toBe(1);
+  });
+
+  test("a second and a third run over a run's own output change no byte", () => {
+    const once = mergeManagedWorkflow(declinedConsumer, declinedGenerated, DECLINED);
+    const twice = mergeManagedWorkflow(once, declinedGenerated, DECLINED);
+    const thrice = mergeManagedWorkflow(twice, declinedGenerated, DECLINED);
+    expect(twice).toBe(once);
+    expect(thrice).toBe(once);
+  });
+
+  test("37 blank lines above the notice come back to the layout a fresh run writes", () => {
+    const once = mergeManagedWorkflow(declinedConsumer, declinedGenerated, DECLINED);
+    const grown = once.replace(`\n\n${NOTICE_PREFIX}`, `\n${"\n".repeat(37)}${NOTICE_PREFIX}`);
+    expect(blankRunAboveNotice(grown)).toBe(37);
+    expect(mergeManagedWorkflow(grown, declinedGenerated, DECLINED)).toBe(once);
+  });
+
+  test("a run that does not decline the key writes the block and no notice, and its blank lines are unchanged", () => {
+    const merged = mergeManagedWorkflow(declinedConsumer, declinedGenerated, []);
+    expect(merged).not.toContain(NOTICE_PREFIX);
+    expect(merged).toMatch(/^concurrency:/m);
+    expect(mergeManagedWorkflow(merged, declinedGenerated, [])).toBe(merged);
   });
 });
