@@ -484,6 +484,36 @@ export function sessionPlaceholderViolations(state: { session?: unknown; session
   return out;
 }
 
+/**
+ * The items `--new-session` writes itself (#5000), each read from git or
+ * GitHub rather than typed: the MERGED and FIRST MERGE lines of #4092 and the
+ * four that restate what a hand-written narrative used to: the PR count, each
+ * merge time in the state file's zone, the release runs of the session's span
+ * and CI's first-attempt result per PR. A session entry holding the PR COUNT
+ * item was made by a writer that has them, so its other items are themes: the
+ * writer's own items are exempt from the narrative check, and `--check`
+ * refuses the rest when they state what these carry. An entry without that
+ * item is an older one, written by hand, and is history, not held to it.
+ */
+export const GENERATED_ITEM_LABELS = {
+  merged: "MERGED:",
+  firstMerge: "FIRST MERGE:",
+  prCount: "PR COUNT:",
+  mergeTimes: "MERGE TIMES:",
+  releases: "RELEASES:",
+  ci: "CI FIRST ATTEMPT:",
+} as const;
+
+/** Whether `item` is one of the items {@link GENERATED_ITEM_LABELS} names. */
+export function isGeneratedItem(item: unknown): boolean {
+  return typeof item === "string" && Object.values(GENERATED_ITEM_LABELS).some(l => item.startsWith(l));
+}
+
+/** Whether a session entry's items were made by a writer that generates the narrative's checkable facts (#5000). */
+export function hasGeneratedNarrative(items: readonly unknown[]): boolean {
+  return items.some(i => typeof i === "string" && i.startsWith(GENERATED_ITEM_LABELS.prCount));
+}
+
 /** The priorities to render, and how many were left in the json. Pure. */
 export function boundedPriorities(
   priorities: readonly string[],

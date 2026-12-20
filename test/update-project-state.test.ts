@@ -1328,6 +1328,8 @@ describe("update-project-state: --new-session (#4092)", () => {
     const hit = lines.find(l => new RegExp(`\\(#${pr}\\)\\s*$|^[^\\x1f]*\\x1fMerge pull request #${pr} `).test(l));
     return hit === undefined ? null : new Date(hit.split("\x1f")[0]!).toISOString().replace(".000Z", "Z");
   };
+  /** #5000: PR `pr`'s final head commit as the fake `gh pr view` reports it (40 hex digits). */
+  const headOf = (pr: number): string => String(pr).padStart(40, "0");
   /** What GitHub records PR `pr` closed: `closes` are this repository's issues, `other` another repository's. */
   const fakePr = (pr: number, closes: number[], other: number[] = [], title?: string, mergedAt?: string | null) => {
     const refs = [
@@ -1337,7 +1339,7 @@ describe("update-project-state: --new-session (#4092)", () => {
     // #4797: GitHub's mergedAt. Unless a case says otherwise it is the PR's commit's committer date; `null` leaves the field out (GitHub gave none).
     const at = mergedAt === undefined ? committerDateOf(pr) : mergedAt;
     // #5000: the PR's final head commit, which `gh run list --commit` is asked about.
-    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, headRefOid: `head${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }), ...(at === null ? {} : { mergedAt: at }) }));
+    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, headRefOid: headOf(pr), closingIssuesReferences: refs, ...(title === undefined ? {} : { title }), ...(at === null ? {} : { mergedAt: at }) }));
     // #4683: a closed issue is CLOSED on GitHub unless a case says otherwise with `fakeIssue`.
     for (const n of closes) if (!existsSync(join(t.root, "fakegh", `issue-${n}.json`))) fakeIssue(n, "CLOSED");
   };
@@ -1346,9 +1348,9 @@ describe("update-project-state: --new-session (#4092)", () => {
   /** #5000: what `gh run list --workflow release.yml` answers; a case that writes none leaves the release runs unreadable. */
   const fakeReleaseRuns = (runs: Array<{ databaseId: number; headBranch: string; conclusion: string; createdAt: string }>) =>
     writeFileSync(join(t.root, "fakegh", "runs-release.yml.json"), JSON.stringify(runs.map(r => ({ ...r, event: "push", url: `https://github.com/o/r/actions/runs/${r.databaseId}` }))));
-  /** #5000: what `gh run list --commit head<pr>` answers: the workflow runs on PR `pr`'s head commit, with their attempt numbers. */
+  /** #5000: what `gh run list --commit <headOf(pr)>` answers: the workflow runs on PR `pr`'s head commit, with their attempt numbers. */
   const fakeCi = (pr: number, runs: Array<{ workflowName: string; attempt: number; conclusion: string }>) =>
-    writeFileSync(join(t.root, "fakegh", `ci-head${pr}.json`), JSON.stringify(runs.map((r, i) => ({ ...r, event: "pull_request", databaseId: 9000 + pr * 10 + i }))));
+    writeFileSync(join(t.root, "fakegh", `ci-${headOf(pr)}.json`), JSON.stringify(runs.map((r, i) => ({ ...r, event: "pull_request", databaseId: 9000 + pr * 10 + i }))));
   /** First-parent commits added after the fixture's origin/main, which then moves to the last; HEAD stays where it was. */
   const landOnOrigin = (commits: Array<[message: string, at: number]>): string[] => {
     const head = g.git("rev-parse", "HEAD");
