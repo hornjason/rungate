@@ -6,7 +6,9 @@
  * 3. `cat > r.md <<'EOF'` whose prose body quotes a guard finding's line, then `gh issue comment … --body-file r.md`.
  *
  * Each is read through `parseCloseTarget(line, {}, COMMENT_INVOCATION.test(line))`, the way the hook calls it (#4951: the
- * hook passes `true` only for a `gh issue comment N` line; a row read with `true` always hides what the hook refuses). The guard rows keep what a
+ * hook passes `true` only for a `gh issue comment N` line; a row read with `true` always hides what the hook refuses).
+ * Known limit: a search whose pattern spells a close (`git grep`, `git log -S`/`-G`/`--grep`, a `grep` fed by a pipe) is still
+ * refused, with or without `git -C`; `withoutSearches` reads it, not `idleReadLine`. The guard rows keep what a
  * wider reading would let through: a `$( )` inside arithmetic still runs, a runner word that is a value still runs,
  * and a heredoc that is piped to a shell or whose file the line runs is still read.
  */
@@ -154,9 +156,8 @@ describe("#4951: git options before the read subcommand", () => {
     ["-C with no dir and no subcommand", `git -C ${PAT}`],
     ["-C dir then a write subcommand", `git -C /r commit -m x ${PAT}`],
     ["-C dir then a quoted subcommand", `git -C /r 'show' HEAD:README.md ${PAT}`],
-    ["a close after a -C read", `git -C /r show HEAD:README.md; ${CLOSE} 5 -R o/r`],
   ])("%s stays refused", (_label, line) => {
-    expect(read(line).kind).not.toBe("none");
+    expect(read(line).kind).toBe("ambiguous");
   });
 
   test("a close after a -C read is still vetted as the close it is", () => {
