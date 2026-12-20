@@ -1429,7 +1429,7 @@ export function hasPlanTable(text: string): boolean {
  * merge-audit plan checks and is placed as "no plan", which is how
  * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
  * The claim (#3827): any Markdown table under a Decomposition heading, in any
- * heading style but level 1 (a title, #4985), is read by {@link parseDecompositionPlan} or refused here.
+ * heading style, a level-1 heading only when it is the bare word (a longer one is a title, #4985), is read by {@link parseDecompositionPlan} or refused here.
  * Under that heading every table is refused but the parser's own; anywhere
  * else a header whose first cell is Criterion and that names Outcome or Files
  * is a plan and refused. Every line goes through one normaliser (`cellsOf`):
@@ -1486,8 +1486,12 @@ export function unreadablePlanHeader(text: string): string | null {
     const bold = !atx && !setext && !hl.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(hl) : null;
     const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: hl } : bold ? { level: 7, text: bold[1]! } : null;
     if (heading) {
-      // A level-1 heading is the document title, never a section (#4985, as `declaresADecomposition` reads it).
-      if (/decomposition/i.test(heading.text) && heading.level > 1) {
+      // A level-1 heading is the document title (#4985), unless it IS the section: only the word
+      // itself (`# Decomposition`, `# 4. Decomposition plan`) opens one at level 1, so a title that
+      // merely ends in it (`# ADR-050: Service decomposition`) does not, and a bad table under the
+      // bare heading is still refused rather than read as no plan.
+      const namesSection = heading.level > 1 || /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i.test(heading.text);
+      if (/decomposition/i.test(heading.text) && namesSection) {
         // A nested heading that names Decomposition never narrows the section already open.
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
         // beneath it stays inside the section and only a `#`/`##` heading closes it.

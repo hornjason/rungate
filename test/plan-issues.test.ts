@@ -1437,6 +1437,16 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(r.code).toBe(1);
   });
 
+  test("#4985: a bare `# Decomposition` heading (ATX or setext) over a non-plan table is still refused, not read as a title", async () => {
+    const table = ["| ID | Outcome | Files |", "|---|---|---|", "| SC-1 | add the login route | lib/login.ts |", ""];
+    for (const head of [["# Decomposition", ""], ["# 4. Decomposition plan", ""], ["Decomposition", "=============", ""]]) {
+      const r = await run(["---", "status: accepted", "---", "", ...head, ...table].join("\n"), ["--dry-run"]);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toContain("nothing to decompose");
+      expect(r.code).toBe(1);
+    }
+  });
+
   test("a Criterion table with no Outcome or Files column is still refused, not skipped (round 1)", async () => {
     const adr = [...FM, "| Criterion | Task | Owner |", "|---|---|---|", "| SC-1 | do it | me |", ""].join("\n");
     const r = await run(adr, ["--dry-run"]);
