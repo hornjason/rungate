@@ -520,6 +520,33 @@ export async function withReadOwner<T>(read: () => Promise<T>): Promise<T> {
   return owner === "" || typeof run !== "function" ? read() : run(owner, read);
 }
 
+/**
+ * The test run's live-login guard (test/preload-live-login.ts, #4919) is installed in this process
+ * and nothing says the run may read the operator's login: it marks itself with
+ * `RUNGATE_LIVE_LOGIN_ORIG_PATH` (spelled as a literal: this file ships to consumers and imports
+ * nothing from the preload), is never installed under `RUNGATE_LIVE_LOGIN=1`, and passes through
+ * on Actions (no operator login lives there). Under it the token read falls through to
+ * `gh auth token`, which the guard refuses and fails the run (#4947).
+ */
+export function liveLoginGuarded(env: Record<string, string | undefined>): boolean {
+  return env.RUNGATE_LIVE_LOGIN_ORIG_PATH !== undefined && env.RUNGATE_LIVE_LOGIN !== "1" && env.GITHUB_ACTIONS !== "true";
+}
+
+/**
+ * What the generated conformity suite's PROTECT-1 probe reads where {@link liveLoginGuarded}: facts
+ * that established nothing and say why, so PROTECT-1 prints UNMEASURED and never a pass. Null where
+ * the read may go ahead (Actions, `bun run test:live`, a run with no guard). It sits at the suite's
+ * call site and not inside {@link githubProtectionProbe}, whose own tests read it under an outer guard.
+ */
+export function guardedProtectionFacts(slug: string, env: Record<string, string | undefined>): ProtectionFacts | null {
+  if (!liveLoginGuarded(env)) return null;
+  return unreadableFacts(
+    slug,
+    "the branch protection was not read: this run is under the live-login guard, so it would answer from " +
+      "the operator's gh login. Run it on Actions, or with RUNGATE_LIVE_LOGIN=1 (`bun run test:live`)",
+  );
+}
+
 async function readProtectionFacts(slug: string): Promise<ProtectionFacts> {
   let client: GitHubClient;
   try {
