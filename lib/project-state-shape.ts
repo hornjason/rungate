@@ -509,6 +509,12 @@ export function isGeneratedItem(item: unknown): boolean {
   return typeof item === "string" && Object.values(GENERATED_ITEM_LABELS).some(l => item.startsWith(l));
 }
 
+/** The label of the generated item `item` opens with, or null: an item that does not open with one is hand-written. */
+export function generatedItemLabel(item: unknown): string | null {
+  if (typeof item !== "string") return null;
+  return Object.values(GENERATED_ITEM_LABELS).find(l => item.startsWith(l)) ?? null;
+}
+
 /** Whether a session entry's items were made by a writer that generates the narrative's checkable facts (#5000). */
 export function hasGeneratedNarrative(items: readonly unknown[]): boolean {
   return items.some(i => typeof i === "string" && i.startsWith(GENERATED_ITEM_LABELS.prCount));

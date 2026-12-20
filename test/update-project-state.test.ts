@@ -1773,6 +1773,22 @@ describe("update-project-state: --new-session (#4092)", () => {
     }
   });
 
+  it("#5000: --check refuses retry wording, and a hand-written item that only opens with a generated label", () => {
+    for (const [said, names] of [
+      ["The CI job needed a retry.", "CI FIRST ATTEMPT:"],
+      ["RELEASES: published as run 50589652840.", "RELEASES:"],
+      ["PR COUNT: also the checks were re-run twice.", "CI FIRST ATTEMPT:"],
+      ["MERGE TIMES: three PRs merged before noon.", "PR COUNT:"],
+    ] as const) {
+      g.git("checkout", "-q", "--", "project-state.json", "PROJECT-STATE.md");
+      expect(run("--new-session").status, said).toBe(0);
+      finishSession([said]);
+      const refused = run("--check");
+      expect(refused.status, `${said}: ${refused.out}`).toBe(1);
+      expect(refused.out, said).toContain(names);
+    }
+  });
+
   it("#5000: a themes-only narrative passes --check, and so does an entry the older writer made", () => {
     expect(run("--new-session").status).toBe(0);
     // A file position (a.ts:12:34) is not a clock time, and a bare "rerun" with no CI word is not a CI claim.

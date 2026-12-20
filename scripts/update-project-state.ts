@@ -22,7 +22,7 @@ import {
   GENERATED_ITEM_LABELS,
   boundedPriorities,
   hasGeneratedNarrative,
-  isGeneratedItem,
+  generatedItemLabel,
   issueNumber,
   missingStateVerdict,
   projectStateDay,
@@ -227,7 +227,18 @@ const RUN_ID_CLAIM = /\/actions\/runs\/\d+|\bruns?\s+(?:id\s+)?#?\d{5,}\b|\b\d{9
 const CLOCK_TIME_CLAIM = /(?<![\w.:])\d{1,2}:\d{2}(?![\d:])/;
 const CI_WORD = "(?:CI|checks?|tests?|jobs?|workflows?)";
 const RERUN_WORD = "re-?(?:ran|runs?)";
-const FIRST_ATTEMPT_CLAIM = new RegExp(`first[- ](?:attempt|try)|(?:passed|green)\\s+first\\b|first\\s+(?:run|pass)\\b|\\battempt\\s+\\d|\\b${CI_WORD}\\b[^.]*\\b${RERUN_WORD}\\b|\\b${RERUN_WORD}\\b[^.]*\\b${CI_WORD}\\b`, "i");
+const RETRY_WORD = "(?:retr(?:y|ied|ies)|flak(?:y|e|es))";
+const FIRST_ATTEMPT_CLAIM = new RegExp(`first[- ](?:attempt|try)|(?:passed|green)\\s+first\\b|first\\s+(?:run|pass)\\b|\\battempt\\s+\\d|\\b${CI_WORD}\\b[^.]*\\b${RERUN_WORD}\\b|\\b${RERUN_WORD}\\b[^.]*\\b${CI_WORD}\\b|\\b${CI_WORD}\\b[^.]*\\b${RETRY_WORD}\\b|\\b${RETRY_WORD}\\b[^.]*\\b${CI_WORD}\\b`, "i");
+
+/** The claims each generated item states itself, so `--check` does not refuse the writer. */
+const OWN_CLAIMS: Record<string, ReadonlySet<string>> = {
+  [GENERATED_ITEM_LABELS.merged]: new Set(["clock", "prCount"]),
+  [GENERATED_ITEM_LABELS.firstMerge]: new Set(["clock", "prCount"]),
+  [GENERATED_ITEM_LABELS.prCount]: new Set(["prCount"]),
+  [GENERATED_ITEM_LABELS.mergeTimes]: new Set(["clock"]),
+  [GENERATED_ITEM_LABELS.releases]: new Set(["runId", "clock"]),
+  [GENERATED_ITEM_LABELS.ci]: new Set(["ci", "runId"]),
+};
 
 /**
  * #5000: why a hand-written item of the current session is not a theme. Held
@@ -242,14 +253,17 @@ function narrativeViolations(state: ProjectState): string[] {
   state.sessions.forEach((entry, i) => {
     if (readSession(entry).number !== s.number || !hasGeneratedNarrative(entry.items)) return;
     entry.items.forEach((item, j) => {
-      if (isGeneratedItem(item)) return;
+      // A generated item holds its own facts; every other claim in it is still refused, so an item that only opens with a label is no exemption.
+      // Only the first item with a label is the writer's; a second one with the same label is hand-written and is checked like any other.
+      const label = generatedItemLabel(item);
+      const own = label !== null && entry.items.findIndex(x => generatedItemLabel(x) === label) === j ? label : null;
       const where = `sessions[${i}].items[${j}]`;
       const prCount = COUNTED_LISTS.find(l => l.key === "prs_merged")!.said.map(re => item.match(re)).find(m => m !== null);
       const stated: [claim: string, match: string | undefined, from: string][] = [
-        ["a run id", item.match(RUN_ID_CLAIM)?.[0], GENERATED_ITEM_LABELS.releases],
-        ["a PR count", prCount?.[0], GENERATED_ITEM_LABELS.prCount],
-        ["a clock time", item.match(CLOCK_TIME_CLAIM)?.[0], GENERATED_ITEM_LABELS.mergeTimes],
-        ["a CI first-attempt claim", item.match(FIRST_ATTEMPT_CLAIM)?.[0], GENERATED_ITEM_LABELS.ci],
+        ["a run id", own !== null && OWN_CLAIMS[own]?.has("runId") ? undefined : item.match(RUN_ID_CLAIM)?.[0], GENERATED_ITEM_LABELS.releases],
+        ["a PR count", own !== null && OWN_CLAIMS[own]?.has("prCount") ? undefined : prCount?.[0], GENERATED_ITEM_LABELS.prCount],
+        ["a clock time", own !== null && OWN_CLAIMS[own]?.has("clock") ? undefined : item.match(CLOCK_TIME_CLAIM)?.[0], GENERATED_ITEM_LABELS.mergeTimes],
+        ["a CI first-attempt claim", own !== null && OWN_CLAIMS[own]?.has("ci") ? undefined : item.match(FIRST_ATTEMPT_CLAIM)?.[0], GENERATED_ITEM_LABELS.ci],
       ];
       for (const [claim, match, from] of stated) {
         if (match !== undefined) out.push(`${where} states ${claim} (${JSON.stringify(match)}): a narrative item is a theme, and the ${from} item holds that fact, read from git and GitHub`);
