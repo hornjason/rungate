@@ -1206,7 +1206,7 @@ type StmtWords = { words: ShellWord[]; head: ShellWord | undefined; at: number }
  * `ctx.read` gives a statement's command words and the index of its head.
  */
 function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }) => boolean | string, groupWrites = false): string {
-  if (raw.includes("<<")) return raw;
+  if (hasHeredocOperator(raw)) return raw;
   const stmts: Stmt[] = [];
   let cur: Stmt = { start: 0, end: 0, text: "", bare: "", subst: false, pipeBefore: false, pipeAfter: false };
   let ansi = false;
@@ -1639,8 +1639,107 @@ function withoutEditReplacements(raw: string): string {
   });
 }
 
+/**
+ * #4945: a `cat` heredoc whose body holds no substitution is data written out, never run text. Its body lines are
+ * not commands: a markdown `# heading` line reads as an expansion head. The `<<EOF`, the body and the closing
+ * delimiter are cut, leaving `cat > f`. A delimiter that is not the line's end (`cat <<EOF | sh`), a second
+ * heredoc on the line, a `$(` or backtick in the body, and a `cat` opened inside a substitution all keep the text.
+ */
+function withoutDataHeredocs(raw: string): string {
+  if (!raw.includes("<<")) return raw;
+  const lines = raw.split("\n");
+  const out: string[] = [];
+  let openers = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    // Each opener scans on for its closer: past 100 openers the rest is kept as written (a line of that shape is read, not cut), so the scan stays linear.
+    const m = openers < 100 ? catHeredocOpener(line) : null;
+    if (!m) { out.push(line); continue; }
+    openers++;
+    const strip = (l: string) => (m.dash ? l.replace(/^\t+/, "") : l);
+    let end = -1;
+    for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m.delimiter) { end = k; break; }
+    const body = end < 0 ? [] : lines.slice(n + 1, end);
+    // A body a later `bash f` may run is read as before: it builds no text (no print, no runner word), holds no substitution, and no line opens with an expansion or a glob (only a `#` line does here).
+    if (end < 0 || body.some(l => /\$\(|`/.test(l) || PRINT_STAGE.test(l.replace(/["'\\]/g, "")) || TEXT_RUNNER.test(l.replace(/["'\\]/g, "")) || /^\s*[^\s#]*[$*?[{()~]/.test(l))) { out.push(line); continue; }
+    out.push(m.head);
+    n = end;
+  }
+  return out.join("\n");
+}
+
+/**
+ * A line whose last stage is `cat` (or `cat > file`) opening one heredoc, as a character walk rather than one pattern (no
+ * backtracking): the stage after the last `;`, `&` or `|`, then `<<`, an optional `-`, a delimiter, and the line's end.
+ * `x=$(cat <<EOF`, `{ cat <<EOF`, a second `<<` and a delimiter followed by anything are not read here.
+ */
+function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string } | null {
+  const at = line.lastIndexOf("<<");
+  if (at < 0) return null;
+  const head = line.slice(0, at);
+  if (head.includes("<<")) return null;
+  const tail = /^(-?)[ \t]*(['"]?)([A-Za-z_]\w*)\2[ \t]*$/.exec(line.slice(at + 2));
+  if (!tail) return null;
+  const sep = Math.max(head.lastIndexOf(";"), head.lastIndexOf("&"), head.lastIndexOf("|"));
+  const stage = head.slice(sep + 1).trim();
+  if (stage !== "cat" && !/^cat[ \t]+>>?[ \t]*(?:"[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.test(stage)) return null;
+  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3] };
+}
+
+/** Whether a `<<` stands outside quotes: where one does not, no heredoc is opened. Unreadable quoting keeps the answer yes. */
+function hasHeredocOperator(raw: string): boolean {
+  if (!raw.includes("<<")) return false;
+  let quote = "";
+  let ansi = false;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (quote === "'") { if (ansi && c === "\\") { i++; continue; } if (c === "'") { quote = ""; ansi = false; } continue; }
+    if (c === "\\") { i++; continue; }
+    // A `$(` or backtick inside double quotes opens a command line of its own, where a heredoc can be.
+    if (quote === '"') { if (c === '"') quote = ""; else if (c === "`" || (c === "$" && raw[i + 1] === "(")) return true; continue; }
+    if (c === "'" || c === '"') { ansi = c === "'" && raw[i - 1] === "$"; quote = c; continue; }
+    if (c === "<" && raw[i + 1] === "<") return true;
+  }
+  return quote !== "";
+}
+
+const SCRIPT_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"]);
+
+/**
+ * #4945: words that only name text are not text a shell runs.
+ * (1) `bash run.sh 40 "echo this"`: the shell runs the script file; the words after it are arguments the script
+ *     reads. A statement of one shell, a plain file operand and words that expand nothing keeps `bash run.sh`.
+ * (2) `xargs -I{} sh -c 'echo {}; grep -n x {}'`: the shell runs a script typed in the line, and what it prints goes to
+ *     the line's stdout (no pipe, no redirect, no substitution). The script is emptied when it is no built text itself.
+ * A print piped in, or written to a file the line runs, is read as before.
+ */
+function withoutDataArguments(raw: string): string {
+  if (!/\b(?:sh|bash|zsh|dash|ksh|ash|mksh)\b/.test(raw)) return raw;
+  return cutStatements(raw, (s, ctx) => {
+    if (s.subst || s.pipeAfter || /[<>]/.test(s.bare)) return false;
+    const { words, head, at } = ctx.read(s);
+    if (!head || head.meta || head.quoted) return false;
+    if (SCRIPT_SHELLS.has(baseOf(head)) && !s.pipeBefore) {
+      const operand = words[at + 1];
+      if (!operand || operand.meta || !/^[\w.\/~+-]*\w$/.test(operand.text) || operand.text.startsWith("-")) return false;
+      if (words.slice(at + 2).some(w => w.meta)) return false;
+      // A word that could name a file the line wrote (`echo x > a; bash run.sh a`, quoted or not) stays. Only a quoted argument that is no file name is text the script reads.
+      const rest = words.slice(at + 2);
+      // An argument that pipes, redirects, substitutes or builds text itself (`'printf x | base64 -d | sh'`) is no data: the script may run it, so it stays.
+      const isText = (w: ShellWord) => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && !/[|<>`;&]|\$\(/.test(w.text) && !runsBuiltText(w.text);
+      return rest.some(isText) ? [head.text, operand.text, ...rest.filter(w => !isText(w)).map(w => w.text)].join(" ") : false;
+    }
+    if (!WRAPPERS.has(baseOf(head)) && !SCRIPT_SHELLS.has(baseOf(head))) return false;
+    const j = words.findIndex((w, k) => k >= at && !w.meta && !w.quoted && SCRIPT_SHELLS.has(baseOf(w)) && words[k + 1]?.text === "-c" && !words[k + 1].quoted);
+    if (j < 0 || words.length !== j + 3 || !words[j + 2].quoted) return false;
+    const script = words[j + 2].text;
+    if (script === "" || !s.text.includes(`'${script}'`) || /[<>`|]|\$\(/.test(script) || runsBuiltText(script)) return false;
+    return s.text.replace(`'${script}'`, "''");
+  });
+}
+
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(text)));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutDataArguments(withoutDataHeredocs(text)))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
