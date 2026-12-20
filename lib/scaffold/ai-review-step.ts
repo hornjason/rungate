@@ -4838,8 +4838,16 @@ if [ "@{blocking}" = yes ]; then
   case "@{last_base}" in
     ""|*[!0-9a-f]*) ;;
     *)
-      if [ -n "@{blocked_files}" ] && [ "@{last_base}" != "@{base}" ]; then
+      if [ "@{last_base}" != "@{base}" ]; then
         if changed=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/compare/@{last_base}...@{base}?per_page=100" | jq -r 'if (.files | type) == "array" and (.files | length) < 100 then .files[].filename else error("unmeasured") end' 2>/dev/null); then
+          # #4944: the conventions file is part of what the verdict was read under. A base
+          # that changed it since that round gets a fresh read whether or not a finding
+          # names it, because the reviewer reads it first and a withdrawn rule is no reason.
+          conv_hit=no
+          while IFS= read -r f; do
+            if [ "@{f}" = "@CONVENTIONS@" ]; then conv_hit=yes; fi
+          done <<< "@{changed}"
+          if [ "@{conv_hit}" = yes ]; then finish "round @{last_round} blocked under @CONVENTIONS@, the conventions that verdict was read under, which the base branch has changed since that round, so this round runs in full (#4944)."; fi
           hit=""
           while IFS= read -r f; do
             if [ -n "@{f}" ] && printf '%s\n' "@{changed}" | grep -Fxq -- "@{f}"; then hit="@{f}"; break; fi
@@ -4976,6 +4984,7 @@ finish "@{replay_note}"
     .replaceAll("@UNCHANGEDFIELD@", AI_REVIEW_LEDGER_UNCHANGED_FIELD)
     .replaceAll("@DIGESTFIELD@", AI_REVIEW_LEDGER_DIGEST_FIELD)
     .replaceAll("@BASEFIELD@", AI_REVIEW_LEDGER_BASE_FIELD)
+    .replaceAll("@CONVENTIONS@", AI_REVIEW_CONVENTIONS_FILE)
     .replaceAll("@FINDINGSKEY@", AI_REVIEW_FINDINGS_KEY)
     .replaceAll("@SEVERITIES@", JSON.stringify(AI_REVIEW_BLOCKING_SEVERITIES))
     .replaceAll("@EVENTACTION@", AI_REVIEW_EVENT_ACTION_VAR)
