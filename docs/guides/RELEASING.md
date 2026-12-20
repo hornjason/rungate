@@ -463,6 +463,12 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    Beyond that one case closing-references exempts only a session record and
 #    a dependency bump (`owesNoClosingReference`,
 #    lib/closing-reference-audit.ts), so any other release PR without a closing keyword is refused.
+#    The body also needs a `## Pre-PR review` section, in every release PR body, a candidate's and a final's:
+#    `closing-references` refuses a body without it whatever RUNGATE_REQUIRE_CLOSING_REF says (ADR-053,
+#    `prePrEvidenceRefusals` in lib/pre-pr-evidence.ts), and its exemptions (a body whose changed files are
+#    all docs/adr/ paths, a session record, a dependency bump) never cover a release. Under it say what the
+#    fresh-context review read and found: the release run (step 6's reading, or the candidate's run for a final)
+#    and the pin diff (the bump, SUCCESS.md and the workflow pins), or that it found none (#4980 was refused for the missing section).
 
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,

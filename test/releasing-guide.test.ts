@@ -606,3 +606,56 @@ describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and 
     expect(mergeMainViolation(mutant)).toBe("the guide asserts strict: false, which no worker login can read");
   });
 });
+
+describe("RELEASING.md step 8 names the Pre-PR review section every release PR body needs (#5002, ADR-053)", () => {
+  function step8Text(guide: string): string {
+    const lines = sequenceBlock(guide);
+    const start = lines.findIndex((l) => l.startsWith("# 8. Open the PR"));
+    const end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
+    return lines.slice(start, end === -1 ? lines.length : end).join("\n");
+  }
+
+  /** What step 8 fails to say about the Pre-PR review section, or "" when it names it, cites ADR-053, covers both cuts and says what the section holds. */
+  function preprReviewViolation(guide: string): string {
+    const flat = step8Text(guide).replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+    if (!flat.includes("## Pre-PR review")) return "step 8 does not name the `## Pre-PR review` section";
+    if (!/ADR-053/.test(flat)) return "step 8 does not cite ADR-053";
+    if (!/every release PR body, a candidate's and a final's/.test(flat)) return "step 8 does not say the section is required in a candidate's body and a final's";
+    if (!/release run/.test(flat) || !/pin diff/.test(flat)) return "step 8 does not say what a release's section holds: the release run and the pin diff that were read";
+    return "";
+  }
+
+  test("step 8 names the section, cites ADR-053, covers both cuts and says what it holds", () => {
+    expect(preprReviewViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: dropping the section's name is caught", () => {
+    const mutant = GUIDE.split("## Pre-PR review").join("## Review");
+    expect(mutant).not.toBe(GUIDE);
+    expect(preprReviewViolation(mutant)).toBe("step 8 does not name the `## Pre-PR review` section");
+  });
+
+  test("the guard can fail: dropping the ADR citation is caught", () => {
+    const mutant = GUIDE.replace(/ADR-053/g, "an ADR");
+    expect(mutant).not.toBe(GUIDE);
+    expect(preprReviewViolation(mutant)).toBe("step 8 does not cite ADR-053");
+  });
+
+  test("the guard can fail: limiting it to one cut is caught", () => {
+    const mutant = GUIDE.replace("every release PR body, a candidate's and a final's", "a final's body");
+    expect(mutant).not.toBe(GUIDE);
+    expect(preprReviewViolation(mutant)).toBe("step 8 does not say the section is required in a candidate's body and a final's");
+  });
+
+  test("the guard can fail: dropping the release run from what the section holds is caught", () => {
+    const mutant = GUIDE.replace("the release run (", "the run (");
+    expect(mutant).not.toBe(GUIDE);
+    expect(preprReviewViolation(mutant)).toBe("step 8 does not say what a release's section holds: the release run and the pin diff that were read");
+  });
+
+  test("the guard can fail: dropping what the section holds is caught", () => {
+    const mutant = GUIDE.replace("pin diff", "diff");
+    expect(mutant).not.toBe(GUIDE);
+    expect(preprReviewViolation(mutant)).toBe("step 8 does not say what a release's section holds: the release run and the pin diff that were read");
+  });
+});
