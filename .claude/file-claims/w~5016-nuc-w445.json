@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5016-nuc-w445",
+      "paths": [
+        "test/harness-fixed-point.test.ts"
+      ],
+      "issue": 5016
+    }
+  ]
+}
