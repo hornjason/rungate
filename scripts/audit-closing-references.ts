@@ -79,7 +79,10 @@
  * A body with no `Pre-PR review` section saying what the review found is
  * REFUSED (`prePrEvidenceRefusals`, ADR-053), whatever `RUNGATE_REQUIRE_CLOSING_REF` says, unless
  * the changed-file list is unread and holds only `docs/adr/` paths, which is
- * annotated. A run refused before that point, by refusals 1 to 3 or by a
+ * annotated, or unless the BASE branch's committed rungate config sets
+ * `closingReferences.prePrReview` to `"off"` (#5031), which makes that one refusal an
+ * annotation naming the key. GOAL-PREDICTED and CRC-A1 never read it. Offline
+ * (`--fixture`) the base is `--base-tree <dir>`, or nothing. A run refused before that point, by refusals 1 to 3 or by a
  * reading that could not be taken (an UNMEASURED payload field or spec sweep),
  * prints none.
  *
