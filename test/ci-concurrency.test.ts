@@ -624,8 +624,12 @@ describe("#4997 — closing-references: a run on one head never cancels another 
   });
 
   test("two edits of one head share a group: the later edit replaces the earlier, never the reverse", () => {
-    expect(groupFor(text, pr5("edited", HEAD_A))).toBe(groupFor(text, pr5("edited", HEAD_A)));
-    expect(groupFor(text, pr5("edited", HEAD_A))).not.toBe(groupFor(text, pr5("edited", HEAD_B)));
+    // Two edits of one head differ only in what the group must ignore (the merge ref's sha).
+    const first = pr5("edited", HEAD_A);
+    const second = { ...pr5("edited", HEAD_A), sha: "merge-of-a-later-base" };
+    expect(groupFor(text, first)).toBe(groupFor(text, second));
+    expect(cancels(text, second), "a later edit of the same head must replace the earlier one").toBe(true);
+    expect(groupFor(text, first)).not.toBe(groupFor(text, pr5("edited", HEAD_B)));
   });
 
   test("a copy carrying the #4849 group (as this repository's did) is moved to the new group on re-scaffold", () => {
@@ -636,6 +640,18 @@ describe("#4997 — closing-references: a run on one head never cancels another 
     const upgraded = renderFile("closing-references.yml", stamped);
     expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
     expect(upgraded.match(/^concurrency:/gm)?.length, "the old block was kept beside the new one").toBe(1);
+  });
+
+  test("a consumer's own comment above the old group survives the move", () => {
+    const mine = "# our own note: keep runs from piling up on the shared runners";
+    const old = text
+      .replace(/^  group: closing-references-.*$/m, "  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}")
+      .replace(/^(# A newer push to a pull request cancels[\s\S]*?)^concurrency:/m, `${mine}\nconcurrency:`);
+    expect(old, "the rewrite did nothing, so this case proves nothing").toContain(mine);
+    expect(old).not.toContain("#4997");
+    const upgraded = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(old));
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
+    expect(upgraded).toContain(mine);
   });
 
   test("a consumer's own group on this workflow is left alone", () => {
