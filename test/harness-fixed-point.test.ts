@@ -581,3 +581,32 @@ describe("#827: AGENTS.md's `updated:` dates the content, not the run", () => {
     }
   });
 });
+
+describe("#5016: the fixed-point scaffold run reaches no live login", () => {
+  test(
+    "#5016: a nested run of the fixed-point comparison records no REFUSED (live login) call",
+    () => {
+      // The scaffold reaches `gh auth token`; with no stub gh first on its PATH the preload's guard
+      // refuses it, which the report charges to whatever file bun ran before this one. The run below
+      // is a child with no outer guard (no marker, no guard on PATH), so it installs its own and
+      // reports on its own, and the report is on its stderr. `-t` keeps it to the case that takes the
+      // reading, and that case's name does not match this one, so the child never recurses.
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env.RUNGATE_LIVE_LOGIN;
+      delete env.RUNGATE_LIVE_LOGIN_ORIG_PATH;
+      env.GITHUB_ACTIONS = "false";
+      env.PATH = (process.env.PATH ?? "").split(":").filter(p => !/\/rg-live-login-[^/]+\/guard$/.test(p)).join(":");
+      const r = Bun.spawnSync(["bun", "test", "test/harness-fixed-point.test.ts", "-t", "AC-0: the comparison ran"], {
+        cwd: ROOT,
+        env: env as Record<string, string>,
+        timeout: 540_000,
+      });
+      const out = r.stdout.toString() + r.stderr.toString();
+      // The child must have run the reading, or a clean report proves nothing.
+      expect(out, out.slice(-3000)).toMatch(/\b1 pass\b/);
+      expect(out, out.slice(-3000)).not.toContain("REFUSED (live login)");
+      expect(r.exitCode, out.slice(-3000)).toBe(0);
+    },
+    600_000,
+  );
+});
