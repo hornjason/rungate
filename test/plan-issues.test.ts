@@ -1412,6 +1412,50 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(r.code).toBe(0);
   });
 
+  // #4985 (serves SC-2738; does not complete it): `unreadablePlanHeader` reads a level-1 heading as a title too.
+  const OPTIONS = ["| Option | Cost |", "|---|---|", "| a | 1 |", ""];
+  test("#4985: an H1 title naming decomposition over a non-plan table exits 0 with the line", async () => {
+    const adr = ["---", "status: accepted", "---", "", "# ADR-050: Service decomposition", "", "## Options", "", ...OPTIONS].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose: docs/adr/ADR-050-fixture.md has no Decomposition section");
+    expect(r.out).not.toContain("UNMEASURED");
+    expect(r.code).toBe(0);
+  });
+
+  test("#4985: a setext level-1 title naming decomposition over a non-plan table exits 0", async () => {
+    const adr = ["Service decomposition", "=====================", "", ...OPTIONS].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.code).toBe(0);
+  });
+
+  test("#4985: a ## Decomposition heading under an H1 title still refuses a non-plan table", async () => {
+    const adr = ["# ADR-050: Service decomposition", "", "## Decomposition", "", ...OPTIONS].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("nothing to decompose");
+    expect(r.code).toBe(1);
+  });
+
+  test("#4985: a bare `# Decomposition` heading (ATX or setext) over a non-plan table is still refused, not read as a title", async () => {
+    const table = ["| ID | Outcome | Files |", "|---|---|---|", "| SC-1 | add the login route | lib/login.ts |", ""];
+    for (const head of [["# Decomposition", ""], ["# 4. Decomposition plan", ""], ["Decomposition", "=============", ""]]) {
+      const r = await run(["---", "status: accepted", "---", "", ...head, ...table].join("\n"), ["--dry-run"]);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toContain("nothing to decompose");
+      expect(r.code).toBe(1);
+    }
+  });
+
+  test("#4985: a bare level-1 Decomposition heading with bullets and no table reads UNMEASURED, not nothing to decompose (round 2)", async () => {
+    for (const head of [["# Decomposition"], ["# 4. Decomposition plan"], ["Decomposition", "============="]]) {
+      const r = await run(["---", "status: accepted", "---", "", ...head, "", "- Add the login route", ""].join("\n"), ["--dry-run"]);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toContain("nothing to decompose");
+      expect(r.code).toBe(1);
+    }
+  });
+
   test("a Criterion table with no Outcome or Files column is still refused, not skipped (round 1)", async () => {
     const adr = [...FM, "| Criterion | Task | Owner |", "|---|---|---|", "| SC-1 | do it | me |", ""].join("\n");
     const r = await run(adr, ["--dry-run"]);
