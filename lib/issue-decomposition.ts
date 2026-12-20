@@ -1440,6 +1440,8 @@ export function hasPlanTable(text: string): boolean {
  * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
  * The claim (#3827): any Markdown table under a Decomposition heading, in any
  * heading style, a level-1 heading only when it is the bare word (a longer one is a title, #4985), is read by {@link parseDecompositionPlan} or refused here.
+ * A non-bare level-1 title that opens on the word is a section only to the next ATX or
+ * setext heading (#4998); a bold-only label never closes it.
  * Under that heading every table is refused but the parser's own; anywhere
  * else a header whose first cell is Criterion and that names Outcome or Files
  * is a plan and refused. Every line goes through one normaliser (`cellsOf`):
@@ -1482,6 +1484,7 @@ export function unreadablePlanHeader(text: string): string | null {
     if (after !== undefined) return after.trim();
   }
   let section: number | null = null; // the level of the Decomposition heading we are inside
+  let sectionIsTitle = false; // the section was opened by a non-bare level-1 title (#4998)
   let parserTables = 0; // the tables the parser's own header matched so far
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -1507,8 +1510,23 @@ export function unreadablePlanHeader(text: string): string | null {
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
         // beneath it stays inside the section and only a `#`/`##` heading closes it.
         const opens = bold ? 2 : heading.level;
-        section = section === null ? opens : Math.min(section, opens);
-      } else if (section !== null && heading.level <= section) section = null;
+        // #4998: a non-bare level-1 title (`# Decomposition: the plan`) is a section only as far as the next
+        // heading; the bare word and every heading below level 1 keep their own reach.
+        const titleOnly = !bold && heading.level === 1 && !BARE_TITLE.test(heading.text);
+        if (section === null) {
+          section = opens;
+          sectionIsTitle = titleOnly;
+        } else if (sectionIsTitle && !titleOnly) {
+          // A real section opens inside the title's: it runs by its own level, not the title's.
+          section = opens;
+          sectionIsTitle = false;
+        } else section = Math.min(section, opens);
+      } else if (section !== null && (sectionIsTitle ? !bold : heading.level <= section)) {
+        // A title's section ends at any ATX or setext heading; a bold-only label has no level and never
+        // closes it (fails closed). Every other section ends at a heading of its own level or above.
+        section = null;
+        sectionIsTitle = false;
+      }
       continue;
     }
     if (!line.includes("|")) continue;
