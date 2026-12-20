@@ -160,10 +160,12 @@ function run(
   repo: string | null = THIS_REPO,
   env: Record<string, string> = {},
   cwd: string = join(import.meta.dir, ".."),
+  extraArgs: string[] = [],
 ): { code: number; err: string; out: string } {
   const file = join(scratch, "payload.json");
   writeFileSync(file, typeof payload === "string" ? withTotal(payload) : payload[RAW]);
   const argv = repo === null ? [script, "--fixture", file] : [script, "--fixture", file, "--repo", repo];
+  argv.push(...extraArgs);
   // The ambient switch and run id are stripped, so a developer or a CI job
   // that has either set cannot change what a case observes.
   const base = { ...process.env };
@@ -2326,5 +2328,82 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(reviewed.code, reviewed.err).toBe(0);
     expect(warnings(reviewed.out), reviewed.out).toHaveLength(1);
     expect(warnings(reviewed.out)[0]).toContain("UNMEASURED");
+  });
+
+  // #5031: a consumer's BASE config can turn CRC-A2's refusal into an annotation. Offline, the base is the
+  // directory `--base-tree` names (or nothing), so no case reaches GitHub (P-055).
+  const OFF_CONFIG = JSON.stringify({ closingReferences: { prePrReview: "off" } });
+  /** A tree whose `.claude/rungate/config.json` is `config`, standing for a branch's committed files. */
+  const treeWith = (config: string | null): string => {
+    const root = mkdtempSync(join(scratch, "tree-"));
+    if (config !== null) {
+      mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(root, ".claude", "rungate", "config.json"), config);
+    }
+    return root;
+  };
+  const withBase = (body: string, base: string | null, head: string | null, refs: unknown[] = [closes(9)]) =>
+    run(SCRIPT, pr(body, CODE, refs), THIS_REPO, ON, head === null ? checkout({}) : head, base === null ? [] : ["--base-tree", base]);
+
+  test("#5031: with the base config's prePrReview \"off\", a body with no review section is annotated, not refused, and the annotation names the key", () => {
+    const r = withBase(OUTPUT, treeWith(OFF_CONFIG), null);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toContain("closing references OK");
+    const note = warnings(r.out).filter(w => w.includes("CRC-A2"));
+    expect(note, r.out).toHaveLength(1);
+    expect(note[0]).toContain("closingReferences.prePrReview");
+    // The mutant (REFUSE_EXIT zeroed) is not what made this pass: the real script exited 0 and printed no refusal.
+    expect(r.err).not.toContain("CRC-A2");
+  });
+
+  test("#5031: with the key absent from the base config, from no base config, or not exactly \"off\", the same body is refused as before", () => {
+    const bases = [
+      treeWith(JSON.stringify({ closingReferences: {} })),
+      treeWith(JSON.stringify({ project: "x" })),
+      treeWith(null),
+      treeWith(JSON.stringify({ closingReferences: { prePrReview: "OFF" } })),
+      treeWith(JSON.stringify({ closingReferences: { prePrReview: false } })),
+    ];
+    for (const base of bases) {
+      const r = withBase(OUTPUT, base, null);
+      expect(r.code, r.err).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("CRC-A2");
+    }
+    const noTree = withBase(OUTPUT, null, null);
+    expect(noTree.code, noTree.err).toBe(REFUSE_EXIT);
+    expect(noTree.err).toContain("CRC-A2");
+  });
+
+  test("#5031: the pull request's own checkout cannot turn it off: only the base config is read", () => {
+    const head = checkout({});
+    mkdirSync(join(head, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(head, ".claude", "rungate", "config.json"), OFF_CONFIG);
+    for (const base of [treeWith(null), treeWith(JSON.stringify({ closingReferences: { prePrReview: "on" } }))]) {
+      const r = withBase(OUTPUT, base, head);
+      expect(r.code, r.err).toBe(REFUSE_EXIT);
+      expect(r.err).toContain("CRC-A2");
+    }
+    // And with no base given at all, a head that says off is still not read.
+    const bare = withBase(OUTPUT, null, head);
+    expect(bare.code, bare.err).toBe(REFUSE_EXIT);
+  });
+
+  test("#5031: a base config that cannot be read is an UNMEASURED warning and CRC-A2 still refuses", () => {
+    const r = withBase(OUTPUT, treeWith("{ not json"), null);
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("CRC-A2");
+    expect(warnings(r.out).some(w => w.includes("UNMEASURED") && w.includes("closingReferences.prePrReview")), r.out).toBe(true);
+  });
+
+  test("#5031: GOAL-PREDICTED still refuses with the key off, and a body with its Predicted line and no review passes", () => {
+    const base = treeWith(OFF_CONFIG);
+    const goal = (body: string) =>
+      run(SCRIPT, pr(body, CODE, [closes(9, THIS_REPO, `${SERVES}\nSource: goal (lane goal 2)\n`)]), THIS_REPO, ON, checkout({}), ["--base-tree", base]);
+    const refused = goal(OUTPUT);
+    expect(refused.code, refused.err).toBe(REFUSE_EXIT);
+    expect(refused.err).toContain("GOAL-PREDICTED");
+    expect(refused.err).not.toContain("CRC-A2");
+    const passed = goal(`${OUTPUT}\nPredicted: the round count falls from 4.5 to 2 by 2027-01-15.\n`);
+    expect(passed.code, passed.err).toBe(0);
   });
 });

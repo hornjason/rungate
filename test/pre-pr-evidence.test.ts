@@ -22,7 +22,7 @@ import { spawnSync } from "child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { GOAL_PREDICTED_RULE_NAME, PRE_PR_EVIDENCE_PREFIX, PRE_PR_RULE_CRITERIA, PRE_PR_REVIEW_REFUSES, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations } from "../lib/pre-pr-evidence";
+import { GOAL_PREDICTED_RULE_NAME, PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_SETTING, PRE_PR_RULE_CRITERIA, PRE_PR_REVIEW_REFUSES, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations, prePrReviewOff } from "../lib/pre-pr-evidence";
 
 const A1 = "CRC-A1";
 const A2 = "CRC-A2";
@@ -536,6 +536,79 @@ console.log(JSON.stringify(prePrEvidenceRefusals(pr).length));`,
       expect(run("mutant", mutant)).toBe(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("#5031: a consumer's base config turns CRC-A2's refusal into an annotation", () => {
+  const BARE = "Fixes #9\n";
+  const GOAL_CARD = "Source: goal (lane goal 2)\n\nClaim 3: a bad ship is stopped.\n";
+  const off = () => false;
+  const on = () => true;
+
+  test("prePrReviewOff reads only the exact string \"off\" under closingReferences.prePrReview", () => {
+    expect(PRE_PR_REVIEW_SETTING).toBe("closingReferences.prePrReview");
+    expect(prePrReviewOff({ closingReferences: { prePrReview: "off" } })).toBe(true);
+    for (const config of [
+      null,
+      undefined,
+      "off",
+      {},
+      { closingReferences: null },
+      { closingReferences: {} },
+      { closingReferences: { prePrReview: "OFF" } },
+      { closingReferences: { prePrReview: false } },
+      { closingReferences: { prePrReview: "on" } },
+      { prePrReview: "off" },
+    ]) {
+      expect(prePrReviewOff(config), JSON.stringify(config)).toBe(false);
+    }
+  });
+
+  test("with the setting off, a body with no review section is annotated, not refused, and the annotation names the setting", () => {
+    const refused = prePrEvidenceRefusals(input({ body: BARE, prePrReviewRefuses: off }));
+    expect(refused).toEqual([]);
+    const crca2 = prePrEvidenceViolations(input({ body: BARE, prePrReviewRefuses: off })).filter(v => v.includes(A2));
+    expect(crca2).toHaveLength(1);
+    expect(crca2[0]).toContain(PRE_PR_REVIEW_SETTING);
+    expect(crca2[0]).toContain("annotation, not a refusal");
+  });
+
+  test("with the key absent or left out, or the setting reading on, it refuses as it always did, with no setting named", () => {
+    for (const over of [{}, { prePrReviewRefuses: on }] as const) {
+      const r = prePrEvidenceRefusals(input({ body: BARE, ...over }));
+      expect(r, JSON.stringify(Object.keys(over))).toHaveLength(1);
+      expect(r[0]).toContain(A2);
+      expect(r[0]).not.toContain(PRE_PR_REVIEW_SETTING);
+    }
+  });
+
+  test("the setting is asked only when the body is missing its review: a reviewed body never reads it", () => {
+    let asked = 0;
+    const counting = () => (asked++, true);
+    prePrEvidenceRefusals(input({ body: `Fixes #9\n${REVIEWED}`, prePrReviewRefuses: counting }));
+    expect(asked).toBe(0);
+    prePrEvidenceRefusals(input({ body: BARE, prePrReviewRefuses: counting }));
+    expect(asked).toBeGreaterThan(0);
+  });
+
+  test("GOAL-PREDICTED still refuses with the setting off, only CRC-A2 moves", () => {
+    const r = prePrEvidenceRefusals(
+      input({ body: `Fixes #9\n${REVIEWED}`, prePrReviewRefuses: off, closedIssues: [{ number: 9, body: GOAL_CARD }] }),
+    );
+    expect(r).toHaveLength(1);
+    expect(r[0]).toContain(GOAL_PREDICTED_RULE_NAME);
+    // A body missing both: the review is annotated, the missing prediction refuses.
+    const both = prePrEvidenceRefusals(input({ body: BARE, prePrReviewRefuses: off, closedIssues: [{ number: 9, body: GOAL_CARD }] }));
+    expect(both).toHaveLength(1);
+    expect(both[0]).toContain(GOAL_PREDICTED_RULE_NAME);
+  });
+
+  test("CRC-A1 is untouched by the setting: it stays an annotation either way, with no setting named", () => {
+    for (const prePrReviewRefuses of [off, on]) {
+      const a1 = prePrEvidenceViolations(input({ body: `Fixes #9\n${REVIEWED}`, prePrReviewRefuses })).filter(v => v.includes(A1));
+      expect(a1).toHaveLength(1);
+      expect(a1[0]).not.toContain(PRE_PR_REVIEW_SETTING);
     }
   });
 });
