@@ -1016,7 +1016,8 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
       return refuse("reply posted, but the split gate demotes no key on this shared thread here: the review run's verifier group decides in CI, and a key it does not confirm keeps blocking");
     }
     // #5007: resolved only when the one reply split every finding of the thread; a key that still blocks keeps it open.
-    return args.key === null && demoted.length === targets.length ? resolveThread(args.thread) : 0;
+    // (`--key` narrows `targets` to one finding, so a keyed reply never reaches this branch.)
+    return demoted.length === targets.length ? resolveThread(args.thread) : 0;
   }
   const after = gateOver(reread.threads);
   if (!after.demote) return refuse(`reply posted, but the split gate does not demote on the re-read: ${after.reason}`);
