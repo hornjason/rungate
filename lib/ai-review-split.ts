@@ -33,8 +33,9 @@
  * that digest-named key (#4634); the thread's other keys are not asked. A `carries` id selects a thread only beside a
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
- * verifier, or one that throws or answers anything but `true`, it selects nothing.
- * #5001 paragraph. One bounded exception (#5001, the Decisions ruling of 2026-12-20): a non-critical `carries` repeat
+ * verifier, or one that throws or answers anything but `true`, it selects nothing, except on the bounded #5001 route in the next paragraph.
+ *
+ * One bounded exception (#5001, the Decisions ruling of 2026-12-20): a non-critical `carries` repeat
  * is held, whatever a `SameFindingVerifier` answers (it is not asked), when it is in the same file, within `REPEAT_NEAR_LINES` of a finding whose
  * own thread the pipeline account split to an open issue, and that issue's body quotes the EARLIER line.
  *
