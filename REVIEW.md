@@ -217,6 +217,26 @@ notes list (`docs/review-notes.md`); it files no issue and costs no push
 appends the line to a checkout's list from the merged PR's reply, and it reaches main in the next commit that holds the file. So rank an edge case by whether real use reaches it, and when
 you cannot name the real input that reaches it, it is not `high`.
 
+## Rank wrong behaviour against the merge base
+
+A finding of the first kind (wrong behaviour on a path real use reaches) is
+ranked against the merge base, not against the head alone. When the input it
+names gets the same result at the merge base as at the head (the same refusal,
+the same pass, the same value), the diff did not bring it in, and the finding is
+`medium`, tagged `Nit`, whatever line it cites. A line the diff rewrote can still
+give a result main already gave.
+
+The finding names the merge base's result for that input, read from the diff:
+the line that gives the result is unchanged, or the diff only narrows it. A
+finding that does not name it cannot show the diff brought the result in.
+
+It is `high` again when the head's result on that input is worse than the base's,
+or when the issue the pull request closes names that input (a row, a reproducer
+or a quoted line).
+
+Data loss, a security hole and a gate that lets a bad merge through are ranked as
+before, wherever they sit.
+
 ## A local hook guards against accidents
 
 A local hook (`hooks/*.hook.ts` and the readers it calls) is fast feedback
@@ -238,9 +258,10 @@ make it `high`.
 
 Still `high`:
 
-- a hook that refuses a command a session runs in ordinary work (wrong
-  behaviour on a path real use reaches);
-- a hook that lets through a spelling a session types by accident (a flag
+- a hook that refuses a command a session runs in ordinary work, where the
+  merge base ran it (wrong behaviour on a path real use reaches);
+- a hook that lets through a spelling a session types by accident, where the
+  merge base refused it (a flag
   order, a `--repo` or `-R` form, a close in a `&&` chain or a loop); name the
   spelling a session would type, because a finding that cannot is `low`;
 - a change that makes a hook fail open on an input it reads that is absent,

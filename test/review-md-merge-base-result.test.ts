@@ -55,7 +55,7 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
   test("the finding is asked to name the merge base's result", () => {
     const s = sentences(sectionOf(HEADING) ?? "").find(x => /names? the merge base's result/.test(x));
     expect(s, "no sentence asks the finding to name the merge base's result").toBeDefined();
-    expect(s).toMatch(/unchanged|narrows/);
+    expect(sectionOf(HEADING)).toMatch(/the line that gives the result is unchanged, or the diff only narrows it/);
   });
 
   test("it is `high` again for a head result worse than the base's, and for an input the closed issue names", () => {
@@ -68,8 +68,8 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
 
   test("data loss, a security hole and a gate are ranked as before, and no sentence naming them carries `medium`", () => {
     const text = sectionOf(HEADING) ?? "";
-    expect(text).toMatch(/data loss, a security hole and a gate that lets a bad merge through are ranked as before/);
-    for (const x of sentences(text).filter(y => /data loss|security hole|gate that lets/.test(y))) {
+    expect(text).toMatch(/data loss, a security hole and a gate that lets a bad merge through are ranked as before/i);
+    for (const x of sentences(text).filter(y => /data loss|security hole|gate that lets/i.test(y))) {
       expect(x).not.toMatch(/`medium`/);
     }
   });
