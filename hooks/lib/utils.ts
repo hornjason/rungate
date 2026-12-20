@@ -1625,32 +1625,46 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): bool
 }
 
 /**
- * #4871: whether `s` is a print (`echo`, `printf`, `print`) or a search (`grep`, `rg`) whose literal words hold, between them, every letter of `gh issue close`
- * (the letters `ghissueclose`, each as often as the phrase has it): `printf 'gh issue c%se 5' los` and `printf '%s %s' gh issue close`
- * do, `printf '%s\n' 'title text'` does not. Text an expansion supplies is not read (`echo "exit $?"`), as before. A search is read by
- * its pattern and operands (`grep 'gh issue close' t > Taskfile.yml`: its matches come from them); any other statement answers false.
+ * #4871: whether `s` is a print (`echo`, `printf`, `print`) or a search (`grep`, `rg`) whose literal pieces can be put in some order that
+ * holds `gh issue close` in sequence: `printf 'gh issue c%se 5' los` and `printf '%s %s' gh issue close` do, `printf '%s\n' 'title text'` does not.
+ * #5017: the pieces are a format's literal runs between its directives and each argument. Their letters as a bag were the first reading, and
+ * any note of twenty words holds the letters of a close (`printf '%s\t%s\n' 'Not filed yet: the card' 'filed as rungate'`), so a data print read as one.
+ * Text an expansion supplies is not read (`echo "exit $?"`), as before. A search is read by its pattern and operands (`grep 'gh issue close' t >
+ * Taskfile.yml`: its matches come from them); any other statement answers false.
  */
 function printCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
-  return spellsClose(printLetters(s, ctx));
+  return spellsClose(printPieces(s, ctx));
 }
 
-/** The literal letters (lower case) of the words `s` prints or searches for, or null when `s` is neither. */
-function printLetters(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string | null {
+/** The literal pieces (lower case) the words `s` prints or searches for are made of, or null when `s` is neither. */
+function printPieces(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string[] | null {
   const { words, head, at } = ctx.read(s);
   if (!head || head.meta || head.quoted || !/^(?:echo|printf|print|grep|egrep|fgrep|rg)$/.test(head.text)) return null;
-  return withoutRedirects(words.slice(at + 1)).map(w => w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ")).join("").toLowerCase();
+  const splits = /^(?:printf|print)$/.test(head.text);
+  return withoutRedirects(words.slice(at + 1)).flatMap(w => {
+    const text = w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ").toLowerCase();
+    // A directive (`%s`, `%-5.2s`, `%%`) is where an argument goes in: the runs on either side of it are pieces of their own.
+    return splits ? text.split(/%[-+ #0-9.*]*[a-z%]/) : [text];
+  });
 }
 
-function spellsClose(letters: string | null): boolean {
-  if (letters === null) return false;
-  const need: Record<string, number> = {};
-  for (const c of "ghissueclose") need[c] = (need[c] ?? 0) + 1;
-  return Object.entries(need).every(([c, n]) => letters.split(c).length - 1 >= n);
+/** Whether the pieces, in some order, hold the letters `ghissueclose` in sequence (more than six pieces are read as a bag of letters: a refusal, never a pass). */
+function spellsClose(pieces: string[] | null): boolean {
+  if (pieces === null) return false;
+  const parts = pieces.filter(p => /[a-z]/.test(p));
+  const target = "ghissueclose";
+  if (parts.length > 6) {
+    const letters = parts.join("");
+    return [...new Set(target)].every(c => letters.split(c).length - 1 >= target.split(c).length - 1);
+  }
+  const inSequence = (text: string) => { let k = 0; for (const c of text) if (c === target[k] && ++k === target.length) return true; return false; };
+  const permute = (rest: string[], text: string): boolean => inSequence(text) || rest.some((p, i) => permute([...rest.slice(0, i), ...rest.slice(i + 1)], text + p));
+  return permute(parts, "");
 }
 
 /** #4987: whether the prints that write a file, `s` among them, could spell a close between them (`echo gh issue > a; echo close 1 > b; bash run.sh a b`). */
 function printsCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): boolean {
-  return spellsClose(ctx.all.filter(o => o === s || /[<>]/.test(o.bare)).map(o => printLetters(o, ctx) ?? "").join(""));
+  return spellsClose(ctx.all.filter(o => o === s || /[<>]/.test(o.bare)).flatMap(o => printPieces(o, ctx) ?? []));
 }
 
 /** A file name a tool reads without being told (`make` reads Makefile, a shell its rc file, `bun test` a `*.test.ts`). */
