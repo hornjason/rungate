@@ -89,6 +89,8 @@ describe("#4988: a listing piped into a filter, or behind sudo, env, a path or a
     `podman ps --filter name=$N --format '{{.Names}} {{.Status}}'`,
     `docker ps --filter "name=\${N}" --format '{{.Names}} {{.Status}}' | grep up`,
     `sudo podman ps --filter name=$N --format '{{.Names}} {{.Status}}' | cut -f1`,
+    `podman ps --format '{{.Names}} {{.Status}}' | grep "$N"`,
+    `grep 'gh issue close 5 -R a/b' f | cut -f1`,
     `docker inspect --format '{{.State.Status}} {{.Name}}' $C`,
   ])("%s reads none", line => {
     expect(read(line)).toEqual(none);
@@ -112,6 +114,11 @@ describe("#4988: a listing piped into a filter, or behind sudo, env, a path or a
     `/tmp/podman ps --format '{{.A}} {{.B}}'`,
     `./docker ps --format '{{.A}} {{.B}}'`,
     `podman $V ps --format '{{.A}} {{.B}}'`,
+    `docker -c ps $V c --format '{{.A}} {{.B}}'`,
+    `sudo -u root podman ps --format '{{.A}} {{.B}}'`,
+    `env -S x podman ps --format '{{.A}} {{.B}}'`,
+    `grep 'gh issue close 5 -R a/b' f | tr a b | sh`,
+    `podman ps --format '{{.A}} {{.B}}' | grep "$(cat x)"`,
     `podman $V --format '{{.A}} {{.B}}'`,
     `docker container $V c --format '{{.A}} {{.B}}'`,
     `podman ps --filter name=$(cat x) --format '{{.A}} {{.B}}'`,

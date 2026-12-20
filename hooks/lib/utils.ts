@@ -1328,7 +1328,7 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
     // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program.
     if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) {
-      if (nextWords.some(w => w.meta)) return null;
+      if (nextWords.some(w => w.meta && !onlyVariables(w.text))) return null;
       continue;
     }
     // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
@@ -1339,6 +1339,8 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
   return { writes };
 }
 
+/** Text whose only expansions are bare `$NAME` or `${NAME}`: any other (`$(…)`, `${V:-x}`, a backtick) builds text. */
+const onlyVariables = (text: string) => !/[$`]/.test(text.replace(/\$(?:\w+|\{\w+\})/g, ""));
 const CONTAINER_PATH = /^(?:\/usr\/(?:local\/)?bin|\/bin|\/opt\/homebrew\/bin)\/(?:docker|podman)$/;
 /**
  * #4988: the index of the `docker` or `podman` head, or -1. It may sit behind `sudo` (flags `-n -E -H -k -b -S`) or `env`
@@ -1383,9 +1385,9 @@ function withoutFormatTemplates(raw: string): string {
     // #4988: an operand may name a variable (`--filter name=$N`) only where the subcommand is literal and a listing's: a `$V` could be `run`.
     const expands = words.filter(w => w.meta);
     if (expands.length) {
-      // Only a bare `$NAME` or `${NAME}` counts as a variable; any other expansion (`$(…)`, `${V:-x}`, a backtick) builds text.
-      if (expands.some(w => /[$`]/.test(w.text.replace(/\$(?:\w+|\{\w+\})/g, "")))) return false;
-      const sub = words.slice(headAt + 1).find(w => !/^-/.test(w.text));
+      if (!expands.every(w => onlyVariables(w.text))) return false;
+      // The subcommand is the word right after the head: a global option with a value (`docker -c ps $V …`) would shift it.
+      const sub = words[headAt + 1];
       if (!sub || sub.meta || sub.quoted || !/^(?:ps|images|inspect|info|version|stats|top|logs|ls|port|history|diff|search|events)$/.test(sub.text)) return false;
     }
     // Each `--format` the replacement took must be a word of its own, not text inside another quoted word.
