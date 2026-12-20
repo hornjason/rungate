@@ -1296,19 +1296,45 @@ export function declaresADecomposition(text: string): boolean {
   const { roles } = readFences(lines);
   const prose = (i: number) => roles[i] === "prose";
   // The text of a heading line, or null. Quote marks, hashes, bold marks and a leading number go.
+  // String methods and one anchored class only: no pattern here is retried from every start.
   const headingText = (l: string, next: string | undefined): string | null => {
-    let t = l.trim().replace(/^(>\s*)+/, "");
-    const atx = /^#{1,6}\s/.test(t);
-    const bold = /^(\*\*|__).+\1$/.test(t);
-    const setext = !atx && !bold && t !== "" && next !== undefined && /^\s*(?:>\s*)*(?:=+|-+)\s*$/.test(next);
+    let t = l.trim();
+    while (t.startsWith(">")) t = t.slice(1).trimStart();
+    let hashes = 0;
+    while (hashes < t.length && t[hashes] === "#") hashes++;
+    const atx = hashes >= 1 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
+    const mark = t.slice(0, 2);
+    const bold = (mark === "**" || mark === "__") && t.length > 4 && t.endsWith(mark);
+    let underline = (next ?? "").trim();
+    while (underline.startsWith(">")) underline = underline.slice(1).trimStart();
+    const setext = !atx && !bold && t !== "" && /^(?:=+|-+)$/.test(underline);
     if (!atx && !bold && !setext) return null;
-    t = t.replace(/^#{1,6}\s+/, "").replace(/\s+#+$/, "").replace(/^(\*\*|__)(.*)\1$/, "$2").trim();
-    return t.replace(/^\d+(?:\.\d+)*[.)]?\s+/, "");
+    if (atx) {
+      t = t.slice(hashes).trim();
+      let end = t.length;
+      while (end > 0 && t[end - 1] === "#") end--;
+      if (end < t.length && (end === 0 || /\s/.test(t[end - 1]!))) t = t.slice(0, end).trim();
+    } else if (bold) t = t.slice(2, -2).trim();
+    // A leading number: `4.`, `4.2`, `4)`, then a space.
+    let n = 0;
+    while (n < t.length && (t[n] === "." || (t[n]! >= "0" && t[n]! <= "9"))) n++;
+    if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && n < t.length && t[n] === ")") n++;
+    if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
+    return t;
+  };
+  const endsWithDecomposition = (t: string): boolean => {
+    const lower = t.toLowerCase();
+    for (const w of ["decompositions", "decomposition"]) {
+      if (!lower.endsWith(w)) continue;
+      const before = lower.slice(0, lower.length - w.length);
+      if (before === "" || /\s/.test(before[before.length - 1]!)) return true;
+    }
+    return false;
   };
   const headed = lines.some((l, i) => {
     if (!prose(i)) return false;
     const t = headingText(l, lines[i + 1]);
-    return t !== null && /(?:^|\s)decompositions?$/i.test(t);
+    return t !== null && endsWithDecomposition(t);
   });
   return headed || hasPlanTable(text) || unreadablePlanHeader(text) !== null;
 }
