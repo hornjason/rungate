@@ -365,6 +365,38 @@ describe("#3663: agent-test streams each suite and keeps a log", () => {
     expect(out.slice(-3).join("\n")).toContain(log);
     expect(out.slice(-3).join("\n")).toMatch(/no failing test title/);
   }, 30_000);
+
+  // #4961: a run whose only failure is the live-login preload's refusal names the refused call at its end, not "a load error or a crash".
+  test("a run that only a live-login refusal failed ends on the refused call, not on a load error or a crash", async () => {
+    const dir = fixture();
+    const log = join(dir, "run.log");
+    const preload = join(import.meta.dir, "preload-live-login.ts");
+    // agent-test cannot import the preload (it installs its guard on import), so it spells the prefix: the two must agree.
+    expect(readFileSync(preload, "utf8")).toContain('REFUSED_PREFIX = "REFUSED (live login)"');
+    expect(readFileSync(SCRIPT, "utf8")).toContain('LIVE_LOGIN_REFUSED = "REFUSED (live login)"');
+    writeFileSync(join(dir, "bunfig.toml"), `[test]\npreload = [${JSON.stringify(preload)}]\n`);
+    // The test swallows the guard's exit 97 and passes: only the preload's end-of-run report fails the run.
+    writeFileSync(
+      join(dir, "a.test.ts"),
+      'import { test } from "bun:test";\ntest("calls gh", () => { Bun.spawnSync(["gh", "auth", "token"], { stdout: "pipe", stderr: "pipe" }); });\n',
+    );
+    // This test runs under the outer run's guard: a nested preload does nothing while that marker is set, and on Actions its guard passes calls through.
+    const { RUNGATE_LIVE_LOGIN_ORIG_PATH: _o, RUNGATE_LIVE_LOGIN: _l, ...env } = process.env;
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1", GITHUB_ACTIONS: "false" },
+    });
+    const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    expect(code, out.join("\n")).not.toBe(0);
+    const tail = out.slice(-6).join("\n");
+    expect(tail, "the refusal line is among the last lines").toContain("REFUSED (live login)");
+    expect(tail, "it names the command").toContain("gh auth token");
+    expect(tail, "it names the test file the preload charged").toContain("a.test.ts");
+    expect(tail, "the log path still ends the run").toContain(log);
+    expect(tail, "the cause is not called a load error or a crash").not.toMatch(/load error or a crash/);
+    expect(tail).toMatch(/live-login refusal/);
+  }, 60_000);
 });
 
 // #3924: bun's own 5,000 ms per-test budget holds on a quiet CI runner and false-fails
