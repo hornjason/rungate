@@ -45,6 +45,7 @@ describe("AGENTS.md rule 5 and a regression the PR's own diff introduced (#5030)
   test("it says an own-diff regression is fixed in that pull request, never split", () => {
     expect(rule5).toContain("own diff");
     expect(rule5).toContain("never split");
+    expect(rule5).toContain("any round");
   });
 
   test("it says the body carries a `Re-scoped:` line", () => {
