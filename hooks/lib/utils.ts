@@ -1657,20 +1657,30 @@ function printPieces(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string[] |
 const CLOSE_LETTERS = "ghissueclose";
 
 /**
- * Whether the pieces, in some order, hold the letters `ghissueclose` in sequence. A piece counts by the letters of that phrase it holds (`\t`, `\n`
- * and the words of a note that have none are nothing). Taking the pieces in the order that reaches furthest is a walk over subsets of them, with
- * what each piece advances from each position tabulated once; more than twelve pieces are read as a bag of letters: a refusal, never a pass.
+ * Whether the pieces, in some order, hold `ghissueclose` as one unbroken run, which is what a splice needs: a piece continues the phrase only by
+ * text that is the next stretch of it (blanks and the printf escapes `\t`, `\n` aside), so a note whose words merely hold the letters in order
+ * holds nothing. The first piece may carry anything before its end of the phrase's start, and the piece that finishes it anything after. Pieces that
+ * continue the phrase from no position are left out; the rest are tried by a walk over subsets, with what each advances from each position
+ * tabulated once; more than twelve of them are read as spelling it: a refusal, never a pass.
  */
 function spellsClose(pieces: string[] | null): boolean {
   if (pieces === null) return false;
-  const parts = pieces.map(p => [...p.replace(/\\[abefnrtv\\'"?]/g, "")].filter(c => CLOSE_LETTERS.includes(c)).join("")).filter(p => p !== "");
   const n = CLOSE_LETTERS.length;
-  if (parts.length > 12) {
-    const letters = parts.join("");
-    return [...new Set(CLOSE_LETTERS)].every(c => letters.split(c).length - 1 >= CLOSE_LETTERS.split(c).length - 1);
-  }
-  // advance[i][k]: the position in the phrase reached by a piece that starts at position k. A larger position is never worse for what follows.
-  const advance = parts.map(p => Array.from({ length: n }, (_, k0) => { let k = k0; for (const c of p) if (k < n && c === CLOSE_LETTERS[k]) k++; return k; }));
+  const compact = pieces.map(p => p.replace(/\\[abfnrtv]/g, "").replace(/\\(?=[a-z])/g, "").replace(/\s+/g, "")).filter(p => p !== "");
+  // The position a piece reaches from position k, or k when it continues the phrase from there by no text of its own.
+  const reach = (p: string, k: number): number => {
+    if (k === 0) {
+      if (p.includes(CLOSE_LETTERS)) return n;
+      for (let m = Math.min(n - 1, p.length); m >= 1; m--) if (p.endsWith(CLOSE_LETTERS.slice(0, m))) return m;
+      return 0;
+    }
+    let m = 0;
+    while (m < p.length && k + m < n && p[m] === CLOSE_LETTERS[k + m]) m++;
+    return m === p.length || k + m === n ? k + m : k;
+  };
+  const parts = compact.filter(p => Array.from({ length: n }, (_, k) => reach(p, k)).some((r, k) => r > k));
+  if (parts.length > 12) return true;
+  const advance = parts.map(p => Array.from({ length: n }, (_, k) => reach(p, k)));
   const best = new Array<number>(1 << parts.length).fill(0);
   for (let mask = 1; mask < best.length; mask++) {
     for (let i = 0; i < parts.length; i++) {

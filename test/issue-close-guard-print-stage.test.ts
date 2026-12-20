@@ -194,6 +194,7 @@ describe("#5017: the ordered reading holds past a few pieces", () => {
   test.each([
     ["four columns, so escapes and arguments make eight pieces", `printf '%s\\t%s\\t%s\\t%s\\n' ${NOTE} x y > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
     ["two tsv writes, then the script", `printf '%s\\t%s\\n' ${NOTE} > /tmp/a.tsv; printf '%s\\t%s\\n' ${NOTE} > /tmp/b.tsv; bash /tmp/s.sh /tmp/a.tsv /tmp/b.tsv`],
+    ["one note whose words hold the letters in order", `printf "%s\\n" "good hands, if I see sure unclosed lots of eggs" > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
     ["an echo -e note", `echo -e 'Not filed yet:\\tthe card\\nfiled as rungate' > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
   ])("%s reads none", (_label, line) => {
     expect(read(line)).toBe("none");
@@ -201,8 +202,9 @@ describe("#5017: the ordered reading holds past a few pieces", () => {
 
   test.each([
     ["arguments in the reverse of the order that spells it, a %5s directive", `printf '%5s %s' 'issue close' gh > /tmp/f; bash run.sh /tmp/f`],
+    ["a literal backslash-e, which the shell reads as e", `printf "%s %s" "gh issu\\e" "close" > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv`],
     ["the spelled close behind four columns of notes", `printf '%s\\t%s\\t%s\\t%s\\n' 'Not filed yet' x 'gh issue' 'close 5' > /tmp/f; bash run.sh /tmp/f`],
-    ["a spelled close among thirteen pieces, read as a bag", `printf '%s %s %s %s %s %s %s %s %s %s %s %s %s' g h i s s u e c l o s e q > /tmp/f; bash run.sh /tmp/f`],
+    ["a spelled close among thirteen pieces that each continue it, refused as spelling it", `printf '%s %s %s %s %s %s %s %s %s %s %s %s %s' g h i s s u e c c l o s e q > /tmp/f; bash run.sh /tmp/f`],
   ])("%s stays ambiguous", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
   });
