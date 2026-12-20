@@ -1429,7 +1429,7 @@ export function hasPlanTable(text: string): boolean {
  * merge-audit plan checks and is placed as "no plan", which is how
  * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
  * The claim (#3827): any Markdown table under a Decomposition heading, in any
- * heading style, is read by {@link parseDecompositionPlan} or refused here.
+ * heading style but level 1 (a title, #4985), is read by {@link parseDecompositionPlan} or refused here.
  * Under that heading every table is refused but the parser's own; anywhere
  * else a header whose first cell is Criterion and that names Outcome or Files
  * is a plan and refused. Every line goes through one normaliser (`cellsOf`):
