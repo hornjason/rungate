@@ -1748,6 +1748,13 @@ const TEXT_RUNNER_NAMED = new RegExp(TEXT_RUNNER.source.replace("(?:sh|", "(?<na
  * a wrapper or a flag word. After a plain word of prose it is text. The operand of `-c`, ssh's remote
  * command and a double-quoted string holding `$(` or a backtick are read whole, as code.
  */
+function printsText(before: string): boolean {
+  // The command word of the last command in `before` (assignments skipped) is echo, printf or print.
+  const words = before.slice(Math.max(before.lastIndexOf(";"), before.lastIndexOf("&"), before.lastIndexOf("|"), before.lastIndexOf("("), before.lastIndexOf("`"), before.lastIndexOf("{"), before.lastIndexOf("\n")) + 1).split(/\s+/).filter(Boolean);
+  const head = words.find(w => !ASSIGNMENT.test(w));
+  return head !== undefined && /^(?:echo|printf|print)$/.test(head.split("/").pop() ?? "");
+}
+
 function holdsRunner(raw: string, flat: string): boolean {
   // Walk `raw` as `.replace(/["'\\]/g, "")` does, noting for each kept character the flat index where its prose quote began (-1: not prose).
   const seg: number[] = [];
@@ -1783,7 +1790,9 @@ function holdsRunner(raw: string, flat: string): boolean {
     while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
     let p = w - 1;
     while (p >= from && /[ \t]/.test(flat[p])) p--;
-    if (p < from || /[;&|(`{\n]/.test(flat[p])) return true;
+    // First word of the text: a command, unless the text is an argument of a print command (`echo "eval results are in"`).
+    if (p < from) { if (!printsText(flat.slice(0, from))) return true; continue; }
+    if (/[;&|(`{\n]/.test(flat[p])) return true;
     let s = p;
     while (s > from && !/\s/.test(flat[s - 1])) s--;
     const prior = flat.slice(s, p + 1);

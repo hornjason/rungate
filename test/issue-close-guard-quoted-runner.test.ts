@@ -25,6 +25,8 @@ describe("#4964: a shell name that is a word of quoted prose reads none", () => 
     ["1 live: a Decisions handoff line", `echo '12:00 coord-decisions-3 d: past 250k at a stop point. Re-arm with bash ~/.rungate/tmp/dec91/rearm.sh (seen file dedupes)' >> ~/.rungate/coord/lanes/decisions.last-handoff.txt; tail -1 ~/.rungate/coord/lanes/decisions.last-handoff.txt | cut -c1-80`],
     ["2 live: perl replacement holding source", `perl -0pi -e 's|names another pull request.s Follow-ups is no source \\(#3116.s misread, #2961\\)\\.|x|' plugins/f/helm-file.ts; perl -ni -e 'print unless /x/' plugins/f/helm-file.ts`],
     ["3a echo with source in prose", `echo "the source is here" | cut -c1-5`],
+    ["3a2 echo text opening with eval, piped", `echo "eval results are in" | wc -l`],
+    ["3a3 echo text opening with source, piped", `echo "source is here" | tee log`],
     ["3b awk string with source", `awk 'NR==6 {print; print "the row at its source"; next} {print}' a.md > b.md`],
     ["3c prose with bash", `echo 'Re-arm with bash ~/x/rearm.sh.' >> ~/n.txt; tail -1 ~/n.txt | cut -c1-80`],
     ["3d prose with bash -c", `echo "it lacks a bash -c refusal" >> ~/n.txt && tail -1 ~/n.txt | cut -c1-80`],
