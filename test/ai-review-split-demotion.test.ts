@@ -312,7 +312,8 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
 
 describe("#3971: a `carries` id is stamped but selects no thread", () => {
   // Round 3 ruling: an id the reviewer asserts is not a verified identity, so no
-  // finding is demoted on it. Selecting by id moves to the successor issue.
+  // finding is demoted on it. Selecting by id moves to the successor issue. #5001 narrows this for a NON-critical
+  // repeat within 3 lines of a split thread (see its describe below); these rows use the critical severity, which never holds that way.
   const FIRST = finding();
   const reworded = (over: Record<string, unknown> = {}) =>
     finding({ summary: "pagination is missing from the cut list", ...over });
@@ -1447,11 +1448,11 @@ describe("#5001: a `carries` repeat is held within 3 lines of a thread split to 
   const F = AI_REVIEW_FINDING_FIELDS;
   const EARLIER = 434;
   const textAt = (f: { file?: string; line?: number }): string | undefined => `source of ${f.file}:${f.line}`;
-  const earlier = finding({ line: EARLIER, summary: "the helm file write is not atomic" });
+  const earlier = finding({ [F.severity]: "high", line: EARLIER, summary: "the helm file write is not atomic" });
   const earlierKey = carryKey(earlier, textAt({ file: FILE, line: EARLIER })) as string;
   const id = findingId(earlierKey);
   const raised = (over: Record<string, unknown> = {}) =>
-    finding({ line: 436, summary: "a crash mid-write leaves the helm file truncated", carries: id, ...over });
+    finding({ [F.severity]: "high", line: 436, summary: "a crash mid-write leaves the helm file truncated", carries: id, ...over });
   const issue = (over: Record<string, unknown> = {}) => ({ state: "open", author: ACCOUNT, body: `Atomic write, ${FILE}:${EARLIER}.`, ...over });
   const thread = (o: { reply?: string; login?: string; issue?: Record<string, unknown> | null; keys?: Array<[Record<string, unknown>, string]> } = {}): string =>
     JSON.stringify([
@@ -1523,7 +1524,7 @@ describe("#5001: a `carries` repeat is held within 3 lines of a thread split to 
   });
 
   test("a shared thread holds the repeat only where a digest reply names the carried key", () => {
-    const sibling = finding({ line: EARLIER, summary: "an unrelated defect on the same line" });
+    const sibling = finding({ [F.severity]: "high", line: EARLIER, summary: "an unrelated defect on the same line" });
     const keys: Array<[Record<string, unknown>, string]> = [
       [earlier, earlierKey],
       [sibling, carryKey(sibling, textAt({ file: FILE, line: EARLIER })) as string],

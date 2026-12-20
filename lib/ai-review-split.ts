@@ -52,9 +52,10 @@ import { createHash } from "node:crypto";
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 
-import { anchorOnlyKey, carryKey, isRepeatMarkerAuthor, repeatKeysFromReplies } from "./ai-review-rounds";
+import { anchorOnlyKey, carryKey, isRepeatMarkerAuthor, normaliseLineText, repeatKeysFromReplies } from "./ai-review-rounds";
 import { threadKeysFrom } from "./ai-review-threads";
 import {
+  AI_REVIEW_FINDING_FIELDS,
   SPLIT_NO_VERIFIER_NOTE,
   type SplitDemotionDecision,
   type SplitDemotionGate,
@@ -104,6 +105,49 @@ export function findingId(key: string): string {
 }
 
 const FINDING_ID = /^[0-9a-f]{12}$/;
+
+/** #5001: how far from an earlier, split finding a `carries` repeat of it may sit and still be held (fleetglass run 50589176380's were 1 to 2 off). */
+export const REPEAT_NEAR_LINES = 3;
+
+/** ADR-052 decision 6: a `critical` finding stays with the owner, so no repeat route holds it. */
+function isCritical(finding: unknown): boolean {
+  const s = (finding as Record<string, unknown> | null)?.[AI_REVIEW_FINDING_FIELDS.severity];
+  return typeof s === "string" && s.trim().toLowerCase() === "critical";
+}
+
+/**
+ * #5001: the line(s) the earlier finding (thread key `held`) cited, recovered when it is in `file` and within
+ * REPEAT_NEAR_LINES of the re-raise's `line`. A key built on the cited line's text (`t:`) names no number, so each
+ * line in range is read through `lineTextFor` and kept when its text is the key's; a key built on a number
+ * (`n:`, the line was unreadable) names it. Another file, or nothing in range, returns `[]`.
+ */
+function earlierLines(
+  held: string,
+  key: string,
+  file: string,
+  line: number,
+  lineTextFor: (finding: never) => string | undefined,
+  finding: unknown,
+): number[] {
+  const h = held.split("\u0000");
+  const k = key.split("\u0000");
+  if (h.length !== 3 || k.length !== 3 || h[0] !== k[0] || h[1] === undefined) return [];
+  const anchor = h[1];
+  if (anchor.startsWith("n:")) {
+    const n = Number(anchor.slice(2));
+    return Number.isInteger(n) && Math.abs(n - line) <= REPEAT_NEAR_LINES ? [n] : [];
+  }
+  if (!anchor.startsWith("t:") || anchor === "t:") return [];
+  const out: number[] = [];
+  for (let l = Math.max(1, line - REPEAT_NEAR_LINES); l <= line + REPEAT_NEAR_LINES; l++) {
+    try {
+      if (normaliseLineText(lineTextFor({ ...(finding as object), file, line: l } as never)) === anchor.slice(2)) out.push(l);
+    } catch {
+      // a line that cannot be read is not the earlier one
+    }
+  }
+  return out;
+}
 
 /**
  * #4634: the keys a thread's digest replies name, each with its digest: a key the thread's body holds, or one a
@@ -421,7 +465,7 @@ export function splitDemotionFromThreads(
     // shared by several keys is put to the verifier below (#4356), never taken
     // by key alone. A `carries` id is added below only where a verifier
     // confirms it (#3979).
-    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true; byDigest?: string; byDigestCheck?: string }> = threads
+    const mine: Array<{ thread: SplitThread; byId: string | null; byCheck?: true; byDigest?: string; byDigestCheck?: string; quoteLines?: number[]; byRepeat?: string }> = threads
       .filter(t => t.keys.length === 1 && t.keys[0] === key)
       .map(thread => ({ thread, byId: null }));
     // #4521: a reply that writes `(finding <digest>)` names the one key whose `findingId` that is. It selects a
@@ -573,6 +617,26 @@ export function splitDemotionFromThreads(
         if (confirmed) mine.push({ thread, byId: carries });
       }
     }
+    // #5001: a `carries` repeat of a finding whose own thread was split, re-raised within REPEAT_NEAR_LINES of it.
+    // No verifier: the id alone is the reviewer's assertion (#3971), so it is bounded by file, distance, the split's
+    // own reply and a non-critical severity instead. Narrows #3971 and #3979 by the Decisions ruling on #5001.
+    if (typeof carries === "string" && FINDING_ID.test(carries) && !isCritical(finding)) {
+      for (const thread of threads) {
+        if (mine.some(m => m.thread === thread && m.byRepeat === carries)) continue;
+        for (const held of new Set([...thread.keys, ...thread.repeatKeys])) {
+          if (held === key || findingId(held) !== carries) continue;
+          // The reply that split the earlier finding is its own: a digest reply naming it, or a plain one on a thread that holds it alone.
+          const scope = thread.digested[carries];
+          const own = scope !== undefined
+            ? { named: scope.named, replyTexts: scope.replyTexts }
+            : thread.keys.length === 1 && thread.keys[0] === held ? { named: thread.named, replyTexts: thread.replyTexts } : null;
+          if (own === null || own.named.length === 0) continue;
+          const lines = earlierLines(held, key, f.file, f.line, lineTextFor, finding);
+          if (lines.length === 0) continue;
+          mine.push({ thread: { ...thread, ...own }, byId: null, byRepeat: carries, quoteLines: lines });
+        }
+      }
+    }
     // #4340: a split reply on any thread holding this key (alone or shared) or
     // on a thread selected above is a split ATTEMPT; the caller prints the
     // reason of a refused one.
@@ -588,7 +652,7 @@ export function splitDemotionFromThreads(
     // its own (and whose body does not either) demotes nothing; say so, so the silence ends. A later segment never
     // borrows an earlier one's line ("at the same line"): prose is named, not parsed (P-072).
     const unquoted: string[] = [];
-    for (const { thread, byId, byCheck, byDigest, byDigestCheck } of mine) {
+    for (const { thread, byId, byCheck, byDigest, byDigestCheck, quoteLines, byRepeat } of mine) {
       for (const n of thread.named) {
         const issue = thread.issues[n];
         if (issue === undefined) continue;
@@ -596,8 +660,10 @@ export function splitDemotionFromThreads(
         if (typeof issue.author !== "string" || !sameLogin(issue.author, pipelineAccount)) continue;
         // #4226: the body is written against main, the reply against the PR head,
         // so either may carry the finding's file:line. Same account wrote both.
-        const bodyQuotes = quotesFileLine(issue.body, f.file, f.line);
-        const replyQuotes = (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, f.line as number));
+        // #5001: a repeat is held by the issue quoting the EARLIER finding's line, which the re-raise's own line is not.
+        const quoted = quoteLines ?? [f.line];
+        const bodyQuotes = quoted.some(l => quotesFileLine(issue.body as string, f.file as string, l));
+        const replyQuotes = (thread.replyTexts[n] ?? []).some(t => quoted.some(l => quotesFileLine(t, f.file as string, l)));
         if (!bodyQuotes && !replyQuotes) {
           const digest = byDigest ?? byDigestCheck;
           if (digest !== undefined) {
@@ -608,7 +674,7 @@ export function splitDemotionFromThreads(
         const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byDigestCheck !== undefined ? `; a same-finding check confirmed the finding is the one the reply's digest ${byDigestCheck} names (#4634)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byRepeat !== undefined ? `; the finding marks itself a repeat of the finding with id ${byRepeat}, whose own thread that reply split, within ${REPEAT_NEAR_LINES} lines of this one (#5001)` : byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byDigestCheck !== undefined ? `; a same-finding check confirmed the finding is the one the reply's digest ${byDigestCheck} names (#4634)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }
