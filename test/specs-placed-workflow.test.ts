@@ -23,7 +23,7 @@ import {
   SPECS_PLACED_GROUP,
   SPECS_PLACED_JOB,
   SPECS_PLACED_WORKFLOW_FILE,
-  WAIT_POLLS,
+  WAIT_MINUTES,
 } from "../lib/scaffold/specs-placed-workflow";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import { boardProjectRun } from "../lib/scaffold/board-project-step";
@@ -215,20 +215,31 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
   /** A `gh` stub: the run's own created_at, then the runs list from a file that the test rewrites. */
   // The poll counter is read with the `read` builtin: `$(cat polls)` forked
   // and exec'd once per poll, 90 times in the case that never finishes (#3168).
+  // A poll is four reads, one per unfinished status (#5023), so the counter
+  // moves on the poll's first read (`status=pending`) and the other three of
+  // that poll reuse it. Every status answers the same list; the step dedupes.
   const gh = (lists: string[]) =>
     [
       'case "$*" in',
       '  *"actions/runs/77"*) echo "2026-11-17T12:00:00Z";;',
-      "  *) n=0; [ -f polls ] && read -r n < polls; n=$((n+1)); echo $n > polls;",
+      "  *) n=0; [ -f polls ] && read -r n < polls;",
+      '     case "$*" in *status=pending*) n=$((n+1)); echo $n > polls;; esac',
       ...lists.map((l, i) => `     [ $n -eq ${i + 1} ] && { echo "${l}"; exit 0; };`),
       `     echo "${lists[lists.length - 1]}";;`,
       "esac",
     ].join("\n");
   /**
+   * A clock the step reads through `date +%s` (#5023): it starts at 0 and each
+   * read moves it `step` seconds on, so a deadline is tested by a number, never
+   * by waiting. A `gh` stub may also move it, to model a slow read.
+   */
+  const clock = (step: number) =>
+    ['t=0; [ -f clock ] && read -r t < clock;', 'echo $t;', `echo $((t+${step})) > clock`].join(" ");
+  /**
    * A `sleep` stub that ends the step at its first wait, with an exit code
    * nothing else in the step produces (#3168). The cases that ask WHICH run
    * holds the step stop there: with a fixed runs list, polls 2 to 90 repeat
-   * poll 1 exactly. Only the case that never finishes runs all WAIT_POLLS,
+   * poll 1 exactly. Only the case that never finishes waits to its deadline,
    * and it is the one that proves the step keeps waiting and then goes red.
    */
   const HELD = 42;
@@ -253,16 +264,51 @@ describe("SC-2780: it never writes while an earlier ADR placement is running", (
     expect(r.calls.filter(c => c.startsWith("sleep")).length).toBe(2);
   });
 
-  test("an ADR run that never finishes: red after the last poll, writing nothing", () => {
-    const r = execute(wait, { gh: gh(["4242"]), sleep: "exit 0" });
+  test("#5023: an ADR run that never finishes: red at the deadline, naming the elapsed minutes and the held runner", () => {
+    // The clock moves 5 minutes a read of it: the step reads it once at the
+    // start and once per poll, so the deadline falls at the sixth poll.
+    const r = execute(wait, { gh: gh(["4242"]), sleep: "exit 0", date: clock(300) });
     expect(r.code).not.toBe(0);
-    expect(r.out).toContain("still unfinished");
-    expect(r.calls.filter(c => c.startsWith("sleep")).length).toBe(WAIT_POLLS);
-    // All WAIT_POLLS polls are this case's assertion, so it keeps them, at
-    // three execs fewer per poll (#3168). Main ran it in 7,460 ms at the 0.8.51
-    // census and 2.9-3.5 s at 1-min load 4-8; this file runs it in 1.6-1.9 s
-    // at load 4-10. 20 s is 2.7x main's slowest, which does more per poll.
-  }, 20_000);
+    expect(r.out).toContain("still unfinished after 30 minutes");
+    expect(r.out).toContain("wrote nothing");
+    expect(r.out).toContain("held a runner");
+    expect(r.calls.filter(c => c.startsWith("sleep")).length).toBe(5);
+    expect(WAIT_MINUTES).toBe(30);
+  });
+
+  test("#5023: a slow read does not stretch the wait: the deadline is a clock, not a poll count", () => {
+    // Each run-list read costs 10 minutes (aCC's whole-history read cost minutes
+    // a poll). A poll is four reads, so the first poll alone is 40 minutes
+    // and the step ends there, naming the real elapsed minutes, not "30".
+    const slowGh = [
+      'case "$*" in',
+      '  *"actions/runs/77"*) echo "2026-11-17T12:00:00Z";;',
+      '  *) t=0; [ -f clock ] && read -r t < clock; echo $((t+600)) > clock; echo 4242;;',
+      "esac",
+    ].join("\n");
+    const r = execute(wait, { gh: slowGh, sleep: "exit 0", date: 't=0; [ -f clock ] && read -r t < clock; echo $t' });
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("still unfinished after 40 minutes");
+    expect(r.calls.filter(c => c.startsWith("sleep"))).toStrictEqual([]);
+    expect(r.calls.filter(c => c.startsWith("gh api") && c.includes("/runs?")).length).toBe(4);
+  });
+
+  test("#5023: each poll reads only unfinished runs, one status at a time, never the whole history", () => {
+    const r = execute(wait, { gh: gh([""]), sleep: "exit 0" });
+    expect(r.code, r.out).toBe(0);
+    const reads = r.calls.filter(c => c.includes(`workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs`));
+    const statuses = reads.map(c => /status=(\w+)/.exec(c)?.[1]);
+    expect(statuses.sort()).toStrictEqual(["in_progress", "pending", "queued", "waiting"]);
+    // Every read carries a filter, so none walks the history. A filtered read may page.
+    for (const c of reads) expect(c).toMatch(/runs\?status=\w+&per_page=100/);
+  });
+
+  test("#5023: the sleep never carries the step past its deadline", () => {
+    // 1,790 s in, a 20 s sleep would end at 1,810: the step sleeps the 10 s left.
+    const r = execute(wait, { gh: gh(["4242"]), sleep: "exit 0", date: 't=0; [ -f clock ] && read -r t < clock; echo $t; echo $((t+1790)) > clock' });
+    expect(r.code).not.toBe(0);
+    expect(r.calls.filter(c => c.startsWith("sleep"))).toStrictEqual(["sleep 10"]);
+  });
 
   test("the query waits only on runs created BEFORE this one, so the two workflows cannot wait on each other", () => {
     // The stub runs the step's own --jq expression through jq over a runs
