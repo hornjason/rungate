@@ -1758,7 +1758,8 @@ export function runsBuiltText(text: string): boolean {
       words = body;
     }
     let i = 0;
-    while (i < words.length && !words[i].meta && SHELL_KEYWORDS.has(words[i].text)) i++;
+    // #4958: the tokenizer marks a bare unquoted `{` meta (brace expansion), yet alone it is the group keyword, as `(` is for a subshell: step over it. A word that only starts with `{` (`{a,b}`, `${x}`) stays meta.
+    while (i < words.length && SHELL_KEYWORDS.has(words[i].text) && (!words[i].meta || (words[i].text === "{" && !words[i].quoted))) i++;
     // #4873: assignments after a loop keyword (`do s=$(gh api …)`) are stepped over like leading ones: the substitution only reads into a variable.
     if (i > 0 && i < words.length) { words = commandWords(words.slice(i)); i = 0; }
     const head = words[i];
