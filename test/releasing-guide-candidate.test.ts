@@ -109,6 +109,8 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
   test("step 2 branches a candidate off origin/main unless step 4 named a DA entry's merge commit as BASE (#4999)", () => {
     const step2 = flat(GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b.")));
     expect(step2).toMatch(/branches off origin\/main, unless step 4 named a DA entry's merge commit as `BASE`, and then it branches off that commit/);
+    // A lane worker's w/ branch fails the candidate block's merge-base check once main has moved, so it takes the final's block.
+    expect(step2).toMatch(/A lane worker then sets BRANCH as a final does \(step 1b\), and runs the final's lane-worker block below with BASE set to that commit/);
   });
 
   test("step 3 tells a final to leave no occurrence of the candidate's version", () => {
