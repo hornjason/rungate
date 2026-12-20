@@ -628,6 +628,22 @@ describe("#4997 — closing-references: a run on one head never cancels another 
     expect(groupFor(text, pr5("edited", HEAD_A))).not.toBe(groupFor(text, pr5("edited", HEAD_B)));
   });
 
+  test("a copy carrying the #4849 group (as this repository's did) is moved to the new group on re-scaffold", () => {
+    const old = text
+      .replace(/^  group: closing-references-.*$/m, "  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}");
+    expect(old, "the rewrite did nothing, so this case proves nothing").not.toBe(text);
+    const stamped = lineCommentProvenance("#").stamp(old);
+    const upgraded = renderFile("closing-references.yml", stamped);
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
+    expect(upgraded.match(/^concurrency:/gm)?.length, "the old block was kept beside the new one").toBe(1);
+  });
+
+  test("a consumer's own group on this workflow is left alone", () => {
+    const own = text.replace(/^  group: closing-references-.*$/m, "  group: my-own-${{ github.ref }}");
+    const kept = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(own));
+    expect(subKey(kept, "concurrency", "group")).toBe("my-own-${{ github.ref }}");
+  });
+
   test("an edit run is never in a merge-queue run's group", () => {
     const queue: Ctx = { event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-5-x", sha: "qqqq0009", action: "checks_requested" };
     expect(groupFor(text, queue)).not.toBe(groupFor(text, pr5("edited", HEAD_A)));
