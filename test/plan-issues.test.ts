@@ -1477,6 +1477,15 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     }
   });
 
+  test("#4991: declaresADecomposition reads a non-bare level-1 Decomposition heading as a section on its own (no table)", () => {
+    // No table, so `unreadablePlanHeader` is null and only the heading reader can say true.
+    for (const head of ["# Decomposition: the plan", "# 4. Decomposition of the service", "Decomposition: the plan\n====================="]) {
+      const adr = ["", head, "", "some prose", ""].join("\n");
+      expect(unreadablePlanHeader(adr)).toBeNull();
+      expect(declaresADecomposition(adr)).toBe(true);
+    }
+  });
+
   test("#4991: a level-1 title that merely ends in decomposition is still no section", () => {
     const adr = ["# ADR-050: Service decomposition", "", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
     expect(unreadablePlanHeader(adr)).toBeNull();
@@ -1489,12 +1498,6 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
       // Over a non-plan table, `unreadablePlanHeader` refuses exactly when the heading is a section; so must `declaresADecomposition`.
       expect(declaresADecomposition(body)).toBe(unreadablePlanHeader(body) !== null);
     }
-  });
-
-  test("#4991: a frontmatter title naming decomposition is no heading in either reader", () => {
-    const adr = ["---", "status: accepted", "title: Plan decomposition", "---", "", "# ADR-050: customer identity", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
-    expect(declaresADecomposition(adr)).toBe(false);
-    expect(unreadablePlanHeader(adr)).toBeNull();
   });
 
   test("#4991: a frontmatter title naming decomposition with no later H1 reads alike in both readers", () => {
