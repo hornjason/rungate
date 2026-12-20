@@ -604,7 +604,7 @@ describe("#5031: a consumer's base config turns CRC-A2's refusal into an annotat
     expect(both[0]).toContain(GOAL_PREDICTED_RULE_NAME);
   });
 
-  test("CRC-A1 is untouched by the setting: it stays an annotation either way, with no setting named", () => {
+  test("the missing-test-output annotation is untouched by the setting: it stays an annotation either way, with no setting named", () => {
     for (const prePrReviewRefuses of [off, on]) {
       const a1 = prePrEvidenceViolations(input({ body: `Fixes #9\n${REVIEWED}`, prePrReviewRefuses })).filter(v => v.includes(A1));
       expect(a1).toHaveLength(1);
