@@ -92,6 +92,25 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(step2).toContain('worktree add -b "$BRANCH" "$WT" "$BASE"');
   });
 
+  // #4999: a candidate whose currency read SHORT resumes from the DA entry's merge commit,
+  // so a merge that races the entry cannot turn the rehearsal red again.
+  const flat = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+
+  test("step 4's currency paragraph names the DA entry's merge commit as the resumed cut's BASE (#4999)", () => {
+    const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
+    expect(step4).toContain("If currency reads SHORT, ask the helm for the DA session entry.");
+    expect(step4).toContain(
+      "Once it merges, the cut's base is that entry's merge commit, not main's tip, so a later merge can't turn the rehearsal red: " +
+        "set `BASE=<the entry's merge commit>` and restart at step 2.",
+    );
+    expect(step4.indexOf("stops before 4b")).toBeLessThan(step4.indexOf("If currency reads SHORT"));
+  });
+
+  test("step 2 branches a candidate off origin/main unless step 4 named a DA entry's merge commit as BASE (#4999)", () => {
+    const step2 = flat(GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b.")));
+    expect(step2).toMatch(/branches off origin\/main, unless step 4 named a DA entry's merge commit as `BASE`, and then it branches off that commit/);
+  });
+
   test("step 3 tells a final to leave no occurrence of the candidate's version", () => {
     const step3 = GUIDE.slice(GUIDE.indexOf("# 3. In the worktree"), GUIDE.indexOf("# 4. Census"));
     expect(step3).toContain("git grep -l 'X.Y.Z-rc.N'");
