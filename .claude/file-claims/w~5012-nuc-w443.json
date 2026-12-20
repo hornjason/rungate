@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5012-nuc-w443",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "scripts/release-step.ts",
+        "test/release-step.test.ts",
+        "test/releasing-guide.test.ts"
+      ],
+      "issue": 5012
+    }
+  ]
+}
