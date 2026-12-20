@@ -6,7 +6,9 @@
         "config/board-setup-labels.json",
         "lib/board-init.ts",
         "test/workflow-labels-ensured.test.ts",
-        "lib/scaffold/consumer-intake-workflow.ts"
+        "lib/scaffold/consumer-intake-workflow.ts",
+        "scripts/board-init.ts",
+        "test/board-init.test.ts"
       ],
       "issue": 4970
     }
