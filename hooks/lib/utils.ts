@@ -1739,12 +1739,64 @@ function withoutDataArguments(raw: string): string {
   });
 }
 
+const TEXT_RUNNER_NAMED = new RegExp(TEXT_RUNNER.source.replace("(?:sh|", "(?<name>sh|"), "g");
+
+/**
+ * #4964: does `flat` (the line with its quotes and backslashes removed) hold a shell name a shell would run?
+ * A name outside quotes counts as before. Inside quoted text it counts only where a command can begin:
+ * the first word of the text, or after `;`, `&`, `|`, `(`, a backtick, `{`, a newline, a shell keyword,
+ * a wrapper or a flag word. After a plain word of prose it is text. The operand of `-c`, ssh's remote
+ * command and a double-quoted string holding `$(` or a backtick are read whole, as code.
+ */
+function holdsRunner(raw: string, flat: string): boolean {
+  // Walk `raw` as `.replace(/["'\\]/g, "")` does, noting for each kept character the flat index where its prose quote began (-1: not prose).
+  const seg: number[] = [];
+  let q = "";
+  let proseFrom = -1;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "\\") { if (q !== "'" && /["']/.test(raw[i + 1] ?? "")) i++; continue; }
+    if (q === "" && (c === '"' || c === "'")) {
+      q = c;
+      let j = i + 1;
+      while (j < raw.length && raw[j] !== q) j += q === '"' && raw[j] === "\\" ? 2 : 1;
+      const body = raw.slice(i + 1, j);
+      const before = raw.slice(0, i);
+      const code = (q === '"' && /\$\(|`/.test(body)) || /(?:^|\s)-[A-Za-z]*c\s+$/.test(before)
+        || /(?:^|[;&|(`\n]\s*)(?:\S*\/)?ssh\s[^;&|`\n]*$/.test(before);
+      proseFrom = code ? -1 : seg.length;
+      continue;
+    }
+    if (c === q) { q = ""; proseFrom = -1; continue; }
+    if (c === '"' || c === "'") continue; // the other quote inside a quote: flat drops it too
+    seg.push(q === "" ? -1 : proseFrom);
+  }
+  if (seg.length !== flat.length) return TEXT_RUNNER.test(flat);
+  TEXT_RUNNER_NAMED.lastIndex = 0;
+  for (let m = TEXT_RUNNER_NAMED.exec(flat); m; m = TEXT_RUNNER_NAMED.exec(flat)) {
+    const nameStart = m.index + m[0].length - m.groups!.name.length;
+    const from = seg[nameStart];
+    if (from < 0) return true;
+    // The word the name ends (`/bin/sh` is the command word `/bin/sh`), then what stands before it.
+    let w = nameStart;
+    while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
+    let p = w - 1;
+    while (p >= from && /[ \t]/.test(flat[p])) p--;
+    if (p < from || /[;&|(`{\n]/.test(flat[p])) return true;
+    let s = p;
+    while (s > from && !/\s/.test(flat[s - 1])) s--;
+    const prior = flat.slice(s, p + 1);
+    if (prior.startsWith("-") || WRAPPERS.has(prior)) return true;
+  }
+  return false;
+}
+
 export function runsBuiltText(text: string): boolean {
   const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutDataArguments(withoutDataHeredocs(text)))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
-  if (TEXT_RUNNER.test(flat)) return true;
+  if (holdsRunner(raw, flat)) return true;
   // `source` spelled `.` is read outside single quotes: `jq 'select(. as $x | …)'` holds a jq dot, not a sourcing one (#4810).
   // An escaped backtick is a literal one (a markdown code span in a heredoc body), and a backslash pair is one backslash: neither heads a command.
   if (sourcesWithDot(blankEscapedOutsideBackticks(blankSingleQuoted(raw)).replace(/["'\\]/g, ""))) return true;
