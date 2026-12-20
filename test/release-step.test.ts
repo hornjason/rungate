@@ -101,6 +101,7 @@ case "$1 $2" in
   "workflow run") touch "$FIX/dispatched"; exit 0;;
   "issue comment") exit \${COMMENT_EXIT:-0};;
   "run list")
+    if [ -n "$LIST_BEFORE_EXIT" ] && [ ! -f "$FIX/dispatched" ]; then exit "$LIST_BEFORE_EXIT"; fi
     case "$*" in
       *release-rehearsal.yml*) f="$FIX/runs-before.json"; [ -f "$FIX/dispatched" ] && f="$FIX/runs-after.json";;
       *release.yml*) f="$FIX/release-runs.json";;
@@ -313,6 +314,26 @@ describe("step 4b: dispatch the rehearsal, read only the run it dispatched", () 
     f.setMarker(`${f.head()}\n`);
     const r = run(f, args); // no run ever appears: it stops at the poll
     expect(r.code).toBe(1);
+    expect(existsSync(f.marker())).toBe(false);
+  });
+
+  test("a failed read of the runs before the dispatch ends the step: nothing is dispatched, so no older run passes for the new one (#4313)", () => {
+    const f = fixture();
+    write(join(f.fix, "runs-after.json"), JSON.stringify([{ databaseId: 100, headSha: "__HEAD__" }]));
+    const r = run(f, args, { LIST_BEFORE_EXIT: "1" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("could not read the rehearsal runs before the dispatch");
+    expect(f.lines().some((l) => /^gh workflow run/.test(l))).toBe(false);
+    expect(f.lines().some((l) => /^(wait|read) /.test(l))).toBe(false);
+  });
+
+  test("the accepted-SHA marker is cleared before the refusal that follows the push, not after it", () => {
+    const f = fixture();
+    f.setMarker(`${f.head()}\n`);
+    write(join(f.wt, ".github/workflows/release-rehearsal.yml"), "name: changed\n");
+    git(f.wt, "commit", "-q", "-am", "edit workflow");
+    const r = run(f, args);
+    expect(r.err).toContain("the branch's rehearsal differs from main's");
     expect(existsSync(f.marker())).toBe(false);
   });
 

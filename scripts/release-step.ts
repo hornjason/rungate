@@ -92,29 +92,35 @@ export function step4b(c: Ctx): void {
   if (sh("git", ["diff", "--quiet", "origin/main", "--", ".github/workflows/release-rehearsal.yml"], wt).status !== 0) {
     throw new Refused("the branch's rehearsal differs from main's, which the guard checked: no tag");
   }
-  const runs = (limit: number): { databaseId: number; headSha?: string }[] => {
+  /** `strict` is `set -e`: a failed or unreadable list ends the step. The poll passes false, as the old `|| RUN=""` did. */
+  const runs = (limit: number, strict: boolean): { databaseId: number; headSha?: string }[] => {
     const r = sh("gh", ["run", "list", "--workflow", "release-rehearsal.yml", "--branch", branch, "--limit", String(limit), "--json", "databaseId,headSha"], wt);
-    if (r.status !== 0) return [];
-    try {
-      const v = JSON.parse(r.stdout);
-      return Array.isArray(v) ? v : [];
-    } catch {
-      return [];
+    let v: unknown = null;
+    if (r.status === 0) {
+      try {
+        v = JSON.parse(r.stdout);
+      } catch {
+        v = null;
+      }
     }
+    if (Array.isArray(v)) return v;
+    if (strict) throw new Refused(`could not read the rehearsal runs before the dispatch (gh exited ${r.status}): no dispatch, no tag`);
+    return [];
   };
-  // the newest run before the dispatch (#4313): a run on this head sha that already exists is not the one dispatched
-  const before = Number(runs(1)[0]?.databaseId ?? 0) || 0;
+  // the newest run before the dispatch (#4313): a run on this head sha that already exists is not the one dispatched.
+  // Read strictly: a failed read taken as 0 would let the older run pass for the dispatched one.
+  const before = Number(runs(1, true)[0]?.databaseId ?? 0) || 0;
   must("gh", ["workflow", "run", "release-rehearsal.yml", "--ref", branch], wt);
   const headSha = must("git", ["rev-parse", "HEAD"], wt);
   let run = "";
   for (let i = 0; i < POLLS && !run; i++) {
-    const hit = runs(5).find((r) => r.headSha === headSha && Number(r.databaseId) > before);
+    const hit = runs(5, false).find((r) => r.headSha === headSha && Number(r.databaseId) > before);
     if (hit) run = String(hit.databaseId);
     else pause();
   }
   if (!run) throw new Refused(`no rehearsal run for ${headSha}: no tag`);
   // a red run exits 0 and the reader judges it; an unfinished one exits 1 and the reader refuses it
-  sh("bun", ["scripts/release-wait.ts", "--run", run, "--wait-only"], wt);
+  sh("bun", ["scripts/release-wait.ts", "--run", run, "--wait-only"], wt, true);
   must("bun", ["scripts/release-rehearsal-read.ts", "--run", run, "--sha", headSha], wt, true); // non-zero unless it ACCEPTED
 }
 
