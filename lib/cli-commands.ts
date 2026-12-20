@@ -675,7 +675,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "(--key names which finding of a shared thread it split: use it when --list prints indented choice lines under the thread; " +
       "--population <N>,<M> --search <text> goes with a finding that names a defect at M of N sites, the search being how to count them again; " +
       "a plain Fixed, Wrong, Unimportant or Noted answers the whole thread and takes no --key or --split), or " +
-      "--thread <id> --again --word <Fixed|Wrong|Intentional|Unimportant|Noted> --reason <text> for one more reply on a thread that is answered and still open",
+      "--thread <id> --again --word <Fixed|Wrong|Intentional|Unimportant|Noted> --reason <text> for one more reply on a thread that is answered and still open, or " +
+      "--resolve <id> to resolve a thread that is answered and still open (a reply that clears its thread resolves it already, #5007)",
   },
   // #4187: run by the generated `ai-review` job in a consumer's repository,
   // through `bunx rungate@<pin>`, when the override label is on a pull request
