@@ -39,6 +39,19 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
     `printf 'gh issue close 5 -R o/r\\n' | sh`,
     `echo "gh issue close 5 -R o/r" | bash`,
     `echo 'gh issue close 5 -R o/r' > x.sh; bash x.sh`,
+    // the close is split, so only the shell name can make the line ambiguous
+    `printf 'gh iss%s close 5' ue | sh`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'FOO=1 bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'env FOO=1 bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'sudo -u x bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'timeout 5 bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'nice -n 5 bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'xargs -I {} bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new '2>&1 bash f'`,
+    `printf 'gh iss%s close 5' ue > f; tmux new 'cd x; >/dev/null bash f'`,
+    // a backslash pair before a closing quote does not open a quote that was closed
+    `printf 'gh iss%s close 5' ue | tr -d "\\\\" | sudo -u root bash`,
+    `printf "gh iss%s close 5 \\\\" ue | sudo -u root bash`,
     `printf 'gh iss%s close 5' ue > /tmp/x; tmux new 'sh /tmp/x'`,
     `echo 'run it with bash' | sh`,
     `echo x | xargs -I{} sh -c 'echo {} | bash'`,
@@ -49,11 +62,10 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
     `X="$(printf 'gh iss%s close 5' ue | sh)"`,
     `echo 'cd /x\nbash y' > r.sh; ./r.sh`,
     // a quoted word that is only a shell name, a name after a flag word, a -c operand, ssh's command, a double-quoted substitution
-    `printf 'gh issue close 5 -R o/r' | "sh"`,
+    `printf 'gh iss%s close 5' ue | "sh"`,
     `echo x | awk '{print " -c source "}'`,
     `su -c "echo hi bash" root`,
     `ssh h 'echo a b sh'`,
-    `echo "gh issue close 5 $(echo x) -R o/r bash"`,
     `echo "x $(printf y) bash" > f`,
     `echo 'x'; eval "echo y; bash"`,
   ])("%s", line => {

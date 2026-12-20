@@ -1755,7 +1755,8 @@ function holdsRunner(raw: string, flat: string): boolean {
   let proseFrom = -1;
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
-    if (c === "\\") { if (q !== "'" && /["']/.test(raw[i + 1] ?? "")) i++; continue; }
+    // A backslash outside single quotes escapes the next character (a quote or another backslash included); flat drops both.
+    if (c === "\\") { if (q !== "'" && /["'\\]/.test(raw[i + 1] ?? "")) i++; continue; }
     if (q === "" && (c === '"' || c === "'")) {
       q = c;
       let j = i + 1;
@@ -1787,6 +1788,22 @@ function holdsRunner(raw: string, flat: string): boolean {
     while (s > from && !/\s/.test(flat[s - 1])) s--;
     const prior = flat.slice(s, p + 1);
     if (prior.startsWith("-") || WRAPPERS.has(prior)) return true;
+    // The words from the last command separator up to the name: assignments and redirections may stand before the command word,
+    // and after a wrapper its flags, their arguments and a duration (`sudo -u x bash`, `timeout 5 bash`, `env FOO=1 bash`).
+    let c0 = w;
+    // `&` and `|` of a redirection (`2>&1`, `&>f`, `>|f`) join a word; a `{` word is the group keyword, read among the words.
+    while (c0 > from && !(/[;&|(`\n]/.test(flat[c0 - 1]) && !(/[&|]/.test(flat[c0 - 1]) && (/[<>]/.test(flat[c0 - 2] ?? "") || flat[c0] === ">")))) c0--;
+    let wrapped = false;
+    let afterFlag = false;
+    let reads = true;
+    for (const word of flat.slice(c0, w).split(/\s+/).filter(Boolean)) {
+      if (ASSIGNMENT.test(word) || /^\d*[<>]/.test(word)) { afterFlag = false; continue; }
+      if (!wrapped) { if (!WRAPPERS.has(word.split("/").pop() ?? "")) { reads = false; break; } wrapped = true; continue; }
+      if (word.startsWith("-")) { afterFlag = true; continue; }
+      if (afterFlag) { afterFlag = false; continue; }
+      if (!/^\d+[smhd]?$/.test(word) && !WRAPPERS.has(word)) { reads = false; break; }
+    }
+    if (reads) return true;
   }
   return false;
 }
