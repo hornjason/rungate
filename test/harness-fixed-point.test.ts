@@ -35,7 +35,7 @@
  *
  * Related: `.claude/rules/checks-must-be-able-to-fail.md`.
  */
-import { test, expect, describe } from "bun:test";
+import { test, expect, describe, beforeAll } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, cpSync, existsSync, readFileSync, writeFileSync, symlinkSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
@@ -202,9 +202,18 @@ export function fixedPointReading(root: string, work: string): FixedPointReading
     .filter(rel => /^scanned-at-sha:/m.test(frontmatterOf(readFileSync(join(root, rel), "utf-8"))))
     .sort();
 
+  // The scaffold reaches `gh auth token` (`ghAuthToken()`, lib/github.ts). A stub gh first on the run's
+  // PATH answers "not logged in", as the live-login preload's refusal text asks, so the run reads no
+  // operator login and the preload records no call. The stub lives beside the export, not in it.
+  const stubDir = join(work, "stub-bin");
+  mkdirSync(stubDir, { recursive: true });
+  writeFileSync(join(stubDir, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { ...process.env, PATH: `${stubDir}:${process.env.PATH ?? ""}` };
+
   const apply = (): { drift: string[] | null; diff: string; log: string } => {
     const r = Bun.spawnSync(["bun", join(tree, "bin", "rungate.ts"), "scaffold", ".", "--fix"], {
       cwd: tree,
+      env,
       timeout: 300_000,
     });
     const log = r.stdout.toString() + r.stderr.toString();
@@ -260,12 +269,16 @@ export function fixedPointReading(root: string, work: string): FixedPointReading
 describe("#827: the harness is a fixed point of its own generator", () => {
   const work = mkdtempSync(join(tmpdir(), "harness-fixed-point-"));
   let r: FixedPointReading;
-  try {
-    r = fixedPointReading(ROOT, work);
-  } finally {
-    // Nothing below reads the export again; the reading carries everything.
-    rmSync(work, { recursive: true, force: true });
-  }
+  // Taken in a beforeAll, not while bun collects the file: the preload charges a call made at load to
+  // the file bun ran before this one (#5016), and a call made here is charged to this file.
+  beforeAll(() => {
+    try {
+      r = fixedPointReading(ROOT, work);
+    } finally {
+      // Nothing below reads the export again; the reading carries everything.
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 600_000);
 
   test("#827 / AC-0: the comparison ran — an instrument that stopped reporting is not a clean tree", () => {
     expect(
