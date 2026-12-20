@@ -63,9 +63,12 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
   test("data loss, a security hole and a gate are ranked as before, and no sentence naming them carries `medium`", () => {
     const text = sectionOf(HEADING) ?? "";
     expect(text).toMatch(/data loss, a security hole and a gate that lets a bad merge through are ranked as before, wherever they sit/i);
-    for (const x of sentences(text).filter(y => /data loss|security hole|gate that lets/i.test(y))) {
-      expect(x).not.toMatch(/`medium`/);
-    }
+    // `medium` appears in exactly one sentence of the section (the same-result one),
+    // so no other sentence, however it is worded, can rank the three kinds `medium`.
+    const withMedium = sentences(text).filter(y => /`medium`/.test(y));
+    expect(withMedium).toHaveLength(1);
+    expect(withMedium[0]).toMatch(/same result at the merge base/);
+    expect(withMedium[0]).not.toMatch(/data loss|security hole|gate that lets/i);
   });
 
   test("the local-hook section's first two 'Still `high`' bullets each carry 'merge base'", () => {

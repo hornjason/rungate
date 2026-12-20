@@ -226,8 +226,9 @@ the same pass, the same value) by the same path, the diff did not bring it in, a
 `medium`, tagged `Nit`, whatever line it cites. A line the diff rewrote can still
 give a result main already gave. A new caller or path that reaches an unchanged line is a new path, not the same one, and the finding is ranked as before.
 
-Code the diff adds has no base line and no base result, so this section does not
-apply to it: a wrong result there is ranked as before. Nor does it demote the
+Code with no base line at all (a new file, function or branch) has no base
+result, so this section does not apply to it: a wrong result there is ranked as
+before. A rewritten line is not that: it has a base result on the input. Nor does it demote the
 bug-fix rule above (a guard at the point of observation while the producer is
 still reachable by another caller): that finding names a path the base also
 left open and stays `high`.
