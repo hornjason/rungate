@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5013-nuc-w444",
+      "paths": [
+        "lib/scaffold/managed-workflow.ts",
+        "test/managed-workflow-override-group.test.ts",
+        "lib/scaffold/steps.ts"
+      ],
+      "issue": 5013
+    }
+  ]
+}
