@@ -43,3 +43,17 @@ describe("#4993: a body that closes, runs its arguments, or shadows a command st
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+// The comment-command path (`skipComments`, set by the hook for a `gh issue comment` line) reads the closes beside a comment and
+// does not follow a call inside `$( )`: a body that spells part of a close there must still refuse, as on main (review of #4993).
+describe("#4993: a body that spells part of a close, with the rest in the call's arguments, refuses on both paths", () => {
+  const bothPaths = (line: string) => [false, true].map(skip => parseCloseTarget(line, {} as NodeJS.ProcessEnv, skip).kind);
+  test.each([
+    `G() { gh issue; }; B=$(G close 5)`,
+    `G() { gh issue; }; echo "$(G close 5 --repo evil/x)"`,
+    `G() { gh -R x/y issue; }; B=$(G close 5)`,
+    `G() { gh issue close 5; }; B=$(G)`,
+  ])("%s", line => {
+    expect(bothPaths(line)).toEqual(["ambiguous", "ambiguous"]);
+  });
+});

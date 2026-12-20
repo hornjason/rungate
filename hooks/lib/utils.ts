@@ -635,14 +635,14 @@ function functionDefinition(words: ShellWord[]): { name: string; body: ShellWord
  * holds no subshell, `$(...)` or backtick, no pipeline, no `eval` and no quoted command head. Anything else is not read as a
  * definition at all, so the line reads as it did on main.
  */
-function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
+function definitionsAllowed(src: string, commands: ShellWord[][], substitutions = false): boolean {
   const defs = new Map<string, number>();
   for (const words of commands) {
     for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) defs.set(d.name, (defs.get(d.name) ?? 0) + 1);
   }
   if (defs.size === 0) return true;
-  // #4993: a `$( )` is read where it stands (a call inside it is followed into its body by wordsMentionClose), so it is no refusal here.
-  if (/`|\$\{/.test(src) || /\beval\b/.test(src)) return false;
+  // #4993: only wordsMentionClose (`substitutions`) follows a call inside `$( )` into its body; the other readers do not, so for them a `$(` leaves the definitions unread.
+  if (/`|\$\{/.test(src) || /\beval\b/.test(src) || (!substitutions && /\$\(/.test(src))) return false;
   const flatSrc = withoutSubstitutions(src);
   if (flatSrc === null) return false;
   // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
@@ -748,7 +748,7 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seen
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
   src = withoutFormatTemplates(src);
   const commands = tokenizeShell(src, true) ?? [];
-  const readDefs = definitionsAllowed(src, commands);
+  const readDefs = definitionsAllowed(src, commands, true);
   const funcs = new Map([...(outer ?? []), ...(readDefs ? definedFunctions(commands) : [])]);
   for (const raw of commands) {
     // A definition is read as its body's first command; a call of one, as that body with its arguments.
