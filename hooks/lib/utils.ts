@@ -1326,11 +1326,9 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     const { words: nextWords, head: nextHead } = ctx.read(next);
     // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
     if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
-    // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program.
-    if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) {
-      if (nextWords.some(w => w.meta && !onlyVariables(w.text))) return null;
-      continue;
-    }
+    // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program
+    // (a substitution, redirect or process substitution in its words was refused above).
+    if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) continue;
     // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
     // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
     if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return null;
