@@ -65,6 +65,17 @@ describe("#4975: REVIEW.md says what a concrete input is for a check of the trac
     expect(text).toMatch(/`medium`, tagged `Nit`, and answered \*\*Noted\*\*/);
     expect(text).toMatch(/files no issue/);
     expect(text).not.toMatch(/no tracked file holds[^.]*`(low|high|critical)`/);
+    // the rule is stated once: no other sentence ranks such a shape, and `high`
+    // appears only in the 'Still high' list and the sentence about a named line
+    const ranked = sentences(text).filter(x => /`high`/.test(x));
+    for (const x of ranked) {
+      expect(x, "a `high` sentence outside the allowed ones").toMatch(
+        /A `high` that says the check passes|Still `high`|Some checks|the gate row/,
+      );
+    }
+    expect(text).toMatch(/A file you made up/);
+    expect(text).toMatch(/Raising it is optional/);
+    expect(text).toMatch(/one of the nit slots in "Cap the nits"/);
   });
 
   test("its `high` list keeps a misread tracked line, a pass-while-broken change and a check that cannot fail", () => {
@@ -97,6 +108,8 @@ describe("#4975: REVIEW.md says what a concrete input is for a check of the trac
     expect(text).toMatch(/what a concrete input is/);
     expect(text).not.toMatch(/gate row (does not|no longer|stops) appl/);
     expect(text).not.toMatch(/instead of the gate row/);
+    expect(text).toMatch(/the gate\s+row above is unchanged/);
+    expect(text).not.toMatch(/gate row[^.]*(waive|suspend|replace|overrid)/);
     // the gate row itself is untouched
     expect(reviewMd).toMatch(/It passes on an input it never looked at\./);
   });

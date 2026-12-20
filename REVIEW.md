@@ -265,7 +265,8 @@ the tree holds.
 
 A shape no tracked file holds is that check's known limit. It is `medium`,
 tagged `Nit`, and answered **Noted**. It files no issue, as "Only a high-impact
-finding blocks" says.
+finding blocks" says. Raising it is optional: it is the one finding that needs
+no named line, and it takes one of the nit slots in "Cap the nits" like any other.
 
 Still `high`:
 
