@@ -1555,6 +1555,21 @@ describe("#5001: a `carries` repeat is held within 3 lines of a thread split to 
     expect(d.reason).not.toContain(`${FILE}:436`);
   });
 
+  test("a reply quoting the earlier line does not stand for the issue: the issue's body must quote it", () => {
+    const replyOnly = thread({ reply: `split to #2117 (${FILE}:${EARLIER})`, issue: issue({ body: "Atomic write, no line quoted." }) });
+    expect(outcome(replyOnly, raised()).outcome).toBe("BLOCKED");
+    expect(outcome(thread({ reply: `split to #2117 (${FILE}:${EARLIER})` }), raised()).outcome).toBe("CLEAN");
+  });
+
+  test("an earlier key built on a line number (its text was unreadable then) places the earlier line by number", () => {
+    const numberKey = carryKey(earlier, undefined) as string;
+    expect(numberKey.split("\u0000")[1]).toBe(`n:${EARLIER}`);
+    const byNumber = thread({ keys: [[earlier, numberKey]] });
+    const nid = findingId(numberKey);
+    expect(outcome(byNumber, raised({ carries: nid })).outcome).toBe("CLEAN");
+    expect(outcome(byNumber, raised({ carries: nid, line: 438 })).outcome).toBe("BLOCKED");
+  });
+
   test("a repeat with no `carries` at the thread's own line keeps the exact-key route (control)", () => {
     expect(outcome(thread(), earlier).outcome).toBe("CLEAN");
   });

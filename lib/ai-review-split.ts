@@ -34,6 +34,9 @@
  * `SameFindingVerifier` that confirms the finding is the same (#3979): an id the
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
+ * One bounded exception (#5001, the Decisions ruling of 2026-12-20): a non-critical `carries` repeat
+ * is held with no verifier when it is in the same file, within `REPEAT_NEAR_LINES` of a finding whose
+ * own thread the pipeline account split to an open issue, and that issue's body quotes the EARLIER line.
  *
  * Anything short of all four, and every way of failing to read one (no thread
  * list, no account configured, an issue the carry step could not fetch),
@@ -663,7 +666,7 @@ export function splitDemotionFromThreads(
         // #5001: a repeat is held by the issue quoting the EARLIER finding's line, which the re-raise's own line is not.
         const quoted = quoteLines ?? [f.line];
         const bodyQuotes = quoted.some(l => quotesFileLine(issue.body as string, f.file as string, l));
-        const replyQuotes = (thread.replyTexts[n] ?? []).some(t => quoted.some(l => quotesFileLine(t, f.file as string, l)));
+        const replyQuotes = quoteLines === undefined && (thread.replyTexts[n] ?? []).some(t => quoted.some(l => quotesFileLine(t, f.file as string, l)));
         if (!bodyQuotes && !replyQuotes) {
           const digest = byDigest ?? byDigestCheck;
           if (digest !== undefined) {
@@ -672,7 +675,7 @@ export function splitDemotionFromThreads(
           continue;
         }
         const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
-        const quotedLine = quoted.find(l => quotesFileLine(issue.body as string, f.file as string, l) || (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, l))) ?? f.line;
+        const quotedLine = quoted.find(l => quotesFileLine(issue.body as string, f.file as string, l) || (quoteLines === undefined && (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, l)))) ?? f.line;
         return {
           demote: true,
           reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${quotedLine}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byRepeat !== undefined ? `; the finding marks itself a repeat of the finding with id ${byRepeat}, whose own thread that reply split, within ${REPEAT_NEAR_LINES} lines of this one (#5001)` : byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byDigestCheck !== undefined ? `; a same-finding check confirmed the finding is the one the reply's digest ${byDigestCheck} names (#4634)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
