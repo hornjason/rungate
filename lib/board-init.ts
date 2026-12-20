@@ -527,6 +527,11 @@ export function setupLabelsFor(board: Record<string, unknown>): SetupLabel[] {
   return all;
 }
 
+/** The labels `ensureLabels` is given (#4970). */
+export function ensuredLabelsFor(board: Record<string, unknown>): SetupLabel[] {
+  return setupLabelsFor(board);
+}
+
 /** What setup needs of a repository's labels. Injected so a test never reaches the network. */
 export interface LabelApi {
   hasLabel(repo: string, name: string): Promise<boolean>;
