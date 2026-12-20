@@ -504,6 +504,22 @@ describe("step 8: the release PR body is written here and read by the closing-re
     expect(created(f)).toHaveLength(0);
   });
 
+  test("a --review text holding a closing keyword and #N: refused, no gh pr create (each keyword, a final and a candidate)", () => {
+    const { f } = pr(BUMP);
+    for (const [version, text] of [
+      ["7.7.7", "Fixes #4321 was checked."],
+      ["7.7.7-rc.0", "this closes #4972 on the rehearsal"],
+      ["7.7.7", "Resolved: hornjason/rungate#12"],
+    ] as const) {
+      const file = join(f.root, "kw.md");
+      writeFileSync(file, text);
+      const r = run(f, ["8", "--version", version, "--issue", "9", "--review", file]);
+      expect(r.err).toContain("holds a closing reference");
+      expect(r.code).toBe(1);
+    }
+    expect(created(f)).toHaveLength(0);
+  });
+
   test("a step-0 issue that cannot be read refuses, and so does a title that is not `Release X.Y.Z: ...`", () => {
     const { f, review } = pr(BUMP, { ...ISSUE, title: "Cut the thing" });
     expect(run(f, ["8", "--version", "7.7.7", "--issue", "9", "--review", review]).code).toBe(1);

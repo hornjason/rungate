@@ -218,6 +218,9 @@ export function step8(c: Ctx): void {
   if (base(version) !== what[1]) throw new Refused(`--version ${version} is not the release issue #${issue} names (${JSON.stringify(read.title)}): no pull request`);
   const title = `chore(release): ${version} — ${what[2]}`;
   const isFinal = !version.includes("-rc.");
+  // A closing keyword in the review text is linked by GitHub and read by closing-references, but the readers below are given only the step-0 issue (#5026 review round 2).
+  const keyword = /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\b:?[ \t]+(?:[\w.-]+\/[\w.-]+)?#\d+/i.exec(review);
+  if (keyword) throw new Refused(`the --review text holds a closing reference (${JSON.stringify(keyword[0])}), which GitHub would link and closing-references would judge: reword it without the keyword (say "addressed", or write the number without "#"): no pull request`);
   const body = `${isFinal ? "Fixes" : "Refs"} #${issue}\n\n## Pre-PR review\n\n${review.trimEnd()}\n`;
   must("git", ["fetch", "-q", "origin", "main"], wt);
   const paths = must("git", ["diff", "--name-only", "origin/main...HEAD"], wt).split("\n").filter(Boolean);
