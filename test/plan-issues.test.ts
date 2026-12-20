@@ -1477,10 +1477,11 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     }
   });
 
-  test("#4991: a non-bare level-1 Decomposition title scopes only what sits under it; a later heading closes it, the bare word does not", () => {
+  test("#4991: a non-bare level-1 Decomposition title scopes to the end of the document, as the bare word does (ruling on #4991: fails closed)", () => {
     const under = (head: string) => ["", head, "", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
-    expect(unreadablePlanHeader(under("# Decomposition: the plan"))).toBeNull();
-    expect(unreadablePlanHeader(under("# Decomposition-based routing"))).toBeNull();
+    expect(unreadablePlanHeader(under("# Decomposition: the plan"))).toBe("| Option | Cost |");
+    expect(unreadablePlanHeader(under("# Decomposition-based routing"))).toBe("| Option | Cost |");
+    expect(unreadablePlanHeader(under("# ADR-050: Service decomposition"))).toBeNull();
     expect(unreadablePlanHeader(under("# Decomposition"))).toBe("| Option | Cost |");
   });
 

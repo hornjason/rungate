@@ -1482,7 +1482,6 @@ export function unreadablePlanHeader(text: string): string | null {
     if (after !== undefined) return after.trim();
   }
   let section: number | null = null; // the level of the Decomposition heading we are inside
-  let titleSection = false; // the open section is a level-1 title that only opens on the word
   let parserTables = 0; // the tables the parser's own header matched so far
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
@@ -1502,19 +1501,14 @@ export function unreadablePlanHeader(text: string): string | null {
       // itself (`# Decomposition`, `# 4. Decomposition plan`) opens one at level 1, so a title that
       // merely ends in it (`# ADR-050: Service decomposition`) does not, and a bad table under the
       // bare heading is still refused rather than read as no plan.
-      // A title that merely opens on the word (`# Decomposition: the plan`) scopes only what sits directly under it: the next heading of any level closes it, so a table under a later `## Options` is not a plan (#4991, ai-review round 1). The bare word keeps its whole-document reach.
-      if (titleSection && heading.level > 1) { section = null; titleSection = false; }
       const namesSection = heading.level > 1 || STARTS_DECOMPOSITION.test(heading.text);
       if (/decomposition/i.test(heading.text) && namesSection) {
         // A nested heading that names Decomposition never narrows the section already open.
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
         // beneath it stays inside the section and only a `#`/`##` heading closes it.
         const opens = bold ? 2 : heading.level;
-        const wasOpen = section !== null;
         section = section === null ? opens : Math.min(section, opens);
-        // A bare level-1 heading widens the section to the whole document; a later title never narrows one already open.
-        if (heading.level === 1) { if (BARE_TITLE.test(heading.text)) titleSection = false; else if (!wasOpen) titleSection = true; }
-      } else if (section !== null && heading.level <= section) { section = null; titleSection = false; }
+      } else if (section !== null && heading.level <= section) section = null;
       continue;
     }
     if (!line.includes("|")) continue;
