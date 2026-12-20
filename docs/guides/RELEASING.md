@@ -190,7 +190,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
   : "${BRANCH:?}" "${WT:?}"
-  BASE=origin/main                      # a candidate (a DA entry's merge commit, if step 4 named one); a final: BASE=vX.Y.Z-rc.N
+  BASE=${BASE:-origin/main}             # a candidate (a BASE step 4 set to a DA entry's merge commit is kept); a final: BASE=vX.Y.Z-rc.N
   git -C ~/Projects/rungate fetch -q origin --tags
   git -C ~/Projects/rungate worktree add -b "$BRANCH" "$WT" "$BASE"
   cd "$WT" && bun install --frozen-lockfile )
@@ -220,7 +220,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    reverts nothing. The worker's own `w/` branch stays where it is:
 #      ( set -euo pipefail
 #        : "${BRANCH:?}" "${WT:?}"
-#        BASE=vX.Y.Z-rc.N                # the last candidate's tag
+#        BASE=${BASE:-vX.Y.Z-rc.N}                # the last candidate's tag
 #        cd "$WT"
 #        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
 #        [ "$(git branch --show-current)" != main ]       # and not on main
@@ -297,7 +297,9 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    from #4984's merge commit.) The stopped cut pushed nothing, so discard it
 #    first: cutting alone, `git worktree remove --force "$WT"` and
 #    `git branch -D "$BRANCH"` (or set new BRANCH and WT names); a lane worker,
-#    read `git diff`, then `git restore .` to drop step 3's uncommitted edits.
+#    read `git diff`, then `git restore .` to drop step 3's uncommitted edits,
+#    and a lane worker sets a new BRANCH name (the old one exists, and the
+#    final's block's `git switch -c` refuses it).
 #    Every cut reads this one file as the rehearsal reads it:
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.

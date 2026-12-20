@@ -87,7 +87,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
 
   test("step 2 is where the cuts part: a candidate's BASE is main, a final's is the candidate's tag", () => {
     const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
-    expect(step2).toContain("BASE=origin/main");
+    expect(step2).toContain("BASE=${BASE:-origin/main}");
     expect(step2).toContain("BASE=vX.Y.Z-rc.N");
     expect(step2).toContain('worktree add -b "$BRANCH" "$WT" "$BASE"');
   });
