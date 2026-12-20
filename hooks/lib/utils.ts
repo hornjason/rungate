@@ -1967,7 +1967,7 @@ function onlyReadCommands(inner: string): boolean {
 
 /**
  * #4906: heads that print, measure or move about and run nothing they are handed as text. READ_COMMANDS and a few more of the
- * same kind; `git` only with a read-only subcommand straight after it (GIT_READ). No shell, runner, `find`, `xargs`, `awk`
+ * same kind; `git` only with a read-only subcommand after it (GIT_READ), past any `-C <literal dir>`, `--no-pager` or `-P` (#4951). No shell, runner, `find`, `xargs`, `awk`
  * or `sed`: each can run a word it is given.
  */
 /** `test -v 'a[$(cmd)]'`, `[ -v ... ]` and `printf -v` evaluate an operand as shell, so they are never idle (round 2). */
@@ -2053,7 +2053,15 @@ function idleReadLine(command: string, depth = 0): boolean {
     if ((head.text === "sort" || head.text === "git") && rest.slice(0, rest.findIndex(w => w.text === "--") < 0 ? rest.length : rest.findIndex(w => w.text === "--")).some(w => w.text.includes("$") && (w.text.startsWith("-") || w.text.startsWith("$")))) return false;
     if (rest.some(w => runsAProgram(w, head.text === "git"))) return false;
     if (head.text !== "git") return true;
-    const sub = rest[0];
+    // #4951: `-C <dir>` pairs, `--no-pager` and `-P` may come before the subcommand, as `cd <dir>` does. The dir must be a literal word.
+    let s = 0;
+    while (s < rest.length) {
+      const o = rest[s];
+      if (!o.quoted && !o.meta && (o.text === "--no-pager" || o.text === "-P")) s++;
+      else if (!o.quoted && !o.meta && o.text === "-C" && rest[s + 1] && !rest[s + 1].meta) s += 2;
+      else break;
+    }
+    const sub = rest[s];
     return !!sub && !sub.quoted && !sub.meta && GIT_READ.has(sub.text);
   });
 }
