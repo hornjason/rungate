@@ -743,6 +743,7 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seen
 
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
+  src = withoutFormatTemplates(src);
   const commands = tokenizeShell(src, true) ?? [];
   const readDefs = definitionsAllowed(src, commands);
   const funcs = new Map([...(outer ?? []), ...(readDefs ? definedFunctions(commands) : [])]);
@@ -1309,6 +1310,58 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
 }
 
 /**
+ * Whether a statement's output goes nowhere a shell reads: no substitution, no input, no pipe into anything but a
+ * counter. `writes` says it also holds a `>` to a file other than /dev/null (the caller decides whether that file may be run).
+ * A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
+ * `2>/dev/null`, `2>&1` and `&>/dev/null` send the output nowhere a shell reads; a pipe into `head`, `wc` and the like only counts it.
+ */
+function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): { writes: boolean } | null {
+  const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ");
+  if (s.subst || s.pipeBefore || /</.test(bare)) return null;
+  // A `>` to a file is read like a print's: the file may only be read, never run (`grep x t > rows; bash mk.sh rows out`).
+  const writes = />/.test(bare);
+  if (writes && s.pipeAfter) return null;
+  for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
+    const next = ctx.all[n + 1];
+    const { words: nextWords, head: nextHead } = ctx.read(next);
+    // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
+    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return null;
+    // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
+    // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
+    if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return null;
+    if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return null;
+  }
+  return { writes };
+}
+
+/**
+ * #4983: a docker or podman `--format <t>` operand is a Go template the program prints, never a command. `podman ps
+ * --format '{{.Names}} {{.Status}}'` runs nothing, yet as a runner's multi-word argument it read as a command line of two
+ * expansion heads. Only the template operand is replaced (by one word with no space); every other argument reads as before.
+ * Kept whole: a statement with a `run`, `exec` or `create` word (those hand later words to a container), any expansion
+ * in its other words, an output that reaches a shell or a file, or a `--format` the words do not account for.
+ */
+function withoutFormatTemplates(raw: string): string {
+  if (!/--format/.test(raw) || !/\b(?:docker|podman)\b/.test(raw)) return raw;
+  const TEMPLATE = /(?<=^|\s)--format(?:=|\s+)(?:'[^']*'|"[^"\\`$]*")/g;
+  return cutStatements(raw, (s, ctx) => {
+    const found = s.text.match(TEMPLATE);
+    if (!found) return false;
+    const out = outputStaysInert(s, ctx);
+    if (!out || out.writes) return false;
+    const replaced = s.text.replace(TEMPLATE, "--format=T");
+    const words = commandProper((tokenizeShell(replaced, true) ?? []).flat());
+    const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
+    const head = words[at];
+    if (!head || head.meta || head.quoted || !/^(?:docker|podman)$/.test(head.text)) return false;
+    if (words.some(w => w.meta || /^(?:run|exec|create)$/.test(w.text))) return false;
+    // Each `--format` the replacement took must be a word of its own, not text inside another quoted word.
+    if (words.filter(w => w.text === "--format=T").length !== found.length) return false;
+    return replaced;
+  });
+}
+
+/**
  * #4810: a `grep` reads; its quoted words are a pattern it matches, never a
  * command it runs. `grep -c 'gh issue close' f` closes nothing. The statement
  * is cut out of the line like an inert print is, and only when nothing hands it
@@ -1320,23 +1373,9 @@ function withoutSearches(raw: string): string {
   // A function or alias named like a search (`grep() { sh -c "$1"; }; grep 'gh issue close 5'`) runs its argument: nothing is a search.
   if (/\b(?:e|f)?grep\s*\(|\brg\s*\(|\bfunction\s+(?:(?:e|f)?grep|rg)\b|\balias\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    // A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
-    // `2>/dev/null`, `2>&1` and `&>/dev/null` send the matches nowhere a shell reads; a pipe into `head`, `wc` and the like only counts them.
-    const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ");
-    if (s.subst || s.pipeBefore || /</.test(bare)) return false;
-    // A `>` to a file is read like a print's: the file may only be read, never run (`grep x t > rows; bash mk.sh rows out`).
-    const writes = />/.test(bare);
-    if (writes && s.pipeAfter) return false;
-    for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
-      const next = ctx.all[n + 1];
-      const { words: nextWords, head: nextHead } = ctx.read(next);
-      // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
-      if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return false;
-      // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
-      // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
-      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return false;
-      if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return false;
-    }
+    const out = outputStaysInert(s, ctx);
+    if (!out) return false;
+    const { writes } = out;
     const { words, head, at } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:grep|egrep|fgrep|rg)$/.test(head.text)) return false;
     // rg runs the command of `--pre` and of `--hostname-bin` (also with a value joined by `=` or an expansion).
