@@ -1447,7 +1447,7 @@ describe("#5001: a `carries` repeat is held within 3 lines of a thread split to 
   // with a pipeline-account `split to #N` reply; round 5 re-raises it at :436 in new words.
   const F = AI_REVIEW_FINDING_FIELDS;
   const EARLIER = 434;
-  const textAt = (f: { file?: string; line?: number }): string | undefined => `source of ${f.file}:${f.line}`;
+  const textAt = (f: { file?: string; line?: number }): string | undefined => `source line ${f.line}`;
   const earlier = finding({ [F.severity]: "high", line: EARLIER, summary: "the helm file write is not atomic" });
   const earlierKey = carryKey(earlier, textAt({ file: FILE, line: EARLIER })) as string;
   const id = findingId(earlierKey);
