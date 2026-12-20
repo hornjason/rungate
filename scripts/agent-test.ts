@@ -369,7 +369,23 @@ function endSuite() {
 const RECAP = /^(\d+) tests? failed:\s*$/;
 let recapN: number | undefined;
 
+// #4961: the live-login preload's refusal (`REFUSED_PREFIX` in test/preload-live-login.ts, which runs its install on import, so the
+// string is spelled here and test/agent-test.test.ts checks the two agree). It prints one report at the end of the run: a header line,
+// then one indented `<test file>: gh <args> (cwd <dir>)` line per refused call. Both are kept to be printed again at the end.
+const LIVE_LOGIN_REFUSED = "REFUSED (live login)";
+const refusals: string[] = [];
+let inRefusalReport = false;
+function noteRefusal(line: string) {
+  if (line.startsWith(LIVE_LOGIN_REFUSED)) {
+    inRefusalReport = /test call\(s\) ran gh/.test(line);
+    if (!refusals.includes(line)) refusals.push(line);
+  } else if (inRefusalReport && /^ {2}\S.*: gh /.test(line)) {
+    if (!refusals.includes(line)) refusals.push(line);
+  } else inRefusalReport = false;
+}
+
 function onLine(line: string) {
+  noteRefusal(line);
   const recap = RECAP.exec(line);
   if (recap) {
     endSuite();
@@ -463,7 +479,10 @@ if (recapMismatch) {
 if (run.exitCode !== 0) {
   failedTitles.forEach((t, i) => console.log(`agent-test: failed ${t}${timedOut.has(i) ? ` — timed out after ${timeoutMs} ms` : ""}`));
   if (timedOut.size) console.log(`agent-test: ${timedOut.size} timed out of ${failedTitles.length} failed — a timeout is the budget, not an assertion; rerun with --timeout <ms> to see whether it passes`);
-  if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
+  if (refusals.length) {
+    refusals.forEach(l => console.log(`agent-test: ${l}`));
+    if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title: the run failed on a live-login refusal, named above`);
+  } else if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title (a load error or a crash)`);
   console.log(`agent-test: full output in ${logPath}`);
 }
 // #3555 (CRC-A1): the run ends on the block a pull request body carries as printed. `closing-references` looks for a fenced
