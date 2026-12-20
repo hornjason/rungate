@@ -151,3 +151,76 @@ describe("#4987: a print into a data file, or inside a literal script, runs noth
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+/**
+ * #5017: prose in a data print is not a print that could spell a close.
+ * `printCouldSpellClose` asked whether the print's literal letters hold, as a bag, the letters of `gh issue close`: any prose
+ * of about twenty words does, so a printed note beside a script run that was handed its file read ambiguous. The reading is now
+ * whether the pieces the print is built from (a format's literal runs, each argument) can be put in some order that holds
+ * `ghissueclose` in sequence, which is what a splice (`printf 'gh issue c%se 5' los`, `printf '%s %s' gh issue`) needs.
+ */
+describe("#5017: a printed note that only holds the letters of a close runs nothing", () => {
+  const tsv = (a: string, b: string) => `printf '%s\\t%s\\n' '${a}' '${b}' > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`;
+  test.each([
+    ["the issue's refused line", tsv("Not filed yet: the card", "filed as rungate")],
+    ["neighbour: a shorter first note", tsv("Not filed yet:", "as rungate")],
+    ["neighbour: a note with no close letters in order", tsv("Not a b c d e f g", "h i j rungate k l m n")],
+    ["neighbour: the write alone", `printf '%s\\t%s\\n' 'Not filed yet: the card' 'filed as rungate' > /tmp/t.tsv`],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("none");
+    expect(runsBuiltText(line)).toBe(false);
+  });
+
+  test.each([
+    ["a printf spliced into a close, an absolute file handed to a script", `printf 'gh issue c%se 5' los > /tmp/f; bash run.sh /tmp/f`],
+    ["a printf of three words that spell a close", `printf '%s %s %s' gh issue close > /tmp/f; bash run.sh /tmp/f`],
+    ["an echo of a close, an absolute file handed to a script", `echo gh issue close 5 > /tmp/f; bash run.sh /tmp/f`],
+    ["two prints that spell a close between them, the files handed in reverse", `echo gh issue > /tmp/a; echo close 1 > /tmp/b; bash run.sh /tmp/b /tmp/a`],
+    ["a note around a close", tsv("Not filed yet: gh issue", "close it, as rungate")],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a printf piped into bash, with the refused words", `printf '%s\\t%s\\n' 'Not filed yet: the card' 'filed as rungate' | bash`],
+    ["a printf in bash -c \"$(…)\"", `bash -c "$(printf '%s\\t%s\\n' 'Not filed yet: the card' 'filed as rungate')"`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(runsBuiltText(line)).toBe(true);
+  });
+});
+
+describe("#5017: the ordered reading holds past a few pieces", () => {
+  const NOTE = `'Not filed yet: the card' 'filed as rungate'`;
+  test.each([
+    ["four columns, so escapes and arguments make eight pieces", `printf '%s\\t%s\\t%s\\t%s\\n' ${NOTE} x y > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
+    ["two tsv writes, then the script", `printf '%s\\t%s\\n' ${NOTE} > /tmp/a.tsv; printf '%s\\t%s\\n' ${NOTE} > /tmp/b.tsv; bash /tmp/s.sh /tmp/a.tsv /tmp/b.tsv`],
+    ["one note whose words hold the letters in order", `printf "%s\\n" "good hands, if I see sure unclosed lots of eggs" > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
+    ["an echo -e note", `echo -e 'Not filed yet:\\tthe card\\nfiled as rungate' > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv tick`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["arguments in the reverse of the order that spells it, a %5s directive", `printf '%5s %s' 'issue close' gh > /tmp/f; bash run.sh /tmp/f`],
+    ["a literal backslash-e, which the shell reads as e", `printf "%s %s" "gh issu\\e" "close" > /tmp/t.tsv; bash /tmp/s.sh /tmp/t.tsv`],
+    ["the spelled close behind four columns of notes", `printf '%s\\t%s\\t%s\\t%s\\n' 'Not filed yet' x 'gh issue' 'close 5' > /tmp/f; bash run.sh /tmp/f`],
+    ["a spelled close among thirteen pieces that each continue it, refused as spelling it", `printf '%s %s %s %s %s %s %s %s %s %s %s %s %s' g h i s s u e c c l o s e q > /tmp/f; bash run.sh /tmp/f`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a printf piped into bash", `printf '%s\\t%s\\n' ${NOTE} | bash`],
+    ["a printf in bash -c \"$(…)\"", `bash -c "$(printf '%s\\t%s\\n' ${NOTE})"`],
+  ])("%s is blocked by the hook's reading, not only by runsBuiltText", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test("twelve long pieces read in well under a second", () => {
+    const long = "x".repeat(5000);
+    const line = `printf '${Array.from({ length: 12 }, () => "%s").join(" ")}' ${Array.from({ length: 12 }, () => `'${long}h'`).join(" ")} > /tmp/f; bash run.sh /tmp/f`;
+    const t = performance.now();
+    read(line);
+    expect(performance.now() - t).toBeLessThan(1000);
+  });
+});

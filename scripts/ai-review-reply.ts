@@ -8,6 +8,9 @@
  * PR URL for this repo and PR, as a PR page link shows it: #4449, #4607):
  *   rungate ai-review-reply --repo owner/name --pr <n> --list [--all]
  *   rungate ai-review-reply --repo owner/name (--pr <n> | --since <YYYY-MM-DD>) --sync-notes
+ *   rungate ai-review-reply --repo owner/name --pr <n> --resolve <id>   (#5007: an answered thread still open)
+ * (#5007) A reply that clears its thread then resolves it, unless it is `--again` or a keyed reply that leaves
+ * findings of the thread unnamed; a failed resolve prints `RESOLVE-FAILED <id>: <reason>` and exits REPLY_REFUSED.
  *   rungate ai-review-reply --repo owner/name --pr <n> --thread <id> \
  *     --word Fixed|Wrong|Intentional|Unimportant|Noted --reason "<text>" \
  *     [--population <N>,<M> --search "<text>"]    (#4792: when the finding names a defect at M of N sites;
@@ -256,8 +259,12 @@ function syncNotesMode(args: Extract<Args, { mode: "sync" }>): number {
 const POST_REPLY_MUTATION =
   "mutation($id:ID!,$body:String!){addPullRequestReviewThreadReply(input:{pullRequestReviewThreadId:$id,body:$body}){comment{id}}}";
 
+const RESOLVE_THREAD_MUTATION = "mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{id isResolved}}}";
+
 type Args =
   | { mode: "list"; repo: string; pr: number; all: boolean }
+  /** #5007: resolve one finding thread that is answered and still open. */
+  | { mode: "resolve"; repo: string; pr: number; thread: string }
   /** #4832: rebuild the notes list from merged PRs' Noted replies: one PR, or every PR with comments since a date. */
   | { mode: "sync"; repo: string; pr: number | null; since: string | null }
   | {
@@ -292,6 +299,7 @@ export function parseArgs(argv: string[]): Args {
   let key: string | null = null;
   let syncNotes = false;
   let since: string | null = null;
+  let resolve: string | null = null;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
     if (a === "--list") {
@@ -312,7 +320,8 @@ export function parseArgs(argv: string[]): Args {
     }
     const v = argv[++i];
     if (v === undefined) return { error: `${a} needs a value` };
-    if (a === "--repo") repo = v;
+    if (a === "--resolve") resolve = v;
+    else if (a === "--repo") repo = v;
     else if (a === "--pr") pr = v;
     else if (a === "--thread") thread = v;
     else if (a === "--word") word = v;
@@ -327,7 +336,7 @@ export function parseArgs(argv: string[]): Args {
   if (!/^[\w.-]+\/[\w.-]+$/.test(repo)) return { error: "--repo owner/name is required" };
   if (since !== null && !syncNotes) return { error: "--since goes with --sync-notes" };
   if (syncNotes) {
-    if (list || all || again || thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
+    if (list || all || again || resolve !== null || thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
       return { error: "--sync-notes takes only --repo and one of --pr or --since: one thing per call" };
     }
     if ((pr === "") === (since === null)) return { error: "--sync-notes needs exactly one of --pr <n> or --since <YYYY-MM-DD>" };
@@ -342,6 +351,12 @@ export function parseArgs(argv: string[]): Args {
   const n = Number.parseInt(pr, 10);
   if (!Number.isSafeInteger(n) || n < 1 || String(n) !== pr) return { error: `--pr needs a number, got ${JSON.stringify(pr)}` };
 
+  if (resolve !== null) {
+    if (list || all || again || thread !== "" || word !== null || reason !== null || population !== null || search !== null || split !== null || key !== null) {
+      return { error: "--resolve takes only --repo, --pr and the thread: one thing per call" };
+    }
+    return { mode: "resolve", repo, pr: n, thread: resolve };
+  }
   if (all && !list) return { error: "--all goes with --list: it lists every finding thread, resolved ones too" };
   if (list) {
     if (again) return { error: "--again goes with --thread, not --list: one thing per call" };
@@ -426,6 +441,50 @@ function refuse(message: string): number {
   return REPLY_REFUSED;
 }
 
+/**
+ * #5007: main requires conversation resolution, so a finding thread that stays open after its answer holds an armed
+ * green PR until a hand click. The reply is already posted when this runs: a failed resolve leaves it posted, prints
+ * `RESOLVE-FAILED <thread id>: <reason>` and refuses, so the caller sees the block instead of an all-clear.
+ */
+function resolveThread(thread: string): number {
+  const res = gh(["api", "graphql", "-f", `query=${RESOLVE_THREAD_MUTATION}`, "-f", `id=${thread}`]);
+  if (res.status !== 0) {
+    console.error(`RESOLVE-FAILED ${thread}: ${(res.stderr ?? "").trim() || `gh exited ${res.status}`}`);
+    return REPLY_REFUSED;
+  }
+  console.log(`ai-review-reply: resolved ${thread}.`);
+  return 0;
+}
+
+/** #5007: the command `--list` prints for a thread that is answered and still open. */
+function resolveCommand(args: { repo: string; pr: number }, thread: string): string {
+  return `  rungate ai-review-reply --repo ${args.repo} --pr ${args.pr} --resolve ${thread}`;
+}
+
+/** #5007: `--resolve <thread>`: resolve a finding thread that owes no reply and is still open. */
+function resolveMode(args: Extract<Args, { mode: "resolve" }>): number {
+  const read = readThreads(args.repo, args.pr);
+  if (!("threads" in read)) return refuse(`review threads not read: ${read.reason}`);
+  const id = resolveThreadId(args.thread, read.threads);
+  // The reader `--list` uses, so a thread the commit that removed its cited line answered reads as it does there.
+  const headSha = gh(["api", `repos/${args.repo}/pulls/${args.pr}`, "--jq", ".head.sha"]);
+  const sha = headSha.stdout.trim();
+  const citedText = headSha.status === 0 && /^[0-9a-f]{40}$/.test(sha) ? citedTextReader(args.repo, args.pr, sha) : undefined;
+  const reading = findingThreadStates(read.threads, citedText);
+  if (reading.status === "UNMEASURED") return refuse(`thread states not read: ${reading.reason}`);
+  const entry = reading.entries.find(e => e.thread.id === id);
+  if (entry === undefined) {
+    return refuse(
+      read.threads.some(t => t.id === id)
+        ? `thread ${id} is not a finding thread, so nothing is resolved`
+        : `no thread ${id} on ${args.repo}#${args.pr}. List the threads: rungate ai-review-reply --list`,
+    );
+  }
+  if (entry.state === "owes") return refuse(`thread ${id} still owes a reply, so it is not resolved: answer it first (rungate ai-review-reply --thread ${id} --word <Word> --reason "<why>")`);
+  if (entry.state === "resolved") return refuse(`thread ${id} is already resolved`);
+  return resolveThread(id);
+}
+
 /** #4542: a thread read that failed on an uncovered head names why the threads were not read, then the uncovered line. */
 function refuseThreads(uncovered: string | null, threadReason: string): number {
   if (uncovered === null) return refuse(threadReason);
@@ -492,6 +551,8 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
   const choices = choicesReader(args);
   for (const e of open) {
     console.log(e.line);
+    // #5007: an answered thread that is still open blocks the merge until resolved: print the command that does it.
+    if (e.state === "resolve" && e.thread.id) console.log(resolveCommand(args, e.thread.id));
     for (const line of choices(e.thread.id ?? null)) console.log(line);
   }
   // #4792: the count says how many threads owe a reply, the number `ai-review-answered` gives, and how many
@@ -954,15 +1015,18 @@ function splitMode(given: Extract<Args, { mode: "reply" }> & { split: number }):
     if (demoted.length === 0) {
       return refuse("reply posted, but the split gate demotes no key on this shared thread here: the review run's verifier group decides in CI, and a key it does not confirm keeps blocking");
     }
-    return 0;
+    // #5007: resolved only when the one reply split every finding of the thread; a key that still blocks keeps it open.
+    // (`--key` narrows `targets` to one finding, so a keyed reply never reaches this branch.)
+    return demoted.length === targets.length ? resolveThread(args.thread) : 0;
   }
   const after = gateOver(reread.threads);
   if (!after.demote) return refuse(`reply posted, but the split gate does not demote on the re-read: ${after.reason}`);
   console.log(`ai-review-reply: split reply posted on ${args.thread}; split gate demote: true: ${after.reason}`);
   if (digest !== undefined && keys.length > 1) {
     console.log(`  finding ${digest} is demoted; the thread's other ${keys.length - 1} finding(s) keep blocking until a reply names them too`);
+    return 0;
   }
-  return 0;
+  return resolveThread(args.thread);
 }
 
 /**
@@ -1045,6 +1109,7 @@ export function main(argv: string[]): number {
 
   if (parsed.mode === "list") return listMode(parsed);
   if (parsed.mode === "sync") return syncNotesMode(parsed);
+  if (parsed.mode === "resolve") return resolveMode(parsed);
   if (parsed.split !== null) return splitMode(parsed as Extract<Args, { mode: "reply" }> & { split: number });
 
   const foreign = foreignThreadUrl(parsed.thread, parsed.repo, parsed.pr);
@@ -1139,7 +1204,9 @@ export function main(argv: string[]): number {
         "`--sync-notes` puts the line on the list from the merged PR's reply.",
     );
   }
-  return 0;
+  // #5007: the thread no longer owes, and its reply opens with a word that ends it, so resolve it. A keyed reply that left
+  // findings of the thread unnamed (#4866) leaves it open: those findings still owe.
+  return partial === null ? resolveThread(args.thread) : 0;
 }
 
 if (import.meta.main) process.exit(main(process.argv.slice(2)));

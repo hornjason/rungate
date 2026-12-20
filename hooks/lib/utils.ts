@@ -1625,32 +1625,75 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): bool
 }
 
 /**
- * #4871: whether `s` is a print (`echo`, `printf`, `print`) or a search (`grep`, `rg`) whose literal words hold, between them, every letter of `gh issue close`
- * (the letters `ghissueclose`, each as often as the phrase has it): `printf 'gh issue c%se 5' los` and `printf '%s %s' gh issue close`
- * do, `printf '%s\n' 'title text'` does not. Text an expansion supplies is not read (`echo "exit $?"`), as before. A search is read by
- * its pattern and operands (`grep 'gh issue close' t > Taskfile.yml`: its matches come from them); any other statement answers false.
+ * #4871: whether `s` is a print (`echo`, `printf`, `print`) or a search (`grep`, `rg`) whose literal pieces can be put in some order that
+ * holds `gh issue close` in sequence: `printf 'gh issue c%se 5' los` and `printf '%s %s' gh issue close` do, `printf '%s\n' 'title text'` does not.
+ * #5017: the pieces are a format's literal runs between its directives and each argument. Their letters as a bag were the first reading, and
+ * any note of twenty words holds the letters of a close (`printf '%s\t%s\n' 'Not filed yet: the card' 'filed as rungate'`), so a data print read as one.
+ * Text an expansion supplies is not read (`echo "exit $?"`), as before. A search is read by its pattern and operands (`grep 'gh issue close' t >
+ * Taskfile.yml`: its matches come from them); any other statement answers false.
  */
 function printCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
-  return spellsClose(printLetters(s, ctx));
+  return spellsClose(printPieces(s, ctx));
 }
 
-/** The literal letters (lower case) of the words `s` prints or searches for, or null when `s` is neither. */
-function printLetters(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string | null {
+/** The literal pieces (lower case) the words `s` prints or searches for are made of, or null when `s` is neither. */
+function printPieces(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string[] | null {
   const { words, head, at } = ctx.read(s);
   if (!head || head.meta || head.quoted || !/^(?:echo|printf|print|grep|egrep|fgrep|rg)$/.test(head.text)) return null;
-  return withoutRedirects(words.slice(at + 1)).map(w => w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ")).join("").toLowerCase();
+  const isPrintf = /^(?:printf|print)$/.test(head.text);
+  const rest = withoutRedirects(words.slice(at + 1));
+  // The format is the first word that is no option (`-v name` takes the word after it): a directive in it (`%s`, `%-5.2s`, `%%`) is where an argument goes in, so its literal runs are pieces of their own.
+  let format = -1;
+  for (let k = 0; isPrintf && k < rest.length; k++) {
+    if (rest[k].text === "-v") { k++; continue; }
+    if (!rest[k].text.startsWith("-")) { format = k; break; }
+  }
+  return rest.flatMap((w, k) => {
+    const text = w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ").toLowerCase();
+    return k === format ? text.split(/%[-+ #0-9.*]*[a-z%]/) : [text];
+  });
 }
 
-function spellsClose(letters: string | null): boolean {
-  if (letters === null) return false;
-  const need: Record<string, number> = {};
-  for (const c of "ghissueclose") need[c] = (need[c] ?? 0) + 1;
-  return Object.entries(need).every(([c, n]) => letters.split(c).length - 1 >= n);
+const CLOSE_LETTERS = "ghissueclose";
+
+/**
+ * Whether the pieces, in some order, hold `ghissueclose` as one unbroken run, which is what a splice needs: a piece continues the phrase only by
+ * text that is the next stretch of it (blanks and the printf escapes `\t`, `\n` aside), so a note whose words merely hold the letters in order
+ * holds nothing. The first piece may carry anything before its end of the phrase's start, and the piece that finishes it anything after. Pieces that
+ * continue the phrase from no position are left out; the rest are tried by a walk over subsets, with what each advances from each position
+ * tabulated once; more than twelve of them are read as spelling it: a refusal, never a pass.
+ */
+function spellsClose(pieces: string[] | null): boolean {
+  if (pieces === null) return false;
+  const n = CLOSE_LETTERS.length;
+  const compact = pieces.map(p => p.replace(/\\[abfnrtv]/g, "").replace(/\\(?=[a-z])/g, "").replace(/\s+/g, "")).filter(p => p !== "");
+  // The position a piece reaches from position k, or k when it continues the phrase from there by no text of its own.
+  const reach = (p: string, k: number): number => {
+    if (k === 0) {
+      if (p.includes(CLOSE_LETTERS)) return n;
+      for (let m = Math.min(n - 1, p.length); m >= 1; m--) if (p.endsWith(CLOSE_LETTERS.slice(0, m))) return m;
+      return 0;
+    }
+    let m = 0;
+    while (m < p.length && k + m < n && p[m] === CLOSE_LETTERS[k + m]) m++;
+    return m === p.length || k + m === n ? k + m : k;
+  };
+  const parts = compact.filter(p => Array.from({ length: n }, (_, k) => reach(p, k)).some((r, k) => r > k));
+  if (parts.length > 12) return true;
+  const advance = parts.map(p => Array.from({ length: n }, (_, k) => reach(p, k)));
+  const best = new Array<number>(1 << parts.length).fill(0);
+  for (let mask = 1; mask < best.length; mask++) {
+    for (let i = 0; i < parts.length; i++) {
+      if (mask & (1 << i)) best[mask] = Math.max(best[mask], advance[i][best[mask & ~(1 << i)]]);
+    }
+    if (best[mask] === n) return true;
+  }
+  return false;
 }
 
 /** #4987: whether the prints that write a file, `s` among them, could spell a close between them (`echo gh issue > a; echo close 1 > b; bash run.sh a b`). */
 function printsCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): boolean {
-  return spellsClose(ctx.all.filter(o => o === s || /[<>]/.test(o.bare)).map(o => printLetters(o, ctx) ?? "").join(""));
+  return spellsClose(ctx.all.filter(o => o === s || /[<>]/.test(o.bare)).flatMap(o => printPieces(o, ctx) ?? []));
 }
 
 /** A file name a tool reads without being told (`make` reads Makefile, a shell its rc file, `bun test` a `*.test.ts`). */

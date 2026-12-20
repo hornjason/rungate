@@ -34,7 +34,7 @@ import {
 } from "../lib/issue-repair";
 import type { PlacingFamily } from "../lib/issue-repair";
 import { REFUSAL_EXIT, issueTitleMap, main as planIssuesMain } from "../scripts/plan-issues";
-import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER } from "../lib/issue-decomposition";
+import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, declaresADecomposition, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { WORKFLOW_BOT_LOGIN } from "../lib/github";
 import type { DecomposeGitHub, IssueState, PlaceGitHub, PlanIssuesGitHub } from "../scripts/plan-issues";
 
@@ -1454,6 +1454,109 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
       expect(r.out).not.toContain("nothing to decompose");
       expect(r.code).toBe(1);
     }
+  });
+
+  // #4991 (serves SC-2738; does not complete it): a non-bare level-1 `# Decomposition: ...` heading is a section,
+  // and both heading readers read a level-1 heading and a frontmatter block alike.
+  const NOT_CRITERION_FIRST = ["| ID | Outcome | Files |", "|---|---|---|", "| SC-1 | add the login route | lib/login.ts |", ""];
+  test("#4991: a non-bare `# Decomposition: ...` heading over a non-Criterion-first plan table reads UNMEASURED (exit 1)", async () => {
+    for (const head of [["# Decomposition: the plan", ""], ["# 4. Decomposition of the service", ""], ["Decomposition: the plan", "====================", ""]]) {
+      const r = await run(["---", "status: accepted", "---", "", ...head, ...NOT_CRITERION_FIRST].join("\n"), ["--dry-run"]);
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.out).not.toContain("nothing to decompose");
+      expect(r.code).toBe(1);
+    }
+  });
+
+  test("#4991: unreadablePlanHeader refuses any table under a non-bare level-1 Decomposition heading", () => {
+    // Only the section reading refuses this table: it is plan-shaped for nobody (`Option | Cost`).
+    for (const head of ["# Decomposition: the plan", "# 4. Decomposition of the service", "Decomposition: the plan\n====================="]) {
+      const adr = ["", head, "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+      expect(unreadablePlanHeader(adr)).toBe("| Option | Cost |");
+      expect(declaresADecomposition(adr)).toBe(true);
+    }
+  });
+
+  // #4998 (serves SC-2738; does not complete it): a non-bare level-1 title's section ends at the next ATX or
+  // setext heading of any level, so a non-plan table under a later `##` heading is not refused. A bold-only
+  // label has no level, so it never closes the title's section (fails closed); the bare word keeps the whole document.
+  test("#4998: a non-bare level-1 Decomposition title's section ends at the next heading, so a `## Options` table is no plan", () => {
+    const under = (head: string) => ["", head, "", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+    for (const head of ["# Decomposition: the plan", "# Decomposition-based routing", "# 4. Decomposition of the service", "Decomposition: the plan\n====================="]) {
+      expect(unreadablePlanHeader(under(head))).toBeNull();
+      expect(declaresADecomposition(under(head))).toBe(false);
+    }
+    expect(unreadablePlanHeader(under("# ADR-050: Service decomposition"))).toBeNull();
+    // The bare word is a section to the end of the document.
+    expect(unreadablePlanHeader(under("# Decomposition"))).toBe("| Option | Cost |");
+  });
+
+  test("#4998: every heading style closes a title's section alike: ATX at any level, setext at either", () => {
+    const table = ["", "| Option | Cost |", "|---|---|", "| a | 1 |", ""];
+    for (const closer of [["## Options"], ["### Options"], ["# Options"], ["Options", "-------"], ["Options", "======="]]) {
+      const adr = ["# Decomposition: the plan", "", ...closer, ...table].join("\n");
+      expect(unreadablePlanHeader(adr)).toBeNull();
+    }
+    // And the table straight under the title, before any heading, is still refused.
+    expect(unreadablePlanHeader(["# Decomposition: the plan", ...table].join("\n"))).toBe("| Option | Cost |");
+  });
+
+  test("#4998: a bold-only label below the title never closes its section, and a plan-shaped table under it is still refused", () => {
+    const plan = ["", "| ID | Outcome | Files |", "|---|---|---|", "| SC-1 | add the login route | lib/login.ts |", ""];
+    for (const label of ["**Steps**", "**Decomposition plan**", "__Steps__"]) {
+      expect(unreadablePlanHeader(["# Decomposition: the plan", "", label, ...plan].join("\n"))).toBe("| ID | Outcome | Files |");
+    }
+    // A closing heading and then a bold label naming the word opens a section again.
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Options", "", "**Decomposition**", ...plan].join("\n"))).toBe("| ID | Outcome | Files |");
+    // A closing heading and then a bold label that does not name it: the table is no plan.
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Options", "", "**Costs**", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n"))).toBeNull();
+  });
+
+  test("#4998: a closed title section still refuses a Criterion-first plan-shaped table, and a Decomposition heading opens its own section", () => {
+    const criterion = ["", "| Criterion | Outcome |", "|---|---|", "| SC-1 | it works |", ""];
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Options", ...criterion].join("\n"))).toBe("| Criterion | Outcome |");
+    const plain = ["", "| Option | Cost |", "|---|---|", "| a | 1 |", ""];
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Options", "", "## Decomposition", ...plain].join("\n"))).toBe("| Option | Cost |");
+    // A `## Decomposition` heading inside the title's section runs by its own level: a `###` beneath it stays inside.
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Decomposition", "", "### Details", ...plain].join("\n"))).toBe("| Option | Cost |");
+    // The title's section already closed; a later `## Decomposition` section then ends at the next `##`.
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Decomposition", "", "## Options", ...plain].join("\n"))).toBeNull();
+  });
+
+  test("#4991: a non-bare level-1 Decomposition title with no table plans nothing: declaresADecomposition is false (ai-review round 2)", () => {
+    // No table, so only the heading reader could say true, and a title that merely opens on the word is not a plan.
+    for (const head of ["# Decomposition: the plan", "# 4. Decomposition of the service", "Decomposition: the plan\n====================="]) {
+      const adr = ["", head, "", "some prose", ""].join("\n");
+      expect(unreadablePlanHeader(adr)).toBeNull();
+      expect(declaresADecomposition(adr)).toBe(false);
+    }
+  });
+
+  test("#4991: a bare level-1 heading keeps its whole-document reach beside a non-bare title, in either order", () => {
+    const tail = ["", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""];
+    for (const heads of [["# Decomposition", "", "# Decomposition: the plan"], ["# Decomposition: the plan", "", "# Decomposition"], ["# Decomposition", "", "# Decomposition: notes"]]) {
+      expect(unreadablePlanHeader([...heads, ...tail].join("\n"))).toBe("| Option | Cost |");
+    }
+  });
+
+  test("#4991: a level-1 title that merely ends in decomposition is still no section", () => {
+    const adr = ["# ADR-050: Service decomposition", "", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+    expect(unreadablePlanHeader(adr)).toBeNull();
+    expect(declaresADecomposition(adr)).toBe(false);
+  });
+
+  test("#4991: both readers read a level-1 heading alike", () => {
+    for (const head of ["# Decomposition", "# Decomposition: the plan", "# 4. Decomposition plan", "# ADR-050: Service decomposition", "## Service decomposition"]) {
+      const body = ["", head, "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+      // Over a non-plan table, `unreadablePlanHeader` refuses exactly when the heading is a section; so must `declaresADecomposition`.
+      expect(declaresADecomposition(body)).toBe(unreadablePlanHeader(body) !== null);
+    }
+  });
+
+  test("#4991: a frontmatter title naming decomposition with no later H1 reads alike in both readers", () => {
+    const adr = ["---", "status: accepted", "title: Plan decomposition", "---", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""].join("\n");
+    expect(unreadablePlanHeader(adr)).toBeNull();
+    expect(declaresADecomposition(adr)).toBe(false);
   });
 
   test("a Criterion table with no Outcome or Files column is still refused, not skipped (round 1)", async () => {

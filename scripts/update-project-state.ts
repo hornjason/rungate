@@ -19,7 +19,10 @@ const RENDERED_SESSIONS = 3;
 import {
   PROJECT_STATE_ZONE,
   SESSION_PLACEHOLDER,
+  GENERATED_ITEM_LABELS,
   boundedPriorities,
+  hasGeneratedNarrative,
+  generatedItemLabel,
   issueNumber,
   missingStateVerdict,
   projectStateDay,
@@ -211,6 +214,62 @@ function countViolations(state: ProjectState): string[] {
       }
     }
   }
+  return out;
+}
+
+/**
+ * #5000: what a hand-written narrative item may not state, because a generated
+ * item holds it: a release run's id, a clock time, a CI first-attempt or re-run
+ * claim, and a PR count (read from `COUNTED_LISTS`' own grammar). One const
+ * each, so a test can mutate the one and watch its refusal stop.
+ */
+const RUN_ID_CLAIM = /\/actions\/runs\/\d+|\bruns?\s+(?:id\s+)?#?\d{5,}\b|\b\d{9,}\b/i;
+const CLOCK_TIME_CLAIM = /(?<![\w.:])\d{1,2}:\d{2}(?![\d:])/;
+const CI_WORD = "(?:CI|checks?|tests?|jobs?|workflows?)";
+const RERUN_WORD = "re-?(?:ran|runs?)";
+const RETRY_WORD = "(?:retr(?:y|ied|ies)|flak(?:y|e|es))";
+const FIRST_ATTEMPT_CLAIM = new RegExp(`first[- ](?:attempt|try)|(?:passed|green)\\s+first\\b|first\\s+(?:run|pass)\\b|\\battempt\\s+\\d|\\b${CI_WORD}\\b[^.]*\\b${RERUN_WORD}\\b|\\b${RERUN_WORD}\\b[^.]*\\b${CI_WORD}\\b|\\b${CI_WORD}\\b[^.]*\\b${RETRY_WORD}\\b|\\b${RETRY_WORD}\\b[^.]*\\b${CI_WORD}\\b`, "i");
+
+/** The claims each generated item states itself, so `--check` does not refuse the writer. */
+const OWN_CLAIMS: Record<string, ReadonlySet<string>> = {
+  [GENERATED_ITEM_LABELS.merged]: new Set(["clock", "prCount"]),
+  [GENERATED_ITEM_LABELS.firstMerge]: new Set(["clock", "prCount"]),
+  [GENERATED_ITEM_LABELS.prCount]: new Set(["prCount"]),
+  [GENERATED_ITEM_LABELS.mergeTimes]: new Set(["clock"]),
+  [GENERATED_ITEM_LABELS.releases]: new Set(["runId", "clock"]),
+  [GENERATED_ITEM_LABELS.ci]: new Set(["ci", "runId"]),
+};
+
+/**
+ * #5000: why a hand-written item of the current session is not a theme. Held
+ * only for an entry made by a writer that generates those facts
+ * (`hasGeneratedNarrative`); an older entry is history. Each reason names the
+ * generated item to read the fact from.
+ */
+function narrativeViolations(state: ProjectState): string[] {
+  const s = state.session;
+  if (!s) return [];
+  const out: string[] = [];
+  state.sessions.forEach((entry, i) => {
+    if (readSession(entry).number !== s.number || !hasGeneratedNarrative(entry.items)) return;
+    entry.items.forEach((item, j) => {
+      // A generated item holds its own facts; every other claim in it is still refused, so an item that only opens with a label is no exemption.
+      // Only the first item with a label is the writer's; a second one with the same label is hand-written and is checked like any other.
+      const label = generatedItemLabel(item);
+      const own = label !== null && entry.items.findIndex(x => generatedItemLabel(x) === label) === j ? label : null;
+      const where = `sessions[${i}].items[${j}]`;
+      const prCount = COUNTED_LISTS.find(l => l.key === "prs_merged")!.said.map(re => item.match(re)).find(m => m !== null);
+      const stated: [claim: string, match: string | undefined, from: string][] = [
+        ["a run id", own !== null && OWN_CLAIMS[own]?.has("runId") ? undefined : item.match(RUN_ID_CLAIM)?.[0], GENERATED_ITEM_LABELS.releases],
+        ["a PR count", own !== null && OWN_CLAIMS[own]?.has("prCount") ? undefined : prCount?.[0], GENERATED_ITEM_LABELS.prCount],
+        ["a clock time", own !== null && OWN_CLAIMS[own]?.has("clock") ? undefined : item.match(CLOCK_TIME_CLAIM)?.[0], GENERATED_ITEM_LABELS.mergeTimes],
+        ["a CI first-attempt claim", own !== null && OWN_CLAIMS[own]?.has("ci") ? undefined : item.match(FIRST_ATTEMPT_CLAIM)?.[0], GENERATED_ITEM_LABELS.ci],
+      ];
+      for (const [claim, match, from] of stated) {
+        if (match !== undefined) out.push(`${where} states ${claim} (${JSON.stringify(match)}): a narrative item is a theme, and the ${from} item holds that fact, read from git and GitHub`);
+      }
+    });
+  });
   return out;
 }
 
@@ -504,10 +563,10 @@ function bothZones(at: Date): string {
  * #4797: it also returns the PR's `mergedAt` (GitHub's merge time, from the same
  * read), null when GitHub gave none or one that is no ISO time.
  */
-function prClosedIssues(pr: number): { issues: number[]; mergedAt: Date | null } | string {
-  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "url,closingIssuesReferences,mergedAt"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
+function prClosedIssues(pr: number): { issues: number[]; mergedAt: Date | null; headSha: string | null } | string {
+  const r = spawnSync("gh", ["pr", "view", String(pr), "--json", "url,closingIssuesReferences,mergedAt,headRefOid"], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
   if (r.status !== 0 || r.error) return `gh could not say which issues PR #${pr} closed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`;
-  let read: { url?: unknown; closingIssuesReferences?: unknown; mergedAt?: unknown };
+  let read: { url?: unknown; closingIssuesReferences?: unknown; mergedAt?: unknown; headRefOid?: unknown };
   try { read = JSON.parse(r.stdout); } catch { return `gh answered for PR #${pr} in no JSON`; }
   if (typeof read.url !== "string" || !Array.isArray(read.closingIssuesReferences)) return `gh's answer for PR #${pr} has no url or closingIssuesReferences`;
   const repoUrl = read.url.replace(/\/pull\/\d+$/, "");
@@ -518,7 +577,9 @@ function prClosedIssues(pr: number): { issues: number[]; mergedAt: Date | null }
   }
   // #4797: GitHub's own merge time, from the same read. A missing or unparseable one is null, never the commit's date.
   const at = typeof read.mergedAt === "string" && /^\d{4}-\d\d-\d\dT/.test(read.mergedAt) ? new Date(read.mergedAt) : null;
-  return { issues, mergedAt: at !== null && !Number.isNaN(at.getTime()) ? at : null };
+  // #5000: the PR's final head commit, which CI's first-attempt result is read from.
+  const headSha = typeof read.headRefOid === "string" && /^[0-9a-f]{7,64}$/.test(read.headRefOid) ? read.headRefOid : null;
+  return { issues, mergedAt: at !== null && !Number.isNaN(at.getTime()) ? at : null, headSha };
 }
 
 /**
@@ -545,6 +606,81 @@ function prTitle(pr: number): string {
     if (r.status === 0 && typeof title === "string" && title.trim() !== "") return title.trim();
   } catch { /* fall through */ }
   return "(title unread)";
+}
+
+/** #5000: generated facts GitHub could not give, named in the command's output; each is written into its item as unread. */
+const newSessionUnreadFacts: string[] = [];
+
+/**
+ * #5000: the `gh run list` answer as a list of objects, or why it could not be
+ * read, as a string. An answer in no known shape is unread, never an empty list.
+ */
+function ghRunList(args: string[]): Record<string, unknown>[] | string {
+  const r = spawnSync("gh", ["run", "list", ...args], { cwd: ROOT, encoding: "utf-8", maxBuffer: 16 * 1024 * 1024 });
+  if (r.status !== 0 || r.error) return `gh run list failed: ${(r.stderr ?? "").trim() || r.error?.message || `exit ${r.status}`}`;
+  try {
+    const list = JSON.parse(r.stdout);
+    if (Array.isArray(list) && list.every(x => x !== null && typeof x === "object")) return list as Record<string, unknown>[];
+  } catch { /* fall through */ }
+  return "gh run list answered in no list of runs";
+}
+
+/**
+ * #5000: the `release.yml` runs created since the previous session's base
+ * commit, oldest first, each with the tag it ran for (the version it
+ * published), its run id and its conclusion; or why they could not be read.
+ * An empty list that GitHub gave is "no release.yml run", a failed read is
+ * unread: the two are never the same sentence.
+ */
+function releaseRunsItem(baseSha: string): string {
+  const label = GENERATED_ITEM_LABELS.releases;
+  const unread = (why: string): string => {
+    newSessionUnreadFacts.push("release runs");
+    return `${label} the release.yml runs in this session's span could not be read from GitHub, so they are unread (${why.replace(/\s+/g, " ")}).`;
+  };
+  const since = git("log", "-1", "--format=%cI", baseSha);
+  const start = new Date(since.stdout.trim());
+  if (since.status !== 0 || Number.isNaN(start.getTime())) return unread(`the date of the base commit ${baseSha.slice(0, 8)} is unread`);
+  const list = ghRunList(["--workflow", "release.yml", "--limit", "100", "--json", "databaseId,headBranch,conclusion,createdAt"]);
+  if (typeof list === "string") return unread(list);
+  const runs: { id: number; ref: string; conclusion: string; at: Date }[] = [];
+  for (const x of list) {
+    const at = typeof x.createdAt === "string" ? new Date(x.createdAt) : new Date(NaN);
+    if (typeof x.databaseId !== "number" || typeof x.headBranch !== "string" || Number.isNaN(at.getTime())) return unread("a run in the answer has no id, ref or time");
+    if (at >= start) runs.push({ id: x.databaseId, ref: x.headBranch, conclusion: typeof x.conclusion === "string" && x.conclusion !== "" ? x.conclusion : "not finished", at });
+  }
+  if (runs.length === 0) return `${label} no release.yml run was created since the base commit ${baseSha.slice(0, 8)} (${start.toISOString().slice(0, 16)}Z).`;
+  runs.sort((a, b) => a.at.getTime() - b.at.getTime());
+  return `${label} release.yml runs created since the base commit ${baseSha.slice(0, 8)}, oldest first: ` +
+    `${runs.map(r => `tag ${r.ref} run ${r.id} ${r.conclusion} at ${bothZones(r.at)}`).join("; ")}.`;
+}
+
+/**
+ * #5000: PR `pr`'s CI result on its final head commit: passed first time, or
+ * re-run N times (the runs' attempts beyond the first, summed), or not green.
+ * A head commit or a run list GitHub did not give is unread.
+ */
+function ciFirstAttempt(pr: number, sha: string | null): string {
+  const unread = (why: string): string => {
+    newSessionUnreadFacts.push(`CI first attempt of #${pr}`);
+    return `#${pr} unread (${why.replace(/\s+/g, " ")})`;
+  };
+  if (sha === null) return unread("GitHub gave no head commit");
+  const list = ghRunList(["--commit", sha, "--limit", "100", "--json", "attempt,conclusion,workflowName"]);
+  if (typeof list === "string") return unread(list);
+  if (list.length === 0) return unread(`no workflow run on its head commit ${sha.slice(0, 8)}`);
+  let reruns = 0;
+  const rerunNames: string[] = [];
+  const notGreen: string[] = [];
+  for (const x of list) {
+    if (typeof x.attempt !== "number" || x.attempt < 1 || typeof x.workflowName !== "string") return unread("a run in the answer has no attempt or workflow name");
+    if (x.attempt > 1) { reruns += x.attempt - 1; rerunNames.push(`${x.workflowName} ran ${x.attempt} times`); }
+    const c = typeof x.conclusion === "string" ? x.conclusion : "";
+    if (!["success", "skipped", "neutral"].includes(c)) notGreen.push(`${x.workflowName} ${c === "" ? "not finished" : c}`);
+  }
+  const reran = reruns === 0 ? "" : `re-run ${reruns} time${reruns === 1 ? "" : "s"} (${rerunNames.join(", ")})`;
+  if (notGreen.length > 0) return `#${pr} not green on its head commit ${sha.slice(0, 8)}: ${notGreen.join(", ")}${reran === "" ? "" : `; ${reran}`}`;
+  return reruns === 0 ? `#${pr} passed first time on its final head commit` : `#${pr} ${reran}, then passed`;
 }
 
 /** #4276: what `startNewSession` reports to the command's output: merge-commit PRs with their titles, and commits it could not count. */
@@ -612,7 +748,7 @@ function startNewSession(state: ProjectState, today: string): string | null {
   newSessionLeftOut = commits.filter(c => c.pr === null).map(c => `${c.sha.slice(0, 8)} ${c.subject}`);
   // One entry per PR number: two first-parent commits ending "(#N)" must not write N twice into prs_merged.
   const seenPrs = new Set<number>();
-  const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number; at: Date | null })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
+  const merges = (commits.filter(c => c.pr !== null) as ((typeof commits)[number] & { pr: number; at: Date | null; headSha: string | null })[]).filter(c => !seenPrs.has(c.pr) && !!seenPrs.add(c.pr));
   if (merges.length === 0) return `no pull request merged on origin/main after ${prev.base.slice(0, 8)}, session ${prev.number}'s base`;
   // #4160: what GitHub records each PR closed, never a keyword read from a squash subject or commit list.
   const closed: number[] = [];
@@ -621,6 +757,7 @@ function startNewSession(state: ProjectState, today: string): string | null {
     const r = prClosedIssues(m.pr);
     if (typeof r === "string") return r;
     m.at = r.mergedAt;
+    m.headSha = r.headSha;
     if (r.mergedAt === null) newSessionUnread.push(`#${m.pr}`);
     for (const n of r.issues) {
       if (closed.includes(n) || seenIssues.has(n)) continue;
@@ -655,6 +792,12 @@ function startNewSession(state: ProjectState, today: string): string | null {
     `MERGED: every pull request in prs_merged, the first-parent commits on main after session ${prev.number}'s base (${prev.base.slice(0, 8)}), oldest first: ` +
       `${merges.map(c => `#${c.pr} ${time(c)}`).join("; ")}; ${merges.length} PR${merges.length === 1 ? "" : "s"}.`,
     `FIRST MERGE: ${firstClause}; ${lastClause}${unreadClause}.`,
+    // #5000: what a hand-written narrative restated, now read, so a reviewer has no typed count, time, run id or CI claim to re-check.
+    `${GENERATED_ITEM_LABELS.prCount} ${merges.length} PR${merges.length === 1 ? "" : "s"} merged: ${merges.map(c => `#${c.pr}`).join(", ")}.`,
+    `${GENERATED_ITEM_LABELS.mergeTimes} ${PROJECT_STATE_ZONE}, from GitHub's mergedAt: ` +
+      `${merges.map(c => `#${c.pr} ${c.at === null ? "(merge time unread)" : `${day({ at: c.at })} ${clockIn(c.at, MERGE_DAY_ZONE)}`}`).join("; ")}.`,
+    releaseRunsItem(prev.base),
+    `${GENERATED_ITEM_LABELS.ci} ${merges.map(c => ciFirstAttempt(c.pr, c.headSha)).join("; ")}.`,
   ];
   state.session = { number, date: today, summary: SESSION_PLACEHOLDER, suite: SESSION_PLACEHOLDER, issues_closed: closed, prs_merged: merges.map(c => c.pr) };
   state.sessions.unshift({ date: `${today} session ${number} (${SESSION_PLACEHOLDER})`, items });
@@ -778,6 +921,13 @@ if (CHECK) {
     console.error(`project-state: a session entry still holds the placeholder \`--new-session\` wrote. Nothing was written.`);
     process.exit(PROJECT_STATE_REFUSE_EXIT);
   }
+  // #5000: a hand-written item that states what a generated item carries is one more claim for a reviewer to re-check.
+  const narrativeProblems = narrativeViolations(parsed as ProjectState);
+  if (narrativeProblems.length > 0) {
+    for (const p of narrativeProblems) console.error(`project-state: ${p}`);
+    console.error(`project-state: a hand-written narrative item states a fact \`--new-session\` generates. Nothing was written.`);
+    process.exit(PROJECT_STATE_REFUSE_EXIT);
+  }
   const committed = readFileSync(STATE_MD, "utf-8");
   const rendered = render(parsed as ProjectState) + "\n";
   if (committed === rendered) {
@@ -816,6 +966,7 @@ if (NEW_SESSION) {
     `project-state: --new-session wrote session ${state.session?.number} (${state.session?.prs_merged?.length ?? 0} PRs, ${state.session?.issues_closed?.length ?? 0} issues closed). ` +
     `Write its heading's summary clause, summary, suite and narrative items: \`--check\` refuses while "${SESSION_PLACEHOLDER}" remains.` +
     (newSessionMergeCommits.length > 0 ? `\nproject-state: merged with a merge commit, read from the commit body or the PR title: ${newSessionMergeCommits.join("; ")}.` : "") +
+    (newSessionUnreadFacts.length > 0 ? `\nproject-state: GitHub could not give ${newSessionUnreadFacts.join(", ")}: written as unread in its generated item.` : "") +
     (newSessionUnread.length > 0 ? `\nproject-state: GitHub gave no mergedAt for ${newSessionUnread.join(", ")}: their merge time is written as unread.` : "") +
     (newSessionReopened.length > 0 ? `\nproject-state: reopened since the merge, so left out of issues_closed: ${newSessionReopened.join("; ")}.` : "") +
     (newSessionLeftOut.length > 0 ? `\nproject-state: ${newSessionLeftOut.length} first-parent commit(s) are neither "(#N)" nor "Merge pull request #N" and are left out of prs_merged: ${newSessionLeftOut.join("; ")}.` : "");
