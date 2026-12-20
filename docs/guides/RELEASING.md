@@ -291,7 +291,8 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    If currency reads SHORT, ask the helm for the DA session entry. Once it
 #    merges, the cut's base is that entry's merge commit, not main's tip, so a
 #    later merge can't turn the rehearsal red: set `BASE=<the entry's merge
-#    commit>` and restart at step 2 (#4999; #4992 cut from #4984's merge commit):
+#    commit>` and restart at step 2. (#4999: the 0.8.71 candidate, #4992, cut
+#    from #4984's merge commit.) The census below, for that cut:
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.
 
