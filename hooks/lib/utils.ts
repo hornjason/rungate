@@ -743,6 +743,7 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seen
 
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
+  src = withoutFormatTemplates(src);
   const commands = tokenizeShell(src, true) ?? [];
   const readDefs = definitionsAllowed(src, commands);
   const funcs = new Map([...(outer ?? []), ...(readDefs ? definedFunctions(commands) : [])]);
@@ -1309,6 +1310,60 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
 }
 
 /**
+ * Whether a statement's output goes nowhere a shell reads: no substitution, no input, no pipe into anything but a
+ * counter. `writes` says it also holds a `>` to a file other than /dev/null (the caller decides whether that file may be run).
+ * A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
+ * `2>/dev/null`, `2>&1` and `&>/dev/null` send the output nowhere a shell reads; a pipe into `head`, `wc` and the like only counts it.
+ */
+function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): { writes: boolean } | null {
+  const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ");
+  if (s.subst || s.pipeBefore || /</.test(bare)) return null;
+  // A `>` to a file is read like a print's: the file may only be read, never run (`grep x t > rows; bash mk.sh rows out`).
+  const writes = />/.test(bare);
+  if (writes && s.pipeAfter) return null;
+  for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
+    const next = ctx.all[n + 1];
+    const { words: nextWords, head: nextHead } = ctx.read(next);
+    // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
+    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return null;
+    // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
+    // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
+    if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return null;
+    if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return null;
+  }
+  return { writes };
+}
+
+/**
+ * #4983: a docker or podman `--format <t>` operand is a Go template the program prints, never a command. `podman ps
+ * --format '{{.Names}} {{.Status}}'` runs nothing, yet as a runner's multi-word argument it read as a command line of two
+ * expansion heads. Only the template operand is replaced (by one word with no space); every other argument reads as before.
+ * Kept whole: a statement with a `run`, `exec` or `create` word (those hand later words to a container), any expansion
+ * in its other words, an output that reaches a shell or a file, or a `--format` the words do not account for.
+ */
+function withoutFormatTemplates(raw: string): string {
+  if (!/--format/.test(raw) || !/\b(?:docker|podman)\b/.test(raw)) return raw;
+  // A function or alias named like the program (`docker() { sh -c "$3"; }; docker ps --format '…'`) runs its arguments: nothing is a listing.
+  if (/\b(?:docker|podman)\s*\(|\bfunction\s+(?:docker|podman)\b|\balias\b/.test(raw)) return raw;
+  const TEMPLATE = /(?<=^|\s)--format(?:=|\s+)(?:'[^']*'|"[^"\\`$]*")/g;
+  return cutStatements(raw, (s, ctx) => {
+    const found = s.text.match(TEMPLATE);
+    if (!found) return false;
+    const out = outputStaysInert(s, ctx);
+    if (!out || out.writes) return false;
+    const replaced = s.text.replace(TEMPLATE, "--format=T");
+    const words = commandProper((tokenizeShell(replaced, true) ?? []).flat());
+    const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
+    const head = words[at];
+    if (!head || head.meta || head.quoted || !/^(?:docker|podman)$/.test(head.text)) return false;
+    if (words.some(w => w.meta || /^(?:run|exec|create|unshare|ssh|runlabel|play|kube|service)$/.test(w.text))) return false;
+    // Each `--format` the replacement took must be a word of its own, not text inside another quoted word.
+    if (words.filter(w => w.text === "--format=T").length !== found.length) return false;
+    return replaced;
+  });
+}
+
+/**
  * #4810: a `grep` reads; its quoted words are a pattern it matches, never a
  * command it runs. `grep -c 'gh issue close' f` closes nothing. The statement
  * is cut out of the line like an inert print is, and only when nothing hands it
@@ -1320,23 +1375,9 @@ function withoutSearches(raw: string): string {
   // A function or alias named like a search (`grep() { sh -c "$1"; }; grep 'gh issue close 5'`) runs its argument: nothing is a search.
   if (/\b(?:e|f)?grep\s*\(|\brg\s*\(|\bfunction\s+(?:(?:e|f)?grep|rg)\b|\balias\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    // A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
-    // `2>/dev/null`, `2>&1` and `&>/dev/null` send the matches nowhere a shell reads; a pipe into `head`, `wc` and the like only counts them.
-    const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ");
-    if (s.subst || s.pipeBefore || /</.test(bare)) return false;
-    // A `>` to a file is read like a print's: the file may only be read, never run (`grep x t > rows; bash mk.sh rows out`).
-    const writes = />/.test(bare);
-    if (writes && s.pipeAfter) return false;
-    for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
-      const next = ctx.all[n + 1];
-      const { words: nextWords, head: nextHead } = ctx.read(next);
-      // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
-      if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return false;
-      // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
-      // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
-      if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return false;
-      if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return false;
-    }
+    const out = outputStaysInert(s, ctx);
+    if (!out) return false;
+    const { writes } = out;
     const { words, head, at } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:grep|egrep|fgrep|rg)$/.test(head.text)) return false;
     // rg runs the command of `--pre` and of `--hostname-bin` (also with a value joined by `=` or an expansion).
@@ -1516,7 +1557,9 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
   // #4871: a print whose literal text holds the letters of `gh issue close` may build one, so a file it wrote and a script was handed
   // (`bash run.sh /tmp/d/x`), or a finder reads under a name no list holds (`Taskfile.yml`), is no data. A title print cannot spell one.
-  if (absolute && !foundByItself && !folderNamed && !printCouldSpellClose(s, ctx) && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
+  // #4987: a relative name is the same as an absolute one while no `cd`, `pushd` or `popd` of the line can move it (the loop above returned for a `cd` after the write).
+  const movesFolder = ctx.all.some(o => o !== s && /^(?:cd|pushd|popd)$/.test(ctx.read(o).head?.text ?? ""));
+  if ((absolute || !movesFolder) && !foundByItself && !folderNamed && !printsCouldSpellClose(s, ctx) && ctx.all.some(o => o !== s && names_in(ctx.read(o).words))) return true;
   // #4921: a print that cannot spell a close, beside a shell run on a literal script (`bash run.sh & echo started >> log`): no loop above found the
   // script naming the file, and a shell given a script reads that script, not the print, so the line holds no text a shell reads from it. A file a tool finds by itself (`~/.zshenv`, `Makefile`) keeps the print.
   const spells = foundByItself || printCouldSpellClose(s, ctx);
@@ -1552,12 +1595,26 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): bool
  * its pattern and operands (`grep 'gh issue close' t > Taskfile.yml`: its matches come from them); any other statement answers false.
  */
 function printCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
+  return spellsClose(printLetters(s, ctx));
+}
+
+/** The literal letters (lower case) of the words `s` prints or searches for, or null when `s` is neither. */
+function printLetters(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string | null {
   const { words, head, at } = ctx.read(s);
-  if (!head || head.meta || head.quoted || !/^(?:echo|printf|print|grep|egrep|fgrep|rg)$/.test(head.text)) return false;
-  const letters = withoutRedirects(words.slice(at + 1)).map(w => w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ")).join("").toLowerCase();
+  if (!head || head.meta || head.quoted || !/^(?:echo|printf|print|grep|egrep|fgrep|rg)$/.test(head.text)) return null;
+  return withoutRedirects(words.slice(at + 1)).map(w => w.text.replace(/\$(?:\{[^}]*\}|\([^)]*\)|[A-Za-z_]\w*|[?!#@*$-])/g, " ")).join("").toLowerCase();
+}
+
+function spellsClose(letters: string | null): boolean {
+  if (letters === null) return false;
   const need: Record<string, number> = {};
   for (const c of "ghissueclose") need[c] = (need[c] ?? 0) + 1;
   return Object.entries(need).every(([c, n]) => letters.split(c).length - 1 >= n);
+}
+
+/** #4987: whether the prints that write a file, `s` among them, could spell a close between them (`echo gh issue > a; echo close 1 > b; bash run.sh a b`). */
+function printsCouldSpellClose(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): boolean {
+  return spellsClose(ctx.all.filter(o => o === s || /[<>]/.test(o.bare)).map(o => printLetters(o, ctx) ?? "").join(""));
 }
 
 /** A file name a tool reads without being told (`make` reads Makefile, a shell its rc file, `bun test` a `*.test.ts`). */
@@ -1739,6 +1796,65 @@ function withoutDataArguments(raw: string): string {
   });
 }
 
+/** The last word of `text` when it is one whole quoted string: where it starts and ends, its quote and what the quotes hold. Null for any other last word. */
+function trailingQuoted(text: string): { start: number; end: number; quote: string; body: string } | null {
+  let q = "";
+  let wordStart = -1;
+  let simple = false;
+  let open = -1;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q === "'") { if (c === "'") q = ""; continue; }
+    if (q === '"') { if (c === "\\") i++; else if (c === '"') q = ""; continue; }
+    if (/\s/.test(c)) { wordStart = -1; simple = false; continue; }
+    if (wordStart < 0) { wordStart = i; simple = c === "'" || c === '"'; open = i; if (simple) q = c; continue; }
+    // Anything after the closing quote, or a backslash, makes the word a mixed one.
+    simple = false;
+    if (c === "\\") i++;
+    else if (c === "'" || c === '"') q = c;
+  }
+  if (q !== "" || !simple || wordStart < 0) return null;
+  const quote = text[open];
+  return { start: open, end: text.length, quote, body: text.slice(open + 1, text.length - 1) };
+}
+
+/**
+ * #4987: a script typed in the line is no text a print built. `bash -c '<literal>'`, `ssh host '<literal>'` and
+ * `limactl shell vm -- bash -c "<literal>"` run the words between their quotes, and what that script prints goes to
+ * the line's stdout (the statement has no pipe, redirect or substitution of its own). The literal is read on its own,
+ * unquoted once, and is emptied when it builds and runs no text itself: no `|` into a shell, no file written, no
+ * expansion the outer shell would make (a double-quoted literal holding an unescaped `$` or backtick keeps the line as it was).
+ * Only a literal that ends the statement is read: `bash -c 'x' arg` stays, as before.
+ */
+function withoutLiteralScripts(raw: string): string {
+  if (!/['"]/.test(raw)) return raw;
+  return cutStatements(raw, (s, ctx) => {
+    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
+    // A literal may read or run a file another statement wrote (`printf x > f; bash -c 'sh f'`): that use is found by reading the literal's words, so the literal stays when any other statement writes or pipes.
+    if (ctx.all.some(o => o !== s && (o.pipeBefore || o.pipeAfter || /[<>]/.test(o.bare)))) return false;
+    const lit = trailingQuoted(s.text.trimEnd());
+    if (!lit) return false;
+    const before = s.text.slice(0, lit.start).trim().split(/\s+/);
+    if (before.some(w => !/^[\w@.\/=:,+{}-]+$/.test(w))) return false;
+    const n = before.length;
+    const viaShell = n >= 2 && before[n - 1] === "-c" && SCRIPT_SHELLS.has(before[n - 2].split("/").pop() ?? "");
+    if (!viaShell && (before[0].split("/").pop() ?? "") !== "ssh") return false;
+    // ssh runs its operand through the remote shell: a literal that is no `<shell> -c` script of its own keeps the #4964 reading (`ssh h 'echo a b sh'` stays ambiguous).
+    if (!viaShell && !/\s-c\s/.test(lit.body)) return false;
+    let script = lit.body;
+    if (lit.quote === '"') {
+      // An unescaped `$` or backtick is an expansion the outer shell makes before the script runs.
+      for (let i = 0; i < script.length; i++) {
+        if (script[i] === "\\") i++;
+        else if (script[i] === "$" || script[i] === "`") return false;
+      }
+      script = script.replace(/\\(["\\$`])/g, "$1");
+    }
+    if (script === "" || /[<>|`]/.test(script) || runsBuiltText(script)) return false;
+    return s.text.slice(0, lit.start) + "''";
+  });
+}
+
 const TEXT_RUNNER_NAMED = new RegExp(TEXT_RUNNER.source.replace("(?:sh|", "(?<name>sh|"), "g");
 
 /**
@@ -1915,7 +2031,7 @@ function holdsRunner(raw: string, flat: string): boolean {
 }
 
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutDataArguments(withoutDataHeredocs(text)))));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(text))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;

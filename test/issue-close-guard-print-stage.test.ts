@@ -103,3 +103,51 @@ describe("#4945: a print fed to a runner stays ambiguous", () => {
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+/**
+ * #4987: two more shapes that close nothing and read ambiguous.
+ * (A) a print written to a file that a later script only receives as an argument: with an absolute name, that read none
+ *     already (#4871); a relative name stays a use the line may run, because a `cd` can move it, so it read ambiguous.
+ * (B) an echo inside a `bash -c` or ssh script typed in the line: the script is a literal, and what it prints goes to stdout.
+ */
+describe("#4987: a print into a data file, or inside a literal script, runs nothing", () => {
+  const TICK = `printf '%s\\t%s\\n' https://github.com/o/r/issues/5 '(prep, create, after: …)'`;
+  const LIMA = `ssh -o BatchMode=yes mini 'limactl shell gha -- bash -c "for n in 1 4 5; do echo \\"\\$n \\$(systemctl is-enabled u-\\$n)\\"; done; df -h /"'`;
+  test.each([
+    ["A1: the issue's line, an absolute file", `${TICK} > /tmp/x/ticks.tsv; bash ~/.rungate/coord/tmp/fttick.sh /tmp/x/ticks.tsv tick`],
+    ["A2: a relative file handed to a script by its path", `${TICK} > ticks.tsv; bash ~/.rungate/coord/tmp/fttick.sh ticks.tsv tick`],
+    ["A3: a relative file, on two lines", `${TICK} > ticks.tsv\nbash fttick.sh ticks.tsv tick`],
+    ["B1: an echo in an ssh script that holds a bash -c", LIMA],
+    ["B2: a single-quoted bash -c script", `bash -c 'echo hi; ls'`],
+    ["B3: a double-quoted sh -c script with no expansion", `sh -c "echo hi; ls"`],
+    ["B4: an ssh remote string that is a literal", `ssh mini 'echo hi; df -h /'`],
+    ["B5: a bash -c inside an ssh string", `ssh mini 'bash -c "echo hi; ls"'`],
+    ["B6: a bash -c run by another command", `limactl shell gha -- bash -c 'echo hi; uptime'`],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["A: two prints that spell a close between them, an absolute file each, handed to a script", `echo gh issue > /tmp/a; echo close 1 > /tmp/b; bash run.sh /tmp/a /tmp/b`],
+    ["A: a relative file the line then runs",`printf 'ls\\n' > r; bash r`],
+    ["A: a relative file the script run is passed, then run", `${TICK} > ticks.tsv; bash fttick.sh ticks.tsv tick; bash ticks.tsv`],
+    ["A: a relative file, then a cd and a run", `printf 'ls\\n' > r; cd d; bash r`],
+    ["A: a relative file a shell reads on stdin", `printf 'ls\\n' > r; bash < r`],
+    ["B: a literal that runs an absolute file the line printed", `printf '\\x67\\x68' > /tmp/f; bash t.sh /tmp/f; bash -c 'sh /tmp/f'`],
+    ["B: a literal that sources a relative file the line printed", `printf '\\x67\\x68' > f; bash t.sh f; bash -c '. f'`],
+    ["B: an ssh literal that runs a file the line printed", `printf '\\x67\\x68' > /tmp/f; ssh localhost 'sh /tmp/f'`],
+    ["B: a literal that evals a printed file", `printf '\\x67\\x68' > f; bash t.sh f; bash -c 'eval "$(cat f)"'`],
+    ["B: a literal that runs a file a print piped to tee", `printf '\\x67\\x68' | tee f; bash -c 'sh f'`],
+    ["B: a bash -c script built by a substitution", `bash -c "$(printf 'ls')"`],
+    ["B: a bash -c double-quoted script that expands a variable", `bash -c "echo hi; $c"`],
+    ["B: a script piped on into a shell", `bash -c 'echo ls' | sh`],
+    ["B: an ssh script that pipes its echo into a shell", `ssh mini 'echo ls | sh'`],
+    ["B: an ssh script that pipes its echo into a bash -c", `ssh mini 'bash -c "echo ls | bash"'`],
+    ["B: a script that writes a file the line runs", `bash -c 'echo ls > o.sh'; bash o.sh`],
+    ["B: a script that pipes its print to tee, then the file run", `bash -c 'echo ls | tee o.sh'; bash o.sh`],
+    ["B: a script fed by a pipe", `echo ls | bash -c 'read l; $l'`],
+    ["B: a script that eval-s a substitution of its own echo", `bash -c 'eval "$(echo ls)"'`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
