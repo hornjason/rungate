@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5038-nuc-w454",
+      "paths": [
+        "lib/scaffold/managed-workflow.ts",
+        "test/managed-workflow-override-group.test.ts",
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "test/rungate-upgrade-workflow.test.ts"
+      ],
+      "issue": 5038
+    }
+  ]
+}
