@@ -68,7 +68,7 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
 
   test("data loss, a security hole and a gate are ranked as before, and no sentence naming them carries `medium`", () => {
     const text = sectionOf(HEADING) ?? "";
-    expect(text).toMatch(/data loss, a security hole and a gate that lets a bad merge through are ranked as before/i);
+    expect(text).toMatch(/data loss, a security hole and a gate that lets a bad merge through are ranked as before, wherever they sit/i);
     for (const x of sentences(text).filter(y => /data loss|security hole|gate that lets/i.test(y))) {
       expect(x).not.toMatch(/`medium`/);
     }

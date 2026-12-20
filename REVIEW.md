@@ -228,7 +228,8 @@ give a result main already gave.
 
 The finding names the merge base's result for that input, read from the diff:
 the line that gives the result is unchanged, or the diff only narrows it. A
-finding that does not name it cannot show the diff brought the result in.
+finding that does not name it cannot show the diff brought the result in, so it
+is not `high` on this ground.
 
 It is `high` again when the head's result on that input is worse than the base's,
 or when the issue the pull request closes names that input (a row, a reproducer
