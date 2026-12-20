@@ -320,34 +320,19 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export
 #    write. Commit and push the branch first, so the run reads the commit you
 #    are on; it takes about 17 minutes. `gh workflow run` can only
 #    dispatch a workflow that is on the default branch, which it is once #3421
-#    has merged.
-( set -euo pipefail
-  : "${BRANCH:?}" "${WT:?}"
-  cd "$WT"
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # first, so a 4b that stops anywhere before the reader leaves no earlier accepted SHA for step 5 (#4313)
-  git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
-  git push -u origin "$BRANCH"
-  git fetch -q origin main
-  git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
-    || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
-  BEFORE=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
-          --limit 1 --json databaseId --jq '.[0].databaseId // 0')   # the newest run before the dispatch (#4313)
-  gh workflow run release-rehearsal.yml --ref "$BRANCH"
-  HEAD_SHA=$(git rev-parse HEAD)
-  RUN=""
-  for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
-    RUN=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
-          --limit 5 --json databaseId,headSha \
-          --jq "map(select(.headSha == \"$HEAD_SHA\" and .databaseId > $BEFORE)) | .[0].databaseId // empty") || RUN=""
-    [ -n "$RUN" ] && break
-    sleep 10
-  done
-  [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
-  bun scripts/release-wait.ts --run "$RUN" --wait-only >/dev/null || true   # a red run exits 0 and the reader judges it; an unfinished one exits 1 and the reader refuses it
+#    has merged. One command runs it (#5012), reading BRANCH and WT as step 1b
+#    set them; a missing --version, or an unset BRANCH or WT, reads UNMEASURED
+#    before any git or gh call. It clears the accepted-SHA marker first, commits
+#    a dirty tree as `release: X.Y.Z`, pushes the branch, refuses when the
+#    branch's release-rehearsal.yml differs from main's, records the newest run
+#    id before it dispatches and takes only a run on this head newer than that
+#    (#4313), then waits and hands the run to the reader. Its tests:
+#    test/release-step.test.ts.
+bun scripts/release-step.ts 4b --version X.Y.Z
 #    (release-wait reads `gh run view` once a minute for up to 45 minutes and waits past a failed read, a
 #    rate-limit 403 included; a `gh run watch` polls every 3 s by default, 1,094 REST requests in one
-#    17.5-minute rehearsal, and died on a 403 with the run still going, #4428)
-  bun scripts/release-rehearsal-read.ts --run "$RUN" --sha "$HEAD_SHA" )   # exits non-zero unless it ACCEPTED
+#    17.5-minute rehearsal, and died on a 403 with the run still going, #4428; a red run exits 0 and the
+#    reader judges it, an unfinished one exits 1 and the reader refuses it)
 #    Record the run URL it prints on the release issue: it is the step 4b reading.
 #    scripts/release-rehearsal-read.ts owns the acceptance (#3542; its tests:
 #    test/release-rehearsal-read.test.ts). It ACCEPTS a run that is completed and
@@ -376,28 +361,13 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export
 # 5. Tag the SHA step 4b accepted (HEAD must be it, or no tag), and push the tag.
 #    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
 #    one first, so a missing or malformed marker means 4b did not accept: run 4b.
-( set -euo pipefail
-  cd "${WT:?}"
-  SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
-  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
-  [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }
-  git diff --quiet HEAD || { echo "UNMEASURED: the worktree has uncommitted edits the guard would read: run 4b again, no tag"; exit 1; }
-  git fetch -q origin main --tags
-  bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z   # the guard release.yml runs after the push, read before it: a refusal exits here, no tag, no version spent
-  git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
-  git push origin vX.Y.Z
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
-  URL=""
-  for _ in $(seq 1 12); do        # the tag's run takes a moment to exist, as 4b's does: find it by head sha
-    URL=$(gh run list --workflow release.yml --branch vX.Y.Z \
-          --limit 5 --json url,headSha \
-          --jq "map(select(.headSha == \"$SHA\")) | .[0].url // empty") || URL=""
-    [ -n "$URL" ] && break
-    sleep 10
-  done
-  gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
-    || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
+#    One command runs it (#5012), with the step-0 issue as --issue: it reads the
+#    marker, refuses unless HEAD is that SHA and the tree has no uncommitted
+#    edits, runs the preflight below, tags, pushes the tag, consumes the marker,
+#    looks for the tag's release run by head sha and posts one line on the issue
+#    (a failed comment prints WARN and does not undo the tag). Its tests:
+#    test/release-step.test.ts.
+bun scripts/release-step.ts 5 --version X.Y.Z --issue <step-0 issue>
 #    The preflight is `release.yml`'s own Preflight step, run here first (#4555):
 #    4b's rehearsal takes long enough for main to move, and a candidate whose base
 #    is behind main's workflows is refused only after its tag is pushed, which
@@ -438,15 +408,9 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export
 #    The reading is posted on the step-0 issue whatever it is, a refusal too:
 #    only PUBLISHED prints on stdout, every other reading prints on stderr, so both
 #    are captured, and the exit code is kept for the step to end on (#3894).
-( set -euo pipefail
-  cd "${WT:?}"
-  RC=0
-  OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
-  echo "$OUT"
-  gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
-    || echo "WARN: the reading is not posted on the issue: post it by hand"
-  exit "$RC" )   # the reading's own exit code, never the comment's
+#    One command does that (#5012); it ends on release-wait's exit code, never on
+#    its comment's. Its tests: test/release-step.test.ts.
+bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>
 
 # 7. Published half: set SUCCESS.md's line to published `rungate@X.Y.Z`,
 #    then commit and push. For a candidate that is `rungate@X.Y.Z-rc.N`, which

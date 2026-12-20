@@ -1930,14 +1930,10 @@ export function step4bViolations(step: string): string[] {
   const out: string[] = [];
   const code = step.split("\n").filter(l => !l.trim().startsWith("#")).join("\n");
   if (/\bbun test\b/.test(code)) out.push("it runs the suite itself");
-  if (/^\s*git commit -am/m.test(code)) out.push("its commit is unconditional, so a re-run on a clean tree aborts before the dispatch");
-  if (!code.includes("gh workflow run release-rehearsal.yml")) out.push("it does not dispatch the rehearsal");
-  if (!/^\s*bun scripts\/release-rehearsal-read\.ts --run "\$RUN" --sha "\$HEAD_SHA"/m.test(code)) out.push("it never calls the reader, so nothing accepts or refuses the run (#3542)");
-  if (/\)\s*\|\|\s*true/.test(code)) out.push("a trailing `|| true` covers the whole subshell, so an abort before the run exists exits 0");
-  if (/gh run view[^\n]*--log[^\n]*\|/.test(code)) out.push("it pipes the log straight into grep, so a failed log read prints nothing and exits 0");
-  if (!/RUN=""\s*$/m.test(code.replace(/--jq[^\n]*\) \|\| RUN=""/, 'RUN=""')) || !/\) \|\| RUN=""/.test(code)) out.push("a failed poll aborts the step before the twelve tries run");
-  if (!/git diff --quiet origin\/main -- \.github\/workflows\/release-rehearsal\.yml/.test(code)) out.push("it dispatches the branch's rehearsal without checking it equals the one the guard read on main");
-  if (!/UNMEASURED: no rehearsal run/.test(code)) out.push("it has no UNMEASURED line for a run that never appeared");
+  // The dispatch, the poll, the reader call and the main-equality check live in
+  // scripts/release-step.ts and are asserted there (test/release-step.test.ts, #5012).
+  if (!/^bun scripts\/release-step\.ts 4b --version \S+/m.test(code)) out.push("it does not run step 4b through scripts/release-step.ts");
+  if (/\bgh workflow run\b/.test(code)) out.push("it dispatches the rehearsal inline, outside the script");
   if (!/UNMEASURED/.test(step)) out.push("it does not say a cancelled, timed-out or conclusion-less run reads UNMEASURED");
   return out;
 }
@@ -2080,30 +2076,15 @@ describe("#3421: the release rehearsal reads what release.yml reads and cannot s
 
   test("step 4b mutants are refused: a local bun test, no conclusion, no UNMEASURED line", () => {
     const real = step4b();
-    const local = real.replace("\n  gh workflow run", "\n  (cd ~/Projects/rg-wt-rel-XYZ && bun test)\n  gh workflow run");
+    const local = real.replace("\nbun scripts/release-step.ts 4b", "\n(cd ~/Projects/rg-wt-rel-XYZ && bun test)\nbun scripts/release-step.ts 4b");
     expect(local).not.toBe(real);
     expect(step4bViolations(local).join("\n")).toContain("runs the suite itself");
-    const noConc = real.replace("bun scripts/release-rehearsal-read.ts --run", "echo --run");
-    expect(noConc).not.toBe(real);
-    expect(step4bViolations(noConc).join("\n")).toContain("never calls the reader");
-    const undiffed = real.replace(/  git diff --quiet origin\/main[^\n]*\n[^\n]*UNMEASURED: the branch's[^\n]*\n/, "");
-    expect(undiffed).not.toBe(real);
-    expect(step4bViolations(undiffed).join("\n")).toContain("equals the one the guard read");
-    const pipedLog = real.replace("  bun scripts/release-rehearsal-read.ts", '  gh run view "$RUN" --log | grep -c fail\n  bun scripts/release-rehearsal-read.ts');
-    expect(pipedLog).not.toBe(real);
-    expect(step4bViolations(pipedLog).join("\n")).toContain("pipes the log");
-    const noRetry = real.replace(' || RUN=""\n', "\n");
-    expect(noRetry).not.toBe(real);
-    expect(step4bViolations(noRetry).join("\n")).toContain("failed poll");
-    const bareCommit = real.replace("git diff --quiet || git commit -am", "git commit -am");
-    expect(bareCommit).not.toBe(real);
-    expect(step4bViolations(bareCommit).join("\n")).toContain("unconditional");
-    const wide = real.replace('--sha "$HEAD_SHA" )', '--sha "$HEAD_SHA" ) || true');
-    expect(wide).not.toBe(real);
-    expect(step4bViolations(wide).join("\n")).toContain("covers the whole subshell");
-    const silent = real.replace(/  \[ -n "\$RUN" \] \|\| \{ echo "UNMEASURED[^\n]*\n/, '  test -n "$RUN"\n');
-    expect(silent).not.toBe(real);
-    expect(step4bViolations(silent).join("\n")).toContain("never appeared");
+    const noCmd = real.replace("bun scripts/release-step.ts 4b", "echo 4b");
+    expect(noCmd).not.toBe(real);
+    expect(step4bViolations(noCmd).join("\n")).toContain("through scripts/release-step.ts");
+    const inline = real.replace("\nbun scripts/release-step.ts 4b", "\ngh workflow run release-rehearsal.yml\nbun scripts/release-step.ts 4b");
+    expect(inline).not.toBe(real);
+    expect(step4bViolations(inline).join("\n")).toContain("inline");
     const noUnm = real.replace(/UNMEASURED/g, "unknown");
     expect(noUnm).not.toBe(real);
     expect(step4bViolations(noUnm).join("\n")).toContain("UNMEASURED");
