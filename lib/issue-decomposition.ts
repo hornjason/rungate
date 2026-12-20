@@ -1282,7 +1282,7 @@ export function closedIssueCounts(issue: {
 /**
  * #4981: whether a document declares a plan at all, so `--decompose` has
  * something to read. It does when it has a Decomposition heading outside a
- * fenced block (ATX at any level, numbered, quoted or bold, or setext, containing the word, as `unreadablePlanHeader` reads it: `## 4.2 Issue decomposition`, `## Decomposition plan`; level 1 is the title and YAML frontmatter is no heading), a table the
+ * fenced block (ATX at any level, numbered, quoted or bold, or setext, containing the word, as `unreadablePlanHeader` reads it: `## 4.2 Issue decomposition`, `## Decomposition plan`; a level-1 heading is the title unless it is the bare word, and YAML frontmatter is no heading), a table the
  * parser reads, or a table shaped like a plan that it refuses
  * ({@link unreadablePlanHeader}). An accepted ADR that decides something and
  * plans no issues has none of these: nothing to place. One that has any of
@@ -1290,6 +1290,9 @@ export function closedIssueCounts(issue: {
  * is not a plan. Every test below is a string method or an anchored,
  * non-nested pattern, so none backtracks super-linearly.
  */
+/** A heading that is only the word (`Decomposition`, `4. Decomposition plan`): the one level-1 heading that is a section (#4985). */
+const BARE_DECOMPOSITION = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i;
+
 export function declaresADecomposition(text: string): boolean {
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
   const { roles } = readFences(lines);
@@ -1307,13 +1310,14 @@ export function declaresADecomposition(text: string): boolean {
     while (t.startsWith(">")) t = t.slice(1).trimStart();
     let hashes = 0;
     while (hashes < t.length && t[hashes] === "#") hashes++;
-    // Level 1 is the document title, not a section: an ADR titled "Service decomposition" plans nothing (round 1).
-    const atx = hashes >= 2 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
+    // Level 1 is the document title unless it is the bare word: an ADR titled "Service decomposition" plans nothing (round 1).
+    const atx = hashes >= 1 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
     const mark = t.slice(0, 2);
     const bold = (mark === "**" || mark === "__") && t.length > 4 && t.endsWith(mark);
     let underline = (next ?? "").trim();
     while (underline.startsWith(">")) underline = underline.slice(1).trimStart();
-    const setext = !atx && !bold && t !== "" && /^-+$/.test(underline);
+    const setext = !atx && !bold && t !== "" && /^[-=]+$/.test(underline);
+    const level1 = hashes === 1 && atx || (setext && underline.startsWith("="));
     if (!atx && !bold && !setext) return null;
     if (atx) {
       t = t.slice(hashes).trim();
@@ -1326,6 +1330,8 @@ export function declaresADecomposition(text: string): boolean {
     while (n < t.length && (t[n] === "." || (t[n]! >= "0" && t[n]! <= "9"))) n++;
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && n < t.length && t[n] === ")") n++;
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
+    // A level-1 heading is a section only when it is the bare word (#4985, as `unreadablePlanHeader` reads it).
+    if (level1 && !BARE_DECOMPOSITION.test(t)) return null;
     return t;
   };
   const headed = lines.some((l, i) => {
@@ -1490,7 +1496,7 @@ export function unreadablePlanHeader(text: string): string | null {
       // itself (`# Decomposition`, `# 4. Decomposition plan`) opens one at level 1, so a title that
       // merely ends in it (`# ADR-050: Service decomposition`) does not, and a bad table under the
       // bare heading is still refused rather than read as no plan.
-      const namesSection = heading.level > 1 || /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i.test(heading.text);
+      const namesSection = heading.level > 1 || BARE_DECOMPOSITION.test(heading.text);
       if (/decomposition/i.test(heading.text) && namesSection) {
         // A nested heading that names Decomposition never narrows the section already open.
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
