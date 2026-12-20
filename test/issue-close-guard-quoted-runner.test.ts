@@ -57,6 +57,10 @@ describe("#4968 (B): a gh comment argument is text, a shell -c operand is code",
     ["B3 issue comment --body", `gh issue comment 4964 --body "bash fix landed"`],
     ["B4 pr create --title", `gh pr create --title "bash guard reads text" --body-file b.md`],
     ["B5 a separator inside the comment text", `echo "closing" >&2 && gh issue close 4964 --comment "done; bash x"`],
+    ["B6 a repo flag before the subcommand", `gh -R o/r issue close 4964 -c "bash fix landed"`],
+    ["B7 --repo before the subcommand", `echo "closing" >&2 && gh --repo o/r issue close 4964 --comment "The echo path runs under bash"`],
+    ["B8 an env assignment before gh", `GH_HOST=github.com gh issue close 4964 -c "The echo path runs under bash"`],
+    ["B9 sudo before gh", `sudo gh issue close 4964 -c "bash fix landed"`],
   ])("%s", (_name, line) => {
     // The close is named by flag value, so the line is read as a close of #4964 in no repo: it is never `none` for a close,
     // but the shell name must not be what makes it ambiguous. Compare against the same line with the shell name replaced.
@@ -78,6 +82,8 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
   test.each([
     // #4968 (A): a later command that can run the written file keeps the refusal
     `echo "Done; bash x.sh" > r.sh; ./r.sh`,
+    `echo "x; bash y" >&1.sh; ./1.sh`,
+    `echo "x; bash y" >&1.sh && chmod +x 1.sh && ./1.sh`,
     `echo "Done; bash x.sh" > r.sh && chmod +x r.sh && ./r.sh`,
     `echo "Done; bash x.sh" > "$f"; ./x`,
     // the review of #4968: each spelling below runs the written file on the same line, and none holds a shell name outside the text

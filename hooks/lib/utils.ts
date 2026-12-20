@@ -1796,11 +1796,21 @@ const GH_TEXT_FLAGS: Record<string, RegExp> = {
 /** #4968: is the quoted text that follows `before` the value of one of gh's own free-text flags (`--comment "…"`, `-c "…"`)? */
 function isGhTextArgument(before: string): boolean {
   const words = lastStatementWords(before.replace(/=$/, " "));
-  if (words.length < 4 || (words[0].split("/").pop() ?? "") !== "gh") return false;
-  const sub = words.slice(1).filter(w => !w.startsWith("-"));
-  const flag = words[words.length - 1];
+  // `GH_HOST=h gh …`, `sudo gh …`, `env X=1 gh …`: step over assignments and wrappers to the gh word.
+  let g = 0;
+  while (g < words.length && (ASSIGNMENT.test(words[g]) || WRAPPERS.has(words[g]))) g++;
+  if (g >= words.length || (words[g].split("/").pop() ?? "") !== "gh") return false;
+  // gh's global flags may stand before the subcommand, a value apiece (`gh -R o/r issue close`, `--repo=o/r`).
+  const rest = words.slice(g + 1);
+  const sub: string[] = [];
+  for (let i = 0; i < rest.length - 1; i++) {
+    const w = rest[i];
+    if (/^(?:-R|--repo|--hostname)$/.test(w)) { if (sub.length < 2) i++; continue; }
+    if (!w.startsWith("-")) sub.push(w);
+  }
+  const flag = rest[rest.length - 1];
   const re = GH_TEXT_FLAGS[`${sub[0]} ${sub[1]}`];
-  return !!re && re.test(flag);
+  return !!re && sub.length >= 2 && re.test(flag);
 }
 
 /**
@@ -1815,7 +1825,7 @@ function writtenFileRunsNowhere(raw: string, flat: string, from: number, end: nu
   if (/[$`*?[(){}]/.test(rest)) return false;
   const targets: string[] = [];
   // A descriptor copy (`2>&1`, `>&2`, `>&-`) writes no file; every other `>` is a redirect with a target word.
-  const others = rest.replace(/\d*>&(?:\d+|-)/g, " ").replace(/(?:\d*|&)>>?&?\s*([^\s;&|<>]+)/g, (_m, t) => {
+  const others = rest.replace(/\d*>&(?:\d+|-)(?![\w./])/g, " ").replace(/(?:\d*|&)>>?&?\s*([^\s;&|<>]+)/g, (_m, t) => {
     targets.push(t);
     return " ";
   });
