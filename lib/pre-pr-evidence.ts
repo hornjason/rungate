@@ -67,6 +67,29 @@ export interface PrePrEvidenceInput {
    * recorder replays merged bodies with no issue payload.
    */
   readonly closedIssues?: readonly { readonly number: number; readonly body: string | null }[];
+  /**
+   * Whether the consumer's BASE-branch config leaves CRC-A2's refusal on (#5031). Asked only when the
+   * body is missing its review section, so a caller can make it a tracker read. Left out, or `true`,
+   * CRC-A2 refuses as it always has; `false` (`prePrReviewOff` read it) turns that one refusal into an
+   * annotation naming the setting. GOAL-PREDICTED and CRC-A1 never read it.
+   */
+  readonly prePrReviewRefuses?: () => boolean;
+}
+
+/** The consumer config key that turns CRC-A2's refusal off: `closingReferences.prePrReview`. */
+export const PRE_PR_REVIEW_SETTING = "closingReferences.prePrReview";
+
+/**
+ * Does this config turn CRC-A2's refusal off (#5031)? Only the exact string `"off"` does: an absent
+ * key, `false`, `"OFF"` or any other value leaves it on, because a loose reading of a switch that
+ * disables a check is a check that disables itself by accident. The caller passes the BASE branch's
+ * committed config, never the pull request head's, so a pull request cannot switch off its own check.
+ */
+export function prePrReviewOff(config: unknown): boolean {
+  if (typeof config !== "object" || config === null) return false;
+  const section = (config as { closingReferences?: unknown }).closingReferences;
+  if (typeof section !== "object" || section === null) return false;
+  return (section as { prePrReview?: unknown }).prePrReview === "off";
 }
 
 /**
@@ -83,7 +106,7 @@ interface PrePrEvidenceRule {
   /** False for a rule no run-proof recorder reads; it stays out of `PRE_PR_RULE_CRITERIA`. */
   readonly recordable?: boolean;
   /** Whether a missing artefact is refused rather than annotated. */
-  readonly refuses: () => boolean;
+  readonly refuses: (pr: PrePrEvidenceInput) => boolean;
   /** What the body is missing, or `null` when it shows the artefact. */
   readonly missing: (pr: PrePrEvidenceInput & { readonly lines: readonly Reading[] }) => string | null;
 }
@@ -317,7 +340,7 @@ const RULES: readonly PrePrEvidenceRule[] = [
   },
   {
     criterion: "CRC-A2",
-    refuses: () => PRE_PR_REVIEW_REFUSES,
+    refuses: pr => PRE_PR_REVIEW_REFUSES && (pr.prePrReviewRefuses?.() ?? true),
     missing: pr =>
       showsReview(pr.lines)
         ? null
@@ -370,11 +393,17 @@ function findings(pr: PrePrEvidenceInput): PrePrFinding[] {
   return RULES.flatMap(rule => {
     const missing = rule.missing(read);
     if (missing === null) return [];
+    const refuses = rule.refuses(pr);
+    // #5031: CRC-A2 is on for every project unless its base config turns it off, and then the annotation says so.
+    const switchedOff = rule.criterion === "CRC-A2" && PRE_PR_REVIEW_REFUSES && !refuses;
+    const note = switchedOff
+      ? ` This is an annotation, not a refusal, because the base branch's rungate config sets \`${PRE_PR_REVIEW_SETTING}\` to "off".`
+      : "";
     return [
       {
         criterion: rule.criterion,
-        text: `${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}`,
-        refuses: rule.refuses() && !unread,
+        text: `${PRE_PR_EVIDENCE_PREFIX} ${rule.criterion} not shown: ${missing}${note}`,
+        refuses: refuses && !unread,
       },
     ];
   });
