@@ -243,6 +243,8 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     baseSymlinks?: Record<string, string>;
     /** files the base branch gained after the branch forked (the tip the job is told, not the fork point) */
     baseMovedFiles?: Record<string, string>;
+    /** a commit on the branch after the bump, made as the upgrade workflow's own author unless `author` says otherwise (path from the root -> text) */
+    priorRescaffold?: { files: Record<string, string>; author?: string; subject?: string };
   }): Outcome {
     const dir = mkdtempSync(join(tmpdir(), "rg-upgrade-step-"));
     try {
@@ -281,6 +283,15 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       git(work, "add", "-A");
       git(work, "commit", "-qm", "bump");
       git(work, "push", "-q", "origin", "renovate/rungate");
+      if (opts.priorRescaffold) {
+        for (const [rel, text] of Object.entries(opts.priorRescaffold.files)) {
+          mkdirSync(dirname(join(work, rel)), { recursive: true });
+          writeFileSync(join(work, rel), text);
+        }
+        git(work, "add", "-A");
+        git(work, "-c", `user.name=who`, "-c", `user.email=${opts.priorRescaffold.author ?? RUNGATE_UPGRADE_AUTHOR_EMAIL}`, "commit", "-qm", opts.priorRescaffold.subject ?? "Re-scaffold at rungate 0.8.51");
+        git(work, "push", "-q", "origin", "renovate/rungate");
+      }
       const headSha = git(work, "rev-parse", "HEAD");
       git(work, "checkout", "-q", "--detach", headSha);
       let tipSha = baseSha;
@@ -460,6 +471,66 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.status).toBe(0);
     expect(o.calls.trim()).toMatch(/^rungate@0\.8\.51 scaffold \/.*\/work --fix$/);
     expect(o.remoteCommits).toBe(1);
+  });
+
+  // #5038: a re-scaffold that is not idempotent pushes itself forever, because the push starts this workflow again.
+  const wf = (sha: string, blanks: number) => `# generated-sha: ${sha}\nname: Gates\n\njobs: {}\n${"\n".repeat(blanks)}# notice\n`;
+  const GATES = ".github/workflows/gates.yml";
+
+  test("the second re-scaffold in a row that changes only blank lines and the generated-sha header pushes nothing and names the loop (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 2) } },
+      scaffoldWrites: { [GATES]: wf("cccc", 3) },
+    });
+    expect(o.status).toBe(0);
+    expect(o.githubOutput).not.toContain("push=true");
+    expect(o.out).toContain("::warning::The re-scaffold at 0.8.51 changed only blank lines and the generated-sha header");
+    expect(o.remoteCommits).toBe(2);
+  });
+
+  test("the first such re-scaffold is pushed: one round of noise is allowed (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      scaffoldWrites: { [GATES]: wf("cccc", 2) },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(2);
+  });
+
+  test("a re-scaffold that changes real content is pushed even after a noise-only one (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 2) } },
+      scaffoldWrites: { [GATES]: wf("cccc", 2).replace("name: Gates", "name: Gates 2") },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(3);
+  });
+
+  test("a noise-only re-scaffold after a prior commit that was real content is pushed (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 1).replace("jobs: {}", "jobs: {a: 1}") } },
+      scaffoldWrites: { [GATES]: wf("cccc", 2).replace("jobs: {}", "jobs: {a: 1}") },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(3);
+  });
+
+  test("a noise-only commit by somebody else is not this workflow's loop: the re-scaffold is pushed (#5038)", () => {
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1) },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 2) }, author: "someone@example.com" },
+      scaffoldWrites: { [GATES]: wf("cccc", 3) },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(3);
   });
 
   test("a scaffold that fails fails the step: the tool is broken, and that is not hidden", () => {
