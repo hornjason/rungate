@@ -65,7 +65,7 @@ final's PR is not read by this check, and merges as step 9 says.
 **The final.** Cut from the last candidate's commit, not from `main`. Step 2's
 worktree line for it is
 `git worktree add -b "$BRANCH" "$WT" vX.Y.Z-rc.N`, and a lane worker's is
-step 2's worker block with `BASE=vX.Y.Z-rc.N`: a new branch on the tag, never
+step 2's worker block with `CUT_BASE=vX.Y.Z-rc.N`: a new branch on the tag, never
 its own `w/` branch reset to the tag's tree.
 The final's tree must equal the candidate's with every occurrence of the candidate's version
 replaced by the final's. That is every file that holds the candidate's version
@@ -164,7 +164,7 @@ npm view rungate version
 #    names and stops when either is unset, so set them in the terminal that
 #    runs the steps, and again at the top of each step when your tool starts a
 #    fresh shell per command. Cutting alone, step 2 makes both:
-BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
+BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export BRANCH WT CUT_BASE
 #    A lane worker cutting a candidate sets BRANCH=w/<N>-<worker>, the branch it
 #    was dispatched on, written out. A lane worker cutting a final keeps
 #    BRANCH=rg/release-XYZ, which step 2 cuts at the candidate's tag. Either
@@ -172,21 +172,29 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    written out, never read from the current directory: a fresh shell starts
 #    in the launch directory, which may be the shared checkout, and `${WT:?}`
 #    refuses an empty value, not a wrong one.
-#      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; export BRANCH WT
+#      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; CUT_BASE=<origin/main, or step 4's DA entry commit>; export BRANCH WT CUT_BASE
 #    A final whose `rg/release-XYZ` is already on origin from an earlier
 #    attempt (`git ls-remote --heads origin rg/release-XYZ` prints a line) sets
 #    BRANCH=rg/release-XYZ-final instead, and step 2 cuts it at the candidate's
 #    tag. Never delete or force-push the old branch.
 
 # 2. Branch off main in a worktree (never the primary checkout), and install.
-#    This is where the two cuts part. A candidate branches off origin/main. A
-#    final branches off the last candidate's tag, so its tree is the one that
-#    soaked: set BASE to that tag, `BASE=vX.Y.Z-rc.N`. A final branched off
+#    This is where the two cuts part. A candidate branches off origin/main, unless
+#    step 4 named a DA entry's merge commit as `CUT_BASE`, and then it branches off
+#    that commit. Step 2 takes its base from `CUT_BASE`, which every path sets on
+#    purpose (step 1b) and the block refuses to run without: a `BASE` left in the
+#    shell is ignored. A lane worker then sets BRANCH as a final does (step 1b),
+#    and runs the final's lane-worker block below with CUT_BASE set to that commit:
+#    its `w/` branch fails the candidate block's merge-base check, which wants
+#    main's current tip, and a BASE commit is never that once a PR has merged
+#    since. A final branches off the last candidate's tag, so its tree is the one that
+#    soaked: set CUT_BASE to that tag, `CUT_BASE=vX.Y.Z-rc.N`. A final branched off
 #    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
   : "${BRANCH:?}" "${WT:?}"
-  BASE=origin/main                      # a candidate; a final: BASE=vX.Y.Z-rc.N
+  BASE=${CUT_BASE:?step 2 needs CUT_BASE: origin/main, or the DA entry commit from step 4}   # a candidate: origin/main or step 4's DA entry commit; a final: vX.Y.Z-rc.N
   git -C ~/Projects/rungate fetch -q origin --tags
+  echo "cutting at BASE=$BASE ($(git -C ~/Projects/rungate rev-parse --short "$BASE"))"   # read it: a candidate is origin/main or step 4's DA entry
   git -C ~/Projects/rungate worktree add -b "$BRANCH" "$WT" "$BASE"
   cd "$WT" && bun install --frozen-lockfile )
 #    A lane worker has its worktree already, and the shared checkout is not its
@@ -210,12 +218,12 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #        [ "$(git merge-base HEAD origin/main)" = "$(git rev-parse origin/main)" ]   # nothing merged since dispatch
 #        bun install --frozen-lockfile )
 #    A lane worker cutting a final cuts the release branch in its own worktree.
-#    The branch starts at BASE, the same commit the block above starts at, so
+#    The branch starts at CUT_BASE, the same commit the block above starts at, so
 #    a final's merge-base with main is the candidate's tag and its squash
 #    reverts nothing. The worker's own `w/` branch stays where it is:
 #      ( set -euo pipefail
 #        : "${BRANCH:?}" "${WT:?}"
-#        BASE=vX.Y.Z-rc.N                # the last candidate's tag
+#        BASE=${CUT_BASE:?step 2 needs CUT_BASE: the last candidate tag, vX.Y.Z-rc.N}
 #        cd "$WT"
 #        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
 #        [ "$(git branch --show-current)" != main ]       # and not on main
@@ -284,7 +292,18 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md,
 #    #296), so a release worker cannot clear it: it posts `Blocked:` on the
 #    release issue, naming the DA session entry it needs, and stops before 4b
-#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128):
+#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128).
+#    If currency reads SHORT, ask the helm for the DA session entry. Once it
+#    merges, the cut's base is that entry's merge commit, not main's tip, so a
+#    later merge can't turn the rehearsal red: set `CUT_BASE=<the entry's merge
+#    commit>` and restart at step 2. (#4999: the 0.8.71 candidate, #4992, cut
+#    from #4984's merge commit.) The stopped cut pushed nothing, so discard it
+#    first: cutting alone, `git worktree remove --force "$WT"` and
+#    `git branch -D "$BRANCH"` (or set new BRANCH and WT names); a lane worker,
+#    read `git diff`, then `git restore .` to drop step 3's uncommitted edits,
+#    and a lane worker sets a new BRANCH name (the old one exists, and the
+#    final's block's `git switch -c` refuses it).
+#    Every cut reads this one file as the rehearsal reads it:
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.
 
@@ -385,7 +404,10 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    spends the version (v0.8.64-rc.0 was). No tag was made on a refusal, so nothing
 #    is spent. Read the guard's line: "behind origin/main's workflows" means bring
 #    the candidate's branch up to date with `git merge origin/main`, then run step
-#    4b again, because the accepted SHA changes. When that merge conflicts in a file
+#    4b again, because the accepted SHA changes. A cut from a DA entry's merge
+#    commit (step 4) merges origin/main here only when the guard says so, and
+#    then ask the helm for a fresh DA entry first: the merge brings in the PRs
+#    the base left out, so currency reads SHORT again. When that merge conflicts in a file
 #    `scaffold . --fix` generates (a workflow pin under `.github/workflows/`: step 3
 #    already regenerated the candidate's copy, so main's change meets it), take main's
 #    side of each such file with `git checkout --theirs -- <file>` (then `git add`
