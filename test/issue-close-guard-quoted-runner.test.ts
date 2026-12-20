@@ -79,9 +79,14 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
     // #4968 (A): a later command that can run the written file keeps the refusal
     `echo "Done; bash x.sh" > r.sh; ./r.sh`,
     `echo "Done; bash x.sh" > r.sh && chmod +x r.sh && ./r.sh`,
-    `echo "Done; bash x.sh" > r.sh; for f in *.sh; do ./$f; done`,
     `echo "Done; bash x.sh" > "$f"; ./x`,
-    `echo "Done; bash x.sh" > r.sh; . r.sh`,
+    // the review of #4968: each spelling below runs the written file on the same line, and none holds a shell name outside the text
+    `echo 'x; G=iss; bash -c "gh \${G}ue close 5 -R o/r"' >&r.sh; ./r.sh`,
+    `echo 'x; G=iss; bash -c "gh \${G}ue close 5 -R o/r"' > r.sh; ./r.{sh,}`,
+    `echo 'x; G=iss; bash -c "gh \${G}ue close 5 -R o/r"' > r.sh; ./r.s{h,}`,
+    `echo 'x; G=iss; bash -c "gh \${G}ue close 5 -R o/r"' > r.sh; ./r.s\\\nh`,
+    `echo 'x; G=iss; bash -c "gh \${G}ue close 5 -R o/r"' > r.sh; sort --compress-program=./r.sh x`,
+    `echo "x; bash ~/close.sh" > log; tail -1 log | xargs -I{} sh -c {}`,
     `printf 'gh issue close 5 -R o/r\\n' | sh`,
     `echo "gh issue close 5 -R o/r" | bash`,
     `echo 'gh issue close 5 -R o/r' > x.sh; bash x.sh`,

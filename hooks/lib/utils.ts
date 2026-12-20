@@ -1805,30 +1805,31 @@ function isGhTextArgument(before: string): boolean {
 
 /**
  * #4968: `flat` holds a print whose text spans `[from, end)` and the line redirects output to a file. Can nothing on the line run that file?
- * Yes only when every redirect outside the text names a plain literal file (or /dev/null, /dev/std*, /dev/fd/*), no other word of the line
- * names it (`./r.sh`, `. r.sh`, `chmod +x r.sh`), and nothing else can reach it: no `$`, glob, backtick or `(` outside the text. Anything unreadable says no.
+ * Yes only when every redirect outside the text (`>f`, `>>f`, `&>f`, `>&f`, `2>f`) names a plain literal file that is no script, dotfile, git hook
+ * or system path (a later session runs those), no other word of the line names it unless a reader names it (`tail -1 n.log | cut -c1-80`), and nothing
+ * else can reach it: no `$`, glob, brace, backtick or `(` outside the text, and no backslash-newline joining words. Anything unreadable says no.
  */
-function writtenFileRunsNowhere(flat: string, from: number, end: number): boolean {
+function writtenFileRunsNowhere(raw: string, flat: string, from: number, end: number): boolean {
+  if (/\\\n/.test(raw)) return false;
   const rest = `${flat.slice(0, from)} ${flat.slice(end)}`;
-  if (/[$`*?[(]/.test(rest)) return false;
+  if (/[$`*?[(){}]/.test(rest)) return false;
   const targets: string[] = [];
-  const others = rest.replace(/(?<!\d)(>>?)(?!&)\s*([^\s;&|<>]+)|\d+>>?(?!&)\s*([^\s;&|<>]+)|&>>?\s*([^\s;&|<>]+)/g, (_m, _op, a, b, c) => {
-    targets.push(a ?? b ?? c);
+  // A descriptor copy (`2>&1`, `>&2`, `>&-`) writes no file; every other `>` is a redirect with a target word.
+  const others = rest.replace(/\d*>&(?:\d+|-)/g, " ").replace(/(?:\d*|&)>>?&?\s*([^\s;&|<>]+)/g, (_m, t) => {
+    targets.push(t);
     return " ";
   });
-  // Every `>` of the rest was read as a redirect or as a descriptor copy (`2>&1`, `>&2`); a `<` (a heredoc, `bash < f`) is no data read.
-  if (/>(?!&)/.test(others) || /</.test(others)) return false;
+  if (/>/.test(others) || /</.test(others)) return false;
   const files = targets.filter(t => !/^\/dev\/(?:null|stdout|stderr|fd\/\d+)$/.test(t));
   const base = (t: string) => t.split("/").pop()!;
-  // A pipeline that names the file may only read it: every command of it is a reader (`tail -1 n.log | cut -c1-80`), never a runner or an unknown program.
-  const chunks = others.split(/&&|\|\||[;&\n]/).map(ch => ch.split("|").map(c => c.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
-  const readers = /^(?:cat|tail|head|wc|grep|cut|sort|uniq|ls|stat|rm|diff|cmp|file|test|\[|less|more|tr|jq|echo|printf)$/;
-  return files.every(t => {
-    const b = base(t);
-    if (b === "") return false;
-    return others.split(/&&|\|\||[;&\n]/).every((chunk, i) => !chunk.includes(b) || chunks[i].every(h => readers.test(h)));
-  });
+  if (files.some(t => base(t) === "" || base(t).startsWith(".") || /\.(?:sh|bash|zsh|ksh|dash|command)$/.test(t) || /(?:^|\/)(?:\.git|hooks|bin|sbin|etc|cron[^/]*)\//.test(t))) return false;
+  // A pipeline that names the file may only read it: every command of it is a reader, never a runner or an unknown program.
+  const parts = others.split(/&&|\|\||[;&\n]/);
+  const heads = parts.map(ch => ch.split("|").map(c => c.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
+  const readers = /^(?:cat|tail|head|wc|grep|cut|uniq|ls|stat|rm|diff|cmp|file|test|tr|jq|echo|printf)$/;
+  return files.every(t => parts.every((chunk, i) => !chunk.includes(base(t)) || heads[i].every(h => readers.test(h))));
 }
+
 
 function holdsRunner(raw: string, flat: string): boolean {
   // Walk `raw` as `.replace(/["'\\]/g, "")` does, noting for each kept character the flat index where its prose quote began (-1: not prose).
@@ -1870,7 +1871,7 @@ function holdsRunner(raw: string, flat: string): boolean {
     // Text that is an argument of a print command is printed, never run: a separator inside it is literal (`echo "Done; bash x.sh"`).
     // Not when the line writes a file (`echo 'cd x\nbash y' > r.sh; ./r.sh`): the text may be a script that a later command runs.
     // #4968: a file-writing line keeps the exemption when no later command can run what it wrote (`echo "Done; bash x.sh" > log`).
-    if (printsText(flat.slice(0, from)) && (!flat.includes(">") || writtenFileRunsNowhere(flat, from, seg.lastIndexOf(from) + 1))) continue;
+    if (printsText(flat.slice(0, from)) && (!flat.includes(">") || writtenFileRunsNowhere(raw, flat, from, seg.lastIndexOf(from) + 1))) continue;
     // The word the name ends (`/bin/sh` is the command word `/bin/sh`), then what stands before it.
     let w = nameStart;
     while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
