@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4959-nuc-w420",
+      "paths": [
+        "hooks/lib/comment-template.ts",
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-comment-number.test.ts"
+      ],
+      "issue": 4959
+    }
+  ]
+}
