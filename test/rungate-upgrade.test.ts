@@ -19,6 +19,7 @@ import {
   parseArgs,
   realExec,
   realReadRegistry,
+  setLockPin,
   setPin,
   upgrade,
   upgradeBranch,
@@ -48,7 +49,7 @@ function sh(cwd: string, ...args: string[]): string {
 }
 
 /** A consumer pinning rungate 0.8.50, with an origin it can push to. */
-function consumer(): { root: string; remote: string } {
+function consumer(opts: { lock?: string; untrackedLock?: string } = {}): { root: string; remote: string } {
   const top = scratch();
   const remote = join(top, "remote.git");
   const root = join(top, "consumer");
@@ -59,11 +60,36 @@ function consumer(): { root: string; remote: string } {
   sh(root, "-C", root, "config", "user.name", "T");
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", devDependencies: { rungate: "0.8.50" } }, null, 2) + "\n");
   writeFileSync(join(root, "bun.lock"), '{ "packages": { "rungate": ["rungate@0.8.50"] } }\n');
+  // The optional mirror: tracked, or present and git-ignored (so untracked).
+  const extra: [string, string][] = [];
+  if (opts.lock !== undefined) extra.push(["package-lock.json", opts.lock]);
+  if (opts.untrackedLock !== undefined) extra.push(["package-lock.json", opts.untrackedLock], [".gitignore", "package-lock.json\n"]);
+  for (const [name, text] of extra) writeFileSync(join(root, name), text);
   sh(root, "add", "-A");
   sh(root, "commit", "-q", "-m", "init");
   sh(root, "remote", "add", "origin", remote);
   sh(root, "push", "-q", "-u", "origin", "main");
   return { root, remote };
+}
+
+/**
+ * A mirror `package-lock.json` the way asaCommandCenter keeps one: lockfileVersion 3, the pin in the root's
+ * dependency list and in `node_modules/rungate`, and no `resolved` or `integrity` anywhere.
+ */
+function mirror(over: { entry?: Record<string, unknown>; legacy?: Record<string, unknown>; version?: number; eol?: string } = {}): string {
+  const lock: Record<string, unknown> = {
+    name: "consumer",
+    lockfileVersion: over.version ?? 3,
+    requires: true,
+    packages: {
+      "": { name: "consumer", devDependencies: { rungate: "0.8.50", zod: "^3" } },
+      "node_modules/rungate": { version: "0.8.50", dev: true, ...over.entry },
+      "node_modules/zod": { version: "3.1.0" },
+    },
+  };
+  // lockfileVersion 2 repeats each entry in the legacy `dependencies` section.
+  if (over.legacy) lock.dependencies = { rungate: { version: "0.8.50", dev: true, ...over.legacy } };
+  return JSON.stringify(lock, null, 2).replace(/\n/g, over.eol ?? "\n") + (over.eol ?? "\n");
 }
 
 interface Run {
@@ -84,6 +110,7 @@ interface Fakes {
   labelCreateError?: string;
   labelListed?: boolean;
   prCreateError?: string;
+  mergeError?: string;
 }
 
 async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
@@ -114,13 +141,14 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
       if (args[0] === "auth") return { code: f.authToken ? 0 : 1, stdout: "", stderr: "" };
       if (args[0] === "pr" && args[1] === "list") {
         // gh prints jq's null as the text "null" unless the query says `// empty`.
-        const empty = args[args.indexOf("-q") + 1]?.endsWith("// empty");
+        const empty = args[args.indexOf("-q") + 1]?.includes("// empty");
         return { code: 0, stdout: f.openPr ?? (empty ? "" : "null\n"), stderr: "" };
       }
       if (args[0] === "label" && args[1] === "create" && f.labelCreateError) return { code: 1, stdout: "", stderr: f.labelCreateError };
       if (args[0] === "label" && args[1] === "list") return { code: 0, stdout: f.labelListed ? `bug\n${UPGRADE_LABEL}\n` : "bug\n", stderr: "" };
       if (args[0] === "pr" && args[1] === "create" && f.prCreateError) return { code: 1, stdout: "", stderr: f.prCreateError };
       if (args[0] === "pr" && args[1] === "view") return { code: 0, stdout: "https://github.com/o/r/pull/7\n", stderr: "" };
+      if (args[0] === "pr" && args[1] === "merge" && f.mergeError) return { code: 1, stdout: "", stderr: f.mergeError };
       return { code: 0, stdout: "", stderr: "" };
     }
     throw new Error(`unexpected command ${cmd}`);
@@ -168,6 +196,12 @@ describe("rungate upgrade", () => {
     expect(creates[0]).toContain(`--label ${UPGRADE_LABEL}`);
     expect(creates[0]).toContain("--base main");
     expect(r.out.join("\n")).toContain("https://github.com/o/r/pull/7");
+
+    // Auto-merge is armed once, after the pull request exists, on the pushed commit (#4942).
+    const merges = r.calls.filter(x => x.startsWith("gh pr merge"));
+    expect(merges).toEqual([`gh pr merge ${branch} --auto --squash --match-head-commit ${sh(c.remote, "rev-parse", branch)}`]);
+    expect(r.calls.indexOf(merges[0]!)).toBeGreaterThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
+    expect(r.out[r.out.length - 1]).toContain("auto-merge armed (squash)");
 
     // That version's scaffold, and no issue.
     expect(r.calls).toContain(`bunx rungate@0.8.54 scaffold ${c.root} --fix`);
@@ -254,6 +288,71 @@ describe("rungate upgrade", () => {
     expect(r.code).toBe(EXIT_REFUSED);
     expect(r.out.join("\n")).toContain(`bun.lock does not record "rungate@0.8.54"`);
     expect(sh(c.root, "status", "--porcelain")).toBe("");
+  });
+
+  // #4942: asaCommandCenter's required `test` job reads package-lock.json's pin, so the upgrade sets it too. The criterion this serves, SC-2859, is proved live on two releases, not here.
+  test("#4942: a tracked package-lock.json mirror gets the pin in the same commit, two lines changed", async () => {
+    const m = consumer({ lock: mirror() });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    const branch = upgradeBranch("0.8.54");
+    expect(sh(m.root, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual([".github/workflows/ci.yml", "bun.lock", "package-lock.json", "package.json"]);
+    expect(sh(m.root, "diff", "--numstat", `main..${branch}`, "--", "package-lock.json")).toMatch(/^2\t2\tpackage-lock\.json$/);
+    const lock = JSON.parse(sh(m.root, "show", `${branch}:package-lock.json`));
+    expect(lock.packages[""].devDependencies.rungate).toBe("0.8.54");
+    expect(lock.packages["node_modules/rungate"].version).toBe("0.8.54");
+    expect(lock.packages["node_modules/zod"].version).toBe("3.1.0");
+    // The commit and the pull request name the file.
+    expect(sh(m.root, "log", "-1", "--format=%B", branch)).toContain("package-lock.json");
+    expect(r.calls.find(x => x.startsWith("gh pr create"))).toContain("package-lock.json");
+    expect(sh(m.root, "status", "--porcelain")).toBe("");
+  });
+
+  test.each([
+    ["an entry carrying integrity", mirror({ entry: { integrity: "sha512-x" } }), "integrity"],
+    ["an entry carrying resolved", mirror({ entry: { resolved: "https://r/rungate.tgz" } }), "resolved"],
+    ["a lockfileVersion 1 file", mirror({ version: 1 }), "lockfileVersion"],
+    ["a file that does not parse", "{ not json", "parse"],
+    ["a file that names rungate nowhere", JSON.stringify({ lockfileVersion: 3, packages: { "": { name: "c" } } }, null, 2) + "\n", "nowhere"],
+    ["a lockfileVersion 2 legacy entry carrying integrity", mirror({ version: 2, legacy: { integrity: "sha512-x" } }), "dependencies.rungate"],
+    ["a file not laid out the way JSON.stringify writes it", '{\n  "lockfileVersion": 3,\n  "packages": {\n    "": { "devDependencies": { "rungate": "0.8.50" } }\n  }\n}\n', "laid out"],
+  ])("#4942: %s is a failure that names package-lock.json, leaves the tree clean and pushes nothing", async (_name, lock, reason) => {
+    const m = consumer({ lock });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(EXIT_REFUSED);
+    const said = r.out.join("\n");
+    expect(said).toContain("package-lock.json");
+    expect(said).toContain(reason);
+    expect(sh(m.root, "status", "--porcelain")).toBe("");
+    expect(sh(m.root, "branch", "--show-current")).toBe("main");
+    expect(sh(m.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
+    expect(r.calls.filter(x => x.startsWith("git push") || x.startsWith("gh pr create"))).toEqual([]);
+    expect(readFileSync(join(m.root, "package.json"), "utf-8")).toContain('"rungate": "0.8.50"');
+  });
+
+  test("#4942: an untracked package-lock.json changes nothing: the files and the commands are today's", async () => {
+    const p = consumer();
+    const plain = await run(p.root, "0.8.54");
+    const m = consumer({ untrackedLock: mirror() });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    const branch = upgradeBranch("0.8.54");
+    expect(sh(m.root, "diff", "--name-only", `main..${branch}`).split("\n").sort()).toEqual([".github/workflows/ci.yml", "bun.lock", "package.json"]);
+    expect(readFileSync(join(m.root, "package-lock.json"), "utf-8")).toBe(mirror());
+    const strip = (calls: string[]) => calls.map(c => c.replaceAll(/\S*\/consumer/g, "<root>").replaceAll(/[0-9a-f]{40}/g, "<sha>"));
+    // A consumer with no package-lock.json runs no probe at all, and one with an untracked file runs that one read-only git call and nothing more.
+    expect(plain.calls.filter(x => x.includes("ls-files"))).toEqual([]);
+    expect(r.calls.filter(x => x.includes("ls-files"))).toHaveLength(1);
+    expect(strip(r.calls.filter(x => !x.includes("ls-files")))).toEqual(strip(plain.calls));
+    expect(sh(m.root, "log", "-1", "--format=%B", branch)).not.toContain("package-lock.json");
+  });
+
+  test("#4942: a mirror already at the version is not named by the commit", async () => {
+    const m = consumer({ lock: mirror().replaceAll("0.8.50", "0.8.54") });
+    const r = await run(m.root, "0.8.54");
+    expect(r.code).toBe(0);
+    expect(sh(m.root, "diff", "--name-only", `main..${upgradeBranch("0.8.54")}`).split("\n")).not.toContain("package-lock.json");
+    expect(sh(m.root, "log", "-1", "--format=%B", upgradeBranch("0.8.54"))).not.toContain("package-lock.json");
   });
 
   test("SC-2855: a dirty tree is refused before anything is cut", async () => {
@@ -343,6 +442,56 @@ describe("rungate upgrade", () => {
     expect(sh(c.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
   });
 
+  // #4942: a refused arm is UNMEASURED, never done; the pull request and the pushed branch stay.
+  test("#4942: a refused auto-merge arm exits UNMEASURED, names the pull request and leaves the pushed branch", async () => {
+    for (const mergeError of ["Pull request is in clean status", "HTTP 403: Resource not accessible by personal access token"]) {
+      const k = consumer();
+      const r = await run(k.root, "0.8.54", { mergeError });
+      expect(r.code).toBe(EXIT_UNMEASURED);
+      const last = r.out[r.out.length - 1]!;
+      expect(last).toContain("UNMEASURED — opened https://github.com/o/r/pull/7, but auto-merge was not armed");
+      expect(last).toContain(mergeError);
+      expect(r.out.join("\n")).not.toContain("auto-merge armed");
+      expect(r.calls.filter(x => x.startsWith("gh pr merge"))).toHaveLength(1);
+      expect(sh(k.remote, "rev-parse", "--verify", upgradeBranch("0.8.54"))).toBeTruthy();
+      expect(sh(k.root, "rev-parse", "--abbrev-ref", "HEAD")).toBe("main");
+    }
+  });
+
+  test("#4942: an open pull request, a refused version, a refused push and an already-pinned tree arm nothing, each by its own path", async () => {
+    const armCalls = (r: Run) => r.calls.filter(x => x.startsWith("gh pr merge"));
+    const open = await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3\n" });
+    expect(open.out.join("\n")).toContain("pull/3");
+    expect(armCalls(open)).toEqual([]);
+
+    const unarmedOpen = await run(c.root, "0.8.54", { openPr: "https://github.com/o/r/pull/3 unarmed\n" });
+    expect(unarmedOpen.code).toBe(EXIT_UNMEASURED);
+    expect(unarmedOpen.out.join("\n")).toContain("auto-merge is not armed");
+
+    const refused = await run(c.root, "9.9.9", { registry: "missing" });
+    expect(refused.code).toBe(EXIT_REFUSED);
+    expect(armCalls(refused)).toEqual([]);
+
+    const p = consumer();
+    const pushRefused = await run(p.root, "0.8.54", { pushError: "fatal: could not read Username" });
+    expect(pushRefused.code).toBe(EXIT_UNMEASURED);
+    expect(pushRefused.out.join("\n")).toContain("push was refused");
+    expect(armCalls(pushRefused)).toEqual([]);
+
+    // Pinned already: the first run's branch is merged into origin main and deleted here and on origin, so the second run reaches the no-op, not the branch refusal.
+    const k = consumer();
+    expect((await run(k.root, "0.8.54")).code).toBe(0);
+    sh(k.root, "merge", "-q", "--ff-only", upgradeBranch("0.8.54"));
+    sh(k.root, "push", "-q", "origin", "main");
+    sh(k.root, "branch", "-q", "-d", upgradeBranch("0.8.54"));
+    sh(k.root, "push", "-q", "origin", "--delete", upgradeBranch("0.8.54"));
+    const noop = await run(k.root, "0.8.54");
+    expect(noop.code).toBe(0);
+    expect(noop.out.join("\n")).toContain("already pinned");
+    expect(noop.calls.filter(x => x.startsWith("git push") || x.startsWith("gh pr create"))).toEqual([]);
+    expect(armCalls(noop)).toEqual([]);
+  });
+
   test("SC-2855: a range or tag is refused before the registry is asked", async () => {
     for (const v of ["^0.8.54", "latest", "0.8", "../x"]) {
       const r = await run(c.root, v, { registry: "served" });
@@ -389,6 +538,61 @@ describe("setPin", () => {
     writeFileSync(join(d, "package.json"), text);
     expect(setPin(d, "0.8.54")).toEqual({ old: ["0.8.54"], changed: false });
     expect(readFileSync(join(d, "package.json"), "utf-8")).toBe(text);
+  });
+});
+
+describe("setLockPin", () => {
+  function lockAt(text: string): string {
+    const d = scratch();
+    writeFileSync(join(d, "package-lock.json"), text);
+    return d;
+  }
+
+  test("sets the pin in the root's dependency list and node_modules/rungate, and nothing else", () => {
+    const d = lockAt(mirror());
+    expect(setLockPin(d, "0.8.54")).toEqual({ changed: true });
+    expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(mirror().replaceAll("0.8.50", "0.8.54"));
+  });
+
+  test("a CRLF file stays CRLF and a file with no final newline gets none", () => {
+    const crlf = lockAt(mirror({ eol: "\r\n" }));
+    setLockPin(crlf, "0.8.54");
+    expect(readFileSync(join(crlf, "package-lock.json"), "utf-8")).toBe(mirror({ eol: "\r\n" }).replaceAll("0.8.50", "0.8.54"));
+    const bare = lockAt(mirror().trimEnd());
+    setLockPin(bare, "0.8.54");
+    expect(readFileSync(join(bare, "package-lock.json"), "utf-8")).toBe(mirror().trimEnd().replaceAll("0.8.50", "0.8.54"));
+  });
+
+  test("a file already at the version reports changed: false and writes nothing", () => {
+    const text = mirror().replaceAll("0.8.50", "0.8.54");
+    const d = lockAt(text);
+    expect(setLockPin(d, "0.8.54")).toEqual({ changed: false });
+    expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(text);
+  });
+
+  test("a file that cannot be set exactly is an error naming the reason, and is left as it was", () => {
+    for (const [text, reason] of [
+      [mirror({ entry: { integrity: "sha512-x" } }), /integrity/],
+      [mirror({ version: 1 }), /lockfileVersion/],
+      ["[1,2", /parse/],
+    ] as const) {
+      const d = lockAt(text);
+      const r = setLockPin(d, "0.8.54");
+      expect(r && "error" in r ? r.error : "").toMatch(reason);
+      expect(readFileSync(join(d, "package-lock.json"), "utf-8")).toBe(text);
+    }
+  });
+
+  test("a lockfileVersion 2 file gets the pin in its legacy dependencies entry too", () => {
+    const d = lockAt(mirror({ version: 2, legacy: {} }));
+    expect(setLockPin(d, "0.8.54")).toEqual({ changed: true });
+    const lock = JSON.parse(readFileSync(join(d, "package-lock.json"), "utf-8"));
+    expect(lock.dependencies.rungate.version).toBe("0.8.54");
+    expect(lock.packages["node_modules/rungate"].version).toBe("0.8.54");
+  });
+
+  test("an absent file is null", () => {
+    expect(setLockPin(scratch(), "0.8.54")).toBeNull();
   });
 });
 
