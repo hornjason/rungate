@@ -1,4 +1,4 @@
-# generated-sha: fe6fb3d29478f488
+# generated-sha: d2cacbbcd654f53f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # A closing keyword GitHub cannot see, and a pull request that closes no issue
@@ -21,10 +21,13 @@ on:
   merge_group:
 
 # A newer push to a pull request cancels the older run: it is about code nobody
-# will merge. Every other run (push, merge queue, dispatch) keys on its own
-# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).
+# will merge. An edit of the body keys on the head it was made on, so it never
+# cancels, and is never cancelled by, the run a push or reopen started for that
+# head: a required check left cancelled beside a green run stalls the merge
+# (#4997). Every other run (merge queue, dispatch) keys on its own commit
+# (#4849; ci.yml's group, #937 and #952).
 concurrency:
-  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}
+  group: closing-references-${{ github.event.action == 'edited' && github.event.pull_request.head.sha || github.event_name == 'pull_request' && github.ref || github.sha }}
   cancel-in-progress: true
 
 permissions:

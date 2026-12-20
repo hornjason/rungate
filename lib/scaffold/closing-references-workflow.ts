@@ -153,7 +153,7 @@ on:
   # forever. The queue run reads the pull request its ref names.
   merge_group:
 
-${lightWorkflowConcurrency({ name: "closing-references", pr: "pull_request" })}
+${lightWorkflowConcurrency({ name: "closing-references", pr: "pull_request", editsByHead: true })}
 permissions:
   contents: read
   # \`closingIssuesReferences\` resolves through the GraphQL API and reads the

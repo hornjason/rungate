@@ -525,15 +525,32 @@ function withoutRevoked(before: Section, revoked: readonly RevokedSubKey[]): Sec
 /** The group line criterion-label.yml carried before #4941. */
 const LEGACY_CRITERION_LABEL_GROUP = "group: criterion-label-${{ github.event.issue.number || 'all' }}";
 
-/** A top-level `concurrency:` block that is exactly the one the harness wrote (#4941). */
-function isLegacyCriterionLabelGroup(lines: string[]): boolean {
+/** The closing-references group the harness wrote under #4849, before #4997 keyed an edit on its head. */
+const LEGACY_CLOSING_REFERENCES_GROUP =
+  "group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}";
+
+/** The group lines of the top-level `concurrency:` blocks the harness itself wrote before and no longer does. */
+const LEGACY_CONCURRENCY_BLOCKS: { group: string; cancel: string }[] = [
+  { group: LEGACY_CRITERION_LABEL_GROUP, cancel: "cancel-in-progress: false" }, // #4941
+  { group: LEGACY_CLOSING_REFERENCES_GROUP, cancel: "cancel-in-progress: true" }, // #4997
+];
+
+/** The comment lines the harness itself wrote above those blocks; any other line in that comment run is the consumer's (#4997). */
+const LEGACY_HARNESS_COMMENT_LINES = new Set([
+  "# One run per issue at a time; the daily sweep has its own group.",
+  "# One run per issue at a time; the daily sweep has its own group. #4941: an edit",
+  "# the job's `if:` skips gets a group of its own (its run id), so it cannot cancel",
+  "# the pending run of an earlier edit that has work to do.",
+  "# A newer push to a pull request cancels the older run: it is about code nobody",
+  "# will merge. Every other run (push, merge queue, dispatch) keys on its own",
+  "# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).",
+]);
+
+/** A top-level `concurrency:` block that is exactly one the harness wrote (#4941, #4997). */
+function legacyConcurrencyGroup(lines: string[]): string | undefined {
   const body = lines.filter(l => l.trim() !== "" && !l.trimStart().startsWith("#")).map(l => l.trim());
-  return (
-    body.length === 3 &&
-    body[0] === "concurrency:" &&
-    body[1] === LEGACY_CRITERION_LABEL_GROUP &&
-    body[2] === "cancel-in-progress: false"
-  );
+  if (body.length !== 3 || body[0] !== "concurrency:") return undefined;
+  return LEGACY_CONCURRENCY_BLOCKS.find(b => b.group === body[1] && b.cancel === body[2])?.group;
 }
 
 function mergeTopLevelSection(before: Section, generated: Section): string[] {
@@ -1163,8 +1180,8 @@ export function mergeManagedWorkflowRecording(
       section.key === "concurrency" &&
       genConcurrency !== undefined &&
       !declined.has("concurrency") &&
-      isLegacyCriterionLabelGroup(section.lines) &&
-      !genConcurrency.lines.some(l => l.trim() === LEGACY_CRITERION_LABEL_GROUP)
+      legacyConcurrencyGroup(section.lines) !== undefined &&
+      !genConcurrency.lines.some(l => l.trim() === legacyConcurrencyGroup(section.lines))
     ) {
       revoked.push({
         section: "concurrency",
@@ -1172,7 +1189,14 @@ export function mergeManagedWorkflowRecording(
         lines: [...section.intro, ...section.lines],
         reason: "authored",
       });
-      ordered.push(...section.intro, ...splitTrailingBlanks(genConcurrency.lines)[0], "");
+      // The comment above the old block says what the old block did; the generated one
+      // says what the new one does. Only the harness's own comment is replaced.
+      const ownComment = section.intro.some(l => l.includes("#4849") || l.includes("#4941"));
+      ordered.push(
+        ...(ownComment
+          ? [...section.intro.filter(l => l.trim() !== "" && !LEGACY_HARNESS_COMMENT_LINES.has(l.trim())), ...genConcurrency.intro]
+          : section.intro),
+        ...splitTrailingBlanks(genConcurrency.lines)[0], "");
       emitted.add("concurrency");
       continue;
     }

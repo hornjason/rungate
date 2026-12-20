@@ -60,6 +60,17 @@ describe("SC-2743: scaffold emits closing-references.yml as an owned workflow", 
     expect(doc.permissions).toEqual({ contents: "read", "pull-requests": "read", issues: "read" });
   });
 
+  test("#4997: an edited run keys on the head sha, never on the PR's bare ref beside cancel-in-progress", () => {
+    // Behaviour is in test/ci-concurrency.test.ts; this pins the rendered text, and that this
+    // repository's own copy is the generated one.
+    const group = doc.concurrency.group as string;
+    expect(group).toContain("github.event.action == 'edited' && github.event.pull_request.head.sha");
+    expect(group).not.toBe("closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}");
+    expect(doc.concurrency["cancel-in-progress"]).toBe(true);
+    const own = Bun.YAML.parse(readFileSync(join(ROOT, ".github", "workflows", CLOSING_REFERENCES_WORKFLOW_FILE), "utf-8")) as any;
+    expect(own.concurrency.group, "this repository's copy is not the generated one: run `bun bin/rungate.ts scaffold . --fix`").toBe(group);
+  });
+
   test("it calls the published CLI, never a script path a consumer does not have", () => {
     const runs = (doc.jobs[CLOSING_REFERENCES_JOB].steps as any[]).map(s => String(s.run ?? "")).join("\n");
     expect(runs).toMatch(new RegExp(`bunx rungate@\\S+ ${CLOSING_REFERENCES_COMMAND} --repo "\\$GITHUB_REPOSITORY"`));

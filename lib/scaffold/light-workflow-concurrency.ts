@@ -58,13 +58,25 @@ export interface LightWorkflowConcurrencyOptions {
    * cancel another's run of that commit.
    */
   perEvent?: boolean;
+  /**
+   * `pr: "pull_request"` only (#4997). A run for an `edited` event keys on the
+   * PR's head sha, not on the PR: an edit does not change the head, so it must
+   * neither cancel nor be cancelled by the run a push or reopen started for that
+   * same head. A required check left reading `cancelled` beside a green run on
+   * one head stalls the merge (#4980). Only a later edit of the same head
+   * replaces an edit run; a push still cancels the older head's run, which is
+   * the one case where cancelling is right.
+   */
+  editsByHead?: boolean;
 }
 
 export function lightWorkflowConcurrency(opts: LightWorkflowConcurrencyOptions): string {
   const own = opts.perEvent ? "${{ github.event_name }}-${{ github.sha }}" : "${{ github.sha }}";
   const key =
     opts.pr === "pull_request"
-      ? "${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
+      ? opts.editsByHead
+        ? "${{ github.event.action == 'edited' && github.event.pull_request.head.sha || github.event_name == 'pull_request' && github.ref || github.sha }}"
+        : "${{ github.event_name == 'pull_request' && github.ref || github.sha }}"
       : opts.pr === "pull_request_target"
         ? "${{ github.event_name == 'pull_request_target' && github.event.pull_request.number || github.sha }}"
         : opts.pr === "workflow_run"
@@ -79,6 +91,8 @@ export function lightWorkflowConcurrency(opts: LightWorkflowConcurrencyOptions):
       ? "# Every run keys on its own commit, so nothing else can cancel it (#4849; ci.yml's\n# group, #937 and #952). A re-run of the same event on a commit supersedes the older one."
       : opts.pr === "pull_request_target"
         ? "# A second close of the same pull request supersedes the older reading; a run for\n# any other event keys on its own commit (#4849; ci.yml's group, #937 and #952)."
+        : opts.editsByHead
+          ? "# A newer push to a pull request cancels the older run: it is about code nobody\n# will merge. An edit of the body keys on the head it was made on, so it never\n# cancels, and is never cancelled by, the run a push or reopen started for that\n# head: a required check left cancelled beside a green run stalls the merge\n# (#4997). Every other run (merge queue, dispatch) keys on its own commit\n# (#4849; ci.yml's group, #937 and #952)."
         : "# A newer push to a pull request cancels the older run: it is about code nobody\n# will merge. Every other run (push, merge queue, dispatch) keys on its own\n# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).";
   return `${why}
 concurrency:

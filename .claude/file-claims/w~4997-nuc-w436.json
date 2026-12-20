@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/4997-nuc-w436",
+      "paths": [
+        "lib/scaffold/closing-references-workflow.ts",
+        ".github/workflows/closing-references.yml",
+        "test/closing-references-workflow.test.ts",
+        "lib/scaffold/light-workflow-concurrency.ts",
+        "test/ci-concurrency.test.ts",
+        "lib/scaffold/managed-workflow.ts"
+      ],
+      "issue": 4997
+    }
+  ]
+}

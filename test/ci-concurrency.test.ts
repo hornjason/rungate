@@ -183,7 +183,7 @@ function subKey(text: string, key: string, sub: string): string {
   return hit.slice(hit.indexOf(":") + 1).trim();
 }
 
-interface Ctx { event_name: string; ref: string; sha: string; pr?: number; head?: string }
+interface Ctx { event_name: string; ref: string; sha: string; pr?: number; head?: string; action?: string; prHead?: string }
 
 function field(name: string, ctx: Ctx): string {
   if (name === "event_name") return ctx.event_name;
@@ -191,6 +191,8 @@ function field(name: string, ctx: Ctx): string {
   if (name === "sha") return ctx.sha;
   if (name === "event.workflow_run.head_sha") return ctx.head ?? "";
   if (name === "event.pull_request.number") return ctx.pr === undefined ? "" : String(ctx.pr);
+  if (name === "event.action") return ctx.action ?? "";
+  if (name === "event.pull_request.head.sha") return ctx.prHead ?? "";
   throw new Error(`unmodelled github context field — refusing to guess: github.${name}`);
 }
 
@@ -203,13 +205,30 @@ function field(name: string, ctx: Ctx): string {
  * failure mode of guessing is a file that passes on a defect.
  */
 function resolveExpr(expr: string, ctx: Ctx): string {
-  const ternary = /^github\.([\w.]+)\s*==\s*'([^']*)'\s*&&\s*github\.([\w.]+)\s*\|\|\s*github\.([\w.]+)$/.exec(expr);
-  if (ternary) {
-    return field(ternary[1], ctx) === ternary[2] ? field(ternary[3], ctx) : field(ternary[4], ctx);
+  // GitHub's `||` of `&&` chains: `&&` yields its first falsy term or its last,
+  // `||` its first truthy term or its last; "" is the falsy value. A term is
+  // `github.<field> == '<literal>'` (a boolean) or `github.<field>` (a value).
+  const term = (t: string): string => {
+    const cmp = /^github\.([\w.]+) == '([^']*)'$/.exec(t.trim());
+    if (cmp) return field(cmp[1], ctx) === cmp[2] ? "true" : "";
+    const plain = /^github\.([\w.]+)$/.exec(t.trim());
+    if (plain) return field(plain[1], ctx);
+    throw new Error(`unmodelled expression — refusing to guess: ${expr}`);
+  };
+  const chain = (c: string): string => {
+    let last = "";
+    for (const t of c.split("&&")) {
+      last = term(t);
+      if (last === "") return "";
+    }
+    return last;
+  };
+  let value = "";
+  for (const c of expr.split("||")) {
+    value = chain(c);
+    if (value !== "") return value;
   }
-  const plain = /^github\.([\w.]+)$/.exec(expr);
-  if (plain) return field(plain[1], ctx);
-  throw new Error(`unmodelled expression — refusing to guess: ${expr}`);
+  return value;
 }
 
 /** A boolean-valued key, with the same refusal to guess. */
@@ -567,6 +586,99 @@ describe("#4849 — the four light workflows each carry a superseding group", ()
     const p = lineCommentProvenance("#");
     expect(p.declared(upgraded)).toBe(p.sha(upgraded));
     expect(p.declared(upgraded)).not.toBe(p.declared(old));
+  });
+});
+
+/**
+ * #4997 — closing-references: two runs on one head left the head's required
+ * check reading cancelled beside a green run (PR #4980, head 8730c0d0).
+ *
+ * The group is one per PR, so ANY later event cancelled an earlier run, and an
+ * `edited` event (a bot rewriting the body, a human fixing a heading) fires on
+ * a head that did not change. The fix: a run for a head-changing event
+ * (opened, synchronize, reopened) keeps the PR's group, so a newer push still
+ * cancels the older head's run (#4849); an `edited` run keys on the head sha,
+ * so it shares a group with no run of any other event on that head, and only a
+ * later edit of the same head replaces it.
+ */
+const HEAD_A = "aaaa0001";
+const HEAD_B = "bbbb0002";
+const pr5 = (action: string, head: string): Ctx => ({
+  event_name: "pull_request", ref: "refs/pull/5/merge", sha: `merge-of-${head}`, pr: 5, action, prHead: head,
+});
+
+describe("#4997 — closing-references: a run on one head never cancels another run on that head", () => {
+  const text = renderFile("closing-references.yml");
+
+  test("a newer push to the PR still cancels the older head's run", () => {
+    expect(groupFor(text, pr5("synchronize", HEAD_A))).toBe(groupFor(text, pr5("synchronize", HEAD_B)));
+    expect(cancels(text, pr5("synchronize", HEAD_B))).toBe(true);
+  });
+
+  test("an edit and a push on the SAME head share no group, either way round", () => {
+    for (const head of [HEAD_A, HEAD_B]) {
+      for (const other of ["opened", "synchronize", "reopened"]) {
+        expect(groupFor(text, pr5("edited", head)), `edited vs ${other} on ${head}`).not.toBe(groupFor(text, pr5(other, head)));
+      }
+    }
+  });
+
+  test("two edits of one head share a group: the later edit replaces the earlier, never the reverse", () => {
+    // Two edits of one head differ only in what the group must ignore (the merge ref's sha).
+    const first = pr5("edited", HEAD_A);
+    const second = { ...pr5("edited", HEAD_A), sha: "merge-of-a-later-base" };
+    expect(groupFor(text, first)).toBe(groupFor(text, second));
+    expect(cancels(text, second), "a later edit of the same head must replace the earlier one").toBe(true);
+    expect(groupFor(text, first)).not.toBe(groupFor(text, pr5("edited", HEAD_B)));
+  });
+
+  test("a copy carrying the #4849 group (as this repository's did) is moved to the new group on re-scaffold", () => {
+    const old = text
+      .replace(/^  group: closing-references-.*$/m, "  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}");
+    expect(old, "the rewrite did nothing, so this case proves nothing").not.toBe(text);
+    const stamped = lineCommentProvenance("#").stamp(old);
+    const upgraded = renderFile("closing-references.yml", stamped);
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
+    expect(upgraded.match(/^concurrency:/gm)?.length, "the old block was kept beside the new one").toBe(1);
+  });
+
+  test("a consumer's own comment above the old group survives the move", () => {
+    const mine = "# our own note: keep runs from piling up on the shared runners";
+    const old = text
+      .replace(/^  group: closing-references-.*$/m, "  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}")
+      .replace(/^(# A newer push to a pull request cancels[\s\S]*?)^concurrency:/m, `${mine}\nconcurrency:`);
+    expect(old, "the rewrite did nothing, so this case proves nothing").toContain(mine);
+    expect(old).not.toContain("#4997");
+    const upgraded = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(old));
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
+    expect(upgraded).toContain(mine);
+  });
+
+  test("a consumer's own line inside the harness's comment run survives the move (#4997)", () => {
+    const mine = "# our own note: keep runs from piling up on the shared runners";
+    const old = text
+      .replace(/^  group: closing-references-.*$/m, "  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}")
+      .replace(
+        /^# A newer push to a pull request cancels[\s\S]*?^concurrency:/m,
+        `# A newer push to a pull request cancels the older run: it is about code nobody\n# will merge. Every other run (push, merge queue, dispatch) keys on its own\n${mine}\n# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).\nconcurrency:`,
+      );
+    expect(old, "the rewrite did nothing, so this case proves nothing").toContain(mine);
+    const upgraded = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(old));
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
+    expect(upgraded).toContain(mine);
+    expect(upgraded).toContain("(#4997)");
+  });
+
+  test("a consumer's own group on this workflow is left alone", () => {
+    const own = text.replace(/^  group: closing-references-.*$/m, "  group: my-own-${{ github.ref }}");
+    const kept = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(own));
+    expect(subKey(kept, "concurrency", "group")).toBe("my-own-${{ github.ref }}");
+  });
+
+  test("an edit run is never in a merge-queue run's group", () => {
+    const queue: Ctx = { event_name: "merge_group", ref: "refs/heads/gh-readonly-queue/main/pr-5-x", sha: "qqqq0009", action: "checks_requested" };
+    expect(groupFor(text, queue)).not.toBe(groupFor(text, pr5("edited", HEAD_A)));
+    expect(groupFor(text, queue)).not.toBe(groupFor(text, pr5("synchronize", HEAD_A)));
   });
 });
 
