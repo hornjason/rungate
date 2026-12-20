@@ -230,6 +230,44 @@ describe("AR-2: extraction refuses the shapes that are not readings", () => {
   // are about is unchanged and still happens in `quantitiesIn`.
   const qty = (body: string) => quantityKeys({ id: "x", title: "t", body });
 
+  // #4955. `\b(?:SC|AC|PR|H|R)-?\d+` cannot see the `R` in `ADR-042`: it
+  // follows a `D`, so there is no word boundary. The number ran into the next
+  // word and became `qty:42:rule`, so every consumer card citing one ADR
+  // shared two "readings" with every other and needed only one shared file to
+  // read as a duplicate.
+  test("#4955: an ADR number is an identifier, not a reading", () => {
+    expect(qty("ADR-042 Rule 3 forbids it")).toEqual([]);
+    expect(qty("see ADR-042 data hygiene for the rule")).toEqual([]);
+    expect(qty("CRC-107 bounds it, and P-12 rows follow")).toEqual([]);
+
+    const a: Finding = {
+      id: "a",
+      title: "fixture customer helper",
+      body: "The helper in `scripts/data-hygiene-scan.ts` misses it. ADR-042 Rule 3 and ADR-042 data hygiene apply.",
+    };
+    const b: Finding = {
+      id: "b",
+      title: "campaign share emails",
+      body: "Two tests in `scripts/data-hygiene-scan.ts` print addresses. ADR-042 Rule 3 and ADR-042 data hygiene apply.",
+    };
+    expect(sharedKeys(a, b).filter(k => k.startsWith("qty:"))).toEqual([]);
+    expect(duplicateOverlap(a, b).duplicate).toBe(false);
+  });
+
+  test("#4955 CONTROL: two cards reporting the same readings are still duplicates", () => {
+    const a: Finding = {
+      id: "a",
+      title: "scan",
+      body: "`scripts/data-hygiene-scan.ts` reads 144 rows and 234 checks under ADR-042.",
+    };
+    const b: Finding = {
+      id: "b",
+      title: "scan again",
+      body: "`scripts/data-hygiene-scan.ts` reports 144 rows and 234 checks, per ADR-042.",
+    };
+    expect(duplicateOverlap(a, b).duplicate).toBe(true);
+  });
+
   test("a clock time is not a quantity", () => {
     expect(qty("the run started at 15:24 and ended at 16:02")).toEqual([]);
     expect(qty("it timed out at 23:59:01")).toEqual([]);
