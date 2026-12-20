@@ -22,7 +22,7 @@ import { CLI_COMMANDS } from "../lib/cli-commands";
 import { readPipelineAccount } from "../lib/config-readers";
 import { LINE_CITATION } from "../lib/line-citation";
 import { findingFromThreadKey, findingId, splitDemotionFromThreads, splitTargets } from "../lib/ai-review-split";
-import { appendReviewNote, notesLinesRecoverable, parseArgs, REVIEW_NOTES_PATH, reviewNoteLine, type ReviewCommentRow } from "../scripts/ai-review-reply";
+import { appendReviewNote, notesLinesRecoverable, parseArgs, REPLY_REFUSED, REVIEW_NOTES_PATH, reviewNoteLine, type ReviewCommentRow } from "../scripts/ai-review-reply";
 import { replyDisposition, replyNamedFinding } from "../lib/finding-reply-disposition";
 import { productionSuppression } from "../lib/ai-review-suppression";
 import {
@@ -162,6 +162,8 @@ function run(
     afterUnchanged?: boolean;
     threads?: Fixture[];
     mutationFails?: boolean;
+    /** #5007: the `resolveReviewThread` mutation fails. */
+    resolveFails?: boolean;
     /** The head's `AI Review` runs as the API lists them. Default: one finished run. */
     runs?: object[];
     /** The call that lists the runs fails. */
@@ -272,6 +274,15 @@ D="${dir}"
 ${opts.hint ? `printf 'hint: run gh event listen to follow this pull request\\nhint: 1 of 3 checks pending\\n' >&2` : ":"}
 echo "\${GH_NO_UPDATE_NOTIFIER:-unset}" >> "$D/env.log"
 case "$*" in
+  *resolveReviewThread*)
+    # #5007: the one mutation that resolves a thread; it is recorded apart from the posts.
+    ${opts.resolveFails ? 'echo "resolve denied" >&2; exit 1' : ""}
+    for a in "$@"; do
+      case "$a" in
+        id=*) echo "\${a#id=}" >> "$D/resolves.log" ;;
+      esac
+    done
+    echo '{"data":{}}' ;;
   *mutation*)
     ${opts.mutationFails ? 'echo denied >&2; exit 1' : ""}
     for a in "$@"; do
@@ -322,7 +333,8 @@ esac
     const body = existsSync(join(dir, "body.txt")) ? readFileSync(join(dir, "body.txt"), "utf8") : null;
     const id = existsSync(join(dir, "id.txt")) ? readFileSync(join(dir, "id.txt"), "utf8") : null;
     const envSeen = existsSync(join(dir, "env.log")) ? readFileSync(join(dir, "env.log"), "utf8").trim().split("\n") : [];
-    return { code: r.status, out: `${r.stdout}${r.stderr}`, posts, body, id, envSeen };
+    const resolves = existsSync(join(dir, "resolves.log")) ? readFileSync(join(dir, "resolves.log"), "utf8").trim().split("\n") : [];
+    return { code: r.status, out: `${r.stdout}${r.stderr}`, posts, body, id, envSeen, resolves };
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -400,7 +412,9 @@ describe("ai-review-reply --list (#3848)", () => {
     const short = REMOVER.slice(0, 7);
     expect(r.out.trim().split("\n")).toEqual([
       `T0 lib/x.ts:10 First removed resolve (answered by ${short})`,
+      "  rungate ai-review-reply --repo o/r --pr 7 --resolve T0",
       `T1 lib/x.ts:11 Second removed resolve (answered by ${short})`,
+      "  rungate ai-review-reply --repo o/r --pr 7 --resolve T1",
       SPLIT_HINT,
     ]);
   });
@@ -409,7 +423,11 @@ describe("ai-review-reply --list (#3848)", () => {
   test("an open thread a person already replied to prints a resolve line", () => {
     const r = run(["--list"], { threads: [{ title: "Replied but open", replies: [{ body: "Intentional: x" }] }] });
     expect(r.code).toBe(0);
-    expect(r.out.trim().split("\n")).toEqual(["T0 lib/x.ts:10 Replied but open resolve (answered)", SPLIT_HINT]);
+    expect(r.out.trim().split("\n")).toEqual([
+      "T0 lib/x.ts:10 Replied but open resolve (answered)",
+      "  rungate ai-review-reply --repo o/r --pr 7 --resolve T0",
+      SPLIT_HINT,
+    ]);
   });
 
   test("a run list that cannot be read refuses as UNMEASURED and never prints the all-clear", () => {
@@ -869,6 +887,107 @@ describe("ai-review-reply --thread (#3848)", () => {
   });
 });
 
+// #5007: main requires conversation resolution, so an answered thread that stays open holds an armed green PR.
+// The call that posts the reply that ends a thread resolves it too, and `--list` names the command for the rest.
+describe("ai-review-reply resolves the thread it answered (#5007)", () => {
+  const reply = (word: string) => ["--thread", "T0", "--word", word, "--reason", "because"];
+
+  test.each(["Fixed", "Noted", "Intentional", "Wrong", "Unimportant"])("a %s reply on a one-finding thread ends with one resolve call, on that thread", word => {
+    const r = run(reply(word));
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.resolves).toEqual(["T0"]);
+    expect(r.out).toContain("resolved T0");
+  });
+
+  test("a numeric comment id resolves the thread that holds it, by its node id", () => {
+    const r = run(["--thread", String(commentId(1, 0)), "--word", "Fixed", "--reason", "x"]);
+    expect(r.code).toBe(0);
+    expect(r.resolves).toEqual(["T1"]);
+  });
+
+  test("a population reply resolves its thread too", () => {
+    const r = run(["--thread", "T2", ...reply("Fixed").slice(2), "--population", "2,0", "--search", "grep -rn y src"]);
+    expect(r.code).toBe(0);
+    expect(r.resolves).toEqual(["T2"]);
+  });
+
+  test("a reply that does not clear the thread resolves nothing", () => {
+    const r = run(reply("Fixed"), { afterUnchanged: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.resolves).toEqual([]);
+  });
+
+  test("--again leaves the thread open: no resolve call", () => {
+    const answered: Fixture[] = [{ title: "Answered open finding", replies: [{ body: "Fixed: moved the check" }] }];
+    const r = run(["--thread", "T0", "--again", "--word", "Intentional", "--reason", "pointer"], { threads: answered, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.resolves).toEqual([]);
+  });
+
+  test("a resolve that fails keeps the reply, prints RESOLVE-FAILED with the thread id and the reason, and exits REPLY_REFUSED", () => {
+    const r = run(reply("Fixed"), { resolveFails: true });
+    expect(r.posts).toBe(1);
+    expect(r.code).toBe(REPLY_REFUSED);
+    expect(r.out).toContain("RESOLVE-FAILED T0: ");
+    expect(r.out).toContain("resolve denied");
+    expect(r.resolves).toEqual([]);
+  });
+
+  test("a failed post resolves nothing", () => {
+    const r = run(reply("Fixed"), { mutationFails: true });
+    expect(r.code).not.toBe(0);
+    expect(r.resolves).toEqual([]);
+  });
+
+  describe("--list and --resolve", () => {
+    const answered: Fixture[] = [
+      { title: "Owing finding" },
+      { title: "Answered open finding", replies: [{ body: "Fixed: moved the check" }] },
+      { title: "Answered resolved finding", replies: [{ body: "Fixed: x" }], resolved: true },
+    ];
+
+    test("--list names each answered-but-open thread with the exact command that resolves it, and no other", () => {
+      const r = run(["--list"], { threads: answered });
+      expect(r.code).toBe(0);
+      const cmds = r.out.split("\n").filter(l => l.includes("--resolve"));
+      expect(cmds).toEqual(["  rungate ai-review-reply --repo o/r --pr 7 --resolve T1"]);
+    });
+
+    test("the printed command, run as printed, resolves that thread and posts nothing", () => {
+      const printed = run(["--list"], { threads: answered }).out.split("\n").find(l => l.includes("--resolve"))!;
+      const argv = printed.trim().split(" ").slice(2);
+      const r = run(argv.slice(argv.indexOf("--resolve")), { threads: answered });
+      expect(r.code).toBe(0);
+      expect(r.posts).toBe(0);
+      expect(r.resolves).toEqual(["T1"]);
+    });
+
+    test("--resolve refuses a thread that still owes a reply, a resolved one and an unknown one, resolving nothing", () => {
+      for (const t of ["T0", "T2", "T9"]) {
+        const r = run(["--resolve", t], { threads: answered });
+        expect(r.code).toBe(REPLY_REFUSED);
+        expect(r.resolves).toEqual([]);
+      }
+    });
+
+    test("--resolve that fails prints RESOLVE-FAILED and exits non-zero", () => {
+      const r = run(["--resolve", "T1"], { threads: answered, resolveFails: true });
+      expect(r.code).toBe(REPLY_REFUSED);
+      expect(r.out).toContain("RESOLVE-FAILED T1: ");
+    });
+
+    test("--resolve takes no other argument", () => {
+      expect(parseArgs(["--repo", "o/r", "--pr", "7", "--resolve", "T1", "--word", "Fixed"])).toEqual({ error: expect.stringContaining("--resolve") });
+      expect(parseArgs(["--repo", "o/r", "--pr", "7", "--resolve", "T1", "--list"])).toEqual({ error: expect.stringContaining("--resolve") });
+      expect(parseArgs(["--repo", "o/r", "--pr", "7", "--resolve", "T1"])).toEqual({ mode: "resolve", repo: "o/r", pr: 7, thread: "T1" });
+    });
+  });
+});
+
 // #4455: one more reply on a finding thread that is answered and still open, so the pointer a ruling asks for reaches it.
 describe("ai-review-reply --again (#4455)", () => {
   const answered: Fixture[] = [
@@ -1021,6 +1140,16 @@ describe("ai-review-reply --split (#4305)", () => {
     // The gate, run here on the body the stub captured, not by the script under test.
     expect(gateReads([{ body: r.body ?? "", login: PIPELINE }]).demote).toBe(true);
     expect(r.out).toContain("demote");
+  });
+
+  test("#5007: the split reply that demotes the thread's one finding resolves the thread; a failed resolve is refused", () => {
+    const ok = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true });
+    expect(ok.code).toBe(0);
+    expect(ok.resolves).toEqual(["T0"]);
+    const failed = run(SPLIT, { threads: [thread()], issues: { "4299": openByPipeline }, echoPost: true, resolveFails: true });
+    expect(failed.posts).toBe(1);
+    expect(failed.code).toBe(REPLY_REFUSED);
+    expect(failed.out).toContain("RESOLVE-FAILED T0: ");
   });
 
   // #4739 (fleetglass PR #1531): a finding outside the diff sits on a thread at line 1, and its round recorded the real line.
@@ -1252,6 +1381,8 @@ describe("ai-review-reply --split (#4305)", () => {
         const r = run(SPLIT, { threads: [shared()], issues: { "4299": openByPipeline }, echoPost: true, env: { AI_REVIEW_SAME_FINDING_BALLOT_DIR: dir } });
         expect(r.code).toBe(0);
         expect(r.out).toContain("demote: 3 of 3");
+        // #5007: the one reply split every finding of the thread, so it is resolved too.
+        expect(r.resolves).toEqual(["T0"]);
         for (const s of SUMMARIES) expect(r.out).toContain(`demote: ${s}`);
       } finally {
         rmSync(dir, { recursive: true, force: true });
@@ -1267,6 +1398,7 @@ describe("ai-review-reply --split (#4305)", () => {
         expect(r.out).toContain("demote: 0 of 3");
         for (const s of SUMMARIES) expect(r.out).toContain(`blocks: ${s}`);
         expect(r.out).toContain("not confirmed");
+        expect(r.resolves).toEqual([]);
       } finally {
         rmSync(dir, { recursive: true, force: true });
       }
@@ -1306,6 +1438,8 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.body).toContain("scripts/install-hooks.ts:70");
       expect(r.out).toContain("the thread's other 3 finding(s) keep blocking");
       expect(r.out).toContain(`the reply names this finding by its digest ${digest}`);
+      // #5007: three findings still block, so the thread stays open: resolving it would hide them from the merge rule.
+      expect(r.resolves).toEqual([]);
     });
 
     test("--key <digest> picks the same finding as its position; the third key's digest names the third", () => {
@@ -1945,8 +2079,11 @@ describe("ai-review-reply --key without --split (#4857)", () => {
     expect(r.code).toBe(0);
     expect(r.out).toContain(`replied on T0 for finding ${digestOf(1)}`);
     expect(r.out).toContain(`1 finding(s): ${digestOf(0)}`);
+    // #5007: the thread still has a finding no reply names, so it stays open.
+    expect(r.resolves).toEqual([]);
     const both = go("Unimportant", "2", { threads: [shared([{ body: `Intentional (finding ${digestOf(0)}): meant`, login: "x" }])] });
     expect(both.code).toBe(0);
+    expect(both.resolves).toEqual(["T0"]);
     expect(both.out).toContain("replied on T0;");
     expect(both.out).not.toContain("finding(s)");
   });
