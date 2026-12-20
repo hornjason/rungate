@@ -249,6 +249,35 @@ Still `high`:
 This section does not cover a CI check or a generated workflow step. They
 decide merges, and the gate row holds for them unchanged.
 
+## A check that reads only this repository's tracked files
+
+Some checks have one input: this repository's tracked files. They are the
+tests under `test/` that read the tree's own sources to hold a convention, such
+as `test/test-timeout-layering.test.ts` and `test/checkout-writes-ignored.test.ts`.
+The reviewer can read every input such a check meets today, so this section
+says what a concrete input is for it (see "Evidence, not inference"); the gate
+row above is unchanged.
+
+The concrete input for such a check is a tracked file and line at the pull request's head, or a line the diff adds.
+A `high` that says the check passes something it should refuse names that line.
+A file you made up ("a file has `setDefaultTimeout(60_000)` …") is not an input
+the tree holds.
+
+A shape no tracked file holds is that check's known limit. It is `medium`,
+tagged `Nit`, and answered **Noted**. It files no issue, as "Only a high-impact
+finding blocks" says.
+
+Still `high`:
+
+- a tracked line the check misreads;
+- a change that makes the check pass the tree while a tracked line breaks the
+  convention;
+- a check that cannot fail on any tracked input (the "A test" row above).
+
+This section does not cover a check that reads a pull request's payload, an
+issue body, a consumer's repository or a generated workflow step. Those meet
+inputs you cannot list, and the gate row holds for them unchanged.
+
 ## Cap the nits
 
 At most **three** non-blocking *classes* (`medium`, `low`, `info`) on a pull
