@@ -412,7 +412,9 @@ describe("ai-review-reply --list (#3848)", () => {
     const short = REMOVER.slice(0, 7);
     expect(r.out.trim().split("\n")).toEqual([
       `T0 lib/x.ts:10 First removed resolve (answered by ${short})`,
+      "  rungate ai-review-reply --repo o/r --pr 7 --resolve T0",
       `T1 lib/x.ts:11 Second removed resolve (answered by ${short})`,
+      "  rungate ai-review-reply --repo o/r --pr 7 --resolve T1",
       SPLIT_HINT,
     ]);
   });
@@ -421,7 +423,11 @@ describe("ai-review-reply --list (#3848)", () => {
   test("an open thread a person already replied to prints a resolve line", () => {
     const r = run(["--list"], { threads: [{ title: "Replied but open", replies: [{ body: "Intentional: x" }] }] });
     expect(r.code).toBe(0);
-    expect(r.out.trim().split("\n")).toEqual(["T0 lib/x.ts:10 Replied but open resolve (answered)", SPLIT_HINT]);
+    expect(r.out.trim().split("\n")).toEqual([
+      "T0 lib/x.ts:10 Replied but open resolve (answered)",
+      "  rungate ai-review-reply --repo o/r --pr 7 --resolve T0",
+      SPLIT_HINT,
+    ]);
   });
 
   test("a run list that cannot be read refuses as UNMEASURED and never prints the all-clear", () => {
