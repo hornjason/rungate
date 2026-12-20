@@ -238,7 +238,7 @@ describe("AR-2: extraction refuses the shapes that are not readings", () => {
   test("#4955: an ADR number is an identifier, not a reading", () => {
     expect(qty("ADR-042 Rule 3 forbids it")).toEqual([]);
     expect(qty("see ADR-042 data hygiene for the rule")).toEqual([]);
-    expect(qty("CRC-107 bounds it, and P-12 rows follow")).toEqual([]);
+    expect(qty("CRC-107 bounds it, and CRC-12 rows follow")).toEqual([]);
 
     const a: Finding = {
       id: "a",

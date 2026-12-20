@@ -304,6 +304,12 @@ function quantitiesIn(body: string): string[] {
     .replace(/\b\d[\d,]*[\s-]+open[\s-]+(?:[A-Za-z]+[\s-]+)?(?:issues?|pull[\s-]+requests?|PRs?)\b/gi, m => " ".repeat(m.length))
     .replace(/#\d+/g, m => " ".repeat(m.length))
     .replace(/\b(?:SC|AC|PR|H|R)-?\d+/gi, m => " ".repeat(m.length))
+    // #4955: a two-or-more-letter prefix (`ADR-042`, `CRC-107`) is the same
+    // kind of identifier. The rule above cannot see the `R` in `ADR-042`
+    // (no word boundary after the `D`), so the number ran into the next word
+    // and every card citing one ADR shared `qty:42:rule` with the others.
+    // Upper case only: `\b[A-Z]{2,}-\d+` leaves `well-known 12 rows` alone.
+    .replace(/\b[A-Z]{2,}-\d+/g, m => " ".repeat(m.length))
     .replace(/\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?/g, m => " ".repeat(m.length))
     // Before the `:\d+` rule, not after (#1333). That rule takes the minutes
     // and leaves the hour, so by the time a later rule ran there would be no
