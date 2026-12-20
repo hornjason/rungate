@@ -376,7 +376,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   // (the script defaults its root to the cwd and takes --project-root itself).
   upgrade: {
     script: "lib/rungate-upgrade.ts",
-    summary: "Set the rungate pin in package.json and bun.lock, run that version's scaffold --fix, and open one rungate-upgrade pull request",
+    summary: "Set the rungate pin in package.json, bun.lock and a tracked package-lock.json, run that version's scaffold --fix, open one rungate-upgrade pull request and arm squash auto-merge on it",
     usage: "rungate upgrade <version> [--project-root <dir>] [--registry <url>] [--base <branch>] | rungate upgrade --check [--project-root <dir>] [--registry <url>]",
   },
   // Step 5 of ADR-003, as ADR-021 reworded it: the `blocked by` links an
