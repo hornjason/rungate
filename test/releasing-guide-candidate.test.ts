@@ -15,7 +15,9 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { existsSync, readFileSync } from "fs";
+import { spawnSync } from "child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
 import { join } from "path";
 import { SOAK_MERGES_REQUIRED } from "../lib/release-soak";
 
@@ -85,10 +87,9 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(section(TWO_CUTS)).toMatch(/\| Worktree branches off \| `origin\/main` \| [^|]*`vX\.Y\.Z-rc\.N`[^|]*\|/);
   });
 
-  test("step 2 is where the cuts part: a candidate's BASE is main, a final's is the candidate's tag", () => {
+  test("step 2 is where the cuts part: a candidate's CUT_BASE is main, a final's is the candidate's tag", () => {
     const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
-    expect(step2).toContain("BASE=${BASE:-origin/main}");
-    expect(step2).toContain("BASE=vX.Y.Z-rc.N");
+    expect(step2).toContain("CUT_BASE=vX.Y.Z-rc.N");
     expect(step2).toContain('worktree add -b "$BRANCH" "$WT" "$BASE"');
   });
 
@@ -101,29 +102,69 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(step4).toContain("If currency reads SHORT, ask the helm for the DA session entry.");
     expect(step4).toContain(
       "Once it merges, the cut's base is that entry's merge commit, not main's tip, so a later merge can't turn the rehearsal red: " +
-        "set `BASE=<the entry's merge commit>` and restart at step 2.",
+        "set `CUT_BASE=<the entry's merge commit>` and restart at step 2.",
     );
     expect(step4.indexOf("stops before 4b")).toBeLessThan(step4.indexOf("If currency reads SHORT"));
   });
 
-  test("step 2 branches a candidate off origin/main unless step 4 named a DA entry's merge commit as BASE (#4999)", () => {
+  test("step 2 branches a candidate off origin/main unless step 4 named a DA entry's merge commit as CUT_BASE (#4999)", () => {
     const step2 = flat(GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b.")));
-    expect(step2).toMatch(/branches off origin\/main, unless step 4 named a DA entry's merge commit as `BASE`, and then it branches off that commit/);
+    expect(step2).toMatch(/branches off origin\/main, unless step 4 named a DA entry's merge commit as `CUT_BASE`, and then it branches off that commit/);
     // A lane worker's w/ branch fails the candidate block's merge-base check once main has moved, so it takes the final's block.
-    expect(step2).toMatch(/A lane worker then sets BRANCH as a final does \(step 1b\), and runs the final's lane-worker block below with BASE set to that commit/);
+    expect(step2).toMatch(/A lane worker then sets BRANCH as a final does \(step 1b\), and runs the final's lane-worker block below with CUT_BASE set to that commit/);
   });
 
-  test("step 2's block keeps a BASE already set: it defaults to origin/main, it never overwrites (#4999)", () => {
+  // The real step 2 block, run with git and bun stubbed to record their arguments.
+  function runStep2(env: Record<string, string>) {
     const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
-    expect(step2).toContain("BASE=${BASE:-origin/main}");
-    expect(step2).not.toMatch(/^\s*BASE=origin\/main/m);
+    const start = step2.indexOf("( set -euo pipefail");
+    const end = step2.indexOf("bun install --frozen-lockfile )", start) + "bun install --frozen-lockfile )".length;
+    const block = step2.slice(start, end);
+    expect(block).toContain("worktree add");
+    const dir = mkdtempSync(join(tmpdir(), "rg-step2-"));
+    try {
+      const log = join(dir, "git.log");
+      mkdirSync(join(dir, "bin"));
+      writeFileSync(join(dir, "bin/git"), `#!/bin/sh\necho "$@" >> "${log}"\necho abc1234\n`, { mode: 0o755 });
+      writeFileSync(join(dir, "bin/bun"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
+      mkdirSync(join(dir, "wt"));
+      const r = spawnSync("bash", ["-c", block], {
+        encoding: "utf-8",
+        env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir, BRANCH: "rg/release-X", WT: join(dir, "wt"), ...env },
+      });
+      const calls = existsSync(log) ? readFileSync(log, "utf-8") : "";
+      return { status: r.status, stderr: r.stderr, calls };
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  test("step 2's block refuses to run without CUT_BASE, and a stale BASE in the shell is ignored (#4999)", () => {
+    const unset = runStep2({});
+    expect(unset.status).not.toBe(0);
+    expect(unset.stderr).toContain("step 2 needs CUT_BASE");
+    expect(unset.calls).not.toContain("worktree add");
+    const stale = runStep2({ BASE: "stale-commit" });
+    expect(stale.status).not.toBe(0);
+    expect(stale.calls).not.toContain("stale-commit");
+    const ignored = runStep2({ BASE: "stale-commit", CUT_BASE: "origin/main" });
+    expect(ignored.status).toBe(0);
+    expect(ignored.calls).toContain('-b rg/release-X');
+    expect(ignored.calls).toMatch(/worktree add -b rg\/release-X \S+ origin\/main\n/);
+    expect(ignored.calls).not.toContain("stale-commit");
   });
 
-  test("a BASE left in the shell cannot steer a cut: step 1b unsets it and step 2 prints the one it cuts at (#4999)", () => {
-    const step1b = GUIDE.slice(GUIDE.indexOf("BRANCH=w/<N>-<worker>; WT="), GUIDE.indexOf("BRANCH=w/<N>-<worker>; WT=") + 200);
-    expect(step1b).toContain("unset BASE");
-    const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
-    expect(step2).toMatch(/echo "cutting at BASE=\$BASE/);
+  test("step 2's block cuts at the CUT_BASE each path names: main, a DA entry's commit, a candidate's tag (#4999)", () => {
+    for (const base of ["origin/main", "deadbeefcafe", "v1.2.3-rc.0"]) {
+      const r = runStep2({ CUT_BASE: base });
+      expect(r.status).toBe(0);
+      expect(r.calls).toMatch(new RegExp(`worktree add -b rg/release-X \\S+ ${base}\\n`));
+    }
+  });
+
+  test("step 1b's cutting-alone line sets CUT_BASE on purpose, and the lane worker's line names it (#4999)", () => {
+    expect(GUIDE).toMatch(/^BRANCH=rg\/release-XYZ; WT=\S+; CUT_BASE=origin\/main; export BRANCH WT CUT_BASE$/m);
+    expect(GUIDE).toMatch(/^#\s+BRANCH=w\/<N>-<worker>; WT=\S+; CUT_BASE=<[^>]+>; export BRANCH WT CUT_BASE$/m);
   });
 
   test("a lane worker restarting a stopped candidate cut names a new BRANCH, the old one exists (#4999)", () => {
