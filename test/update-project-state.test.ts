@@ -1703,7 +1703,7 @@ describe("update-project-state: --new-session (#4092)", () => {
   };
 
   it("#5000: --new-session also writes the PR count, the merge times in New York, the release runs and CI's first-attempt result as generated items", () => {
-    fakeReleaseRuns([runAt(50589652840, "v0.8.70", "success", 1 * DAY), runAt(50369593772, "v0.8.69", "success", 9 * DAY)]);
+    fakeReleaseRuns([runAt(50589652840, "v7.7.73", "success", 1 * DAY), runAt(50369593772, "v7.7.72", "success", 9 * DAY)]);
     fakeCi(101, [{ workflowName: "test", attempt: 1, conclusion: "success" }, { workflowName: "ai-review", attempt: 1, conclusion: "success" }]);
     fakeCi(102, [{ workflowName: "test", attempt: 3, conclusion: "success" }, { workflowName: "ai-review", attempt: 1, conclusion: "success" }]);
     // #103 is given no CI answer: its first-attempt line is unread, never guessed.
@@ -1722,12 +1722,12 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(times).toContain(`#102 ${today} 00:10`);
     expect(times).toContain(`#103 ${today} 01:30`);
     const releases = item("RELEASES:");
-    expect(releases).toContain("v0.8.70");
+    expect(releases).toContain("v7.7.73");
     expect(releases).toContain("run 50589652840");
     expect(releases).toContain("success");
-    expect(releases, "a run before the previous session's base is another session's").not.toContain("v0.8.69");
+    expect(releases, "a run before the previous session's base is another session's").not.toContain("v7.7.72");
     const ci = item("CI FIRST ATTEMPT:");
-    expect(ci).toContain("#101 passed first time");
+    expect(ci).toContain("#101 passed first time on its final head commit");
     expect(ci).toContain("#102 re-run 2 times");
     expect(ci).toContain("#103 unread");
   });
@@ -1750,7 +1750,7 @@ describe("update-project-state: --new-session (#4092)", () => {
 
   it("#5000: --check refuses a hand-written narrative item holding a run id, and points to the generated item", () => {
     expect(run("--new-session").status).toBe(0);
-    finishSession(["The 0.8.70 release (run 50589652840) published after the merge."]);
+    finishSession(["The 7.7.73 release (run 50589652840) published after the merge."]);
     const refused = run("--check");
     expect(refused.status, refused.out).toBe(1);
     expect(refused.out).toContain("run id");
@@ -1775,7 +1775,8 @@ describe("update-project-state: --new-session (#4092)", () => {
 
   it("#5000: a themes-only narrative passes --check, and so does an entry the older writer made", () => {
     expect(run("--new-session").status).toBe(0);
-    finishSession(["THEME: the review loop got cheaper once the state tool wrote what it can read."]);
+    // A file position (a.ts:12:34) is not a clock time, and a bare "rerun" with no CI word is not a CI claim.
+    finishSession(["THEME: the review loop got cheaper once the state tool wrote what it can read (see lib/x.ts:12:34).", "THEME: a rerun of the migration script was skipped."]);
     const ok = run("--check");
     expect(ok.status, ok.out).toBe(0);
     // An entry with no PR COUNT item was written by hand or by the older writer: its times and run ids are history, not held to this rule.
@@ -1789,7 +1790,7 @@ describe("update-project-state: --new-session (#4092)", () => {
 
   it("#5000 MUTANT: without the run-id refusal --check passes an item holding a run id", () => {
     expect(run("--new-session").status).toBe(0);
-    finishSession(["The 0.8.70 release (run 50589652840) published after the merge."]);
+    finishSession(["The 7.7.73 release (run 50589652840) published after the merge."]);
     expect(run("--check").status).toBe(1);
     const m = runMutant("const RUN_ID_CLAIM = ", "const RUN_ID_CLAIM = /(?!)/; const RUN_ID_UNUSED = ", "--check");
     expect(m.status, m.out).toBe(0);

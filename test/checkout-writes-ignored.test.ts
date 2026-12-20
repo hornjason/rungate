@@ -108,7 +108,7 @@ const UNRESOLVED_ALLOWED: Record<string, number> = {
   "test/unit/convert-spec.test.ts": 2,
   "test/unit/hook-tree-currency.test.ts": 1,
   "test/unit/installed-hook-currency.test.ts": 4,
-  "test/update-project-state.test.ts": 17,
+  "test/update-project-state.test.ts": 19,
   "test/user-settings-helper.test.ts": 1,
   "test/workflow-security.test.ts": 3,
   "test/workflow-state-write-contract.test.ts": 1,

@@ -224,8 +224,10 @@ function countViolations(state: ProjectState): string[] {
  * each, so a test can mutate the one and watch its refusal stop.
  */
 const RUN_ID_CLAIM = /\/actions\/runs\/\d+|\bruns?\s+(?:id\s+)?#?\d{5,}\b|\b\d{9,}\b/i;
-const CLOCK_TIME_CLAIM = /\b\d{1,2}:\d{2}\b/;
-const FIRST_ATTEMPT_CLAIM = /first[- ](?:attempt|try)|(?:passed|green)\s+first\b|first\s+(?:run|pass)\b|\bre-?ran\b|\bre-?runs?\b|\brerun\b|\battempt\s+\d/i;
+const CLOCK_TIME_CLAIM = /(?<![\w.:])\d{1,2}:\d{2}(?![\d:])/;
+const CI_WORD = "(?:CI|checks?|tests?|jobs?|workflows?)";
+const RERUN_WORD = "re-?(?:ran|runs?)";
+const FIRST_ATTEMPT_CLAIM = new RegExp(`first[- ](?:attempt|try)|(?:passed|green)\\s+first\\b|first\\s+(?:run|pass)\\b|\\battempt\\s+\\d|\\b${CI_WORD}\\b[^.]*\\b${RERUN_WORD}\\b|\\b${RERUN_WORD}\\b[^.]*\\b${CI_WORD}\\b`, "i");
 
 /**
  * #5000: why a hand-written item of the current session is not a theme. Held
@@ -620,7 +622,7 @@ function releaseRunsItem(baseSha: string): string {
   const label = GENERATED_ITEM_LABELS.releases;
   const unread = (why: string): string => {
     newSessionUnreadFacts.push("release runs");
-    return `${label} the release.yml runs in this session's span could not be read from GitHub, so they are unread (${why}).`;
+    return `${label} the release.yml runs in this session's span could not be read from GitHub, so they are unread (${why.replace(/\s+/g, " ")}).`;
   };
   const since = git("log", "-1", "--format=%cI", baseSha);
   const start = new Date(since.stdout.trim());
@@ -647,7 +649,7 @@ function releaseRunsItem(baseSha: string): string {
 function ciFirstAttempt(pr: number, sha: string | null): string {
   const unread = (why: string): string => {
     newSessionUnreadFacts.push(`CI first attempt of #${pr}`);
-    return `#${pr} unread (${why})`;
+    return `#${pr} unread (${why.replace(/\s+/g, " ")})`;
   };
   if (sha === null) return unread("GitHub gave no head commit");
   const list = ghRunList(["--commit", sha, "--limit", "100", "--json", "attempt,conclusion,workflowName"]);
@@ -664,7 +666,7 @@ function ciFirstAttempt(pr: number, sha: string | null): string {
   }
   const reran = reruns === 0 ? "" : `re-run ${reruns} time${reruns === 1 ? "" : "s"} (${rerunNames.join(", ")})`;
   if (notGreen.length > 0) return `#${pr} not green on its head commit ${sha.slice(0, 8)}: ${notGreen.join(", ")}${reran === "" ? "" : `; ${reran}`}`;
-  return reruns === 0 ? `#${pr} passed first time` : `#${pr} ${reran}, then passed`;
+  return reruns === 0 ? `#${pr} passed first time on its final head commit` : `#${pr} ${reran}, then passed`;
 }
 
 /** #4276: what `startNewSession` reports to the command's output: merge-commit PRs with their titles, and commits it could not count. */

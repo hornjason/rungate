@@ -490,7 +490,7 @@ export function sessionPlaceholderViolations(state: { session?: unknown; session
  * four that restate what a hand-written narrative used to: the PR count, each
  * merge time in the state file's zone, the release runs of the session's span
  * and CI's first-attempt result per PR. A session entry holding the PR COUNT
- * item was made by a writer that has them, so its other items are themes: the
+ * item was made by a writer that has them, so its other items are themes (deleting that item opts the entry out, an accepted limit): the
  * writer's own items are exempt from the narrative check, and `--check`
  * refuses the rest when they state what these carry. An entry without that
  * item is an older one, written by hand, and is history, not held to it.
