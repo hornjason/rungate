@@ -1252,8 +1252,15 @@ export function mergeManagedWorkflowRecording(
       // notice is still written, at column zero where the key would have
       // gone: an omission nothing records is indistinguishable from a
       // generator that never emitted the key.
-      ordered.push(overrideNotice(section.key, ""));
-      ordered.push("");
+      //
+      // One blank line above it, however many the section before it ends
+      // with (#5038). The previous run's notice is stripped before parsing and
+      // the blank line it sat behind stays with the section above — the last
+      // job, which is kept as the consumer wrote it — so pushing a blank line
+      // here as well added one more on every run, 37 on one consumer's pin
+      // bump, and made a file the fixed point of nothing.
+      while (ordered.length > 0 && ordered[ordered.length - 1].trim() === "") ordered.pop();
+      ordered.push("", overrideNotice(section.key, ""), "");
       continue;
     }
     ordered.push(...section.intro, ...splitTrailingBlanks(section.lines)[0]);
