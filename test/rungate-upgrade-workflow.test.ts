@@ -555,6 +555,18 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.remoteCommits).toBe(3);
   });
 
+  test("a binary file edited in place is content, not noise: the re-scaffold is pushed after it (#5038)", () => {
+    const BIN = ".github/workflows/blob.bin";
+    const o = run({
+      basePin: "0.8.49", headPin: "0.8.51", token: "tok",
+      headFiles: { [GATES]: wf("aaaa", 1), [BIN]: "a\0b" },
+      priorRescaffold: { files: { [GATES]: wf("bbbb", 2), [BIN]: "a\0c" } },
+      scaffoldWrites: { [GATES]: wf("cccc", 3) },
+    });
+    expect(o.githubOutput).toContain("push=true");
+    expect(o.remoteCommits).toBe(3);
+  });
+
   test("a scaffold that fails fails the step: the tool is broken, and that is not hidden", () => {
     const o = run({ basePin: "0.8.49", headPin: "0.8.51", token: "tok", changes: true, stubExit: 1 });
     expect(o.status).not.toBe(0);

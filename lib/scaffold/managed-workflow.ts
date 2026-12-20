@@ -1250,9 +1250,10 @@ export function mergeManagedWorkflowRecording(
     if (section.key === "" || emitted.has(section.key)) continue;
     if (declined.has(section.key)) {
       // Declining a key the consumer does not have means not writing it. The
-      // notice is still written, at column zero where the key would have
-      // gone: an omission nothing records is indistinguishable from a
-      // generator that never emitted the key.
+      // notice is still written, at column zero after every generated key
+      // has been written (held until then, see declinedNotices): an omission
+      // nothing records is indistinguishable from a generator that never
+      // emitted the key.
       //
       // One blank line above it, however many the section before it ends
       // with (#5038). The previous run's notice is stripped before parsing and
