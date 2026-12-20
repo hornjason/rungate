@@ -16,9 +16,10 @@
  *   4. runs THAT version's `scaffold . --fix`, from a clean directory so no
  *      `bunfig.toml` of the consumer's is read by the published package;
  *   5. commits both on one branch, pushes it, and opens ONE pull request
- *      labelled `rungate-upgrade`, its body carrying a `## Pre-PR review`
- *      section that reads the commit's paths by the update-bot file rule
- *      (#5025), so closing-references' CRC-A2 does not refuse it;
+ *      labelled `rungate-upgrade`. Its body carries a `## Pre-PR review`
+ *      section only when every path of the commit passes the update-bot file
+ *      rule (#5025); otherwise it carries `## Unowned files` and
+ *      closing-references' CRC-A2 refuses it, as on main;
  *   6. arms squash auto-merge on it, pinned to the pushed commit, so it merges
  *      once the consumer's required checks pass (ADR-050 decision 4). A refused
  *      arm is UNMEASURED (exit 2): the pull request stays open and a merge by
@@ -555,7 +556,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
         // Last in the body: text after the section's own lines would count as review text to `showsReview`, and an empty section would then pass CRC-A2.
         "## Pre-PR review",
         "",
-        `No agent wrote this diff, so no fresh-context subagent read it. It is the pin and \`${PINNED_PACKAGE}@${version} scaffold . --fix\` output, read here by the file rule closing-references applies to an update bot's bump (SC-2827).`,
+        `No agent wrote this diff, so no fresh-context subagent read it. It is the pin and \`${PINNED_PACKAGE}@${version} scaffold . --fix\` output; its changed paths are checked here against the file rule closing-references applies to an update bot's bump (SC-2827).`,
         "",
         `Found none: each of the ${changedPaths.length} changed files is a dependency manifest or a file the scaffold owns.`,
       ]
