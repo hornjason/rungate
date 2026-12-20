@@ -1343,6 +1343,8 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
  */
 function withoutFormatTemplates(raw: string): string {
   if (!/--format/.test(raw) || !/\b(?:docker|podman)\b/.test(raw)) return raw;
+  // A function or alias named like the program (`docker() { sh -c "$3"; }; docker ps --format '…'`) runs its arguments: nothing is a listing.
+  if (/\b(?:docker|podman)\s*\(|\bfunction\s+(?:docker|podman)\b|\balias\b/.test(raw)) return raw;
   const TEMPLATE = /(?<=^|\s)--format(?:=|\s+)(?:'[^']*'|"[^"\\`$]*")/g;
   return cutStatements(raw, (s, ctx) => {
     const found = s.text.match(TEMPLATE);
@@ -1354,7 +1356,7 @@ function withoutFormatTemplates(raw: string): string {
     const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
     const head = words[at];
     if (!head || head.meta || head.quoted || !/^(?:docker|podman)$/.test(head.text)) return false;
-    if (words.some(w => w.meta || /^(?:run|exec|create)$/.test(w.text))) return false;
+    if (words.some(w => w.meta || /^(?:run|exec|create|unshare|ssh|runlabel|play|kube|service)$/.test(w.text))) return false;
     // Each `--format` the replacement took must be a word of its own, not text inside another quoted word.
     if (words.filter(w => w.text === "--format=T").length !== found.length) return false;
     return replaced;

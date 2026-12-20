@@ -55,6 +55,13 @@ describe("#4983: a template never hides a command the line runs", () => {
     `docker ps --format '{{.Names}} {{.Status}}' > out.txt`,
     `docker ps --format '{{.Names}} {{.Status}}' $(cat x)`,
     `docker ps --format '{{.Names}} {{.Status}}'; ${G} issue ${V} 23 --repo p/y`,
+    `docker() { sh -c "$3"; }; docker ps --format '${G} issue ${V} 23 --repo p/y'`,
+    `function podman { sh -c "$3"; }; podman ps --format '{{.A}} {{.B}}'`,
+    `alias docker='sh -c'; docker ps --format '{{.A}} {{.B}}'`,
+    `podman machine ssh vm --format '${G} issue ${V} 23 --repo p/y'`,
+    `podman unshare --format '${G} issue ${V} 23 --repo p/y'`,
+    `docker ps --label '--format "a b"' x`,
+    `docker ps --format "{{.A}} $x"`,
   ])("%s never reads none", line => {
     expect(read(line).kind).not.toBe("none");
   });
