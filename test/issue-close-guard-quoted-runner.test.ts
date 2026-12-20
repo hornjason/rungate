@@ -38,8 +38,50 @@ describe("#4964: a shell name that is a word of quoted prose reads none", () => 
   });
 });
 
+describe("#4968 (A): a separator in a print's text on a file-writing line is text when no later command can run the file", () => {
+  test.each([
+    ["A1 issue's spelling", `echo "Done; bash x.sh" > log`],
+    ["A2 append, then a reader of another file", `echo "Done; bash x.sh" >> ~/n.log && tail -1 ~/n.log`],
+    ["A3 printf, stderr redirect beside", `printf 'ok (bash y)\\n' > out.txt 2>&1`],
+    ["A4 a later command that names another file", `echo "Done; sh x.sh" > log; cat other.txt | wc -l`],
+    ["A5 redirect to /dev/null", `echo "Done; bash x.sh" > /dev/null`],
+  ])("%s", (_name, line) => {
+    expect(read(line)).toBe("none");
+  });
+});
+
+describe("#4968 (B): a gh comment argument is text, a shell -c operand is code", () => {
+  test.each([
+    ["B1 issue close --comment, first word bash", `echo "closing" >&2 && gh issue close 4964 --comment "bash fix landed"`],
+    ["B2 issue close -c, bash later in the text", `gh issue close 4964 -c "The echo path runs under bash"`],
+    ["B3 issue comment --body", `gh issue comment 4964 --body "bash fix landed"`],
+    ["B4 pr create --title", `gh pr create --title "bash guard reads text" --body-file b.md`],
+    ["B5 a separator inside the comment text", `echo "closing" >&2 && gh issue close 4964 --comment "done; bash x"`],
+  ])("%s", (_name, line) => {
+    // The close is named by flag value, so the line is read as a close of #4964 in no repo: it is never `none` for a close,
+    // but the shell name must not be what makes it ambiguous. Compare against the same line with the shell name replaced.
+    const control = line.replace(/bash/g, "zzzz");
+    expect(read(line)).toBe(read(control));
+  });
+
+  test.each([
+    `gh issue close 4964 -R o/r --comment "x" && bash -c 'gh issue close 5 -R o/r'`,
+    `echo "x" | gh issue close 4964 -R o/r -c "$(bash -c 'echo hi')"`,
+    `gh issue close 4964 -R o/r --comment "x"; echo 'cd x\nbash y' > r.sh; ./r.sh`,
+    `printf 'gh iss%s close 5' ue | gh api -X POST --field q="bash x" | sh`,
+  ])("a shell still reads ambiguous: %s", line => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
 describe("#4964: a shell that a shell would run still reads ambiguous", () => {
   test.each([
+    // #4968 (A): a later command that can run the written file keeps the refusal
+    `echo "Done; bash x.sh" > r.sh; ./r.sh`,
+    `echo "Done; bash x.sh" > r.sh && chmod +x r.sh && ./r.sh`,
+    `echo "Done; bash x.sh" > r.sh; for f in *.sh; do ./$f; done`,
+    `echo "Done; bash x.sh" > "$f"; ./x`,
+    `echo "Done; bash x.sh" > r.sh; . r.sh`,
     `printf 'gh issue close 5 -R o/r\\n' | sh`,
     `echo "gh issue close 5 -R o/r" | bash`,
     `echo 'gh issue close 5 -R o/r' > x.sh; bash x.sh`,
