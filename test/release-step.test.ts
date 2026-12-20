@@ -76,8 +76,8 @@ function fixture(): Fix {
   git(root, "init", "-q", "--bare", "-b", "main", origin);
   mkdirSync(wt);
   git(wt, "init", "-q", "-b", "main");
-  git(wt, "config", "user.email", "t@example.com");
-  git(wt, "config", "user.name", "t");
+  git(wt, "-C", wt, "config", "user.email", "t@example.com");
+  git(wt, "-C", wt, "config", "user.name", "t");
   write(join(wt, ".github/workflows/release-rehearsal.yml"), "name: Release rehearsal\n");
   write(join(wt, "scripts/release-wait.ts"), STUB("wait", "WAIT_EXIT", `if (process.env.WAIT_STDOUT) console.log(process.env.WAIT_STDOUT);\nif (process.env.WAIT_STDERR) console.error(process.env.WAIT_STDERR);\n`));
   write(join(wt, "scripts/release-rehearsal-read.ts"), STUB("read", "READ_EXIT"));
