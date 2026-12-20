@@ -1282,8 +1282,7 @@ export function closedIssueCounts(issue: {
 /**
  * #4981: whether a document declares a plan at all, so `--decompose` has
  * something to read. It does when it has a Decomposition heading outside a
- * fenced block (ATX at any level, numbered, quoted or bold, or setext, with
- * the word ending the heading: `## 4.2 Issue decomposition`), a table the
+ * fenced block (ATX at any level, numbered, quoted or bold, or setext, containing the word, as `unreadablePlanHeader` reads it: `## 4.2 Issue decomposition`, `## Decomposition plan`; level 1 is the title and YAML frontmatter is no heading), a table the
  * parser reads, or a table shaped like a plan that it refuses
  * ({@link unreadablePlanHeader}). An accepted ADR that decides something and
  * plans no issues has none of these: nothing to place. One that has any of
@@ -1294,7 +1293,13 @@ export function closedIssueCounts(issue: {
 export function declaresADecomposition(text: string): boolean {
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
   const { roles } = readFences(lines);
-  const prose = (i: number) => roles[i] === "prose";
+  // A YAML frontmatter block is no heading: its closing `---` would make the key above it a setext heading.
+  let fmEnd = -1;
+  if (lines[0]?.trim() === "---") {
+    const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+    if (close > 0) fmEnd = close;
+  }
+  const prose = (i: number) => i > fmEnd && roles[i] === "prose";
   // The text of a heading line, or null. Quote marks, hashes, bold marks and a leading number go.
   // String methods and one anchored class only: no pattern here is retried from every start.
   const headingText = (l: string, next: string | undefined): string | null => {
@@ -1323,19 +1328,10 @@ export function declaresADecomposition(text: string): boolean {
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
     return t;
   };
-  const endsWithDecomposition = (t: string): boolean => {
-    const lower = t.toLowerCase();
-    for (const w of ["decompositions", "decomposition"]) {
-      if (!lower.endsWith(w)) continue;
-      const before = lower.slice(0, lower.length - w.length);
-      if (before === "" || /\s/.test(before[before.length - 1]!)) return true;
-    }
-    return false;
-  };
   const headed = lines.some((l, i) => {
     if (!prose(i)) return false;
     const t = headingText(l, lines[i + 1]);
-    return t !== null && endsWithDecomposition(t);
+    return t !== null && /decomposition/i.test(t);
   });
   // The adr-accepted plans listing opens on a prose line whose first cell is Criterion, so any such table
   // is a plan the loop hands to --decompose, whatever its other columns (round 1).

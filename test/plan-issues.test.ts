@@ -1419,6 +1419,20 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(r.code).toBe(1);
   });
 
+  test("a 'Decomposition plan' section with bullets and no table reads UNMEASURED (round 2)", async () => {
+    const r = await run([...FM, "## Decomposition plan", "", "- add the login route", ""].join("\n"), ["--dry-run"]);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("nothing to decompose");
+    expect(r.code).toBe(1);
+  });
+
+  test("a frontmatter key above the closing rule is no setext heading (round 2)", async () => {
+    const adr = ["---", "status: accepted", "title: Plan decomposition", "---", "", "# ADR-050: customer identity", "", "We decide.", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.code).toBe(0);
+  });
+
   test("a Decomposition heading with no table still reads UNMEASURED and exits 1", async () => {
     const r = await run([...FM, "## Decomposition", "", "Prose, no table.", ""].join("\n"), ["--dry-run"]);
     expect(r.out).toContain("UNMEASURED");
