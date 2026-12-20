@@ -654,6 +654,21 @@ describe("#4997 — closing-references: a run on one head never cancels another 
     expect(upgraded).toContain(mine);
   });
 
+  test("a consumer's own line inside the harness's comment run survives the move (#4997)", () => {
+    const mine = "# our own note: keep runs from piling up on the shared runners";
+    const old = text
+      .replace(/^  group: closing-references-.*$/m, "  group: closing-references-${{ github.event_name == 'pull_request' && github.ref || github.sha }}")
+      .replace(
+        /^# A newer push to a pull request cancels[\s\S]*?^concurrency:/m,
+        `# A newer push to a pull request cancels the older run: it is about code nobody\n# will merge. Every other run (push, merge queue, dispatch) keys on its own\n${mine}\n# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).\nconcurrency:`,
+      );
+    expect(old, "the rewrite did nothing, so this case proves nothing").toContain(mine);
+    const upgraded = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(old));
+    expect(subKey(upgraded, "concurrency", "group")).toBe(subKey(text, "concurrency", "group"));
+    expect(upgraded).toContain(mine);
+    expect(upgraded).toContain("(#4997)");
+  });
+
   test("a consumer's own group on this workflow is left alone", () => {
     const own = text.replace(/^  group: closing-references-.*$/m, "  group: my-own-${{ github.ref }}");
     const kept = renderFile("closing-references.yml", lineCommentProvenance("#").stamp(own));

@@ -535,6 +535,17 @@ const LEGACY_CONCURRENCY_BLOCKS: { group: string; cancel: string }[] = [
   { group: LEGACY_CLOSING_REFERENCES_GROUP, cancel: "cancel-in-progress: true" }, // #4997
 ];
 
+/** The comment lines the harness itself wrote above those blocks; any other line in that comment run is the consumer's (#4997). */
+const LEGACY_HARNESS_COMMENT_LINES = new Set([
+  "# One run per issue at a time; the daily sweep has its own group.",
+  "# One run per issue at a time; the daily sweep has its own group. #4941: an edit",
+  "# the job's `if:` skips gets a group of its own (its run id), so it cannot cancel",
+  "# the pending run of an earlier edit that has work to do.",
+  "# A newer push to a pull request cancels the older run: it is about code nobody",
+  "# will merge. Every other run (push, merge queue, dispatch) keys on its own",
+  "# commit, so nothing else can cancel it (#4849; ci.yml's group, #937 and #952).",
+]);
+
 /** A top-level `concurrency:` block that is exactly one the harness wrote (#4941, #4997). */
 function legacyConcurrencyGroup(lines: string[]): string | undefined {
   const body = lines.filter(l => l.trim() !== "" && !l.trimStart().startsWith("#")).map(l => l.trim());
@@ -1181,7 +1192,11 @@ export function mergeManagedWorkflowRecording(
       // The comment above the old block says what the old block did; the generated one
       // says what the new one does. Only the harness's own comment is replaced.
       const ownComment = section.intro.some(l => l.includes("#4849") || l.includes("#4941"));
-      ordered.push(...(ownComment ? genConcurrency.intro : section.intro), ...splitTrailingBlanks(genConcurrency.lines)[0], "");
+      ordered.push(
+        ...(ownComment
+          ? [...section.intro.filter(l => l.trim() !== "" && !LEGACY_HARNESS_COMMENT_LINES.has(l.trim())), ...genConcurrency.intro]
+          : section.intro),
+        ...splitTrailingBlanks(genConcurrency.lines)[0], "");
       emitted.add("concurrency");
       continue;
     }
