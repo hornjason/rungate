@@ -35,7 +35,7 @@
  * reviewer asserts is not a verified identity (#3971 round 3 ruling), so with no
  * verifier, or one that throws or answers anything but `true`, it selects nothing.
  * #5001 paragraph. One bounded exception (#5001, the Decisions ruling of 2026-12-20): a non-critical `carries` repeat
- * is held with no verifier when it is in the same file, within `REPEAT_NEAR_LINES` of a finding whose
+ * is held, whatever a `SameFindingVerifier` answers (it is not asked), when it is in the same file, within `REPEAT_NEAR_LINES` of a finding whose
  * own thread the pipeline account split to an open issue, and that issue's body quotes the EARLIER line.
  *
  * Anything short of all four (or of the #5001 exception's own bounds), and every way of failing to read one (no thread
@@ -622,7 +622,7 @@ export function splitDemotionFromThreads(
       }
     }
     // #5001: a `carries` repeat of a finding whose own thread was split, re-raised within REPEAT_NEAR_LINES of it.
-    // No verifier: the id alone is the reviewer's assertion (#3971), so it is bounded by file, distance, the split's
+    // Held whatever a SameFindingVerifier answers, because it is not asked: the id alone is the reviewer's assertion (#3971), so it is bounded by file, distance, the split's
     // own reply and a non-critical severity instead. Narrows #3971 and #3979 by the Decisions ruling on #5001.
     if (typeof carries === "string" && FINDING_ID.test(carries) && !isCritical(finding)) {
       for (const thread of threads) {
