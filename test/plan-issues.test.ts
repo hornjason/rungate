@@ -1517,6 +1517,8 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Options", ...criterion].join("\n"))).toBe("| Criterion | Outcome |");
     const plain = ["", "| Option | Cost |", "|---|---|", "| a | 1 |", ""];
     expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Options", "", "## Decomposition", ...plain].join("\n"))).toBe("| Option | Cost |");
+    // A `## Decomposition` heading inside the title's section runs by its own level: a `###` beneath it stays inside.
+    expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Decomposition", "", "### Details", ...plain].join("\n"))).toBe("| Option | Cost |");
     // The title's section already closed; a later `## Decomposition` section then ends at the next `##`.
     expect(unreadablePlanHeader(["# Decomposition: the plan", "", "## Decomposition", "", "## Options", ...plain].join("\n"))).toBeNull();
   });
