@@ -138,7 +138,7 @@ describe("RELEASING.md: a candidate uses the worker's own w/ branch, a final the
 
   test("a final's worker form still cuts BRANCH at the candidate's tag", () => {
     const form = workerForm(GUIDE, "final");
-    expect(form).toContain("BASE=vX.Y.Z-rc.N");
+    expect(form).toContain("BASE=${CUT_BASE:?step 2 needs CUT_BASE: the last candidate tag, vX.Y.Z-rc.N}");
     expect(form).toContain('git switch --no-track -c "$BRANCH" "$BASE"');
     expect(form).not.toContain(MERGE_BASE_CHECK);
   });

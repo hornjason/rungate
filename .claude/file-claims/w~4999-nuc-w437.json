@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/4999-nuc-w437",
+      "paths": [
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 4999
+    }
+  ]
+}
