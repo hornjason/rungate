@@ -27,7 +27,13 @@ A ship harness for AI-first development: from issue to merged PR, with a report 
    unreadable by every tool we own. *What's next* is everything unblocked.
 5. **At the third review round, stop repairing and re-scope.** Not an
    automatic close — say what a fourth round would fix that the third did
-   not, and if that is a different problem it is a second issue. Rounds are
+   not, and if that is a different problem it is a second issue. A regression
+   the pull request's own diff introduced is not a different problem: it is
+   fixed in that pull request at any round, never split, and that round may
+   pass the 10-round review budget (Jason, 2026-12-03,
+   https://github.com/hornjason/rungate/issues/3421#issuecomment-7380861227);
+   the pull request body says so in a `Re-scoped:` line naming the regression
+   and the round that introduced it. Rounds are
    a rejection signal, not progress: each extra reviewer comment *lowered*
    merge odds 2.8% on agent-authored changes (Yoshioka et al., MSR '26,
    arXiv:2601.18749). **We are above three today, and three is the target
