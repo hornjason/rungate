@@ -80,6 +80,21 @@ export function parseHoldRunMarker(body: unknown): { run: string; wrote: string[
   return { run: m[1]!, wrote: m[2]!.split("|").map(s => s.trim()).filter(s => s !== "") };
 }
 
+/** The fleet tools' ledger marker (#5021): a tool names itself and the writes it made. */
+export const FLEET_WRITE_MARKER = "<!-- fleet-board-write";
+
+export function fleetWriteMarker(tool: string, wrote: readonly string[]): string {
+  return `${FLEET_WRITE_MARKER} tool=${tool} wrote=${wrote.join("|")} -->`;
+}
+
+/** The ledger a comment body is, or `null`. The body's first characters must be the marker. */
+export function parseFleetWriteMarker(body: unknown): { tool: string; wrote: string[] } | null {
+  if (typeof body !== "string") return null;
+  const m = /^<!-- fleet-board-write tool=([a-z0-9.-]+) wrote=([^\n>]*) -->/.exec(body);
+  if (!m) return null;
+  return { tool: m[1]!, wrote: m[2]!.split("|").map(s => s.trim()).filter(s => s !== "") };
+}
+
 function isActionsBot(actor: string | null, actorType: string | null): boolean {
   return actorType === "Bot" && actor !== null && /^github-actions(\[bot\])?$/i.test(actor);
 }

@@ -8,6 +8,8 @@ import {
   handEditVerdict,
   holdRunMarker,
   isPersonWrite,
+  fleetWriteMarker,
+  parseFleetWriteMarker,
   parseHoldRunMarker,
   type BoardWrite,
 } from "../lib/hand-edits";
@@ -647,5 +649,139 @@ describe("#4852: a filing's label and milestone a run wrote and left a marker fo
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+/**
+ * #5021 (D15 A): a fleet tool's board write counts as the pipeline's when the
+ * tool's ledger accounts for it: a comment on the written issue, signed by the
+ * pipeline account and never edited, whose first characters are
+ * `<!-- fleet-board-write tool=<tool> wrote=<write>|<write> -->`.
+ * Rows: the issue's seven "How we will know" lines, plus the shapes a marker
+ * must not be read as (a title write, another tool's issue, a forged window).
+ */
+describe("#5021: a fleet tool's write ledger accounts for its board writes", () => {
+  const OWNER = "hornjason";
+  const ID = { account: BOT, since: "2026-12-05T05:19:29Z" };
+  const pageOf = (nodes: unknown[]) => ({ pageInfo: { hasNextPage: false, endCursor: null }, nodes });
+  const OPENER = write({ at: "2026-12-06T10:00:00Z" }); // a run-accounted pipeline write: opens the window
+  const T0 = "2026-12-20T10:00:00Z";
+  const label = (at: string, actor = BOT, name = "helm-hold") => ({
+    __typename: "LabeledEvent",
+    createdAt: at,
+    actor: { __typename: "User", login: actor },
+    label: { name },
+  });
+  const status = (at: string, actor = BOT) => ({
+    __typename: "ProjectV2ItemStatusChangedEvent",
+    createdAt: at,
+    actor: { __typename: "User", login: actor },
+    status: "Backlog",
+  });
+  const ledger = (
+    at: string,
+    wrote: string,
+    over: { by?: { __typename: string; login: string }; lastEditedAt?: string | null; body?: string } = {},
+  ) => ({
+    __typename: "IssueComment",
+    createdAt: at,
+    author: over.by ?? { __typename: "User", login: BOT },
+    lastEditedAt: over.lastEditedAt ?? null,
+    body: over.body ?? `<!-- fleet-board-write tool=lane.ts wrote=${wrote} -->`,
+  });
+  const readOf = (nodes: unknown[], account: string | null = BOT) => {
+    const r = boardWritesOf(
+      { number: 5021, createdAt: "2026-12-01T00:00:00Z", userContentEdits: pageOf([]), timelineItems: pageOf(nodes) },
+      account,
+    );
+    if (!("writes" in r)) throw new Error(r.why);
+    return r.writes;
+  };
+  const verdictOf = (nodes: unknown[]) => handEditVerdict([OPENER, ...readOf(nodes)], ID, null);
+  const editsOf = (nodes: unknown[]) => {
+    const v = verdictOf(nodes);
+    return v.status === "short" ? v.edits : [];
+  };
+
+  test("a rungate-bot write and a rungate-bot ledger 30 s later naming it: no hand edit", () => {
+    const v = verdictOf([label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")]);
+    expect(v.status).toBe("met");
+  });
+
+  test("the same write with no ledger is one hand edit, named", () => {
+    expect(editsOf([label(T0)])).toEqual([
+      `#5021 labeled helm-hold — by ${BOT} (the pipeline account; no pipeline run accounts for it) at ${T0}`,
+    ]);
+  });
+
+  test("a ledger posted by hornjason accounts for nothing", () => {
+    const forged = ledger("2026-12-20T10:00:30Z", "labeled helm-hold", { by: { __typename: "User", login: OWNER } });
+    expect(editsOf([label(T0), forged])).toHaveLength(1);
+  });
+
+  test("an edited ledger accounts for nothing; an unedited one that merely carries a null edit time does", () => {
+    const edited = ledger("2026-12-20T10:00:30Z", "labeled helm-hold", { lastEditedAt: "2026-12-20T10:09:00Z" });
+    expect(editsOf([label(T0), edited])).toHaveLength(1);
+    expect(editsOf([label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold", { lastEditedAt: null })])).toHaveLength(0);
+  });
+
+  test("a ledger 3 minutes after the write accounts for nothing; one 100 s after does", () => {
+    expect(editsOf([label(T0), ledger("2026-12-20T10:03:00Z", "labeled helm-hold")])).toHaveLength(1);
+    expect(editsOf([label(T0), ledger("2026-12-20T10:01:40Z", "labeled helm-hold")])).toHaveLength(0);
+  });
+
+  test("a hornjason write with a rungate-bot ledger naming it is still a hand edit", () => {
+    const edits = editsOf([label(T0, OWNER), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")]);
+    expect(edits).toEqual([`#5021 labeled helm-hold — by ${OWNER} at ${T0}`]);
+  });
+
+  test("one entry against two matching writes accounts for one: the other is a hand edit", () => {
+    const edits = editsOf([label(T0), label("2026-12-20T10:00:10Z"), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")]);
+    expect(edits).toHaveLength(1);
+    expect(editsOf([label(T0), label("2026-12-20T10:00:10Z"), ledger("2026-12-20T10:00:30Z", "labeled helm-hold|labeled helm-hold")])).toHaveLength(0);
+  });
+
+  test("a ledger lists many writes, and each entry names its own kind and detail", () => {
+    const both = ledger("2026-12-20T10:00:30Z", "labeled helm-hold|project status Backlog");
+    expect(verdictOf([label(T0), status("2026-12-20T10:00:05Z"), both]).status).toBe("met");
+    // A different detail, or a write after the ledger, is not the one it names.
+    expect(editsOf([label(T0, BOT, "engine"), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")])).toHaveLength(1);
+    expect(editsOf([ledger("2026-12-20T10:00:00Z", "labeled helm-hold"), label("2026-12-20T10:00:05Z")])).toHaveLength(1);
+  });
+
+  test("a ledger never lists a title rename, and one for another issue's write is a different issue's", () => {
+    const rename = {
+      __typename: "RenamedTitleEvent",
+      createdAt: T0,
+      actor: { __typename: "User", login: BOT },
+      previousTitle: "a",
+      currentTitle: "b",
+    };
+    expect(editsOf([rename, ledger("2026-12-20T10:00:30Z", 'renamed "a" → "b"')])).toHaveLength(1);
+  });
+
+  test("the ledger is read only when the reader is told the pipeline account", () => {
+    const nodes = [label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")];
+    expect(readOf(nodes, null)[0]!.holdRun).toBeUndefined();
+    expect(readOf(nodes, BOT)[0]!.holdRun).toBe("fleet:lane.ts");
+    expect(readOf(nodes, "Rungate-Bot")[0]!.holdRun).toBe("fleet:lane.ts"); // logins compare without case
+  });
+
+  test("a hand edit with a ledger is the only thing that opens the window when it is a rungate-bot write", () => {
+    const only = handEditVerdict(readOf([label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")]), ID, null);
+    expect(only.status).toBe("met");
+    const bare = handEditVerdict(readOf([label(T0)]), ID, null);
+    expect(bare.status).toBe("short");
+  });
+
+  test("the marker round-trips, rejects a tool with a bad name, and prose that merely quotes it is no ledger", () => {
+    expect(parseFleetWriteMarker(fleetWriteMarker("lane.ts", ["labeled x", "project status Ready"]))).toEqual({
+      tool: "lane.ts",
+      wrote: ["labeled x", "project status Ready"],
+    });
+    expect(parseFleetWriteMarker("<!-- fleet-board-write tool=Bad_Tool wrote=labeled x -->")).toBeNull();
+    expect(parseFleetWriteMarker(`see ${fleetWriteMarker("lane.ts", ["labeled x"])}`)).toBeNull();
+    expect(parseFleetWriteMarker(undefined)).toBeNull();
+    expect(parseHoldRunMarker(fleetWriteMarker("lane.ts", ["labeled x"]))).toBeNull();
   });
 });
