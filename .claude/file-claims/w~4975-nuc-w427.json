@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/4975-nuc-w427",
+      "paths": [
+        "REVIEW.md",
+        "test/review-md-own-tree-check.test.ts"
+      ],
+      "issue": 4975
+    }
+  ]
+}
