@@ -52,12 +52,6 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
     expect(s).toMatch(/the same refusal, the same pass, the same value/);
   });
 
-  test("the finding is asked to name the merge base's result", () => {
-    const s = sentences(sectionOf(HEADING) ?? "").find(x => /names? the merge base's result/.test(x));
-    expect(s, "no sentence asks the finding to name the merge base's result").toBeDefined();
-    expect(sectionOf(HEADING)).toMatch(/the line that gives the result is unchanged, or the diff only narrows it/);
-  });
-
   test("it is `high` again for a head result worse than the base's, and for an input the closed issue names", () => {
     const s = sentences(sectionOf(HEADING) ?? "").find(x => /`high` again/.test(x));
     expect(s, "no `high` again sentence").toBeDefined();

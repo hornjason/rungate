@@ -226,11 +226,6 @@ the same pass, the same value) by the same path, the diff did not bring it in, a
 `medium`, tagged `Nit`, whatever line it cites. A line the diff rewrote can still
 give a result main already gave. A new caller or path that reaches an unchanged line is a new path, not the same one, and the finding is ranked as before.
 
-The finding names the merge base's result for that input, read from the diff:
-the line that gives the result is unchanged, or the diff only narrows it. A
-finding that does not name it cannot show the diff brought the result in, so it
-is not `high` on this ground, unless the diff removes or rewrites the line it cites: a regression there is ranked as before, whether or not the finding names the base.
-
 Code the diff adds has no base line and no base result, so this section does not
 apply to it: a wrong result there is ranked as before. Nor does it demote the
 bug-fix rule above (a guard at the point of observation while the producer is
