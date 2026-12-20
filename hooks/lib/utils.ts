@@ -641,7 +641,10 @@ function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
     for (let d = functionDefinition(words); d; d = functionDefinition(d.body)) defs.set(d.name, (defs.get(d.name) ?? 0) + 1);
   }
   if (defs.size === 0) return true;
-  if (/\$\(|`|\$\{/.test(src) || /\beval\b/.test(src)) return false;
+  // #4993: a `$( )` is read where it stands (a call inside it is followed into its body by wordsMentionClose), so it is no refusal here.
+  if (/`|\$\{/.test(src) || /\beval\b/.test(src)) return false;
+  const flatSrc = withoutSubstitutions(src);
+  if (flatSrc === null) return false;
   // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
   // `<( … )` / `>( … )` (no nesting) are read like any command's: `norm() { grep x "$1" | sort; }; diff <(norm a) <(norm b)`.
   const words = src.split(/[^\w.\/-]+/);
@@ -651,7 +654,7 @@ function definitionsAllowed(src: string, commands: ShellWord[][]): boolean {
   // A body that runs an expansion (`f() { $1; }; cat <(f $X)`) runs what its caller passes: a call inside `<( )` is not followed, so that line stays unread.
   if (inert && commands.some(ws => { for (let d = functionDefinition(ws); d; d = functionDefinition(d.body)) { if (d.body[callHead(d.body)]?.meta) return true; } return false; })) return false;
   // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
-  const parens = inert ? src.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : src;
+  const parens = inert ? flatSrc.replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, "''").replace(/[<>]\([^()]*\)/g, " ") : flatSrc;
   if (/[()]/.test(parens.replace(/\(\s*\)/g, ""))) return false;
   for (const words of commands) {
     const at = callHead(words);
@@ -753,6 +756,8 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     if (readDefs) for (let d = functionDefinition(words); d; d = functionDefinition(words)) words = d.body;
     const calls = words === raw && funcs.size ? functionCalls(raw, funcs) : [];
     for (const call of calls) if (commandMentionsClose(call, runs, depth, true, funcs)) return true;
+    // #4993: inside a `$( )` a call of a function whose body runs its arguments (`G() { bash -c "$@"; }; B=$(G x)`) runs what it is given: a mention.
+    if (outer && calls.some(c => runsItsArguments(c, src))) return true;
     if (skip?.(words)) continue;
     if (commandMentionsClose(words, runs, depth, true, funcs)) return true;
     // A string argument is a command only to a command that runs it. `echo`,
@@ -2286,6 +2291,28 @@ function runsAProgram(w: ShellWord, git: boolean): boolean {
   return git && /^-[a-zA-Z]*[uO]/.test(w.text);
 }
 const LOOP_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "!", "{"]);
+
+/**
+ * #4993: the text with each `$( … )` replaced by `$x`, so the parentheses a substitution spells are not read as a subshell or a
+ * grouping. A `$(` in single quotes is text. `null` when a `$(` is never closed.
+ */
+function withoutSubstitutions(text: string): string | null {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") { out += ch; if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { out += ch + (text[i + 1] ?? ""); i++; continue; }
+    if (ch === "'" && quote === "") { quote = "'"; out += ch; continue; }
+    if (ch === '"') { quote = quote === '"' ? "" : '"'; out += ch; continue; }
+    if (ch !== "$" || text[i + 1] !== "(") { out += ch; continue; }
+    const end = closingParen(text, i + 1);
+    if (end < 0) return null;
+    out += "$x";
+    i = end;
+  }
+  return out;
+}
 
 /** The index of the `)` that closes the `(` at `open`, quote-aware (a paren in quotes or after a backslash is text); -1 when none. */
 function closingParen(text: string, open: number): number {
