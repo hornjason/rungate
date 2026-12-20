@@ -35,7 +35,7 @@
  *
  * Related: `.claude/rules/checks-must-be-able-to-fail.md`.
  */
-import { test, expect, describe } from "bun:test";
+import { test, expect, describe, beforeAll } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, cpSync, existsSync, readFileSync, writeFileSync, symlinkSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
@@ -202,9 +202,18 @@ export function fixedPointReading(root: string, work: string): FixedPointReading
     .filter(rel => /^scanned-at-sha:/m.test(frontmatterOf(readFileSync(join(root, rel), "utf-8"))))
     .sort();
 
+  // The scaffold reaches `gh auth token` (`ghAuthToken()`, lib/github.ts). A stub gh first on the run's
+  // PATH answers "not logged in", as the live-login preload's refusal text asks, so the run reads no
+  // operator login and the preload records no call. The stub lives beside the export, not in it.
+  const stubDir = join(work, "stub-bin");
+  mkdirSync(stubDir, { recursive: true });
+  writeFileSync(join(stubDir, "gh"), "#!/bin/sh\nexit 1\n", { mode: 0o755 });
+  const env = { ...process.env, PATH: `${stubDir}:${process.env.PATH ?? ""}` };
+
   const apply = (): { drift: string[] | null; diff: string; log: string } => {
     const r = Bun.spawnSync(["bun", join(tree, "bin", "rungate.ts"), "scaffold", ".", "--fix"], {
       cwd: tree,
+      env,
       timeout: 300_000,
     });
     const log = r.stdout.toString() + r.stderr.toString();
@@ -260,12 +269,16 @@ export function fixedPointReading(root: string, work: string): FixedPointReading
 describe("#827: the harness is a fixed point of its own generator", () => {
   const work = mkdtempSync(join(tmpdir(), "harness-fixed-point-"));
   let r: FixedPointReading;
-  try {
-    r = fixedPointReading(ROOT, work);
-  } finally {
-    // Nothing below reads the export again; the reading carries everything.
-    rmSync(work, { recursive: true, force: true });
-  }
+  // Taken in a beforeAll, not while bun collects the file: the preload charges a call made at load to
+  // the file bun ran before this one (#5016), and a call made here is charged to this file.
+  beforeAll(() => {
+    try {
+      r = fixedPointReading(ROOT, work);
+    } finally {
+      // Nothing below reads the export again; the reading carries everything.
+      rmSync(work, { recursive: true, force: true });
+    }
+  }, 600_000);
 
   test("#827 / AC-0: the comparison ran — an instrument that stopped reporting is not a clean tree", () => {
     expect(
@@ -580,4 +593,33 @@ describe("#827: AGENTS.md's `updated:` dates the content, not the run", () => {
       cleanup();
     }
   });
+});
+
+describe("#5016: the fixed-point scaffold run reaches no live login", () => {
+  test(
+    "#5016: a nested run of the fixed-point comparison records no REFUSED (live login) call",
+    () => {
+      // The scaffold reaches `gh auth token`; with no stub gh first on its PATH the preload's guard
+      // refuses it, which the report charges to whatever file bun ran before this one. The run below
+      // is a child with no outer guard (no marker, no guard on PATH), so it installs its own and
+      // reports on its own, and the report is on its stderr. `-t` keeps it to the case that takes the
+      // reading, and that case's name does not match this one, so the child never recurses.
+      const env: Record<string, string | undefined> = { ...process.env };
+      delete env.RUNGATE_LIVE_LOGIN;
+      delete env.RUNGATE_LIVE_LOGIN_ORIG_PATH;
+      env.GITHUB_ACTIONS = "false";
+      env.PATH = (process.env.PATH ?? "").split(":").filter(p => !/\/rg-live-login-[^/]+\/guard$/.test(p)).join(":");
+      const r = Bun.spawnSync(["bun", "test", "test/harness-fixed-point.test.ts", "-t", "AC-0: the comparison ran"], {
+        cwd: ROOT,
+        env: env as Record<string, string>,
+        timeout: 540_000,
+      });
+      const out = r.stdout.toString() + r.stderr.toString();
+      // The child must have run the reading, or a clean report proves nothing.
+      expect(out, out.slice(-3000)).toMatch(/\b1 pass\b/);
+      expect(out, out.slice(-3000)).not.toContain("REFUSED (live login)");
+      expect(r.exitCode, out.slice(-3000)).toBe(0);
+    },
+    600_000,
+  );
 });

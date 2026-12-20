@@ -391,22 +391,22 @@ describe("mutants of the script itself are each refused by the real one", () => 
   });
 });
 
+// The step blocks moved into scripts/release-step.ts (#5012). What 4b hands the reader, and
+// that step 5 tags the marker's SHA and consumes the marker, is run in test/release-step.test.ts.
 describe("RELEASING.md hands acceptance to the tool and tags the SHA it wrote", () => {
   const step4b = GUIDE.slice(GUIDE.indexOf("# 4b."), GUIDE.indexOf("# 5. Tag"));
-  const step5 = GUIDE.slice(GUIDE.indexOf("# 5. Tag"), GUIDE.indexOf("# 6. Wait"));
+  const stepSrc = readFileSync(join(ROOT, "scripts", "release-step.ts"), "utf-8");
 
-  test("step 4b calls the reader and carries no acceptance logic of its own", () => {
-    expect(step4b.length).toBeGreaterThan(0);
-    expect(step4b).toContain("bun scripts/release-rehearsal-read.ts --run");
+  test("step 4b names the one command, which calls the reader and carries no acceptance logic of its own", () => {
+    expect(step4b).toContain("bun scripts/release-step.ts 4b --version X.Y.Z");
+    expect(stepSrc).toContain('"scripts/release-rehearsal-read.ts", "--run", run, "--sha", headSha');
     expect(step4b).not.toContain("grep -ao");
-    expect(step4b).not.toContain("sort -u");
+    expect(stepSrc).not.toContain("grep -ao");
+    expect(stepSrc).not.toContain("sort -u");
   });
 
-  test("step 5 tags the SHA in the reader's marker explicitly, and refuses without one", () => {
-    expect(step5.length).toBeGreaterThan(0);
-    expect(step5).toContain(MARKER_NAME);
-    expect(step5).toMatch(/git tag -a vX\.Y\.Z -m "[^"]*" "\$\{?SHA\}?"/);
-    expect(step5, "the marker must be consumed once the tag is pushed").toMatch(/git push origin vX\.Y\.Z\n\s+rm -f "\$\(git rev-parse --git-path release-rehearsal-accepted\)"/);
-    expect(step5).toMatch(/\[\[ "\$SHA" =~ \^\[0-9a-f\]\{40\}\$ \]\]/);
+  test("the command reads the reader's marker by the name the reader writes", () => {
+    expect(stepSrc).toContain(MARKER_NAME);
+    expect(stepSrc).toContain("[0-9a-f]{40}");
   });
 });

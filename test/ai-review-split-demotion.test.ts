@@ -310,9 +310,10 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
   });
 });
 
-describe("#3971: a `carries` id is stamped but selects no thread", () => {
+describe("#3971: a `carries` id is stamped but selects no thread (critical findings; #5001 narrows this for others)", () => {
   // Round 3 ruling: an id the reviewer asserts is not a verified identity, so no
-  // finding is demoted on it. Selecting by id moves to the successor issue.
+  // finding is demoted on it. Selecting by id moves to the successor issue. #5001 narrows this for a NON-critical
+  // repeat within 3 lines of a split thread (see its describe below); these rows use the critical severity, which never holds that way.
   const FIRST = finding();
   const reworded = (over: Record<string, unknown> = {}) =>
     finding({ summary: "pagination is missing from the cut list", ...over });
@@ -338,7 +339,7 @@ describe("#3971: a `carries` id is stamped but selects no thread", () => {
   });
 });
 
-describe("#3979: a `carries` id selects a split thread only where a verifier confirms the same finding", () => {
+describe("#3979: a `carries` id selects a split thread only where a verifier confirms the same finding (critical findings; #5001 narrows this for others)", () => {
   const FIRST = finding();
   const idOfFirst = findingId(carryKey(FIRST, undefined) as string);
   const REWORDED = "pagination is missing from the cut list";
@@ -1438,5 +1439,138 @@ describe("#4903: a split segment naming a digest the thread holds, with no file:
     const r = parseArgs(["--repo", "o/r", "--pr", "7", "--thread", "PRRT_x", "--word", "Fixed", "--split", "9", "--reason", "x"]);
     expect(r).toHaveProperty("error");
     expect((r as { error: string }).error).toContain("one finding per reply, each naming its own file:line");
+  });
+});
+
+describe("#5001: a `carries` repeat is held within 3 lines of a thread split to an open issue (narrows the #3971 and #3979 rulings, Decisions ruling on #5001)", () => {
+  // fleetglass PR #2093 run 50589176380: round 4's finding at :434 has a thread
+  // with a pipeline-account `split to #N` reply; round 5 re-raises it at :436 in new words.
+  const F = AI_REVIEW_FINDING_FIELDS;
+  const EARLIER = 434;
+  const textAt = (f: { file?: string; line?: number }): string | undefined => `source line ${f.line}`;
+  const earlier = finding({ [F.severity]: "high", line: EARLIER, summary: "the helm file write is not atomic" });
+  const earlierKey = carryKey(earlier, textAt({ file: FILE, line: EARLIER })) as string;
+  const id = findingId(earlierKey);
+  const raised = (over: Record<string, unknown> = {}) =>
+    finding({ [F.severity]: "high", line: 436, summary: "a crash mid-write leaves the helm file truncated", carries: id, ...over });
+  const issue = (over: Record<string, unknown> = {}) => ({ state: "open", author: ACCOUNT, body: `Atomic write, ${FILE}:${EARLIER}.`, ...over });
+  const thread = (o: { reply?: string; login?: string; issue?: Record<string, unknown> | null; keys?: Array<[Record<string, unknown>, string]> } = {}): string =>
+    JSON.stringify([
+      {
+        id: "T1",
+        isResolved: false,
+        body: (o.keys ?? [[earlier, earlierKey]]).map(([f, k]) => threadBody(f, k)).join("\n\n---\n\n"),
+        replies: [{ body: o.reply ?? "split to #2117", bot: false, login: o.login ?? ACCOUNT }],
+        issues: o.issue === null ? {} : { "2117": o.issue ?? issue() },
+      },
+    ]);
+  const outcome = (text: string, f: Record<string, unknown>, verifier?: (x: unknown, k: string) => boolean) =>
+    readAiReviewFindings(payload(f), undefined, null, null, undefined, null, splitDemotionFromThreads(text, ACCOUNT, textAt as never, verifier));
+
+  test("the run's shape: :436 marked as a repeat of the :434 finding reads held, reported not dropped", () => {
+    const r = outcome(thread(), raised());
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.reported).toHaveLength(1);
+    expect(r.detail.join("\n")).toContain(id);
+  });
+
+  test("held with no verifier and over a verifier that says it is a different defect", () => {
+    expect(outcome(thread(), raised(), undefined).outcome).toBe("CLEAN");
+    expect(outcome(thread(), raised(), () => false).outcome).toBe("CLEAN");
+  });
+
+  test("the distance bound is 3 lines either way: 437 and 431 hold; 438 and 440 block", () => {
+    expect(outcome(thread(), raised({ line: 437 })).outcome).toBe("CLEAN");
+    expect(outcome(thread(), raised({ line: 431 })).outcome).toBe("CLEAN");
+    expect(outcome(thread(), raised({ line: 438 })).outcome).toBe("BLOCKED");
+    expect(outcome(thread(), raised({ line: 440 })).outcome).toBe("BLOCKED");
+    expect(outcome(thread(), raised({ line: 430 })).outcome).toBe("BLOCKED");
+  });
+
+  test("a finding not marked a repeat blocks", () => {
+    expect(outcome(thread(), raised({ carries: undefined })).outcome).toBe("BLOCKED");
+  });
+
+  test("a `carries` id naming no thread blocks", () => {
+    expect(outcome(thread(), raised({ carries: "0123456789ab" })).outcome).toBe("BLOCKED");
+  });
+
+  test("another file blocks", () => {
+    // The split issue quotes the other file too, so only the file check can keep this blocking.
+    const both = thread({ issue: issue({ body: `Atomic write, ${FILE}:${EARLIER} and lib/other.ts:${EARLIER}.` }) });
+    expect(outcome(both, raised({ file: "lib/other.ts" })).outcome).toBe("BLOCKED");
+    expect(outcome(both, raised()).outcome).toBe("CLEAN");
+  });
+
+  test("a closed split issue blocks", () => {
+    expect(outcome(thread({ issue: issue({ state: "closed" }) }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a split issue the pipeline account did not open blocks", () => {
+    expect(outcome(thread({ issue: issue({ author: "someone-else" }) }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a split issue that quotes no line near the re-raise (a line far from the earlier one) blocks", () => {
+    expect(outcome(thread({ issue: issue({ body: `Atomic write, ${FILE}:300.` }) }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a reply from an account that is not the pipeline account blocks", () => {
+    expect(outcome(thread({ login: "someone-else" }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a thread with no split reply blocks", () => {
+    expect(outcome(thread({ reply: "will look at this" }), raised()).outcome).toBe("BLOCKED");
+  });
+
+  test("a critical repeat never holds this way (ADR-052 decision 6)", () => {
+    expect(outcome(thread(), raised({ [F.severity]: "critical" })).outcome).toBe("BLOCKED");
+  });
+
+  test("a shared thread holds the repeat only where a digest reply names the carried key", () => {
+    const sibling = finding({ [F.severity]: "high", line: EARLIER, summary: "an unrelated defect on the same line" });
+    const keys: Array<[Record<string, unknown>, string]> = [
+      [earlier, earlierKey],
+      [sibling, carryKey(sibling, textAt({ file: FILE, line: EARLIER })) as string],
+    ];
+    expect(outcome(thread({ keys }), raised()).outcome).toBe("BLOCKED");
+    expect(outcome(thread({ keys, reply: `split to #2117 (finding ${id}) (${FILE}:${EARLIER}): ruled` }), raised()).outcome).toBe("CLEAN");
+    const siblingId = findingId(keys[1]![1]);
+    expect(outcome(thread({ keys, reply: `split to #2117 (finding ${id}) (${FILE}:${EARLIER}): ruled` }), raised({ carries: siblingId })).outcome).toBe("BLOCKED");
+  });
+
+  test("the earlier line's text on two lines in range cannot place the earlier finding, so it keeps blocking", () => {
+    const twice = (f: { line?: number }): string | undefined => (f.line === 433 || f.line === 434 ? "source line 434" : `source line ${f.line}`);
+    const gate = splitDemotionFromThreads(thread(), ACCOUNT, twice as never);
+    const run = (f: Record<string, unknown>) => readAiReviewFindings(payload(f), undefined, null, null, undefined, null, gate);
+    expect(run(raised()).outcome).toBe("BLOCKED");
+    // Control: the same gate holds the repeat once the text is unique in range.
+    const once = splitDemotionFromThreads(thread(), ACCOUNT, textAt as never);
+    expect(readAiReviewFindings(payload(raised()), undefined, null, null, undefined, null, once).outcome).toBe("CLEAN");
+  });
+
+  test("the hold's reason names the line the issue quotes (the earlier finding's), not the re-raise's", () => {
+    const d = splitDemotionFromThreads(thread(), ACCOUNT, textAt as never)(raised());
+    expect(d.demote).toBe(true);
+    expect(d.reason).toContain(`${FILE}:${EARLIER}`);
+    expect(d.reason).not.toContain(`${FILE}:436`);
+  });
+
+  test("a reply quoting the earlier line does not stand for the issue: the issue's body must quote it", () => {
+    const replyOnly = thread({ reply: `split to #2117 (${FILE}:${EARLIER})`, issue: issue({ body: "Atomic write, no line quoted." }) });
+    expect(outcome(replyOnly, raised()).outcome).toBe("BLOCKED");
+    expect(outcome(thread({ reply: `split to #2117 (${FILE}:${EARLIER})` }), raised()).outcome).toBe("CLEAN");
+  });
+
+  test("an earlier key built on a line number (its text was unreadable then) places the earlier line by number", () => {
+    const numberKey = carryKey(earlier, undefined) as string;
+    expect(numberKey.split("\u0000")[1]).toBe(`n:${EARLIER}`);
+    const byNumber = thread({ keys: [[earlier, numberKey]] });
+    const nid = findingId(numberKey);
+    expect(outcome(byNumber, raised({ carries: nid })).outcome).toBe("CLEAN");
+    expect(outcome(byNumber, raised({ carries: nid, line: 438 })).outcome).toBe("BLOCKED");
+  });
+
+  test("a repeat with no `carries` at the thread's own line keeps the exact-key route (control)", () => {
+    expect(outcome(thread(), earlier).outcome).toBe("CLEAN");
   });
 });

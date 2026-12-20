@@ -110,6 +110,9 @@ console.log(JSON.stringify(doc));
     const stub = `#!/bin/bash
 D="${dir}"
 case "$*" in
+  *resolveReviewThread*)
+    # #5007: resolving the answered thread is not a reply, so it is not counted as a post.
+    echo '{"data":{}}' ;;
   *mutation*)
     for a in "$@"; do
       case "$a" in

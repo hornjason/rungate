@@ -65,7 +65,7 @@ final's PR is not read by this check, and merges as step 9 says.
 **The final.** Cut from the last candidate's commit, not from `main`. Step 2's
 worktree line for it is
 `git worktree add -b "$BRANCH" "$WT" vX.Y.Z-rc.N`, and a lane worker's is
-step 2's worker block with `BASE=vX.Y.Z-rc.N`: a new branch on the tag, never
+step 2's worker block with `CUT_BASE=vX.Y.Z-rc.N`: a new branch on the tag, never
 its own `w/` branch reset to the tag's tree.
 The final's tree must equal the candidate's with every occurrence of the candidate's version
 replaced by the final's. That is every file that holds the candidate's version
@@ -164,7 +164,7 @@ npm view rungate version
 #    names and stops when either is unset, so set them in the terminal that
 #    runs the steps, and again at the top of each step when your tool starts a
 #    fresh shell per command. Cutting alone, step 2 makes both:
-BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
+BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export BRANCH WT CUT_BASE
 #    A lane worker cutting a candidate sets BRANCH=w/<N>-<worker>, the branch it
 #    was dispatched on, written out. A lane worker cutting a final keeps
 #    BRANCH=rg/release-XYZ, which step 2 cuts at the candidate's tag. Either
@@ -172,21 +172,29 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    written out, never read from the current directory: a fresh shell starts
 #    in the launch directory, which may be the shared checkout, and `${WT:?}`
 #    refuses an empty value, not a wrong one.
-#      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; export BRANCH WT
+#      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; CUT_BASE=<origin/main, or step 4's DA entry commit>; export BRANCH WT CUT_BASE
 #    A final whose `rg/release-XYZ` is already on origin from an earlier
 #    attempt (`git ls-remote --heads origin rg/release-XYZ` prints a line) sets
 #    BRANCH=rg/release-XYZ-final instead, and step 2 cuts it at the candidate's
 #    tag. Never delete or force-push the old branch.
 
 # 2. Branch off main in a worktree (never the primary checkout), and install.
-#    This is where the two cuts part. A candidate branches off origin/main. A
-#    final branches off the last candidate's tag, so its tree is the one that
-#    soaked: set BASE to that tag, `BASE=vX.Y.Z-rc.N`. A final branched off
+#    This is where the two cuts part. A candidate branches off origin/main, unless
+#    step 4 named a DA entry's merge commit as `CUT_BASE`, and then it branches off
+#    that commit. Step 2 takes its base from `CUT_BASE`, which every path sets on
+#    purpose (step 1b) and the block refuses to run without: a `BASE` left in the
+#    shell is ignored. A lane worker then sets BRANCH as a final does (step 1b),
+#    and runs the final's lane-worker block below with CUT_BASE set to that commit:
+#    its `w/` branch fails the candidate block's merge-base check, which wants
+#    main's current tip, and a BASE commit is never that once a PR has merged
+#    since. A final branches off the last candidate's tag, so its tree is the one that
+#    soaked: set CUT_BASE to that tag, `CUT_BASE=vX.Y.Z-rc.N`. A final branched off
 #    main differs from the candidate by whatever merged since, and is refused.
 ( set -euo pipefail
   : "${BRANCH:?}" "${WT:?}"
-  BASE=origin/main                      # a candidate; a final: BASE=vX.Y.Z-rc.N
+  BASE=${CUT_BASE:?step 2 needs CUT_BASE: origin/main, or the DA entry commit from step 4}   # a candidate: origin/main or step 4's DA entry commit; a final: vX.Y.Z-rc.N
   git -C ~/Projects/rungate fetch -q origin --tags
+  echo "cutting at BASE=$BASE ($(git -C ~/Projects/rungate rev-parse --short "$BASE"))"   # read it: a candidate is origin/main or step 4's DA entry
   git -C ~/Projects/rungate worktree add -b "$BRANCH" "$WT" "$BASE"
   cd "$WT" && bun install --frozen-lockfile )
 #    A lane worker has its worktree already, and the shared checkout is not its
@@ -210,12 +218,12 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #        [ "$(git merge-base HEAD origin/main)" = "$(git rev-parse origin/main)" ]   # nothing merged since dispatch
 #        bun install --frozen-lockfile )
 #    A lane worker cutting a final cuts the release branch in its own worktree.
-#    The branch starts at BASE, the same commit the block above starts at, so
+#    The branch starts at CUT_BASE, the same commit the block above starts at, so
 #    a final's merge-base with main is the candidate's tag and its squash
 #    reverts nothing. The worker's own `w/` branch stays where it is:
 #      ( set -euo pipefail
 #        : "${BRANCH:?}" "${WT:?}"
-#        BASE=vX.Y.Z-rc.N                # the last candidate's tag
+#        BASE=${CUT_BASE:?step 2 needs CUT_BASE: the last candidate tag, vX.Y.Z-rc.N}
 #        cd "$WT"
 #        [ "$(git rev-parse --show-toplevel)" = "$WT" ]   # WT is a worktree root, not a subfolder
 #        [ "$(git branch --show-current)" != main ]       # and not on main
@@ -284,7 +292,18 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md,
 #    #296), so a release worker cannot clear it: it posts `Blocked:` on the
 #    release issue, naming the DA session entry it needs, and stops before 4b
-#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128):
+#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128).
+#    If currency reads SHORT, ask the helm for the DA session entry. Once it
+#    merges, the cut's base is that entry's merge commit, not main's tip, so a
+#    later merge can't turn the rehearsal red: set `CUT_BASE=<the entry's merge
+#    commit>` and restart at step 2. (#4999: the 0.8.71 candidate, #4992, cut
+#    from #4984's merge commit.) The stopped cut pushed nothing, so discard it
+#    first: cutting alone, `git worktree remove --force "$WT"` and
+#    `git branch -D "$BRANCH"` (or set new BRANCH and WT names); a lane worker,
+#    read `git diff`, then `git restore .` to drop step 3's uncommitted edits,
+#    and a lane worker sets a new BRANCH name (the old one exists, and the
+#    final's block's `git switch -c` refuses it).
+#    Every cut reads this one file as the rehearsal reads it:
 (cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
 #    ANY OTHER red: stop and fix it before tagging.
 
@@ -301,34 +320,19 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    write. Commit and push the branch first, so the run reads the commit you
 #    are on; it takes about 17 minutes. `gh workflow run` can only
 #    dispatch a workflow that is on the default branch, which it is once #3421
-#    has merged.
-( set -euo pipefail
-  : "${BRANCH:?}" "${WT:?}"
-  cd "$WT"
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # first, so a 4b that stops anywhere before the reader leaves no earlier accepted SHA for step 5 (#4313)
-  git diff --quiet || git commit -am "release: X.Y.Z"   # a clean tree (a re-run of 4b) skips the commit
-  git push -u origin "$BRANCH"
-  git fetch -q origin main
-  git diff --quiet origin/main -- .github/workflows/release-rehearsal.yml \
-    || { echo "UNMEASURED: the branch's rehearsal differs from main's, which the guard checked: no tag"; exit 1; }
-  BEFORE=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
-          --limit 1 --json databaseId --jq '.[0].databaseId // 0')   # the newest run before the dispatch (#4313)
-  gh workflow run release-rehearsal.yml --ref "$BRANCH"
-  HEAD_SHA=$(git rev-parse HEAD)
-  RUN=""
-  for _ in $(seq 1 12); do        # the run takes a moment to exist: poll, do not guess
-    RUN=$(gh run list --workflow release-rehearsal.yml --branch "$BRANCH" \
-          --limit 5 --json databaseId,headSha \
-          --jq "map(select(.headSha == \"$HEAD_SHA\" and .databaseId > $BEFORE)) | .[0].databaseId // empty") || RUN=""
-    [ -n "$RUN" ] && break
-    sleep 10
-  done
-  [ -n "$RUN" ] || { echo "UNMEASURED: no rehearsal run for $HEAD_SHA: no tag"; exit 1; }
-  bun scripts/release-wait.ts --run "$RUN" --wait-only >/dev/null || true   # a red run exits 0 and the reader judges it; an unfinished one exits 1 and the reader refuses it
+#    has merged. One command runs it (#5012), reading BRANCH and WT as step 1b
+#    set them; a missing --version, or an unset BRANCH or WT, reads UNMEASURED
+#    before any git or gh call. It clears the accepted-SHA marker first, commits
+#    a dirty tree as `release: X.Y.Z`, pushes the branch, refuses when the
+#    branch's release-rehearsal.yml differs from main's, records the newest run
+#    id before it dispatches and takes only a run on this head newer than that
+#    (#4313), then waits and hands the run to the reader. Its tests:
+#    test/release-step.test.ts.
+bun scripts/release-step.ts 4b --version X.Y.Z
 #    (release-wait reads `gh run view` once a minute for up to 45 minutes and waits past a failed read, a
 #    rate-limit 403 included; a `gh run watch` polls every 3 s by default, 1,094 REST requests in one
-#    17.5-minute rehearsal, and died on a 403 with the run still going, #4428)
-  bun scripts/release-rehearsal-read.ts --run "$RUN" --sha "$HEAD_SHA" )   # exits non-zero unless it ACCEPTED
+#    17.5-minute rehearsal, and died on a 403 with the run still going, #4428; a red run exits 0 and the
+#    reader judges it, an unfinished one exits 1 and the reader refuses it)
 #    Record the run URL it prints on the release issue: it is the step 4b reading.
 #    scripts/release-rehearsal-read.ts owns the acceptance (#3542; its tests:
 #    test/release-rehearsal-read.test.ts). It ACCEPTS a run that is completed and
@@ -357,35 +361,23 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 # 5. Tag the SHA step 4b accepted (HEAD must be it, or no tag), and push the tag.
 #    The reader wrote that SHA last, only on ACCEPTED, and removed any earlier
 #    one first, so a missing or malformed marker means 4b did not accept: run 4b.
-( set -euo pipefail
-  cd "${WT:?}"
-  SHA=$(cat "$(git rev-parse --git-path release-rehearsal-accepted)")
-  [[ "$SHA" =~ ^[0-9a-f]{40}$ ]] || { echo "UNMEASURED: step 4b accepted no commit: no tag"; exit 1; }
-  [ "$(git rev-parse HEAD)" = "$SHA" ] || { echo "UNMEASURED: HEAD is not the SHA step 4b accepted: run 4b again, no tag"; exit 1; }
-  git diff --quiet HEAD || { echo "UNMEASURED: the worktree has uncommitted edits the guard would read: run 4b again, no tag"; exit 1; }
-  git fetch -q origin main --tags
-  bun scripts/release-guard.ts --phase preflight --tag vX.Y.Z   # the guard release.yml runs after the push, read before it: a refusal exits here, no tag, no version spent
-  git tag -a vX.Y.Z -m "rungate X.Y.Z" "$SHA"
-  git push origin vX.Y.Z
-  rm -f "$(git rev-parse --git-path release-rehearsal-accepted)"   # consumed: the next release must run 4b
-  URL=""
-  for _ in $(seq 1 12); do        # the tag's run takes a moment to exist, as 4b's does: find it by head sha
-    URL=$(gh run list --workflow release.yml --branch vX.Y.Z \
-          --limit 5 --json url,headSha \
-          --jq "map(select(.headSha == \"$SHA\")) | .[0].url // empty") || URL=""
-    [ -n "$URL" ] && break
-    sleep 10
-  done
-  gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "Tagged vX.Y.Z at $SHA; release run ${URL:-not yet visible: step 6 looks again}" \
-    || echo "WARN: the tag is pushed but the comment was not posted: post it by hand, and do not re-run step 5" )
+#    One command runs it (#5012), with the step-0 issue as --issue: it reads the
+#    marker, refuses unless HEAD is that SHA and the tree has no uncommitted
+#    edits, runs the preflight below, tags, pushes the tag, consumes the marker,
+#    looks for the tag's release run by head sha and posts one line on the issue
+#    (a failed comment prints WARN and does not undo the tag). Its tests:
+#    test/release-step.test.ts.
+bun scripts/release-step.ts 5 --version X.Y.Z --issue <step-0 issue>
 #    The preflight is `release.yml`'s own Preflight step, run here first (#4555):
 #    4b's rehearsal takes long enough for main to move, and a candidate whose base
 #    is behind main's workflows is refused only after its tag is pushed, which
 #    spends the version (v0.8.64-rc.0 was). No tag was made on a refusal, so nothing
 #    is spent. Read the guard's line: "behind origin/main's workflows" means bring
 #    the candidate's branch up to date with `git merge origin/main`, then run step
-#    4b again, because the accepted SHA changes. When that merge conflicts in a file
+#    4b again, because the accepted SHA changes. A cut from a DA entry's merge
+#    commit (step 4) merges origin/main here only when the guard says so, and
+#    then ask the helm for a fresh DA entry first: the merge brings in the PRs
+#    the base left out, so currency reads SHORT again. When that merge conflicts in a file
 #    `scaffold . --fix` generates (a workflow pin under `.github/workflows/`: step 3
 #    already regenerated the candidate's copy, so main's change meets it), take main's
 #    side of each such file with `git checkout --theirs -- <file>` (then `git add`
@@ -416,15 +408,9 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    The reading is posted on the step-0 issue whatever it is, a refusal too:
 #    only PUBLISHED prints on stdout, every other reading prints on stderr, so both
 #    are captured, and the exit code is kept for the step to end on (#3894).
-( set -euo pipefail
-  cd "${WT:?}"
-  RC=0
-  OUT=$(bun scripts/release-wait.ts --version X.Y.Z 2>&1) || RC=$?
-  echo "$OUT"
-  gh issue comment <step-0 issue> -R hornjason/rungate \
-    --body "release-wait vX.Y.Z: $(echo "$OUT" | grep -m1 -E '^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)' || echo 'no reading printed')" \
-    || echo "WARN: the reading is not posted on the issue: post it by hand"
-  exit "$RC" )   # the reading's own exit code, never the comment's
+#    One command does that (#5012); it ends on release-wait's exit code, never on
+#    its comment's. Its tests: test/release-step.test.ts.
+bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>
 
 # 7. Published half: set SUCCESS.md's line to published `rungate@X.Y.Z`,
 #    then commit and push. For a candidate that is `rungate@X.Y.Z-rc.N`, which
@@ -441,6 +427,12 @@ gh pr create -R hornjason/rungate --label ai-review-override \
 #    Beyond that one case closing-references exempts only a session record and
 #    a dependency bump (`owesNoClosingReference`,
 #    lib/closing-reference-audit.ts), so any other release PR without a closing keyword is refused.
+#    The body also needs a `## Pre-PR review` section, in every release PR body, a candidate's and a final's:
+#    `closing-references` refuses a body without it whatever RUNGATE_REQUIRE_CLOSING_REF says (ADR-053,
+#    `prePrEvidenceRefusals` in lib/pre-pr-evidence.ts), and its exemptions (a body whose changed files are
+#    all docs/adr/ paths, a session record, a dependency bump) never cover a release. Under it say what the
+#    fresh-context review read and found: the release run (step 6's reading, or the candidate's run for a final)
+#    and the pin diff (the bump, SUCCESS.md and the workflow pins), or that it found none (#4980 was refused for the missing section).
 
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
 #    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,

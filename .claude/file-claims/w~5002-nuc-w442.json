@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5002-nuc-w442",
+      "paths": [
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts"
+      ],
+      "issue": 5002
+    }
+  ]
+}
