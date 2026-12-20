@@ -1280,6 +1280,21 @@ export function closedIssueCounts(issue: {
 }
 
 /**
+ * #4981: whether a document declares a plan at all — a `Decomposition` heading
+ * (any level, plural or numbered) outside a fenced block, or any table
+ * {@link hasDecompositionTable} would hand to the parser. An accepted ADR that
+ * decides something and plans no issues has neither, and `--decompose` has
+ * nothing to read in it; one that has either and no readable table is still
+ * UNMEASURED. A character walk over each line, so no pattern backtracks.
+ */
+export function declaresADecomposition(text: string): boolean {
+  if (hasDecompositionTable(text)) return true;
+  const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
+  const { roles } = readFences(lines);
+  return lines.some((l, i) => roles[i] === "prose" && /^ {0,3}#{1,6}\s+(?:\d+[.)]?\s+)?decompositions?\b/i.test(l));
+}
+
+/**
  * Whether a document carries a Decomposition table for `--decompose` to read.
  * Looser than the parser's header on purpose, so a table missing its Files
  * column is still handed to the parser and refused there by name; indented

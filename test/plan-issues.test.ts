@@ -1344,3 +1344,86 @@ describe("#3908: plan-issues --dry-run is the explicit read-only preview", () =>
     }
   });
 });
+
+/**
+ * #4981 (serves SC-2738; does not complete it): an accepted ADR with no
+ * Decomposition section has nothing to decompose and exits 0, so the
+ * adr-accepted loop goes on; a Decomposition heading with no table, or a
+ * malformed one, still reads UNMEASURED and exits 1.
+ */
+describe("#4981: plan-issues --decompose on an ADR with no Decomposition section", () => {
+  const FM = ["---", "status: accepted", "---", "", "# ADR-050: customer identity", "", "## Decision", "", "We decide a thing.", ""];
+  const api = (): DecomposeGitHub => ({
+    openTitles: async () => new Map(),
+    closedTitles: async () => new Map(),
+    milestones: async () => new Set<string>(),
+    issueStates: async () => new Map(),
+    blockedBy: async () => [],
+    create: async () => {
+      throw new Error("nothing may be created");
+    },
+    addBlockedBy: async () => {
+      throw new Error("nothing may be wired");
+    },
+  });
+
+  async function run(adr: string, extra: string[]) {
+    const dir = mkdtempSync(join(tmpdir(), "rg-nothing-4981-"));
+    const out: string[] = [];
+    const log = console.log;
+    const err = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void out.push(a.join(" "));
+    try {
+      mkdirSync(join(dir, "docs", "adr"), { recursive: true });
+      writeFileSync(join(dir, "docs", "adr", "ADR-050-fixture.md"), adr);
+      const code = await planIssuesMain(
+        ["--decompose", "docs/adr/ADR-050-fixture.md", "--repo", "o/r", "--project-root", dir, ...extra],
+        undefined as never,
+        api(),
+      );
+      return { code, out: out.join("\n") };
+    } finally {
+      console.log = log;
+      console.error = err;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  for (const extra of [["--dry-run"], ["--write"]]) {
+    test(`no Decomposition heading: exits 0 and says nothing to decompose (${extra[0]})`, async () => {
+      const r = await run(FM.join("\n"), extra);
+      expect(r.out).toContain("nothing to decompose: docs/adr/ADR-050-fixture.md has no Decomposition section");
+      expect(r.code).toBe(0);
+    });
+  }
+
+  test("a Decomposition heading only inside a fence is no heading", async () => {
+    const adr = [...FM, "```md", "## Decomposition", "```", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.code).toBe(0);
+  });
+
+  test("a Decomposition heading with no table still reads UNMEASURED and exits 1", async () => {
+    const r = await run([...FM, "## Decomposition", "", "Prose, no table.", ""].join("\n"), ["--dry-run"]);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("nothing to decompose");
+    expect(r.code).toBe(1);
+  });
+
+  test("a Decomposition heading with a malformed table still reads UNMEASURED and exits 1", async () => {
+    const adr = [...FM, "## Decomposition", "", "| Criterion | Slice | Files |", "|---|---|---|", "| X-1 | do | a.ts |", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).not.toContain("nothing to decompose");
+    expect(r.code).toBe(1);
+  });
+
+  test("a table with no Decomposition heading is still handed to the parser", async () => {
+    const adr = [...FM, "| Criterion | Slice | Files |", "|---|---|---|", "| X-1 | do | a.ts |", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).not.toContain("nothing to decompose");
+    expect(r.code).toBe(1);
+  });
+});
