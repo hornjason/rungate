@@ -1435,6 +1435,8 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.body).toContain("scripts/install-hooks.ts:70");
       expect(r.out).toContain("the thread's other 3 finding(s) keep blocking");
       expect(r.out).toContain(`the reply names this finding by its digest ${digest}`);
+      // #5007: three findings still block, so the thread stays open: resolving it would hide them from the merge rule.
+      expect(r.resolves).toEqual([]);
     });
 
     test("--key <digest> picks the same finding as its position; the third key's digest names the third", () => {
