@@ -281,6 +281,11 @@ export function headCovered(
  * or a successful run id on that round's `unchangedRuns`). A head with no round
  * at all (a later push whose diff changed and was reviewed by no one) is not
  * waived: the label alone is standing and would cover it.
+ *
+ * The label is read as it stands now, not as it stood when the run passed. That
+ * is the standing waiver's design (#1207), and adding the label starts a fresh
+ * `AI Review` run (`labeled` is one of its triggers), so a head's passing run
+ * is never older than the label it is read against.
  */
 export function headWaived(
   rounds: readonly { sha: string; unchangedRuns?: readonly string[] }[],
@@ -391,12 +396,18 @@ export function readHead(repo: string, pr: number, sha: string): AnsweredHeadFac
           if (ledger.status === AI_REVIEW_LEDGER_READ) {
             roundMeasured = headCovered(ledger.rounds, sha, successRunIds);
             // #4969: no measured round, but the label may have waived the run.
-            // A label list that cannot be read is not a waiver.
-            if (!roundMeasured) {
+            // The labels are read only for a head a round already holds (the
+            // label is the one fact left to ask). A list that cannot be read is
+            // unread, like an unreadable ledger (#4022): never a waiver, never
+            // "no round".
+            if (!roundMeasured && headWaived(ledger.rounds, sha, successRunIds, [AI_REVIEW_OVERRIDE_LABEL])) {
               const l = gh(["api", "--paginate", `repos/${repo}/issues/${pr}/labels`, "--jq", ".[].name"]);
               if (l.status === 0) {
                 const labels = (l.stdout ?? "").split("\n").map(s => s.trim()).filter(s => s !== "");
                 waived = headWaived(ledger.rounds, sha, successRunIds, labels);
+              } else {
+                const why = ((l.stderr ?? "").trim().split("\n")[0] ?? "").slice(0, 50) || `exit ${l.status}`;
+                ledgerUnread = `the pull request's labels could not be listed (${why})`;
               }
             }
           } else ledgerUnread = "the ledger comment is unreadable";

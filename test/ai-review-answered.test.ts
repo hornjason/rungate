@@ -406,6 +406,8 @@ function runScript(opts: {
    */
   oldGh?: boolean;
   postFails?: boolean;
+  /** #4969: the pull request's labels; `"fail"` makes the label listing fail. Absent: none. */
+  labels?: string[] | "fail";
   noPr?: boolean;
   /** CRC-B18: what the contents and commit calls serve. Absent, they are unexpected calls. */
   head?: { files: Record<string, string>; prCommits: string[]; commits: Record<string, unknown> };
@@ -439,6 +441,9 @@ case "$*" in${headCases}
       : opts.runsFailOnce
         ? 'if [ "$(wc -l < "$D/runs.calls")" -le 1 ]; then echo "HTTP 502" >&2; exit 1; fi; cat "$D/runs.json"'
         : 'cat "$D/runs.json"'
+  } ;;
+  *issues/*/labels*) ${
+    opts.labels === "fail" ? 'echo "HTTP 502" >&2; exit 1' : `printf '%s\\n' ${(opts.labels ?? []).map(n => `'${n}'`).join(" ")}`.trimEnd()
   } ;;
   *issues/*/comments*) ${
     opts.commentsFail
@@ -941,6 +946,55 @@ describe("ai-review-answered: a head skipped for an unchanged diff is covered by
       const d = answeredStatus({ trigger: "review", threads: answered, head: { completedConclusions: ["failure"], roundMeasured: false, waived: true }, headSha: HEAD });
       expect(d.write && d.state).toBe("error");
       expect(d.write && d.description).not.toContain("waiver");
+    });
+
+    // The script reads the label itself: these run it against a stub gh.
+    const WAIVED_RUN = 9100;
+    const runOf = (conclusion: string) => ({ workflow_runs: [{ id: WAIVED_RUN, name: "AI Review", status: "completed", conclusion }] });
+    const ledgerWith = (sha: string) => ({
+      id: 1,
+      body:
+        "<!-- rungate:ai-review-ledger:v1 -->\n```json\n" +
+        JSON.stringify({ rounds: [{ round: 9, sha, findings: null, verdict: null }] }) +
+        "\n```",
+      user: { login: "github-actions[bot]", type: "Bot" },
+    });
+    const script = (o: { conclusion?: string; labels?: string[] | "fail"; ledgerSha?: string | null }) =>
+      runScript({
+        threads: graphqlThreads([]),
+        runs: runOf(o.conclusion ?? "success"),
+        comments: o.ledgerSha === null ? [[]] : [[ledgerWith(o.ledgerSha ?? HEAD)]],
+        trigger: "review",
+        labels: o.labels,
+      });
+
+    test("the script: label on the pull request, run success, head on an unmeasured round: success naming the waiver", () => {
+      const r = script({ labels: ["bug", LABEL] });
+      expect(r.status).toMatchObject({ state: "success", context: AI_REVIEW_ANSWERED_CONTEXT });
+      expect(r.status!.description).toContain(LABEL);
+    });
+
+    test("the script: no label is the old error, word for word", () => {
+      const r = script({ labels: ["bug"] });
+      expect(r.status).toMatchObject({ state: "error" });
+      expect(r.status!.description).toContain("AI Review ended success but no review ran (no measured round).");
+    });
+
+    test("the script: the label with the run ended failure is not covered", () => {
+      const r = script({ conclusion: "failure", labels: [LABEL] });
+      expect(r.status).toMatchObject({ state: "error" });
+      expect(r.status!.description).not.toContain("waiver");
+    });
+
+    test("the script: the label, but the head is on no round (a later changed-diff head): not covered", () => {
+      expect(script({ labels: [LABEL], ledgerSha: OLD }).status).toMatchObject({ state: "error" });
+      expect(script({ labels: [LABEL], ledgerSha: null }).status).toMatchObject({ state: "error" });
+    });
+
+    test("the script: a label listing that fails is an unread head, not a waiver and not 'no round'", () => {
+      const r = script({ labels: "fail" });
+      expect(r.status).toMatchObject({ state: "error" });
+      expect(r.status!.description).toContain("labels could not be listed");
     });
 
     test("waived earlier, but a later head with a changed diff and no round: not covered", () => {
