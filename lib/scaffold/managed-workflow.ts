@@ -665,7 +665,12 @@ const OVERRIDE_KEY = /^[A-Za-z_][A-Za-z0-9_.\-]*$/;
 
 /** The value of a `group:` line (or an inline `concurrency: name`), unquoted. */
 function groupValue(raw: string): string {
-  return raw.replace(/\s+#.*$/, "").trim().replace(/^(["'])(.*)\1$/, "$2");
+  let v = raw.trim();
+  const hash = v.search(/[ \t]#/);
+  if (hash >= 0) v = v.slice(0, hash).trimEnd();
+  const q = v[0];
+  if (v.length >= 2 && (q === '"' || q === "'") && v[v.length - 1] === q) v = v.slice(1, -1);
+  return v;
 }
 
 /**
