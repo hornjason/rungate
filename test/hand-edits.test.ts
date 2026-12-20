@@ -725,6 +725,12 @@ describe("#5021: a fleet tool's write ledger accounts for its board writes", () 
     expect(editsOf([label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold", { lastEditedAt: null })])).toHaveLength(0);
   });
 
+  test("the window edge: a ledger exactly 120 s after the write counts, 121 s after does not, and one before the write does not", () => {
+    expect(editsOf([label(T0), ledger("2026-12-20T10:02:00Z", "labeled helm-hold")])).toHaveLength(0);
+    expect(editsOf([label(T0), ledger("2026-12-20T10:02:01Z", "labeled helm-hold")])).toHaveLength(1);
+    expect(editsOf([label("2026-12-20T10:00:10Z"), ledger(T0, "labeled helm-hold")])).toHaveLength(1);
+  });
+
   test("a ledger 3 minutes after the write accounts for nothing; one 100 s after does", () => {
     expect(editsOf([label(T0), ledger("2026-12-20T10:03:00Z", "labeled helm-hold")])).toHaveLength(1);
     expect(editsOf([label(T0), ledger("2026-12-20T10:01:40Z", "labeled helm-hold")])).toHaveLength(0);
@@ -771,7 +777,7 @@ describe("#5021: a fleet tool's write ledger accounts for its board writes", () 
     const only = handEditVerdict(readOf([label(T0), ledger("2026-12-20T10:00:30Z", "labeled helm-hold")]), ID, null);
     expect(only.status).toBe("met");
     const bare = handEditVerdict(readOf([label(T0)]), ID, null);
-    expect(bare.status).toBe("short");
+    expect(bare.status === "short" && bare.edits).toHaveLength(1);
   });
 
   test("the marker round-trips, rejects a tool with a bad name, and prose that merely quotes it is no ledger", () => {
