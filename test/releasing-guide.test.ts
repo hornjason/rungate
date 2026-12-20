@@ -647,6 +647,12 @@ describe("RELEASING.md step 8 names the Pre-PR review section every release PR b
     expect(preprReviewViolation(mutant)).toBe("step 8 does not say the section is required in a candidate's body and a final's");
   });
 
+  test("the guard can fail: dropping the release run from what the section holds is caught", () => {
+    const mutant = GUIDE.replace("the release run (", "the run (");
+    expect(mutant).not.toBe(GUIDE);
+    expect(preprReviewViolation(mutant)).toBe("step 8 does not say what a release's section holds: the release run and the pin diff that were read");
+  });
+
   test("the guard can fail: dropping what the section holds is caught", () => {
     const mutant = GUIDE.replace("pin diff", "diff");
     expect(mutant).not.toBe(GUIDE);
