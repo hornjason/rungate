@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5030-nuc-w452",
+      "paths": [
+        "AGENTS.md",
+        "test/agents-md-rule5-own-regression.test.ts"
+      ],
+      "issue": 5030
+    }
+  ]
+}
