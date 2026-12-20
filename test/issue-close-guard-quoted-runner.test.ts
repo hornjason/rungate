@@ -51,7 +51,7 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
     // a quoted word that is only a shell name, a name after a flag word, a -c operand, ssh's command, a double-quoted substitution
     `printf 'gh issue close 5 -R o/r' | "sh"`,
     `echo x | awk '{print " -c source "}'`,
-    `bash -c 'echo gh issue close 5 -R o/r; echo hi bash'`,
+    `su -c "echo hi bash" root`,
     `ssh h 'echo a b sh'`,
     `echo "gh issue close 5 $(echo x) -R o/r bash"`,
     `echo 'x'; eval "echo y; bash"`,
