@@ -1484,12 +1484,19 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(unreadablePlanHeader(under("# Decomposition"))).toBe("| Option | Cost |");
   });
 
-  test("#4991: declaresADecomposition reads a non-bare level-1 Decomposition heading as a section on its own (no table)", () => {
-    // No table, so `unreadablePlanHeader` is null and only the heading reader can say true.
+  test("#4991: a non-bare level-1 Decomposition title with no table plans nothing: declaresADecomposition is false (ai-review round 2)", () => {
+    // No table, so only the heading reader could say true, and a title that merely opens on the word is not a plan.
     for (const head of ["# Decomposition: the plan", "# 4. Decomposition of the service", "Decomposition: the plan\n====================="]) {
       const adr = ["", head, "", "some prose", ""].join("\n");
       expect(unreadablePlanHeader(adr)).toBeNull();
-      expect(declaresADecomposition(adr)).toBe(true);
+      expect(declaresADecomposition(adr)).toBe(false);
+    }
+  });
+
+  test("#4991: a bare level-1 heading keeps its whole-document reach beside a non-bare title, in either order", () => {
+    const tail = ["", "## Options", "", "| Option | Cost |", "|---|---|", "| a | 1 |", ""];
+    for (const heads of [["# Decomposition", "", "# Decomposition: the plan"], ["# Decomposition: the plan", "", "# Decomposition"], ["# Decomposition", "", "# Decomposition: notes"]]) {
+      expect(unreadablePlanHeader([...heads, ...tail].join("\n"))).toBe("| Option | Cost |");
     }
   });
 

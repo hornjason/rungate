@@ -1335,7 +1335,7 @@ export function declaresADecomposition(text: string): boolean {
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && n < t.length && t[n] === ")") n++;
     if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
     // A level-1 heading is a section only when it opens on the word (#4985, #4991, as `unreadablePlanHeader` reads it).
-    if (level1 && !STARTS_DECOMPOSITION.test(t)) return null;
+    if (level1 && !BARE_TITLE.test(t)) return null;
     return t;
   };
   const headed = lines.some((l, i) => {
@@ -1510,8 +1510,10 @@ export function unreadablePlanHeader(text: string): string | null {
         // A bold-only heading has no level of its own: it opens at 2, so a `###` sub-heading
         // beneath it stays inside the section and only a `#`/`##` heading closes it.
         const opens = bold ? 2 : heading.level;
+        const wasOpen = section !== null;
         section = section === null ? opens : Math.min(section, opens);
-        if (heading.level === 1 && section === 1 && !BARE_TITLE.test(heading.text)) titleSection = true;
+        // A bare level-1 heading widens the section to the whole document; a later title never narrows one already open.
+        if (heading.level === 1) { if (BARE_TITLE.test(heading.text)) titleSection = false; else if (!wasOpen) titleSection = true; }
       } else if (section !== null && heading.level <= section) { section = null; titleSection = false; }
       continue;
     }
