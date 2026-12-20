@@ -27,6 +27,8 @@ describe("#4964: a shell name that is a word of quoted prose reads none", () => 
     ["3a echo with source in prose", `echo "the source is here" | cut -c1-5`],
     ["3a2 echo text opening with eval, piped", `echo "eval results are in" | wc -l`],
     ["3a3 echo text opening with source, piped", `echo "source is here" | tee log`],
+    ["3a4 echo text with a separator before bash", `echo "Done; bash x.sh" | tee -a log`],
+    ["3a5 echo text with a paren before bash", `echo "Re-arm (bash x)" | tee -a log`],
     ["3b awk string with source", `awk 'NR==6 {print; print "the row at its source"; next} {print}' a.md > b.md`],
     ["3c prose with bash", `echo 'Re-arm with bash ~/x/rearm.sh.' >> ~/n.txt; tail -1 ~/n.txt | cut -c1-80`],
     ["3d prose with bash -c", `echo "it lacks a bash -c refusal" >> ~/n.txt && tail -1 ~/n.txt | cut -c1-80`],

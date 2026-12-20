@@ -1785,6 +1785,9 @@ function holdsRunner(raw: string, flat: string): boolean {
     const nameStart = m.index + m[0].length - m.groups!.name.length;
     const from = seg[nameStart];
     if (from < 0) return true;
+    // Text that is an argument of a print command is printed, never run: a separator inside it is literal (`echo "Done; bash x.sh"`).
+    // Not when the line writes a file (`echo 'cd x\nbash y' > r.sh; ./r.sh`): the text may be a script that a later command runs.
+    if (!flat.includes(">") && printsText(flat.slice(0, from))) continue;
     // The word the name ends (`/bin/sh` is the command word `/bin/sh`), then what stands before it.
     let w = nameStart;
     while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
