@@ -70,3 +70,56 @@ describe("#4983: a template never hides a command the line runs", () => {
     expect(read(`docker ps -f '{{.a}} {{.b}}'`).kind).toBe("ambiguous");
   });
 });
+
+describe("#4988: a listing piped into a filter, or behind sudo, env, a path or a $VAR, is still printed", () => {
+  test.each([
+    `podman ps --format '{{.Names}} {{.Status}}' | grep -v pause`,
+    `podman ps --format '{{.Names}} {{.Status}}' | egrep 'a-b'`,
+    `podman ps --format '{{.Names}} {{.Status}}' | fgrep run`,
+    `podman ps --format '{{.Names}} {{.Status}}' | cut -d' ' -f1`,
+    `podman ps --format '{{.Names}} {{.Status}}' | tr -s ' ' ','`,
+    `podman ps --format '{{.Names}} {{.Status}}' | column -t`,
+    `podman ps --format '{{.Names}} {{.Status}}' | grep up | cut -f1 | sort | head -3`,
+    `sudo podman ps --format '{{.Names}} {{.Status}}'`,
+    `sudo -n docker ps --format '{{.Names}} {{.Status}}'`,
+    `env podman ps --format '{{.Names}} {{.Status}}'`,
+    `env -i DOCKER_HOST=unix:///x docker ps --format '{{.Names}} {{.Status}}'`,
+    `/usr/bin/podman ps --format '{{.Names}} {{.Status}}'`,
+    `sudo /usr/local/bin/docker ps --format '{{.Names}} {{.Status}}'`,
+    `podman ps --filter name=$N --format '{{.Names}} {{.Status}}'`,
+    `docker ps --filter "name=\${N}" --format '{{.Names}} {{.Status}}' | grep up`,
+    `sudo podman ps --filter name=$N --format '{{.Names}} {{.Status}}' | cut -f1`,
+    `docker inspect --format '{{.State.Status}} {{.Name}}' $C`,
+  ])("%s reads none", line => {
+    expect(read(line)).toEqual(none);
+  });
+
+  const G = "$G";
+  const V = "$V";
+  test.each([
+    `podman ps --format '{{.Names}} {{.Status}}' | grep up | sh`,
+    `podman ps --format '{{.Names}} {{.Status}}' | cut -f1 | bash`,
+    `podman ps --format '{{.Names}} {{.Status}}' | tr a b | xargs -n1 echo`,
+    `podman ps --format '{{.Names}} {{.Status}}' | column -t | sh`,
+    `podman ps --format '${G} issue ${V} 23 --repo p/y' | grep up | sh`,
+    `podman ps --format '{{.Names}} {{.Status}}' | grep up > out.sh; sh out.sh`,
+    `podman ps --format '{{.Names}} {{.Status}}' | grep $(cat x)`,
+    `podman ps --format '{{.Names}} {{.Status}}' | grep -f x | sh`,
+    `sudo podman run x --format '{{.A}} {{.B}}'`,
+    `sudo podman exec c --format '{{.A}} {{.B}}'`,
+    `env podman create x --format '{{.A}} {{.B}}'`,
+    `sudo -u root podman ps --format '${G} issue ${V} 23 --repo p/y'`,
+    `/tmp/podman ps --format '{{.A}} {{.B}}'`,
+    `./docker ps --format '{{.A}} {{.B}}'`,
+    `podman $V ps --format '{{.A}} {{.B}}'`,
+    `podman $V --format '{{.A}} {{.B}}'`,
+    `docker container $V c --format '{{.A}} {{.B}}'`,
+    `podman ps --filter name=$(cat x) --format '{{.A}} {{.B}}'`,
+    `podman ps --filter name=\${N:-x} --format '{{.A}} {{.B}}'`,
+    `podman ps --filter name=$N --format '{{.A}} {{.B}}' | sh`,
+    `podman ps --filter name=$N --format "{{.A}} $x"`,
+  ])("%s never reads none", line => {
+    expect(read(line).kind).not.toBe("none");
+  });
+
+});

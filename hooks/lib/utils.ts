@@ -1325,13 +1325,36 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     const next = ctx.all[n + 1];
     const { words: nextWords, head: nextHead } = ctx.read(next);
     // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
-    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq)$/.test(nextHead.text)) return null;
+    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
+    // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program.
+    if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) {
+      if (nextWords.some(w => w.meta)) return null;
+      continue;
+    }
     // GNU getopt takes any prefix of `--output` (`--o=run.sh`); `uniq IN OUT` writes OUT.
     // `sort --compress-program=sh` (any prefix of it, `--c…`) pipes its temporary files through a program.
     if (nextWords.some(w => w.meta || /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return null;
     if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return null;
   }
   return { writes };
+}
+
+const CONTAINER_PATH = /^(?:\/usr\/(?:local\/)?bin|\/bin|\/opt\/homebrew\/bin)\/(?:docker|podman)$/;
+/**
+ * #4988: the index of the `docker` or `podman` head, or -1. It may sit behind `sudo` (flags `-n -E -H -k -b -S`) or `env`
+ * (`-i` and `NAME=value` words), and be spelled by one of the system paths the program installs to. Any other option
+ * (`sudo -u X`, `env -S …`) takes a value or runs one, so it is not read.
+ */
+function containerHeadAt(words: ShellWord[], at: number): number {
+  const plain = (w?: ShellWord): w is ShellWord => !!w && !w.meta && !w.quoted;
+  let i = at;
+  const wrapper = words[i];
+  if (plain(wrapper) && /^(?:sudo|env)$/.test(wrapper.text)) {
+    const isSudo = wrapper.text === "sudo";
+    for (i++; plain(words[i]) && (isSudo ? /^-[nEHkbS]+$/.test(words[i].text) : words[i].text === "-i" || ASSIGNMENT.test(words[i].text)); i++);
+  }
+  const head = words[i];
+  return plain(head) && (/^(?:docker|podman)$/.test(head.text) || CONTAINER_PATH.test(head.text)) ? i : -1;
 }
 
 /**
@@ -1354,9 +1377,17 @@ function withoutFormatTemplates(raw: string): string {
     const replaced = s.text.replace(TEMPLATE, "--format=T");
     const words = commandProper((tokenizeShell(replaced, true) ?? []).flat());
     const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
-    const head = words[at];
-    if (!head || head.meta || head.quoted || !/^(?:docker|podman)$/.test(head.text)) return false;
-    if (words.some(w => w.meta || /^(?:run|exec|create|unshare|ssh|runlabel|play|kube|service)$/.test(w.text))) return false;
+    const headAt = containerHeadAt(words, at);
+    if (headAt < 0) return false;
+    if (words.some(w => /^(?:run|exec|create|unshare|ssh|runlabel|play|kube|service)$/.test(w.text))) return false;
+    // #4988: an operand may name a variable (`--filter name=$N`) only where the subcommand is literal and a listing's: a `$V` could be `run`.
+    const expands = words.filter(w => w.meta);
+    if (expands.length) {
+      // Only a bare `$NAME` or `${NAME}` counts as a variable; any other expansion (`$(…)`, `${V:-x}`, a backtick) builds text.
+      if (expands.some(w => /[$`]/.test(w.text.replace(/\$(?:\w+|\{\w+\})/g, "")))) return false;
+      const sub = words.slice(headAt + 1).find(w => !/^-/.test(w.text));
+      if (!sub || sub.meta || sub.quoted || !/^(?:ps|images|inspect|info|version|stats|top|logs|ls|port|history|diff|search|events)$/.test(sub.text)) return false;
+    }
     // Each `--format` the replacement took must be a word of its own, not text inside another quoted word.
     if (words.filter(w => w.text === "--format=T").length !== found.length) return false;
     return replaced;
