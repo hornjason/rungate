@@ -172,7 +172,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    written out, never read from the current directory: a fresh shell starts
 #    in the launch directory, which may be the shared checkout, and `${WT:?}`
 #    refuses an empty value, not a wrong one.
-#      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; export BRANCH WT
+#      BRANCH=w/<N>-<worker>; WT=/absolute/path/of/your/worktree; export BRANCH WT; unset BASE   # a BASE left in this shell would steer the cut; step 4 sets it on purpose
 #    A final whose `rg/release-XYZ` is already on origin from an earlier
 #    attempt (`git ls-remote --heads origin rg/release-XYZ` prints a line) sets
 #    BRANCH=rg/release-XYZ-final instead, and step 2 cuts it at the candidate's
@@ -192,6 +192,7 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
   : "${BRANCH:?}" "${WT:?}"
   BASE=${BASE:-origin/main}             # a candidate (a BASE step 4 set to a DA entry's merge commit is kept); a final: BASE=vX.Y.Z-rc.N
   git -C ~/Projects/rungate fetch -q origin --tags
+  echo "cutting at BASE=$BASE ($(git -C ~/Projects/rungate rev-parse --short "$BASE"))"   # read it: a candidate is origin/main or step 4's DA entry
   git -C ~/Projects/rungate worktree add -b "$BRANCH" "$WT" "$BASE"
   cd "$WT" && bun install --frozen-lockfile )
 #    A lane worker has its worktree already, and the shared checkout is not its
