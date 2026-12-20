@@ -119,6 +119,13 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(step2).not.toMatch(/^\s*BASE=origin\/main/m);
   });
 
+  test("a BASE left in the shell cannot steer a cut: step 1b unsets it and step 2 prints the one it cuts at (#4999)", () => {
+    const step1b = GUIDE.slice(GUIDE.indexOf("BRANCH=w/<N>-<worker>; WT="), GUIDE.indexOf("BRANCH=w/<N>-<worker>; WT=") + 200);
+    expect(step1b).toContain("unset BASE");
+    const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
+    expect(step2).toMatch(/echo "cutting at BASE=\$BASE/);
+  });
+
   test("a lane worker restarting a stopped candidate cut names a new BRANCH, the old one exists (#4999)", () => {
     const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
     expect(step4).toContain("a lane worker sets a new BRANCH name");
