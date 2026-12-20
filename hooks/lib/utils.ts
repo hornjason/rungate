@@ -1789,7 +1789,7 @@ function withoutLiteralScripts(raw: string): string {
   if (!/['"]/.test(raw)) return raw;
   return cutStatements(raw, s => {
     if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
-    const lit = trailingQuoted(s.text.replace(/\s+$/, ""));
+    const lit = trailingQuoted(s.text.trimEnd());
     if (!lit) return false;
     const before = s.text.slice(0, lit.start).trim().split(/\s+/);
     if (before.some(w => !/^[\w@.\/=:,+{}-]+$/.test(w))) return false;
