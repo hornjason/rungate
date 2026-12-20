@@ -305,6 +305,15 @@ function quantitiesIn(body: string): string[] {
     .replace(/#\d+/g, m => " ".repeat(m.length))
     .replace(/\b(?:SC|AC|PR|H|R)-?\d+/gi, m => " ".repeat(m.length))
     .replace(/\d{4}-\d{2}-\d{2}(?:T[\d:.]+Z?)?/g, m => " ".repeat(m.length))
+    // #4955: a two-or-more-letter prefix (`ADR-042`, `CRC-107`) is the same
+    // kind of identifier. The `SC|AC|PR|H|R` rule above cannot see the `R` in
+    // `ADR-042` (no word boundary after the `D`), so the number ran into the
+    // next word and every card citing one ADR shared `qty:42:rule` with the
+    // others. After the date rule, so `ADR-2026-12-19` still loses its date
+    // whole. Upper case, plus a lower-case `adr-` because the ADR's file name
+    // (`docs/adr/adr-042-data-hygiene.md`) is how prose cites it; a general
+    // case-insensitive form would take `last-30 days`.
+    .replace(/\b(?:[A-Z]{2,}|adr)-\d+/g, m => " ".repeat(m.length))
     // Before the `:\d+` rule, not after (#1333). That rule takes the minutes
     // and leaves the hour, so by the time a later rule ran there would be no
     // clock time left to see — `15:24` scored `qty:15`, the same key a
