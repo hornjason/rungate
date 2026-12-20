@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5023-nuc-w448",
+      "paths": [
+        "lib/scaffold/specs-placed-workflow.ts",
+        ".github/workflows/specs-placed.yml",
+        "test/specs-placed-workflow.test.ts"
+      ],
+      "issue": 5023
+    }
+  ]
+}

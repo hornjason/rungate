@@ -1,4 +1,4 @@
-# generated-sha: 6fccbe75186bd75b
+# generated-sha: b2aebc5ffefa3de0
 # Managed by rungate — do not edit. Opt a spec in with
 # board: { scope: active, prefix: <Name> } in its frontmatter and give it a
 # placement table; nothing here names a spec.
@@ -63,17 +63,31 @@ jobs:
         run: |
           set -euo pipefail
           mine=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-          for poll in $(seq 1 90); do
-            earlier=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/adr-accepted.yml/runs?per_page=100" --jq ".workflow_runs[] | select(.status != \"completed\" and (.created_at < \"$mine\" or .head_sha == \"$GITHUB_SHA\")) | .id" | paste -sd ' ' -)
+          started=$(date +%s)
+          deadline=$((started + 30 * 60))
+          poll=0
+          while :; do
+            poll=$((poll + 1))
+            earlier=""
+            for status in requested pending waiting queued in_progress; do
+              ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/adr-accepted.yml/runs?status=$status&per_page=100" --jq ".workflow_runs[] | select(.status != \"completed\" and (.created_at < \"$mine\" or .head_sha == \"$GITHUB_SHA\")) | .id" | paste -sd ' ' -)
+              earlier="$earlier $ids"
+            done
+            earlier=$(printf '%s\n' $earlier | sort -un | paste -sd ' ' -)
             if [ -z "$earlier" ]; then
               echo "No earlier adr-accepted.yml run is unfinished; going ahead."
               exit 0
             fi
-            echo "Waiting for adr-accepted.yml run(s) $earlier to finish (poll $poll of 90)."
-            sleep 20
+            now=$(date +%s)
+            if [ "$now" -ge "$deadline" ]; then
+              echo "::error::adr-accepted.yml run(s) $earlier are still unfinished after $(((now - started) / 60)) minutes, so this run wrote nothing rather than write the board beside them. This wait held a runner of this job's label the whole time, so a placement queued for the same label may have been waiting behind it. Re-run it once they finish."
+              exit 1
+            fi
+            echo "Waiting for adr-accepted.yml run(s) $earlier to finish (poll $poll, $(((now - started) / 60)) of 30 minutes)."
+            left=$((deadline - now))
+            if [ "$left" -gt 20 ]; then left=20; fi
+            sleep "$left"
           done
-          echo "::error::adr-accepted.yml run(s) $earlier are still unfinished after $((90 * 20 / 60)) minutes, so this run wrote nothing rather than write the board beside them. Re-run it once they finish."
-          exit 1
 
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2

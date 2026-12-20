@@ -110,8 +110,16 @@ export const SPECS_CHANGED_STEP = (cli: string): readonly string[] => [
   `esac`,
 ];
 
-/** How long the first step waits for an earlier ADR placement, in 20-second polls. */
-export const WAIT_POLLS = 90;
+/**
+ * How long the first step waits for an earlier ADR placement, in minutes of
+ * wall clock (#5023). It was 90 polls of 20 s, and a poll's read of the whole
+ * run history took minutes in a repository with thousands of runs, so the
+ * poll count bounded nothing: one wait held a runner for 80 minutes.
+ */
+export const WAIT_MINUTES = 30;
+
+/** The pause between two polls, in seconds; the last one is cut to the time left. */
+export const WAIT_POLL_SECONDS = 20;
 
 export interface SpecsPlacedWorkflowOptions {
   /** The `runs-on:` value, already JSON-quoted by the caller. */
@@ -139,24 +147,47 @@ export interface SpecsPlacedWorkflowOptions {
  * issues existed. A later run from ANOTHER push is still not waited for, and
  * adr-accepted.yml has no wait of its own, so the two cannot wait on each
  * other.
- * Every page is read: the list is newest-first, so an earlier run still going
- * falls off page one once 100 newer runs exist. A list it cannot read fails
- * the step, through `pipefail`, rather than reading as "none unfinished".
+ * #5023: each poll reads only the unfinished runs, one `status=` read per
+ * unfinished status, never the history, so a poll costs a few REST calls
+ * however many runs the workflow has (aCC: 5,370 runs, ~54 pages a poll). A
+ * filtered read still pages, so more than 100 unfinished runs are all seen.
+ * The reads go requested, pending, waiting, queued, in_progress: a run only moves toward
+ * the later ones or to completed, so one that changes status between two
+ * reads is read again and never missed (the reverse order could miss it).
+ * The wait ends at a deadline taken from the clock when the step starts,
+ * whatever each read costs, and a sleep is cut to the time left. A list it
+ * cannot read fails the step, through `set -e`, rather than reading as "none
+ * unfinished". The step holds a runner while it waits, and the placement it
+ * waits for may need a runner of the same label, so the error says so.
  */
 export function buildWaitScript(): string {
   return `set -euo pipefail
 mine=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
-for poll in $(seq 1 ${WAIT_POLLS}); do
-  earlier=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs?per_page=100" --jq ".workflow_runs[] | select(.status != \\"completed\\" and (.created_at < \\"$mine\\" or .head_sha == \\"$GITHUB_SHA\\")) | .id" | paste -sd ' ' -)
+started=$(date +%s)
+deadline=$((started + ${WAIT_MINUTES} * 60))
+poll=0
+while :; do
+  poll=$((poll + 1))
+  earlier=""
+  for status in requested pending waiting queued in_progress; do
+    ids=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/workflows/${ADR_ACCEPTED_WORKFLOW_FILE}/runs?status=$status&per_page=100" --jq ".workflow_runs[] | select(.status != \\"completed\\" and (.created_at < \\"$mine\\" or .head_sha == \\"$GITHUB_SHA\\")) | .id" | paste -sd ' ' -)
+    earlier="$earlier $ids"
+  done
+  earlier=$(printf '%s\\n' $earlier | sort -un | paste -sd ' ' -)
   if [ -z "$earlier" ]; then
     echo "No earlier ${ADR_ACCEPTED_WORKFLOW_FILE} run is unfinished; going ahead."
     exit 0
   fi
-  echo "Waiting for ${ADR_ACCEPTED_WORKFLOW_FILE} run(s) $earlier to finish (poll $poll of ${WAIT_POLLS})."
-  sleep 20
-done
-echo "::error::${ADR_ACCEPTED_WORKFLOW_FILE} run(s) $earlier are still unfinished after $((${WAIT_POLLS} * 20 / 60)) minutes, so this run wrote nothing rather than write the board beside them. Re-run it once they finish."
-exit 1`;
+  now=$(date +%s)
+  if [ "$now" -ge "$deadline" ]; then
+    echo "::error::${ADR_ACCEPTED_WORKFLOW_FILE} run(s) $earlier are still unfinished after $(((now - started) / 60)) minutes, so this run wrote nothing rather than write the board beside them. This wait held a runner of this job's label the whole time, so a placement queued for the same label may have been waiting behind it. Re-run it once they finish."
+    exit 1
+  fi
+  echo "Waiting for ${ADR_ACCEPTED_WORKFLOW_FILE} run(s) $earlier to finish (poll $poll, $(((now - started) / 60)) of ${WAIT_MINUTES} minutes)."
+  left=$((deadline - now))
+  if [ "$left" -gt ${WAIT_POLL_SECONDS} ]; then left=${WAIT_POLL_SECONDS}; fi
+  sleep "$left"
+done`;
 }
 
 /** The whole `specs-placed.yml` body. */
