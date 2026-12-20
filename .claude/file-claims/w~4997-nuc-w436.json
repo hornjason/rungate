@@ -5,7 +5,9 @@
       "paths": [
         "lib/scaffold/closing-references-workflow.ts",
         ".github/workflows/closing-references.yml",
-        "test/closing-references-workflow.test.ts"
+        "test/closing-references-workflow.test.ts",
+        "lib/scaffold/light-workflow-concurrency.ts",
+        "test/ci-concurrency.test.ts"
       ],
       "issue": 4997
     }
