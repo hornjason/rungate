@@ -1336,12 +1336,19 @@ describe("update-project-state: --new-session (#4092)", () => {
     ];
     // #4797: GitHub's mergedAt. Unless a case says otherwise it is the PR's commit's committer date; `null` leaves the field out (GitHub gave none).
     const at = mergedAt === undefined ? committerDateOf(pr) : mergedAt;
-    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }), ...(at === null ? {} : { mergedAt: at }) }));
+    // #5000: the PR's final head commit, which `gh run list --commit` is asked about.
+    writeFileSync(join(t.root, "fakegh", `pr-${pr}.json`), JSON.stringify({ url: `https://github.com/o/r/pull/${pr}`, headRefOid: `head${pr}`, closingIssuesReferences: refs, ...(title === undefined ? {} : { title }), ...(at === null ? {} : { mergedAt: at }) }));
     // #4683: a closed issue is CLOSED on GitHub unless a case says otherwise with `fakeIssue`.
     for (const n of closes) if (!existsSync(join(t.root, "fakegh", `issue-${n}.json`))) fakeIssue(n, "CLOSED");
   };
   /** #4683: the current state GitHub reports for issue `n`, answered to `gh issue view <n> --json state`. */
   const fakeIssue = (n: number, state: "OPEN" | "CLOSED") => writeFileSync(join(t.root, "fakegh", `issue-${n}.json`), JSON.stringify({ state }));
+  /** #5000: what `gh run list --workflow release.yml` answers; a case that writes none leaves the release runs unreadable. */
+  const fakeReleaseRuns = (runs: Array<{ databaseId: number; headBranch: string; conclusion: string; createdAt: string }>) =>
+    writeFileSync(join(t.root, "fakegh", "runs-release.yml.json"), JSON.stringify(runs.map(r => ({ ...r, event: "push", url: `https://github.com/o/r/actions/runs/${r.databaseId}` }))));
+  /** #5000: what `gh run list --commit head<pr>` answers: the workflow runs on PR `pr`'s head commit, with their attempt numbers. */
+  const fakeCi = (pr: number, runs: Array<{ workflowName: string; attempt: number; conclusion: string }>) =>
+    writeFileSync(join(t.root, "fakegh", `ci-head${pr}.json`), JSON.stringify(runs.map((r, i) => ({ ...r, event: "pull_request", databaseId: 9000 + pr * 10 + i }))));
   /** First-parent commits added after the fixture's origin/main, which then moves to the last; HEAD stays where it was. */
   const landOnOrigin = (commits: Array<[message: string, at: number]>): string[] => {
     const head = g.git("rev-parse", "HEAD");
@@ -1403,7 +1410,8 @@ describe("update-project-state: --new-session (#4092)", () => {
     mkdirSync(join(t.root, "fakegh"), { recursive: true });
     writeFileSync(
       join(t.root, "fakebin", "gh"),
-      '#!/bin/sh\nf="$FAKE_GH_DIR/$1-$3.json"\nif { [ "$1" = pr ] || [ "$1" = issue ]; } && [ "$2" = view ] && [ -f "$f" ]; then cat "$f"; else echo "fake gh: no answer for $*" >&2; exit 1; fi\n',
+      // #5000: `gh run list --workflow W` answers runs-W.json and `--commit S` answers ci-S.json; a file it was not given fails like a gh that cannot read.
+      '#!/bin/sh\nif [ "$1" = run ] && [ "$2" = list ]; then\n  k=""; shift 2\n  while [ $# -gt 0 ]; do case "$1" in --workflow) k="runs-$2";; --commit) k="ci-$2";; esac; shift; done\n  if [ -n "$k" ] && [ -f "$FAKE_GH_DIR/$k.json" ]; then cat "$FAKE_GH_DIR/$k.json"; exit 0; fi\n  echo "fake gh: no answer for run list $k" >&2; exit 1\nfi\nf="$FAKE_GH_DIR/$1-$3.json"\nif { [ "$1" = pr ] || [ "$1" = issue ]; } && [ "$2" = view ] && [ -f "$f" ]; then cat "$f"; else echo "fake gh: no answer for $*" >&2; exit 1; fi\n',
       { mode: 0o755 },
     );
     fakePr(101, []);
@@ -1676,6 +1684,113 @@ describe("update-project-state: --new-session (#4092)", () => {
     expect(run().status).toBe(0); // re-render
     const ok = run("--check");
     expect(ok.status, ok.out).toBe(0);
+  });
+
+  /** #5000: a release run `ago` minutes before the first instant of today, as GitHub spells a createdAt. */
+  const runAt = (id: number, tag: string, conclusion: string, ago: number) => ({ databaseId: id, headBranch: tag, conclusion, createdAt: new Date(midnight - ago * MIN).toISOString().replace(".000Z", "Z") });
+  const DAY = 24 * 60;
+  /** The entry `--new-session` made, with the writer's own words filled in and `hand` added; re-rendered, so only the narrative can fail `--check`. */
+  const finishSession = (hand: string[]) => {
+    const s = read();
+    s.sessions[0].date = `${today} session 11 (three PRs after midnight)`;
+    s.session.summary = "three PRs";
+    s.session.suite = "green";
+    s.sessions[0].items.push(...hand);
+    put(s);
+    expect(run().status, "re-render").toBe(0);
+  };
+
+  it("#5000: --new-session also writes the PR count, the merge times in New York, the release runs and CI's first-attempt result as generated items", () => {
+    fakeReleaseRuns([runAt(50589652840, "v0.8.70", "success", 1 * DAY), runAt(50369593772, "v0.8.69", "success", 9 * DAY)]);
+    fakeCi(101, [{ workflowName: "test", attempt: 1, conclusion: "success" }, { workflowName: "ai-review", attempt: 1, conclusion: "success" }]);
+    fakeCi(102, [{ workflowName: "test", attempt: 3, conclusion: "success" }, { workflowName: "ai-review", attempt: 1, conclusion: "success" }]);
+    // #103 is given no CI answer: its first-attempt line is unread, never guessed.
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const items: string[] = read().sessions[0].items;
+    const item = (label: string): string => {
+      const hit = items.find(i => i.startsWith(label));
+      expect(hit, `a generated ${label} item`).toBeDefined();
+      return hit!;
+    };
+    expect(item("PR COUNT:")).toBe("PR COUNT: 3 PRs merged: #101, #102, #103.");
+    const times = item("MERGE TIMES:");
+    expect(times).toContain("America/New_York");
+    expect(times).toContain(`#101 ${yesterday()} 23:30`);
+    expect(times).toContain(`#102 ${today} 00:10`);
+    expect(times).toContain(`#103 ${today} 01:30`);
+    const releases = item("RELEASES:");
+    expect(releases).toContain("v0.8.70");
+    expect(releases).toContain("run 50589652840");
+    expect(releases).toContain("success");
+    expect(releases, "a run before the previous session's base is another session's").not.toContain("v0.8.69");
+    const ci = item("CI FIRST ATTEMPT:");
+    expect(ci).toContain("#101 passed first time");
+    expect(ci).toContain("#102 re-run 2 times");
+    expect(ci).toContain("#103 unread");
+  });
+
+  it("#5000: a release run GitHub could not give is written as unread, never as none", () => {
+    // No release runs answer at all: the fake gh fails the call.
+    const r = run("--new-session");
+    expect(r.status, r.out).toBe(0);
+    const releases: string = read().sessions[0].items.find((i: string) => i.startsWith("RELEASES:"));
+    expect(releases).toContain("unread");
+    expect(releases, "unread is not 'no release'").not.toContain("no release");
+    expect(r.out, "the run's output says it too").toContain("release runs");
+    fakeReleaseRuns([]);
+    g.git("checkout", "-q", "--", "project-state.json", "PROJECT-STATE.md");
+    const again = run("--new-session");
+    expect(again.status, again.out).toBe(0);
+    const none: string = read().sessions[0].items.find((i: string) => i.startsWith("RELEASES:"));
+    expect(none, "a readable empty list is a different statement").toContain("no release.yml run");
+  });
+
+  it("#5000: --check refuses a hand-written narrative item holding a run id, and points to the generated item", () => {
+    expect(run("--new-session").status).toBe(0);
+    finishSession(["The 0.8.70 release (run 50589652840) published after the merge."]);
+    const refused = run("--check");
+    expect(refused.status, refused.out).toBe(1);
+    expect(refused.out).toContain("run id");
+    expect(refused.out, "it names the generated item that holds it").toContain("RELEASES:");
+  });
+
+  it("#5000: --check also refuses a hand-written PR count, clock time or first-attempt claim", () => {
+    for (const [said, names] of [
+      ["Three PRs merged before noon.", "PR COUNT:"],
+      ["Everything landed at 14:05.", "MERGE TIMES:"],
+      ["CI passed on the first attempt for each.", "CI FIRST ATTEMPT:"],
+      ["The test job was re-run twice.", "CI FIRST ATTEMPT:"],
+    ] as const) {
+      g.git("checkout", "-q", "--", "project-state.json", "PROJECT-STATE.md");
+      expect(run("--new-session").status, said).toBe(0);
+      finishSession([said]);
+      const refused = run("--check");
+      expect(refused.status, `${said}: ${refused.out}`).toBe(1);
+      expect(refused.out, said).toContain(names);
+    }
+  });
+
+  it("#5000: a themes-only narrative passes --check, and so does an entry the older writer made", () => {
+    expect(run("--new-session").status).toBe(0);
+    finishSession(["THEME: the review loop got cheaper once the state tool wrote what it can read."]);
+    const ok = run("--check");
+    expect(ok.status, ok.out).toBe(0);
+    // An entry with no PR COUNT item was written by hand or by the older writer: its times and run ids are history, not held to this rule.
+    const s = read();
+    s.sessions[0].items = s.sessions[0].items.filter((i: string) => !i.startsWith("PR COUNT:")).concat("The run 50589652840 published at 14:05.");
+    put(s);
+    expect(run().status).toBe(0);
+    const legacy = run("--check");
+    expect(legacy.status, legacy.out).toBe(0);
+  });
+
+  it("#5000 MUTANT: without the run-id refusal --check passes an item holding a run id", () => {
+    expect(run("--new-session").status).toBe(0);
+    finishSession(["The 0.8.70 release (run 50589652840) published after the merge."]);
+    expect(run("--check").status).toBe(1);
+    const m = runMutant("const RUN_ID_CLAIM = ", "const RUN_ID_CLAIM = /(?!)/; const RUN_ID_UNUSED = ", "--check");
+    expect(m.status, m.out).toBe(0);
   });
 
   it("a second --new-session on the same day refuses and writes nothing", () => {
