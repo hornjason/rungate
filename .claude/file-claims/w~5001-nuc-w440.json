@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5001-nuc-w440",
+      "paths": [
+        "lib/ai-review-split.ts",
+        "lib/ai-review-rounds.ts",
+        "test/ai-review-split-demotion.test.ts"
+      ],
+      "issue": 5001
+    }
+  ]
+}
