@@ -135,7 +135,7 @@ function earlierLines(
   const anchor = h[1];
   if (anchor.startsWith("n:")) {
     const n = Number(anchor.slice(2));
-    return Number.isInteger(n) && Math.abs(n - line) <= REPEAT_NEAR_LINES ? [n] : [];
+    return anchor.length > 2 && Number.isInteger(n) && Math.abs(n - line) <= REPEAT_NEAR_LINES ? [n] : [];
   }
   if (!anchor.startsWith("t:") || anchor === "t:") return [];
   const out: number[] = [];
@@ -146,7 +146,8 @@ function earlierLines(
       // a line that cannot be read is not the earlier one
     }
   }
-  return out;
+  // The same text on more than one line in range cannot say which was the earlier finding: it keeps blocking.
+  return out.length === 1 ? out : [];
 }
 
 /**
@@ -622,7 +623,6 @@ export function splitDemotionFromThreads(
     // own reply and a non-critical severity instead. Narrows #3971 and #3979 by the Decisions ruling on #5001.
     if (typeof carries === "string" && FINDING_ID.test(carries) && !isCritical(finding)) {
       for (const thread of threads) {
-        if (mine.some(m => m.thread === thread && m.byRepeat === carries)) continue;
         for (const held of new Set([...thread.keys, ...thread.repeatKeys])) {
           if (held === key || findingId(held) !== carries) continue;
           // The reply that split the earlier finding is its own: a digest reply naming it, or a plain one on a thread that holds it alone.
@@ -672,9 +672,10 @@ export function splitDemotionFromThreads(
           continue;
         }
         const quoter = bodyQuotes ? "its body quotes" : "the reply quotes";
+        const quotedLine = quoted.find(l => quotesFileLine(issue.body as string, f.file as string, l) || (thread.replyTexts[n] ?? []).some(t => quotesFileLine(t, f.file as string, l))) ?? f.line;
         return {
           demote: true,
-          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${f.line}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byRepeat !== undefined ? `; the finding marks itself a repeat of the finding with id ${byRepeat}, whose own thread that reply split, within ${REPEAT_NEAR_LINES} lines of this one (#5001)` : byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byDigestCheck !== undefined ? `; a same-finding check confirmed the finding is the one the reply's digest ${byDigestCheck} names (#4634)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
+          reason: `${pipelineAccount} replied "split to #${n}", #${n} is open, it was opened by that account, and ${quoter} ${f.file}:${quotedLine}; the reply is on thread ${thread.id ?? "(unnamed)"} (#3963)${byRepeat !== undefined ? `; the finding marks itself a repeat of the finding with id ${byRepeat}, whose own thread that reply split, within ${REPEAT_NEAR_LINES} lines of this one (#5001)` : byDigest !== undefined ? `; the reply names this finding by its digest ${byDigest} (#4521)` : byDigestCheck !== undefined ? `; a same-finding check confirmed the finding is the one the reply's digest ${byDigestCheck} names (#4634)` : byCheck === true ? "; a same-finding check confirmed the finding is the one this thread holds (#4089)" : byId === null ? "" : `; a verifier confirmed the finding is the one with id ${byId} (#3979)`}`,
         };
       }
     }

@@ -310,7 +310,7 @@ describe("#3891: a finding split to an open issue stops blocking and is still re
   });
 });
 
-describe("#3971: a `carries` id is stamped but selects no thread", () => {
+describe("#3971: a `carries` id is stamped but selects no thread (critical findings; #5001 narrows this for others)", () => {
   // Round 3 ruling: an id the reviewer asserts is not a verified identity, so no
   // finding is demoted on it. Selecting by id moves to the successor issue. #5001 narrows this for a NON-critical
   // repeat within 3 lines of a split thread (see its describe below); these rows use the critical severity, which never holds that way.
@@ -339,7 +339,7 @@ describe("#3971: a `carries` id is stamped but selects no thread", () => {
   });
 });
 
-describe("#3979: a `carries` id selects a split thread only where a verifier confirms the same finding", () => {
+describe("#3979: a `carries` id selects a split thread only where a verifier confirms the same finding (critical findings; #5001 narrows this for others)", () => {
   const FIRST = finding();
   const idOfFirst = findingId(carryKey(FIRST, undefined) as string);
   const REWORDED = "pagination is missing from the cut list";
@@ -1536,6 +1536,23 @@ describe("#5001: a `carries` repeat is held within 3 lines of a thread split to 
     expect(outcome(thread({ keys, reply: `split to #2117 (finding ${id}) (${FILE}:${EARLIER}): ruled` }), raised()).outcome).toBe("CLEAN");
     const siblingId = findingId(keys[1]![1]);
     expect(outcome(thread({ keys, reply: `split to #2117 (finding ${id}) (${FILE}:${EARLIER}): ruled` }), raised({ carries: siblingId })).outcome).toBe("BLOCKED");
+  });
+
+  test("the earlier line's text on two lines in range cannot place the earlier finding, so it keeps blocking", () => {
+    const twice = (f: { line?: number }): string | undefined => (f.line === 433 || f.line === 434 ? "source line 434" : `source line ${f.line}`);
+    const gate = splitDemotionFromThreads(thread(), ACCOUNT, twice as never);
+    const run = (f: Record<string, unknown>) => readAiReviewFindings(payload(f), undefined, null, null, undefined, null, gate);
+    expect(run(raised()).outcome).toBe("BLOCKED");
+    // Control: the same gate holds the repeat once the text is unique in range.
+    const once = splitDemotionFromThreads(thread(), ACCOUNT, textAt as never);
+    expect(readAiReviewFindings(payload(raised()), undefined, null, null, undefined, null, once).outcome).toBe("CLEAN");
+  });
+
+  test("the hold's reason names the line the issue quotes (the earlier finding's), not the re-raise's", () => {
+    const d = splitDemotionFromThreads(thread(), ACCOUNT, textAt as never)(raised());
+    expect(d.demote).toBe(true);
+    expect(d.reason).toContain(`${FILE}:${EARLIER}`);
+    expect(d.reason).not.toContain(`${FILE}:436`);
   });
 
   test("a repeat with no `carries` at the thread's own line keeps the exact-key route (control)", () => {
