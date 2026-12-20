@@ -113,6 +113,17 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     expect(step2).toMatch(/A lane worker then sets BRANCH as a final does \(step 1b\), and runs the final's lane-worker block below with BASE set to that commit/);
   });
 
+  test("step 2's block keeps a BASE already set: it defaults to origin/main, it never overwrites (#4999)", () => {
+    const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
+    expect(step2).toContain("BASE=${BASE:-origin/main}");
+    expect(step2).not.toMatch(/^\s*BASE=origin\/main/m);
+  });
+
+  test("a lane worker restarting a stopped candidate cut names a new BRANCH, the old one exists (#4999)", () => {
+    const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
+    expect(step4).toContain("a lane worker sets a new BRANCH name");
+  });
+
   test("step 3 tells a final to leave no occurrence of the candidate's version", () => {
     const step3 = GUIDE.slice(GUIDE.indexOf("# 3. In the worktree"), GUIDE.indexOf("# 4. Census"));
     expect(step3).toContain("git grep -l 'X.Y.Z-rc.N'");
