@@ -1424,6 +1424,33 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     const adr = [...FM, "| Criterion | Slice | Files |", "|---|---|---|", "| X-1 | do | a.ts |", ""].join("\n");
     const r = await run(adr, ["--dry-run"]);
     expect(r.out).not.toContain("nothing to decompose");
+    expect(r.out).toContain("UNMEASURED");
     expect(r.code).toBe(1);
   });
+
+  test("a plan table quoted in a fence, with no heading, is not a plan: exits 0", async () => {
+    const adr = [...FM, "```md", "| Criterion | Outcome | Files |", "|---|---|---|", "| X-1 | do | a.ts |", "```", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.code).toBe(0);
+  });
+
+  // Every shape of a plan section the reader refuses elsewhere stays red here (review of #4981).
+  const STILL_RED: Record<string, string[]> = {
+    "bold-only heading": ["**5. Decomposition**", "", "| Slice | Files |", "|---|---|", "| a | a.ts |"],
+    "an Issue decomposition heading": ["## Issue decomposition", "", "| Slice | Files |", "|---|---|", "| a | a.ts |"],
+    "a plan-shaped table with no heading": ["| Criteria | Outcome | Files |", "|---|---|---|", "| X-1 | do | a.ts |"],
+    "a plan table indented four spaces": ["    | Criterion | Outcome | Files |", "    |---|---|---|", "    | X-1 | do | a.ts |"],
+    "a numbered 4.2 heading, no table": ["## 4.2 Decomposition", "", "Prose."],
+    "a setext heading, no table": ["Decomposition", "---------------", "", "Prose."],
+    "a quoted heading, no table": ["> ## Decomposition", "", "Prose."],
+  };
+  for (const [name, body] of Object.entries(STILL_RED)) {
+    test(`${name}: still UNMEASURED, exits 1`, async () => {
+      const r = await run([...FM, ...body, ""].join("\n"), ["--dry-run"]);
+      expect(r.out).not.toContain("nothing to decompose");
+      expect(r.out).toContain("UNMEASURED");
+      expect(r.code).toBe(1);
+    });
+  }
 });

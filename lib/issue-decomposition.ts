@@ -1280,18 +1280,37 @@ export function closedIssueCounts(issue: {
 }
 
 /**
- * #4981: whether a document declares a plan at all — a `Decomposition` heading
- * (any level, plural or numbered) outside a fenced block, or any table
- * {@link hasDecompositionTable} would hand to the parser. An accepted ADR that
- * decides something and plans no issues has neither, and `--decompose` has
- * nothing to read in it; one that has either and no readable table is still
- * UNMEASURED. A character walk over each line, so no pattern backtracks.
+ * #4981: whether a document declares a plan at all, so `--decompose` has
+ * something to read. It does when it has a Decomposition heading outside a
+ * fenced block (ATX at any level, numbered, quoted or bold, or setext, with
+ * the word ending the heading: `## 4.2 Issue decomposition`), a table the
+ * parser reads, or a table shaped like a plan that it refuses
+ * ({@link unreadablePlanHeader}). An accepted ADR that decides something and
+ * plans no issues has none of these: nothing to place. One that has any of
+ * them and no readable table is still UNMEASURED. A table quoted in a fence
+ * is not a plan. Every test below is a string method or an anchored,
+ * non-nested pattern, so none backtracks super-linearly.
  */
 export function declaresADecomposition(text: string): boolean {
-  if (hasDecompositionTable(text)) return true;
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
   const { roles } = readFences(lines);
-  return lines.some((l, i) => roles[i] === "prose" && /^ {0,3}#{1,6}\s+(?:\d+[.)]?\s+)?decompositions?\b/i.test(l));
+  const prose = (i: number) => roles[i] === "prose";
+  // The text of a heading line, or null. Quote marks, hashes, bold marks and a leading number go.
+  const headingText = (l: string, next: string | undefined): string | null => {
+    let t = l.trim().replace(/^(>\s*)+/, "");
+    const atx = /^#{1,6}\s/.test(t);
+    const bold = /^(\*\*|__).+\1$/.test(t);
+    const setext = !atx && !bold && t !== "" && next !== undefined && /^\s*(?:>\s*)*(?:=+|-+)\s*$/.test(next);
+    if (!atx && !bold && !setext) return null;
+    t = t.replace(/^#{1,6}\s+/, "").replace(/\s+#+$/, "").replace(/^(\*\*|__)(.*)\1$/, "$2").trim();
+    return t.replace(/^\d+(?:\.\d+)*[.)]?\s+/, "");
+  };
+  const headed = lines.some((l, i) => {
+    if (!prose(i)) return false;
+    const t = headingText(l, lines[i + 1]);
+    return t !== null && /(?:^|\s)decompositions?$/i.test(t);
+  });
+  return headed || hasPlanTable(text) || unreadablePlanHeader(text) !== null;
 }
 
 /**
