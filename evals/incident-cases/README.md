@@ -2,7 +2,7 @@
 doc-type: reference
 status: active
 owner: jason
-updated: 2026-11-30
+updated: 2026-12-21
 ---
 
 # Incident case set (#1658)
@@ -186,7 +186,7 @@ it by hand with `--reader-change`. So commit a baseline from a SAME reading.
 `.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
 pull request touching the reviewer's files. Its reading appears in the job
 summary and as an artifact. When it scored nothing, a warning annotation
-says UNMEASURED. No `baseline.json` exists yet.
+says UNMEASURED. `baseline.json` is committed: scheduled run 50737487188 (2026-12-21) read MEASURED, 0 of 1 scored, reader SAME at `rungate@0.8.72-rc.0`, committed on Jason's word (#5102). Each later re-take goes back to him.
 
 ## Putting a case in front of the reviewer
 
@@ -243,7 +243,15 @@ reads the whole reading UNMEASURED. The causes:
 
 ## Where the set stands
 
-On 2026-11-30 the set holds no rows, so it reads UNMEASURED. The first run
+On 2026-12-21 the set holds one confirmed row (#2991, over `lib/board-init.ts`),
+and its first MEASURED reading is the committed `baseline.json`: 0 of 1 scored.
+The baseline was scored at the gate pin `rungate@0.8.72-rc.0`, and `ai-review.yml`
+now pins `rungate@0.8.72`. In `change` mode the reader release must match, so
+while they differ a pull request touching the reviewer reads UNMEASURED; the
+daily run is `drift` mode, which does not check the reader, so it reads HELD or
+DRIFT. A larger case list needs a re-take, which goes back to Jason.
+
+On 2026-11-30 the set held no rows, so it read UNMEASURED. The first run
 of the candidate script read 2,219 commits on `origin/main`, 0 of them
 reverts; 129 closed `bug` issues, 99 of them closed by a merged pull
 request; and 16 closed `from-consumer` issues, all 16 closed by one. That
