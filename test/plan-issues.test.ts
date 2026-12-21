@@ -34,7 +34,7 @@ import {
 } from "../lib/issue-repair";
 import type { PlacingFamily } from "../lib/issue-repair";
 import { REFUSAL_EXIT, issueTitleMap, main as planIssuesMain } from "../scripts/plan-issues";
-import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, declaresADecomposition, unreadablePlanHeader } from "../lib/issue-decomposition";
+import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, declaresADecomposition, readHeading, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { WORKFLOW_BOT_LOGIN } from "../lib/github";
 import type { DecomposeGitHub, IssueState, PlaceGitHub, PlanIssuesGitHub } from "../scripts/plan-issues";
 
@@ -1628,4 +1628,80 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
       expect(r.code).toBe(1);
     });
   }
+
+  // #5064: one heading reader. An ADR whose only Decomposition heading is indented four spaces is an
+  // indented code block to GFM, so it plans nothing: `declaresADecomposition` and `unreadablePlanHeader`
+  // used to disagree (the first trimmed the indent, the second allowed three spaces).
+  test("#5064: a Decomposition heading indented four spaces is no heading: exits 0, nothing to decompose", async () => {
+    const adr = [...FM, "    ## Decomposition", "", "Prose.", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.out).not.toContain("UNMEASURED");
+    expect(r.code).toBe(0);
+  });
+
+  // #5064: every shape a heading takes is decided once. For each, the shape over prose declares a plan exactly
+  // when the same shape over a `| Option | Cost |` table makes `unreadablePlanHeader` return that table.
+  const HEADING_SHAPES: Record<string, string[]> = {};
+  for (const hashes of ["##", "###", "####", "#####", "######"]) {
+    HEADING_SHAPES[`ATX ${hashes}`] = [`${hashes} Decomposition`];
+    HEADING_SHAPES[`ATX ${hashes} closing hashes`] = [`${hashes} Decomposition ${hashes}`];
+  }
+  HEADING_SHAPES["ATX numbered 4."] = ["## 4. Decomposition"];
+  HEADING_SHAPES["ATX numbered 4)"] = ["## 4) Decomposition"];
+  HEADING_SHAPES["quoted ATX"] = ["> ## Decomposition"];
+  HEADING_SHAPES["quoted numbered ATX"] = ["> ## 4) Decomposition"];
+  HEADING_SHAPES["bold **"] = ["**Decomposition**"];
+  HEADING_SHAPES["bold __"] = ["__Decomposition__"];
+  HEADING_SHAPES["setext ---"] = ["Decomposition", "---"];
+  HEADING_SHAPES["setext ==="] = ["Decomposition", "==="];
+  HEADING_SHAPES["bare level 1"] = ["# Decomposition"];
+  // Not here, on purpose: `# Decomposition: the plan` over prose declares no plan, and a table under it is refused (below).
+  HEADING_SHAPES["level 1 title ending on the word"] = ["# ADR-050: Service decomposition"];
+  HEADING_SHAPES["ATX inside a fence"] = ["```md", "## Decomposition", "```"];
+  HEADING_SHAPES["a table row over a delimiter row"] = ["| Decomposition | x |", "|---|---|"];
+  const TABLE = ["", "| Option | Cost |", "|---|---|", "| a | 1 |"];
+  for (const [name, shape] of Object.entries(HEADING_SHAPES)) {
+    for (const indent of [0, 3, 4]) {
+      test(`#5064: both readers agree on ${name}, indented ${indent}`, () => {
+        const pad = " ".repeat(indent);
+        const heading = shape.map(l => pad + l);
+        const declares = declaresADecomposition([...FM, ...heading, "", "Prose.", ""].join("\n"));
+        const refuses = unreadablePlanHeader([...FM, ...heading, ...TABLE, ""].join("\n")) !== null;
+        expect(declares).toBe(refuses);
+      });
+    }
+  }
+  test("#5064: readHeading reads a heading once, the GFM way", () => {
+    expect(readHeading(["    ## Decomposition"], 0)).toBeNull();
+    expect(readHeading(["Decomposition", "    ---"], 0)).toBeNull();
+    expect(readHeading(["> ## 4) Decomposition"], 0)).toEqual({ level: 2, text: "4) Decomposition" });
+    expect(readHeading(["   ### Decomposition ###"], 0)).toEqual({ level: 3, text: "Decomposition" });
+    expect(readHeading(["Decomposition", "==="], 0)).toEqual({ level: 1, text: "Decomposition" });
+    expect(readHeading(["Decomposition", "---"], 0)).toEqual({ level: 2, text: "Decomposition" });
+    expect(readHeading(["**5. Decomposition**"], 0)).toEqual({ level: 7, text: "5. Decomposition" });
+    expect(readHeading(["**a | b**"], 0)).toBeNull();
+    expect(readHeading(["| Decomposition | x |", "|---|---|"], 0)).toBeNull();
+    expect(readHeading(["####### Decomposition"], 0)).toBeNull();
+  });
+
+  // Round 1: a plan-shaped header with a one-cell `---` under it is no GFM table, and readHeading reads it as a setext
+  // heading; the plan-shape check runs first, so the gate refuses it instead of skipping it as a heading.
+  test("#5064: a plan-shaped header line over a one-cell --- is refused, not skipped as a setext heading", () => {
+    const adr = [...FM, "## Decomposition", "", "Criterion | Outcome | Files", "---", ""].join("\n");
+    expect(unreadablePlanHeader(adr)).toBe("Criterion | Outcome | Files");
+    expect(declaresADecomposition(adr)).toBe(true);
+  });
+
+  test("#5064: the shape table holds a shape each reader reads and one it does not (it can tell the two apart)", () => {
+    const over = (heading: string[]) => ({
+      declares: declaresADecomposition([...FM, ...heading, "", "Prose.", ""].join("\n")),
+      refuses: unreadablePlanHeader([...FM, ...heading, ...TABLE, ""].join("\n")) !== null,
+    });
+    expect(over(["## Decomposition"])).toEqual({ declares: true, refuses: true });
+    expect(over(["    ## Decomposition"])).toEqual({ declares: false, refuses: false });
+    expect(over(["# ADR-050: Service decomposition"])).toEqual({ declares: false, refuses: false });
+    // The two predicates differ here on purpose (#4991): the title that opens on the word declares nothing over prose.
+    expect(over(["# Decomposition: the plan"])).toEqual({ declares: false, refuses: true });
+  });
 });
