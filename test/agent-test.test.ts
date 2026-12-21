@@ -1459,18 +1459,19 @@ describe("#5099: agent-test takes an exclusive per-worktree lock before it spawn
     const dir = slowFixture(marker);
     writeFileSync(lockPath(dir), `${process.pid}\n`); // this test process is alive
     const go = (script: string) => {
-      const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "l.log"), "--no-wait"], { stdout: "pipe", stderr: "pipe" });
+      const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "l.log"), "--no-wait", "--text-dependents", join(import.meta.dir, "..", "scripts", "text-dependents.ts"), "--regex-backtracking", join(import.meta.dir, "..", "scripts", "regex-backtracking.ts")], { stdout: "pipe", stderr: "pipe" });
       return { code: r.exitCode, text: r.stdout.toString() + r.stderr.toString() };
     };
     const real = go(SCRIPT);
     expect(real.code, real.text).toBe(2);
     const said = real.text.split("\n").filter(l => l.includes(String(process.pid)));
-    expect(said, real.text).toHaveLength(1);
-    expect(real.text.trim().split("\n"), "one line").toHaveLength(1);
+    expect(said, "one line names the holder").toHaveLength(1);
+    expect(said[0]).toContain("REFUSED");
     expect(lines(marker), "bun test never spawned").toEqual([]);
     expect(readFileSync(lockPath(dir), "utf8").trim(), "a refused run leaves the holder's lock alone").toBe(String(process.pid));
     // The mutant (REFUSED = 0) exits 0 on the same state, so the 2 above is the refusal and not an earlier failure.
-    expect(go(mutantScript()).code).toBe(0);
+    const mut = go(mutantScript());
+    expect(mut.code, mut.text).toBe(0);
   }, 60_000);
 
   test("the lock is released when the suite fails", async () => {

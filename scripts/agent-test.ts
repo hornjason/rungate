@@ -9,6 +9,10 @@
  * and budget; the stderr router line names it (`given N`). An unknown flag, or a path that is not an
  * existing `*.test.ts` or `*.test.tsx` under the root, exits 2 (REFUSED) naming the word, before any router runs.
  *
+ * A run (#5099) takes an exclusive per-worktree lock before it spawns `bun test`: a second run in one worktree
+ * waits for it (one line names the holder's pid), or with `--no-wait` exits 2 on one line naming that pid. Two
+ * suites that walk the live tree, run at once, count each other's files. `--print` takes no lock.
+ *
  * `--print` prints the `bun test …` line instead of running it. `--census <path>`
  * names the census script (a mutant copy of this file runs from a temp dir).
  *
@@ -76,7 +80,7 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
@@ -101,7 +105,7 @@ const flag = (n: string) => {
 // is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
 // refused by name, before any router runs.
 const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
-const BARE_FLAGS = new Set(["print", "keep-going"]);
+const BARE_FLAGS = new Set(["print", "keep-going", "no-wait"]);
 const root = flag("root") ?? process.cwd();
 const givenAbs: string[] = [];
 for (let i = 0; i < argv.length; i++) {
@@ -441,7 +445,100 @@ export function makeFixtureHome(real: string): string {
   return home;
 }
 
+/** #5099: the lock file, under this worktree's own git dir (a linked worktree has its own, so another worktree never waits). */
+export const LOCK_FILE = "rungate-agent-test.lock";
+const alive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch (e) {
+    return (e as NodeJS.ErrnoException).code === "EPERM"; // exists, not ours
+  }
+};
+const holderOf = (lock: string): number | undefined => {
+  try {
+    const n = Number(readFileSync(lock, "utf8").trim());
+    return Number.isSafeInteger(n) && n > 0 ? n : undefined;
+  } catch {
+    return undefined;
+  }
+};
+const sleepMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
+
+/**
+ * Take the lock (a file holding our pid) or say who holds it. The file is made whole under a private name and
+ * hard-linked into place, so a reader never sees it half written; the link fails when the lock exists. A lock whose
+ * pid is dead is moved aside (atomic rename) and taken over. Returns the live holder's pid when it cannot be taken.
+ */
+export function tryTakeLock(lock: string): { taken: true } | { taken: false; holder: number | undefined } {
+  const mine = `${lock}.${process.pid}.tmp`;
+  writeFileSync(mine, `${process.pid}\n`);
+  try {
+    for (let attempt = 0; attempt < 5; attempt++) {
+      try {
+        linkSync(mine, lock);
+        return { taken: true };
+      } catch (e) {
+        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      }
+      const holder = holderOf(lock);
+      if (holder === undefined || alive(holder)) return { taken: false, holder };
+      // Dead holder: move its lock aside, and put it back if what moved was not the dead holder's.
+      const aside = `${lock}.${process.pid}.stale`;
+      try {
+        renameSync(lock, aside);
+      } catch {
+        continue; // another taker moved it first: try the link again
+      }
+      if (holderOf(aside) !== holder) {
+        try { linkSync(aside, lock); } catch { /* a newer lock is there: it stays */ }
+      }
+      rmSync(aside, { force: true });
+    }
+    return { taken: false, holder: holderOf(lock) };
+  } finally {
+    rmSync(mine, { force: true });
+  }
+}
+
+/** Release only a lock this process holds. */
+export function releaseLock(lock: string) {
+  if (holderOf(lock) === process.pid) rmSync(lock, { force: true });
+}
+
+async function takeWorktreeLock(): Promise<string | undefined> {
+  let lock: string;
+  try {
+    lock = join(git(["rev-parse", "--absolute-git-dir"], top).trim(), LOCK_FILE);
+  } catch (e) {
+    // Not a repository we can read a git dir from: nothing to lock, and the run says so rather than pass silently.
+    console.log(`agent-test: UNMEASURED — no per-worktree lock was taken (${(e as Error).message})`);
+    return undefined;
+  }
+  let said = false;
+  for (;;) {
+    const got = tryTakeLock(lock);
+    if (got.taken) return lock;
+    if (argv.includes("--no-wait")) {
+      console.error(`agent-test: REFUSED — another agent-test run (pid ${got.holder ?? "unknown"}) holds ${lock}; one run per worktree at a time`);
+      process.exit(REFUSED);
+    }
+    if (!said) console.log(`agent-test: waiting for the run holding ${lock} (pid ${got.holder ?? "unknown"}): one run per worktree at a time`);
+    said = true;
+    await sleepMs(250);
+  }
+}
+
 async function runSuites(): Promise<{ exitCode: number }> {
+  const lock = await takeWorktreeLock();
+  try {
+    return await runSuitesLocked();
+  } finally {
+    if (lock) releaseLock(lock);
+  }
+}
+
+async function runSuitesLocked(): Promise<{ exitCode: number }> {
   // bun 1.3.14 switches to its quiet reporter for any of these three (checked one by one).
   const { CLAUDECODE: _a, AGENT: _b, REPL_ID: _c, ...env } = process.env;
   const realHome = env.HOME ?? homedir();
