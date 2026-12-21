@@ -431,42 +431,24 @@ bun scripts/release-step.ts 8 --version X.Y.Z --issue <step-0 issue> --review <f
 #    and the pin diff (the bump, SUCCESS.md and the workflow pins), or that it found none (#4980 was refused for the missing section).
 
 # 9. Merge BY HAND once `test` passes. Never --auto on this label.
-#    `--by-hand`, because the label refuses the arming mode (WAIVED_REVIEW,
-#    no SHA printed). It still refuses a head the branch has moved past.
-#    MODE is `--merge` for a candidate's PR and `--squash` for a final's (see
-#    "Every release is cut twice": the guard needs the candidate's tag on main).
-#    A final's PR reads DIRTY because the candidate's step 7 commit rewrote
-#    SUCCESS.md's standing line on main after the tag, and it reads BEHIND
-#    whenever main moves. Step 6 has read PUBLISHED, so a merge into the PR
-#    branch changes nothing released: "a final must never merge main" is the
-#    rule before the tag. While `gh pr view <N> -R hornjason/rungate --json
-#    mergeStateStatus -q .mergeStateStatus` reads DIRTY or BEHIND, merge main
-#    (a merge, not a rebase: a rebase takes the tagged commit off the branch
-#    and needs a force-push), then wait for `test`. On a SUCCESS.md conflict
-#    keep the final's standing line and main's text everywhere else, then
-#    `git commit` and `git push`. Run this only when the read says DIRTY or
-#    BEHIND (a candidate's PR reads BEHIND the same way when main moved,
-#    and takes the same merge), so it is commented out here:
-#    ( set -euo pipefail; cd "${WT:?}"; git fetch -q origin main; git merge origin/main; git push )
-#    Threads first (#4319): `required_conversation_resolution` is on, so an
-#    answered thread left open keeps the PR BLOCKED with every check green
-#    (v0.8.62 final #4253). Resolve each open thread the worker account has
-#    replied on; list any open thread it has not and stop BEFORE the merge. An
-#    unanswered thread is never resolved here: answer it on the PR first.
-MODE=--merge   # candidate; set MODE=--squash for a final
-( set -euo pipefail
-  ME=$(gh api user -q .login)
-  T="${CLAUDE_JOB_DIR:-${TMPDIR:-/tmp}}/threads-<N>.json"
-  gh api graphql -F n=<N> -f query='query($n:Int!){repository(owner:"hornjason",name:"rungate"){pullRequest(number:$n){reviewThreads(first:100){nodes{id isResolved comments(first:100){nodes{author{login}}}}}}}}' \
-    -q '.data.repository.pullRequest.reviewThreads.nodes' > "$T"
-  for ID in $(jq -r --arg me "$ME" '.[] | select(.isResolved|not) | select([.comments.nodes[1:][].author.login] | index($me)) | .id' "$T"); do
-    gh api graphql -f id="$ID" -f query='mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}' >/dev/null
-  done
-  LEFT=$(jq -r --arg me "$ME" '.[] | select(.isResolved|not) | select(([.comments.nodes[1:][].author.login] | index($me)) | not) | .id' "$T")
-  if [ -n "$LEFT" ]; then echo "UNANSWERED thread(s), not merging: $LEFT" >&2; exit 1; fi
-  SHA=$(bun scripts/verify-merge-ref.ts --pr <N> --by-hand)
-  gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"
-  bun scripts/verify-merge-ref.ts --pr <N> --after-merge )
+#    One command (#5065), run in `WT` on `BRANCH` like the steps before it. It takes the mode from
+#    `--version` (`--merge` for a candidate's PR, `--squash` for a final's: the guard needs the
+#    candidate's tag on main) and pins the head with `verify-merge-ref --by-hand`, because the label
+#    refuses the arming mode. It never passes `--auto`.
+bun scripts/release-step.ts 9 --version X.Y.Z --pr <release PR>
+#    It refuses, exits 1 and merges nothing, when: the PR is not titled `chore(release): <version> — ...`
+#    for this `--version`; it is not OPEN; the `test` check on its head does not read SUCCESS (wait for it);
+#    an open review thread has no reply from the worker account (it names each; answer it on the PR first).
+#    `required_conversation_resolution` is on, so an answered thread left open keeps the PR BLOCKED with every
+#    check green (v0.8.62 final #4253); the command resolves each open thread the worker account replied on.
+#    A PR that reads DIRTY or BEHIND (a final's reads DIRTY because the candidate's step 7 commit rewrote SUCCESS.md's
+#    standing line on main after the tag, and either kind reads BEHIND whenever main moves) takes
+#    a merge of origin/main first, only when `v<version>` is on origin: step 6 has read PUBLISHED, so the merge
+#    changes nothing released, whereas "a final must never merge main" holds before the tag. It is a merge, never
+#    a rebase (a rebase takes the tagged commit off the branch and needs a force-push), pushed, and the command
+#    exits 1: run step 9 again once `test` passes at the new head. A merge that conflicts is aborted, its files named and nothing
+#    pushed; resolve it by hand (on SUCCESS.md keep the final's standing line and main's text everywhere else), then
+#    `git commit`, `git push` and run step 9 again. Its tests: test/release-step.test.ts.
 #    Alone, remove the worktree step 2 made, once this passes:
 #    `git -C ~/Projects/rungate worktree remove "${WT:?}"`. A lane worker leaves
 #    its own worktree: the lane removes it.

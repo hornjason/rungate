@@ -955,7 +955,7 @@ describe("the script's refusals are one constant", () => {
   });
 });
 
-describe("RELEASING.md steps 4, 4b, 5, 6 and 8 name the command, not an inline block (#5012, #5045)", () => {
+describe("RELEASING.md steps 4, 4b, 5, 6, 8 and 9 name the command, not an inline block (#5012, #5045)", () => {
   const seq = [...GUIDE.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]).find((b) => b.startsWith("# 0. File the release issue")) as string;
   const step = (id: string): string => {
     const lines = seq.split("\n");
@@ -971,10 +971,11 @@ describe("RELEASING.md steps 4, 4b, 5, 6 and 8 name the command, not an inline b
     expect(code(step("4b"))).toEqual(["bun scripts/release-step.ts 4b --version X.Y.Z"]);
     expect(code(step("5"))).toEqual(["bun scripts/release-step.ts 5 --version X.Y.Z --issue <step-0 issue>"]);
     expect(code(step("6"))).toEqual(["bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>"]);
+    expect(code(step("9"))).toEqual(["bun scripts/release-step.ts 9 --version X.Y.Z --pr <release PR>"]);
   });
 
   test("no step keeps a subshell of its own", () => {
-    for (const id of ["4", "4b", "5", "6"]) expect(step(id)).not.toContain("set -euo pipefail");
+    for (const id of ["4", "4b", "5", "6", "9"]) expect(step(id)).not.toContain("set -euo pipefail");
   });
 
   test("the guide never calls gh run watch, and the script waits through release-wait --wait-only", () => {
