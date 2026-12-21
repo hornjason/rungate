@@ -1293,6 +1293,51 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
     }
   });
 
+  // #5063: a guessed path the branch never wrote leaves the claim by --sync, and --claim says so.
+  const claimCli = (dir: string, owner: string, ...paths: string[]) =>
+    spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--claim", ...paths, "--owner", owner, "--no-fetch"], {
+      encoding: "utf-8",
+    });
+
+  test("--claim of a path not in the tree prints one line naming --claim and --sync, and only for that path (#5063)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg5063-claim-"));
+    try {
+      writeFileSync(join(dir, "real.ts"), "");
+      const r = claimCli(dir, "w/5-x", "real.ts", "guess.ts");
+      expect(r.status).toBe(0);
+      const line = "guess.ts is not in the tree yet; if you write it under another name, --claim that name and run --sync to drop this one";
+      const lines = r.stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
+      expect(lines).toEqual([line]);
+      // Every claimed path is in the tree: no such line.
+      expect(claimCli(dir, "w/6-y", "real.ts").stdout).not.toContain("is not in the tree yet");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--sync after --claim <real> drops the guessed path and keeps the real one (#5063)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg5063-swap-"));
+    try {
+      claimCli(dir, "w/5-x", "guess.ts");
+      writeFileSync(join(dir, "real.ts"), "");
+      claimCli(dir, "w/5-x", "real.ts");
+      expect(pathsOf(dir, "w/5-x")).toEqual(["guess.ts", "real.ts"]);
+      const r = sync(dir, "--owner", "w/5-x");
+      expect(r.stdout).toContain("dropped 1 path(s) from the claim of w/5-x: guess.ts");
+      expect(pathsOf(dir, "w/5-x")).toEqual(["real.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the usage line and syncClaim's doc say --sync drops a path never written, not only a deleted one (#5063)", () => {
+    const src = readFileSync(join(REPO, "scripts", "claim-files.ts"), "utf-8");
+    const usage = src.split("\n").find(l => l.startsWith(" * bun scripts/claim-files.ts --sync")) ?? "";
+    expect(usage).toContain("deleted or never written");
+    const doc = src.slice(src.indexOf("Drop from `owner`'s own claim"), src.indexOf("export function syncClaim"));
+    expect(doc).toContain("deleted or never written");
+  });
+
   test("the registry test's failure names the --sync command for each owner it lists", () => {
     expect(syncRemedy("w/1-x")).toBe("bun scripts/claim-files.ts --sync --owner w/1-x");
     const line = missingClaimLines([

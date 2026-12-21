@@ -6,7 +6,7 @@
  * bun scripts/claim-files.ts --check lib/scaffold/ai-review-step.ts
  * bun scripts/claim-files.ts --claim lib/scaffold/ai-review-step.ts --owner rg/my-branch --issue 1405
  * bun scripts/claim-files.ts --release --owner rg/my-branch
- * bun scripts/claim-files.ts --sync --owner rg/my-branch    # drop the claimed paths this branch deleted (#4309)
+ * bun scripts/claim-files.ts --sync --owner rg/my-branch    # drop every claimed path the tree lacks, deleted or never written (#4309, #5063)
  * bun scripts/claim-files.ts --list
  * bun scripts/claim-files.ts --prune     # delete the claim files of branches that merged
  * ```
@@ -688,8 +688,8 @@ function mergeClaim(
 }
 
 /**
- * Drop from `owner`'s own claim every path `project` no longer has (#4309): a branch that deletes a
- * file it claimed does not hand-edit its claim file. Only that owner's file is read or written; a
+ * Drop from `owner`'s own claim every path `project` does not have, deleted or never written (#4309, #5063): a
+ * branch that deletes a file it claimed, or claimed a guessed name it never wrote, does not hand-edit its claim file. Only that owner's file is read or written; a
  * claim left with no path is removed, as `--release` removes it. `dropped` is empty when nothing was missing.
  */
 export function syncClaim(project: string, owner: string): { dropped: string[]; removed: boolean } {
@@ -908,6 +908,10 @@ if (import.meta.main) {
           ? `claimed ${args.claim.length} path(s) for ${args.owner}.`
           : `claimed ${added} new path(s) for ${args.owner} (${entry.paths.length} in the claim; kept ${kept.join(", ")}).`,
       );
+      // A path the tree lacks may be a file about to be added (fine) or a guess (#5063): say how a guess leaves the claim.
+      for (const p of missingPaths({ owner: args.owner, paths: args.claim } as FileClaim, args.project)) {
+        console.log(`${p} is not in the tree yet; if you write it under another name, --claim that name and run --sync to drop this one`);
+      }
       // `--claim` deletes no other owner's file (#4649): it only names the landed ones, so a worker's diff holds its own change.
       const { landed, unread } = landedPass(args.project, args.owner, args.fetch);
       if (landed.length > 0) console.log(`landed claim(s) left for --prune: ${landed.join(", ")}`);
