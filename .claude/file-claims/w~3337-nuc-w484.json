@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/3337-nuc-w484",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/incident-drive.test.ts",
+        "evals/incident-cases/README.md",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 3337
+    }
+  ]
+}
