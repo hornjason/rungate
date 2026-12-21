@@ -53,7 +53,7 @@
  * DEAD regardless of what the file says.
  */
 
-import { existsSync } from "fs";
+import { existsSync, readdirSync } from "fs";
 import { join } from "path";
 
 import { underPrefix, normaliseRepoPath } from "./repo-path.ts";
@@ -290,6 +290,23 @@ export function syncRemedy(owner: string): string {
   return `bun scripts/claim-files.ts --sync --owner ${owner}`;
 }
 
+/** Whether `root` holds `rel` when each segment is matched without regard to letter case, as the reader matches a claim (#5063). */
+function existsAnyCase(root: string, rel: string): boolean {
+  let dir = root;
+  for (const seg of rel.split("/").filter(s => s !== "" && s !== ".")) {
+    let names: string[];
+    try {
+      names = readdirSync(dir);
+    } catch {
+      return false;
+    }
+    const hit = names.find(n => n.toLowerCase() === seg.toLowerCase());
+    if (hit === undefined) return false;
+    dir = join(dir, hit);
+  }
+  return true;
+}
+
 /**
  * The paths of `claim` that `root` does not have. `existsSync`, so a zero-byte file and a directory both count as there.
  * A path counts as there when the tree has it as written OR as the reader matches it (`normaliseRepoPath`: a `:12` suffix,
@@ -302,7 +319,9 @@ export function missingPaths(claim: FileClaim, root: string): string[] {
     const kept = p.trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/:\d+(?::\d+)?$/, "").split("/").filter(s => s !== "" && s !== ".").join("/");
     if (kept !== "" && existsSync(join(root, kept))) return false;
     const n = normaliseRepoPath(p);
-    return n === null || !existsSync(join(root, n));
+    if (n !== null && existsSync(join(root, n))) return false;
+    // The reader matches case-insensitively, so a tree file that differs from the claim only in case is still there (#5063).
+    return !(kept !== "" && existsAnyCase(root, kept));
   });
 }
 
