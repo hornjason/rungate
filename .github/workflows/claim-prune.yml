@@ -1,0 +1,181 @@
+# Not managed by rungate: this file belongs to this repository and is not
+# generated into consumers.
+#
+# #5091, from #5087: landed claim files (.claude/file-claims/<owner>.json) leave
+# main without a hand step. Every week `scripts/claim-files.ts --prune` removes
+# the claim files whose pull request merged; when it removed any, this run files
+# a one-line issue that serves no criterion and opens one pull request with
+# `Fixes #<that issue>`, so `closing-references` passes as AGENTS.md rule 9
+# step 4 reads today: no gate change, no ADR.
+#
+# The pull request is opened with RUNGATE_BOT_TOKEN, because a pull request
+# GITHUB_TOKEN opens starts no checks. It lives on one fixed branch,
+# claim-prune/weekly, which every run cuts again from the default branch: while
+# its pull request is open a later run refreshes the branch and files nothing.
+#
+# The per-run issue is born with the `helm-hold` label, one of
+# `board.holdLabels`: the Ready filler and the work picker both skip an issue
+# that carries one, so no worker is dispatched on it (#5087 was dispatched two
+# minutes after it was filed). The label is set at creation, never edited in
+# afterwards, because a label edit on a board issue reads as a hand edit.
+#
+# The job is red, never a green no-op, when the token is missing or `--prune`
+# prints UNMEASURED. test/file-claims.test.ts asserts each of these, and that
+# every `uses:` is pinned to a commit SHA.
+name: Claim prune
+
+on:
+  schedule:
+    - cron: "23 5 * * 1" # weekly, Monday, off the hour to avoid the scheduler's peak
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+concurrency:
+  group: claim-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      # The default branch, whatever ref a manual dispatch picked: the pull
+      # request must be cut from main. Full history, because `--prune` reads
+      # which branches merged from the refs. No persisted credential: the push
+      # below uses the bot's token, and a GITHUB_TOKEN header left in the git
+      # config would be sent instead.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
+        with:
+          bun-version-file: ".bun-version"
+      - run: bun install
+
+      # Resolved inside run:, never in an `if:`: a skipped step reads skipped,
+      # and the job must be red when the token is missing.
+      - name: Refuse to run without the bot token
+        env:
+          RUNGATE_BOT_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: |
+          if [ -z "$RUNGATE_BOT_TOKEN" ]; then
+            echo "::error::RUNGATE_BOT_TOKEN is not set, so the pull request would start no checks. UNMEASURED: nothing was pruned."
+            exit 1
+          fi
+
+      - name: Prune the landed claim files
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # A run: block is `bash -e` with no pipefail: without it a crash in --prune ends in tee's exit 0.
+          set -o pipefail
+          bun scripts/claim-files.ts --prune 2>&1 | tee "$RUNNER_TEMP/prune.txt"
+          if grep -q '^UNMEASURED' "$RUNNER_TEMP/prune.txt"; then
+            echo "::error::--prune printed UNMEASURED, so a claim file may be landed and left. See the step's output."
+            exit 1
+          fi
+          if [ -n "$(git status --porcelain -- .claude/file-claims)" ]; then
+            echo "CHANGED=1" >> "$GITHUB_ENV"
+          else
+            echo "No landed claim file on the default branch: nothing to open."
+          fi
+
+      # One fixed branch, cut again from the default branch every run, so the
+      # push replaces it: the branch holds nothing but this run's deletions.
+      - name: Commit the removals to claim-prune/weekly
+        if: env.CHANGED == '1'
+        env:
+          RUNGATE_BOT_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: |
+          git config user.name "rungate-bot"
+          git config user.email "rungate-bot@users.noreply.github.com"
+          git checkout -B claim-prune/weekly
+          git add -A -- .claude/file-claims
+          git diff --cached --name-only > "$RUNNER_TEMP/removed.txt"
+          git commit -q -m "claim-prune: remove $(wc -l < "$RUNNER_TEMP/removed.txt" | tr -d ' ') landed claim file(s)"
+          git push --force "https://x-access-token:${RUNGATE_BOT_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/claim-prune/weekly
+
+      # An open pull request already closes its issue, so a later run files
+      # nothing: the force-push above refreshed its branch.
+      - name: File the one-line issue
+        if: env.CHANGED == '1'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head claim-prune/weekly --state open --json number --jq 'length')"
+          if [ "$open" != "0" ]; then
+            echo "A claim-prune pull request is open: its branch was refreshed, no new issue."
+            exit 0
+          fi
+          # An issue an earlier run filed whose pull request never merged (closed unmerged, or never opened) is reused, so a failed week files no second one.
+          prior="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label helm-hold --search 'claim-prune: remove in:title' --json number --jq '.[0].number // empty')"
+          if [ -n "$prior" ]; then
+            echo "Reusing the open claim-prune issue #$prior."
+            echo "ISSUE=$prior" >> "$GITHUB_ENV"
+            exit 0
+          fi
+          n="$(wc -l < "$RUNNER_TEMP/removed.txt" | tr -d ' ')"
+          {
+            echo "Weekly claim-prune: remove $n landed claim file(s) from main. It serves no criterion."
+            echo
+            echo "## Files this will change"
+            echo
+            sed 's/^/- /' "$RUNNER_TEMP/removed.txt"
+            echo
+            echo "Filed by .github/workflows/claim-prune.yml (#5091), run $GITHUB_RUN_ID. Held at creation so no worker is dispatched on it."
+          } > "$RUNNER_TEMP/issue.md"
+          url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "claim-prune: remove $n landed claim file(s) (run $GITHUB_RUN_ID)" --label helm-hold --body-file "$RUNNER_TEMP/issue.md")"
+          echo "ISSUE=${url##*/}" >> "$GITHUB_ENV"
+
+      # An issue GITHUB_TOKEN files starts no workflow, so board-intake.yml
+      # never runs for it and it is on no board until something adds it
+      # (#3453, test/filing-workflows-board-membership.test.ts). board-init owns
+      # membership: it adds every open issue the board lacks. The card lands
+      # held, because the issue carries `helm-hold`. It reads board.id from the
+      # config only, so a tree with none is a warning, not a board made by title.
+      - name: Put the issue on the board
+        if: ${{ !cancelled() && env.CHANGED == '1' && env.ISSUE != '' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+        run: |
+          err="$RUNNER_TEMP/board-id.stderr"
+          code=0
+          bun bin/rungate.ts board-id >/dev/null 2>"$err" || code=$?
+          cat "$err" >&2
+          if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
+            echo "::warning title=Board membership::UNMEASURED — no board.id in the rungate config, so the issue was not put on the board."
+            exit 0
+          fi
+          [ "$code" -eq 0 ] || exit "$code"
+          bun bin/rungate.ts board-init --repo "$GITHUB_REPOSITORY" --write
+
+      - name: Open the pull request
+        # !cancelled(): a failed board step above must not lose the pull request the issue waits on.
+        if: ${{ !cancelled() && env.CHANGED == '1' && env.ISSUE != '' }}
+        env:
+          GH_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: |
+          n="$(wc -l < "$RUNNER_TEMP/removed.txt" | tr -d ' ')"
+          {
+            echo "Fixes #$ISSUE"
+            echo
+            echo "Removes $n claim file(s) whose pull request merged. It serves no criterion."
+            echo
+            echo '```'
+            echo "bun scripts/claim-files.ts --prune"
+            cat "$RUNNER_TEMP/prune.txt"
+            echo '```'
+            echo
+            echo "## Pre-PR review"
+            echo
+            echo "No agent wrote this diff, so no fresh-context subagent read it: it is the deletion of claim files that \`--prune\` listed above, each of a pull request that merged."
+            echo
+            echo "Found none: every changed path is under .claude/file-claims/."
+          } > "$RUNNER_TEMP/pr.md"
+          gh pr create --repo "$GITHUB_REPOSITORY" --head claim-prune/weekly --base "${{ github.event.repository.default_branch }}" --title "claim-prune: remove $n landed claim file(s)" --body-file "$RUNNER_TEMP/pr.md"

@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5091-nuc-w476",
+      "paths": [
+        ".github/workflows/claim-prune.yml",
+        "test/file-claims.test.ts",
+        "test/bun-version-agreement.test.ts"
+      ],
+      "issue": 5091
+    }
+  ]
+}
