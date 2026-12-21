@@ -1784,11 +1784,16 @@ describe("#5087: a daily workflow runs --prune and opens one pull request", () =
     expect(yml).toContain("gh pr create");
     expect(yml).toContain("GH_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}");
     expect(yml).not.toContain("GH_TOKEN: ${{ github.token }}");
-    expect(yml).toMatch(/if \[ -z "\$RUNGATE_BOT_TOKEN" \]; then[\s\S]*?exit 1/);
+    expect(yml).toContain(`if [ -z "$RUNGATE_BOT_TOKEN" ]; then`);
+    expect(yml.indexOf("exit 1")).toBeGreaterThan(yml.indexOf(`if [ -z "$RUNGATE_BOT_TOKEN" ]; then`));
   });
 
   test("every `uses:` is pinned to a commit SHA", () => {
-    const uses = [...yml.matchAll(/^\s*- uses: (\S+)/gm)].map(m => m[1]!);
+    const uses = yml
+      .split("\n")
+      .map(l => l.trim())
+      .filter(l => l.startsWith("- uses: "))
+      .map(l => l.slice("- uses: ".length).split(" ")[0]!);
     expect(uses.length).toBeGreaterThan(0);
     for (const u of uses) expect(u).toMatch(/@[0-9a-f]{40}$/);
   });
