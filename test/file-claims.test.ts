@@ -1801,8 +1801,8 @@ describe("#5091: a weekly workflow prunes the landed claim files and opens one p
   test("it runs --prune and is red on UNMEASURED, never a green no-op", () => {
     const prune = stepRunning("scripts/claim-files.ts --prune");
     expect(prune, "no step runs --prune").toBeDefined();
-    expect(prune.run).toContain("UNMEASURED");
-    expect(prune.run).toMatch(/exit 1/);
+    // The grep for the UNMEASURED line and the `exit 1` sit in one if-block, so an `exit 1` elsewhere cannot satisfy this.
+    expect(prune.run).toMatch(/if grep -q '\^UNMEASURED' "\$RUNNER_TEMP\/prune\.txt"; then\n(?:[^\n]*\n)*?\s*exit 1\n\s*fi/);
   });
 
   test("it is red without RUNGATE_BOT_TOKEN, and opens the pull request with it", () => {
@@ -1827,8 +1827,8 @@ describe("#5091: a weekly workflow prunes the landed claim files and opens one p
   test("a failed board step does not lose the pull request, and an open issue is reused, not filed twice", () => {
     expect(stepRunning("gh pr create").if).toContain("!cancelled()");
     const file = stepRunning("gh issue create");
-    expect(file.run.indexOf("gh issue list")).toBeGreaterThan(-1);
-    expect(file.run.indexOf("gh issue list")).toBeLessThan(file.run.indexOf("gh issue create"));
+    // The lookup is of open held claim-prune issues, its result is tested, and that branch exits before the create.
+    expect(file.run).toMatch(/prior="\$\(gh issue list [^\n]*--state open[^\n]*--label helm-hold[^\n]*\)"\n\s*if \[ -n "\$prior" \]; then\n(?:[^\n]*\n)*?\s*echo "ISSUE=\$prior" >> "\$GITHUB_ENV"\n\s*exit 0\n\s*fi\n(?:[^\n]*\n)*?[^\n]*gh issue create/);
   });
 
   test("the guard comes before anything is written", () => {
