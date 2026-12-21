@@ -7,7 +7,7 @@
  * (#2470).
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
@@ -19,7 +19,7 @@ import {
   buildCriterionLabelWorkflow,
 } from "../lib/scaffold/criterion-label-workflow";
 import { mergeManagedWorkflow } from "../lib/scaffold/managed-workflow";
-import { resolveManagedWrite } from "../lib/scaffold/steps";
+import { createCiWorkflows, resolveManagedWrite } from "../lib/scaffold/steps";
 import { OWNED_FILES } from "../lib/scaffold/owned-files";
 import { workflowCensus } from "../lib/scaffold/workflow-census";
 import { stubBunx } from "./helpers/stub-bunx";
@@ -771,5 +771,42 @@ describe("#4941: an edited event that cannot change a criterion answer takes no 
     }
     // Naming `concurrency` in ci.workflowOverrides keeps the block.
     expect(group(mergeManagedWorkflow(legacy, generated, ["concurrency"]))).not.toBe(group(generated));
+  });
+});
+
+// #5120: criterion-label.yml reads one issue's text and writes a label in
+// seconds (its daily sweep run took 15-16 s on 2026-12-20 and 12-21), so on a
+// self-hosted `ci.runner` it queued behind pull-request CI for up to 115 min.
+// It takes `ci.boardRunner` the way the board workflows do (#4547). Both of its
+// jobs move: the sweep is the same job as the per-event one, not a long second.
+describe("#5120: criterion-label.yml takes ci.boardRunner", () => {
+  const BOARD = "board-hosted";
+  const CI = "mini-linux";
+  const emit = (ci: Record<string, unknown>): string => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-crit-label-runner-"));
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(dir, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "crit-label-runner-fixture", ci: { bunVersion: "1.2.0", ...ci } }, null, 2) + "\n",
+    );
+    createCiWorkflows(dir, []);
+    const text = readFileSync(join(dir, ".github", "workflows", CRITERION_LABEL_WORKFLOW_FILE), "utf-8");
+    rmSync(dir, { recursive: true, force: true });
+    return text;
+  };
+  const runsOn = (text: string) => [...text.matchAll(/^ {4}runs-on: (.*)$/gm)].map(m => m[1]);
+
+  test("both jobs run on ci.boardRunner when it is set", () => {
+    const text = emit({ runner: CI, boardRunner: BOARD });
+    expect(runsOn(text)).toEqual([`"${BOARD}"`, `"${BOARD}"`]);
+    expect(text).not.toContain(CI);
+  });
+
+  test("with no ci.boardRunner it is byte-identical to the ci.runner emission", () => {
+    const unkeyed = emit({ runner: CI });
+    expect(runsOn(unkeyed)).toEqual([`"${CI}"`, `"${CI}"`]);
+    const keyed = emit({ runner: CI, boardRunner: BOARD });
+    const strip = (t: string) => t.replace(/^# generated-sha: .*\n/m, "");
+    expect(strip(keyed.replaceAll(`"${BOARD}"`, `"${CI}"`))).toBe(strip(unkeyed));
   });
 });

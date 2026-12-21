@@ -4955,7 +4955,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // different trigger — and because the one thing the two must agree on, the
   // producing workflow's `name:`, is a constant the subscriber owns.
   const aiReviewUnmeasuredYml = buildAiReviewUnmeasuredWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     setupBun: actionRef("oven-sh/setup-bun"),
     // The same `bunStep` the three jobs above render, at the same indent and
     // from the same single declaration (#622).
@@ -5045,7 +5045,7 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
   // and its criteria-named reading can be compared. It calls the published
   // CLI, which carries criterion-label since 0.8.36 (#2470).
   const criterionLabelYml = buildCriterionLabelWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
