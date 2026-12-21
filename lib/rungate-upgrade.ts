@@ -25,6 +25,11 @@
  *      arm is UNMEASURED (exit 2): the pull request stays open and a merge by
  *      hand is still owed.
  *
+ * An older `rungate-upgrade/<version>` pull request still open is read first (#5084):
+ * one armed with no required check failed is waited on (WAITS, exit 0, nothing touched),
+ * one unarmed or with a failed required check is closed with a comment line and its branch
+ * kept, and one for a newer version refuses the run. An unreadable list is UNMEASURED.
+ *
  * It files no issue: this module never runs a `gh issue` command, and
  * `test/rungate-upgrade.test.ts` holds that by listing every command run.
  *
@@ -467,6 +472,57 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return 0;
   }
 
+  // Another version's bump that is still open (#5084): one about to merge is waited on, one that cannot is closed, a newer one refuses the run.
+  const others = exec("gh", ["pr", "list", "--label", UPGRADE_LABEL, "--state", "open", "--json", "number,headRefName,baseRefName,url,autoMergeRequest,mergeable"], { cwd: root });
+  let listed: { number: number; headRefName: string; baseRefName?: string; mergeable?: string; url: string; autoMergeRequest: unknown }[] | null = null;
+  if (others.code === 0) {
+    try {
+      const parsed: unknown = JSON.parse(others.stdout);
+      if (Array.isArray(parsed)) listed = parsed;
+    } catch {
+      listed = null;
+    }
+  }
+  if (listed === null) {
+    out(`UNMEASURED — the open ${UPGRADE_LABEL} pull requests could not be read (${others.stderr.trim().slice(0, 300) || "unparseable list"}), so whether an older bump is in the way is unknown; nothing was changed.`);
+    return EXIT_UNMEASURED;
+  }
+  const bumps = listed
+    .map(p => ({ ...p, bumpVersion: p.headRefName.startsWith(`${UPGRADE_LABEL}/`) ? p.headRefName.slice(UPGRADE_LABEL.length + 1) : "" }))
+    .filter(p => p.baseRefName === base && EXACT_VERSION.test(p.bumpVersion) && p.bumpVersion !== version);
+  const newer = bumps.find(p => Bun.semver.order(p.bumpVersion, version) > 0);
+  if (newer) {
+    out(`REFUSED — ${newer.headRefName} (#${newer.number}) is open and is for a newer version than ${version}; nothing was changed.`);
+    return EXIT_REFUSED;
+  }
+  const toClose: typeof bumps = [];
+  for (const old of bumps) {
+    let failing = false;
+    if (old.autoMergeRequest) {
+      const checks = exec("gh", ["pr", "checks", String(old.number), "--required", "--json", "name,bucket"], { cwd: root });
+      let read: { bucket?: string }[] | null = null;
+      // gh exits 8 while checks are pending: the JSON is still the reading.
+      if (checks.code === 0 || checks.code === 8) {
+        try {
+          const parsed: unknown = JSON.parse(checks.stdout);
+          if (Array.isArray(parsed)) read = parsed;
+        } catch {
+          read = null;
+        }
+      }
+      if (read === null) {
+        out(`UNMEASURED — the required checks of ${old.headRefName} (#${old.number}) could not be read (${checks.stderr.trim().slice(0, 300) || "unparseable"}), so whether it can still merge is unknown; nothing was changed.`);
+        return EXIT_UNMEASURED;
+      }
+      failing = read.some(ch => ch.bucket === "fail" || ch.bucket === "cancel") || old.mergeable === "CONFLICTING";
+      if (!failing) {
+        out(`WAITS — ${old.headRefName} (#${old.number}) is armed and no required check failed, so ${PINNED_PACKAGE} ${version} waits for it to merge`);
+        return 0;
+      }
+    }
+    toClose.push(old);
+  }
+
   // The branch is this run's alone: one that exists, here or on origin, is somebody's earlier work, and is never reset, deleted or pushed over.
   const onRemote = git("ls-remote", "--exit-code", "--heads", "origin", branch);
   if (git("rev-parse", "--verify", "-q", `refs/heads/${branch}`).code === 0 || onRemote.code === 0) {
@@ -482,6 +538,19 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     out(`FAILED — git ls-remote origin exited ${onRemote.code}: ${why.slice(0, 400)}`);
     return EXIT_REFUSED;
   }
+
+  // An older bump is closed only after the new pull request is open (below): a failure in any step before that must not leave a consumer with no open bump.
+  const closeOlder = (opened: string): number | null => {
+    for (const old of toClose) {
+      const closed = exec("gh", ["pr", "close", String(old.number), "--comment", `\`rungate upgrade\` closed it as superseded: ${PINNED_PACKAGE} ${version} replaces ${old.headRefName}, which was ${old.autoMergeRequest ? "armed but a required check failed or it conflicts with its base" : "not armed"}. The branch is kept, so reopening this pull request undoes the close.`], { cwd: root });
+      if (closed.code !== 0) {
+        out(`FAILED — opened ${opened}, but could not close ${old.headRefName} (#${old.number}): ${closed.stderr.trim().slice(0, 400)}; close it by hand.`);
+        return EXIT_REFUSED;
+      }
+      out(`closed ${old.url} as superseded by ${PINNED_PACKAGE} ${version}`);
+    }
+    return null;
+  };
 
   // Cut from origin's base, never from whatever HEAD carries, so the pull request holds this change and no other.
   const fetched = git("fetch", "-q", "origin", base);
@@ -630,6 +699,9 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     ? exec("gh", ["pr", "merge", branch, "--auto", "--squash", "--match-head-commit", tip], { cwd: root })
     : { code: 1, stdout: "", stderr: `git rev-parse HEAD gave no commit (${tipRead.stderr.trim().slice(0, 200) || "empty"})` };
   goHome();
+  // The new pull request is open: the older bump it replaces may be closed now, armed or not.
+  const closeFailed = closeOlder(url || "a pull request");
+  if (closeFailed !== null) return closeFailed;
   if (armed.code !== 0) {
     // The pull request and the pushed branch stay: a merge by hand is still owed, and this never reads as done.
     const why = (armed.stderr || armed.stdout).trim();

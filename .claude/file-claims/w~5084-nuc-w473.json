@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5084-nuc-w473",
+      "paths": [
+        "lib/rungate-upgrade.ts",
+        "test/rungate-upgrade.test.ts"
+      ],
+      "issue": 5084
+    }
+  ]
+}
