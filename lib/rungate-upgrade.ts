@@ -473,8 +473,8 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   }
 
   // Another version's bump that is still open (#5084): one about to merge is waited on, one that cannot is closed, a newer one refuses the run.
-  const others = exec("gh", ["pr", "list", "--label", UPGRADE_LABEL, "--state", "open", "--json", "number,headRefName,baseRefName,url,autoMergeRequest"], { cwd: root });
-  let listed: { number: number; headRefName: string; baseRefName?: string; url: string; autoMergeRequest: unknown }[] | null = null;
+  const others = exec("gh", ["pr", "list", "--label", UPGRADE_LABEL, "--state", "open", "--json", "number,headRefName,baseRefName,url,autoMergeRequest,mergeable"], { cwd: root });
+  let listed: { number: number; headRefName: string; baseRefName?: string; mergeable?: string; url: string; autoMergeRequest: unknown }[] | null = null;
   if (others.code === 0) {
     try {
       const parsed: unknown = JSON.parse(others.stdout);
@@ -514,7 +514,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
         out(`UNMEASURED — the required checks of ${old.headRefName} (#${old.number}) could not be read (${checks.stderr.trim().slice(0, 300) || "unparseable"}), so whether it can still merge is unknown; nothing was changed.`);
         return EXIT_UNMEASURED;
       }
-      failing = read.some(ch => ch.bucket === "fail" || ch.bucket === "cancel");
+      failing = read.some(ch => ch.bucket === "fail" || ch.bucket === "cancel") || old.mergeable === "CONFLICTING";
       if (!failing) {
         out(`WAITS — ${old.headRefName} (#${old.number}) is armed and no required check failed, so ${PINNED_PACKAGE} ${version} waits for it to merge`);
         return 0;
@@ -542,7 +542,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   // An older bump is closed only after the new pull request is open (below): a failure in any step before that must not leave a consumer with no open bump.
   const closeOlder = (opened: string): number | null => {
     for (const old of toClose) {
-      const closed = exec("gh", ["pr", "close", String(old.number), "--comment", `\`rungate upgrade\` closed it as superseded: ${PINNED_PACKAGE} ${version} replaces ${old.headRefName}, which was ${old.autoMergeRequest ? "armed but a required check failed" : "not armed"}. The branch is kept, so reopening this pull request undoes the close.`], { cwd: root });
+      const closed = exec("gh", ["pr", "close", String(old.number), "--comment", `\`rungate upgrade\` closed it as superseded: ${PINNED_PACKAGE} ${version} replaces ${old.headRefName}, which was ${old.autoMergeRequest ? "armed but a required check failed or it conflicts with its base" : "not armed"}. The branch is kept, so reopening this pull request undoes the close.`], { cwd: root });
       if (closed.code !== 0) {
         out(`FAILED — opened ${opened}, but could not close ${old.headRefName} (#${old.number}): ${closed.stderr.trim().slice(0, 400)}; close it by hand.`);
         return EXIT_REFUSED;

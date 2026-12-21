@@ -125,7 +125,7 @@ interface Fakes {
   /** The exit code the handed-to `bunx rungate@<v> upgrade` run returns. */
   handoffExit?: number;
   /** The open `rungate-upgrade`-labelled pull requests the label list answers with (#5084); none when absent. */
-  openBumps?: { number: number; headRefName: string; baseRefName?: string; autoMergeRequest?: object | null }[];
+  openBumps?: { number: number; headRefName: string; baseRefName?: string; mergeable?: string; autoMergeRequest?: object | null }[];
   /** Makes the label list (`gh pr list --label …`) fail. */
   bumpListError?: string;
   /** The required checks each bump's `gh pr checks <n> --required` reads, by number. */
@@ -392,6 +392,17 @@ describe("rungate upgrade", () => {
       expect(r.code).toBe(EXIT_REFUSED);
       expect(r.out.join("\n")).toContain("already exists");
       expect(r.calls.filter(x => x.startsWith("gh pr close"))).toEqual([]);
+    });
+
+    test("an armed 0.8.53 whose checks pass but which conflicts with its base is closed, not waited on", async () => {
+      const r = await run(c.root, "0.8.54", {
+        openBumps: [{ number: 41, headRefName: "rungate-upgrade/0.8.53", mergeable: "CONFLICTING", autoMergeRequest: { enabledAt: "x" } }],
+        checks: { 41: [{ name: "test", bucket: "pass" }] },
+      });
+      expect(r.code).toBe(0);
+      expect(r.out.join("\n")).not.toContain("WAITS");
+      expect(r.calls.filter(x => x.startsWith("gh pr close 41 "))).toHaveLength(1);
+      expect(r.calls.some(x => x.startsWith("gh pr create"))).toBe(true);
     });
 
     test("a bump aimed at another base branch is neither closed, waited on, nor a newer refusal", async () => {
