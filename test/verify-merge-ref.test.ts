@@ -1349,8 +1349,8 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
 
   test("a base without its own breaker (a consumer's repo) is judged by the installed one", () => {
     // `reverted-base` carries no lib/approval-floor.ts: the installed copy opens on its two reverts.
-    const held = Bun.spawnSync(["git", "-C", checkout, "ls-tree", "--name-only", "reverted-base", "lib/approval-floor.ts"], { stdout: "pipe" });
-    expect(new TextDecoder().decode(held.stdout).trim(), "the fixture base must hold no breaker of its own").toBe("");
+    const held = Bun.spawnSync(["git", "-C", checkout, "cat-file", "-e", "reverted-base:lib/approval-floor.ts"], { stdout: "pipe", stderr: "pipe" });
+    expect(held.exitCode, "the fixture base must hold no breaker of its own").not.toBe(0);
     const r = asked({ baseRefName: "reverted-base" }, "base-consumer");
     expect(r.err).toContain("BREAKER_OPEN");
     expect(r.err).not.toContain("THE BASE'S RULE");
