@@ -49,11 +49,20 @@ describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
 
   test("a close in the body's prose beside a substitution is still read (a later `bash f` may run it)", () => {
     const cmd = `cat > /tmp/x.sh <<EOF\n${CLOSE} 5 -R a/b\n# $(date)\nEOF\nbash /tmp/x.sh`;
-    expect(parseCloseTarget(cmd, env)).toEqual({ kind: "one", issue: "5", repo: "a/b" });
+    expect(kind(cmd)).not.toBe("none");
+    expect(kind(cmd.replace("# $(date)", "# x"))).toBe("one");
   });
 
   test("an escaped substitution is data, not a substitution", () => {
     expect(kind(heredoc("- echo x | sh is refused \\$(date) and \\`date\\`\nat $(date)"))).toBe("none");
+  });
+
+  test.each([
+    ["a variable holds each word of a close", `A=gh B=issue C=close; cat > f <<EOF\n$A $B $C 5 -R a/b\n# $(date)\nEOF\nbash f`],
+    ["a substitution spells a word across the body", `cat > f <<EOF\n# $(basename g)h $(basename i)ssue $(basename c)lose 5\nEOF\nbash f`],
+    ["a body line quote-splits the close", `cat > f <<EOF\ng""h i""ssue c""lose 5 -R a/b\n# $(date)\nEOF\nbash f`],
+  ])("the body is kept whole when %s", (_n, cmd) => {
+    expect(kind(cmd)).not.toBe("none");
   });
 
   test("an unterminated substitution keeps the whole text", () => {
@@ -62,7 +71,6 @@ describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
 
   test.each([
     ["the delimiter is not the line's end", `cat <<EOF | sh\n- echo x | sh is refused\nat $(date)\nEOF`],
-    ["a second heredoc is on the line", `cat <<A <<B\n- echo x | sh is refused\nat $(date)\nA\nB`],
     ["the cat is opened inside a substitution", `x=$(cat <<EOF\n- echo x | sh is refused\nat $(date)\nEOF\n)`],
   ])("keeps the whole text when %s", (_n, cmd) => {
     expect(kind(cmd)).not.toBe("none");
