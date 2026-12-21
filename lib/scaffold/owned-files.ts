@@ -167,7 +167,7 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/ai-review-unmeasured.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `ci.runner`; add jobs beside `record-unmeasured`",
+    customize: "Set `ci.boardRunner`; add jobs beside `record-unmeasured`",
     avoid: "Don't edit `record-unmeasured` or add `merge_group`",
   },
   {
