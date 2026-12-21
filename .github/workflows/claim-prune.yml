@@ -32,6 +32,7 @@ on:
 permissions:
   contents: read
   issues: write
+  pull-requests: read
 
 concurrency:
   group: claim-prune
@@ -72,7 +73,9 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          bun scripts/claim-files.ts --prune | tee "$RUNNER_TEMP/prune.txt"
+          # A run: block is `bash -e` with no pipefail: without it a crash in --prune ends in tee's exit 0.
+          set -o pipefail
+          bun scripts/claim-files.ts --prune 2>&1 | tee "$RUNNER_TEMP/prune.txt"
           if grep -q '^UNMEASURED' "$RUNNER_TEMP/prune.txt"; then
             echo "::error::--prune printed UNMEASURED, so a claim file may be landed and left. See the step's output."
             exit 1
@@ -108,6 +111,13 @@ jobs:
           open="$(gh pr list --repo "$GITHUB_REPOSITORY" --head claim-prune/weekly --state open --json number --jq 'length')"
           if [ "$open" != "0" ]; then
             echo "A claim-prune pull request is open: its branch was refreshed, no new issue."
+            exit 0
+          fi
+          # An issue an earlier run filed whose pull request never merged (closed unmerged, or never opened) is reused, so a failed week files no second one.
+          prior="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --label helm-hold --search 'claim-prune: remove in:title' --json number --jq '.[0].number // empty')"
+          if [ -n "$prior" ]; then
+            echo "Reusing the open claim-prune issue #$prior."
+            echo "ISSUE=$prior" >> "$GITHUB_ENV"
             exit 0
           fi
           n="$(wc -l < "$RUNNER_TEMP/removed.txt" | tr -d ' ')"
@@ -146,7 +156,8 @@ jobs:
           bun bin/rungate.ts board-init --repo "$GITHUB_REPOSITORY" --write
 
       - name: Open the pull request
-        if: env.CHANGED == '1' && env.ISSUE != ''
+        # !cancelled(): a failed board step above must not lose the pull request the issue waits on.
+        if: ${{ !cancelled() && env.CHANGED == '1' && env.ISSUE != '' }}
         env:
           GH_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
         run: |

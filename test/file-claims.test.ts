@@ -1816,6 +1816,21 @@ describe("#5091: a weekly workflow prunes the landed claim files and opens one p
     expect(open.run).toMatch(/Fixes #/);
   });
 
+  test("a crash in --prune is red: pipefail, stderr captured, and the guard step has no if:", () => {
+    const prune = stepRunning("scripts/claim-files.ts --prune");
+    expect(prune.run).toMatch(/set -o pipefail\n[^\n]*(\n[^\n]*)*claim-files\.ts --prune 2>&1 \| tee/);
+    const guard = steps.find(s => typeof s.run === "string" && /-z "\$RUNGATE_BOT_TOKEN"/.test(s.run));
+    expect(guard.if, "a skipped guard step reads skipped, not red").toBeUndefined();
+    expect(doc.permissions["pull-requests"]).toBe("read");
+  });
+
+  test("a failed board step does not lose the pull request, and an open issue is reused, not filed twice", () => {
+    expect(stepRunning("gh pr create").if).toContain("!cancelled()");
+    const file = stepRunning("gh issue create");
+    expect(file.run.indexOf("gh issue list")).toBeGreaterThan(-1);
+    expect(file.run.indexOf("gh issue list")).toBeLessThan(file.run.indexOf("gh issue create"));
+  });
+
   test("the guard comes before anything is written", () => {
     const at = (needle: string) => steps.findIndex(s => typeof s.run === "string" && s.run.includes(needle));
     expect(at('-z "$RUNGATE_BOT_TOKEN"')).toBeLessThan(at("--prune"));
