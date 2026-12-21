@@ -274,7 +274,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
       // #5092: `[[ ... ]]` is the test command's own span: its `<`, `>`, `||` and `&&` are comparison and logic operators (read in the loop below).
       // It opens at a command head and closes at its own `]]`.
       if (!quoted && text === "[[" && commands[commands.length - 1].every(w => !w.quoted && (SHELL_KEYWORDS.has(w.text) || w.text === "!"))) dblBracket = true;
-      else if (!quoted && text === "]]") dblBracket = false;
+      else if (!quoted && (text === "]]" || /^\]\][<>]/.test(text))) dblBracket = false;
       commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open, ...(tick ? { tick } : {}) });
       const cur = commands[commands.length - 1];
       let k = 0;

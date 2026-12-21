@@ -58,7 +58,14 @@ describe("#5092: < and > inside [[ ]] are comparisons", () => {
   });
 
   test("11 a [[ that is no command head opens no span, so its < stays a redirect", () => {
-    expect(parse(`echo 'gh issue close 5' > f; echo [[ a ]]; bash < f`).kind).toBe("ambiguous");
+    const r = parse(`echo [[ a < gh issue close 5 ]]`);
+    expect(r.kind).toBe("ambiguous");
+    expect((r as { reason: string }).reason).toContain("cannot place");
+  });
+
+  test("13 a redirect glued to the closing ]] ends the span, so the && or || after it is a separator", () => {
+    expect(parse("[[ a ]]>f && gh issue close 5")).toEqual({ kind: "one", issue: "5" });
+    expect(parse("[[ a ]]<f || gh issue close 5")).toEqual({ kind: "one", issue: "5" });
   });
 
   test("12 a here-string feeding a shell after [[ ]] still refuses", () => {
