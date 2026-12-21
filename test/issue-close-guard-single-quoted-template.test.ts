@@ -55,6 +55,10 @@ describe("#5088: a real substitution or a close beside the quoted template still
     "echo ${a ?? \"`g''h issue close 5`\"}",
     "echo ${a ?? \"}\"}; gh issue close $V",
     "echo ${a ?? '}'}; $G issue close 5 -R a/b",
+    // A quote-split close inside the span stays ambiguous under a wrapper head.
+    "env ${a:-\"g\"\"h\" issue close 5}",
+    "sudo ${a:-g\"h\" issue close 5}",
+    "nohup ${a:-gh issue \"clo\"\"se\" 5}",
   ])("%s", line => {
     expect(read(line)).toBe("ambiguous");
   });
