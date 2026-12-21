@@ -1279,17 +1279,6 @@ export function closedIssueCounts(issue: {
   return trustedAuthored({ association: issue.author_association, login: issue.user_login, type: issue.user_type, body: issue.body });
 }
 
-/**
- * #4981: whether a document declares a plan at all, so `--decompose` has
- * something to read. It does when it has a Decomposition heading outside a
- * fenced block (ATX at any level, numbered, quoted or bold, or setext, containing the word, as `unreadablePlanHeader` reads it: `## 4.2 Issue decomposition`, `## Decomposition plan`; a level-1 heading is the title unless it is the bare word, and YAML frontmatter is no heading), a table the
- * parser reads, or a table shaped like a plan that it refuses
- * ({@link unreadablePlanHeader}). An accepted ADR that decides something and
- * plans no issues has none of these: nothing to place. One that has any of
- * them and no readable table is still UNMEASURED. A table quoted in a fence
- * is not a plan. Every test below is a string method or an anchored,
- * non-nested pattern, so none backtracks super-linearly.
- */
 // A level-1 heading is a section when it opens on the word (`# Decomposition: the plan`, `# 4. Decomposition of X`), never when the
 // word is only inside the title (`# ADR-050: Service decomposition`). The two readers decide that on purpose with different
 // predicates (#4991, #5064): `unreadablePlanHeader` uses STARTS_DECOMPOSITION, because a table under `# Decomposition: the plan` is refused;
@@ -1305,10 +1294,11 @@ function frontmatterEnd(lines: string[]): number {
 
 /**
  * #5064: the one heading reader. The heading on `lines[i]` as `{ level, text }`, or null. Level 1-6 is ATX or
- * setext, 7 a bold-only line. GFM's rules: at most 3 spaces of indent (4 is an indented code block), quote
+ * setext, 7 a bold-only line. GFM's rules: at most 3 spaces of indent on an ATX, bold or underline line (4 is an
+ * indented code block; a setext text line is not checked, as `unreadablePlanHeader` never did), quote
  * markers stripped, closing hashes dropped, a setext underline only under a prose line that is not a table row,
  * a bold-only line only when it holds no pipe. Callers say which lines are prose (fences, frontmatter) and what
- * the text must name; no heading is parsed anywhere else. Character walks only: no pattern retries from every start.
+ * the text must name; no heading is parsed anywhere else. No unanchored or nested pattern: nothing backtracks super-linearly.
  */
 export function readHeading(lines: string[], i: number): { level: number; text: string } | null {
   const unquote = (l: string): string => {
@@ -1355,6 +1345,17 @@ export function readHeading(lines: string[], i: number): { level: number; text: 
   return null;
 }
 
+/**
+ * #4981: whether a document declares a plan at all, so `--decompose` has
+ * something to read. It does when it has a Decomposition heading outside a
+ * fenced block (ATX at any level, numbered, quoted or bold, or setext, containing the word, as `unreadablePlanHeader` reads it: `## 4.2 Issue decomposition`, `## Decomposition plan`; a level-1 heading is the title unless it is the bare word, and YAML frontmatter is no heading), a table the
+ * parser reads, or a table shaped like a plan that it refuses
+ * ({@link unreadablePlanHeader}). An accepted ADR that decides something and
+ * plans no issues has none of these: nothing to place. One that has any of
+ * them and no readable table is still UNMEASURED. A table quoted in a fence
+ * is not a plan. Every test below is a string method or an anchored,
+ * non-nested pattern, so none backtracks super-linearly.
+ */
 export function declaresADecomposition(text: string): boolean {
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
   const { roles } = readFences(lines);
