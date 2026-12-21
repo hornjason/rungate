@@ -191,6 +191,20 @@ describe("the rise margin: one event in a window of about 1,000 merges cannot tr
     expect(b.reasons.join(" ")).toContain("within the margin of 1");
   });
 
+  test("M-8 a one-event rise reads one event whatever float division does: 15/22 to 16/22", () => {
+    // (15/22)*22 is 15.000000000000002 in floating point, so a float rise reads 1.0000000000000018.
+    expect(readBreaker(counted([15, 22], [16, 22])).state).toBe("CLOSED");
+    expect(readBreaker(counted([15, 22], [17, 22])).state).toBe("OPEN");
+  });
+
+  test("M-9 both rates inside the margin read CLOSED and the reason names both", () => {
+    const a = counted([0, 809], [1, 1161]);
+    const b = counted([0, 809], [1, 1161], "revert");
+    const both = readBreaker({ ...a, verdict: "TRIPPED", revert: b.revert });
+    expect(both.state).toBe("CLOSED");
+    expect(both.reasons).toHaveLength(2);
+  });
+
   test("M-7 one rate past the margin opens it while the other is inside it, and the reason keeps both", () => {
     const g = counted([0, 809], [2, 1161]);
     const inside = counted([0, 809], [1, 1161], "revert");

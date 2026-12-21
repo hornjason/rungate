@@ -78,33 +78,37 @@ export interface BreakerReading {
  */
 export const BREAKER_RISE_MARGIN_EVENTS = 1;
 
-type RateSide = { rate: number | null; merges: number | null };
-type RateHalf = { trend: string; previous?: RateSide; current?: RateSide };
+type WindowCounts = { events: number | undefined; merges: number | null | undefined };
 
 /**
- * The events a ROSE trend added beyond the previous window's rate, or `null`
- * when the counts that would say so were not read: a margin nobody can justify
- * from numbers is not granted, so a rise with no counts opens the breaker as it
- * did before the margin.
+ * The events a ROSE trend added beyond the previous window's rate, as an exact
+ * fraction `excess / prevMerges` (integers only, so a one-event rise can never
+ * read 1.0000000000000002), or `null` when the counts that would say so were
+ * not read: a margin nobody can justify from numbers is not granted, so a rise
+ * with no counts opens the breaker as it did before the margin.
  */
-function riseInEvents(half: RateHalf, currentEvents: number | undefined): number | null {
-  const { previous, current } = half;
-  if (previous?.rate == null || current?.merges == null || currentEvents === undefined) return null;
-  return currentEvents - previous.rate * current.merges;
+function riseInEvents(previous: WindowCounts, current: WindowCounts): { excess: number; over: number } | null {
+  if (previous.events === undefined || current.events === undefined) return null;
+  if (!previous.merges || current.merges == null) return null;
+  return { excess: current.events * previous.merges - previous.events * current.merges, over: previous.merges };
 }
 
 export function readBreaker(guardrail: GuardrailReading): BreakerReading {
   const tripped: TrippedRate[] = [];
   const withinMargin: string[] = [];
-  const halves: Array<[TrippedRate, RateHalf, number | undefined]> = [
-    ["revert", guardrail.revert, guardrail.revert.current?.reverts?.length],
-    ["incident", guardrail.incident, guardrail.incident.current?.incidents?.length],
+  const counts = (w: { reverts?: unknown[]; incidents?: unknown[]; merges?: number | null } | undefined, key: "reverts" | "incidents"): WindowCounts => ({
+    events: w?.[key]?.length,
+    merges: w?.merges,
+  });
+  const halves: Array<[TrippedRate, { trend: string }, WindowCounts, WindowCounts]> = [
+    ["revert", guardrail.revert, counts(guardrail.revert.previous, "reverts"), counts(guardrail.revert.current, "reverts")],
+    ["incident", guardrail.incident, counts(guardrail.incident.previous, "incidents"), counts(guardrail.incident.current, "incidents")],
   ];
-  for (const [name, half, events] of halves) {
+  for (const [name, half, previous, current] of halves) {
     if (half.trend !== "ROSE") continue;
-    const rise = riseInEvents(half, events);
-    if (rise !== null && rise <= BREAKER_RISE_MARGIN_EVENTS) {
-      const shown = Math.round(rise * 100) / 100;
+    const rise = riseInEvents(previous, current);
+    if (rise !== null && rise.excess <= BREAKER_RISE_MARGIN_EVENTS * rise.over) {
+      const shown = Math.round((rise.excess / rise.over) * 100) / 100;
       withinMargin.push(
         `${name} rate rose by ${shown} event${shown === 1 ? "" : "s"}, within the margin of ${BREAKER_RISE_MARGIN_EVENTS}`,
       );
@@ -139,7 +143,7 @@ export function readBreaker(guardrail: GuardrailReading): BreakerReading {
       tripped,
       reasons: [
         `${unread.length > 0 ? unread.join(" and ") + " rate" : "guardrail"} UNMEASURED: ` +
-          "nothing rose that could be read, and nothing is tightened on a rate nobody read",
+          "no rise past the margin could be read, and nothing is tightened on a rate nobody read",
         ...withinMargin,
         ...guardrail.unmeasuredReasons,
       ],
