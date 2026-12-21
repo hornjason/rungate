@@ -190,6 +190,9 @@ export function step4(c: Ctx): void {
   const isFinal = !version.includes("-rc.");
   const census = sh("bun", ["scripts/census-routing.ts"], wt);
   if (census.status !== 0) throw new Refused(`\`bun scripts/census-routing.ts\` exited ${census.status}${census.stderr ? `: ${census.stderr.trim()}` : ""}: no census, no tag`);
+  // census-routing exits 0 with `census-routing: UNMEASURED — ...` on stderr when its emitter decision left a node unread: the routed subset is then short, never a clean census
+  const unmeasured = (census.stderr ?? "").split("\n").filter((l) => l.includes("census-routing: UNMEASURED"));
+  if (unmeasured.length > 0) throw new Refused(`census-routing could not read part of the diff, so its test line may be short:\n${unmeasured.join("\n")}\nnot a clean census, no tag`);
   const line = census.stdout.split("\n").map((l) => l.trim()).filter((l) => /^bun test\s+\S/.test(l)).pop();
   if (!line) throw new Refused("census-routing printed no `bun test <files>` line, so nothing was run: no census, no tag");
   const dir = mkdtempSync(join(tmpdir(), "release-census-"));

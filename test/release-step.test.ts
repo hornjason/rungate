@@ -376,6 +376,7 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
       join(f.wt, "scripts/census-routing.ts"),
       `if (process.env.NO_LINE) { console.error("census-routing: no census test is reachable"); process.exit(0); }\n` +
         `console.error("census-routing: note on stderr");\n` +
+        `if (process.env.CENSUS_UNMEASURED) console.error("census-routing: UNMEASURED — lib/x.ts could not be read");\n` +
         `console.log(process.env.CENSUS_LINE ?? "bun test --timeout 20000 test/distribution-standing.test.ts test/project-state-currency.test.ts");\n`,
     );
     write(
@@ -401,6 +402,15 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
   const args = (v: string) => ["4", "--version", v];
   /** What the command refused with: the census's own bun output is echoed first, and names cases too. */
   const refusal = (r: { err: string }): string => r.err.slice(Math.max(0, r.err.indexOf("UNMEASURED:")));
+
+  test("census-routing's own UNMEASURED line (exit 0, short routed subset) is a refusal, never a clean census", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_UNMEASURED: "1" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("census-routing: UNMEASURED — lib/x.ts could not be read");
+    expect(r.err).toContain("no tag");
+  });
 
   test("only the 2 expected distribution-standing cases red and the currency read green: exits 0 and says what it accepted", () => {
     const f = fixture();

@@ -98,13 +98,13 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
   const flat = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
 
   test("step 4's currency paragraph names the DA entry's merge commit as the resumed cut's BASE (#4999)", () => {
+    // #5045: the instruction moved into the command's refusal text (scripts/release-step.ts SHORT_TEXT); the guide points at it.
     const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
-    expect(step4).toContain("If currency reads SHORT, ask the helm for the DA session entry.");
-    expect(step4).toContain(
-      "Once it merges, the cut's base is that entry's merge commit, not main's tip, so a later merge can't turn the rehearsal red: " +
-        "set `CUT_BASE=<the entry's merge commit>` and restart at step 2.",
-    );
-    expect(step4.indexOf("stops before 4b")).toBeLessThan(step4.indexOf("If currency reads SHORT"));
+    expect(step4).toContain("post `Blocked:` on the release issue naming the DA session entry, stop before 4b, and restart at step 2 with `CUT_BASE` set to that entry's merge commit");
+    const src = flat(readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8"));
+    expect(src).toContain("Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b.");
+    expect(src).toContain("the cut's base is the entry's merge commit, not main's tip");
+    expect(src).toContain("set `CUT_BASE=<the entry's merge commit>` and restart at step 2.");
   });
 
   test("step 2 branches a candidate off origin/main unless step 4 named a DA entry's merge commit as CUT_BASE (#4999)", () => {
@@ -168,8 +168,8 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
   });
 
   test("a lane worker restarting a stopped candidate cut names a new BRANCH, the old one exists (#4999)", () => {
-    const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
-    expect(step4).toContain("a lane worker sets a new BRANCH name");
+    const src = flat(readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8"));
+    expect(src).toContain("a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name");
   });
 
   test("step 3 tells a final to leave no occurrence of the candidate's version", () => {
