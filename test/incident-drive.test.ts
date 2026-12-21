@@ -20,6 +20,7 @@ import { trusting } from "./helpers/incident-case-records";
 import {
   DRIVE_REFUSAL_EXIT,
   FORGE_ERRORS_TOLERATED,
+  GATE_WORKFLOW_PATH,
   OVERLAY_PATHS,
   TOKEN_ENV,
   countLines,
@@ -29,7 +30,7 @@ import {
   stageCase,
   type Forge,
 } from "../evals/incident-cases/drive";
-import { scoreIncidentCases } from "../evals/incident-cases/score";
+import { compareToBaseline, scoreIncidentCases } from "../evals/incident-cases/score";
 import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
 import { closureText } from "./helpers/ai-review-scaffold-modules";
 
@@ -95,7 +96,7 @@ const row = (over: Partial<IncidentCase> = {}): IncidentCase => ({
  * and the case set that names the incident. The parent carries an older case
  * set and the eval workflow, so dropping them is observable.
  */
-function history(rows: IncidentCase[] = [row()]) {
+function history(rows: IncidentCase[] = [row()], withSecond = false) {
   const root = tmp();
   git(root, "init", "-q");
   const parent = commit(root, {
@@ -112,6 +113,16 @@ function history(rows: IncidentCase[] = [row()]) {
     { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry", "lib/blank.ts": "\n\ncode\n\n\n", " helper.ts": "h\n" },
     ["lib/gone.ts"],
   );
+  // CRC-M4: a second causing pull request, `merge2` on top of `parent2`, which
+  // `rows` can name as CAUSE2. Absent unless asked for, so every other case sees
+  // the history it always did.
+  const second = withSecond
+    ? (() => {
+        const parent2 = commit(root, { "lib/c.ts": "c1\nc2\n" });
+        const merge2 = commit(root, { "lib/c.ts": "c1\nc2 changed\nc3\n" });
+        return { parent2, merge2 };
+      })()
+    : null;
   const written = commit(root, {
     "REVIEW.md": "new conventions\n",
     ".github/workflows/ai-review.yml": "name: new reviewer\n",
@@ -120,7 +131,7 @@ function history(rows: IncidentCase[] = [row()]) {
   const tip = commit(root, {
     "evals/incident-cases/confirmations.json": JSON.stringify({ confirmations: rows.filter(r => r.confirmedBy !== null).map(r => ({ causedBy: r.causedBy, fixedBy: r.fixedBy, confirmedBy: r.confirmedBy, incident: r.incident, where: r.where, fixKind: r.fixKind, commit: written, authorLogin: r.confirmedBy, committerLogin: "web-flow", verified: true, reason: "valid" })) }),
   });
-  return { root, parent, merge, tip };
+  return { root, parent, merge, tip, second };
 }
 
 const show = (root: string, rev: string, path: string) => git(root, "show", `${rev}:${path}`);
@@ -661,5 +672,138 @@ describe("the workflow", () => {
     expect(doc.concurrency["cancel-in-progress"]).toBe(true);
     expect(doc.concurrency.group).toContain("github.ref");
     expect(job.if).toContain("startsWith(github.head_ref, 'measurement/')");
+  });
+});
+
+// ── CRC-M4 ───────────────────────────────────────────────────────────────
+
+const CAUSE2 = 5151;
+const row2 = (): IncidentCase => row({ causedBy: CAUSE2, fixedBy: 5152, where: ["lib/c.ts"], incident: "the second incident" });
+
+/** The reviewer's own settings, as one workflow text a change can edit in three places. */
+const reviewerYml = (model: string, tools: string, prompt: string) =>
+  [
+    "name: ai-review",
+    "jobs:",
+    "  review:",
+    "    steps:",
+    "      - id: ai-review-prompt",
+    `        run: echo "prompt=${prompt}" >> "$GITHUB_OUTPUT"`,
+    "      - id: ai-review-action",
+    "        uses: anthropics/claude-code-action@x # v1",
+    "        with:",
+    `          claude_args: --model ${model} --allowedTools ${tools}`,
+    "          prompt: ${{ steps.ai-review-prompt.outputs.prompt }}",
+    "",
+  ].join("\n");
+
+const RELOADED = {
+  reader: { files: {}, gate: null, match: "UNMEASURED" as const, why: "not compared in this case" },
+  date: "2026-12-21",
+};
+const scoreOver = (rows: IncidentCase[], findings: string, reviewer = "rev-x") =>
+  scoreIncidentCases({
+    set: trusting(JSON.stringify({ cases: rows })),
+    reviewer,
+    payload: n => (existsSync(join(findings, `${n}.json`)) ? readFileSync(join(findings, `${n}.json`), "utf-8") : null),
+    ...RELOADED,
+  });
+
+describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescored against the whole set", () => {
+  const rows = () => [row(), row2()];
+
+  /** A history whose tip changes the parent's model, tools and prompt, and the scheduled run over it. */
+  async function afterTheChangeMerges(forgeOver: (h: ReturnType<typeof history>, pushed: Map<string, string>) => Partial<Forge> = () => ({})) {
+    const h = history(rows(), true);
+    const before = commit(h.root, { ".github/workflows/ai-review.yml": reviewerYml("model-a", "Read,Grep", "prompt-a") });
+    const tip = commit(h.root, { ".github/workflows/ai-review.yml": reviewerYml("model-b", "Read,Grep,Glob", "prompt-b") });
+    const pushed = new Map<string, string>();
+    const rec = recordingForge(h, {
+      causingPull: async n =>
+        n === CAUSE
+          ? { headSha: h.merge, baseSha: h.parent, title: CAUSE_TITLE, body: CAUSE_BODY }
+          : n === CAUSE2
+            ? { headSha: h.second!.merge2, baseSha: h.second!.parent2, title: "Second cause", body: "second body" }
+            : { why: `#${n} is not merged` },
+      push: async (sha, branch) => void pushed.set(branch, sha),
+      ledgerComments: async () => [{ id: 1, body: ledger([blocking], "a".repeat(40)), login: "github-actions[bot]", type: "Bot" }],
+      ...forgeOver(h, pushed),
+    });
+    // The scheduled run's arguments (reviewer-eval.yml): the default branch is
+    // the tip itself, and no `--unchanged-from`.
+    const r = await run(h, rec.forge, { reviewerRef: tip, defaultRef: tip, reviewer: "rev-x" });
+    return { h, before, tip, rec, pushed, r };
+  }
+
+  test("the files: every reviewer step names its model and tools and takes a prompt, in the file the eval overlays and watches", () => {
+    const text = readFileSync(join(REPO, ".github/workflows/ai-review.yml"), "utf-8");
+    const doc = Bun.YAML.parse(text) as any;
+    const steps = Object.values(doc.jobs).flatMap((j: any) => j.steps as any[]);
+    const ids = new Set(steps.map(s => s.id).filter(Boolean));
+    const actions = steps.filter(s => typeof s.uses === "string" && s.uses.startsWith("anthropics/claude-code-action@"));
+    expect(actions.length).toBeGreaterThan(0);
+    for (const s of actions) {
+      expect(String(s.with.claude_args)).toMatch(/--model \S+/);
+      expect(String(s.with.claude_args)).toMatch(/--allowedTools \S+/);
+      // A prompt is a step's output of this same file, or written inline in it.
+      const prompt = String(s.with.prompt);
+      const from = prompt.match(/steps\.([\w-]+)\.outputs\.prompt/);
+      if (from) expect(ids.has(from[1]!)).toBe(true);
+      else expect(prompt.trim().length).toBeGreaterThan(0);
+    }
+    expect(GATE_WORKFLOW_PATH).toBe(".github/workflows/ai-review.yml");
+    expect(OVERLAY_PATHS).toContain(GATE_WORKFLOW_PATH);
+    const evalDoc = Bun.YAML.parse(readFileSync(join(REPO, ".github/workflows/reviewer-eval.yml"), "utf-8")) as any;
+    expect(evalDoc.on.pull_request.paths).toContain(GATE_WORKFLOW_PATH);
+  });
+
+  test("after the change merges: the scheduled run measures every confirmed row under the new reviewer, and the reading is MEASURED over both", async () => {
+    const { h, before, tip, rec, pushed, r } = await afterTheChangeMerges();
+    // The change is real: the three things CRC-M4 names differ between the parent and the tip.
+    const diff = git(h.root, "diff", before, tip, "--", ".github/workflows/ai-review.yml");
+    for (const what of ["--model model-", "--allowedTools Read", "prompt=prompt-"]) {
+      expect(diff).toMatch(new RegExp(`^-.*${what}`, "m"));
+      expect(diff).toMatch(new RegExp(`^\\+.*${what}`, "m"));
+    }
+    // One measurement per confirmed row, and both trees of each carry the tip's reviewer.
+    expect(opens(rec.calls).length).toBe(2);
+    expect([...pushed.keys()].sort()).toEqual(["measurement/t1-c1-base", "measurement/t1-c1-head", "measurement/t1-c2-base", "measurement/t1-c2-head"]);
+    for (const sha of pushed.values()) expect(show(h.root, sha, ".github/workflows/ai-review.yml")).toBe(show(h.root, tip, ".github/workflows/ai-review.yml"));
+    const scored = scoreOver(rows(), r.findings);
+    expect(scored.reading).toBe("MEASURED");
+    expect(scored.scored).toBe(2);
+    expect(scored.cases.map(c => c.causedBy).sort()).toEqual([CAUSE, CAUSE2]);
+  });
+
+  test("the whole set: a row with no payload makes the reading UNMEASURED and names the row", async () => {
+    const { r } = await afterTheChangeMerges();
+    rmSync(join(r.findings, `${CAUSE2}.json`));
+    const scored = scoreOver(rows(), r.findings);
+    expect(scored.reading).toBe("UNMEASURED");
+    expect(scored.score).toBeNull();
+    expect(scored.why.join(" ")).toContain(`#${CAUSE2}`);
+    expect(scored.cases.find(c => c.causedBy === CAUSE)?.verdict).not.toBe("UNMEASURED");
+  });
+
+  test("against the baseline: a daily run resolves to drift mode against HEAD, and reads HELD or DRIFT, never UNMEASURED", async () => {
+    const doc = Bun.YAML.parse(readFileSync(join(REPO, ".github/workflows/reviewer-eval.yml"), "utf-8")) as any;
+    const score = (Object.values(doc.jobs)[0] as any).steps.find((s: any) => typeof s.run === "string" && s.run.includes("score.ts"));
+    // The expression in env: is `event == 'pull_request' && A || B`; a non-pull-request event is B.
+    const resolve = (expr: string) => expr.match(/&&\s*(.+?)\s*\|\|\s*(.+?)\s*\}\}$/)!;
+    const mode = resolve(score.env.MODE);
+    const ref = resolve(score.env.BASELINE_REF);
+    expect(mode[2]).toBe("'drift'");
+    expect(ref[2]).toBe("'HEAD'");
+    expect(score.run).toContain('--mode "$MODE"');
+    expect(score.run).toContain('--baseline-ref "$BASELINE_REF"');
+
+    const { r } = await afterTheChangeMerges();
+    const now = scoreOver(rows(), r.findings);
+    const baseline = { state: "READ" as const, reading: { ...now } };
+    expect(now.reading).toBe("MEASURED");
+    expect(compareToBaseline(now, baseline, "drift").verdict).toBe("HELD");
+    // A reviewer that catches less than its baseline reads DRIFT.
+    const worse = { ...now, caught: 0, score: 0, cases: now.cases.map(c => ({ ...c, verdict: "MISSED" as const })) };
+    expect(compareToBaseline(worse, baseline, "drift").verdict).toBe("DRIFT");
   });
 });
