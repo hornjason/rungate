@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5059-nuc-w461",
+      "paths": [
+        "scripts/board-flow.ts",
+        "scripts/work-status.ts",
+        "scripts/board-walkthrough.ts",
+        "test/board-flow.test.ts"
+      ],
+      "issue": 5059
+    }
+  ]
+}
