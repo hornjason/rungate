@@ -154,6 +154,18 @@ function xmlText(s: string): string {
   return s.replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
 }
 
+/** bun's summary line ` N fail` or ` N error(s)`, read line by line (a character walk, no backtracking), or null when there is none. */
+function summaryCount(text: string, word: "fail" | "error"): number | null {
+  for (const raw of text.split("\n")) {
+    const l = raw.trim();
+    const sp = l.indexOf(" ");
+    if (sp < 1 || !/^\d+$/.test(l.slice(0, sp))) continue;
+    const rest = l.slice(sp + 1);
+    if (rest === word || rest === `${word}s`) return Number(l.slice(0, sp));
+  }
+  return null;
+}
+
 /** Every failing case in a bun JUnit report, or null when the report holds no case at all (empty, truncated or not a report). */
 function junitFailures(xml: string): { file: string; name: string }[] | null {
   if (!/<testsuites\b/.test(xml)) return null;
@@ -162,8 +174,7 @@ function junitFailures(xml: string): { file: string; name: string }[] | null {
   for (const m of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
     cases++;
     if (!/<(failure|error)\b/.test(m[2] ?? "")) continue;
-    const attr = (n: string) => xmlText(new RegExp(`\\b${n}="([^"]*)"`).exec(m[1])?.[1] ?? "");
-    failed.push({ file: attr("file"), name: attr("name") });
+    failed.push({ file: xmlText(/\bfile="([^"]*)"/.exec(m[1])?.[1] ?? ""), name: xmlText(/\bname="([^"]*)"/.exec(m[1])?.[1] ?? "") });
   }
   return cases === 0 ? null : failed;
 }
@@ -204,9 +215,9 @@ export function step4(c: Ctx): void {
       throw new Refused(`the census fails ${others.length} case(s) the guide does not expect: stop and fix them before tagging:\n${others.map((f) => `  ${f.file}: ${f.name}`).join("\n")}${isFinal ? "" : `\n(only a final's census may fail ${CURRENCY_FILE}'s "${CURRENCY_RED.name}")`}`);
     }
     // a file that fails to load is an error outside any case: bun counts it in its summary, never in the report
-    const errors = Number(/^\s*(\d+) errors?\s*$/m.exec(said)?.[1] ?? 0);
+    const errors = summaryCount(said, "error") ?? 0;
     if (errors > 0) throw new Refused(`\`${line}\` reports ${errors} error(s) outside any test case (a file that did not load): not a clean census, no tag`);
-    const count = Number(/^\s*(\d+) fail\s*$/m.exec(said)?.[1] ?? failed.length);
+    const count = summaryCount(said, "fail") ?? failed.length;
     if (count !== failed.length) throw new Refused(`bun counted ${count} failing case(s) and the report names ${failed.length}: the report is not the run, no tag`);
     if ((ran.status ?? 1) !== 0 && failed.length === 0) throw new Refused(`\`${line}\` exited ${ran.status ?? "by signal"} with no failing case in its report: not a clean census, no tag`);
     const accepted = failed.map((f) => `${f.file}: ${f.name}`);
