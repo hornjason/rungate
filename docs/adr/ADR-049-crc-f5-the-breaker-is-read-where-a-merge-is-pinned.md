@@ -23,7 +23,7 @@ deleting the call.
 
 | Fact | Reading | How it was read |
 |---|---|---|
-| The decision exists and is tested | `readBreaker` returns OPEN with a floor of one person when one measured rate rose, two when both did; `tightenApproval` never lowers a count | `lib/review-circuit-breaker.ts`; `test/review-circuit-breaker.test.ts` (#3142, #4005) |
+| The decision exists and is tested | `readBreaker` returns OPEN with a floor of one person when one measured rate rose by more than the one-event margin (Amendment A1, decision 6), two when both did; a rise within the margin reads CLOSED; `tightenApproval` never lowers a count | `lib/review-circuit-breaker.ts`; `test/review-circuit-breaker.test.ts` (#3142, #4005) |
 | Nothing calls it | `readBreaker`, `tightenApproval` and `classifyChange` are referenced from `lib/` and `test/` only | `grep -rln "classifyChange\|readBreaker\|tightenApproval" .` on `eac9d6a3`, 2026-12-07 |
 | The second-reviewer half is dropped | Jason, #3125 "You confirm, drop F5 half", recorded by #3986: no second person works this project, so nothing waits for one | `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`, the CRC-F5 note |
 | One human approver exists | `.github/CODEOWNERS` makes Jason the required reviewer for `docs/adr/` (#3369), and agent PRs are opened as `rungate-bot`, so his approving review on one is possible. The spec records the other side: one account with `enforce_admins: true` makes a *required* review a deadlock for a change Jason authors himself (CRC-E8's placement), which is why this guard is a script he can waive with `--accept-unreviewed`, not branch protection | `.github/CODEOWNERS`; `specs/CODE-REVIEW-CONVERGENCE-SPEC.md`, CRC-E8's placement |
