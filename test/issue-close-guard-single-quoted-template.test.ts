@@ -18,6 +18,7 @@ describe("#5088: a single-quoted backtick pair holding ${...} with ?? and \"\" i
     "sed -i '' 's|P = `${a ?? \"\"}`;|Q|' test/x.ts",
     "echo '`${a ?? \"\"}`'",
     "echo '${a ?? \"\"}'",
+    "xargs ${a ?? \"x\"}",
     "echo '`a ?? b`'",
     "sed -i '' 's|P = `${a \"\"}`;|Q|' test/x.ts",
     "sed -i '' 's|P = `${a ?? \"\"}`;|Q|' test/x.ts; perl -e 'print 1'",
@@ -34,6 +35,8 @@ describe("#5088: a runner of quoted text still reads a single-quoted backtick as
     "perl -e 'system(\"gh issue close `echo 5`\")'",
     "python3 -c 'import os; os.system(\"gh issue close ${n} -R a/b\")'",
     "bash -c 'gh issue close `${a ?? \"\"}` -R a/b'",
+    "bash -c 'gh issue close ${a ?? \"x\"}'",
+    "echo \"gh issue close 5\" | xargs ${a ?? \"sh\"} -c",
   ])("%s", line => {
     expect(read(line)).toBe("ambiguous");
   });
