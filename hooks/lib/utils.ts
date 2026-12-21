@@ -929,6 +929,12 @@ function arithmeticSubstitutions(text: string): string[] | null {
  * part of its words. Everything after the head is still read word for word.
  */
 function headCommands(words: ShellWord[]): ShellWord[][] {
+  // #5075: a subshell's own bare `(` and `)` (`( h=$(date) )`) are not the command either: the assignment inside it leads.
+  if (words.length > 1 && !words[0].quoted && words[0].text === "(" && ASSIGNMENT.test(words[1].text)) {
+    let e = words.length;
+    while (e > 2 && !words[e - 1].quoted && words[e - 1].text === ")") e--;
+    return headCommands(words.slice(1, e));
+  }
   // Each leading assignment's own substitution body is a command too, read as
   // one: `A=$(gh issue $V 23)` runs gh. Only an unquoted `$(` opens one.
   const bodies: ShellWord[][] = [];
@@ -2611,6 +2617,48 @@ function withoutSingleQuoted(command: string): string {
   return quote === "" ? out : command;
 }
 
+/** `text` with each balanced `$( )` replaced by `$x`, so a `;` or `|` inside one splits nothing. */
+function maskSubstitutions(text: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf("$(", from);
+    const end = at < 0 ? -1 : closingParen(text, at + 1);
+    if (end < 0) return out + text.slice(from);
+    out += text.slice(from, at) + "$x";
+    from = end + 1;
+  }
+}
+
+/**
+ * #5075: the name a `$(` at the end of `lead` assigns, when the substitution is the value of an assignment
+ * word and nothing else runs with it; undefined otherwise. Read as words, as `idleReadLine` reads them, so each
+ * way a line leads into an assignment (a keyword, a group opener, a case arm, an earlier quoted or second
+ * assignment) is read once. `lead` is the text before the `$(`, `tail` the text after its `)`.
+ * The lead's last simple command is leading `SHELL_KEYWORDS` and bare `(`, then assignments, the last `NAME=`
+ * or `NAME="`; the tail's, up to the end of that command, is assignments or a bare `)`.
+ */
+function idleAssignmentName(lead: string, tail: string): string | undefined {
+  // A `"` last in the lead opens the value: take it off, then the `h=` before it must be an unquoted word.
+  const valueQuoted = lead.endsWith('"');
+  const stripped = maskSubstitutions(valueQuoted ? lead.slice(0, -1) : lead);
+  if (!stripped.endsWith("=")) return undefined;
+  const words = (tokenizeShell(stripped, true) ?? []).at(-1);
+  if (!words) return undefined;
+  let k = 0;
+  while (k < words.length && !words[k].quoted && (SHELL_KEYWORDS.has(words[k].text) || words[k].text === "(")) k++;
+  const assigns = words.slice(k);
+  const last = assigns.at(-1);
+  const name = last && !last.quoted ? last.text.match(/^([A-Za-z_][A-Za-z0-9_]*)=$/)?.[1] : undefined;
+  if (!name || !assigns.every(w => ASSIGNMENT.test(w.text) && !EFFECTIVE_VARS.test(w.text.split("=")[0]))) return undefined;
+  // The closing quote, if any, ends the value, and the word ends with it.
+  const rest = tail.match(valueQuoted ? /^"(?=[\s;|&)]|$)/ : /^(?=[\s;|&)]|$)/);
+  if (!rest) return undefined;
+  const next = (tokenizeShell("X " + maskSubstitutions(tail.slice(rest[0].length)), true) ?? [])[0]?.slice(1) ?? [];
+  const tailOk = next.every(w => !w.quoted && w.text === ")" || ASSIGNMENT.test(w.text) && !EFFECTIVE_VARS.test(w.text.split("=")[0]));
+  return tailOk ? name : undefined;
+}
+
 function onlyIdleAssignments(command: string): boolean {
   if (/`|\$\{/.test(withoutSingleQuoted(command))) return false;
   command = withoutArithmetic(command);
@@ -2621,29 +2669,14 @@ function onlyIdleAssignments(command: string): boolean {
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
     // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
     // runs what the substitution printed, with or without arguments.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
-    let depth = 0;
-    let end = -1;
+    // #5075: a leading shell keyword, or a brace before an assignment, is no command head: the command after it is read, so `then $h` and `{ $h; }` still refuse.
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).map(words => { let g = 0; while (g < words.length - 1 && !words[g].quoted && SHELL_KEYWORDS.has(words[g].text) && (words[g].text !== "{" || ASSIGNMENT.test(words[g + 1].text))) g++; return words.slice(g); }).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
     // Quote-aware: a paren in quotes or after a backslash is text, so it
     // neither ends the body early nor keeps it open.
-    let quote = "";
-    for (let i = at + 1; i < command.length; i++) {
-      const ch = command[i];
-      if (quote === "'") { if (ch === "'") quote = ""; continue; }
-      if (ch === "\\") { i++; continue; }
-      if (quote === '"') { if (ch === '"') quote = ""; continue; }
-      if (ch === "'" || ch === '"') quote = ch;
-      else if (ch === "(") depth++;
-      else if (ch === ")" && --depth === 0) { end = i; break; }
-    }
+    const end = closingParen(command, at + 1);
     if (end < 0) return false;
-    const lead = command.slice(0, at);
-    const before = lead.slice(Math.max(...[";", "|", "&", "\n"].map(s => lead.lastIndexOf(s))) + 1);
-    const after = command.slice(end + 1).match(/^[^;|&\n]*/)?.[0] ?? "";
-    // #5053: right after a loop body's `do` (or an `if`'s `then`/`else`) no `;` precedes the
-    // assignment, so the keyword is part of the lead; it is the same assignment on its own.
-    const name = before.match(/^\s*(?:(?:do|then|else)\s+)?([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
-    if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
+    const name = idleAssignmentName(command.slice(0, at), command.slice(end + 1));
+    if (!name || EFFECTIVE_VARS.test(name)) return false;
     const inner = command.slice(at + 2, end);
     if (CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) return false;
     if (!onlyReadCommands(inner)) return false;
