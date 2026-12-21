@@ -9,10 +9,10 @@
  *  - `Hold: <reason>` labels the issue `helm-hold` and moves its card to Backlog;
  *  - `Unhold: <reason, optional>` removes the label, and the label event
  *    re-runs `board-ready.yml`'s top-up, which decides whether it goes back.
- *    It also removes every other `board.holdLabels` label whose latest
- *    `labeled` event was written by the owner or the pipeline account (a hold
- *    placed before `helm-hold`, such as `board-reading`), but never `needs-run`
- *    (#5116).
+ *    It also removes `board.holdLabels[0]`, the label `lane.ts hold` once wrote,
+ *    when that is not `helm-hold` and its latest `labeled` event was written by
+ *    the owner or the pipeline account (such as `board-reading`), never
+ *    `needs-run` and no other label (#5116).
  *
  * Only the pipeline account or the repository owner may post one: anyone can
  * comment on a public issue, and a hold nobody authorised is a way to keep
@@ -152,13 +152,15 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
   const unholdWrote: string[] = [];
   try {
     if (comment.kind === "unhold") {
-      // Every other hold label the pipeline account or the owner placed goes too (#5116); a
-      // `needs-run`, a label of any other writer and one `board.holdLabels` does not name stay.
+      // `lane.ts hold` once wrote the first `board.holdLabels` entry, so that one label goes with
+      // `helm-hold` when the owner or the pipeline account placed it (#5116, ruling issuecomment-7922008654).
+      // No other hold label goes: on another repository it can be a human wait label.
       const placed = (target.extras ?? []).filter(
         e =>
           !sameLogin(e.name, HOLD_LABEL) &&
           !sameLogin(e.name, NEEDS_RUN_LABEL) &&
-          input.holdLabels.some(l => sameLogin(l, e.name)) &&
+          input.holdLabels.length > 0 &&
+          sameLogin(input.holdLabels[0]!, e.name) &&
           e.placedBy !== null &&
           holdAuthorised(e.placedBy, input.owner, input.pipelineAccount),
       );

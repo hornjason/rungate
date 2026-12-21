@@ -230,6 +230,22 @@ describe("#5116: `Unhold:` also takes off the other hold labels a hold placed", 
     expect(calls).toEqual(["read #3125", "label off"]);
   });
 
+  test("only board.holdLabels[0] goes with helm-hold: an owner-placed ready-for-human and needs-info stay (aCC list)", async () => {
+    const ACC = [HOLD_LABEL, "ready-for-human", "needs-info"];
+    const { deps, calls } = fakeDeps({
+      labeled: true,
+      extras: [extra("ready-for-human", OWNER), extra("needs-info", OWNER)],
+    });
+    const out = await applyHold(input("Unhold: released", BOT, { holdLabels: ACC }), deps);
+    expect(out.status === "applied" && out.wrote).toEqual(["unlabeled helm-hold"]);
+    expect(calls).toEqual(["read #3125", "label off"]);
+    // Where [0] is another label, a later owner-placed entry still stays.
+    const rg = fakeDeps({ labeled: true, extras: [extra("board-reading", BOT), extra("ready-for-human", OWNER)] });
+    const out2 = await applyHold(input("Unhold: released", BOT, { holdLabels: ["board-reading", HOLD_LABEL, "ready-for-human"] }), rg.deps);
+    expect(out2.status === "applied" && out2.wrote).toEqual(["unlabeled helm-hold", "unlabeled board-reading"]);
+    expect(rg.calls).toEqual(["read #3125", "label off", "clear board-reading"]);
+  });
+
   test("a hold never touches the other labels", async () => {
     const { deps, calls } = fakeDeps({ extras: [extra("board-reading", BOT)] });
     await applyHold(input("Hold: waiting"), deps);
