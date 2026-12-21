@@ -1136,7 +1136,8 @@ export const PROTECT_WRITE_NOTE =
   "existing rule it keeps the other required checks and settings, or refuses to rewrite one with required reviews or " +
   "push restrictions. Two costs follow: once ai-review-answered is required, a push to the branch by a non-admin is " +
   "refused (GH006), and on a repository with Actions off no pull request can merge, because the status never reports. " +
-  "To undo it, delete the rule (Settings → Branches, or `gh api -X DELETE repos/{owner}/{repo}/branches/{branch}/protection`).";
+  "To undo it: a rule the command made is deleted (Settings → Branches, or `gh api -X DELETE repos/{owner}/{repo}/branches/{branch}/protection`); " +
+  "on a rule you already had, turn conversation resolution off and take ai-review-answered out of the required checks, and keep the rest.";
 
 /** One reading of whether a finding can be left undispositioned. */
 export interface DispositionReading {
