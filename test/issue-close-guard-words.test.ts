@@ -1414,6 +1414,7 @@ describe("#5071: a `|` in a case pattern list is a pattern separator, not a pipe
     ["a built command run from an arm with an alternation", `s=x; case "$s" in A|B) echo hi; $L;; esac`],
     ["a command substitution in a pattern", `s=x; case "$s" in $(printf 'gh issue c%se 5' los)|B) echo hi;; esac`],
     ["a glob-spelled shell as the head of an arm's later command", `s=x; case "$s" in A|B) echo hi; b?sh x;; esac`],
+    ["a glob-spelled shell after an esac with a redirect glued to it", `case x in a) echo;; esac>/dev/null; printf '%s' "$c" | b?sh`],
     ["a pipe after esac", `case "$s" in A|B) echo hi;; esac; printf '%s' "$c" | bash`],
   ])("runsBuiltText: %s still reads true", (_label, command) => {
     expect(runsBuiltText(command)).toBe(true);

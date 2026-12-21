@@ -250,7 +250,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
         // The first pattern list heads a command of its own, as every later one does after `;;`: a substitution in a pattern runs.
         commands.push([]);
       }
-      else if (!quoted && text === "esac" && cur.length === 1 && caseDepth > 0) { caseDepth--; patternPos = false; }
+      else if (!quoted && (text === "esac" || /^esac\d*[<>]/.test(text)) && cur.length === 1 && caseDepth > 0) { caseDepth--; patternPos = false; }
     }
     text = "";
     has = false;
