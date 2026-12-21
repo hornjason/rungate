@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/4544-nuc-w458",
+      "paths": [
+        "lib/diff-round-bar.ts",
+        "test/diff-round-bar.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 4544
+    }
+  ]
+}
