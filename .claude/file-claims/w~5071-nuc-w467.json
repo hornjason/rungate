@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5071-nuc-w467",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-words.test.ts"
+      ],
+      "issue": 5071
+    }
+  ]
+}
