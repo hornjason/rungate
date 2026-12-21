@@ -97,6 +97,8 @@ interface Run {
   calls: string[];
   /** The `--body` handed to `gh pr create`, or null when none was made. */
   prBody: string | null;
+  /** The env and directory of the handed-to `bunx … upgrade` call, or null when none was made. */
+  handoff: { env: Record<string, string | undefined>; cwd: string | undefined } | null;
   out: string[];
   code: number;
 }
@@ -118,12 +120,17 @@ interface Fakes {
   scaffoldExtra?: string[];
   /** Makes the changed-path read (`git diff-tree`) fail. */
   diffTreeError?: string;
+  /** The running package's version: the target when absent, null for one that could not be read (#5044). */
+  running?: string | null;
+  /** The exit code the handed-to `bunx rungate@<v> upgrade` run returns. */
+  handoffExit?: number;
 }
 
 async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
   const calls: string[] = [];
   const out: string[] = [];
   let prBody: string | null = null;
+  let handoff: Run["handoff"] = null;
   const exec: Exec = (cmd, args, opts) => {
     calls.push(`${cmd} ${args.join(" ")}`);
     if (cmd === "git") {
@@ -137,6 +144,11 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
         writeFileSync(join(root, "bun.lock"), `{ "packages": { "rungate": ["rungate@${v}"] } }\n`);
       }
       return { code: 0, stdout: "", stderr: "" };
+    }
+    if (cmd === "bunx" && args[1] === "upgrade") {
+      // The version's own upgrade (#5044): it runs from a clean directory, never the consumer's.
+      handoff = { env: opts?.env ?? {}, cwd: opts?.cwd };
+      return { code: f.handoffExit ?? 0, stdout: `handed-to run output for ${args[0]}\n`, stderr: "" };
     }
     if (cmd === "bunx") {
       // The published package runs from a clean directory, pointed at the checkout by path.
@@ -174,9 +186,11 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
       readRegistry: async () => f.registry ?? "served",
       env: f.env ?? { GH_TOKEN: "x" },
       out: l => out.push(l),
+      // Every existing case runs in place: the running version is the target unless a case says otherwise.
+      runningVersion: f.running === undefined ? version : f.running,
     },
   );
-  return { calls, out, code, prBody };
+  return { calls, out, code, prBody, handoff };
 }
 
 describe("rungate upgrade", () => {
@@ -220,6 +234,55 @@ describe("rungate upgrade", () => {
     // That version's scaffold, and no issue.
     expect(r.calls).toContain(`bunx rungate@0.8.54 scaffold ${c.root} --fix`);
     expect(r.calls.filter(x => /^gh issue/.test(x))).toEqual([]);
+  });
+
+  // #5044: a fix to `upgrade` reaches the next pin pull request, because the version being installed writes it.
+  describe("hand-off to the version it installs (#5044)", () => {
+    test("a running 0.8.50 with target 0.8.54 runs only bunx rungate@0.8.54 upgrade, touches nothing, and returns that run's exit code", async () => {
+      for (const exit of [0, 1, 2]) {
+        const r = await run(c.root, "0.8.54", { running: "0.8.50", handoffExit: exit });
+        expect(r.code).toBe(exit);
+        expect(r.calls).toEqual([`bunx rungate@0.8.54 upgrade 0.8.54 --project-root ${c.root} --registry http://registry.invalid`]);
+        expect(r.calls.filter(x => /^git (checkout|commit|push)|^gh pr/.test(x))).toEqual([]);
+        expect(r.handoff?.env.RUNGATE_UPGRADE_HANDED_TO).toBe("0.8.54");
+        expect(r.handoff?.env.BUN_CONFIG_REGISTRY).toBe("http://registry.invalid");
+        expect(r.handoff?.env.GH_TOKEN).toBe("x");
+        // A clean directory, so no bunfig.toml of the consumer's is read.
+        expect(r.handoff?.cwd).toBeDefined();
+        expect(r.handoff?.cwd).not.toBe(c.root);
+        expect(r.out.join("\n")).toContain("handed-to run output for rungate@0.8.54");
+        expect(sh(c.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
+        expect(sh(c.root, "status", "--porcelain")).toBe("");
+      }
+    });
+
+    test("--base main reaches the handed-to command", async () => {
+      const r = await run(c.root, "0.8.54", { running: "0.8.50", base: "main" });
+      expect(r.calls).toEqual([`bunx rungate@0.8.54 upgrade 0.8.54 --project-root ${c.root} --registry http://registry.invalid --base main`]);
+    });
+
+    test("RUNGATE_UPGRADE_HANDED_TO naming the target runs in place, so the handed-to run cannot hand off again", async () => {
+      const r = await run(c.root, "0.8.54", { running: "0.8.50", env: { GH_TOKEN: "x", RUNGATE_UPGRADE_HANDED_TO: "0.8.54" } });
+      expect(r.code).toBe(0);
+      expect(r.calls.filter(x => /^bunx rungate@\S+ upgrade/.test(x))).toEqual([]);
+      expect(r.calls).toContain(`bunx rungate@0.8.54 scaffold ${c.root} --fix`);
+      expect(r.handoff).toBeNull();
+    });
+
+    test("a running version that could not be read prints UNMEASURED and runs in place", async () => {
+      const r = await run(c.root, "0.8.54", { running: null });
+      expect(r.code).toBe(0);
+      expect(r.out.join("\n")).toContain("UNMEASURED — the running rungate's version could not be read, so this run is not handed to rungate@0.8.54");
+      expect(r.calls.filter(x => /^bunx rungate@\S+ upgrade/.test(x))).toEqual([]);
+      expect(r.calls).toContain(`bunx rungate@0.8.54 scaffold ${c.root} --fix`);
+    });
+
+    test("a version the registry does not serve is refused before any hand-off", async () => {
+      const r = await run(c.root, "9.9.9", { registry: "missing", running: "0.8.50" });
+      expect(r.code).toBe(EXIT_REFUSED);
+      expect(r.calls).toEqual([]);
+      expect(r.handoff).toBeNull();
+    });
   });
 
   test("SC-2855: a version the registry does not serve is refused and nothing is touched", async () => {
