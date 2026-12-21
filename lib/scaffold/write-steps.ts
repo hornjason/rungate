@@ -19,6 +19,7 @@ import { dirname, isAbsolute, join, relative, sep } from "path";
 import { ADR_TEMPLATE_PATH, processFiles, WORK_LOOP_COMMAND_PATH } from "./process-files";
 import { acceptGeneratedAdvice, decideRuleWrite } from "../rule-provenance";
 import { isHarnessItself } from "../harness-identity";
+import { localCalendarDay } from "../local-calendar-day";
 import { agentTestCommand, testCommandDecision } from "../test-command";
 import { configLocation, resolveConfig } from "../config-loader";
 
@@ -44,6 +45,7 @@ import {
   createGitHooks,
   deployHooksToConsumers,
   addPaiHarnessDevDep,
+  ensureModuleType,
   reportExternalAdoptionStep,
   reportInstructionSurfaceStep,
   runAuditSpecsFix,
@@ -226,8 +228,11 @@ export function runScaffoldWriteSteps(
   if (projectType === "workflow") {
     const workflowDef = `---
 doc-type: spec
-testable: no
+testable: false
+updated: ${localCalendarDay()}
 governs: workflow-definition
+criteria: none
+criteria-reason: a stub for the workflow's author to fill in; it states no requirements until then
 ---
 
 # Workflow Definition
@@ -272,6 +277,7 @@ What does this workflow produce?
   seedSuccessDoc(projectPath, actions);
   runAuditSpecsFix(projectPath, actions);
   addPaiHarnessDevDep(projectPath, actions);
+  if (projectType === "workflow") ensureModuleType(projectPath, actions);
   createClaudeMdBridge(projectPath, actions);
   // See STEPS_NOT_MINIMAL.
   if (isStepIncluded("createCiWorkflows", profile)) {
