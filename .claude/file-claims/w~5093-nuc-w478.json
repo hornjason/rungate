@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5093-nuc-w478",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        "test/scaffold-renovate-config.test.ts",
+        ".github/renovate.json"
+      ],
+      "issue": 5093
+    }
+  ]
+}

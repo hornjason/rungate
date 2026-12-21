@@ -64,6 +64,29 @@ export const RUNGATE_PACKAGE = "rungate";
 /** Every name Bun's pins go by, across the managers that read them. `oven/bun` is spelled with and without its registry. */
 export const BUN_GROUP_PACKAGES: readonly string[] = ["bun", "oven/bun", "docker.io/oven/bun", "bun-types", "@types/bun"];
 
+/**
+ * How many pull requests an automerging group may have open at once (#5093).
+ * Renovate's default `rebaseWhen: "auto"` rebases every open branch each time
+ * the base moves while automerge is on, and only one of them can merge per
+ * move, so on a repo that requires up-to-date branches the weekly batch reran
+ * its whole CI once per merge. With one open, one is rebased and the next
+ * opens when it merges. Set per rule (Renovate's `packageRules` and
+ * `lockFileMaintenance` both take `prConcurrentLimit`), not at the top level,
+ * so the rungate pin, majors and non-merging updates are not themselves held
+ * back from opening. The limit gates opening a branch, never updating one
+ * already open. `rebaseWhen` stays unset: `never` or `conflicted` strands an
+ * automerge branch behind a strict base forever.
+ *
+ * Two costs, read from Renovate's source (lib/workers/global/limits.ts,
+ * lib/workers/repository/process/limits.ts) on 2026-12-21: the count a
+ * limit is compared with is every open Renovate pull request in the
+ * repository, not only the rule's own, so an open rungate pin or an open
+ * non-merging update holds the automerging groups back until it merges; and
+ * a group held back opens only inside its schedule, so one that waits past
+ * the Monday window opens the following Monday.
+ */
+export const AUTOMERGE_PR_CONCURRENT_LIMIT = 1;
+
 export const BUN_GROUP_NAME = "bun";
 export const WEEKLY_GROUP_NAME = "weekly patch and minor updates";
 
@@ -101,6 +124,7 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
       matchUpdateTypes: ["minor", "patch"],
       groupName: WEEKLY_GROUP_NAME,
       automerge: true,
+      prConcurrentLimit: AUTOMERGE_PR_CONCURRENT_LIMIT,
     },
     {
       description: "Bun, in one pull request: .bun-version, engines.bun, the oven/bun image and Bun's type packages",
@@ -112,6 +136,7 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
       matchPackageNames: [...BUN_GROUP_PACKAGES],
       matchUpdateTypes: ["minor", "patch"],
       automerge: true,
+      prConcurrentLimit: AUTOMERGE_PR_CONCURRENT_LIMIT,
     },
     {
       description: "A release is not taken until it has stood for three days (the rungate pin's soak is its channel's age gate, ADR-050)",
@@ -154,6 +179,7 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
       enabled: true,
       schedule: RENOVATE_WEEKLY_SCHEDULE,
       automerge: true,
+      prConcurrentLimit: AUTOMERGE_PR_CONCURRENT_LIMIT,
     },
     gitIgnoredAuthors: [RUNGATE_UPGRADE_AUTHOR_EMAIL],
     packageRules,
