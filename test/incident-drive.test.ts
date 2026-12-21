@@ -746,6 +746,7 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
       expect(String(s.with.claude_args)).toMatch(/--model \S+/);
       expect(String(s.with.claude_args)).toMatch(/--allowedTools \S+/);
       // A prompt is a step's output of this same file, or written inline in it.
+      expect(typeof s.with.prompt).toBe("string");
       const prompt = String(s.with.prompt);
       const from = prompt.match(/steps\.([\w-]+)\.outputs\.prompt/);
       if (from) expect(ids.has(from[1]!)).toBe(true);
@@ -785,7 +786,7 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
     expect(scored.cases.find(c => c.causedBy === CAUSE)?.verdict).not.toBe("UNMEASURED");
   });
 
-  test("against the baseline: a daily run resolves to drift mode against HEAD, and reads HELD or DRIFT, never UNMEASURED", async () => {
+  test("against the baseline: a daily run resolves to drift mode against HEAD; a measured reading reads HELD or DRIFT, an unmeasured one UNMEASURED", async () => {
     const doc = Bun.YAML.parse(readFileSync(join(REPO, ".github/workflows/reviewer-eval.yml"), "utf-8")) as any;
     const score = (Object.values(doc.jobs)[0] as any).steps.find((s: any) => typeof s.run === "string" && s.run.includes("score.ts"));
     // The expression in env: is `event == 'pull_request' && A || B`; a non-pull-request event is B.
@@ -808,5 +809,7 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
     // A reviewer that catches less than its baseline reads DRIFT.
     const worse = { ...now, caught: 0, score: 0, cases: now.cases.map(c => ({ ...c, verdict: "MISSED" as const })) };
     expect(compareToBaseline(worse, baseline, "drift").verdict).toBe("DRIFT");
+    // An unmeasured daily reading is never HELD.
+    expect(compareToBaseline({ ...now, reading: "UNMEASURED" as const, score: null }, baseline, "drift").verdict).toBe("UNMEASURED");
   });
 });

@@ -219,8 +219,7 @@ gate's own rules.
 - **A changed `ai-review.yml`.** claude-code-action declines a run whose
   workflow file differs from the default branch's copy. So on a pull request
   that changes the reviewer's prompt, tools or model, nothing is opened and
-  the reading says why. That change is scored by the daily run after it
-  merges, where a fall reads DRIFT.
+  the reading says why. That change is scored by the daily run after it merges, where a fall below a baseline above 0 reads DRIFT; nothing reverts it for you.
 - **A `REVIEW.md` change.** This one is measured before it merges.
 - **A pull request whose reviewer files match its base.** Nothing is opened
   for it, because there is nothing new to measure.
@@ -244,7 +243,7 @@ reads the whole reading UNMEASURED. The causes:
 ## Where the set stands
 
 On 2026-12-21 the set holds one confirmed row (#2991, over `lib/board-init.ts`),
-and its first MEASURED reading is the committed `baseline.json`: 0 of 1 scored.
+and its first MEASURED reading is the committed `baseline.json`: 1 scored, 0 caught, so the daily run cannot read DRIFT until a baseline above 0 is committed.
 The baseline was scored at the gate pin `rungate@0.8.72-rc.0`, and `ai-review.yml`
 now pins `rungate@0.8.72`. In `change` mode the reader release must match, so
 while they differ a pull request touching the reviewer reads UNMEASURED; the
