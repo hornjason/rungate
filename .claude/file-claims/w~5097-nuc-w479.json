@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5097-nuc-w479",
+      "paths": [
+        ".claude/rungate/config.json"
+      ],
+      "issue": 5097
+    }
+  ]
+}
