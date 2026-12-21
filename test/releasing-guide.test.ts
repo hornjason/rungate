@@ -183,10 +183,10 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
   test("every step that uses the pair refuses to run when it is unset", () => {
     // A step may read the names only when it carries a `${BRANCH:?}` or
     // `${WT:?}`, so an unset pair stops it before it acts.
-    // Steps 4b, 5 and 6 read the pair inside scripts/release-step.ts (#5012), which
+    // Steps 4, 4b, 5 and 6 read the pair inside scripts/release-step.ts (#5012), which
     // refuses an unset BRANCH or WT before any git or gh call: test/release-step.test.ts.
     const steps = unguardedSteps(GUIDE);
-    expect(steps.guarded).toEqual(["2", "2b", "3", "4"]);
+    expect(steps.guarded).toEqual(["2", "2b", "3"]);
     expect(steps.unguarded).toEqual([]);
   });
 
@@ -348,9 +348,10 @@ describe("CLAUDE.md's DA-owned rule names the one release exception, and RELEASI
   });
 });
 
-describe("step 4 names the third case a final's laptop census can fail: project-state currency", () => {
+describe("step 4 is one command, and its note names what it accepts and refuses (#5045)", () => {
   const CASE = "no PR has landed since the last recorded session";
   const FILE = "test/project-state-currency.test.ts";
+  const STEP_SRC = readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8");
 
   function step4Text(guide: string): string {
     const lines = sequenceBlock(guide);
@@ -359,70 +360,50 @@ describe("step 4 names the third case a final's laptop census can fail: project-
     return lines.slice(start, end === -1 ? lines.length : end).join("\n");
   }
 
-  /** What is wrong with step 4's treatment of the currency case, or "" when it is named, explained, re-read and still a stop. */
-  function currencyViolation(guide: string): string {
-    const raw = step4Text(guide);
-    const flat = raw.replace(/#\s+/g, " ").replace(/\s+/g, " ");
+  /** What is wrong with step 4's note, or "" when it names the cases, the rehearsal's read and the refusals. The rules themselves live in `scripts/release-step.ts`, tested in test/release-step.test.ts. */
+  function noteViolation(guide: string): string {
+    const flat = step4Text(guide).replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+    if (!flat.includes("test/distribution-standing.test.ts")) return "step 4 does not name the distribution-standing cases it accepts";
     if (!flat.includes(FILE) || !flat.includes(CASE)) return "step 4 does not name the project-state currency case";
     if (!/origin\/main/.test(flat) || !/historyRef/.test(flat)) return "step 4 does not say why: a laptop reads origin/main, a release run reads the tree's own history (historyRef)";
-    const read = `GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}" bun test ${FILE}`;
-    if (!raw.includes(read)) return "step 4 does not give the one-file read under the rehearsal's workflow name";
-    if (!/4b's reader refuses/.test(flat)) return "step 4 does not say that step 4b's reader refuses the rehearsal if the case fails there";
-    if (!/ANY OTHER red: stop and fix it before tagging/.test(flat)) return "step 4 no longer stops on any other red";
-    const stale = staleSessionViolation(flat);
-    if (stale) return stale;
+    if (!flat.includes(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}"`)) return "step 4 does not say it reads the currency file under the rehearsal's workflow name";
+    if (!/post `Blocked:` on the release issue naming the DA session entry, stop before 4b/.test(flat)) return "step 4 does not say what a red rehearsal read means: post `Blocked:` naming the DA session entry, stop before 4b";
+    if (!/CUT_BASE/.test(flat) || !/UNMEASURED, exit 1, no tag/.test(flat)) return "step 4 does not say it refuses (UNMEASURED, exit 1, no tag) and where the cut restarts (CUT_BASE)";
     return "";
   }
 
-  /** What is missing from step 4's sentence on a stale DA-owned session date (#4702), or "" when it says it reddens the rehearsal's reading, whose file it is, and what the worker posts. */
-  function staleSessionViolation(flat: string): string {
-    if (!/rehearsal'?s? (own )?reading (also )?fails when project-state\.json's newest session predates PRs merged since/.test(flat)) {
-      return "step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since";
-    }
-    if (!/project-state\.json is DA-owned/.test(flat)) return "step 4 does not say project-state.json is DA-owned, so a release worker cannot clear it";
-    if (!/posts `Blocked:` on the release issue, naming the DA session entry it needs, and stops before 4b/.test(flat)) {
-      return "step 4 does not tell the release worker to post `Blocked:` on the release issue, naming the DA session entry it needs, and stop before 4b";
-    }
-    return "";
-  }
-
-  test("step 4 names the case, says why, gives the one-file read and keeps the stop", () => {
-    expect(currencyViolation(GUIDE)).toBe("");
+  test("step 4's one command is `bun scripts/release-step.ts 4`, with the version (#5045)", () => {
+    const cmds = step4Text(GUIDE).split("\n").filter((l) => l.trim() && !l.startsWith("#"));
+    expect(cmds).toEqual(["bun scripts/release-step.ts 4 --version X.Y.Z"]);
+    expect(step4Text(GUIDE)).not.toContain("set -euo pipefail");
   });
 
-  test("the guard can fail: a step 4 with no stale-session sentence is caught", () => {
-    const mutant = GUIDE.replace(/project-state\.json is DA-owned/, "project-state.json is a file");
-    expect(mutant).not.toBe(GUIDE);
-    expect(currencyViolation(mutant)).toBe("step 4 does not say project-state.json is DA-owned, so a release worker cannot clear it");
-    const gone = GUIDE.replace(/predates PRs merged since/, "is old");
-    expect(gone).not.toBe(GUIDE);
-    expect(currencyViolation(gone)).toBe("step 4 does not say the rehearsal's reading fails when project-state.json's newest session predates PRs merged since");
-    const noBlock = GUIDE.replace("posts `Blocked:`", "posts a note");
+  test("step 4's note names the cases, says why, gives the rehearsal's workflow name and the refusals", () => {
+    expect(noteViolation(GUIDE)).toBe("");
+  });
+
+  test("the guard can fail: dropping the case or the workflow name from the note is caught", () => {
+    const noCase = GUIDE.replace(/no PR has landed since the last recorded\s+#\s+session/, "a case");
+    expect(noCase).not.toBe(GUIDE);
+    expect(noteViolation(noCase)).toBe("step 4 does not name the project-state currency case");
+    const noName = GUIDE.replace(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}"`, 'GITHUB_WORKFLOW="CI"');
+    expect(noName).not.toBe(GUIDE);
+    expect(noteViolation(noName)).toBe("step 4 does not say it reads the currency file under the rehearsal's workflow name");
+    const noBlock = GUIDE.replace("post `Blocked:` on the release issue", "post a note");
     expect(noBlock).not.toBe(GUIDE);
-    expect(currencyViolation(noBlock)).toBe("step 4 does not tell the release worker to post `Blocked:` on the release issue, naming the DA session entry it needs, and stop before 4b");
+    expect(noteViolation(noBlock)).toBe("step 4 does not say what a red rehearsal read means: post `Blocked:` naming the DA session entry, stop before 4b");
   });
 
-  test("the read's workflow name is the one isReleaseRun reads as the rehearsal", () => {
+  test("the read's workflow name, in the command, is the one isReleaseRun reads as the rehearsal", () => {
     expect(isReleaseRun({ GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW })).toBe(true);
     expect(isReleaseRun({})).toBe(false);
+    expect(STEP_SRC).toContain(`const RELEASE_REHEARSAL_WORKFLOW = ${JSON.stringify(RELEASE_REHEARSAL_WORKFLOW)};`);
   });
 
-  test("the guard can fail: dropping the case is caught", () => {
-    const mutant = GUIDE.split(CASE).join("a case");
-    expect(mutant).not.toBe(GUIDE);
-    expect(currencyViolation(mutant)).toBe("step 4 does not name the project-state currency case");
-  });
-
-  test("the guard can fail: a changed workflow name in the read is caught", () => {
-    const mutant = GUIDE.replace(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}"`, 'GITHUB_WORKFLOW="CI"');
-    expect(mutant).not.toBe(GUIDE);
-    expect(currencyViolation(mutant)).toBe("step 4 does not give the one-file read under the rehearsal's workflow name");
-  });
-
-  test("the guard can fail: a softened stop is caught", () => {
-    const mutant = GUIDE.replace(/ANY OTHER red: stop and fix it before tagging/, "ANY OTHER red: note it");
-    expect(mutant).not.toBe(GUIDE);
-    expect(currencyViolation(mutant)).toBe("step 4 no longer stops on any other red");
+  test("the command's expected cases are the guide's: the same file and case names", () => {
+    expect(STEP_SRC).toContain(`const CURRENCY_FILE = "${FILE}";`);
+    expect(STEP_SRC).toContain(`name: "${CASE}"`);
+    expect(STEP_SRC).toContain('file: "test/distribution-standing.test.ts", name: "the live tree has no distribution violations"');
   });
 });
 
