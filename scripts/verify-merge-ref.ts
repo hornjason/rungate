@@ -650,12 +650,36 @@ function breakerFloor(
   baseRef: string | undefined,
   timeoutMs: number,
 ): { refuse: boolean; detail: string } | null {
-  const lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
+  // #5111: the breaker's rule is the BASE's, not the tree this script runs in (a
+  // branch cut before a fix, or an installed package, would keep the old rule, and a
+  // branch could loosen the breaker in its own diff). When the fetched base holds
+  // `lib/approval-floor.ts`, run that copy, extracted to a scratch directory.
+  // A base without one (a consumer's repo: the breaker ships in the package) is
+  // judged by the installed copy. A base that has it but cannot be extracted is a
+  // reading nobody took (null), never a fall back to the branch's rule.
+  let lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
+  let scratch: string | undefined;
+  if (baseRef !== undefined && run(["git", "cat-file", "-e", `${baseRef}:lib/approval-floor.ts`], timeoutMs).ok) {
+    const made = run(["mktemp", "-d"], timeoutMs);
+    if (!made.ok || made.out === "") return null;
+    scratch = made.out;
+    const tar = `${scratch}/base.tar`;
+    const extracted =
+      run(["git", "archive", "--format=tar", "-o", tar, baseRef, "lib", "scripts/guardrail-rates.ts"], timeoutMs).ok &&
+      run(["tar", "-xf", tar, "-C", scratch], timeoutMs).ok;
+    if (!extracted) {
+      run(["rm", "-rf", scratch], timeoutMs);
+      return null;
+    }
+    lib = `${scratch}/lib/approval-floor.ts`;
+  }
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
     ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
+    ...(scratch !== undefined ? ["--root", process.cwd()] : []),
   ], Math.max(timeoutMs, 120_000));
+  if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
   if (!r.ok) return null;
   try {
     const f = JSON.parse(r.out) as { refuse?: unknown; detail?: unknown };
