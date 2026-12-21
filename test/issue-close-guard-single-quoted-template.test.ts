@@ -45,6 +45,11 @@ describe("#5088: a real substitution or a close beside the quoted template still
     "echo '`${a ?? \"\"}`'; `gh issue close 5`",
     "echo '`${a ?? \"\"}`'; gh issue close $V",
     "echo '`${a ?? \"\"}`'; $G issue close 5 -R a/b",
+    // The quote step in the tokenizer must not swallow an expansion or a brace that a quote pair holds.
+    "echo ${a ?? \"$(gh issue close 5)\"}",
+    "echo ${a ?? \"`gh issue close 5`\"}",
+    "echo ${a ?? \"}\"}; gh issue close $V",
+    "echo ${a ?? '}'}; $G issue close 5 -R a/b",
   ])("%s", line => {
     expect(read(line)).toBe("ambiguous");
   });
