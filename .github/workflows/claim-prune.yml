@@ -123,6 +123,28 @@ jobs:
           url="$(gh issue create --repo "$GITHUB_REPOSITORY" --title "claim-prune: remove $n landed claim file(s) (run $GITHUB_RUN_ID)" --label helm-hold --body-file "$RUNNER_TEMP/issue.md")"
           echo "ISSUE=${url##*/}" >> "$GITHUB_ENV"
 
+      # An issue GITHUB_TOKEN files starts no workflow, so board-intake.yml
+      # never runs for it and it is on no board until something adds it
+      # (#3453, test/filing-workflows-board-membership.test.ts). board-init owns
+      # membership: it adds every open issue the board lacks. The card lands
+      # held, because the issue carries `helm-hold`. It reads board.id from the
+      # config only, so a tree with none is a warning, not a board made by title.
+      - name: Put the issue on the board
+        if: ${{ !cancelled() && env.CHANGED == '1' && env.ISSUE != '' }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.RUNGATE_PROJECT_TOKEN }}
+        run: |
+          err="$RUNNER_TEMP/board-id.stderr"
+          code=0
+          bun bin/rungate.ts board-id >/dev/null 2>"$err" || code=$?
+          cat "$err" >&2
+          if [ "$code" -ne 0 ] && grep -q '^UNMEASURED: no board' "$err"; then
+            echo "::warning title=Board membership::UNMEASURED — no board.id in the rungate config, so the issue was not put on the board."
+            exit 0
+          fi
+          [ "$code" -eq 0 ] || exit "$code"
+          bun bin/rungate.ts board-init --repo "$GITHUB_REPOSITORY" --write
+
       - name: Open the pull request
         if: env.CHANGED == '1' && env.ISSUE != ''
         env:
