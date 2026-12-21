@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5120-nuc-w492",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "test/ai-review-unmeasured-workflow.test.ts",
+        "test/criterion-label-workflow.test.ts"
+      ],
+      "issue": 5120
+    }
+  ]
+}

@@ -65,6 +65,7 @@ import {
   AI_REVIEW_WORKFLOW_NAME,
 } from "../lib/scaffold/ai-review-unmeasured-workflow.ts";
 import { ownedFileFor } from "../lib/scaffold/owned-files.ts";
+import { createCiWorkflows } from "../lib/scaffold/steps.ts";
 
 const ROOT = join(import.meta.dir, "..");
 const WORKFLOWS = join(ROOT, ".github", "workflows");
@@ -524,5 +525,41 @@ describe("#1488 AC-9: the mutation — the workflow's call made a no-op", () => 
         "runs the classifier from one that does not, so it is not a check",
     ).toBeNull();
     expect(m.ghArgv, "the no-op step still talked to the API").toEqual([]);
+  });
+});
+
+// #5120: ai-review-unmeasured.yml records one ledger line in 9-29 s, so on a
+// self-hosted `ci.runner` it queued 8-100 min behind pull-request CI. It takes
+// `ci.boardRunner` the way the board workflows do (#4547). Its concurrency is
+// untouched, so no round is dropped: every one is recorded, only sooner.
+describe("#5120: ai-review-unmeasured.yml takes ci.boardRunner", () => {
+  const BOARD = "board-hosted";
+  const CI = "mini-linux";
+  const emit = (ci: Record<string, unknown>): string => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-unmeasured-runner-"));
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(dir, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "unmeasured-runner-fixture", ci: { bunVersion: "1.2.0", ...ci } }, null, 2) + "\n",
+    );
+    createCiWorkflows(dir, []);
+    const text = readFileSync(join(dir, ".github", "workflows", AI_REVIEW_UNMEASURED_WORKFLOW_FILE), "utf-8");
+    rmSync(dir, { recursive: true, force: true });
+    return text;
+  };
+  const runsOn = (text: string) => [...text.matchAll(/^ {4}runs-on: (.*)$/gm)].map(m => m[1]);
+
+  test("its job runs on ci.boardRunner when it is set", () => {
+    const text = emit({ runner: CI, boardRunner: BOARD });
+    expect(runsOn(text)).toEqual([`"${BOARD}"`]);
+    expect(text).not.toContain(CI);
+  });
+
+  test("with no ci.boardRunner it is byte-identical to the ci.runner emission", () => {
+    const unkeyed = emit({ runner: CI });
+    expect(runsOn(unkeyed)).toEqual([`"${CI}"`]);
+    const keyed = emit({ runner: CI, boardRunner: BOARD });
+    const strip = (t: string) => t.replace(/^# generated-sha: .*\n/m, "");
+    expect(strip(keyed.replaceAll(`"${BOARD}"`, `"${CI}"`))).toBe(strip(unkeyed));
   });
 });

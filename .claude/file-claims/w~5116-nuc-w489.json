@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5116-nuc-w489",
+      "paths": [
+        "lib/board-hold.ts",
+        "scripts/board-hold.ts",
+        "test/board-hold.test.ts"
+      ],
+      "issue": 5116
+    }
+  ]
+}

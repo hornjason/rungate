@@ -68,7 +68,10 @@ describe("#4672 owned-files rows name the runner key that places the workflow", 
 
   test("a row that names ci.runner and not ci.boardRunner is for a workflow on ci.runner", () => {
     const named = workflowRows.filter((r) => namesRunner(r.customize) && !namesBoard(r.customize));
-    expect(named.length).toBeGreaterThan(0);
+    // #5120 moved ai-review-unmeasured.yml, the last such row, to ci.boardRunner,
+    // so no row names ci.runner alone today and this set is empty. The loop
+    // still fails the day a row names ci.runner for a workflow on the board
+    // runner (or the reverse), so it is not a count guard like the test below.
     for (const r of named) {
       expect(
         runsOn(r.path).includes(RUNNER),
