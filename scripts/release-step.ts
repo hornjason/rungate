@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * RELEASING.md steps 4, 4b, 5, 6 and 8 as one tested command (#5012, #5026, #5045).
+ * RELEASING.md steps 4, 4b, 5, 6, 8 and 9 as one tested command (#5012, #5026, #5045, #5065).
  *
- *   bun scripts/release-step.ts 4|4b|5|6|8 --version X.Y.Z[-rc.N] [--issue N] [--review FILE]
+ *   bun scripts/release-step.ts 4|4b|5|6|8|9 --version X.Y.Z[-rc.N] [--issue N] [--review FILE] [--pr N]
  *
  * `BRANCH` and `WT` are read from the environment, as step 1b sets them. Until
  * now each step was a `( set -euo pipefail ... )` block in the guide with
@@ -28,6 +28,11 @@
  *  - 8: closing-references would refuse the body this step wrote (the same two readers, run before
  *    the PR opens), or the step-0 issue is unreadable or not titled `Release X.Y.Z: ...`. Refused
  *    before any git or gh call: a missing or empty `--review` file.
+ *  - 9 (needs `--pr N`, not `--issue`): the pull request is not titled `chore(release): <version> — ...`, is not OPEN, or its `test`
+ *    check on the head is not SUCCESS; on DIRTY or BEHIND the tag `v<version>` is not on origin (nothing merged), or main merges in and is pushed
+ *    (exit 1: run 9 again once `test` passes there), or the merge conflicts (aborted, the files named, nothing pushed); an open thread the
+ *    worker account did not reply on (each named; the answered ones are resolved first). The merge is `--merge` for a candidate and
+ *    `--squash` for a final, pinned with `verify-merge-ref --by-hand`; the command never passes `--auto`.
  *
  * Step 6 ends on the exit code of `release-wait`, never on its comment's.
  * `RELEASE_STEP_POLL_MS` (default 10000) is the pause between polls for a run
@@ -41,7 +46,7 @@ import { isAbsolute, join, resolve } from "path";
 
 export const REFUSE_EXIT = 1;
 export const REPO = "hornjason/rungate";
-export const STEPS = ["4", "4b", "5", "6", "8"] as const;
+export const STEPS = ["4", "4b", "5", "6", "8", "9"] as const;
 export type Step = (typeof STEPS)[number];
 const POLLS = 12;
 const READINGS = /^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)/;
@@ -89,6 +94,7 @@ interface Ctx {
   version: string;
   issue: string;
   review: string;
+  pr: string;
 }
 
 /** Step 4b: dispatch the rehearsal on this commit, wait, and let the reader accept or refuse. */
@@ -368,10 +374,93 @@ export function step8(c: Ctx): void {
   }
 }
 
+interface Thread {
+  id: string;
+  isResolved: boolean;
+  comments: { nodes: { author?: { login?: string } | null }[] };
+}
+
+const THREADS_QUERY =
+  "query($n:Int!,$o:String!,$r:String!){repository(owner:$o,name:$r){pullRequest(number:$n){reviewThreads(first:100){pageInfo{hasNextPage} nodes{id isResolved comments(first:100){nodes{author{login}}}}}}}}";
+
+/** Parse a gh JSON reading, or null when it is not JSON. */
+function json(text: string): unknown {
+  try {
+    return JSON.parse(text);
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Step 9: merge the release PR by hand, as the guide's block did (#2393, #4319, #4614), but with each stop a refusal:
+ * the title names this release, `test` reads SUCCESS on the head, a DIRTY or BEHIND branch takes main (a merge, once
+ * the tag is on origin) and waits for `test` again, every thread the worker replied on is resolved and any other open
+ * thread stops the merge, and the pin is `--by-hand`. The mode comes from `--version`; `--auto` is never passed.
+ */
+export function step9(c: Ctx): void {
+  const { wt, branch, version, pr } = c;
+  const isFinal = !version.includes("-rc.");
+  const [owner, name] = REPO.split("/");
+  const raw = must("gh", ["pr", "view", pr, "-R", REPO, "--json", "title,state,headRefOid,mergeStateStatus,statusCheckRollup"], wt);
+  const read = (json(raw) ?? {}) as { title?: unknown; state?: unknown; headRefOid?: unknown; mergeStateStatus?: unknown; statusCheckRollup?: unknown };
+  if (typeof read.title !== "string" || typeof read.state !== "string" || typeof read.headRefOid !== "string" || !Array.isArray(read.statusCheckRollup)) {
+    throw new Refused(`could not read pull request #${pr} (title, state, head, checks): nothing merged`);
+  }
+  const head = read.headRefOid;
+  const prefix = `chore(release): ${version} — `;
+  if (!read.title.startsWith(prefix) || !read.title.slice(prefix.length).trim()) {
+    throw new Refused(`pull request #${pr} is titled ${JSON.stringify(read.title)}, not "chore(release): ${version} — <what it ships>": it is not this release's, nothing merged`);
+  }
+  if (read.state !== "OPEN") throw new Refused(`pull request #${pr} is ${read.state}, not OPEN: nothing merged`);
+  const tests = (read.statusCheckRollup as { name?: string; context?: string; conclusion?: string; state?: string }[]).filter((x) => (x.name ?? x.context) === "test");
+  const verdicts = tests.map((x) => x.conclusion || x.state || "PENDING");
+  if (verdicts.length === 0 || verdicts.some((v) => v !== "SUCCESS")) {
+    throw new Refused(`the \`test\` check on ${head} reads ${verdicts.length === 0 ? "absent" : verdicts.join(", ")}, not SUCCESS: wait for it (or fix it), then run step 9 again; nothing merged`);
+  }
+  if (read.mergeStateStatus === "DIRTY" || read.mergeStateStatus === "BEHIND") {
+    // "a final must never merge main" holds before the tag; after it, a merge changes nothing released (#4614)
+    const tag = must("git", ["ls-remote", "--tags", "origin", `refs/tags/v${version}`], wt);
+    if (!tag) throw new Refused(`pull request #${pr} reads ${read.mergeStateStatus} but v${version} is not on origin: a release never merges main before its tag, nothing merged`);
+    if (must("git", ["rev-parse", "--abbrev-ref", "HEAD"], wt) !== branch) throw new Refused(`WT is not on ${branch}: nothing merged`);
+    if (must("git", ["rev-parse", "HEAD"], wt) !== head) throw new Refused(`WT's HEAD is not the pull request's head ${head}: pull or push first, nothing merged`);
+    must("git", ["fetch", "-q", "origin", "main"], wt);
+    const merged = sh("git", ["merge", "--no-edit", "origin/main"], wt);
+    if (merged.status !== 0) {
+      const files = sh("git", ["diff", "--name-only", "--diff-filter=U"], wt).stdout.split("\n").filter(Boolean);
+      sh("git", ["merge", "--abort"], wt);
+      throw new Refused(
+        `merging origin/main into ${branch} conflicts in ${files.length ? files.join(", ") : "(files not read)"}; the merge is aborted and nothing is pushed. Resolve it by hand: on SUCCESS.md keep the final's standing line and main's text everywhere else, then \`git commit\`, \`git push\`, and run step 9 again once \`test\` passes`,
+      );
+    }
+    must("git", ["push", "origin", branch], wt, true);
+    throw new Refused(`origin/main is merged into ${branch} at ${must("git", ["rev-parse", "HEAD"], wt)} (the pull request read ${read.mergeStateStatus}): wait for \`test\` to pass on that head, then run step 9 again; nothing merged`);
+  }
+  // Threads (#4319): `required_conversation_resolution` is on, so an answered thread left open keeps the PR BLOCKED with every check green
+  const me = must("gh", ["api", "user", "-q", ".login"], wt);
+  const g = json(must("gh", ["api", "graphql", "-F", `n=${pr}`, "-f", `o=${owner}`, "-f", `r=${name}`, "-f", `query=${THREADS_QUERY}`], wt)) as {
+    data?: { repository?: { pullRequest?: { reviewThreads?: { pageInfo?: { hasNextPage?: boolean }; nodes?: Thread[] } } } };
+  } | null;
+  const threads = g?.data?.repository?.pullRequest?.reviewThreads;
+  if (!threads || !Array.isArray(threads.nodes)) throw new Refused(`could not read the review threads of #${pr}: nothing merged`);
+  if (threads.pageInfo?.hasNextPage) throw new Refused(`#${pr} has more than 100 review threads, more than this step reads: resolve them by hand, nothing merged`);
+  const open = threads.nodes.filter((t) => !t.isResolved);
+  const answered = (t: Thread) => t.comments.nodes.slice(1).some((cm) => cm.author?.login === me);
+  for (const t of open.filter(answered)) {
+    must("gh", ["api", "graphql", "-f", `id=${t.id}`, "-f", "query=mutation($id:ID!){resolveReviewThread(input:{threadId:$id}){thread{isResolved}}}"], wt);
+  }
+  const left = open.filter((t) => !answered(t));
+  if (left.length > 0) throw new Refused(`UNANSWERED thread(s), not merging: ${left.map((t) => t.id).join(" ")}. Answer each on the pull request first; an unanswered thread is never resolved here`);
+  const sha = must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--by-hand"], wt);
+  if (!sha) throw new Refused("verify-merge-ref --by-hand printed no head to pin: nothing merged");
+  must("gh", ["pr", "merge", pr, "-R", REPO, isFinal ? "--squash" : "--merge", "--match-head-commit", sha], wt, true);
+  must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"], wt, true);
+}
+
 /** Everything that can be refused is refused here, before any git or gh call. */
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
-  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4|4b|5|6|8 --version X.Y.Z --issue N [--review FILE] (got ${JSON.stringify(step ?? "")})`);
+  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4|4b|5|6|8|9 --version X.Y.Z --issue N [--review FILE] [--pr N] (got ${JSON.stringify(step ?? "")})`);
   const flag = (n: string): string => {
     const i = argv.indexOf(`--${n}`);
     return i === -1 ? "" : (argv[i + 1] ?? "");
@@ -379,7 +468,9 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   const version = flag("version");
   if (!/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) throw new Refused(`--version X.Y.Z (or X.Y.Z-rc.N) is required, got ${JSON.stringify(version)}`);
   const issue = flag("issue");
-  if (step !== "4" && step !== "4b" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
+  if (step !== "4" && step !== "4b" && step !== "9" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
+  const pr = flag("pr");
+  if (step === "9" && !/^\d+$/.test(pr)) throw new Refused(`--pr N (the release pull request) is required for step 9, got ${JSON.stringify(pr)}`);
   let review = "";
   if (step === "8") {
     const file = flag("review");
@@ -396,7 +487,7 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   if (!branch) throw new Refused("BRANCH is unset: set it as step 1b says");
   if (!wt) throw new Refused("WT is unset: set it as step 1b says");
   if (!isAbsolute(wt) || !existsSync(wt) || !statSync(wt).isDirectory()) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
-  return { step: step as Step, ctx: { branch, wt, version, issue, review } };
+  return { step: step as Step, ctx: { branch, wt, version, issue, review, pr } };
 }
 
 export function main(argv: string[], env: Record<string, string | undefined> = process.env): number {
@@ -406,6 +497,7 @@ export function main(argv: string[], env: Record<string, string | undefined> = p
     else if (step === "4b") step4b(ctx);
     else if (step === "5") step5(ctx);
     else if (step === "8") step8(ctx);
+    else if (step === "9") step9(ctx);
     else return step6(ctx);
     return 0;
   } catch (e) {
