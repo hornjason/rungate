@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5101-nuc-w482",
+      "paths": [
+        "docs/adr/ADR-049-crc-f5-the-breaker-is-read-where-a-merge-is-pinned.md",
+        "lib/review-circuit-breaker.ts",
+        "test/review-circuit-breaker.test.ts",
+        "test/approval-floor.test.ts",
+        "test/verify-merge-ref.test.ts",
+        "docs/adr/ADR-040-crc-f5-breaker-waits-on-an-approval-path.md"
+      ],
+      "issue": 5101
+    }
+  ]
+}

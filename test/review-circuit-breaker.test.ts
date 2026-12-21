@@ -124,6 +124,96 @@ describe("the circuit-breaker decision: circuit breakers tighten approval when r
   });
 });
 
+/** A guardrail reading with counts: incidents and merges per window, reverts held at 0. */
+function counted(prev: [number, number], cur: [number, number], side: "incident" | "revert" = "incident"): GuardrailReading {
+  const mk = (n: number, merges: number, key: "incidents" | "reverts") => ({
+    reading: "MEASURED",
+    merges,
+    rate: n / merges,
+    [key]: Array.from({ length: n }, () => ({})),
+  });
+  const half = (k: "incidents" | "reverts", on: boolean) => {
+    const p = on ? prev : [0, 809];
+    const c = on ? cur : [0, 1161];
+    return {
+      previous: mk(p[0], p[1], k),
+      current: mk(c[0], c[1], k),
+      trend: c[0] / c[1] > p[0] / p[1] ? "ROSE" : "HELD",
+    };
+  };
+  const incident = half("incidents", side === "incident");
+  const revert = half("reverts", side === "revert");
+  return {
+    ...guardrail("HELD", "HELD"),
+    verdict: incident.trend === "ROSE" || revert.trend === "ROSE" ? "TRIPPED" : "HELD",
+    incident,
+    revert,
+  } as unknown as GuardrailReading;
+}
+
+describe("the rise margin: one event in a window of about 1,000 merges cannot trip the breaker (#5101, ADR-049 decision 6)", () => {
+  test("M-1 0/809 to 1/1161 is one event: CLOSED, and the reason names the margin", () => {
+    const b = readBreaker(counted([0, 809], [1, 1161]));
+    expect(b.state).toBe("CLOSED");
+    expect(b.humansFloor).toBe(0);
+    expect(b.tripped).toEqual([]);
+    expect(b.reasons.join(" ")).toContain("incident rate rose by 1 event, within the margin of 1");
+    expect(tightenApproval(lowChange(), b).humansRequired).toBe(0);
+  });
+
+  test("M-2 0/809 to 2/1161 is two events: past the margin, OPEN", () => {
+    const b = readBreaker(counted([0, 809], [2, 1161]));
+    expect(b.state).toBe("OPEN");
+    expect(b.tripped).toEqual(["incident"]);
+    expect(b.humansFloor).toBe(BREAKER_FLOOR_ONE_RATE_ROSE);
+  });
+
+  test("M-3 the margin counts events past the previous rate's prediction, not past zero", () => {
+    // 10/1000 then 12/1000: the expected count at the old rate is 10, so the rise is 2 events.
+    expect(readBreaker(counted([10, 1000], [12, 1000])).state).toBe("OPEN");
+    // 10/1000 then 11/1000: one event over the prediction, inside the margin.
+    expect(readBreaker(counted([10, 1000], [11, 1000])).state).toBe("CLOSED");
+  });
+
+  test("M-4 the revert half gets the same margin", () => {
+    expect(readBreaker(counted([0, 809], [1, 1161], "revert")).state).toBe("CLOSED");
+    expect(readBreaker(counted([0, 809], [2, 1161], "revert")).state).toBe("OPEN");
+  });
+
+  test("M-5 a rise with no counts to justify a margin still opens it", () => {
+    expect(readBreaker(guardrail("HELD", "ROSE")).state).toBe("OPEN");
+  });
+
+  test("M-6 a rise inside the margin beside an UNMEASURED rate stays UNMEASURED, never CLOSED", () => {
+    const g = counted([0, 809], [1, 1161]);
+    const b = readBreaker({ ...g, revert: { trend: "UNMEASURED" } as GuardrailReading["revert"] });
+    expect(b.state).toBe("UNMEASURED");
+    expect(b.reasons.join(" ")).toContain("within the margin of 1");
+  });
+
+  test("M-8 a one-event rise reads one event whatever float division does: 15/22 to 16/22", () => {
+    // (15/22)*22 is 15.000000000000002 in floating point, so a float rise reads 1.0000000000000018.
+    expect(readBreaker(counted([15, 22], [16, 22])).state).toBe("CLOSED");
+    expect(readBreaker(counted([15, 22], [17, 22])).state).toBe("OPEN");
+  });
+
+  test("M-9 both rates inside the margin read CLOSED and the reason names both", () => {
+    const a = counted([0, 809], [1, 1161]);
+    const b = counted([0, 809], [1, 1161], "revert");
+    const both = readBreaker({ ...a, verdict: "TRIPPED", revert: b.revert });
+    expect(both.state).toBe("CLOSED");
+    expect(both.reasons).toHaveLength(2);
+  });
+
+  test("M-7 one rate past the margin opens it while the other is inside it, and the reason keeps both", () => {
+    const g = counted([0, 809], [2, 1161]);
+    const inside = counted([0, 809], [1, 1161], "revert");
+    const b = readBreaker({ ...g, revert: inside.revert });
+    expect(b.tripped).toEqual(["incident"]);
+    expect(b.reasons.join(" ")).toContain("revert rate rose by 1 event, within the margin of 1");
+  });
+});
+
 describe("the tightened detail does not tell a reader to arm auto-merge", () => {
   test("a LOW change raised to one person drops the LOW sentence", () => {
     const low = classifyChange({ changedFiles: ["lib/a.ts"], linesChanged: 10 });
