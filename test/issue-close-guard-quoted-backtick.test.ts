@@ -79,3 +79,15 @@ describe("#5062: what a single-quoted span hands to a shell, or a line the quote
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+describe("#5062: a single-quoted backtick on a line that runs text through a shell or interpreter still refuses", () => {
+  test.each([
+    "V='gh issue close `echo 5` -R a/b'; sh -c \"$V\"",
+    "V='gh issue close `echo 5` -R a/b'; eval \"$V\"",
+    "perl -e 'system(\"gh issue close `echo 5` -R a/b\")'",
+    "python3 -c 'import os; os.system(\"gh issue close ${n} -R a/b\")'",
+    "git config alias.x '!gh issue close `echo 5` -R a/b'; git x",
+  ])("%s", line => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});

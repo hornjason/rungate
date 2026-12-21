@@ -332,7 +332,10 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     has = true;
   }
   endCommand();
-  return commands.filter(words => words.length > 0);
+  const read = commands.filter(words => words.length > 0);
+  // #5062: on a line that may run a word's text, a backtick inside single quotes is read as one the shell runs.
+  if (mayRunQuotedText(read)) for (const words of read) for (const w of words) if (w.text.includes("`")) w.tick = true;
+  return read;
 }
 
 const REDIRECT = /^(?:\d+|&)?(?:>>?|<<?<?)/;
@@ -794,6 +797,19 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
  */
 const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
+/**
+ * #5062: a word of the line that may run text handed to it, quoted or not: a shell or runner, a wrapper, an
+ * interpreter (`perl -e`, `python -c`, `awk` and `git`/`gh` aliases reach `sh -c`) or an eval flag. A backtick
+ * inside single quotes is text only on a line with none of them; `perl -e 'system("gh issue cl`echo ose` 5")'`
+ * runs it, and reading it as text would step the guard aside for a computed close.
+ */
+const TEXT_RUNNERS = new Set([...RUNNERS, "sudo", "doas", "env", "timeout", "nice", "ionice", "setsid", "stdbuf", "chrt", "flock",
+  "unbuffer", "caffeinate", "perl", "python", "python2", "python3", "node", "nodejs", "deno", "ruby", "php", "awk", "gawk", "mawk",
+  "nawk", "lua", "osascript", "git", "alias", "sed", "find", "tclsh", "expect", "make", "ex", "vim", "vi", "m4", "jq", "tsx", "ts-node"]);
+function mayRunQuotedText(commands: ShellWord[][]): boolean {
+  return commands.some(words => words.some(w => TEXT_RUNNERS.has(baseOf(w)) || /^(?:-e|-p|--eval|--print)$/.test(w.text)));
+}
+
 function runsItsArguments(words: ShellWord[], src: string): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
   if (runsAScriptFile(words, src)) return false;
@@ -2545,6 +2561,8 @@ function withoutArithmetic(command: string): string {
  * the shell does (an unbalanced quote, a heredoc, a comment, `$'...'`) comes back unchanged, so it reads as before.
  */
 function withoutSingleQuoted(command: string): string {
+  const words = tokenizeShell(command, true);
+  if (!words || mayRunQuotedText(words)) return command;
   let out = "";
   let quote = "";
   for (let i = 0; i < command.length; i++) {
