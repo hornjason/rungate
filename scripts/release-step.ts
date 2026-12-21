@@ -118,7 +118,7 @@ export function cutBase(version: string, resume: string, tags: string[], onMain:
     return resume;
   }
   if (resume) throw new Refused("--resume is for a candidate: a final's base is its last candidate's tag, never a DA entry's commit");
-  const re = new RegExp(`^v${version.replace(/\./g, "\\.")}-rc\\.(\\d+)$`);
+  const re = new RegExp(`^v${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-rc\\.(\\d+)$`);
   const newest = tags.map((t) => ({ t, n: Number(re.exec(t)?.[1]) })).filter((x) => Number.isInteger(x.n)).sort((a, b) => b.n - a.n)[0];
   if (!newest) throw new Refused(`no v${version}-rc.N tag on origin: a final is cut at its soaked candidate's tag, so cut and soak a candidate first`);
   return `refs/tags/${newest.t}`;
