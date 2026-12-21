@@ -5,7 +5,8 @@
       "paths": [
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         "test/crc-m10-guardrail-reading.test.ts",
-        "test/sc-binding-split.test.ts"
+        "test/sc-binding-split.test.ts",
+        "test/code-review-convergence-spec.test.ts"
       ],
       "issue": 3143
     }
