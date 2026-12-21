@@ -168,7 +168,7 @@ export const OWNED_FILES: OwnedFile[] = [
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
     customize: "Set `ci.boardRunner`; add jobs beside `record-unmeasured`",
-    avoid: "Don't edit `record-unmeasured` or add `merge_group`",
+    avoid: "Don't edit `record-unmeasured`; no `merge_group`",
   },
   {
     // ADR-045 row 1, #3574: the `ai-review-answered` commit status, which
