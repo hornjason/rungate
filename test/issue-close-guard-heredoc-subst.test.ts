@@ -79,6 +79,15 @@ describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
     expect(kind(cmd)).not.toBe("none");
   });
 
+  // Review of #5080, round 1.
+  test("an escaped-only substitution body has no span to keep: it reads as before", () => {
+    expect(kind(heredoc("- echo x | sh is refused \\\$(date)"))).toBe("ambiguous");
+  });
+
+  test("a kept span that runs a shell keeps the body whole", () => {
+    expect(kind(heredoc("- echo x | sh is refused\n\$(bash f)"))).toBe("ambiguous");
+  });
+
   test("an inert command after the heredoc leaves the cut in force", () => {
     expect(kind(`T=x; ${heredoc("- echo x | sh is refused\nat $(date)")}\nls -l ~/notes && echo ok`)).toBe("none");
   });

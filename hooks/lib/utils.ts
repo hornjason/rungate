@@ -1906,11 +1906,16 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
     const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
     const spans = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l)) && runsNothingFrom(outside) ? heredocSubstitutions(body.join("\n")) : null;
-    if (!spans) { out.push(lines[n]); continue; }
+    if (!spans || spans.length === 0 || spans.some(spanRunsText)) { out.push(lines[n]); continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
   }
   return out.join("\n");
+}
+
+/** #5080: whether a kept `$(...)` or backtick span names a shell, which could run the file the cut prose was written to. */
+function spanRunsText(span: string): boolean {
+  return span.replace(/["'\\]/g, "").split(/[\s;&|()`$]+/).some(w => TEXT_RUNNER.test(` ${w} `));
 }
 
 /** #5080: the commands that cannot run a file or text they are handed: the only heads the text around a cut heredoc may use. */
