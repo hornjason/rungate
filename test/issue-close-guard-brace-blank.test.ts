@@ -107,6 +107,10 @@ describe("#5079: what was refused stays refused", () => {
     expect(parse(line)).toEqual({ kind: "none" });
   });
 
+  test("a shell run on a script file with a braced-blank argument reads none", () => {
+    expect(parse(`bash run.sh ${OB}v%% *}`)).toEqual({ kind: "none" });
+  });
+
   test("a close spelled inside a braced blank under a runner is still refused", () => {
     expect(parse(`eval ${OB}x:-gh issue close 5 --repo a/b}`).kind).not.toBe("none");
   });
