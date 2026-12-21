@@ -57,10 +57,10 @@ describe("#5092: < and > inside [[ ]] are comparisons", () => {
     expect(parse("[[ a ]] && gh issue close 5 --repo a/b").kind).toBe("one");
   });
 
-  test("11 a [[ that is no command head opens no span, so its < stays a redirect", () => {
-    const r = parse(`echo [[ a < gh issue close 5 ]]`);
+  test("11 a [[ that is no command head opens no span, so its || stays a separator", () => {
+    const r = parse(`echo [[ a || gh issue close 5 ]]`);
     expect(r.kind).toBe("ambiguous");
-    expect((r as { reason: string }).reason).toContain("cannot place");
+    expect((r as { reason: string }).reason).toContain("several arguments");
   });
 
   test("13 a redirect glued to the closing ]] ends the span, so the && or || after it is a separator", () => {
