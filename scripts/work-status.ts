@@ -19,6 +19,8 @@
  * (#3447, #3547), one file per repository; where it is unwritable every
  * read is simply unconditional.
  */
+// #5059: a transient 502/503/504 is retried before the throw in `gql` (shared with board-ready, #5051).
+import { retryTransient } from "../lib/retry-transient";
 import { assertTokenMayReach, parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import {
   NO_MILESTONE,
@@ -423,11 +425,15 @@ async function restAll(path: string): Promise<any[]> {
  * asserts every credentialed fetch, with no carve-out.
  */
 async function gql(query: string, variables: Record<string, unknown> = {}): Promise<any> {
-  const r = await send("https://api.github.com/graphql", {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({ query, variables }),
-  });
+  // A 502, 503 or 504 is retried three times with backoff (#5059); a 401, a 403
+  // and every other non-2xx still throw on the first response.
+  const r = await retryTransient(() =>
+    send("https://api.github.com/graphql", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ query, variables }),
+    }),
+  );
   // `r.ok` first, like `rest()` and `restAll()`. GraphQL answers 200 for a
   // query error, so the `errors` check below is the usual path — but a 401,
   // a 502 or a secondary-rate-limit 403 returns a body with neither `data`

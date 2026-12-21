@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5059-nuc-w461",
+      "paths": [
+        "scripts/board-flow.ts",
+        "scripts/work-status.ts",
+        "scripts/board-walkthrough.ts",
+        "scripts/board-ready.ts",
+        "lib/retry-transient.ts",
+        "test/gql-transient-retry.test.ts",
+        "test/fixtures/scripted-graphql-fetch.preload.ts"
+      ],
+      "issue": 5059
+    }
+  ]
+}
