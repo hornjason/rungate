@@ -789,11 +789,14 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
     const doc = Bun.YAML.parse(readFileSync(join(REPO, ".github/workflows/reviewer-eval.yml"), "utf-8")) as any;
     const score = (Object.values(doc.jobs)[0] as any).steps.find((s: any) => typeof s.run === "string" && s.run.includes("score.ts"));
     // The expression in env: is `event == 'pull_request' && A || B`; a non-pull-request event is B.
-    const resolve = (expr: string) => expr.match(/&&\s*(.+?)\s*\|\|\s*(.+?)\s*\}\}$/)!;
+    const resolve = (expr: string) => expr.match(/^\$\{\{\s*(.+?)\s*&&\s*(.+?)\s*\|\|\s*(.+?)\s*\}\}$/)!;
     const mode = resolve(score.env.MODE);
     const ref = resolve(score.env.BASELINE_REF);
-    expect(mode[2]).toBe("'drift'");
-    expect(ref[2]).toBe("'HEAD'");
+    // Only a pull request takes the first branch; every other event takes the second.
+    expect(mode[1]).toBe("github.event_name == 'pull_request'");
+    expect(ref[1]).toBe("github.event_name == 'pull_request'");
+    expect(mode[3]).toBe("'drift'");
+    expect(ref[3]).toBe("'HEAD'");
     expect(score.run).toContain('--mode "$MODE"');
     expect(score.run).toContain('--baseline-ref "$BASELINE_REF"');
 
