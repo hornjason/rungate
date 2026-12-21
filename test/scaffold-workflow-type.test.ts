@@ -132,9 +132,9 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
   });
 
   test('the scaffolded conformity suite passes on the scaffold output, unedited', () => {
-    const git = (args: string) => execSync(`git -c user.email=t@t.t -c user.name=t ${args}`, { cwd: tempDir, stdio: 'pipe' });
+    const git = (args: string) => execSync(`git -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false -c core.hooksPath=/dev/null ${args}`, { cwd: tempDir, stdio: 'pipe' });
     git('init -q');
-    execSync(`bun ${scaffoldScript} ${tempDir} --type workflow --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe' });
+    execSync(`bun ${scaffoldScript} ${tempDir} --type workflow --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe', timeout: 45_000 });
     // A first push has a commit behind it: the suite reads git dates.
     git('add -A');
     git('commit -q -m init');
@@ -143,14 +143,16 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
     symlinkSync(ROOT, join(tempDir, 'node_modules', 'rungate'));
 
     const junit = join(tempDir, ".suite-junit.xml");
-    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts', '--reporter=junit', `--reporter-outfile=${junit}`], { cwd: tempDir, encoding: 'utf-8' });
+    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts', '--reporter=junit', `--reporter-outfile=${junit}`], { cwd: tempDir, encoding: 'utf-8', timeout: 45_000 });
     const xml = readFileSync(junit, 'utf-8');
     // The run reached the checks the defect lived in, so a green exit is not an empty run.
     for (const name of ['PKG-2: required fields present', 'HYGIENE-2: All specs have updated field in frontmatter', 'DRIFT-4']) {
       expect(xml).toContain(name);
+      // A check that was skipped is not a check that passed.
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${name}[^"]*"[^>]*>\\s*<skipped`));
     }
     expect(xml.match(/<failure/g) ?? []).toEqual([]);
-    expect(suite.status).toBe(0);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
 
     // What the scaffold wrote, field by field.
     const spec = readFileSync(join(tempDir, 'specs/WORKFLOW-DEFINITION.md'), 'utf-8');
@@ -159,5 +161,16 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
     expect(spec).toMatch(/^criteria: none$/m);
     expect(spec).toMatch(/^criteria-reason: \S/m);
     expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBe('module');
+  }, 60_000);
+
+  test('a package.json that already has a type is left as it is', () => {
+    writeFileSync(join(tempDir, 'package.json'), JSON.stringify({ name: 'cjs-workflow', version: '1.0.0', type: 'commonjs' }, null, 2));
+    execSync(`bun ${scaffoldScript} ${tempDir} --type workflow --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe', timeout: 45_000 });
+    expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBe('commonjs');
+  }, 60_000);
+
+  test('a code repository is not given "type": "module" by the workflow step', () => {
+    execSync(`bun ${scaffoldScript} ${tempDir} --type code --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe', timeout: 45_000 });
+    expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBeUndefined();
   }, 60_000);
 });
