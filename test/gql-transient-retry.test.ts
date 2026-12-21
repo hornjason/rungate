@@ -24,7 +24,11 @@ const SCRIPTS: Array<{ name: string; args: string[] }> = [
     args: ["--event", "issue_closed", "--repo", "o/n", "--actor", "a", "--issue", "5", "--state-reason", "completed"],
   },
   { name: "work-status", args: ["--repo", "o/n"] },
-  { name: "board-walkthrough", args: ["--repo", "o/n", "--project", "P"] },
+  // No bounded wait: with the default 90 s the run polls a lane the stub never moves.
+  {
+    name: "board-walkthrough",
+    args: ["--repo", "o/n", "--project", "P", "--wait-seconds", "0", "--merge-wait-seconds", "0"],
+  },
 ];
 
 async function run(script: (typeof SCRIPTS)[number], scripted: readonly number[]) {
@@ -59,16 +63,18 @@ async function run(script: (typeof SCRIPTS)[number], scripted: readonly number[]
 describe("#5059: gql retries a transient 5xx and nothing else, in each script", () => {
   for (const script of SCRIPTS) {
     describe(script.name, () => {
-      test("a 502 then a 200: the second request is made and the 502 is not the error", async () => {
+      test("a 502 then a 200: one more request than a clean run, and the 502 is not the error", async () => {
+        const clean = await run(script, []);
         const r = await run(script, [502]);
-        expect(r.graphql, r.out).toBe(2);
+        expect(r.graphql, r.out).toBe(clean.graphql + 1);
         expect(r.out).not.toContain("502 from the GraphQL endpoint");
       }, 60_000);
 
       test("503 and 504 are retried as well", async () => {
+        const clean = await run(script, []);
         for (const status of [503, 504]) {
           const r = await run(script, [status]);
-          expect(r.graphql, `${status}: ${r.out}`).toBe(2);
+          expect(r.graphql, `${status}: ${r.out}`).toBe(clean.graphql + 1);
           expect(r.out).not.toContain(`${status} from the GraphQL endpoint`);
         }
       }, 60_000);
