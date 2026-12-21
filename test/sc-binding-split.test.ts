@@ -790,7 +790,10 @@ const UNCLAIMED_RATCHET = 150;
 // 267 -> 268 (#4544): CRC-N2 ticked by `sync-sc-status --only CRC-N2` — a bar over real ledger
 // rounds (20 fully CONFINED diff rounds over 10 pull requests) that no registered pattern
 // expresses; test/diff-round-bar.test.ts names it.
-const CLAIMED_UNBINDABLE = 268;
+// 268 -> 269 (#3143): CRC-M10 ticked by `sync-sc-status --only CRC-M10` — a recorded guardrail-rates reading
+// (both windows, four counts, verdict) that no registered pattern expresses;
+// test/crc-m10-guardrail-reading.test.ts names it.
+const CLAIMED_UNBINDABLE = 269;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

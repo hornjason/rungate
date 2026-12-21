@@ -354,7 +354,9 @@ describe("specs/CODE-REVIEW-CONVERGENCE-SPEC.md: the remainder list parses", () 
     // parse, and a parse that found nothing satisfies all of them.
     expect(section, "'### Not done — the remainder' was not found in the spec").not.toBeNull();
     const t = tally(section!);
-    expect(t.bullets, "no `- **CRC-…` bullets parsed out of the section").toBeGreaterThanOrEqual(10);
+    // 10 -> 9 (#3143): CRC-M10 was ticked, so its note takes the "Now ticked" form that no longer
+    // starts `- **CRC-`. The floor is a vacuity control, and nine parsed bullets are still not vacuous.
+    expect(t.bullets, "no `- **CRC-…` bullets parsed out of the section").toBeGreaterThanOrEqual(9);
     expect(t.mentioned.length).toBeGreaterThanOrEqual(t.leading.length);
   });
 });
