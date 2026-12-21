@@ -28,6 +28,10 @@
  * It files no issue: this module never runs a `gh issue` command, and
  * `test/rungate-upgrade.test.ts` holds that by listing every command run.
  *
+ * The run is handed to the version it installs (#5044): once the registry serves
+ * it, a different running version runs `bunx rungate@<version> upgrade`, so a fix
+ * to this command reaches the pull request that brings it in, not the one after.
+ *
  * ## The login is the lane's
  *
  * ADR-050 decision 1: the pull request is opened as the fleet's lane login,
@@ -98,6 +102,21 @@ export interface UpgradeDeps {
   /** Environment the credential is read from. */
   env: Record<string, string | undefined>;
   out: (line: string) => void;
+  /** The running package's own version, or null when it could not be read (#5044). */
+  runningVersion: string | null;
+}
+
+/** Set on the handed-to run to the version it was handed, so that run never hands off again. */
+export const HANDED_TO_ENV = "RUNGATE_UPGRADE_HANDED_TO";
+
+/** The version of the rungate that is running this command, read from its own `package.json`; null when unreadable. */
+export function readRunningVersion(): string | null {
+  try {
+    const v = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8"))?.version;
+    return typeof v === "string" && v.length > 0 ? v : null;
+  } catch {
+    return null;
+  }
 }
 
 export interface UpgradeOptions {
@@ -390,6 +409,23 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     return EXIT_UNMEASURED;
   }
 
+  // The version being installed writes the pull request, so a fix it carries holds for the pull request that brings it in (#5044). Before this, nothing is touched.
+  if (deps.env[HANDED_TO_ENV] !== version) {
+    if (deps.runningVersion === null) {
+      out(`UNMEASURED — the running rungate's version could not be read, so this run is not handed to ${PINNED_PACKAGE}@${version}`);
+    } else if (deps.runningVersion !== version) {
+      const clean = mkdtempSync(join(tmpdir(), "rungate-upgrade-"));
+      const handed = exec(
+        "bunx",
+        [`${PINNED_PACKAGE}@${version}`, "upgrade", version, "--project-root", root, "--registry", opts.registry, ...(opts.base !== undefined ? ["--base", opts.base] : [])],
+        { cwd: clean, env: { ...deps.env, BUN_CONFIG_REGISTRY: opts.registry, [HANDED_TO_ENV]: version } },
+      );
+      rmSync(clean, { recursive: true, force: true });
+      for (const text of [handed.stdout, handed.stderr]) if (text.trim() !== "") out(text.replace(/\s+$/, ""));
+      return handed.code;
+    }
+  }
+
   // 2. A credential to push and open the pull request.
   const hasEnvToken = Boolean(resolveGitHubToken(deps.env));
   if (!hasEnvToken && exec("gh", ["auth", "token"], { cwd: root }).code !== 0) {
@@ -628,7 +664,7 @@ export async function main(argv: string[], env: Record<string, string | undefine
       registry: args.registry ?? env.RUNGATE_UPGRADE_REGISTRY ?? DEFAULT_REGISTRY,
       base: args.base,
     },
-    { exec: realExec, readRegistry: realReadRegistry, env, out: line => console.log(line) },
+    { exec: realExec, readRegistry: realReadRegistry, env, out: line => console.log(line), runningVersion: readRunningVersion() },
   );
 }
 
