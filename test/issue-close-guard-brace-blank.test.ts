@@ -19,49 +19,50 @@ setDefaultTimeout(30_000);
 const parse = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, COMMENT_INVOCATION.test(line));
 const C = "gh issue close 5 --repo a/b";
 const BUILT = "text built by printf or echo";
+const OB = "${";
 
 describe("#5079: a blank inside an unquoted ${ } no longer ends the word", () => {
   test.each([
-    ["1 here-string and echo", `k=\${l%% *}; grep -o x <<<"$l"; echo "$k"`],
-    ["2 single-percent, echo piped to grep", `k=\${l% *}; echo "$k" | grep -o x`],
-    ["3 echo piped to wc", `k=\${l%% *}; echo "$k" | wc -l`],
+    ["1 here-string and echo", `k=${OB}l%% *}; grep -o x <<<"$l"; echo "$k"`],
+    ["2 single-percent, echo piped to grep", `k=${OB}l% *}; echo "$k" | grep -o x`],
+    ["3 echo piped to wc", `k=${OB}l%% *}; echo "$k" | wc -l`],
   ])("%s reads none", (_name, line) => {
     expect(parse(line)).toEqual({ kind: "none" });
   });
 
   test("4 a close beside it no longer reaches the built-text refusal", () => {
-    const r = parse(`k=\${l%% *}; echo "$k" | wc -l; ${C}`);
+    const r = parse(`k=${OB}l%% *}; echo "$k" | wc -l; ${C}`);
     // The substitution gate still reads it, as it reads the quoted spelling today.
     expect(r.kind).toBe("ambiguous");
     expect((r as { reason: string }).reason).not.toContain(BUILT);
-    const quoted = parse(`k="\${l%% *}"; echo "$k" | wc -l; ${C}`);
+    const quoted = parse(`k="${OB}l%% *}"; echo "$k" | wc -l; ${C}`);
     expect(r).toEqual(quoted);
   });
 
   test.each([
-    ["5 no blank in the braces", `k=\${l%%x}; grep -o x <<<"$l"; echo "$k"`],
-    ["6 blank last in the braces", `k=\${l#* }; echo "$k" | wc -l`],
-    ["7 blank in a replacement", `k=\${l/ /_}; echo "$k" | wc -l`],
-    ["8 quoted", `k="\${l%% *}"; echo "$k" | wc -l`],
-    ["9 no second stage", `k=\${l%% *}; echo "$k"`],
+    ["5 no blank in the braces", `k=${OB}l%%x}; grep -o x <<<"$l"; echo "$k"`],
+    ["6 blank last in the braces", `k=${OB}l#* }; echo "$k" | wc -l`],
+    ["7 blank in a replacement", `k=${OB}l/ /_}; echo "$k" | wc -l`],
+    ["8 quoted", `k="${OB}l%% *}"; echo "$k" | wc -l`],
+    ["9 no second stage", `k=${OB}l%% *}; echo "$k"`],
   ])("%s keeps reading none", (_name, line) => {
     expect(parse(line)).toEqual({ kind: "none" });
   });
 
   test("nested braces are counted", () => {
-    expect(parse(`k=\${l%%\${m} *}; echo "$k" | wc -l`)).toEqual({ kind: "none" });
+    expect(parse(`k=${OB}l%%${OB}m} *}; echo "$k" | wc -l`)).toEqual({ kind: "none" });
   });
 
   test("an unclosed ${ keeps today's reading: it splits at the blank, so the built-text refusal stands", () => {
-    const r = parse(`k=\${l%% *; echo "$k" | wc -l`);
+    const r = parse(`k=${OB}l%% *; echo "$k" | wc -l`);
     expect(r.kind).toBe("ambiguous");
     expect((r as { reason: string }).reason).toContain(BUILT);
   });
 
   test.each([
-    ["a semicolon", `k=\${x:-a;b c}; echo "$k" | wc -l`],
-    ["a pipe", `k=\${x:-a|b c}; echo "$k" | wc -l`],
-    ["a single quote", `k=\${x:-'a b'}; echo "$k" | wc -l`],
+    ["a semicolon", `k=${OB}x:-a;b c}; echo "$k" | wc -l`],
+    ["a pipe", `k=${OB}x:-a|b c}; echo "$k" | wc -l`],
+    ["a single quote", `k=${OB}x:-'a b'}; echo "$k" | wc -l`],
   ])("a span holding %s is left to the character loop and reads none", (_name, line) => {
     expect(parse(line)).toEqual({ kind: "none" });
   });
@@ -88,12 +89,12 @@ describe("#5079: what was refused stays refused", () => {
   });
 
   test("eval of a quoted expansion reads as it did", () => {
-    expect(parse(`eval "\${x}"`)).toEqual({ kind: "none" });
+    expect(parse(`eval "${OB}x}"`)).toEqual({ kind: "none" });
   });
 
   test("a blank inside braces reads as the same line without one, close beside it and all", () => {
-    const r = parse(`k=\${l%% *}; ${C}`);
+    const r = parse(`k=${OB}l%% *}; ${C}`);
     expect(r.kind).toBe("ambiguous");
-    expect(r).toEqual(parse(`k=\${l%%x}; ${C}`));
+    expect(r).toEqual(parse(`k=${OB}l%%x}; ${C}`));
   });
 });
