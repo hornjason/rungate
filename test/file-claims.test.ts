@@ -1690,3 +1690,83 @@ describe("#4493: FileClaim.pruned is an optional list of non-empty strings", () 
     },
   );
 });
+
+describe("#5087: --claim names at most 5 landed claims, oldest first, and the command that removes them", () => {
+  const SCRIPT = join(REPO, "scripts", "claim-files.ts");
+  const HEAD = "a".repeat(40);
+
+  /** A `gh` whose merged pull requests are the branches in GH_STUB_OWNERS, comma-separated. */
+  const GH_STUB = `#!/usr/bin/env bun
+const a = process.argv.slice(2);
+const state = a[a.indexOf("--state") + 1];
+const owners = state === "open" ? [] : (process.env.GH_STUB_OWNERS ?? "").split(",").filter(Boolean);
+process.stdout.write(JSON.stringify(owners.map(o => ({ headRefName: o, headRefOid: "${HEAD}" }))));
+`;
+
+  /** A project with one claim file per issue number in `issues`, plus the stubs; the owner is `w/<n>-x`. */
+  const setup = (issues: number[]) => {
+    const root = mkdtempSync(join(tmpdir(), "rg5087-"));
+    const bare = join(root, "bare.git");
+    const project = join(root, "project");
+    const bin = join(root, "bin");
+    mkdirSync(bin);
+    spawnSync("git", ["init", "-q", "--bare", bare]);
+    mkdirSync(project);
+    gitIn(project, "init", "-q");
+    gitIn(project, "remote", "add", "origin", "git@github.com:acme/repo.git");
+    writeFileSync(join(bin, "gh"), GH_STUB, { mode: 0o755 });
+    writeFileSync(join(bin, "ssh"), `#!/bin/sh\nexec git-upload-pack ${JSON.stringify(bare)}\n`, { mode: 0o755 });
+    const run = (extra: Record<string, string>, ...args: string[]) =>
+      spawnSync("bun", [SCRIPT, "--project", project, ...args], {
+        encoding: "utf-8",
+        env: {
+          ...process.env,
+          PATH: `${bin}:${process.env.PATH ?? ""}`,
+          GIT_SSH_COMMAND: join(bin, "ssh"),
+          GIT_CONFIG_GLOBAL: "/dev/null",
+          GIT_CONFIG_SYSTEM: "/dev/null",
+          ...extra,
+        },
+      });
+    for (const n of issues) run({}, "--claim", `lib/f${n}.ts`, "--owner", `w/${n}-x`, "--issue", String(n), "--no-fetch");
+    return { root, run, owners: issues.map(n => `w/${n}-x`) };
+  };
+
+  test("7 landed owners print the count 7 and exactly 5 names, then the --prune command", () => {
+    const { root, run, owners } = setup([11, 12, 13, 14, 15, 16, 17]);
+    try {
+      const r = run({ GH_STUB_OWNERS: owners.join(",") }, "--claim", "lib/new.ts", "--owner", "w/99-new");
+      expect(r.stdout).not.toContain("UNMEASURED");
+      const line = r.stdout.split("\n").find(l => l.startsWith("landed claim(s) left for --prune:")) ?? "";
+      expect(line).toContain("left for --prune: 7 (oldest: ");
+      expect(line.match(/\.claude\/file-claims\//g)?.length).toBe(5);
+      expect(line.endsWith("); run bun scripts/claim-files.ts --prune")).toBe(true);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("the five named are the oldest: the lowest issue numbers, not the first file names", () => {
+    const { root, run, owners } = setup([9, 10, 100, 11, 12, 13]);
+    try {
+      const r = run({ GH_STUB_OWNERS: owners.join(",") }, "--claim", "lib/new.ts", "--owner", "w/99-new");
+      for (const n of [9, 10, 11, 12, 13]) expect(r.stdout).toContain(`(#${n})`);
+      expect(r.stdout).not.toContain("(#100)");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("5 landed owners are all named, with no count and no command (the #4649 line)", () => {
+    const { root, run, owners } = setup([31, 32, 33, 34, 35]);
+    try {
+      const r = run({ GH_STUB_OWNERS: owners.join(",") }, "--claim", "lib/new.ts", "--owner", "w/99-new");
+      const line = r.stdout.split("\n").find(l => l.startsWith("landed claim(s) left for --prune:")) ?? "";
+      expect(line.match(/\.claude\/file-claims\//g)?.length).toBe(5);
+      expect(line).not.toContain("oldest");
+      expect(line).not.toContain("run bun");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});

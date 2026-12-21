@@ -751,10 +751,22 @@ function landedPass(project: string, keep: string, doFetch = true): { landed: st
   if (reading.status !== "read") return { landed: [], unread: null };
   const fetched = doFetch ? refreshRefs(project) : false;
   const { owners, unread } = mergedOwners(project, reading.claims.map(c => c.owner), fetched);
+  // Oldest first (#5087): a claim file carries no date, so the issue number orders them (lower is older), a claim
+  // with no issue last, and the owner name breaks a tie so the order never depends on the directory listing.
   const landed = reading.claims
     .filter(c => owners.has(c.owner) && c.owner !== keep)
+    .sort((a, b) => (a.issue ?? Infinity) - (b.issue ?? Infinity) || (a.owner < b.owner ? -1 : a.owner > b.owner ? 1 : 0))
     .map(c => `${claimFilePath(c.owner)}${c.issue !== undefined ? ` (#${c.issue})` : ""}`);
   return { landed, unread };
+}
+
+/** How many landed claims `--claim` names one by one (#5087); more than this it prints a count and the oldest few. */
+export const LANDED_NAMED_MAX = 5;
+
+/** The `--claim` line for the landed claims: all of them up to `LANDED_NAMED_MAX`, else the count, the oldest, and the command. */
+export function landedLine(landed: readonly string[]): string {
+  if (landed.length <= LANDED_NAMED_MAX) return `landed claim(s) left for --prune: ${landed.join(", ")}`;
+  return `landed claim(s) left for --prune: ${landed.length} (oldest: ${landed.slice(0, LANDED_NAMED_MAX).join(", ")}); run bun scripts/claim-files.ts --prune`;
 }
 
 /** Prune the landed owners' claim files from this tree, say which, and return how many and what went unread. */
@@ -922,7 +934,7 @@ if (import.meta.main) {
       }
       // `--claim` deletes no other owner's file (#4649): it only names the landed ones, so a worker's diff holds its own change.
       const { landed, unread } = landedPass(args.project, args.owner, args.fetch);
-      if (landed.length > 0) console.log(`landed claim(s) left for --prune: ${landed.join(", ")}`);
+      if (landed.length > 0) console.log(landedLine(landed));
       if (unread !== null) console.log(`UNMEASURED: no landed claim was listed, because ${unread}.`);
       console.log(`Commit and PUSH ${claimFilePath(args.owner)} now — an unpushed claim is invisible, which is the whole defect.`);
     } else if (args.release) {
