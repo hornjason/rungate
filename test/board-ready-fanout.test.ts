@@ -1586,7 +1586,9 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
       const after = code.slice(at);
       const parse = after.search(/await r\.json\(\)/);
       if (parse < 0) return false; // nothing parsed, nothing to guard
-      const check = after.search(/r\.(ok|status)\b/);
+      // `r.ok` only: `gql`'s retry loop (#5051) reads `r.status` before the body,
+      // which says nothing about whether the non-2xx refusal is still there.
+      const check = after.search(/r\.ok\b/);
       return check < 0 || check > parse;
     });
     expect(
