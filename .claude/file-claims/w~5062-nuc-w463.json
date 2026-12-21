@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5062-nuc-w463",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-quoted-backtick.test.ts"
+      ],
+      "issue": 5062
+    }
+  ]
+}
