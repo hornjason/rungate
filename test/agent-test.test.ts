@@ -16,7 +16,7 @@
  *   CONTROL  a test file the diff deleted is not named.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -1382,5 +1382,142 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
     writeFileSync(join(dir, "docs/a.md"), "changed\n");
     expect(run(dir).out.split(/\s+/)).toContain("test/docs-lister.test.ts");
     expect(run(dir, "HEAD", f).out.split(/\s+/)).not.toContain("test/docs-lister.test.ts");
+  });
+});
+
+// #5099: two runs in one worktree walked the live tree at once and flaked suites that count its files
+// (board-ready-rule, code-map-scan-reading). A run takes a per-worktree lock under the git dir before it
+// spawns `bun test`; another worktree has its own git dir, so it never waits.
+describe("#5099: agent-test takes an exclusive per-worktree lock before it spawns bun test", () => {
+  const LOCK = "rungate-agent-test.lock";
+  const lockPath = (dir: string) => join(dir, ".git", LOCK);
+  // Each run of this suite appends `start`/`end` to `marker`, holding ~1.2 s between them.
+  const SLOW = (marker: string) =>
+    `import { test } from "bun:test";\nimport { appendFileSync } from "fs";\n` +
+    `test("slow", () => { appendFileSync(${JSON.stringify(marker)}, "start\\n"); Bun.sleepSync(1200); appendFileSync(${JSON.stringify(marker)}, "end\\n"); });\n`;
+  const lines = (f: string) => (existsSync(f) ? readFileSync(f, "utf8").split("\n").filter(Boolean) : []);
+  async function finish(p: ReturnType<typeof spawnRun>) {
+    const [out, err, code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
+    return { out, err, code };
+  }
+  function slowFixture(marker: string): string {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), SLOW(marker));
+    return dir;
+  }
+  function deadPid(): number {
+    const r = Bun.spawnSync(["true"]);
+    return r.pid;
+  }
+
+  test("two runs in one worktree serialise: start, end, start, end", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "rg-agent-test-marker-")), "m.log");
+    dirs.push(join(marker, ".."));
+    const dir = slowFixture(marker);
+    const a = spawnRun(dir, join(dir, "a.log"));
+    const b = spawnRun(dir, join(dir, "b.log"));
+    const [ra, rb] = await Promise.all([finish(a), finish(b)]);
+    expect(ra.code, ra.out.join("\n")).toBe(0);
+    expect(rb.code, rb.out.join("\n")).toBe(0);
+    expect(lines(marker)).toEqual(["start", "end", "start", "end"]);
+    expect([...ra.out, ...rb.out].filter(l => l.includes("waiting for")), "the waiter says whom it waits for").toHaveLength(1);
+    expect(existsSync(lockPath(dir)), "the lock is released at exit").toBe(false);
+  }, 60_000);
+
+  test("two runs in different worktrees overlap: neither waits on the other", async () => {
+    const shared = mkdtempSync(join(tmpdir(), "rg-agent-test-marker-"));
+    dirs.push(shared);
+    // Each suite marks its start, then waits (up to 8 s) for the other's mark: it only sees it if both run at once.
+    const gated = (me: string, other: string) =>
+      `import { test, expect } from "bun:test";\nimport { existsSync, writeFileSync } from "fs";\n` +
+      `test("overlap", () => { writeFileSync(${JSON.stringify(join(shared, me))}, "");\n` +
+      `  for (let i = 0; i < 160 && !existsSync(${JSON.stringify(join(shared, other))}); i++) Bun.sleepSync(50);\n` +
+      `  expect(existsSync(${JSON.stringify(join(shared, other))})).toBe(true); }, 20000);\n`;
+    const d1 = fixture();
+    const d2 = fixture();
+    writeFileSync(join(d1, "a.test.ts"), gated("one", "two"));
+    writeFileSync(join(d2, "a.test.ts"), gated("two", "one"));
+    const [r1, r2] = await Promise.all([finish(spawnRun(d1, join(d1, "l.log"))), finish(spawnRun(d2, join(d2, "l.log")))]);
+    expect(r1.code, r1.out.join("\n")).toBe(0);
+    expect(r2.code, r2.out.join("\n")).toBe(0);
+  }, 60_000);
+
+  test("a lock whose pid is dead is taken over, and the run passes", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "rg-agent-test-marker-")), "m.log");
+    dirs.push(join(marker, ".."));
+    const dir = slowFixture(marker);
+    writeFileSync(lockPath(dir), `${deadPid()}\n`);
+    const r = await finish(spawnRun(dir, join(dir, "l.log")));
+    expect(r.code, r.out.join("\n")).toBe(0);
+    expect(lines(marker)).toEqual(["start", "end"]);
+    expect(existsSync(lockPath(dir)), "the lock is released at exit").toBe(false);
+  }, 60_000);
+
+  test("--no-wait with a live holder exits 2 on one line naming the holder's pid, and runs nothing", async () => {
+    const marker = join(mkdtempSync(join(tmpdir(), "rg-agent-test-marker-")), "m.log");
+    dirs.push(join(marker, ".."));
+    const dir = slowFixture(marker);
+    writeFileSync(lockPath(dir), `${process.pid}\n`); // this test process is alive
+    const go = (script: string) => {
+      const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "l.log"), "--no-wait", "--text-dependents", join(import.meta.dir, "..", "scripts", "text-dependents.ts"), "--regex-backtracking", join(import.meta.dir, "..", "scripts", "regex-backtracking.ts")], { stdout: "pipe", stderr: "pipe" });
+      return { code: r.exitCode, text: r.stdout.toString() + r.stderr.toString() };
+    };
+    const real = go(SCRIPT);
+    expect(real.code, real.text).toBe(2);
+    const said = real.text.split("\n").filter(l => l.includes(String(process.pid)));
+    expect(said, "one line names the holder").toHaveLength(1);
+    expect(said[0]).toContain("REFUSED");
+    expect(lines(marker), "bun test never spawned").toEqual([]);
+    expect(readFileSync(lockPath(dir), "utf8").trim(), "a refused run leaves the holder's lock alone").toBe(String(process.pid));
+    // The mutant (REFUSED = 0) exits 0 on the same state, so the 2 above is the refusal and not an earlier failure.
+    const mut = go(mutantScript());
+    expect(mut.code, mut.text).toBe(0);
+  }, 60_000);
+
+  test("a worktree and a linked worktree of one repository overlap: each has its own git dir", async () => {
+    const shared = mkdtempSync(join(tmpdir(), "rg-agent-test-marker-"));
+    dirs.push(shared);
+    const gated = (me: string, other: string) =>
+      `import { test, expect } from "bun:test";\nimport { existsSync, writeFileSync } from "fs";\n` +
+      `test("overlap", () => { writeFileSync(${JSON.stringify(join(shared, me))}, "");\n` +
+      `  for (let i = 0; i < 160 && !existsSync(${JSON.stringify(join(shared, other))}); i++) Bun.sleepSync(50);\n` +
+      `  expect(existsSync(${JSON.stringify(join(shared, other))})).toBe(true); }, 20000);\n`;
+    const main = fixture();
+    const linked = join(shared, "linked");
+    git(main, "worktree", "add", "-q", "-b", "side", linked);
+    writeFileSync(join(main, "a.test.ts"), gated("m-main", "m-linked"));
+    writeFileSync(join(linked, "a.test.ts"), gated("m-linked", "m-main"));
+    const [r1, r2] = await Promise.all([finish(spawnRun(main, join(main, "l.log"))), finish(spawnRun(linked, join(linked, "l.log")))]);
+    expect(r1.code, r1.out.join("\n")).toBe(0);
+    expect(r2.code, r2.out.join("\n")).toBe(0);
+  }, 60_000);
+
+  test("a lock file with no readable pid is taken over once it is old, and not before", async () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(lockPath(dir), "garbage\n");
+    const fresh = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "l.log"), "--no-wait", "--text-dependents", join(import.meta.dir, "..", "scripts", "text-dependents.ts"), "--regex-backtracking", join(import.meta.dir, "..", "scripts", "regex-backtracking.ts")], { stdout: "pipe", stderr: "pipe" });
+    expect(fresh.exitCode, "a just-written unreadable lock is a writer mid-write: held").toBe(2);
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lockPath(dir), old, old);
+    const r = await finish(spawnRun(dir, join(dir, "l.log")));
+    expect(r.code, r.out.join("\n")).toBe(0);
+    expect(existsSync(lockPath(dir))).toBe(false);
+  }, 60_000);
+
+  test("the lock is released when the suite fails", async () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), `import { test, expect } from "bun:test";\ntest("boom", () => { expect(1).toBe(2); });\n`);
+    const r = await finish(spawnRun(dir, join(dir, "l.log")));
+    expect(r.code, r.out.join("\n")).not.toBe(0);
+    expect(existsSync(lockPath(dir))).toBe(false);
+  }, 60_000);
+
+  test("--print takes no lock: a held lock does not stop it", () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(lockPath(dir), `${process.pid}\n`);
+    const r = run(dir, "HEAD", SCRIPT, ["--no-wait"]);
+    expect(r.code, r.err).toBe(0);
   });
 });
