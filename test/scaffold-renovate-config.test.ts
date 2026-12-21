@@ -199,6 +199,9 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     expect(effective(config, npm("rungate", "patch")).prConcurrentLimit).toBeUndefined();
     expect(effective(config, npm("lodash", "major")).prConcurrentLimit).toBeUndefined();
     expect(effective(config, { dep: "left-pad", type: "minor", manager: "pip_requirements", datasource: "pypi" }).prConcurrentLimit).toBeUndefined();
+    // effective() reads no top-level key, so name it: a global limit would hold the pin and majors too.
+    expect("prConcurrentLimit" in config).toBe(false);
+    expect("prConcurrentLimit" in JSON.parse(text ?? "{}")).toBe(false);
     // "never" and "conflicted" leave a branch behind a strict base forever; Renovate's own default keeps it merge-able.
     expect(JSON.stringify(config)).not.toContain("rebaseWhen");
   });
