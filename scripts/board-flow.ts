@@ -17,6 +17,8 @@
  * not read: `GITHUB_TOKEN` cannot write ProjectsV2, and a run that could not
  * look has not found nothing.
  */
+// #5059: a transient 502/503/504 is retried before the throw below (shared with board-ready, #5051).
+import { retryTransient } from "../lib/retry-transient";
 import { actorMayWrite, readBoardCredential } from "../lib/board-ready-fanout";
 import { readBoardProjectId, readPipelineAccount } from "../lib/config-readers";
 import { holdRunMarker } from "../lib/hand-edits";
@@ -42,15 +44,17 @@ function arg(name: string): string | null {
 }
 
 async function gql(token: string, query: string, variables: Record<string, unknown>): Promise<any> {
-  const r = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: {
-      authorization: `bearer ${token}`,
-      "content-type": "application/json",
-      accept: "application/vnd.github+json",
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  const r = await retryTransient(() =>
+    fetch("https://api.github.com/graphql", {
+      method: "POST",
+      headers: {
+        authorization: `bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/vnd.github+json",
+      },
+      body: JSON.stringify({ query, variables }),
+    }),
+  );
   // `r.ok` BEFORE the body means anything. A GraphQL query error is a 200
   // with an `errors` array; an expired PAT, a secondary rate limit and a 5xx
   // carry neither key, so without this the caller dereferences `undefined`

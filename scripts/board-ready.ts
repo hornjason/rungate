@@ -97,6 +97,8 @@ import { measureClosedIssues } from "../lib/board-throughput";
 // by a test rather than only read. Loopback only — it carries a PAT.
 import { API_BASE_ENV, resolveApiBase } from "../lib/github-api-base";
 import { nextCursor } from "../lib/graphql-cursor";
+// #5059: the transient-5xx retry (#5051) lives in lib/, shared with board-flow, work-status and board-walkthrough.
+import { retryTransient } from "../lib/retry-transient";
 import { readOpenPrFiles } from "../lib/open-pr-files";
 import { resolve } from "path";
 
@@ -145,25 +147,6 @@ const BOARD_PAGE_QUERY = `query($p:ID!,$c:String){node(id:$p){... on ProjectV2{i
 function arg(name: string): string | null {
   const i = process.argv.indexOf(`--${name}`);
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
-}
-
-const GQL_TRANSIENT_RETRIES = 3;
-const GQL_RETRY_BACKOFF_MS = 250;
-
-/**
- * Sends a request, again after a 502, 503 or 504, up to GQL_TRANSIENT_RETRIES
- * more times with a doubling backoff (#5051). Any other status is returned at
- * once, and so is a 5xx that outlasts the retries, so the caller's own
- * `r.ok` refusal still fires. Used by `gql` and the two REST reads that run
- * before it; never by a write whose repeat is not idempotent (`leaveRunMarker`
- * posts a comment).
- */
-async function retryTransient(send: () => Promise<Response>): Promise<Response> {
-  for (let attempt = 0; ; attempt++) {
-    const r = await send();
-    if (![502, 503, 504].includes(r.status) || attempt >= GQL_TRANSIENT_RETRIES) return r;
-    await new Promise(done => setTimeout(done, GQL_RETRY_BACKOFF_MS * 2 ** attempt));
-  }
 }
 
 async function gql(

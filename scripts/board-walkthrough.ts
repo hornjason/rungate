@@ -11,6 +11,8 @@
  * that needs a verdict of its own, and why the OPPOSITE reading
  * (`UNEXPECTED_PASS`) is the one worth watching for.
  */
+// #5059: a transient 502/503/504 is retried before the throw in `gql` (shared with board-ready, #5051).
+import { retryTransient } from "../lib/retry-transient";
 import {
   WALKTHROUGH_STEPS,
   stepVerdict,
@@ -32,15 +34,17 @@ function arg(name: string): string | null {
 }
 
 async function gql(token: string, query: string, variables: Record<string, unknown>): Promise<any> {
-  const r = await fetch("https://api.github.com/graphql", {
-    method: "POST",
-    headers: {
-      authorization: `bearer ${token}`,
-      "content-type": "application/json",
-      accept: "application/vnd.github+json",
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  const r = await retryTransient(() =>
+    fetch("https://api.github.com/graphql", {
+      method: "POST",
+      headers: {
+        authorization: `bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/vnd.github+json",
+      },
+      body: JSON.stringify({ query, variables }),
+    }),
+  );
   // `r.ok` BEFORE the body means anything — an expired PAT returns a plain
   // `{"message": …}` carrying neither `data` nor `errors`, and returning that
   // makes a credential failure look like an empty board. Same defect
