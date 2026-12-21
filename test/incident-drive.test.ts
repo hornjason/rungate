@@ -30,7 +30,7 @@ import {
   stageCase,
   type Forge,
 } from "../evals/incident-cases/drive";
-import { compareToBaseline, scoreIncidentCases } from "../evals/incident-cases/score";
+import { compareToBaseline, parseBaseline, scoreIncidentCases } from "../evals/incident-cases/score";
 import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
 import { closureText } from "./helpers/ai-review-scaffold-modules";
 
@@ -803,13 +803,22 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
 
     const { r } = await afterTheChangeMerges();
     const now = scoreOver(rows(), r.findings);
-    const baseline = { state: "READ" as const, reading: { ...now } };
     expect(now.reading).toBe("MEASURED");
-    expect(compareToBaseline(now, baseline, "drift").verdict).toBe("HELD");
+    // The baseline is written out, not copied from the reading it judges: the same
+    // cases, every one CAUGHT, so a score of 1 over them.
+    const high = { ...now, caught: now.scored, score: 1, cases: now.cases.map(c => ({ ...c, verdict: "CAUGHT" as const })) };
+    const baseline = { state: "READ" as const, reading: high };
+    // Held: the reviewer on main scores what its baseline scored.
+    expect(compareToBaseline(high, baseline, "drift").verdict).toBe("HELD");
     // A reviewer that catches less than its baseline reads DRIFT.
     const worse = { ...now, caught: 0, score: 0, cases: now.cases.map(c => ({ ...c, verdict: "MISSED" as const })) };
     expect(compareToBaseline(worse, baseline, "drift").verdict).toBe("DRIFT");
     // An unmeasured daily reading is never HELD.
     expect(compareToBaseline({ ...now, reading: "UNMEASURED" as const, score: null }, baseline, "drift").verdict).toBe("UNMEASURED");
+    // The committed baseline parses, and scores 0, which no reading can fall below:
+    // DRIFT is out of reach until a baseline above 0 is committed.
+    const committed = parseBaseline(readFileSync(join(REPO, "evals/incident-cases/baseline.json"), "utf-8"));
+    expect("problems" in committed).toBe(false);
+    expect((committed as { score: number }).score).toBe(0);
   });
 });
