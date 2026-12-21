@@ -461,7 +461,7 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     expect(r.code).toBe(1);
     expect(refusal(r)).toContain("test/project-state-currency.test.ts: " + CURRENCY_CASE);
     // the worker cannot fix the DA-owned session date (#4702), so the refusal carries the SHORT instruction too
-    expect(refusal(r)).toContain("CUT_BASE");
+    expect(refusal(r)).toContain("release-step.ts 2 --version X.Y.Z-rc.N --resume");
     expect(refusal(r)).toContain("Blocked:");
   });
 
@@ -492,7 +492,7 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     expect(r.out).toContain(CURRENCY_CASE);
   });
 
-  test("a red rehearsal read is refused with the SHORT text: Blocked, the DA entry, stop before 4b, CUT_BASE", () => {
+  test("a red rehearsal read is refused with the SHORT text: Blocked, the DA entry, stop before 4b, step 2 --resume", () => {
     const f = fixture();
     census(f);
     for (const v of ["7.7.7-rc.0", "7.7.7"]) {
@@ -501,20 +501,20 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
       const flat = refusal(r).replace(/\s+/g, " ");
       expect(flat).toContain("Post `Blocked:` on the release issue naming the DA session entry");
       expect(flat).toContain("stop before 4b");
-      expect(flat).toContain("CUT_BASE");
+      expect(flat).toContain("step 2");
       expect(flat).toContain("project-state.json is DA-owned");
     }
   });
 
-  test("a final's red read keeps its base at the candidate's tag and never names the DA entry's commit as CUT_BASE; a candidate's does", () => {
+  test("a final's red read keeps its base at the candidate's tag and never names the DA entry's commit as its restart; a candidate's does", () => {
     const f = fixture();
     census(f);
     const fin = refusal(run(f, args("7.7.7"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
-    expect(fin).toContain("CUT_BASE=vX.Y.Z-rc.N");
+    expect(fin).toContain("step 2 reads: do not restart it from the DA entry's commit");
     expect(fin).not.toContain("<the entry's merge commit>");
     const cand = refusal(run(f, args("7.7.7-rc.0"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
-    expect(cand).toContain("set `CUT_BASE=<the entry's merge commit>`");
-    expect(cand).not.toContain("CUT_BASE=vX.Y.Z-rc.N");
+    expect(cand).toContain("release-step.ts 2 --version X.Y.Z-rc.N --resume <the entry's merge commit>");
+    expect(cand).not.toContain("do not restart it");
   });
 
   test("the rehearsal read runs under the rehearsal's workflow name, never the census's", () => {
