@@ -250,6 +250,7 @@ describe("rungate upgrade", () => {
         // A clean directory, so no bunfig.toml of the consumer's is read.
         expect(r.handoff?.cwd).toBeDefined();
         expect(r.handoff?.cwd).not.toBe(c.root);
+        expect(existsSync(r.handoff!.cwd!)).toBe(false);
         expect(r.out.join("\n")).toContain("handed-to run output for rungate@0.8.54");
         expect(sh(c.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
         expect(sh(c.root, "status", "--porcelain")).toBe("");
@@ -267,6 +268,12 @@ describe("rungate upgrade", () => {
       expect(r.calls.filter(x => /^bunx rungate@\S+ upgrade/.test(x))).toEqual([]);
       expect(r.calls).toContain(`bunx rungate@0.8.54 scaffold ${c.root} --fix`);
       expect(r.handoff).toBeNull();
+    });
+
+    test("a stale RUNGATE_UPGRADE_HANDED_TO naming another version still hands off, and the handed-to run gets the target's", async () => {
+      const r = await run(c.root, "0.8.54", { running: "0.8.50", env: { GH_TOKEN: "x", RUNGATE_UPGRADE_HANDED_TO: "0.8.40" } });
+      expect(r.calls).toEqual([`bunx rungate@0.8.54 upgrade 0.8.54 --project-root ${c.root} --registry http://registry.invalid`]);
+      expect(r.handoff?.env.RUNGATE_UPGRADE_HANDED_TO).toBe("0.8.54");
     });
 
     test("a running version that could not be read prints UNMEASURED and runs in place", async () => {
