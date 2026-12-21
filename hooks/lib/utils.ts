@@ -846,7 +846,7 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     }
     // Past the depth collectCloses reads, a string that holds a command is not
     // read at all: treat it as a mention, so the caller refuses it.
-    if (words.some(w => /\s/.test(w.text) && (depth >= 3 || readsAsOneWord(w.text) || wordsMentionClose(w.text, depth + 1, true)))) return true;
+    if (words.some(w => /\s/.test(w.text) && (readsAsOneWord(w.text) ? (!w.quoted && w.text.startsWith("${") && words.some(x => x.text === "eval" || SHELLS.has(x.text))) || wordsMentionClose(w.text.replace(/\$\{|\}/g, " "), depth + 1, true) : depth >= 3 || wordsMentionClose(w.text, depth + 1, true)))) return true;
   }
   return false;
 }

@@ -97,4 +97,17 @@ describe("#5079: what was refused stays refused", () => {
     expect(r.kind).toBe("ambiguous");
     expect(r).toEqual(parse(`k=${OB}l%%x}; ${C}`));
   });
+
+  test.each([
+    ["docker run -e FOO=${OB}BAR:-x y} img"],
+    ["ssh ${OB}SSH_OPTS:- -q} host ls"],
+    [`eval "k=${OB}l%% *}"`],
+    [`bash -c "${OB}x%% *}"`],
+  ])("a runner argument that holds a braced blank and closes nothing reads none: %s", line => {
+    expect(parse(line)).toEqual({ kind: "none" });
+  });
+
+  test("a close spelled inside a braced blank under a runner is still refused", () => {
+    expect(parse(`eval ${OB}x:-gh issue close 5 --repo a/b}`).kind).not.toBe("none");
+  });
 });
