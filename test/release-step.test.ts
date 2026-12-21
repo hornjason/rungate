@@ -393,7 +393,7 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
       `import { describe, expect, test } from "bun:test";\n` +
         `const rehearsal = process.env.GITHUB_WORKFLOW === "Release rehearsal";\n` +
         `describe("project-state currency", () => {\n` +
-        `  test(${JSON.stringify(CURRENCY_CASE)}, () => {\n` +
+        `  test(process.env.RENAME_CUR ? "a renamed case" : ${JSON.stringify(CURRENCY_CASE)}, () => {\n` +
         `    if (process.env.CUR_READ_RED && rehearsal || (!rehearsal && process.env.CUR_CENSUS_RED)) expect("the session is old").toBe("current");\n` +
         `  });\n` +
         `});\n`,
@@ -452,6 +452,16 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     // the worker cannot fix the DA-owned session date (#4702), so the refusal carries the SHORT instruction too
     expect(refusal(r)).toContain("CUT_BASE");
     expect(refusal(r)).toContain("Blocked:");
+  });
+
+  test("a currency case renamed away exits 0 under bun but is refused: the read must see the case pass", () => {
+    const f = fixture();
+    census(f);
+    for (const v of ["7.7.7-rc.0", "7.7.7"]) {
+      const r = run(f, args(v), { RENAME_CUR: "1" });
+      expect(r.code).toBe(1);
+      expect(refusal(r)).toContain(`"${CURRENCY_CASE}" case did not pass`);
+    }
   });
 
   test("a bare `bun test` line (the whole suite, no file) is no census line: refused", () => {

@@ -237,10 +237,23 @@ export function step4(c: Ctx): void {
     if (count !== failed.length) throw new Refused(`bun counted ${count} failing case(s) and the report names ${failed.length}: the report is not the run, no tag`);
     if ((ran.status ?? 1) !== 0 && failed.length === 0) throw new Refused(`\`${line}\` exited ${ran.status ?? "by signal"} with no failing case in its report: not a clean census, no tag`);
     const accepted = failed.map((f) => `${f.file}: ${f.name}`);
-    const read = spawnSync("bun", ["test", CURRENCY_FILE], { cwd: wt, encoding: "utf-8", env: { ...process.env, GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW } });
+    const readReport = join(dir, "currency.xml");
+    const read = spawnSync("bun", ["test", CURRENCY_FILE, "--reporter=junit", `--reporter-outfile=${readReport}`], { cwd: wt, encoding: "utf-8", env: { ...process.env, GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW } });
+    const readOut = `${read.stdout ?? ""}\n${read.stderr ?? ""}`;
     if (read.status !== 0) {
-      const tail = `${read.stdout ?? ""}${read.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
+      const tail = readOut.trim().split("\n").slice(-12).join("\n");
       throw new Refused(`${shortText(isFinal)}\n${tail}`);
+    }
+    // an exit 0 is not the case having run: a renamed or removed case exits 0 too, so the case itself must be in the report, passing
+    let readXml = "";
+    try {
+      readXml = readFileSync(readReport, "utf-8");
+    } catch {
+      /* refused below */
+    }
+    const readCases = [...readXml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)].filter((m) => xmlText(/\bname="([^"]*)"/.exec(m[1])?.[1] ?? "") === CURRENCY_RED.name && !/<(failure|error|skipped)\b/.test(m[2] ?? ""));
+    if (readCases.length === 0) {
+      throw new Refused(`${CURRENCY_FILE} exited 0 but its "${CURRENCY_RED.name}" case did not pass in the output (renamed, removed or skipped): the currency was not read, no tag`);
     }
     console.log(`step 4: accepted ${accepted.length} expected failing case(s)${accepted.length ? `: ${accepted.join("; ")}` : ""}; ${CURRENCY_FILE} reads green as the rehearsal reads it`);
   } finally {
