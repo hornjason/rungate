@@ -11,13 +11,13 @@
  * while the worker copies it, so the blocks live here, where a test runs them
  * with `gh` and `git` stubbed (`test/release-step.test.ts`).
  *
- * Every refusal reads `UNMEASURED` on stderr and exits 1, and means no tag:
+ * Every refusal reads `UNMEASURED` on stderr and exits 1, and means nothing was done (no tag, no merge):
  *
  *  - 4: the census (census-routing's one `bun test` line, run with a JUnit report) fails a case the guide does not
  *    expect (only the 2 distribution-standing cases, and a final's currency case), census-routing prints no
  *    line, the report is missing or empty, a file did not load, or the rehearsal's own read of
  *    project-state-currency is red (the refusal carries the SHORT instruction: `Blocked:`, the DA entry, `CUT_BASE`);
- *  - a missing or malformed `--version`, a missing `--issue` (steps 5 and 6),
+ *  - a missing or malformed `--version`, a missing `--issue` (steps 5, 6 and 8) or `--pr` (step 9),
  *    an unset `BRANCH` or `WT`, or a `WT` that is not a directory: refused
  *    before any `git` or `gh` call;
  *  - 4b: the branch's release-rehearsal.yml differs from main's, or no run on
