@@ -262,6 +262,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   let caseDepth = 0;
   let patternPos = false;
   let patternParens = 0;
+  let dblBracket = false;
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
@@ -270,6 +271,10 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     // #4780: a bare `[`, `[[`, `]` or `]]` is the test command's own word, not a glob head.
     const bracketWord = !quoted && /^(?:\[\[?|\]\]?)$/.test(text);
     if (has) {
+      // #5092: `[[ ... ]]` is the test command's own span: its `<`, `>`, `||` and `&&` are comparison and logic operators (read in the loop below).
+      // It opens at a command head and closes at its own `]]`.
+      if (!quoted && text === "[[" && commands[commands.length - 1].every(w => !w.quoted && (SHELL_KEYWORDS.has(w.text) || w.text === "!"))) dblBracket = true;
+      else if (!quoted && (text === "]]" || /^\]\][<>]/.test(text))) dblBracket = false;
       commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open, ...(tick ? { tick } : {}) });
       const cur = commands[commands.length - 1];
       let k = 0;
@@ -292,11 +297,21 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   };
   const endCommand = () => {
     endWord();
+    dblBracket = false;
     if (commands[commands.length - 1].length) commands.push([]);
   };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
+    // An operator glued to the closing `]]` (`[[ a ]]&&x`) is outside the span: the pending word is the `]]` that ends it.
+    if (dblBracket && !(has && !quoted && text === "]]") && (c === "<" || c === ">" || ((c === "|" || c === "&") && src[i + 1] === c))) {
+      // #5092: inside `[[ ]]` these are string comparison and `||` / `&&`, never a redirect or a command separator. Each stands as a quoted word, so no reader takes it for either.
+      endWord();
+      const op = c === "<" || c === ">" ? c : c + c;
+      commands[commands.length - 1].push({ text: op, meta: false, quoted: true, parens: 0, open: -1 });
+      i += op.length - 1;
+      continue;
+    }
     if (patternPos) {
       // A pattern word is matched, never run: only `$` and a backtick make it meta. The unquoted `)` that closes the pattern list ends the command, so the arm's body reads as a command of its own.
       // A `|` here still ends a command, as everywhere: what it separates is only patterns, and the `)` that was the meta head of the next one is read above.
