@@ -186,10 +186,9 @@ if (FIRST_CLAIM_FLAGS.some(f => process.argv.includes(`--${f}`))) {
     fails: answers.fails!,
     measure: answers.measure!,
   }, template);
-  if (!result.ok) fail(`the first claim was refused, and nothing was written:\n${result.violations.map(v => `  - ${v}`).join("\n")}`);
   // Not written here: the body goes through the one exclusive write below, the
   // way `--force` does, so this file keeps exactly two write sites.
-  firstBody = result.text;
+  firstBody = result.ok ? result.text : fail(`the first claim was refused, and nothing was written:\n${result.violations.map(v => `  - ${v}`).join("\n")}`);
 }
 
 if (present && !force && firstBody === null) {
