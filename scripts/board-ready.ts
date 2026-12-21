@@ -150,6 +150,22 @@ function arg(name: string): string | null {
 const GQL_TRANSIENT_RETRIES = 3;
 const GQL_RETRY_BACKOFF_MS = 250;
 
+/**
+ * Sends a request, again after a 502, 503 or 504, up to GQL_TRANSIENT_RETRIES
+ * more times with a doubling backoff (#5051). Any other status is returned at
+ * once, and so is a 5xx that outlasts the retries, so the caller's own
+ * `r.ok` refusal still fires. Used by `gql` and the two REST reads that run
+ * before it; never by a write whose repeat is not idempotent (`leaveRunMarker`
+ * posts a comment).
+ */
+async function retryTransient(send: () => Promise<Response>): Promise<Response> {
+  for (let attempt = 0; ; attempt++) {
+    const r = await send();
+    if (![502, 503, 504].includes(r.status) || attempt >= GQL_TRANSIENT_RETRIES) return r;
+    await new Promise(done => setTimeout(done, GQL_RETRY_BACKOFF_MS * 2 ** attempt));
+  }
+}
+
 async function gql(
   token: string,
   base: string,
@@ -162,9 +178,8 @@ async function gql(
   // (secondary rate limit) and every other non-2xx throw on the FIRST response:
   // a rate limit is never retried in a loop. A 5xx that outlasts the retries
   // falls through to the same throw below, so the run still fails loudly.
-  let r: Response;
-  for (let attempt = 0; ; attempt++) {
-    r = await fetch(`${base}/graphql`, {
+  const r = await retryTransient(() =>
+    fetch(`${base}/graphql`, {
       method: "POST",
       headers: {
         authorization: `bearer ${token}`,
@@ -172,10 +187,8 @@ async function gql(
         accept: "application/vnd.github+json",
       },
       body: JSON.stringify({ query, variables }),
-    });
-    if (![502, 503, 504].includes(r.status) || attempt >= GQL_TRANSIENT_RETRIES) break;
-    await new Promise(done => setTimeout(done, GQL_RETRY_BACKOFF_MS * 2 ** attempt));
-  }
+    }),
+  );
   // **`r.ok` first, before the body means anything.** A GraphQL *query* error
   // comes back 200 with an `errors` array, which is the check below and the
   // usual path. An expired PAT, a secondary-rate-limit 403 and a 5xx come back
@@ -203,9 +216,11 @@ async function actorPermission(
   repo: string,
   actor: string,
 ): Promise<string | null> {
-  const r = await fetch(`${base}/repos/${repo}/collaborators/${actor}/permission`, {
-    headers: { authorization: `bearer ${token}`, accept: "application/vnd.github+json" },
-  });
+  const r = await retryTransient(() =>
+    fetch(`${base}/repos/${repo}/collaborators/${actor}/permission`, {
+      headers: { authorization: `bearer ${token}`, accept: "application/vnd.github+json" },
+    }),
+  );
   // 404 is the documented answer for "not a collaborator", which is a READ
   // of "no permission" rather than a failure to read. Everything else —
   // 401, 403, 5xx — is unreadable and must not be flattened into it.
@@ -247,9 +262,11 @@ async function issueComments(
 ): Promise<IssueComment[] | null> {
   const out: IssueComment[] = [];
   for (let page = 1; ; page++) {
-    const r = await fetch(`${base}/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`, {
-      headers: { authorization: `bearer ${token}`, accept: "application/vnd.github+json" },
-    });
+    const r = await retryTransient(() =>
+      fetch(`${base}/repos/${repo}/issues/${issue}/comments?per_page=100&page=${page}`, {
+        headers: { authorization: `bearer ${token}`, accept: "application/vnd.github+json" },
+      }),
+    );
     if (!r.ok) return null;
     const batch = await jsonOrNull(r);
     if (!Array.isArray(batch)) return null;

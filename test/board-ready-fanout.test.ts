@@ -1476,7 +1476,7 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
   // A detector that reads a whole file reads its comments, and the docblock
   // above `gql` now quotes the very thing this forbids.
   const code = src.replace(/\/\*[\s\S]*?\*\//g, "").replace(/^[ \t]*\/\/.*$/gm, "");
-  const SITES = [...code.matchAll(/await fetch\(/g)].map(m => m.index!);
+  const SITES = [...code.matchAll(/await (?:fetch|retryTransient)\(/g)].map(m => m.index!);
 
   test("BR-38: the detector finds the whole population", () => {
     // Anti-vacuity, and the reason BR-39 is a census rather than a spot check.
@@ -1484,7 +1484,7 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
     // helpers were renamed and BR-39 is ranging over nothing.
     expect(
       SITES.length,
-      "expected exactly four `await fetch(` sites in scripts/board-ready.ts — " +
+      "expected exactly four `await fetch(` or `await retryTransient(` sites in scripts/board-ready.ts — " +
         "`gql`, `actorPermission`, `issueComments` (#3250) and `leaveRunMarker` (#4867). A new one must carry its own status check.",
     ).toBe(4);
   });
@@ -1619,7 +1619,7 @@ describe("BR-93..BR-96: gql retries a transient 5xx and nothing else", () => {
   const FAMILY = readBoardInputs(ROOT).milestonePrefix;
   if (FAMILY === null) throw new Error("board.milestonePrefix is unset in this repository's config");
 
-  async function runWith(scripted: readonly number[]) {
+  async function runWith(scripted: readonly number[], scriptedRest: readonly number[] = []) {
     const fake = startFakeGitHub({
       projectId: PROJECT,
       statusFieldId: FIELD,
@@ -1632,6 +1632,8 @@ describe("BR-93..BR-96: gql retries a transient 5xx and nothing else", () => {
     });
     let graphql = 0;
     const queue = [...scripted];
+    const restQueue = [...scriptedRest];
+    let permission = 0;
     const proxy = Bun.serve({
       port: 0,
       hostname: "127.0.0.1",
@@ -1642,6 +1644,11 @@ describe("BR-93..BR-96: gql retries a transient 5xx and nothing else", () => {
           const status = queue.shift();
           // 200 scripts a GraphQL `errors` body; any other status a plain message body.
           if (status === 200) return Response.json({ errors: [{ message: "scripted-graphql-error" }] });
+          if (status !== undefined) return Response.json({ message: "scripted" }, { status });
+        }
+        if (url.pathname.endsWith("/permission")) {
+          permission += 1;
+          const status = restQueue.shift();
           if (status !== undefined) return Response.json({ message: "scripted" }, { status });
         }
         return fetch(`${fake.url}${url.pathname}${url.search}`, {
@@ -1667,7 +1674,7 @@ describe("BR-93..BR-96: gql retries a transient 5xx and nothing else", () => {
       );
       const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
       await p.exited;
-      return { code: p.exitCode ?? -1, out: stdout + stderr, graphql, writes: fake.writes };
+      return { code: p.exitCode ?? -1, out: stdout + stderr, graphql, permission, writes: fake.writes };
     } finally {
       await proxy.stop(true);
       await fake.stop();
@@ -1708,6 +1715,19 @@ describe("BR-93..BR-96: gql retries a transient 5xx and nothing else", () => {
       expect(r.graphql, `${status}: ${r.out}`).toBe(1);
       expect(r.writes).toEqual([]);
     }
+  }, 60_000);
+
+  test("BR-97: the permission read retries a 502 and a 403 on it is not retried", async () => {
+    // The REST read that runs before any board read (#5051 review): a transient
+    // 502 there ended the run with the same symptom as one on the GraphQL call.
+    const ok = await runWith([], [502]);
+    expect(ok.code, ok.out).toBe(0);
+    expect(ok.writes, ok.out).toHaveLength(1);
+    expect(ok.permission, ok.out).toBe(2);
+    const refused = await runWith([], [403]);
+    expect(refused.code, refused.out).not.toBe(0);
+    expect(refused.permission, refused.out).toBe(1);
+    expect(refused.writes).toEqual([]);
   }, 60_000);
 
   test("BR-96: a GraphQL errors array on a 200 reads as today: thrown on the first response, not retried", async () => {
@@ -2774,8 +2794,9 @@ describe("BR-72: the script runs end to end and its writes are observed", () => 
       expect(code, out).toBe(2);
       expect(fake.writes, out).toEqual([]);
       expect(out).toContain("UNMEASURED — the comments of #90 could not be read");
-      // The first failure ends the reading: no request is spent on #95.
-      expect(fake.commentReads, out).toEqual([90]);
+      // A 502 is retried three times (#5051), then the first failure ends the
+      // reading: no request is spent on #95.
+      expect(fake.commentReads, out).toEqual([90, 90, 90, 90]);
     } finally {
       await fake.stop();
     }
