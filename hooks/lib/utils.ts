@@ -303,7 +303,8 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
-    if (dblBracket && (c === "<" || c === ">" || ((c === "|" || c === "&") && src[i + 1] === c))) {
+    // An operator glued to the closing `]]` (`[[ a ]]&&x`) is outside the span: the pending word is the `]]` that ends it.
+    if (dblBracket && !(has && !quoted && text === "]]") && (c === "<" || c === ">" || ((c === "|" || c === "&") && src[i + 1] === c))) {
       // #5092: inside `[[ ]]` these are string comparison and `||` / `&&`, never a redirect or a command separator. Each stands as a quoted word, so no reader takes it for either.
       endWord();
       const op = c === "<" || c === ">" ? c : c + c;

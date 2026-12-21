@@ -49,6 +49,21 @@ describe("#5092: < and > inside [[ ]] are comparisons", () => {
     expect(r.kind).not.toBe("none");
   });
 
+  test("10 an operator glued to the closing ]] is outside the span: the close beside it reads as one", () => {
+    for (const line of ["[[ a ]]&&gh issue close 5 --repo a/b", "[[ a<b ]]&&gh issue close 5 --repo a/b", "[[ a ]] &&gh issue close 5 --repo a/b"]) {
+      expect(parse(line)).toEqual(parse("[[ a ]] && gh issue close 5 --repo a/b"));
+    }
+    expect(parse("[[ a ]] && gh issue close 5 --repo a/b").kind).toBe("one");
+  });
+
+  test("11 a [[ that is no command head opens no span, so its < stays a redirect", () => {
+    expect(parse(`echo 'gh issue close 5' > f; echo [[ a ]]; bash < f`).kind).toBe("ambiguous");
+  });
+
+  test("12 a here-string feeding a shell after [[ ]] still refuses", () => {
+    expect(parse(`[[ x ]] && bash <<< 'gh issue close 5'`).kind).toBe("ambiguous");
+  });
+
   test("9 the built-text refusal still names itself for a redirect-fed shell", () => {
     const r = parse(`echo 'gh issue close 5' > f; bash < f`);
     expect(r.kind).toBe("ambiguous");
