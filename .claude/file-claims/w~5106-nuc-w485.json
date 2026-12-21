@@ -4,7 +4,11 @@
       "owner": "w/5106-nuc-w485",
       "paths": [
         "lib/board-init.ts",
-        "test/board-init.test.ts"
+        "test/board-init.test.ts",
+        "lib/branch-protection.ts",
+        "lib/scaffold/human-steps.ts",
+        "test/branch-protection-gate.test.ts",
+        "test/setup-repo-settings.test.ts"
       ],
       "issue": 5106
     }
