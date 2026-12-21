@@ -38,7 +38,7 @@
     "engineSpec": "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md",
     "milestonePrefix": "Engine",
     "pipelineAccount": "rungate-bot",
-    "pipelineSince": "2026-12-05T05:19:29Z"
+    "pipelineSince": "2026-12-21T08:56:04Z"
   },
   "ship": {
     "mode": "direct",
