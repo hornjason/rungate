@@ -485,6 +485,17 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     }
   });
 
+  test("a final's red read keeps its base at the candidate's tag and never names the DA entry's commit as CUT_BASE; a candidate's does", () => {
+    const f = fixture();
+    census(f);
+    const fin = refusal(run(f, args("7.7.7"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
+    expect(fin).toContain("CUT_BASE=vX.Y.Z-rc.N");
+    expect(fin).not.toContain("<the entry's merge commit>");
+    const cand = refusal(run(f, args("7.7.7-rc.0"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
+    expect(cand).toContain("set `CUT_BASE=<the entry's merge commit>`");
+    expect(cand).not.toContain("CUT_BASE=vX.Y.Z-rc.N");
+  });
+
   test("the rehearsal read runs under the rehearsal's workflow name, never the census's", () => {
     const f = fixture();
     census(f);

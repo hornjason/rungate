@@ -143,12 +143,21 @@ const CURRENCY_FILE = "test/project-state-currency.test.ts";
 const CURRENCY_RED = { file: CURRENCY_FILE, name: "no PR has landed since the last recorded session" };
 const RELEASE_REHEARSAL_WORKFLOW = "Release rehearsal";
 
-const SHORT_TEXT =
+const SHORT_HEAD =
   `the rehearsal's own reading of ${CURRENCY_FILE} is red, so step 4b's reader would refuse the run. ` +
   "It reads SHORT when project-state.json's newest session predates PRs merged since; project-state.json is DA-owned (CLAUDE.md, #296), so a release worker cannot clear it. " +
-  "Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b. " +
-  "Once that entry merges, the cut's base is the entry's merge commit, not main's tip, so a later merge cannot turn the rehearsal red: set `CUT_BASE=<the entry's merge commit>` and restart at step 2. " +
+  "Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b. ";
+const SHORT_DISCARD =
   "The stopped cut pushed nothing: discard it first (cutting alone, `git worktree remove --force \"$WT\"` and `git branch -D \"$BRANCH\"`; a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name, since the old one exists and the final's `git switch -c` refuses it)";
+
+const SHORT_CANDIDATE =
+  "Once that entry merges, the cut's base is the entry's merge commit, not main's tip, so a later merge cannot turn the rehearsal red: set `CUT_BASE=<the entry's merge commit>` and restart at step 2. ";
+/** A final's base is its candidate's tag (step 2), never a DA entry's commit, so it is not told to move it. */
+const SHORT_FINAL =
+  "A final's base stays the soaked candidate's tag, `CUT_BASE=vX.Y.Z-rc.N` (step 2): do not restart it from the DA entry's commit. Wait for the entry, then ask the helm how the final proceeds. ";
+function shortText(isFinal: boolean): string {
+  return SHORT_HEAD + (isFinal ? SHORT_FINAL : SHORT_CANDIDATE) + SHORT_DISCARD;
+}
 
 function xmlText(s: string): string {
   return s.replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
@@ -219,7 +228,7 @@ export function step4(c: Ctx): void {
     if (others.length > 0) {
       // a candidate failing only the currency case is the stale DA-owned session date (#4702): a worker cannot fix that file, so it reads the SHORT instruction
       const onlyCurrency = !isFinal && others.every((f) => same(f, CURRENCY_RED));
-      throw new Refused(`the census fails ${others.length} case(s) the guide does not expect: stop and fix them before tagging:\n${others.map((f) => `  ${f.file}: ${f.name}`).join("\n")}${isFinal ? "" : `\n(only a final's census may fail ${CURRENCY_FILE}'s "${CURRENCY_RED.name}")`}${onlyCurrency ? `\n${SHORT_TEXT}` : ""}`);
+      throw new Refused(`the census fails ${others.length} case(s) the guide does not expect: stop and fix them before tagging:\n${others.map((f) => `  ${f.file}: ${f.name}`).join("\n")}${isFinal ? "" : `\n(only a final's census may fail ${CURRENCY_FILE}'s "${CURRENCY_RED.name}")`}${onlyCurrency ? `\n${shortText(false)}` : ""}`);
     }
     // a file that fails to load is an error outside any case: bun counts it in its summary, never in the report
     const errors = summaryCount(said, "error") ?? 0;
@@ -231,7 +240,7 @@ export function step4(c: Ctx): void {
     const read = spawnSync("bun", ["test", CURRENCY_FILE], { cwd: wt, encoding: "utf-8", env: { ...process.env, GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW } });
     if (read.status !== 0) {
       const tail = `${read.stdout ?? ""}${read.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
-      throw new Refused(`${SHORT_TEXT}\n${tail}`);
+      throw new Refused(`${shortText(isFinal)}\n${tail}`);
     }
     console.log(`step 4: accepted ${accepted.length} expected failing case(s)${accepted.length ? `: ${accepted.join("; ")}` : ""}; ${CURRENCY_FILE} reads green as the rehearsal reads it`);
   } finally {
