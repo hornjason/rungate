@@ -81,7 +81,7 @@ describe("CRC-N2: diff-only re-review is a rate once the bar is met, and not bef
       round(1, 3, { version: "0.8.63" }),
       round(2, 3, { version: "0.8.63-rc.3" }),
       round(3, 3, { version: "0.8.64-rc.1" }),
-      round(4, 3, { version: "0.8.71" }),
+      round(4, 3, { version: "7.7.73" }),
       round(5, 3, { version: null }),
       round(6, 3, { version: "not-a-version" }),
     ];
