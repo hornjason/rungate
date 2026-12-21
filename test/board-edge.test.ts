@@ -216,6 +216,7 @@ describe("#4670: a Dispatch comment writes the worker label and the move, and le
         return t;
       },
       setLabel: async (_t, on) => void calls.push(on ? "label on" : "label off"),
+      clear: async (_t, extra) => void calls.push(`clear ${extra.name}`),
       move: async (item, column) => {
         calls.push(`move ${item} -> ${column}`);
         return null;

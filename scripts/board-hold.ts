@@ -32,7 +32,8 @@ const TARGET_QUERY = `query($owner:String!,$name:String!,$number:Int!,$label:Str
     label(name:$label){ id }
     issue(number:$number){
       id state
-      labels(first:100){ pageInfo{ hasNextPage } nodes{ name } }
+      labels(first:100){ pageInfo{ hasNextPage } nodes{ name id } }
+      timelineItems(last:100, itemTypes:[LABELED_EVENT]){ pageInfo{ hasPreviousPage } nodes{ ... on LabeledEvent { createdAt label{ name } actor{ login } } } }
       projectItems(first:50){ pageInfo{ hasNextPage } nodes{ id project{ id } fieldValueByName(name:"Status"){ ... on ProjectV2ItemFieldSingleSelectValue{ name } } } }
     }
   }
@@ -44,14 +45,15 @@ type Graphql = (query: string, variables: Record<string, unknown>) => Promise<un
 export function liveDeps(repo: string, projectId: string, graphql: Graphql): HoldDeps {
   const [owner, name] = repo.split("/");
   return {
-    async read(issue, label): Promise<HoldTarget> {
+    async read(issue, label, others = []): Promise<HoldTarget> {
       const r = (await graphql(TARGET_QUERY, { owner, name, number: issue, label })) as {
         repository?: {
           label?: { id?: string } | null;
           issue?: {
             id?: string;
             state?: string;
-            labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string }[] };
+            labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string; id?: string }[] };
+            timelineItems?: { nodes?: { createdAt?: string; label?: { name?: string } | null; actor?: { login?: string } | null }[] };
             projectItems?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; project?: { id?: string }; fieldValueByName?: { name?: string } | null }[] };
           } | null;
         };
@@ -63,7 +65,23 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
       }
       if (typeof i.state !== "string") throw new Error(`#${issue} carried no state, so whether it is closed was not read`);
       const item = (i.projectItems.nodes ?? []).find(n => n.project?.id === projectId);
+      // The latest `labeled` event per label decides who placed it. A label whose events fell off
+      // the last 100 reads as `null`, which `applyHold` leaves alone: wrong only toward keeping it.
+      const latest = new Map<string, { at: string; login: string | null }>();
+      for (const ev of i.timelineItems?.nodes ?? []) {
+        const n = ev.label?.name?.toLowerCase();
+        if (n === undefined || typeof ev.createdAt !== "string") continue;
+        const seen = latest.get(n);
+        if (seen === undefined || ev.createdAt > seen.at) latest.set(n, { at: ev.createdAt, login: ev.actor?.login ?? null });
+      }
+      const extras = (i.labels.nodes ?? []).flatMap(l => {
+        const n = l.name ?? "";
+        if (typeof l.id !== "string" || n.toLowerCase() === label.toLowerCase()) return [];
+        if (!others.some(o => o.toLowerCase() === n.toLowerCase())) return [];
+        return [{ name: n, labelId: l.id, placedBy: latest.get(n.toLowerCase())?.login ?? null }];
+      });
       return {
+        extras,
         issueId: i.id,
         labelId: r.repository?.label?.id ?? null,
         labeled: (i.labels.nodes ?? []).some(l => l.name?.toLowerCase() === label.toLowerCase()),
@@ -77,6 +95,12 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
       await graphql(
         `mutation($id:ID!,$labels:[ID!]!){ ${mutation}(input:{labelableId:$id,labelIds:$labels}){ clientMutationId } }`,
         { id: target.issueId, labels: [target.labelId] },
+      );
+    },
+    async clear(target, extra) {
+      await graphql(
+        `mutation($id:ID!,$labels:[ID!]!){ removeLabelsFromLabelable(input:{labelableId:$id,labelIds:$labels}){ clientMutationId } }`,
+        { id: target.issueId, labels: [extra.labelId] },
       );
     },
     async move(itemId, column) {

@@ -9,6 +9,10 @@
  *  - `Hold: <reason>` labels the issue `helm-hold` and moves its card to Backlog;
  *  - `Unhold: <reason, optional>` removes the label, and the label event
  *    re-runs `board-ready.yml`'s top-up, which decides whether it goes back.
+ *    It also removes every other `board.holdLabels` label whose latest
+ *    `labeled` event was written by the owner or the pipeline account (a hold
+ *    placed before `helm-hold`, such as `board-reading`), but never `needs-run`
+ *    (#5116).
  *
  * Only the pipeline account or the repository owner may post one: anyone can
  * comment on a public issue, and a hold nobody authorised is a way to keep
@@ -56,6 +60,24 @@ export function holdAuthorised(author: string, owner: string, pipelineAccount: s
   return pipelineAccount !== null && pipelineAccount.trim() !== "" && sameLogin(author, pipelineAccount);
 }
 
+/**
+ * The label that has its own route and that `Unhold:` never removes (#5116).
+ * It is named here and not read from config: no config says "this one is not mine".
+ */
+export const NEEDS_RUN_LABEL = "needs-run";
+
+/**
+ * Another `board.holdLabels` label on the card, and who put it there (#5116).
+ * A hold written before `helm-hold` existed was a plain `board-reading` label,
+ * which `Unhold:` could not take off, so the card stayed refused by dispatch.
+ */
+export interface HoldExtra {
+  name: string;
+  labelId: string;
+  /** The login of the latest `labeled` event for this label, or `null` when the timeline read holds none. */
+  placedBy: string | null;
+}
+
 /** What the issue looks like on the board right now. */
 export interface HoldTarget {
   issueId: string;
@@ -68,11 +90,16 @@ export interface HoldTarget {
   column?: string | null;
   /** True unless the issue is open: a closed issue's card is where its work finished. */
   closed: boolean;
+  /** Each label of `others` the issue carries, with its writer (#5116). Absent reads as none. */
+  extras?: HoldExtra[];
 }
 
 export interface HoldDeps {
-  read(issue: number, label: string): Promise<HoldTarget>;
+  /** `others` are the other `board.holdLabels`: the read reports which of them the issue carries and who labeled each (#5116). */
+  read(issue: number, label: string, others?: readonly string[]): Promise<HoldTarget>;
   setLabel(target: HoldTarget, on: boolean): Promise<void>;
+  /** Remove one of the target's {@link HoldExtra} labels. */
+  clear(target: HoldTarget, extra: HoldExtra): Promise<void>;
   /** Move the card to `column`, verified; returns a refusal message or `null`. */
   move(itemId: string, column: string): Promise<string | null>;
 }
@@ -115,18 +142,42 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
   }
   let target: HoldTarget;
   try {
-    target = await deps.read(input.issue, HOLD_LABEL);
+    target = await deps.read(input.issue, HOLD_LABEL, input.holdLabels);
   } catch (e) {
     return { status: "refused", why: `#${input.issue} could not be read, so nothing was written: ${(e as Error).message}` };
   }
   if (target.labelId === null) {
     return { status: "refused", why: `the repository has no "${HOLD_LABEL}" label, so #${input.issue} was not changed` };
   }
+  const unholdWrote: string[] = [];
   try {
     if (comment.kind === "unhold") {
-      if (!target.labeled) return { status: "applied", message: `#${input.issue} did not carry ${HOLD_LABEL}; nothing to remove`, wrote: [] };
-      await deps.setLabel(target, false);
-      return { status: "applied", message: `removed ${HOLD_LABEL} from #${input.issue}`, wrote: [`unlabeled ${HOLD_LABEL}`] };
+      // Every other hold label the pipeline account or the owner placed goes too (#5116); a
+      // `needs-run`, a label of any other writer and one `board.holdLabels` does not name stay.
+      const placed = (target.extras ?? []).filter(
+        e =>
+          !sameLogin(e.name, HOLD_LABEL) &&
+          !sameLogin(e.name, NEEDS_RUN_LABEL) &&
+          input.holdLabels.some(l => sameLogin(l, e.name)) &&
+          e.placedBy !== null &&
+          holdAuthorised(e.placedBy, input.owner, input.pipelineAccount),
+      );
+      if (target.labeled) {
+        await deps.setLabel(target, false);
+        unholdWrote.push(`unlabeled ${HOLD_LABEL}`);
+      }
+      for (const e of placed) {
+        await deps.clear(target, e);
+        unholdWrote.push(`unlabeled ${e.name}`);
+      }
+      if (unholdWrote.length === 0) {
+        return { status: "applied", message: `#${input.issue} carried no hold label this run may remove; nothing to remove`, wrote: [] };
+      }
+      return {
+        status: "applied",
+        message: `removed ${unholdWrote.map(w => w.replace(/^unlabeled /, "")).join(" and ")} from #${input.issue}`,
+        wrote: unholdWrote,
+      };
     }
     if (target.closed) {
       return { status: "refused", why: `#${input.issue} is closed, so its card stays where it finished and nothing was held` };
@@ -155,6 +206,11 @@ export async function applyHold(input: HoldInput, deps: HoldDeps): Promise<HoldO
       wrote,
     };
   } catch (e) {
-    return { status: "refused", why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}` };
+    // A fault after an unhold's first removal still names it, so the run leaves a marker and that write is not a hand edit (#5116).
+    return {
+      status: "refused",
+      why: `a write for #${input.issue} stopped on a fault, so its state is UNKNOWN: ${(e as Error).message}`,
+      ...(unholdWrote.length > 0 ? { wrote: unholdWrote } : {}),
+    };
   }
 }

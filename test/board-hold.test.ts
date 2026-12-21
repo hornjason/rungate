@@ -11,7 +11,7 @@ import {
   type HoldDeps,
   type HoldTarget,
 } from "../lib/board-hold";
-import { holdRunMarker, parseHoldRunMarker } from "../lib/hand-edits";
+import { excuseHoldRunWrites, handEditVerdict, holdRunMarker, parseHoldRunMarker } from "../lib/hand-edits";
 import { EXIT_REFUSED, liveDeps, main, report } from "../scripts/board-hold";
 import { useNoGhLogin } from "./helpers/no-gh-login";
 
@@ -67,6 +67,9 @@ function fakeDeps(target: Partial<HoldTarget> = {}, moveRefusal: string | null =
     },
     setLabel: async (_t, on) => {
       calls.push(on ? "label on" : "label off");
+    },
+    clear: async (_t, extra) => {
+      calls.push(`clear ${extra.name}`);
     },
     move: async (item, column) => {
       calls.push(`move ${item} -> ${column}`);
@@ -185,6 +188,82 @@ describe("#3789: applying a hold", () => {
   });
 });
 
+describe("#5116: `Unhold:` also takes off the other hold labels a hold placed", () => {
+  const extra = (name: string, placedBy: string | null) => ({ name, labelId: `L_${name}`, placedBy });
+  const LABELS3 = ["board-reading", HOLD_LABEL, "needs-run"];
+
+  test("a board-reading label the pipeline account placed is removed, and the marker lists it", async () => {
+    const { deps, calls } = fakeDeps({ labeled: false, extras: [extra("board-reading", BOT)] });
+    const out = await applyHold(input("Unhold: released", OWNER, { holdLabels: LABELS3 }), deps);
+    expect(out.status === "applied" && out.wrote).toEqual(["unlabeled board-reading"]);
+    expect(calls).toEqual(["read #3125", "clear board-reading"]);
+  });
+
+  test("helm-hold and board-reading are both removed, helm-hold first, each listed", async () => {
+    const { deps, calls } = fakeDeps({ labeled: true, extras: [extra("board-reading", OWNER)] });
+    const out = await applyHold(input("Unhold: released", BOT, { holdLabels: LABELS3 }), deps);
+    expect(out.status === "applied" && out.wrote).toEqual(["unlabeled helm-hold", "unlabeled board-reading"]);
+    expect(calls).toEqual(["read #3125", "label off", "clear board-reading"]);
+  });
+
+  test("needs-run stays: it has its own route, even when the pipeline placed it", async () => {
+    const { deps, calls } = fakeDeps({ labeled: true, extras: [extra("needs-run", BOT)] });
+    const out = await applyHold(input("Unhold: released", OWNER, { holdLabels: LABELS3 }), deps);
+    expect(out.status === "applied" && out.wrote).toEqual(["unlabeled helm-hold"]);
+    expect(calls).toEqual(["read #3125", "label off"]);
+  });
+
+  test("a label another account wrote, or one whose writer is unknown, stays", async () => {
+    const { deps, calls } = fakeDeps({ labeled: false, extras: [extra("board-reading", "stranger")] });
+    const out = await applyHold(input("Unhold: released", OWNER, { holdLabels: LABELS3 }), deps);
+    expect(out.status === "applied" && out.wrote).toEqual([]);
+    expect(calls).toEqual(["read #3125"]);
+    const unknown = fakeDeps({ labeled: false, extras: [extra("board-reading", null)] });
+    await applyHold(input("Unhold: released", OWNER, { holdLabels: LABELS3 }), unknown.deps);
+    expect(unknown.calls).toEqual(["read #3125"]);
+  });
+
+  test("a label that is not in board.holdLabels is never removed", async () => {
+    const { deps, calls } = fakeDeps({ labeled: true, extras: [extra("board-reading", BOT)] });
+    const out = await applyHold(input("Unhold: released", OWNER, { holdLabels: [HOLD_LABEL] }), deps);
+    expect(out.status === "applied" && out.wrote).toEqual(["unlabeled helm-hold"]);
+    expect(calls).toEqual(["read #3125", "label off"]);
+  });
+
+  test("a hold never touches the other labels", async () => {
+    const { deps, calls } = fakeDeps({ extras: [extra("board-reading", BOT)] });
+    await applyHold(input("Hold: waiting"), deps);
+    expect(calls).toEqual(["read #3125", "label on", `move PVTI_1 -> ${HOLD_COLUMN}`]);
+  });
+
+  test("a removal that faults after helm-hold came off still names the write it made", async () => {
+    const { deps } = fakeDeps({ labeled: true, extras: [extra("board-reading", BOT)] });
+    deps.clear = async () => {
+      throw new Error("HTTP 502");
+    };
+    const out = await applyHold(input("Unhold: x", OWNER, { holdLabels: LABELS3 }), deps);
+    expect(out.status).toBe("refused");
+    expect(out.status === "refused" && out.wrote).toEqual(["unlabeled helm-hold"]);
+  });
+
+  test("the hand-edit reading counts the run's removal as excused, and the same removal with no marker as a hand edit", async () => {
+    const { deps } = fakeDeps({ labeled: false, extras: [extra("board-reading", BOT)] });
+    const out = await applyHold(input("Unhold: released", OWNER, { holdLabels: LABELS3 }), deps);
+    const wrote = out.status === "applied" ? out.wrote : [];
+    expect(wrote).toEqual(["unlabeled board-reading"]);
+    const marker = parseHoldRunMarker(holdRunMarker("900", wrote))!;
+    const at = "2026-12-21T10:00:00Z";
+    const removal = { issue: 4037, kind: "unlabeled", detail: "board-reading", actor: BOT, actorType: "User", at: "2026-12-21T09:59:30Z" };
+    const placed = { issue: 4037, kind: "project status", detail: "Backlog", actor: BOT, actorType: "User", at: "2026-12-21T09:00:00Z", holdRun: "800" };
+    const excused = excuseHoldRunWrites([placed, removal], [{ issue: 4037, ...marker, at }]);
+    expect(excused.find(w => w.kind === "unlabeled")!.holdRun).toBe("900");
+    expect(handEditVerdict(excused, ID, null).status).toBe("met");
+    const bare = handEditVerdict([placed, removal], ID, null);
+    expect(bare.status).toBe("short");
+    expect(bare.status === "short" && bare.edits.join("\n")).toContain("unlabeled board-reading");
+  });
+});
+
 describe("#3789: the workflow", () => {
   const yml = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "board-hold.yml"), "utf-8");
 
@@ -252,7 +331,7 @@ describe("#3789: the live deps, against a fake graphql", () => {
   test("read asks for the label, the issue's labels and its cards, and picks the card on the configured project", async () => {
     const f = fake(issueNode());
     const t = await f.deps.read(3125, HOLD_LABEL);
-    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", column: null, closed: false });
+    expect(t).toEqual({ issueId: "I_1", labelId: "LA_1", labeled: false, itemId: "PVTI_mine", column: null, closed: false, extras: [] });
     expect(f.calls[0]!.v).toEqual({ owner: "acme", name: "widgets", number: 3125, label: HOLD_LABEL });
     for (const part of ["label(name:$label)", "labels(first:100)", "projectItems(first:50)", "project{ id }"]) {
       expect(f.calls[0]!.q).toContain(part);
@@ -272,6 +351,51 @@ describe("#3789: the live deps, against a fake graphql", () => {
     await expect(fake(null).deps.read(1, HOLD_LABEL)).rejects.toThrow(/was not found/);
     const long = fake(issueNode({ labels: { pageInfo: { hasNextPage: true }, nodes: [] } }));
     await expect(long.deps.read(1, HOLD_LABEL)).rejects.toThrow(/past one page/);
+  });
+
+  test("#5116: read names each other hold label on the issue with the account that last labeled it", async () => {
+    const f = fake(
+      issueNode({
+        labels: {
+          pageInfo: { hasNextPage: false },
+          nodes: [{ name: "Board-Reading", id: "LA_br" }, { name: "needs-run", id: "LA_nr" }, { name: "Engine", id: "LA_e" }, { name: "x-label", id: "LA_x" }],
+        },
+        timelineItems: {
+          pageInfo: { hasPreviousPage: false },
+          nodes: [
+            { createdAt: "2026-12-07T10:00:00Z", label: { name: "board-reading" }, actor: { login: "hornjason" } },
+            { createdAt: "2026-12-08T10:00:00Z", label: { name: "board-reading" }, actor: { login: "rungate-bot" } },
+            { createdAt: "2026-12-06T10:00:00Z", label: { name: "needs-run" }, actor: { login: "someone" } },
+            { createdAt: "2026-12-05T10:00:00Z", label: { name: "board-reading" }, actor: { login: "older-stranger" } },
+          ],
+        },
+      }),
+    );
+    const t = await f.deps.read(4037, HOLD_LABEL, ["board-reading", HOLD_LABEL, "needs-run"]);
+    expect(t.extras).toEqual([
+      { name: "Board-Reading", labelId: "LA_br", placedBy: "rungate-bot" },
+      { name: "needs-run", labelId: "LA_nr", placedBy: "someone" },
+    ]);
+    expect(f.calls[0]!.q).toContain("timelineItems");
+    expect(f.calls[0]!.q).toContain("LABELED_EVENT");
+  });
+
+  test("#5116: a hold label with no labeled event in the timeline has no known writer", async () => {
+    const f = fake(
+      issueNode({
+        labels: { pageInfo: { hasNextPage: false }, nodes: [{ name: "board-reading", id: "LA_br" }] },
+        timelineItems: { pageInfo: { hasPreviousPage: true }, nodes: [] },
+      }),
+    );
+    expect((await f.deps.read(1, HOLD_LABEL, ["board-reading"])).extras).toEqual([{ name: "board-reading", labelId: "LA_br", placedBy: null }]);
+  });
+
+  test("#5116: clear removes the other label by its own node id", async () => {
+    const f = fake(issueNode());
+    const target: HoldTarget = { issueId: "I_1", labelId: "LA_1", labeled: true, itemId: "PVTI_mine", closed: false };
+    await f.deps.clear(target, { name: "board-reading", labelId: "LA_br", placedBy: "rungate-bot" });
+    expect(f.calls[0]!.q).toContain("removeLabelsFromLabelable");
+    expect(f.calls[0]!.v).toEqual({ id: "I_1", labels: ["LA_br"] });
   });
 
   test("setLabel adds with addLabelsToLabelable and removes with removeLabelsFromLabelable, by node id", async () => {
