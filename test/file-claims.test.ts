@@ -40,6 +40,8 @@ import {
   type PullState,
 } from "../lib/file-claims";
 import { underPrefix } from "../lib/repo-path";
+import { readHoldLabels } from "../lib/config-readers";
+import { withoutHeldLabels } from "../lib/board-ready-rule";
 import { pruneClaims, readRegistry, repoSlug } from "../scripts/claim-files";
 
 const REPO = join(import.meta.dir, "..");
@@ -1768,5 +1770,88 @@ process.stdout.write(JSON.stringify(owners.map(o => ({ headRefName: o, headRefOi
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
+  });
+});
+
+describe("#5091: a weekly workflow prunes the landed claim files and opens one pull request", () => {
+  const WORKFLOW = join(REPO, ".github", "workflows", "claim-prune.yml");
+  const text = existsSync(WORKFLOW) ? readFileSync(WORKFLOW, "utf-8") : "";
+  const doc = (text === "" ? {} : Bun.YAML.parse(text)) as any;
+  const steps: any[] = Object.values(doc.jobs ?? {}).flatMap((j: any) => j.steps ?? []);
+  const stepRunning = (needle: string) => steps.find(s => typeof s.run === "string" && s.run.includes(needle));
+
+  test("the workflow exists and its steps were read", () => {
+    expect(text, ".github/workflows/claim-prune.yml is absent").not.toBe("");
+    expect(steps.length).toBeGreaterThanOrEqual(5);
+  });
+
+  test("it runs weekly and on dispatch, and writes no more than it must", () => {
+    expect(doc.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \d$/);
+    expect(doc.on).toHaveProperty("workflow_dispatch");
+    expect(doc.permissions.contents).toBe("read");
+    expect(doc.permissions.issues).toBe("write");
+  });
+
+  test("it starts from the default branch whatever ref was dispatched", () => {
+    const checkout = steps.find(s => String(s.uses ?? "").startsWith("actions/checkout@"));
+    expect(checkout.with.ref).toBe("${{ github.event.repository.default_branch }}");
+    expect(checkout.with["persist-credentials"]).toBe(false);
+  });
+
+  test("it runs --prune and is red on UNMEASURED, never a green no-op", () => {
+    const prune = stepRunning("scripts/claim-files.ts --prune");
+    expect(prune, "no step runs --prune").toBeDefined();
+    // The grep for the UNMEASURED line and the `exit 1` sit in one if-block, so an `exit 1` elsewhere cannot satisfy this.
+    expect(prune.run).toMatch(/if grep -q '\^UNMEASURED' "\$RUNNER_TEMP\/prune\.txt"; then\n(?:[^\n]*\n)*?\s*exit 1\n\s*fi/);
+  });
+
+  test("it is red without RUNGATE_BOT_TOKEN, and opens the pull request with it", () => {
+    const guard = steps.find(s => typeof s.run === "string" && /-z "\$RUNGATE_BOT_TOKEN"/.test(s.run));
+    expect(guard, "no step refuses a missing token").toBeDefined();
+    expect(guard.run).toMatch(/exit 1/);
+    expect(guard.env.RUNGATE_BOT_TOKEN).toBe("${{ secrets.RUNGATE_BOT_TOKEN }}");
+    const open = stepRunning("gh pr create");
+    expect(open.env.GH_TOKEN).toBe("${{ secrets.RUNGATE_BOT_TOKEN }}");
+    expect(open.run).toContain("claim-prune/weekly");
+    expect(open.run).toMatch(/Fixes #/);
+  });
+
+  test("a crash in --prune is red: pipefail, stderr captured, and the guard step has no if:", () => {
+    const prune = stepRunning("scripts/claim-files.ts --prune");
+    expect(prune.run).toMatch(/set -o pipefail\n[^\n]*(\n[^\n]*)*claim-files\.ts --prune 2>&1 \| tee/);
+    const guard = steps.find(s => typeof s.run === "string" && /-z "\$RUNGATE_BOT_TOKEN"/.test(s.run));
+    expect(guard.if, "a skipped guard step reads skipped, not red").toBeUndefined();
+    expect(doc.permissions["pull-requests"]).toBe("read");
+  });
+
+  test("a failed board step does not lose the pull request, and an open issue is reused, not filed twice", () => {
+    expect(stepRunning("gh pr create").if).toContain("!cancelled()");
+    const file = stepRunning("gh issue create");
+    // The lookup is of open held claim-prune issues, its result is tested, and that branch exits before the create.
+    expect(file.run).toMatch(/prior="\$\(gh issue list [^\n]*--state open[^\n]*--label helm-hold[^\n]*\)"\n\s*if \[ -n "\$prior" \]; then\n(?:[^\n]*\n)*?\s*echo "ISSUE=\$prior" >> "\$GITHUB_ENV"\n\s*exit 0\n\s*fi\n(?:[^\n]*\n)*?[^\n]*gh issue create/);
+  });
+
+  test("the guard comes before anything is written", () => {
+    const at = (needle: string) => steps.findIndex(s => typeof s.run === "string" && s.run.includes(needle));
+    expect(at('-z "$RUNGATE_BOT_TOKEN"')).toBeLessThan(at("--prune"));
+    expect(at("--prune")).toBeLessThan(at("gh issue create"));
+    expect(at("gh issue create")).toBeLessThan(at("gh pr create"));
+  });
+
+  test("every uses: is pinned to a commit SHA", () => {
+    const uses = steps.map(s => s.uses).filter((u): u is string => typeof u === "string");
+    expect(uses.length).toBeGreaterThanOrEqual(2);
+    for (const u of uses) expect(u, u).toMatch(/@[0-9a-f]{40}(\s|$)/);
+  });
+
+  test("the per-run issue names no criterion, and is born held so no worker is dispatched on it", () => {
+    const file = stepRunning("gh issue create");
+    expect(file.run).toContain("serves no criterion");
+    expect(file.run).toContain("--label helm-hold");
+    // The label is a hold label of this repository, and the picker drops an issue that carries one.
+    expect(readHoldLabels(REPO)).toContain("helm-hold");
+    const [one] = [{ number: 1, milestone: null, labels: ["helm-hold"] }];
+    expect(withoutHeldLabels([one as any], readHoldLabels(REPO)).kept).toEqual([]);
+    expect(withoutHeldLabels([{ ...one, labels: ["engine"] } as any], readHoldLabels(REPO)).kept.length).toBe(1);
   });
 });
