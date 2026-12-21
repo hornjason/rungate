@@ -142,13 +142,14 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
     mkdirSync(join(tempDir, 'node_modules'), { recursive: true });
     symlinkSync(ROOT, join(tempDir, 'node_modules', 'rungate'));
 
-    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts'], { cwd: tempDir, encoding: 'utf-8' });
-    const out = `${suite.stdout}\n${suite.stderr}`;
+    const junit = join(tempDir, ".suite-junit.xml");
+    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts', '--reporter=junit', `--reporter-outfile=${junit}`], { cwd: tempDir, encoding: 'utf-8' });
+    const xml = readFileSync(junit, 'utf-8');
     // The run reached the checks the defect lived in, so a green exit is not an empty run.
-    expect(out).toContain('PKG-2: required fields present');
-    expect(out).toContain('HYGIENE-2: All specs have updated field in frontmatter');
-    expect(out).toContain('DRIFT-4');
-    expect(out.split('\n').filter((l) => l.startsWith('(fail)'))).toEqual([]);
+    for (const name of ['PKG-2: required fields present', 'HYGIENE-2: All specs have updated field in frontmatter', 'DRIFT-4']) {
+      expect(xml).toContain(name);
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
     expect(suite.status).toBe(0);
 
     // What the scaffold wrote, field by field.
