@@ -65,14 +65,14 @@ export function liveDeps(repo: string, projectId: string, graphql: Graphql): Hol
       }
       if (typeof i.state !== "string") throw new Error(`#${issue} carried no state, so whether it is closed was not read`);
       const item = (i.projectItems.nodes ?? []).find(n => n.project?.id === projectId);
-      // The latest `labeled` event per label decides who placed it. A label whose events fell off
+      // The latest `labeled` event per label decides who placed it; nodes arrive oldest first, so on a tie the later one wins. A label whose events fell off
       // the last 100 reads as `null`, which `applyHold` leaves alone: wrong only toward keeping it.
       const latest = new Map<string, { at: string; login: string | null }>();
       for (const ev of i.timelineItems?.nodes ?? []) {
         const n = ev.label?.name?.toLowerCase();
         if (n === undefined || typeof ev.createdAt !== "string") continue;
         const seen = latest.get(n);
-        if (seen === undefined || ev.createdAt > seen.at) latest.set(n, { at: ev.createdAt, login: ev.actor?.login ?? null });
+        if (seen === undefined || ev.createdAt >= seen.at) latest.set(n, { at: ev.createdAt, login: ev.actor?.login ?? null });
       }
       const extras = (i.labels.nodes ?? []).flatMap(l => {
         const n = l.name ?? "";

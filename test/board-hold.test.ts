@@ -380,6 +380,22 @@ describe("#3789: the live deps, against a fake graphql", () => {
     expect(f.calls[0]!.q).toContain("LABELED_EVENT");
   });
 
+  test("#5116: two labeled events in the same second: the later one, in timeline order, decides the writer", async () => {
+    const f = fake(
+      issueNode({
+        labels: { pageInfo: { hasNextPage: false }, nodes: [{ name: "board-reading", id: "LA_br" }] },
+        timelineItems: {
+          pageInfo: { hasPreviousPage: false },
+          nodes: [
+            { createdAt: "2026-12-08T10:00:00Z", label: { name: "board-reading" }, actor: { login: "rungate-bot" } },
+            { createdAt: "2026-12-08T10:00:00Z", label: { name: "board-reading" }, actor: { login: "stranger" } },
+          ],
+        },
+      }),
+    );
+    expect((await f.deps.read(1, HOLD_LABEL, ["board-reading"])).extras).toEqual([{ name: "board-reading", labelId: "LA_br", placedBy: "stranger" }]);
+  });
+
   test("#5116: a hold label with no labeled event in the timeline has no known writer", async () => {
     const f = fake(
       issueNode({
