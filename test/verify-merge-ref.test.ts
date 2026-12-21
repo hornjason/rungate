@@ -1278,6 +1278,20 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
       commit(`The base's own breaker (${name})`, 5);
       g(checkout, ["push", "-q", "origin", name]);
     }
+    // The REAL breaker as a base's own copy (lib/ and the guardrail script, every import it needs),
+    // marked so a reading shows which copy ran. Over `reverted-base`'s two reverts it must open;
+    // over `main`'s clean history it must stay shut: the extracted tree reads real history.
+    for (const [name, from] of [["real-clean", "main"], ["real-reverted", "reverted-base"]] as const) {
+      g(checkout, ["checkout", "-q", "-b", name, from]);
+      rmSync(join(checkout, "lib"), { recursive: true, force: true });
+      Bun.spawnSync(["cp", "-r", join(REPO, "lib"), join(checkout, "lib")]);
+      mkdirSync(join(checkout, "scripts"), { recursive: true });
+      Bun.spawnSync(["cp", join(REPO, "scripts", "guardrail-rates.ts"), join(checkout, "scripts", "guardrail-rates.ts")]);
+      const floor = join(checkout, "lib", "approval-floor.ts");
+      writeFileSync(floor, readFileSync(floor, "utf-8").replace("the circuit breaker is OPEN", "EXTRACTED BASE COPY: the circuit breaker is OPEN"));
+      commit(`The base's own real breaker (${name})`, 4);
+      g(checkout, ["push", "-q", "origin", name]);
+    }
     g(checkout, ["checkout", "-q", "rg/planted"]);
   });
   afterAll(() => {
@@ -1323,8 +1337,20 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     expect(r.out).toBe(head);
   }, 120_000);
 
+  test("the base's REAL breaker runs from the extracted tree, over the base's history", () => {
+    const open = asked({ baseRefName: "real-reverted" }, "base-real-reverted");
+    expect(open.err, "the extracted copy was not the one that ran").toContain("EXTRACTED BASE COPY: the circuit breaker is OPEN");
+    expect(open.code, open.err).toBe(REFUSE_EXIT);
+    const shut = asked({ baseRefName: "real-clean" }, "base-real-clean");
+    expect(shut.err).not.toContain("BREAKER_OPEN");
+    expect(shut.code, shut.err).toBe(0);
+    expect(shut.out).toBe(head);
+  }, 120_000);
+
   test("a base without its own breaker (a consumer's repo) is judged by the installed one", () => {
     // `reverted-base` carries no lib/approval-floor.ts: the installed copy opens on its two reverts.
+    const held = Bun.spawnSync(["git", "-C", checkout, "ls-tree", "--name-only", "reverted-base", "lib/approval-floor.ts"], { stdout: "pipe" });
+    expect(new TextDecoder().decode(held.stdout).trim(), "the fixture base must hold no breaker of its own").toBe("");
     const r = asked({ baseRefName: "reverted-base" }, "base-consumer");
     expect(r.err).toContain("BREAKER_OPEN");
     expect(r.err).not.toContain("THE BASE'S RULE");

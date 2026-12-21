@@ -659,7 +659,11 @@ function breakerFloor(
   // reading nobody took (null), never a fall back to the branch's rule.
   let lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
   let scratch: string | undefined;
-  if (baseRef !== undefined && run(["git", "cat-file", "-e", `${baseRef}:lib/approval-floor.ts`], timeoutMs).ok) {
+  // `ls-tree` exits 0 and prints nothing for an absent path, so "the base has no breaker" and
+  // "git failed" are different readings: only the first may take the installed copy.
+  const held = baseRef === undefined ? undefined : run(["git", "ls-tree", "--name-only", baseRef, "lib/approval-floor.ts"], timeoutMs);
+  if (held !== undefined && !held.ok) return null;
+  if (baseRef !== undefined && held !== undefined && held.out !== "") {
     const made = run(["mktemp", "-d"], timeoutMs);
     if (!made.ok || made.out === "") return null;
     scratch = made.out;
@@ -935,7 +939,7 @@ export function main(argv: string[]): number {
       console.error(
         "UNMEASURED: the breaker was not read (" +
           (baseRead
-            ? "lib/approval-floor.ts failed"
+            ? "the breaker, the base's or the installed lib/approval-floor.ts, could not be run"
             : pj.baseRefName
               ? `the pull request's base \`${pj.baseRefName}\` could not be fetched from ${remote}`
               : "the pull request names no base branch, so no base was fetched") +
