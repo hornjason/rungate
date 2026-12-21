@@ -221,7 +221,7 @@ you cannot name the real input that reaches it, it is not `high`.
 
 A finding of the first kind (wrong behaviour on a path real use reaches) names the merge base's result for the input it cites, and where it read that result, which is a `-` or context line of the diff or the file at the merge base.
 
-A finding is `medium`, tagged `Nit`, only when it shows all three of these, the same result at the merge base as at the head (the same refusal, the same pass, the same value), the line that gives it by file and line, and that no value that line reads is changed by the diff with each value named, because then the diff did not bring the result in.
+A finding is `medium`, tagged `Nit`, only when it shows all three of these, the same result at the merge base as at the head (the same refusal, the same pass, the same value), the line that gives it by file and line, and that no value that line reads is changed by the diff with each value named and shown unchanged by the hunks you can read (as below), because then the diff did not bring the result in. A finding of the data loss, security, gate or hook "Still `high`" kinds named at the end of this section is never demoted by it.
 
 A finding that omits any of the three, or that you cannot show from the diff and the base file, is ranked as it would be without this section, so the omission alone never makes a finding a `Nit` and a regression you cannot read from the diff stays `high`.
 
