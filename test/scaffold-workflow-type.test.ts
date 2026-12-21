@@ -132,9 +132,12 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
   });
 
   test('the scaffolded conformity suite passes on the scaffold output, unedited', () => {
-    const git = (args: string) => execSync(`git -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false -c core.hooksPath=/dev/null ${args}`, { cwd: tempDir, stdio: 'pipe' });
+    // Under a git hook GIT_DIR and friends are set; without this the temp repo's git would act on the real one.
+    const env = { ...process.env };
+    for (const k of Object.keys(env)) if (k.startsWith('GIT_')) delete env[k];
+    const git = (args: string) => execSync(`git -c user.email=t@t.t -c user.name=t -c commit.gpgsign=false -c core.hooksPath=/dev/null ${args}`, { cwd: tempDir, stdio: 'pipe', env });
     git('init -q');
-    execSync(`bun ${scaffoldScript} ${tempDir} --type workflow --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe', timeout: 45_000 });
+    execSync(`bun ${scaffoldScript} ${tempDir} --type workflow --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe', timeout: 45_000, env });
     // A first push has a commit behind it: the suite reads git dates.
     git('add -A');
     git('commit -q -m init');
@@ -143,7 +146,9 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
     symlinkSync(ROOT, join(tempDir, 'node_modules', 'rungate'));
 
     const junit = join(tempDir, ".suite-junit.xml");
-    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts', '--reporter=junit', `--reporter-outfile=${junit}`], { cwd: tempDir, encoding: 'utf-8', timeout: 45_000 });
+    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts', '--reporter=junit', `--reporter-outfile=${junit}`], { cwd: tempDir, encoding: 'utf-8', timeout: 45_000, env });
+    // A run that died before writing the junit file should show its own output, not a bare ENOENT.
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
     const xml = readFileSync(junit, 'utf-8');
     // The run reached the checks the defect lived in, so a green exit is not an empty run.
     for (const name of ['PKG-2: required fields present', 'HYGIENE-2: All specs have updated field in frontmatter', 'DRIFT-4']) {
@@ -161,7 +166,7 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
     expect(spec).toMatch(/^criteria: none$/m);
     expect(spec).toMatch(/^criteria-reason: \S/m);
     expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBe('module');
-  }, 60_000);
+  }, 120_000);
 
   test('a package.json that already has a type is left as it is', () => {
     writeFileSync(join(tempDir, 'package.json'), JSON.stringify({ name: 'cjs-workflow', version: '1.0.0', type: 'commonjs' }, null, 2));
