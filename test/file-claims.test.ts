@@ -1270,6 +1270,8 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
         owner: "w/9-x",
         paths: ["lib/a.ts:12", "lib\\a.ts", "./lib/a.ts", "Lib/A.ts", "lib/MixedCase.ts:7", "lib\\MixedCase.ts", "lib/gone.ts:3"],
       } as FileClaim;
+      // The tree file differs from the claim only in letter case (#5063).
+      expect(missingPaths({ owner: "w/9-x", paths: ["lib/mixedcase.ts", "LIB/MIXEDCASE.TS:4"] } as FileClaim, dir)).toEqual([]);
       expect(missingPaths(claim, dir)).toEqual(["lib/gone.ts:3"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
@@ -1291,6 +1293,61 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // #5063: a guessed path the branch never wrote leaves the claim by --sync, and --claim says so.
+  const claimCli = (dir: string, owner: string, ...paths: string[]) =>
+    spawnSync("bun", [join(REPO, "scripts", "claim-files.ts"), "--project", dir, "--claim", ...paths, "--owner", owner, "--no-fetch"], {
+      encoding: "utf-8",
+    });
+
+  test("--claim of a path not in the tree prints one line naming --claim and --sync, and only for that path (#5063)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg5063-claim-"));
+    try {
+      writeFileSync(join(dir, "real.ts"), "");
+      const r = claimCli(dir, "w/5-x", "real.ts", "guess.ts");
+      expect(r.status).toBe(0);
+      const line =
+        "guess.ts is not in the tree yet; if you write it under another name, --claim that name and run `bun scripts/claim-files.ts --sync --owner w/5-x`, " +
+        "which drops every claimed path the tree lacks: this one and any you have yet to write";
+      const lines = r.stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
+      expect(lines).toEqual([line]);
+      // A path named twice gets one line, not two.
+      const twice = claimCli(dir, "w/7-z", "guess.ts", "guess.ts").stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
+      expect(twice).toEqual([line.replace("w/5-x", "w/7-z")]);
+      // One file spelled two ways is still one line.
+      const spelled = claimCli(dir, "w/8-q", "guess.ts", "./guess.ts").stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
+      expect(spelled).toHaveLength(1);
+      // Two files that differ only in case are two files: both are named.
+      expect(claimCli(dir, "w/9-c", "Guess.ts", "guess.ts").stdout.split("\n").filter(l => l.includes("is not in the tree yet"))).toHaveLength(2);
+      // Every claimed path is in the tree: no such line.
+      expect(claimCli(dir, "w/6-y", "real.ts").stdout).not.toContain("is not in the tree yet");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("--sync after --claim <real> drops the guessed path and keeps the real one (#5063)", () => {
+    const dir = mkdtempSync(join(tmpdir(), "rg5063-swap-"));
+    try {
+      claimCli(dir, "w/5-x", "guess.ts");
+      writeFileSync(join(dir, "real.ts"), "");
+      claimCli(dir, "w/5-x", "real.ts");
+      expect(pathsOf(dir, "w/5-x")).toEqual(["guess.ts", "real.ts"]);
+      const r = sync(dir, "--owner", "w/5-x");
+      expect(r.stdout).toContain("dropped 1 path(s) from the claim of w/5-x: guess.ts");
+      expect(pathsOf(dir, "w/5-x")).toEqual(["real.ts"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("the usage line and syncClaim's doc say --sync drops a path never written, not only a deleted one (#5063)", () => {
+    const src = readFileSync(join(REPO, "scripts", "claim-files.ts"), "utf-8");
+    const usage = src.split("\n").find(l => l.startsWith(" * bun scripts/claim-files.ts --sync")) ?? "";
+    expect(usage).toContain("deleted or never written");
+    const doc = src.slice(src.indexOf("Drop from `owner`'s own claim"), src.indexOf("export function syncClaim"));
+    expect(doc).toContain("deleted or never written");
   });
 
   test("the registry test's failure names the --sync command for each owner it lists", () => {
