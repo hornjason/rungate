@@ -205,7 +205,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
     const step9 = GUIDE.slice(GUIDE.indexOf("# 9. Merge BY HAND"), GUIDE.indexOf("# 10."));
     expect(step9).toContain("bun scripts/release-step.ts 9 --version X.Y.Z --pr <release PR>");
     expect(step9).not.toContain("MODE=");
-    expect(step9).not.toMatch(/^\s*gh pr merge /m);
+    expect(step9.split("\n").some((l) => l.trimStart().startsWith("gh pr merge "))).toBe(false);
     const src = readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8");
     expect(src).toContain('isFinal ? "--squash" : "--merge", "--match-head-commit"');
     expect(src).toContain('const isFinal = !version.includes("-rc.")');
