@@ -1788,6 +1788,18 @@ describe("#5087: a daily workflow runs --prune and opens one pull request", () =
     expect(yml.indexOf("exit 1")).toBeGreaterThan(yml.indexOf(`if [ -z "$RUNGATE_BOT_TOKEN" ]; then`));
   });
 
+  test("the run is red on UNMEASURED, starts from the default branch, and updates an open pull request", () => {
+    expect(yml).toContain("set -o pipefail");
+    expect(yml).toContain('grep -q "^UNMEASURED"');
+    expect(yml.indexOf("exit 1", yml.indexOf('grep -q "^UNMEASURED"'))).toBeGreaterThan(0);
+    expect(yml).toContain("ref: ${{ github.event.repository.default_branch }}");
+    expect(yml).toContain("set -eu");
+    expect(yml).toContain("git push --force-with-lease origin");
+    expect(yml).toContain("git status --porcelain -- .claude/file-claims");
+    expect(yml).toContain("gh pr edit");
+    expect(yml).not.toContain("secrets.GITHUB_TOKEN");
+  });
+
   test("every `uses:` is pinned to a commit SHA", () => {
     const uses = yml
       .split("\n")
