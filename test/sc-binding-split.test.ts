@@ -787,7 +787,10 @@ const UNCLAIMED_RATCHET = 150;
 // launch files (AGENTS.md, CLAUDE.md, unscoped rules) counting under 150 in this repository and a
 // generated consumer, which no registered pattern expresses;
 // test/always-loaded-instruction-count.test.ts names it.
-const CLAIMED_UNBINDABLE = 267;
+// 267 -> 268 (#4544): CRC-N2 ticked by `sync-sc-status --only CRC-N2` — a bar over real ledger
+// rounds (20 fully CONFINED diff rounds over 10 pull requests) that no registered pattern
+// expresses; test/diff-round-bar.test.ts names it.
+const CLAIMED_UNBINDABLE = 268;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
