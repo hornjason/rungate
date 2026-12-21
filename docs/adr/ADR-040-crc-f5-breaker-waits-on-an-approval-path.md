@@ -40,7 +40,7 @@ built.
 
 1. **CRC-F5 is placed *Blocked — needs a second person* — proposed by the DA.** The count the breaker raises is enforced by nothing, and nothing can enforce it until a second person can approve. That is the same constraint as E5 to E8, so the same placement.
 2. **The criterion's text is unchanged — by default.** Criterion text is Jason's in any case. "Tighten approval" stays the target, and the box stays open because the tightening is not applied anywhere.
-3. **The threshold stays "any measured rise" — by default.** No reading supplies a margin yet. Changing it is an edit to `lib/review-circuit-breaker.ts`, not a new mechanism.
+3. **The threshold stays "any measured rise" — by default.** No reading supplies a margin yet. Changing it is an edit to `lib/review-circuit-breaker.ts`, not a new mechanism. *(Superseded 2026-12-21: ADR-049 Amendment A1 sets a margin of one event.)*
 4. **The spec holds the reason; this ADR cites it — by default.** Placed outside every phase, `declared-work` and `criterion-coverage` stop asking for an issue. The reason is the Blocked meanings row's sentence about CRC-F5, and `test/code-review-convergence-spec.test.ts` refuses a placement whose meanings row does not name the criterion. The two Blocked-reasons tables do not list CRC-F5; the remainder bullet carries its history. This ADR does not restate the reason, so a later spec edit has one place to change.
 5. **It unblocks without new design — by default.** When a second person can approve, `classifyChange` and `tightenApproval` get a caller in whichever check enforces required approvals; that wiring is its own ADR then, because it is a gate change.
 
