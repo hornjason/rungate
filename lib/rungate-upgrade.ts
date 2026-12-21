@@ -522,14 +522,6 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     }
     toClose.push(old);
   }
-  for (const old of toClose) {
-    const closed = exec("gh", ["pr", "close", String(old.number), "--comment", `\`rungate upgrade\` closed it as superseded: ${PINNED_PACKAGE} ${version} replaces ${old.headRefName}, which was ${old.autoMergeRequest ? "armed but a required check failed" : "not armed"}. The branch is kept, so reopening this pull request undoes the close.`], { cwd: root });
-    if (closed.code !== 0) {
-      out(`FAILED — could not close ${old.headRefName} (#${old.number}): ${closed.stderr.trim().slice(0, 400)}; nothing else was changed.`);
-      return EXIT_REFUSED;
-    }
-    out(`closed ${old.url} as superseded by ${PINNED_PACKAGE} ${version}`);
-  }
 
   // The branch is this run's alone: one that exists, here or on origin, is somebody's earlier work, and is never reset, deleted or pushed over.
   const onRemote = git("ls-remote", "--exit-code", "--heads", "origin", branch);
@@ -545,6 +537,16 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
     }
     out(`FAILED — git ls-remote origin exited ${onRemote.code}: ${why.slice(0, 400)}`);
     return EXIT_REFUSED;
+  }
+
+  // Only now, with every refusal that reads and changes nothing behind us, is an older bump closed: the run must not leave a consumer with no open bump because a branch of ours was in the way.
+  for (const old of toClose) {
+    const closed = exec("gh", ["pr", "close", String(old.number), "--comment", `\`rungate upgrade\` closed it as superseded: ${PINNED_PACKAGE} ${version} replaces ${old.headRefName}, which was ${old.autoMergeRequest ? "armed but a required check failed" : "not armed"}. The branch is kept, so reopening this pull request undoes the close.`], { cwd: root });
+    if (closed.code !== 0) {
+      out(`FAILED — could not close ${old.headRefName} (#${old.number}): ${closed.stderr.trim().slice(0, 400)}; no new pull request was opened.`);
+      return EXIT_REFUSED;
+    }
+    out(`closed ${old.url} as superseded by ${PINNED_PACKAGE} ${version}`);
   }
 
   // Cut from origin's base, never from whatever HEAD carries, so the pull request holds this change and no other.
