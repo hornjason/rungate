@@ -1,10 +1,12 @@
 /**
  * Tests the breaker behind the circuit-breaker criterion (specs/CODE-REVIEW-CONVERGENCE-SPEC.md; decision built in #3142, test added in #3469).
- * The criterion (F5) stays UNTICKED (needs: measurement; live reading UNMEASURED).
- * The describe at the end of this file is the test a later tick would name; its name
- * carries no criterion id on purpose, so a bare sync leaves the criterion open.
+ * The criterion (CRC-F5) is TICKED (ADR-049 decision 4: a live guardrail reading,
+ * TRIPPED with both windows MEASURED, 2026-12-21). The describe at the end of this
+ * file is the test that proves it; its name starts `CRC-F5:` so `sync-sc-status`
+ * binds it.
  * It covers the decision only: Jason dropped the second-reviewer half on
- * 2026-12-07 (#3986), and nothing calls the breaker from a live approval path.
+ * 2026-12-07 (#3986). `verify-merge-ref` calls the breaker (BREAKER_OPEN) on the
+ * approval path.
  *
  * The breaker is a pure function of the guardrail reading (`lib/guardrail-rates`)
  * and the risk reading (`lib/risk-tier`). Each test builds a guardrail reading
@@ -231,7 +233,7 @@ describe("the tightened detail does not tell a reader to arm auto-merge", () => 
   });
 });
 
-describe("the breaker's decision across the whole reading", () => {
+describe("CRC-F5: the breaker's decision across the whole reading", () => {
   test("circuit breakers tighten approval when revert/incident rates move (the decision, hand-built readings)", () => {
     const rows: Array<[RateTrend, RateTrend, BreakerState, 0 | 1 | 2]> = [
       ["HELD", "HELD", "CLOSED", 0],
