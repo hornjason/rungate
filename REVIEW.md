@@ -225,11 +225,13 @@ A finding is `medium`, tagged `Nit`, only when it shows all three of these, the 
 
 A finding that omits any of the three, or that you cannot show from the diff and the base file, is ranked as it would be without this section, so the omission alone never makes a finding a `Nit` and a regression you cannot read from the diff stays `high`.
 
-A line the diff rewrites gets its base result from the diff's `-` line, so quote the `-` line and the `+` line, and when both give the same result for that input the three conditions are met for that line, but when the `-` line depends on a value the diff does not show there is no base result and the finding is ranked as before.
+A line the diff rewrites gets its base result from the diff's `-` line, so quote the `-` line and the `+` line, and the three conditions are met for that line only when both give the same result for that input and you have also named each value either line reads and shown it unchanged, but when the `-` line depends on a value the diff does not show there is no base result and the finding is ranked as before.
+
+A value is shown unchanged only by the hunks you can read, so a value defined outside them, a callee or constant the diff changes, and a guard the diff adds or removes before the line are not shown, and a finding that rests on one has no base result and is ranked as before.
 
 It is `high` again when the head's result on that input is worse than the base's (a different wrong result that is not better counts as worse, so a regression finding says the base gave X and the head gives Y), or when the issue the pull request closes names that input (a row, a reproducer or a quoted line).
 
-Code with no base line at all (a new file, function or branch) has no base result, so this section does not apply to it. Nor does it demote the bug-fix rule above (a guard at the point of observation while the producer is still reachable by another caller), which names a path the base also left open and stays `high`.
+Code with no base line at all (a new file, function or branch) has no base result, so this section does not apply to it, and a new caller of existing code, or a new path into it, has no base result for the input it brings. Nor does this section demote the bug-fix rule above (a guard at the point of observation while the producer is still reachable by another caller), which names a path the base also left open and stays `high`.
 
 Data loss, a security hole, a gate that lets a bad merge through, a check that passes on an input it never looked at, and the "Still `high`" list in the local-hook section below are ranked as before, wherever they sit.
 

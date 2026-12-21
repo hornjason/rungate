@@ -94,9 +94,19 @@ describe("#5039: REVIEW.md ranks wrong behaviour against the merge base", () => 
     expect(s, "no sentence on a line the diff rewrites").toBeDefined();
     expect(s).toMatch(/`-` line/);
     expect(s).toMatch(/`\+` line/);
-    expect(s).toMatch(/same result for that input/);
+    expect(s).toMatch(/only when both give the same result for that input and you have also named each value either line reads and shown it unchanged/);
     expect(s).toMatch(/depends on a value the diff does not show/);
     expect(s).toMatch(/no base result/);
+    expect(s).not.toMatch(/`medium`/);
+  });
+
+  test("a value is shown unchanged only by the hunks you can read: an outside value, a changed callee or constant, a changed guard is not shown", () => {
+    const s = sentenceWith(/shown unchanged only by the hunks/);
+    expect(s, "no sentence on what counts as shown unchanged").toBeDefined();
+    expect(s).toMatch(/defined outside them/);
+    expect(s).toMatch(/a callee or constant the diff changes/);
+    expect(s).toMatch(/a guard the diff adds or removes before the line/);
+    expect(s).toMatch(/no base result and is ranked as before/);
     expect(s).not.toMatch(/`medium`/);
   });
 
@@ -112,8 +122,10 @@ describe("#5039: REVIEW.md ranks wrong behaviour against the merge base", () => 
   test("code with no base line has no base result and is ranked as before; the bug-fix rule is not demoted", () => {
     const text = section();
     expect(text).toMatch(/a new file, function or branch\) has no base result/);
-    expect(text).toMatch(/bug-fix rule above/);
-    expect(text).toMatch(/stays `high`/);
+    expect(text).toMatch(/a new caller of existing code, or a new path into it, has no base result for the input it brings/);
+    const bugFix = sentenceWith(/bug-fix rule above/);
+    expect(bugFix, "no sentence on the bug-fix rule").toBeDefined();
+    expect(bugFix).toMatch(/stays `high`/);
   });
 
   test("data loss, a security hole, a gate, a check that passes on an unseen input and the local-hook 'Still `high`' list are ranked as before", () => {
