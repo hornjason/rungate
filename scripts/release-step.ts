@@ -228,7 +228,7 @@ const SHORT_HEAD =
   "It reads SHORT when project-state.json's newest session predates PRs merged since; project-state.json is DA-owned (CLAUDE.md, #296), so a release worker cannot clear it. " +
   "Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b. ";
 const SHORT_DISCARD =
-  "The stopped cut pushed nothing: discard it first (cutting alone, `git worktree remove --force \"$WT\"` and `git branch -D \"$BRANCH\"`; a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name, since the old one exists and the final's `git switch -c` refuses it)";
+  "The stopped cut pushed nothing: discard it first (cutting alone, `git worktree remove --force \"$WT\"` and `git branch -D \"$BRANCH\"`; a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name, since the old one exists and step 2 refuses an existing BRANCH)";
 
 const SHORT_CANDIDATE =
   "Once that entry merges, the cut's base is the entry's merge commit, not main's tip, so a later merge cannot turn the rehearsal red: restart at step 2 with `release-step.ts 2 --version X.Y.Z-rc.N --resume <the entry's merge commit>`. ";

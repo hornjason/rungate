@@ -181,7 +181,9 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT
 #    merge commit (add `--resume <the entry's merge commit>`; it must be on main);
 #    a final branches off the newest `vX.Y.Z-rc.N` tag on origin by N as a number,
 #    so its tree is the one that soaked, and takes no `--resume`. Where it runs:
-#    cutting alone, from the shared checkout (`cd ~/Projects/rungate`), which makes
+#    cutting alone, from the shared checkout (`cd ~/Projects/rungate`, on main,
+#    after `git pull --ff-only`, since a checkout behind main lacks this command
+#    and the current base rule, #2207), which makes
 #    `$WT`; a lane worker, from its own worktree, which `$WT` already is. A lane
 #    worker's candidate with no `--resume` cuts no second branch: it stays on its
 #    own `w/<N>-<worker>` branch and the command checks that it is clean, on
@@ -196,7 +198,7 @@ bun scripts/release-step.ts 2 --version X.Y.Z
 #    if found after tagging. It reads the LIVE board and must run on
 #    the tree being released; the primary checkout can be far behind (#2207).
 #    If it is red, nothing is tagged and nothing is spent: fix the board and
-#    re-run only this line. The worktree from the block above stays.
+#    re-run only this line. The worktree step 2 made stays.
 #    2b stays as written (ADR-042 Decision 1): run by hand there is no
 #    GITHUB_EVENT_NAME, so the live-board items still run here. Only
 #    release.yml's own `bun test` (a push of the tag) stops running them.
