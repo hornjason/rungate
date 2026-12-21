@@ -1308,6 +1308,9 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
       const line = "guess.ts is not in the tree yet; if you write it under another name, --claim that name and run --sync to drop this one";
       const lines = r.stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
       expect(lines).toEqual([line]);
+      // A path named twice gets one line, not two.
+      const twice = claimCli(dir, "w/7-z", "guess.ts", "guess.ts").stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
+      expect(twice).toEqual([line]);
       // Every claimed path is in the tree: no such line.
       expect(claimCli(dir, "w/6-y", "real.ts").stdout).not.toContain("is not in the tree yet");
     } finally {
