@@ -72,6 +72,9 @@ describe("#5075: still refused", () => {
     `h=$(cat f); { env $h; }; ${C}`,
     `h=$(cat f); { sudo $h; }; ${C}`,
     `h=$(cat f); { if $h; then :; fi; }; ${C}`,
+    `if h=$(cat f); then $h; fi; ${C}`,
+    `h=$(cat f); do $h; done; ${C}`,
+    `h=$(cat f); then sh; fi; ${C}`,
   ])("%s", line => {
     expect(parse(line).kind).toBe("ambiguous");
   });
