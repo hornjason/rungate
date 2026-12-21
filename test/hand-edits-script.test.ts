@@ -727,7 +727,7 @@ describe("#1722: the pipeline account comes from config, and absent is null", ()
 });
 
 describe("#4035: board.pipelineSince sits after the last named hand edit", () => {
-  test("this repo's pipelineSince is the ruled value, in Z form (#1722 ruling, 2026-12-07)", () => {
-    expect(readPipelineSince(ROOT)).toBe("2026-12-05T05:19:29Z");
+  test("this repo's pipelineSince is the ruled value, in Z form (#1722 D15 A ruling, moved 2026-12-21 for #5097)", () => {
+    expect(readPipelineSince(ROOT)).toBe("2026-12-21T08:56:04Z");
   });
 });
