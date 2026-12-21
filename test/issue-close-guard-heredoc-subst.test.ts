@@ -65,6 +65,24 @@ describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
     expect(kind(cmd)).not.toBe("none");
   });
 
+  // Review of #5080: a body spelled past every word filter must not read none when the line then runs the file it wrote.
+  test.each([
+    ["a brace sequence", "cat > f <<EOF\n{g..g}h {i..i}ssue {c..c}lose 5 -R a/b\n# $(date)\nEOF\nbash f"],
+    ["a backslash-newline", `cat > f <<EOF\ng\\\nh i\\\nssue c\\\nlose 5 -R a/b\n# $(date)\nEOF\nbash f`],
+    ["an encoded string piped to a shell", "cat > f <<EOF\necho Z2ggaXNzdWUgY2xvc2UgNQ== | base64 -d | sh\n# $(date)\nEOF\nbash f"],
+    ["the file sourced", "cat > f <<EOF\n- echo x | sh is refused\n# $(date)\nEOF\n. f"],
+    ["the file run by an interpreter", "cat > f.py <<EOF\n- echo x | sh is refused\n# $(date)\nEOF\npython3 f.py"],
+    ["the file run after a pipe", "cat > f <<EOF\n- echo x | sh is refused\n# $(date)\nEOF\ncat f | sh"],
+    ["a process substitution reads it", "cat > f <<EOF\n- echo x | sh is refused\n# $(date)\nEOF\nsh <(cat f)"],
+    ["a split spelling of the runner", "cat > f <<EOF\n- echo x | sh is refused\n# $(date)\nEOF\nb\"a\"sh f"],
+  ])("the body is kept whole when the line runs what it wrote: %s", (_n, cmd) => {
+    expect(kind(cmd)).not.toBe("none");
+  });
+
+  test("an inert command after the heredoc leaves the cut in force", () => {
+    expect(kind(`T=x; ${heredoc("- echo x | sh is refused\nat $(date)")}\nls -l ~/notes && echo ok`)).toBe("none");
+  });
+
   test("an unterminated substitution keeps the whole text", () => {
     expect(kind(heredoc("- echo x | sh is refused\nat $(date"))).toBe("ambiguous");
   });

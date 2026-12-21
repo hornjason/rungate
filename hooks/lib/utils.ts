@@ -1888,7 +1888,8 @@ function catHeredocOpener(line: string): { head: string; dash: boolean; delimite
  * body holding a `$(` or backtick has its body reduced to those spans (`heredocSubstitutions`), one per line, between the opener and the closer, so the clauses that read an unquoted heredoc (`dropDataHeredocBodies`, #4876) still see it. Every other
  * heredoc, and every text this does not read (a delimiter that is not the line's end, a second heredoc, a `cat` inside a
  * substitution, a quoted delimiter, a body `heredocSubstitutions` refuses), is returned as written. Read by `withoutDataHeredocs`
- * and, before any other reading, by `parseCloseTarget`: the other readers see the raw body lines too.
+ * and, before any other reading, by `parseCloseTarget`: the other readers see the raw body lines too. It reads only where the text around
+ * the heredoc runs nothing (`runsNothingFrom`): a file `bash f` runs is not data.
  */
 function withoutSubstitutionHeredocBodies(raw: string): string {
   if (!raw.includes("<<") || !/\$\(|`/.test(raw)) return raw;
@@ -1902,12 +1903,34 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     let end = -1;
     for (let k = n + 1; k < lines.length; k++) if ((m.dash ? lines[k].replace(/^\t+/, "") : lines[k]) === m.delimiter) { end = k; break; }
     const body = end < 0 ? [] : lines.slice(n + 1, end);
-    const spans = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l)) ? heredocSubstitutions(body.join("\n")) : null;
+    const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
+    const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
+    const spans = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l)) && runsNothingFrom(outside) ? heredocSubstitutions(body.join("\n")) : null;
     if (!spans) { out.push(lines[n]); continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
   }
   return out.join("\n");
+}
+
+/** #5080: the commands that cannot run a file or text they are handed: the only heads the text around a cut heredoc may use. */
+const INERT_HEADS = /^(?:echo|printf|ls|cat|true|false|test|date|mkdir|cp|mv|rm|touch|head|tail|wc|grep|sort|diff|pwd|cd|gh)$/;
+
+/**
+ * #5080: whether the text around an unquoted heredoc (its own line's earlier stages, and every other line) can run nothing
+ * the heredoc wrote. Each stage must head with an inert command (`INERT_HEADS`, after any `NAME=word` assignments), and no
+ * runner word, `<(`, substitution or backtick may stand in it: a body spelled past any word filter (a brace sequence, a
+ * backslash-newline, an encoded string piped to a shell) is then never run by the text beside it. Anything else keeps the
+ * body whole, as before. A stage is read after quotes and backslashes are gone, so a split spelling of a head does not pass.
+ */
+function runsNothingFrom(outside: string): boolean {
+  if (/\$\(|`|<\(|>\(/.test(outside)) return false;
+  for (const stage of outside.split(/[\n;&|]+/)) {
+    const words = stage.replace(/["'\\]/g, "").trim().split(/\s+/).filter(w => w !== "" && !/^[A-Za-z_]\w*=\S*$/.test(w));
+    if (words.length === 0) continue;
+    if (!INERT_HEADS.test(words[0]) || words.some(w => TEXT_RUNNER.test(` ${w} `))) return false;
+  }
+  return true;
 }
 
 /**
