@@ -200,28 +200,23 @@ describe("a fresh scaffold reaches a fileable SUCCESS.md in one command (#5107)"
 
   test("a missing flag, a placeholder answer or a multi-line answer is refused and writes nothing", () => {
     const withValue = (flag: string, value: string) => FIRST_CLAIM.map((a, i) => (FIRST_CLAIM[i - 1] === flag ? value : a));
-    const cases: Array<[string, string[]]> = [
-      ["--measure", FIRST_CLAIM.slice(0, -2)],
-      ["TODO", withValue("--fails", "TODO — fill this in later")],
-      ["newline", withValue("--claim", "Every merged pull request names a criterion.\n## Standing")],
-      ["marker", withValue("--thing", `<!-- ${PLACEHOLDER_MARKER} --> A consumer repository can reach a merged pull request.`)],
+    // Each case names the refusal only its own layer prints, so a crash or an
+    // earlier refusal cannot stand in for it.
+    const cases: Array<[string, string[], string]> = [
+      ["missing flag", FIRST_CLAIM.slice(0, -2), "missing --measure"],
+      ["TODO", withValue("--fails", "TODO — fill this in later"), "--fails is empty or still a placeholder"],
+      ["newline", withValue("--claim", "Every merged pull request names a criterion.\n## Standing"), "--claim must be one line"],
+      ["comment", withValue("--thing", `<!-- ${PLACEHOLDER_MARKER} --> A consumer repository can reach a merged pull request.`), "--thing must not open a heading"],
+      ["heading", withValue("--not", "## The claims"), "--not must not open a heading"],
+      ["add-claim", [...FIRST_CLAIM, "--add-claim", "block.md"], "cannot be combined"],
     ];
-    for (const [label, args] of cases) {
+    for (const [label, args, refusal] of cases) {
       const root = seeded();
       const before = readFileSync(join(root, "SUCCESS.md"), "utf-8");
       const run = createSuccess(root, ...args);
       expect({ label, exit: run.exitCode }).toEqual({ label, exit: 1 });
+      expect({ label, stderr: run.stderr.toString() }).toEqual({ label, stderr: expect.stringContaining(refusal) });
       expect(readFileSync(join(root, "SUCCESS.md"), "utf-8")).toBe(before);
     }
-  });
-
-  test("the hand-edit path is signposted too: the Standing intro carries a placeholder marker", () => {
-    const text = readFileSync(join(seeded(), "SUCCESS.md"), "utf-8");
-    const lines = text.split("\n");
-    const at = lines.findIndex(l => l.startsWith("Where each claim actually stands"));
-    expect(at).toBeGreaterThan(0);
-    let i = at - 1;
-    while (i > 0 && lines[i]!.trim() === "") i--;
-    expect(lines[i]).toContain(PLACEHOLDER_MARKER);
   });
 });

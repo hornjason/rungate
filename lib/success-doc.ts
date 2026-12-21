@@ -1011,7 +1011,8 @@ export type FirstClaimResult = { ok: true; text: string } | { ok: false; violati
  * and any violation refuses; the five answers are never judged by a second
  * predicate. Pure; takes the seed, the answers and the template.
  *
- * An answer must be one line: a newline would let it open a heading of its own.
+ * An answer must be one line, and must not start with `#`, `|` or `<!--` nor
+ * hold `<!--`: any of those would open a heading, a row or a comment of its own.
  */
 export function firstClaimDoc(seed: string, input: FirstClaimInput, template: string): FirstClaimResult {
   const answers: Array<[string, string]> = [
@@ -1024,7 +1025,9 @@ export function firstClaimDoc(seed: string, input: FirstClaimInput, template: st
   const own: string[] = [];
   for (const [flag, value] of answers) {
     if (/[\r\n]/.test(value)) own.push(`${flag} must be one line.`);
-    else if (unfilled(value)) own.push(`${flag} is empty or still a placeholder (${JSON.stringify(value.slice(0, 40))}).`);
+    else if (/^\s*(?:#|\||<!--)/.test(value) || value.includes("<!--")) {
+      own.push(`${flag} must not open a heading, a table row or an HTML comment: it is one sentence of the document, not its structure.`);
+    } else if (unfilled(value)) own.push(`${flag} is empty or still a placeholder (${JSON.stringify(value.slice(0, 40))}).`);
   }
   if (own.length > 0) return { ok: false, violations: own };
 

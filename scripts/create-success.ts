@@ -13,6 +13,13 @@
  * Refuses to overwrite. A project's SUCCESS.md is the one document nothing
  * should regenerate over, and `--force` exists only because a half-written
  * seed is a thing people want to restart.
+ *
+ * Two exceptions, both the caller's own words and never invented here:
+ * `--add-claim <file>` (#4256) appends a claim the caller wrote, and
+ * `--thing --not --claim --fails --measure` (#5107) writes the first claim
+ * from five answers over an absent file or the generator's untouched seed,
+ * so a scaffolded project reaches a fileable SUCCESS.md without hand-editing
+ * template text. An edited file is refused without `--force`.
  */
 
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "fs";
@@ -97,6 +104,9 @@ if (process.argv.includes("--add-claim")) {
   const blockFile = arg("add-claim");
   if (blockFile === null) fail("needs the path of a file holding the claim block.");
   if (force) fail("cannot be combined with --force: --force replaces the whole file, --add-claim keeps it.");
+  if (["thing", "not", "claim", "fails", "measure"].some(f => process.argv.includes(`--${f}`))) {
+    fail("cannot be combined with --thing, --not, --claim, --fails or --measure: those write the first claim, --add-claim keeps the file.");
+  }
   if (!present) fail(`found no ${target}. Run create-success with no flag first to seed one.`);
   if (!stat!.isFile()) {
     fail(`will not write through ${target}: it is a symlink, not a regular file.`);
