@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5080-nuc-w472",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-heredoc-subst.test.ts"
+      ],
+      "issue": 5080
+    }
+  ]
+}

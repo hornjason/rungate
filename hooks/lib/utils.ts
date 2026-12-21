@@ -1874,11 +1874,12 @@ function withoutEditReplacements(raw: string): string {
  * #4945: a `cat` heredoc whose body holds no substitution is data written out, never run text. Its body lines are
  * not commands: a markdown `# heading` line reads as an expansion head. The `<<EOF`, the body and the closing
  * delimiter are cut, leaving `cat > f`. A delimiter that is not the line's end (`cat <<EOF | sh`), a second
- * heredoc on the line, a `$(` or backtick in the body, and a `cat` opened inside a substitution all keep the text.
+ * heredoc on the line, and a `cat` opened inside a substitution all keep the text. A body holding a `$(` or backtick
+ * is cut to those substitutions alone when its delimiter is unquoted (#5080, `heredocSubstitutions`); a quoted one keeps the text.
  */
 function withoutDataHeredocs(raw: string): string {
   if (!raw.includes("<<")) return raw;
-  const lines = raw.split("\n");
+  const lines = withoutSubstitutionHeredocBodies(raw).split("\n");
   const out: string[] = [];
   let openers = 0;
   for (let n = 0; n < lines.length; n++) {
@@ -1904,7 +1905,7 @@ function withoutDataHeredocs(raw: string): string {
  * backtracking): the stage after the last `;`, `&` or `|`, then `<<`, an optional `-`, a delimiter, and the line's end.
  * `x=$(cat <<EOF`, `{ cat <<EOF`, a second `<<` and a delimiter followed by anything are not read here.
  */
-function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string } | null {
+function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string; quoted: boolean } | null {
   const at = line.lastIndexOf("<<");
   if (at < 0) return null;
   const head = line.slice(0, at);
@@ -1914,7 +1915,111 @@ function catHeredocOpener(line: string): { head: string; dash: boolean; delimite
   const sep = Math.max(head.lastIndexOf(";"), head.lastIndexOf("&"), head.lastIndexOf("|"));
   const stage = head.slice(sep + 1).trim();
   if (stage !== "cat" && !/^cat[ \t]+>>?[ \t]*(?:"[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.test(stage)) return null;
-  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3] };
+  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3], quoted: tail[2] !== "" };
+}
+
+/**
+ * #5080: an unquoted `cat` heredoc runs only its substitutions; the rest of each body line is data written to the file. A
+ * body holding a `$(` or backtick has its body reduced to those spans (`heredocSubstitutions`), one per line, between the opener and the closer, so the clauses that read an unquoted heredoc (`dropDataHeredocBodies`, #4876) still see it. Every other
+ * heredoc, and every text this does not read (a delimiter that is not the line's end, a second heredoc, a `cat` inside a
+ * substitution, a quoted delimiter, a body `heredocSubstitutions` refuses), is returned as written. Read by `withoutDataHeredocs`
+ * and, before any other reading, by `parseCloseTarget`: the other readers see the raw body lines too. It reads only where the text around
+ * the heredoc runs nothing (`runsNothingFrom`): a file `bash f` runs is not data.
+ */
+function withoutSubstitutionHeredocBodies(raw: string): string {
+  if (!raw.includes("<<") || !/\$\(|`/.test(raw)) return raw;
+  const lines = raw.split("\n");
+  const out: string[] = [];
+  let openers = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const m = openers < 100 ? catHeredocOpener(lines[n]) : null;
+    if (!m) { out.push(lines[n]); continue; }
+    openers++;
+    let end = -1;
+    for (let k = n + 1; k < lines.length; k++) if ((m.dash ? lines[k].replace(/^\t+/, "") : lines[k]) === m.delimiter) { end = k; break; }
+    const body = end < 0 ? [] : lines.slice(n + 1, end);
+    const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
+    const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
+    const spans = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l)) && runsNothingFrom(outside) ? heredocSubstitutions(body.join("\n")) : null;
+    if (!spans || spans.length === 0) { out.push(lines[n]); continue; }
+    out.push(lines[n], ...spans, lines[end]);
+    n = end;
+  }
+  return out.join("\n");
+}
+
+/** #5080: the commands that cannot run a file or text they are handed: the only heads the text around a cut heredoc may use. */
+const INERT_HEADS = /^(?:echo|printf|ls|cat|true|false|test|date|mkdir|cp|mv|rm|touch|head|tail|wc|grep|sort|diff|pwd|cd|gh)$/;
+
+/**
+ * #5080: whether the text around an unquoted heredoc (its own line's earlier stages, and every other line) can run nothing
+ * the heredoc wrote. Each stage must head with an inert command (`INERT_HEADS`, after any `NAME=word` assignments), and no
+ * runner word, `<(`, substitution or backtick may stand in it: a body spelled past any word filter (a brace sequence, a
+ * backslash-newline, an encoded string piped to a shell) is then never run by the text beside it. Anything else keeps the
+ * body whole, as before. A stage is read after quotes and backslashes are gone, so a split spelling of a head does not pass.
+ */
+function runsNothingFrom(outside: string): boolean {
+  if (/\$\(|`|<\(|>\(/.test(outside)) return false;
+  for (const stage of outside.split(/[\n;&|]+/)) {
+    const words = stage.replace(/["'\\]/g, "").trim().split(/\s+/).filter(w => w !== "" && !/^[A-Za-z_]\w*=\S*$/.test(w));
+    if (words.length === 0) continue;
+    if (!INERT_HEADS.test(words[0]) || words.some(w => TEXT_RUNNER.test(` ${w} `))) return false;
+  }
+  return true;
+}
+
+/**
+ * #5080: the `$(...)` and backtick spans (contents included) of an unquoted heredoc body, one per entry, as a character
+ * walk (linear: each character is passed once). A `\$` or a backslash-backtick is data. Null keeps the whole body as text to
+ * read: a span left open, a span glued to a word, or body text outside the spans that holds a `gh`, `issue` or `close` word (read with its quotes
+ * and backslashes gone, so a split spelling counts), since a later `bash f` may run the file the body is written to.
+ */
+function heredocSubstitutions(body: string): string[] | null {
+  const spans: string[] = [];
+  let rest = "";
+  let i = 0;
+  while (i < body.length) {
+    const c = body[i];
+    if (c === "\\") { rest += body.slice(i, i + 2); i += 2; continue; }
+    let close = -1;
+    if (c === "$" && body[i + 1] === "(") close = scanParen(body, i + 2);
+    else if (c === "`") close = scanBacktick(body, i + 1);
+    else { rest += c; i++; continue; }
+    if (close < 0) return null;
+    // A span glued to a word (`$(x)h`, `g$(x)`) can spell a word of a close across the body: the text is kept whole.
+    if (/[^\s]/.test(body[i - 1] ?? " ") && !/[(:]/.test(body[i - 1]) || /[^\s.,;:!?)]/.test(body[close + 1] ?? " ")) return null;
+    spans.push(body.slice(i, close + 1));
+    rest += " ";
+    i = close + 1;
+  }
+  // A variable or `${}` expansion left in the body can hold any word of a close: kept whole too.
+  if (/\$/.test(rest.replace(/\\[\s\S]/g, ""))) return null;
+  if (/\b(?:gh|issue|close)\b/i.test(rest.replace(/["'\\]/g, ""))) return null;
+  return spans;
+}
+
+/** Index of the `)` closing a `$(` whose contents begin at `from`, or -1. Quotes and nested parentheses are followed; a backslash skips a character. */
+function scanParen(s: string, from: number): number {
+  let depth = 1;
+  let quote = "";
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" && quote !== "'") { i++; continue; }
+    if (quote) { if (c === quote) quote = ""; continue; }
+    if (c === "'" || c === '"') quote = c;
+    else if (c === "(") depth++;
+    else if (c === ")" && --depth === 0) return i;
+  }
+  return -1;
+}
+
+/** Index of the backtick closing one whose contents begin at `from`, or -1. A backslash skips a character. */
+function scanBacktick(s: string, from: number): number {
+  for (let i = from; i < s.length; i++) {
+    if (s[i] === "\\") { i++; continue; }
+    if (s[i] === "`") return i;
+  }
+  return -1;
 }
 
 /** Whether a `<<` stands outside quotes: where one does not, no heredoc is opened. Unreadable quoting keeps the answer yes. */
@@ -3024,6 +3129,7 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
 }
 
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
+  command = withoutSubstitutionHeredocBodies(command);
   if (isInertCatHeredoc(command)) return { kind: "none" };
   const { command: shellText, spelled } = dropDataHeredocBodies(command);
   // A dropped body leaves no `<` for blankProseArguments to stop at, so it blanks nothing then (#4105 finding 6).
