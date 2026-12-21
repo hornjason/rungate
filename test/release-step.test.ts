@@ -366,6 +366,200 @@ describe("step 4b: dispatch the rehearsal, read only the run it dispatched", () 
   });
 });
 
+describe("step 4: the census accepts only the red the guide expects, and reads currency as the rehearsal does (#5045)", () => {
+  const CURRENCY_CASE = "no PR has landed since the last recorded session";
+  const DS_A = "the live tree has no distribution violations";
+  const DS_B = "the live tree's version is one a consumer can obtain, or is being published now";
+  /** Real bun test files in the fixture; the env says which cases go red, so the command reads a real JUnit report. */
+  function census(f: Fix): void {
+    write(
+      join(f.wt, "scripts/census-routing.ts"),
+      `if (process.env.NO_LINE) { console.error("census-routing: no census test is reachable"); process.exit(0); }\n` +
+        `console.error("census-routing: note on stderr");\n` +
+        `if (process.env.CENSUS_UNMEASURED) console.error("census-routing: UNMEASURED — lib/x.ts could not be read");\n` +
+        `console.log(process.env.CENSUS_LINE ?? "bun test --timeout 20000 test/distribution-standing.test.ts test/project-state-currency.test.ts");\n`,
+    );
+    write(
+      join(f.wt, "test/distribution-standing.test.ts"),
+      `import { describe, expect, test } from "bun:test";\n` +
+        `describe("#366 SC-823: the recorded versions are checked, not just present", () => {\n` +
+        `  test(${JSON.stringify(DS_A)}, () => { expect("no release run for it in flight").toBe("a run"); });\n` +
+        `  test(${JSON.stringify(DS_B)}, () => { expect("no release run for it in flight").toBe("a run"); });\n` +
+        `  test("a third case", () => { if (process.env.THIRD) expect(1).toBe(2); });\n` +
+        `});\n`,
+    );
+    write(
+      join(f.wt, "test/project-state-currency.test.ts"),
+      `import { describe, expect, test } from "bun:test";\n` +
+        `const rehearsal = process.env.GITHUB_WORKFLOW === "Release rehearsal";\n` +
+        `describe("project-state currency", () => {\n` +
+        `  test(process.env.RENAME_CUR ? "a renamed case" : ${JSON.stringify(CURRENCY_CASE)}, () => {\n` +
+        `    if (process.env.CUR_READ_RED && rehearsal || (!rehearsal && process.env.CUR_CENSUS_RED)) expect("the session is old").toBe("current");\n` +
+        `  });\n` +
+        `});\n`,
+    );
+  }
+  const args = (v: string) => ["4", "--version", v];
+  /** What the command refused with: the census's own bun output is echoed first, and names cases too. */
+  const refusal = (r: { err: string }): string => r.err.slice(Math.max(0, r.err.indexOf("UNMEASURED:")));
+
+  test("census-routing's own UNMEASURED line (exit 0, short routed subset) is a refusal, never a clean census", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_UNMEASURED: "1" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("census-routing: UNMEASURED — lib/x.ts could not be read");
+    expect(r.err).toContain("no tag");
+  });
+
+  test("only the 2 expected distribution-standing cases red and the currency read green: exits 0 and says what it accepted", () => {
+    const f = fixture();
+    census(f);
+    for (const v of ["7.7.7-rc.0", "7.7.7"]) {
+      const r = run(f, args(v));
+      expect(r.err).not.toContain("UNMEASURED");
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("step 4: accepted 2 expected failing case(s)");
+      expect(r.out).toContain(DS_A);
+    }
+  });
+
+  test("a third failing case is refused and named, with its file", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7-rc.0"), { THIRD: "1" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("UNMEASURED:");
+    expect(refusal(r)).toContain("test/distribution-standing.test.ts: a third case");
+    expect(refusal(r)).not.toContain(DS_A);
+  });
+
+  test("an expected case in the wrong file is not expected: the name alone does not excuse it", () => {
+    const f = fixture();
+    census(f);
+    write(join(f.wt, "test/other.test.ts"), `import { expect, test } from "bun:test";\ntest(${JSON.stringify(DS_A)}, () => { expect(1).toBe(2); });\n`);
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "bun test test/other.test.ts" });
+    expect(r.code).toBe(1);
+    expect(refusal(r)).toContain("test/other.test.ts: " + DS_A);
+  });
+
+  test("a candidate whose census fails the currency case is refused", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7-rc.0"), { CUR_CENSUS_RED: "1" });
+    expect(r.code).toBe(1);
+    expect(refusal(r)).toContain("test/project-state-currency.test.ts: " + CURRENCY_CASE);
+    // the worker cannot fix the DA-owned session date (#4702), so the refusal carries the SHORT instruction too
+    expect(refusal(r)).toContain("CUT_BASE");
+    expect(refusal(r)).toContain("Blocked:");
+  });
+
+  test("a currency case renamed away exits 0 under bun but is refused: the read must see the case pass", () => {
+    const f = fixture();
+    census(f);
+    for (const v of ["7.7.7-rc.0", "7.7.7"]) {
+      const r = run(f, args(v), { RENAME_CUR: "1" });
+      expect(r.code).toBe(1);
+      expect(refusal(r)).toContain(`"${CURRENCY_CASE}" case did not pass`);
+    }
+  });
+
+  test("a bare `bun test` line (the whole suite, no file) is no census line: refused", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "bun test" });
+    expect(r.code).toBe(1);
+    expect(refusal(r)).toContain("no `bun test <files>` line");
+  });
+
+  test("a final whose census fails the currency case but whose rehearsal read passes exits 0", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7"), { CUR_CENSUS_RED: "1" });
+    expect(r.err).not.toContain("UNMEASURED");
+    expect(r.code).toBe(0);
+    expect(r.out).toContain(CURRENCY_CASE);
+  });
+
+  test("a red rehearsal read is refused with the SHORT text: Blocked, the DA entry, stop before 4b, CUT_BASE", () => {
+    const f = fixture();
+    census(f);
+    for (const v of ["7.7.7-rc.0", "7.7.7"]) {
+      const r = run(f, args(v), { CUR_READ_RED: "1" });
+      expect(r.code).toBe(1);
+      const flat = refusal(r).replace(/\s+/g, " ");
+      expect(flat).toContain("Post `Blocked:` on the release issue naming the DA session entry");
+      expect(flat).toContain("stop before 4b");
+      expect(flat).toContain("CUT_BASE");
+      expect(flat).toContain("project-state.json is DA-owned");
+    }
+  });
+
+  test("a final's red read keeps its base at the candidate's tag and never names the DA entry's commit as CUT_BASE; a candidate's does", () => {
+    const f = fixture();
+    census(f);
+    const fin = refusal(run(f, args("7.7.7"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
+    expect(fin).toContain("CUT_BASE=vX.Y.Z-rc.N");
+    expect(fin).not.toContain("<the entry's merge commit>");
+    const cand = refusal(run(f, args("7.7.7-rc.0"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
+    expect(cand).toContain("set `CUT_BASE=<the entry's merge commit>`");
+    expect(cand).not.toContain("CUT_BASE=vX.Y.Z-rc.N");
+  });
+
+  test("the rehearsal read runs under the rehearsal's workflow name, never the census's", () => {
+    const f = fixture();
+    census(f);
+    // red in the census only: if the read ran without GITHUB_WORKFLOW it would be red too
+    expect(run(f, args("7.7.7"), { CUR_CENSUS_RED: "1", GITHUB_WORKFLOW: "CI" }).code).toBe(0);
+  });
+
+  test("no `bun test` line from census-routing is refused", () => {
+    const f = fixture();
+    census(f);
+    const none = run(f, args("7.7.7-rc.0"), { NO_LINE: "1" });
+    expect(none.code).toBe(1);
+    expect(refusal(none)).toContain("census-routing printed no `bun test <files>` line");
+    const other = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "echo hello" });
+    expect(other.code).toBe(1);
+    expect(refusal(other)).toContain("census-routing printed no `bun test <files>` line");
+  });
+
+  test("an unreadable or empty report never reads as clean", () => {
+    const f = fixture();
+    census(f);
+    // bun finds no such file, exits 1, and writes no report
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "bun test test/nope.test.ts" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("UNMEASURED:");
+    expect(refusal(r)).toMatch(/JUnit report is missing/);
+    // a file with no test in it: bun exits 0 and writes no report
+    write(join(f.wt, "test/empty.test.ts"), "// no tests\n");
+    const none = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "bun test test/empty.test.ts" });
+    expect(none.code).toBe(1);
+    expect(refusal(none)).toMatch(/JUnit report is missing/);
+  });
+
+  test("a census that errors outside any case is refused, not read as the two expected", () => {
+    const f = fixture();
+    census(f);
+    write(join(f.wt, "test/broken.test.ts"), `import "./nowhere";\n`);
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "bun test test/distribution-standing.test.ts test/broken.test.ts" });
+    expect(r.code).toBe(1);
+    expect(refusal(r)).toContain("outside any test case");
+  });
+
+  test("a mutant with the refusal constant 0 stops refusing: the third case is what the exit code witnesses", () => {
+    const f = fixture();
+    census(f);
+    const dir = join(f.root, "mutant4");
+    write(join(dir, "release-step.ts"), SRC.replace("export const REFUSE_EXIT = 1;", "export const REFUSE_EXIT = 0;"));
+    expect(run(f, args("7.7.7-rc.0"), { THIRD: "1" }).code).toBe(1);
+    const m = run(f, args("7.7.7-rc.0"), { THIRD: "1" }, join(dir, "release-step.ts"));
+    expect(m.code).toBe(0);
+    expect(m.err).toContain("a third case");
+  });
+});
+
 describe("step 6: the reading is posted whatever it is, and the step ends on its exit code", () => {
   const args = ["6", "--version", "7.7.7-rc.0", "--issue", "4992"];
 
@@ -560,7 +754,7 @@ describe("the script's refusals are one constant", () => {
   });
 });
 
-describe("RELEASING.md steps 4b, 5 and 6 name the command, not an inline block (#5012)", () => {
+describe("RELEASING.md steps 4, 4b, 5, 6 and 8 name the command, not an inline block (#5012, #5045)", () => {
   const seq = [...GUIDE.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]).find((b) => b.startsWith("# 0. File the release issue")) as string;
   const step = (id: string): string => {
     const lines = seq.split("\n");
@@ -572,13 +766,14 @@ describe("RELEASING.md steps 4b, 5 and 6 name the command, not an inline block (
   const code = (s: string) => s.split("\n").filter((l) => l.trim() && !l.trimStart().startsWith("#"));
 
   test("each step's one command line is the script, with the version, and the issue where the step posts", () => {
+    expect(code(step("4"))).toEqual(["bun scripts/release-step.ts 4 --version X.Y.Z"]);
     expect(code(step("4b"))).toEqual(["bun scripts/release-step.ts 4b --version X.Y.Z"]);
     expect(code(step("5"))).toEqual(["bun scripts/release-step.ts 5 --version X.Y.Z --issue <step-0 issue>"]);
     expect(code(step("6"))).toEqual(["bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>"]);
   });
 
   test("no step keeps a subshell of its own", () => {
-    for (const id of ["4b", "5", "6"]) expect(step(id)).not.toContain("set -euo pipefail");
+    for (const id of ["4", "4b", "5", "6"]) expect(step(id)).not.toContain("set -euo pipefail");
   });
 
   test("the guide never calls gh run watch, and the script waits through release-wait --wait-only", () => {
