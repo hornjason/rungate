@@ -219,6 +219,24 @@ interface ShellWord {
  * and a nested `bash -c "..."` as one string. Reading words removes the whole
  * class: what is inside one word is never a flag of its own.
  */
+/**
+ * #5079: the index of the `}` that closes the `${` at `start`, counting nested braces, when the span holds a blank or tab and
+ * no character the tokenizer reads on its own (a quote, backslash, backtick, newline, `;`, `|`, `&`, a parenthesis or a
+ * redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
+ */
+function bracedExpansionEnd(src: string, start: number): number {
+  let depth = 0;
+  let blank = false;
+  for (let k = start + 1; k < src.length; k++) {
+    const ch = src[k];
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return blank ? k : -1; }
+    else if (ch === " " || ch === "\t") blank = true;
+    else if (/['"`\\\n\r;|&()<>]/.test(ch)) return -1;
+  }
+  return -1;
+}
+
 function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   const commands: ShellWord[][] = [[]];
   let text = "";
@@ -352,6 +370,12 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
       has = true;
       quoted = true;
       continue;
+    }
+    if (c === "$" && src[i + 1] === "{") {
+      // #5079: the shell reads an unquoted `${ ... }` as one word, blanks included (`k=${l%% *}`). A span that holds a blank
+      // and nothing else the loop below reads specially stays one word; any other `${` takes the path it always took.
+      const j = bracedExpansionEnd(src, i);
+      if (j > 0) { text += src.slice(i, j + 1); i = j; has = true; meta = true; continue; }
     }
     if (c === "(") { parens++; if (src[i - 1] === "$" && text.endsWith("$") && open < 0) open = text.length - 1; }
     if (c === ")") parens--;
@@ -783,6 +807,12 @@ function functionCalls(words: ShellWord[], funcs: Map<string, ShellWord[]>, seen
   return out;
 }
 
+/** #5079: whether `text` reads back as the one word it is (an unquoted `${l%% *}`), so reading it again as a string finds nothing new and would never end. */
+function readsAsOneWord(text: string): boolean {
+  const read = tokenizeShell(text, true);
+  return read?.length === 1 && read[0].length === 1 && read[0][0].text === text;
+}
+
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
   src = withoutFormatTemplates(src);
@@ -806,12 +836,12 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     const inner = runs && (runsItsArguments(words, src) || calls.some(c => runsItsArguments(c, src)));
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
-      if (words.some(w => /\s/.test(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
+      if (words.some(w => /\s/.test(w.text) && !readsAsOneWord(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
       continue;
     }
     // Past the depth collectCloses reads, a string that holds a command is not
     // read at all: treat it as a mention, so the caller refuses it.
-    if (words.some(w => /\s/.test(w.text) && (depth >= 3 || wordsMentionClose(w.text, depth + 1, true)))) return true;
+    if (words.some(w => /\s/.test(w.text) && (depth >= 3 || readsAsOneWord(w.text) || wordsMentionClose(w.text, depth + 1, true)))) return true;
   }
   return false;
 }

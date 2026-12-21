@@ -1,0 +1,75 @@
+/**
+ * #5079: IssueCloseGuard reads an unquoted `${ ... }` as one word, blanks included.
+ *
+ * `tokenizeShell` ended a word at every unquoted blank and kept no `${ ... }`
+ * depth, so `k=${l%% *}` split into `k=${l%%` and `*}`. `*}` read as a command
+ * head with a glob in it, `runsBuiltText` returned true at its last line, and a
+ * line that closes nothing was refused as running text built by printf or echo.
+ * The shell reads `${...}` as one word, so the tokenizer now does too.
+ *
+ * Serves no criterion: lane goal 2's IssueCloseGuard over-refusal count.
+ */
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { COMMENT_INVOCATION } from "../hooks/lib/comment-template";
+import { parseCloseTarget } from "../hooks/lib/utils";
+
+setDefaultTimeout(30_000);
+
+// The way hooks/IssueCloseGuard.hook.ts calls it, with the hook's own comment pattern.
+const parse = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, COMMENT_INVOCATION.test(line));
+const C = "gh issue close 5 --repo a/b";
+const BUILT = "text built by printf or echo";
+
+describe("#5079: a blank inside an unquoted ${ } no longer ends the word", () => {
+  test.each([
+    ["1 here-string and echo", `k=\${l%% *}; grep -o x <<<"$l"; echo "$k"`],
+    ["2 single-percent, echo piped to grep", `k=\${l% *}; echo "$k" | grep -o x`],
+    ["3 echo piped to wc", `k=\${l%% *}; echo "$k" | wc -l`],
+  ])("%s reads none", (_name, line) => {
+    expect(parse(line)).toEqual({ kind: "none" });
+  });
+
+  test("4 a close beside it no longer reaches the built-text refusal", () => {
+    const r = parse(`k=\${l%% *}; echo "$k" | wc -l; ${C}`);
+    // The substitution gate still reads it, as it reads the quoted spelling today.
+    expect(r.kind).toBe("ambiguous");
+    expect((r as { reason: string }).reason).not.toContain(BUILT);
+    const quoted = parse(`k="\${l%% *}"; echo "$k" | wc -l; ${C}`);
+    expect(r).toEqual(quoted);
+  });
+
+  test.each([
+    ["5 no blank in the braces", `k=\${l%%x}; grep -o x <<<"$l"; echo "$k"`],
+    ["6 blank last in the braces", `k=\${l#* }; echo "$k" | wc -l`],
+    ["7 blank in a replacement", `k=\${l/ /_}; echo "$k" | wc -l`],
+    ["8 quoted", `k="\${l%% *}"; echo "$k" | wc -l`],
+    ["9 no second stage", `k=\${l%% *}; echo "$k"`],
+  ])("%s keeps reading none", (_name, line) => {
+    expect(parse(line)).toEqual({ kind: "none" });
+  });
+
+  test("nested braces are counted", () => {
+    expect(parse(`k=\${l%%\${m} *}; echo "$k" | wc -l`)).toEqual({ kind: "none" });
+  });
+
+  test("an unclosed ${ keeps today's reading, in the lenient path too", () => {
+    expect(() => parse(`k=\${l%% *; echo "$k" | wc -l`)).not.toThrow();
+  });
+});
+
+describe("#5079: what was refused stays refused", () => {
+  test("a real glob command head still reads as run text", () => {
+    const r = parse("*; echo x | sh");
+    expect(r.kind).toBe("ambiguous");
+  });
+
+  test("eval of a quoted expansion reads as it did", () => {
+    expect(parse(`eval "\${x}"`)).toEqual({ kind: "none" });
+  });
+
+  test("a blank inside braces reads as the same line without one, close beside it and all", () => {
+    const r = parse(`k=\${l%% *}; ${C}`);
+    expect(r.kind).toBe("ambiguous");
+    expect(r).toEqual(parse(`k=\${l%%x}; ${C}`));
+  });
+});
