@@ -1,0 +1,70 @@
+/**
+ * #5080: one substitution in an unquoted `cat` heredoc body must not make every prose line of the body read as a command.
+ * In an unquoted heredoc the shell runs only the substitutions (`$(...)`, backticks); the rest of each body line is data
+ * written to the file. `withoutDataHeredocs` keeps only those spans as text to read. Rows are literal lines read with
+ * `parseCloseTarget`, so no network and no login. The words that make a line a close are assembled, so this file's own
+ * text is no close.
+ */
+import { describe, expect, test } from "bun:test";
+import { parseCloseTarget } from "../hooks/lib/utils";
+
+const env = {} as unknown as NodeJS.ProcessEnv;
+const kind = (c: string) => parseCloseTarget(c, env).kind;
+const CLOSE = `gh issue ${["clos", "e"].join("")}`;
+const H = "cat > ~/notes/NEXT.md <<EOF";
+const heredoc = (body: string, head = H) => `${head}\n${body}\nEOF`;
+
+describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
+  test.each([
+    ["print word and runner word in prose beside a substitution", heredoc("- echo x | sh is refused\nat $(date -u +%H:%MZ)")],
+    ["printf and bash in prose beside a substitution", heredoc("- printf the text | bash runs it\n$(date)")],
+    ["a backtick substitution beside prose", heredoc("- echo x | sh is refused\nat `date`")],
+  ])("none: %s", (_n, cmd) => {
+    expect(kind(cmd)).toBe("none");
+  });
+
+  test.each([
+    ["a quoted delimiter", heredoc("- echo x | sh is refused\nat $(date)", "cat > ~/notes/NEXT.md <<'EOF'")],
+    ["a body naming readClosing", heredoc("readClosing is the reader, read at $(date -u +%H:%MZ)")],
+    ["a short note", heredoc("notes at $(date -u +%H:%MZ)")],
+  ])("stays none: %s", (_n, cmd) => {
+    expect(kind(cmd)).toBe("none");
+  });
+
+  test("a body with no substitution keeps today's reading (out of this change's scope)", () => {
+    expect(kind(heredoc("- echo x | sh is refused"))).toBe("ambiguous");
+  });
+
+  test("a substitution that itself runs built text still reads ambiguous", () => {
+    expect(kind(heredoc(`notes at $(echo ${CLOSE} 5 | sh)`))).toBe("ambiguous");
+  });
+
+  test("a backtick substitution that runs built text still reads ambiguous", () => {
+    expect(kind(heredoc(`notes at \`echo ${CLOSE} 5 | sh\``))).toBe("ambiguous");
+  });
+
+  test("a substitution spanning body lines is read whole", () => {
+    expect(kind(heredoc(`notes at $(echo ${CLOSE} 5\n| sh)`))).toBe("ambiguous");
+  });
+
+  test("a close in the body's prose beside a substitution is still read (a later `bash f` may run it)", () => {
+    const cmd = `cat > /tmp/x.sh <<EOF\n${CLOSE} 5 -R a/b\n# $(date)\nEOF\nbash /tmp/x.sh`;
+    expect(parseCloseTarget(cmd, env)).toEqual({ kind: "one", issue: "5", repo: "a/b" });
+  });
+
+  test("an escaped substitution is data, not a substitution", () => {
+    expect(kind(heredoc("- echo x | sh is refused \\$(date) and \\`date\\`\nat $(date)"))).toBe("none");
+  });
+
+  test("an unterminated substitution keeps the whole text", () => {
+    expect(kind(heredoc("- echo x | sh is refused\nat $(date"))).toBe("ambiguous");
+  });
+
+  test.each([
+    ["the delimiter is not the line's end", `cat <<EOF | sh\n- echo x | sh is refused\nat $(date)\nEOF`],
+    ["a second heredoc is on the line", `cat <<A <<B\n- echo x | sh is refused\nat $(date)\nA\nB`],
+    ["the cat is opened inside a substitution", `x=$(cat <<EOF\n- echo x | sh is refused\nat $(date)\nEOF\n)`],
+  ])("keeps the whole text when %s", (_n, cmd) => {
+    expect(kind(cmd)).not.toBe("none");
+  });
+});
