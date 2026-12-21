@@ -6491,6 +6491,43 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
   actions.push("UPDATED: package.json (scripts.test)");
 }
 
+/**
+ * #5105: the generated suite's PKG-2 needs `"type": "module"`. A workflow repository is
+ * fresh (nothing in it is CommonJS yet), so the scaffold adds the field when `package.json`
+ * has none, and never changes one that is there. It is not done for a code repository: adding
+ * it there would turn an existing CommonJS project's `.js` files into modules.
+ * A symbolic link, an unreadable file or a non-object is reported and left alone.
+ */
+export function ensureModuleType(projectPath: string, actions: string[]): void {
+  const pkgPath = join(projectPath, "package.json");
+  if (!existsSync(pkgPath)) return;
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push('REFUSED: package.json "type" (a symbolic link; the scaffold does not write through one)');
+    return;
+  }
+  let pkg: Record<string, unknown>;
+  let raw = "";
+  try {
+    raw = readFileSync(pkgPath, "utf-8");
+    pkg = JSON.parse(raw);
+    if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json "type" (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "type": "module"`);
+    return;
+  }
+  if (pkg.type !== undefined) return;
+  pkg.type = "module";
+  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
+  const body = JSON.stringify(pkg, null, indent) + "\n";
+  try {
+    writeFileSync(pkgPath, raw.includes("\r\n") ? body.replace(/\n/g, "\r\n") : body);
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json "type" (OWED) — package.json could not be written (${(e as Error).message}); add "type": "module"`);
+    return;
+  }
+  actions.push('UPDATED: package.json ("type": "module")');
+}
+
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return;

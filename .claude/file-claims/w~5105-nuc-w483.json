@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5105-nuc-w483",
+      "paths": [
+        "lib/scaffold/write-steps.ts",
+        "test/scaffold-workflow-type.test.ts",
+        "lib/scaffold/steps.ts"
+      ],
+      "issue": 5105
+    }
+  ]
+}
