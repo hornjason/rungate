@@ -5,8 +5,8 @@
  * They get a WORKFLOW-DEFINITION.md stub instead of harness config.
  */
 import { describe, test, expect, beforeEach, afterEach } from 'bun:test';
-import { execSync } from 'child_process';
-import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync } from 'fs';
+import { execSync, spawnSync } from 'child_process';
+import { mkdtempSync, rmSync, existsSync, readFileSync, mkdirSync, writeFileSync, symlinkSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
 
@@ -112,4 +112,51 @@ describe('SC-525: --type workflow flag', () => {
       expect(error.status).toBeGreaterThan(0);
     }
   });
+});
+
+// #5105: a fresh `--type workflow` repository passes the conformity suite the scaffold wrote,
+// with no hand edit. The suite is run as the consumer runs it on first push.
+describe('#5105: a fresh --type workflow repository passes its own conformity suite', () => {
+  const ROOT = join(import.meta.dir, '..');
+  const scaffoldScript = join(ROOT, 'scripts/scaffold-project.ts');
+  let tempDir: string;
+
+  beforeEach(() => {
+    tempDir = mkdtempSync(join(tmpdir(), 'scaffold-workflow-fresh-'));
+    // A package.json with no `type` field, as `npm init` leaves it.
+    writeFileSync(join(tempDir, 'package.json'), JSON.stringify({ name: 'fresh-workflow', version: '1.0.0' }, null, 2));
+  });
+
+  afterEach(() => {
+    if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+  });
+
+  test('the scaffolded conformity suite passes on the scaffold output, unedited', () => {
+    const git = (args: string) => execSync(`git -c user.email=t@t.t -c user.name=t ${args}`, { cwd: tempDir, stdio: 'pipe' });
+    git('init -q');
+    execSync(`bun ${scaffoldScript} ${tempDir} --type workflow --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe' });
+    // A first push has a commit behind it: the suite reads git dates.
+    git('add -A');
+    git('commit -q -m init');
+    // The suite imports `rungate/…`; a consumer has it installed, this one links the checkout under test.
+    mkdirSync(join(tempDir, 'node_modules'), { recursive: true });
+    symlinkSync(ROOT, join(tempDir, 'node_modules', 'rungate'));
+
+    const suite = spawnSync('bun', ['test', 'test/scaffold-conformity.test.ts'], { cwd: tempDir, encoding: 'utf-8' });
+    const out = `${suite.stdout}\n${suite.stderr}`;
+    // The run reached the checks the defect lived in, so a green exit is not an empty run.
+    expect(out).toContain('PKG-2: required fields present');
+    expect(out).toContain('HYGIENE-2: All specs have updated field in frontmatter');
+    expect(out).toContain('DRIFT-4');
+    expect(out.split('\n').filter((l) => l.startsWith('(fail)'))).toEqual([]);
+    expect(suite.status).toBe(0);
+
+    // What the scaffold wrote, field by field.
+    const spec = readFileSync(join(tempDir, 'specs/WORKFLOW-DEFINITION.md'), 'utf-8');
+    expect(spec).toMatch(/^testable: false$/m);
+    expect(spec).toMatch(/^updated: \d{4}-\d{2}-\d{2}$/m);
+    expect(spec).toMatch(/^criteria: none$/m);
+    expect(spec).toMatch(/^criteria-reason: \S/m);
+    expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBe('module');
+  }, 60_000);
 });
