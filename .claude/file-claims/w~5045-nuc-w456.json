@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5045-nuc-w456",
+      "paths": [
+        "scripts/release-step.ts",
+        "test/release-step.test.ts",
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts"
+      ],
+      "issue": 5045
+    }
+  ]
+}
