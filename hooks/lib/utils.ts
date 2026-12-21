@@ -212,8 +212,8 @@ const BRACED_SPAN_LIMIT = 512;
 
 /**
  * #5079: the index of the `}` that closes the `${` at `start`, counting nested braces, when the span holds a blank or tab and
- * no character the tokenizer reads on its own (a quote, backslash, backtick, newline, `;`, `|`, `&`, a parenthesis or a
- * redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
+ * no character the tokenizer reads on its own (an unpaired or expanding quote, backslash, backtick, newline, `;`, `|`, `&`,
+ * a parenthesis or a redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
  * The word it makes is meta: the caller sets that, as `$` and `{` do.
  */
 function bracedExpansionEnd(src: string, start: number): number {
@@ -225,7 +225,12 @@ function bracedExpansionEnd(src: string, start: number): number {
     if (ch === "{") depth++;
     else if (ch === "}") { depth--; if (depth === 0) return blank ? k : -1; }
     else if (ch === " " || ch === "\t") blank = true;
-    else if (/['"`\\\n\r;|&()<>]/.test(ch)) return -1;
+    else if (ch === '"' || ch === "'") {
+      // #5088: a quote pair holding no expansion, brace, backslash or newline is text inside the span (`${a ?? ""}`): step over it.
+      const end = src.indexOf(ch, k + 1);
+      if (end < 0 || end >= stop || /[\\`${}\n\r]/.test(src.slice(k + 1, end))) return -1;
+      k = end;
+    } else if (/[`\\\n\r;|&()<>]/.test(ch)) return -1;
   }
   return -1;
 }
