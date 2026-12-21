@@ -240,8 +240,9 @@ It is `high` again when the head's result on that input is worse than the base's
 or when the issue the pull request closes names that input (a row, a reproducer
 or a quoted line).
 
-Data loss, a security hole and a gate that lets a bad merge through are ranked as
-before, wherever they sit.
+Data loss, a security hole, a gate that lets a bad merge through, a check that
+passes on an input it never looked at, and the "Still `high`" list in the local-hook section
+below are ranked as before, wherever they sit.
 
 ## A local hook guards against accidents
 
@@ -264,10 +265,9 @@ make it `high`.
 
 Still `high`:
 
-- a hook that refuses a command a session runs in ordinary work, where the
-  merge base ran it, or the closed issue names the input (wrong behaviour on a path real use reaches);
-- a hook that lets through a spelling a session types by accident, where the
-  merge base refused it, or the closed issue names the input (a flag
+- a hook that refuses a command a session runs in ordinary work (wrong
+  behaviour on a path real use reaches);
+- a hook that lets through a spelling a session types by accident (a flag
   order, a `--repo` or `-R` form, a close in a `&&` chain or a loop); name the
   spelling a session would type, because a finding that cannot is `low`;
 - a change that makes a hook fail open on an input it reads that is absent,

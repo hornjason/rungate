@@ -64,7 +64,7 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
 
   test("data loss, a security hole and a gate are ranked as before, and no sentence naming them carries `medium`", () => {
     const text = sectionOf(HEADING) ?? "";
-    expect(text).toMatch(/data loss, a security hole and a gate that lets a bad merge through are ranked as before, wherever they sit/i);
+    expect(text).toMatch(/data loss, a security hole, a gate that lets a bad merge through, .* are ranked as before, wherever they sit/i);
     // `medium` appears in exactly one sentence of the section (the same-result one),
     // so no other sentence, however it is worded, can rank the three kinds `medium`.
     const withMedium = sentences(text).filter(y => /`medium`/.test(y));
@@ -73,12 +73,20 @@ describe("#5029: REVIEW.md ranks wrong behaviour against the merge base", () => 
     expect(withMedium[0]).not.toMatch(/data loss|security hole|gate that lets/i);
   });
 
-  test("the local-hook section's first two 'Still `high`' bullets each carry 'merge base'", () => {
+  test("a check that passes on an input it never looked at and the local-hook 'Still `high`' list are ranked as before", () => {
+    const text = sectionOf(HEADING) ?? "";
+    expect(text).toMatch(/a check that passes on an input it never looked at/);
+    expect(text).toMatch(/"Still `high`" list in the local-hook section/);
+  });
+
+  test("the local-hook section's first two 'Still `high`' bullets carry no merge-base condition", () => {
     const text = sectionOf(HOOK) ?? "";
     const at = text.indexOf("Still `high`");
     expect(at).toBeGreaterThan(-1);
     const items = text.slice(at).split(/ - /).slice(1);
-    expect(items[0]).toMatch(/refuses a command a session runs in ordinary work, where the merge base ran it/);
-    expect(items[1]).toMatch(/lets through a spelling a session types by accident, where the merge base refused it/);
+    expect(items[0]).toMatch(/refuses a command a session runs in ordinary work \(wrong behaviour/);
+    expect(items[1]).toMatch(/lets through a spelling a session types by accident \(a flag/);
+    expect(items[0]).not.toMatch(/merge base/);
+    expect(items[1]).not.toMatch(/merge base/);
   });
 });
