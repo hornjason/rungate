@@ -214,80 +214,74 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
 });
 
 /**
- * #4319: step 9 resolves the review threads the worker has answered and stops on
- * one it has not, before `gh pr merge`. Returns the first reason it is not so,
- * or "" when the step holds.
+ * #4319, #5065: step 9 is `scripts/release-step.ts`'s `step9`. It resolves the review threads the
+ * worker has answered and stops on one it has not, before `gh pr merge`. Returns the first reason
+ * the source does not do so, or "" when it holds.
  */
-export function threadsBeforeMerge(step: string): string {
-  const lines = step.split("\n");
-  const at = (re: RegExp) => lines.findIndex((l) => re.test(l));
-  const merge = at(/^\s*gh pr merge /);
-  const resolve = at(/resolveReviewThread/);
-  const stop = at(/UNANSWERED thread/);
+export function threadsBeforeMerge(src: string): string {
+  const at0 = src.indexOf("export function step9(");
+  if (at0 === -1) return "no step9";
+  const body = src.slice(at0);
+  const merge = body.indexOf('"pr", "merge"');
+  const resolve = body.indexOf("resolveReviewThread");
+  const stop = body.indexOf("UNANSWERED thread");
   if (merge === -1) return "no `gh pr merge`";
   if (resolve === -1) return "no resolveReviewThread mutation";
   if (stop === -1) return "no stop on an unanswered thread";
   if (resolve > merge) return "threads are resolved after the merge";
   if (stop > merge) return "the unanswered-thread stop comes after the merge";
-  if (!/exit 1/.test(lines[stop])) return "the unanswered-thread line does not exit";
-  // The resolve loop selects only threads the worker replied on (a comment after the first).
-  const loop = lines.slice(at(/^\s*for ID in/), resolve).join("\n");
-  if (!/comments\.nodes\[1:\]/.test(loop) || !/index\(\$me\)/.test(loop)) {
-    return "the resolve loop is not limited to threads the worker replied on";
-  }
-  if (/index\(\$me\)\)?\s*\|\s*not/.test(loop)) return "the resolve loop selects unanswered threads";
-  // The stop reads the complement: open threads with NO reply from the worker.
-  const left = lines.slice(at(/^\s*LEFT=/), stop).join("\n");
-  if (!/index\(\$me\)\) \| not/.test(left)) return "the stop does not read the threads the worker has not replied on";
+  const stopLine = body.slice(body.lastIndexOf("\n", stop) + 1, body.indexOf("\n", stop));
+  if (!/throw new Refused/.test(stopLine)) return "the unanswered-thread line does not refuse";
+  // A thread is answered by a comment after the first that the worker account wrote.
+  if (!/slice\(1\)\.some\(\(cm\) => cm\.author\?\.login === me\)/.test(body)) return "a thread counts as answered by something other than the worker's own reply";
+  const loop = body.slice(body.indexOf("for (const t of"), resolve);
+  if (!/open\.filter\(answered\)/.test(loop)) return "the resolve loop is not limited to threads the worker replied on";
+  const left = body.slice(body.indexOf("const left"), stop);
+  if (!/open\.filter\(\(t\) => !answered\(t\)\)/.test(left)) return "the stop does not read the threads the worker has not replied on";
   return "";
 }
 
-describe("RELEASING.md step 9: answered threads are resolved and an unanswered one stops the merge (#4319)", () => {
-  const step9 = stepText("9");
+describe("RELEASING.md step 9 runs from release-step.ts: answered threads are resolved and an unanswered one stops the merge (#4319, #5065)", () => {
+  const SRC = readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8");
 
-  test("step 9 resolves answered threads and stops on an unanswered one before gh pr merge", () => {
-    expect(threadsBeforeMerge(step9)).toBe("");
+  test("step9 resolves answered threads and stops on an unanswered one before gh pr merge", () => {
+    expect(threadsBeforeMerge(SRC)).toBe("");
   });
 
-  test("the merge, --match-head-commit and --after-merge are unchanged", () => {
-    expect(step9).toContain('gh pr merge <N> -R hornjason/rungate "$MODE" --match-head-commit "$SHA"');
-    expect(step9).toContain("bun scripts/verify-merge-ref.ts --pr <N> --by-hand");
-    expect(step9).toContain("bun scripts/verify-merge-ref.ts --pr <N> --after-merge");
+  test("the guide's step 9 is the one command, and the source keeps the pin, the mode and --after-merge", () => {
+    expect(stepText("9")).toContain("bun scripts/release-step.ts 9 --version X.Y.Z --pr <release PR>");
+    expect(SRC).toContain('["scripts/verify-merge-ref.ts", "--pr", pr, "--by-hand"]');
+    expect(SRC).toContain('"--match-head-commit", sha');
+    expect(SRC).toContain('["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"]');
   });
 
   test("the guard can fail: moving the thread step after gh pr merge is caught", () => {
-    const lines = step9.split("\n");
-    const first = lines.findIndex((l) => /^\s*ME=\$\(gh api user/.test(l));
-    const last = lines.findIndex((l) => /UNANSWERED thread/.test(l));
-    const merge = lines.findIndex((l) => /^\s*gh pr merge /.test(l));
-    expect(first).toBeGreaterThan(-1);
-    expect(merge).toBeGreaterThan(last);
-    const block = lines.splice(first, last - first + 1);
-    const m2 = lines.findIndex((l) => /^\s*gh pr merge /.test(l));
-    lines.splice(m2 + 1, 0, ...block);
-    expect(threadsBeforeMerge(lines.join("\n"))).not.toBe("");
+    const mutant = SRC.replace("  // Threads (#4319)", `  must("gh", ["pr", "merge", pr], wt);\n  // Threads (#4319)`);
+    expect(mutant).not.toBe(SRC);
+    expect(threadsBeforeMerge(mutant)).toBe("threads are resolved after the merge");
   });
 
   test("the guard can fail: resolving unanswered threads too is caught", () => {
-    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\) \| /, "");
-    expect(mutant).not.toBe(step9);
+    const mutant = SRC.replace("for (const t of open.filter(answered))", "for (const t of open)");
+    expect(mutant).not.toBe(SRC);
     expect(threadsBeforeMerge(mutant)).toBe("the resolve loop is not limited to threads the worker replied on");
   });
 
-  test("the guard can fail: flipping the resolve loop to unanswered threads is caught", () => {
-    const mutant = step9.replace(/select\(\[\.comments\.nodes\[1:\]\[\]\.author\.login\] \| index\(\$me\)\)/, "select([.comments.nodes[1:][].author.login] | index($me) | not)");
-    expect(mutant).not.toBe(step9);
-    expect(threadsBeforeMerge(mutant)).toBe("the resolve loop selects unanswered threads");
+  test("the guard can fail: counting the first comment as an answer is caught", () => {
+    const mutant = SRC.replace("t.comments.nodes.slice(1).some(", "t.comments.nodes.some(");
+    expect(mutant).not.toBe(SRC);
+    expect(threadsBeforeMerge(mutant)).toBe("a thread counts as answered by something other than the worker's own reply");
   });
 
   test("the guard can fail: a stop that reads the same filter as the loop is caught", () => {
-    const mutant = step9.replace(/\| index\(\$me\)\) \| not\) \| \.id' "\$T"\)/, "| index($me)) | .id' \"$T\")");
-    expect(mutant).not.toBe(step9);
+    const mutant = SRC.replace("open.filter((t) => !answered(t))", "open.filter(answered)");
+    expect(mutant).not.toBe(SRC);
     expect(threadsBeforeMerge(mutant)).toBe("the stop does not read the threads the worker has not replied on");
   });
 
   test("the guard can fail: dropping the stop is caught", () => {
-    const mutant = step9.replace(/UNANSWERED thread/, "note");
+    const mutant = SRC.replace("UNANSWERED thread", "note");
+    expect(mutant).not.toBe(SRC);
     expect(threadsBeforeMerge(mutant)).toBe("no stop on an unanswered thread");
   });
 });
@@ -443,70 +437,97 @@ describe("step 5 says how a candidate takes main when the merge conflicts in a g
   });
 });
 
-describe("step 9 says what a final's PR does when it reads DIRTY or BEHIND, and step 5 limits the no-merge rule to before the tag (#4614)", () => {
+describe("step 9 merges main into a final's PR after its tag when it reads DIRTY or BEHIND, and step 5 limits the no-merge rule to before the tag (#4614, #5065)", () => {
   const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
+  const SRC = readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8");
 
-  /** What is wrong with the guide's treatment of a final merging main after its publish, or "" when it is stated, read first and bounded. */
-  function mergeMainViolation(guide: string): string {
+  /** What is wrong with the guide's and the command's treatment of a final merging main after its publish, or "" when it is stated, read first and bounded. */
+  function mergeMainViolation(guide: string, src: string): string {
     const step5 = flatten(sequenceBlock(guide).join("\n").split(/^# 6\./m)[0]);
     if (!step5.includes("a final must never merge main before its tag")) return "step 5 does not limit the no-merge rule to before the tag";
     const raw = sequenceBlock(guide).join("\n").split(/^# 9\./m)[1]?.split(/^# 10\./m)[0] ?? "";
     const flat = flatten(raw);
-    const merge = raw.indexOf("gh pr merge <N>");
-    if (merge === -1 || !flatten(raw.slice(0, merge)).includes("mergeStateStatus")) return "step 9 does not read mergeStateStatus before its gh pr merge line";
     if (!/DIRTY/.test(flat)) return "step 9 does not name DIRTY";
     if (!/BEHIND/.test(flat)) return "step 9 does not name BEHIND";
-    if (!raw.includes('git fetch -q origin main; git merge origin/main; git push )')) return "step 9 does not give the one-line merge of main";
+    const body = src.slice(src.indexOf("export function step9("));
+    const status = body.indexOf("mergeStateStatus");
+    const dirty = body.indexOf('"DIRTY"');
+    const behind = body.indexOf('"BEHIND"');
+    const tag = body.indexOf('"ls-remote"');
+    const mergeMain = body.indexOf('"merge", "--no-edit", "origin/main"');
+    const prMerge = body.indexOf('"pr", "merge"');
+    if (status === -1) return "step9 does not read mergeStateStatus";
+    if (dirty === -1) return "step9 does not name DIRTY";
+    if (behind === -1) return "step9 does not name BEHIND";
+    if (tag === -1) return "step9 does not read the tag on origin";
+    if (mergeMain === -1) return "step9 does not merge origin/main";
+    if (/"rebase"/.test(body)) return "step9 rebases, which takes the tagged commit off the branch";
+    if (!(status < tag && tag < mergeMain)) return "step9 does not read the tag before it merges main";
+    if (!(mergeMain < prMerge)) return "step9 merges the pull request before it merges main";
+    if (!/Refused\(`origin\/main is merged into/.test(body.slice(mergeMain, prMerge))) return "step9 does not stop after pushing the merge of main";
     if (/strict: false/.test(guide)) return "the guide asserts strict: false, which no worker login can read";
     if (!/branches\/main\s+--jq \.protection\.required_status_checks\.contexts/.test(guide)) return "the protection paragraph does not name the read of the required contexts";
     return "";
   }
 
-  test("the guide states it", () => {
-    expect(mergeMainViolation(GUIDE)).toBe("");
+  test("the guide and the command state it", () => {
+    expect(mergeMainViolation(GUIDE, SRC)).toBe("");
   });
 
   test("the guard can fail: dropping 'before its tag' is caught", () => {
     const mutant = GUIDE.replace(/a final must never merge main\s+#\s+before its tag/, "a final must never merge main");
     expect(mutant).not.toBe(GUIDE);
-    expect(mergeMainViolation(mutant)).toBe("step 5 does not limit the no-merge rule to before the tag");
+    expect(mergeMainViolation(mutant, SRC)).toBe("step 5 does not limit the no-merge rule to before the tag");
   });
 
-  test("the guard can fail: dropping BEHIND is caught", () => {
-    const mutant = GUIDE.replace(/BEHIND/g, "STALE");
-    expect(mutant).not.toBe(GUIDE);
-    expect(mergeMainViolation(mutant)).toBe("step 9 does not name BEHIND");
+  test("the guard can fail: dropping BEHIND from the guide or the command is caught", () => {
+    const guide = GUIDE.replace(/BEHIND/g, "STALE");
+    expect(guide).not.toBe(GUIDE);
+    expect(mergeMainViolation(guide, SRC)).toBe("step 9 does not name BEHIND");
+    const src = SRC.replace('"BEHIND"', '"STALE"');
+    expect(src).not.toBe(SRC);
+    expect(mergeMainViolation(GUIDE, src)).toBe("step9 does not name BEHIND");
   });
 
   test("the guard can fail: dropping the mergeStateStatus read is caught", () => {
-    const mutant = GUIDE.split("mergeStateStatus").join("mergeable");
-    expect(mutant).not.toBe(GUIDE);
-    expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+    const mutant = SRC.split("mergeStateStatus").join("mergeable");
+    expect(mutant).not.toBe(SRC);
+    expect(mergeMainViolation(GUIDE, mutant)).toBe("step9 does not read mergeStateStatus");
   });
 
-  test("the guard can fail: moving the mergeStateStatus read after the merge line is caught", () => {
-    const at = GUIDE.search(/^# 9\./m);
-    const mutant = GUIDE.slice(0, at) + GUIDE.slice(at).replace(/mergeStateStatus/g, "mergeStatus").replace("gh pr merge <N>", "gh pr merge <N> mergeStateStatus");
-    expect(mutant).not.toBe(GUIDE);
-    expect(mergeMainViolation(mutant)).toBe("step 9 does not read mergeStateStatus before its gh pr merge line");
+  test("the guard can fail: merging main before reading the tag, or after the pull request, is caught", () => {
+    const early = SRC.replace(`"ls-remote"`, `"ls-tree"`).replace(`  must("git", ["push", "origin", branch], wt, true);`, `  must("git", ["ls-remote"], wt);\n  must("git", ["push", "origin", branch], wt, true);`);
+    expect(early).not.toBe(SRC);
+    expect(mergeMainViolation(GUIDE, early)).toBe("step9 does not read the tag before it merges main");
+    const late = SRC.replace('"merge", "--no-edit", "origin/main"', '"merge-later"').replace(`  must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"]`, `  sh("git", ["merge", "--no-edit", "origin/main"], wt);\n  must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"]`);
+    expect(late).not.toBe(SRC);
+    expect(mergeMainViolation(GUIDE, late)).toBe("step9 merges the pull request before it merges main");
   });
 
-  test("the guard can fail: dropping DIRTY, the one-line merge or the contexts read is caught", () => {
+  test("the guard can fail: dropping DIRTY, the tag read or the contexts read is caught", () => {
     const dirty = GUIDE.replace(/DIRTY/g, "CONFLICTED");
     expect(dirty).not.toBe(GUIDE);
-    expect(mergeMainViolation(dirty)).toBe("step 9 does not name DIRTY");
-    const line = GUIDE.replace("git merge origin/main; git push )", "git push )");
-    expect(line).not.toBe(GUIDE);
-    expect(mergeMainViolation(line)).toBe("step 9 does not give the one-line merge of main");
+    expect(mergeMainViolation(dirty, SRC)).toBe("step 9 does not name DIRTY");
+    const tag = SRC.replace('"ls-remote"', '"ls-tree"');
+    expect(tag).not.toBe(SRC);
+    expect(mergeMainViolation(GUIDE, tag)).toBe("step9 does not read the tag on origin");
     const ctx = GUIDE.replace(".protection.required_status_checks.contexts", ".protection");
     expect(ctx).not.toBe(GUIDE);
-    expect(mergeMainViolation(ctx)).toBe("the protection paragraph does not name the read of the required contexts");
+    expect(mergeMainViolation(ctx, SRC)).toBe("the protection paragraph does not name the read of the required contexts");
+  });
+
+  test("the guard can fail: a rebase is caught", () => {
+    const mutant = SRC.replace('"merge", "--no-edit", "origin/main"', '"rebase", "origin/main"');
+    expect(mutant).not.toBe(SRC);
+    expect(mergeMainViolation(GUIDE, mutant)).toBe("step9 does not merge origin/main");
+    const both = SRC.replace("  const sha = must(", '  sh("git", ["rebase", "origin/main"], wt);\n  const sha = must(');
+    expect(mergeMainViolation(GUIDE, both)).toBe("step9 rebases, which takes the tagged commit off the branch");
   });
 
   test("the guard can fail: bringing back strict: false is caught", () => {
     const mutant = GUIDE.replace("Read the required set, never recall it:", "Required on main is `test` and `ai-review`, `strict: false`. Read the required set, never recall it:");
     expect(mutant).not.toBe(GUIDE);
-    expect(mergeMainViolation(mutant)).toBe("the guide asserts strict: false, which no worker login can read");
+    expect(mergeMainViolation(mutant, SRC)).toBe("the guide asserts strict: false, which no worker login can read");
   });
 });
 

@@ -203,6 +203,8 @@ interface ShellWord {
   parens: number;
   /** Index in `text` of the first `$(` the shell would open as a substitution, quoted with double quotes or not; -1 when none. */
   open: number;
+  /** #5062: a backtick the shell would run (unquoted, in double quotes or escaped); one inside single quotes is text and sets nothing. */
+  tick?: boolean;
 }
 
 /**
@@ -225,6 +227,11 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   let quoted = false;
   let parens = 0;
   let open = -1;
+  let tick = false;
+  // #5071: inside a `case` pattern list (after `in` or `;;`, up to the pattern's closing `)`) a `|` separates patterns and is no pipe.
+  let caseDepth = 0;
+  let patternPos = false;
+  let patternParens = 0;
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
@@ -232,13 +239,26 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     // the word, quoted or not, makes it meta. Every reader tests only `meta`.
     // #4780: a bare `[`, `[[`, `]` or `]]` is the test command's own word, not a glob head.
     const bracketWord = !quoted && /^(?:\[\[?|\]\]?)$/.test(text);
-    if (has) commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open });
+    if (has) {
+      commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open, ...(tick ? { tick } : {}) });
+      const cur = commands[commands.length - 1];
+      let k = 0;
+      while (k < cur.length && SHELL_KEYWORDS.has(cur[k].text) && !cur[k].quoted) k++;
+      if (!quoted && text === "in" && cur.length === k + 3 && cur[k].text === "case" && !cur[k].quoted) {
+        caseDepth++;
+        patternPos = true;
+        // The first pattern list heads a command of its own, as every later one does after `;;`: a substitution in a pattern runs.
+        commands.push([]);
+      }
+      else if (!quoted && (text === "esac" || /^esac\d*[<>]/.test(text)) && cur.length === 1 && caseDepth > 0) { caseDepth--; patternPos = false; }
+    }
     text = "";
     has = false;
     meta = false;
     quoted = false;
     parens = 0;
     open = -1;
+    tick = false;
   };
   const endCommand = () => {
     endWord();
@@ -247,6 +267,19 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
+    if (patternPos) {
+      // A pattern word is matched, never run: only `$` and a backtick make it meta. The unquoted `)` that closes the pattern list ends the command, so the arm's body reads as a command of its own.
+      // A `|` here still ends a command, as everywhere: what it separates is only patterns, and the `)` that was the meta head of the next one is read above.
+      if (c === "(" && !has) continue;
+      if (c === "(") { patternParens++; text += c; has = true; continue; }
+      if (c === ")") {
+        if (patternParens > 0) { patternParens--; text += c; has = true; continue; }
+        patternPos = false;
+        endCommand();
+        continue;
+      }
+    }
+    if (c === ";" && src[i - 1] === ";" && caseDepth > 0) { patternPos = true; patternParens = 0; }
     if (c === "\n" || c === ";" || c === "|") { endCommand(); continue; }
     if (c === "&") {
       // `2>&1`, `>&2` and `&>file` are redirections, not command separators.
@@ -300,6 +333,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
         }
       }
       if (j >= src.length && !lenient) return null;
+      if (buf.includes("`")) tick = true;
       text += buf;
       i = j;
       has = true;
@@ -308,6 +342,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     }
     if (c === "\\") {
       if (src[i + 1] === "\n") { i++; continue; }
+      if (src[i + 1] === "`") tick = true;
       if (i + 1 < src.length) {
         text += src[i + 1];
         i++;
@@ -320,12 +355,16 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     }
     if (c === "(") { parens++; if (src[i - 1] === "$" && text.endsWith("$") && open < 0) open = text.length - 1; }
     if (c === ")") parens--;
-    if (/[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
+    if (c === "`") tick = true;
+    if (patternPos ? c === "$" : /[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
     text += c;
     has = true;
   }
   endCommand();
-  return commands.filter(words => words.length > 0);
+  const read = commands.filter(words => words.length > 0);
+  // #5062: on a line that may run a word's text, a backtick inside single quotes is read as one the shell runs.
+  if (mayRunQuotedText(read)) for (const words of read) for (const w of words) if (w.text.includes("`")) w.tick = true;
+  return read;
 }
 
 const REDIRECT = /^(?:\d+|&)?(?:>>?|<<?<?)/;
@@ -787,6 +826,19 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
  */
 const RUNNERS = new Set([...SHELLS, "eval", "source", ".", "trap", "busybox", "docker", "podman", "kubectl", "watch", "ssh", "su", "sg",
   "script", "chroot", "runuser", "at", "unshare", "nsenter", "strace", "taskset", "parallel", "xargs"]);
+/**
+ * #5062: a word of the line that may run text handed to it, quoted or not: a shell or runner, a wrapper, an
+ * interpreter (`perl -e`, `python -c`, `awk` and `git`/`gh` aliases reach `sh -c`) or an eval flag. A backtick
+ * inside single quotes is text only on a line with none of them; `perl -e 'system("gh issue cl`echo ose` 5")'`
+ * runs it, and reading it as text would step the guard aside for a computed close.
+ */
+const TEXT_RUNNERS = new Set([...RUNNERS, "sudo", "doas", "env", "timeout", "nice", "ionice", "setsid", "stdbuf", "chrt", "flock",
+  "unbuffer", "caffeinate", "perl", "python", "python2", "python3", "node", "nodejs", "deno", "ruby", "php", "awk", "gawk", "mawk",
+  "nawk", "lua", "osascript", "git", "alias", "sed", "find", "tclsh", "expect", "make", "ex", "vim", "vi", "m4", "jq", "tsx", "ts-node"]);
+function mayRunQuotedText(commands: ShellWord[][]): boolean {
+  return commands.some(words => words.some(w => TEXT_RUNNERS.has(baseOf(w)) || /^(?:-e|-p|--eval|--print)$/.test(w.text)));
+}
+
 function runsItsArguments(words: ShellWord[], src: string): boolean {
   if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
   if (runsAScriptFile(words, src)) return false;
@@ -877,6 +929,12 @@ function arithmeticSubstitutions(text: string): string[] | null {
  * part of its words. Everything after the head is still read word for word.
  */
 function headCommands(words: ShellWord[]): ShellWord[][] {
+  // #5075: a subshell's own bare `(` and `)` (`( h=$(date) )`) are not the command either: the assignment inside it leads.
+  if (words.length > 1 && !words[0].quoted && words[0].text === "(" && ASSIGNMENT.test(words[1].text)) {
+    let e = words.length;
+    while (e > 2 && !words[e - 1].quoted && words[e - 1].text === ")") e--;
+    return headCommands(words.slice(1, e));
+  }
   // Each leading assignment's own substitution body is a command too, read as
   // one: `A=$(gh issue $V 23)` runs gh. Only an unquoted `$(` opens one.
   const bodies: ShellWord[][] = [];
@@ -891,7 +949,8 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
     // head check refuses it, as it did before this change (`unreadable`).
     // An idle one (`X=\`date\``: a plain read command, no close) is no refusal:
     // it read none before this change.
-    if (/`/.test(w.text)) {
+    // #5062: a backtick inside single quotes is text (`tick` is unset), not a substitution.
+    if (w.tick) {
       let text = w.text;
       while ((text.match(/`/g) ?? []).length % 2 === 1 && i < words.length) text += " " + words[i++].text;
       if (!idleBacktickAssignment(text)) unreadable = true;
@@ -2178,7 +2237,7 @@ function collectCloses(
       }
       if (atHead && ASSIGNMENT.test(w.text)) {
         // `NAME="a b"` is one word and still an assignment; a substitution in its value is a command this reader cannot place.
-        if (w.meta && /\$\(.*\)|`/.test(w.text) && !onlyIdleAssignments(w.text)) out.unresolved++;
+        if (w.meta && (/\$\(.*\)/.test(w.text) || w.tick) && !onlyIdleAssignments(w.text)) out.unresolved++;
         continue;
       }
       atHead = false;
@@ -2531,8 +2590,77 @@ function withoutArithmetic(command: string): string {
   return command;
 }
 
+/**
+ * #5062: the line with the inside of each single-quoted span blanked, for the checks that look for a backtick,
+ * `${` or `$(` the shell would run. Inside single quotes they are text. A line this walk cannot read the way
+ * the shell does (an unbalanced quote, a heredoc, a comment, `$'...'`) comes back unchanged, so it reads as before.
+ */
+function withoutSingleQuoted(command: string): string {
+  const words = tokenizeShell(command, true);
+  if (!words || mayRunQuotedText(words)) return command;
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote === "'") {
+      if (ch === "'") { quote = ""; out += ch; } else out += ch === "\n" ? ch : " ";
+      continue;
+    }
+    if (ch === "\\") { out += ch + (command[i + 1] ?? ""); i++; continue; }
+    if (quote === '"') { if (ch === '"') quote = ""; out += ch; continue; }
+    if (ch === "<" && command[i + 1] === "<") return command;
+    if (ch === "#" && (i === 0 || /[\s;&|(]/.test(command[i - 1]))) return command;
+    if (ch === "$" && command[i + 1] === "'") return command;
+    if (ch === "'" || ch === '"') quote = ch;
+    out += ch;
+  }
+  return quote === "" ? out : command;
+}
+
+/** `text` with each balanced `$( )` replaced by `$x`, so a `;` or `|` inside one splits nothing. */
+function maskSubstitutions(text: string): string {
+  let out = "";
+  let from = 0;
+  for (;;) {
+    const at = text.indexOf("$(", from);
+    const end = at < 0 ? -1 : closingParen(text, at + 1);
+    if (end < 0) return out + text.slice(from);
+    out += text.slice(from, at) + "$x";
+    from = end + 1;
+  }
+}
+
+/**
+ * #5075: the name a `$(` at the end of `lead` assigns, when the substitution is the value of an assignment
+ * word and nothing else runs with it; undefined otherwise. Read as words, as `idleReadLine` reads them, so each
+ * way a line leads into an assignment (a keyword, a group opener, a case arm, an earlier quoted or second
+ * assignment) is read once. `lead` is the text before the `$(`, `tail` the text after its `)`.
+ * The lead's last simple command is leading `SHELL_KEYWORDS` and bare `(`, then assignments, the last `NAME=`
+ * or `NAME="`; the tail's, up to the end of that command, is assignments or a bare `)`.
+ */
+function idleAssignmentName(lead: string, tail: string): string | undefined {
+  // A `"` last in the lead opens the value: take it off, then the `h=` before it must be an unquoted word.
+  const valueQuoted = lead.endsWith('"');
+  const stripped = maskSubstitutions(valueQuoted ? lead.slice(0, -1) : lead);
+  if (!stripped.endsWith("=")) return undefined;
+  const words = (tokenizeShell(stripped, true) ?? []).at(-1);
+  if (!words) return undefined;
+  let k = 0;
+  while (k < words.length && !words[k].quoted && (SHELL_KEYWORDS.has(words[k].text) || words[k].text === "(")) k++;
+  const assigns = words.slice(k);
+  const last = assigns.at(-1);
+  const name = last && !last.quoted ? last.text.match(/^([A-Za-z_][A-Za-z0-9_]*)=$/)?.[1] : undefined;
+  if (!name || !assigns.every(w => ASSIGNMENT.test(w.text) && !EFFECTIVE_VARS.test(w.text.split("=")[0]))) return undefined;
+  // The closing quote, if any, ends the value, and the word ends with it.
+  const rest = tail.match(valueQuoted ? /^"(?=[\s;|&)]|$)/ : /^(?=[\s;|&)]|$)/);
+  if (!rest) return undefined;
+  const next = (tokenizeShell("X " + maskSubstitutions(tail.slice(rest[0].length)), true) ?? [])[0]?.slice(1) ?? [];
+  const tailOk = next.every(w => !w.quoted && w.text === ")" || ASSIGNMENT.test(w.text) && !EFFECTIVE_VARS.test(w.text.split("=")[0]));
+  return tailOk ? name : undefined;
+}
+
 function onlyIdleAssignments(command: string): boolean {
-  if (/`|\$\{/.test(command)) return false;
+  if (/`|\$\{/.test(withoutSingleQuoted(command))) return false;
   command = withoutArithmetic(command);
   let from = 0;
   for (;;) {
@@ -2541,29 +2669,14 @@ function onlyIdleAssignments(command: string): boolean {
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
     // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
     // runs what the substitution printed, with or without arguments.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
-    let depth = 0;
-    let end = -1;
+    // #5075: a leading shell keyword, or a brace before an assignment, is no command head: the command after it is read, so `then $h` and `{ $h; }` still refuse.
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).map(words => { let g = 0; while (g < words.length - 1 && !words[g].quoted && SHELL_KEYWORDS.has(words[g].text) && (words[g].text !== "{" || ASSIGNMENT.test(words[g + 1].text))) g++; return words.slice(g); }).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
     // Quote-aware: a paren in quotes or after a backslash is text, so it
     // neither ends the body early nor keeps it open.
-    let quote = "";
-    for (let i = at + 1; i < command.length; i++) {
-      const ch = command[i];
-      if (quote === "'") { if (ch === "'") quote = ""; continue; }
-      if (ch === "\\") { i++; continue; }
-      if (quote === '"') { if (ch === '"') quote = ""; continue; }
-      if (ch === "'" || ch === '"') quote = ch;
-      else if (ch === "(") depth++;
-      else if (ch === ")" && --depth === 0) { end = i; break; }
-    }
+    const end = closingParen(command, at + 1);
     if (end < 0) return false;
-    const lead = command.slice(0, at);
-    const before = lead.slice(Math.max(...[";", "|", "&", "\n"].map(s => lead.lastIndexOf(s))) + 1);
-    const after = command.slice(end + 1).match(/^[^;|&\n]*/)?.[0] ?? "";
-    // #5053: right after a loop body's `do` (or an `if`'s `then`/`else`) no `;` precedes the
-    // assignment, so the keyword is part of the lead; it is the same assignment on its own.
-    const name = before.match(/^\s*(?:(?:do|then|else)\s+)?([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
-    if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
+    const name = idleAssignmentName(command.slice(0, at), command.slice(end + 1));
+    if (!name || EFFECTIVE_VARS.test(name)) return false;
     const inner = command.slice(at + 2, end);
     if (CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) return false;
     if (!onlyReadCommands(inner)) return false;
@@ -2915,7 +3028,8 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
 
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
-  if (/\$\(|`|\$\{/.test(command) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  // #5062: a backtick or `${` in single quotes is text; a `$(` there still refuses, since `bash -c '...'` runs it.
+  if ((/\$\(/.test(command) || /`|\$\{/.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary

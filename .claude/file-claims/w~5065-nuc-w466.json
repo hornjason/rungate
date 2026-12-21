@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5065-nuc-w466",
+      "paths": [
+        "scripts/release-step.ts",
+        "test/release-step.test.ts",
+        "docs/guides/RELEASING.md",
+        "test/releasing-guide.test.ts",
+        "test/releasing-guide-candidate.test.ts",
+        "test/verify-merge-ref.test.ts"
+      ],
+      "issue": 5065
+    }
+  ]
+}

@@ -291,12 +291,16 @@ describe("#1571 / CRC-F6: a waived review is refused at arming time", () => {
     expect([from, nine, ten].every(i => i >= 0) && from < nine && nine < ten, "steps 8, 9 and 10 not found in order").toBe(true);
     expect(guide.slice(from, nine), "step 8 no longer labels the PR").toContain(`--label ${WAIVED_REVIEW_LABEL}`);
     const step9 = guide.slice(nine, ten);
-    const pin = step9.split("\n").find(l => l.includes("verify-merge-ref.ts --pr <N>") && !l.includes("--after-merge"));
-    expect(pin, "step 9 has no pinning call").toBeDefined();
-    expect(pin).toContain("--by-hand");
-    expect(step9.indexOf(pin!)).toBeLessThan(step9.indexOf("gh pr merge"));
-    const merge = step9.split("\n").find(l => l.includes("gh pr merge"));
-    expect(merge, "the merge line arms auto-merge").not.toContain("--auto");
+    expect(step9, "step 9 no longer names the command").toContain("bun scripts/release-step.ts 9 --version X.Y.Z --pr <release PR>");
+    // #5065: the pin and the merge moved into the command, so they are read from its source
+    const src = readFileSync(join(REPO, "scripts", "release-step.ts"), "utf-8");
+    const body = src.slice(src.indexOf("export function step9("));
+    const pin = body.indexOf('"scripts/verify-merge-ref.ts", "--pr", pr, "--by-hand"');
+    const merge = body.indexOf('"pr", "merge"');
+    expect(pin, "step9 has no pinning call").toBeGreaterThan(-1);
+    expect(merge, "step9 has no merge").toBeGreaterThan(-1);
+    expect(pin).toBeLessThan(merge);
+    expect(body, "step9 arms auto-merge").not.toContain("--auto");
     // And that mode really does answer a waived, current head.
     expect(exitFor("WAIVED_REVIEW", "by-hand")).toBe(0);
     expect(exitFor("WAIVED_REVIEW", "arming")).toBe(REFUSE_EXIT);

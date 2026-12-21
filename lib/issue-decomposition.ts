@@ -1279,6 +1279,72 @@ export function closedIssueCounts(issue: {
   return trustedAuthored({ association: issue.author_association, login: issue.user_login, type: issue.user_type, body: issue.body });
 }
 
+// A level-1 heading is a section when it opens on the word (`# Decomposition: the plan`, `# 4. Decomposition of X`), never when the
+// word is only inside the title (`# ADR-050: Service decomposition`). The two readers decide that on purpose with different
+// predicates (#4991, #5064): `unreadablePlanHeader` uses STARTS_DECOMPOSITION, because a table under `# Decomposition: the plan` is refused;
+// `declaresADecomposition` uses BARE_TITLE, because that same heading over prose declares no plan. Both read the heading itself through `readHeading`.
+const STARTS_DECOMPOSITION = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition\b/i;
+const BARE_TITLE = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i;
+// The line a YAML frontmatter block closes on, or -1: no line at or above it is a heading, in either reader (#4991).
+function frontmatterEnd(lines: string[]): number {
+  if (lines[0]?.trim() !== "---") return -1;
+  const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
+  return close > 0 ? close : -1;
+}
+
+/**
+ * #5064: the one heading reader. The heading on `lines[i]` as `{ level, text }`, or null. Level 1-6 is ATX or
+ * setext, 7 a bold-only line. GFM's rules: at most 3 spaces of indent on an ATX, bold or underline line (4 is an
+ * indented code block; a setext text line is not checked, as `unreadablePlanHeader` never did), quote
+ * markers stripped, closing hashes dropped, a setext underline only under a prose line that is not a table row,
+ * a bold-only line only when it holds no pipe. Callers say which lines are prose (fences, frontmatter) and what
+ * the text must name; no heading is parsed anywhere else. No unanchored or nested pattern: nothing backtracks super-linearly.
+ */
+export function readHeading(lines: string[], i: number): { level: number; text: string } | null {
+  const unquote = (l: string): string => {
+    let k = 0;
+    while (k < 3 && l[k] === " ") k++;
+    if (l[k] !== ">") return l;
+    while (l[k] === ">") {
+      k++;
+      while (k < l.length && /\s/.test(l[k]!)) k++;
+    }
+    return l.slice(k);
+  };
+  const skipIndent = (l: string): string => {
+    let k = 0;
+    while (k < 3 && l[k] === " ") k++;
+    return l.slice(k);
+  };
+  const hl = unquote(lines[i] ?? "");
+  const body = skipIndent(hl);
+  // ATX: 1-6 hashes then whitespace; the text is what follows, minus closing hashes.
+  let hashes = 0;
+  while (body[hashes] === "#") hashes++;
+  if (hashes >= 1 && hashes <= 6 && /\s/.test(body[hashes] ?? "")) {
+    let text = body.slice(hashes).trim();
+    let end = text.length;
+    while (end > 0 && text[end - 1] === "#") end--;
+    text = text.slice(0, end).trimEnd();
+    return { level: hashes, text };
+  }
+  // Setext: a prose line, not a table row, over a `===` (level 1) or `---` (level 2) underline.
+  if (hl.trim() !== "" && !body.startsWith("|")) {
+    const under = skipIndent(unquote(lines[i + 1] ?? "")).trimEnd();
+    if (/^(=+|-+)$/.test(under)) return { level: under.startsWith("=") ? 1 : 2, text: hl };
+  }
+  // Bold-only: `**5. Decomposition**` or `__5. Decomposition__`, no pipe on the line.
+  if (!hl.includes("|")) {
+    const t = body.trimEnd();
+    const open = t.slice(0, 2);
+    const close = t.slice(-2);
+    if ((open === "**" || open === "__") && (close === "**" || close === "__") && t.length >= 5) {
+      return { level: 7, text: t.slice(2, -2) };
+    }
+  }
+  return null;
+}
+
 /**
  * #4981: whether a document declares a plan at all, so `--decompose` has
  * something to read. It does when it has a Decomposition heading outside a
@@ -1290,58 +1356,18 @@ export function closedIssueCounts(issue: {
  * is not a plan. Every test below is a string method or an anchored,
  * non-nested pattern, so none backtracks super-linearly.
  */
-// A level-1 heading is a section when it opens on the word (`# Decomposition: the plan`, `# 4. Decomposition of X`), never when the
-// word is only inside the title (`# ADR-050: Service decomposition`). The one predicate both heading readers use (#4991).
-const STARTS_DECOMPOSITION = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition\b/i;
-const BARE_TITLE = /^[\s\d.)(*_`>-]*(issue\s+)?decomposition(\s+plan)?[\s*_`:]*$/i;
-// The line a YAML frontmatter block closes on, or -1: no line at or above it is a heading, in either reader (#4991).
-function frontmatterEnd(lines: string[]): number {
-  if (lines[0]?.trim() !== "---") return -1;
-  const close = lines.findIndex((l, i) => i > 0 && l.trim() === "---");
-  return close > 0 ? close : -1;
-}
-
 export function declaresADecomposition(text: string): boolean {
   const lines = text.split("\n").map(l => l.replace(/\r$/, ""));
   const { roles } = readFences(lines);
   // A YAML frontmatter block is no heading: its closing `---` would make the key above it a setext heading.
   const fmEnd = frontmatterEnd(lines);
   const prose = (i: number) => i > fmEnd && roles[i] === "prose";
-  // The text of a heading line, or null. Quote marks, hashes, bold marks and a leading number go.
-  // String methods and one anchored class only: no pattern here is retried from every start.
-  const headingText = (l: string, next: string | undefined): string | null => {
-    let t = l.trim();
-    while (t.startsWith(">")) t = t.slice(1).trimStart();
-    let hashes = 0;
-    while (hashes < t.length && t[hashes] === "#") hashes++;
-    // Level 1 is the document title unless it is the bare word: an ADR titled "Service decomposition" plans nothing (round 1).
-    const atx = hashes >= 1 && hashes <= 6 && /\s/.test(t[hashes] ?? "");
-    const mark = t.slice(0, 2);
-    const bold = (mark === "**" || mark === "__") && t.length > 4 && t.endsWith(mark);
-    let underline = (next ?? "").trim();
-    while (underline.startsWith(">")) underline = underline.slice(1).trimStart();
-    const setext = !atx && !bold && t !== "" && /^[-=]+$/.test(underline);
-    const level1 = hashes === 1 && atx || (setext && underline.startsWith("="));
-    if (!atx && !bold && !setext) return null;
-    if (atx) {
-      t = t.slice(hashes).trim();
-      let end = t.length;
-      while (end > 0 && t[end - 1] === "#") end--;
-      if (end < t.length && (end === 0 || /\s/.test(t[end - 1]!))) t = t.slice(0, end).trim();
-    } else if (bold) t = t.slice(2, -2).trim();
-    // A leading number: `4.`, `4.2`, `4)`, then a space.
-    let n = 0;
-    while (n < t.length && (t[n] === "." || (t[n]! >= "0" && t[n]! <= "9"))) n++;
-    if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && n < t.length && t[n] === ")") n++;
-    if (n > 0 && t[0]! >= "0" && t[0]! <= "9" && /\s/.test(t[n] ?? "")) t = t.slice(n).trim();
-    // A level-1 heading is a section only when it opens on the word (#4985, #4991, as `unreadablePlanHeader` reads it).
-    if (level1 && !BARE_TITLE.test(t)) return null;
-    return t;
-  };
-  const headed = lines.some((l, i) => {
+  // A heading names the word, and a level-1 one (the document title) only when it is the bare word: an ADR titled
+  // "Service decomposition" plans nothing (round 1, #4985, #4991). The heading itself is `readHeading`'s.
+  const headed = lines.some((_, i) => {
     if (!prose(i)) return false;
-    const t = headingText(l, lines[i + 1]);
-    return t !== null && /decomposition/i.test(t);
+    const h = readHeading(lines, i);
+    return h !== null && /decomposition/i.test(h.text) && (h.level > 1 || BARE_TITLE.test(h.text));
   });
   // The adr-accepted plans listing opens on a prose line whose first cell is Criterion, so any such table
   // is a plan the loop hands to --decompose, whatever its other columns (round 1).
@@ -1489,17 +1515,10 @@ export function unreadablePlanHeader(text: string): string | null {
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i]!;
     if (roles[i] !== "prose" || i <= fmEnd) continue;
-    // A quoted heading is still the author's heading: read the heading shapes through the quote strip.
-    const unquote = (l: string) => l.replace(/^ {0,3}(>\s*)+/, "");
-    const hl = unquote(line);
-    const atx = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/.exec(hl);
-    // A setext heading is a prose line over a `===` (level 1) or `---` (level 2) underline;
-    // a bold-only line (`**5. Decomposition**`) is read as a heading below every `#` level.
-    const underline = /^ {0,3}(=+|-+)\s*$/.exec(unquote(lines[i + 1] ?? ""));
-    const setext = !atx && hl.trim() !== "" && !/^ {0,3}\|/.test(hl) && underline ? underline : null;
-    const bold = !atx && !setext && !hl.includes("|") ? /^ {0,3}(?:\*\*|__)(.+?)(?:\*\*|__)\s*$/.exec(hl) : null;
-    const heading = atx ? { level: atx[1]!.length, text: atx[2]! } : setext ? { level: setext[1]!.startsWith("=") ? 1 : 2, text: hl } : bold ? { level: 7, text: bold[1]! } : null;
+    // A quoted heading is still the author's heading: `readHeading` reads every shape, quote strip included.
+    const heading = planShaped(line) ? null : readHeading(lines, i); // a plan-shaped header is a plan line, never a setext heading over a one-cell ---
     if (heading) {
+      const bold = heading.level === 7; // a bold-only line has no level of its own
       // A level-1 heading is the document title (#4985), unless it IS the section: only the word
       // itself (`# Decomposition`, `# 4. Decomposition plan`) opens one at level 1, so a title that
       // merely ends in it (`# ADR-050: Service decomposition`) does not, and a bad table under the
