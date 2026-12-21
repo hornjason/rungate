@@ -34,7 +34,7 @@ import {
 } from "../lib/issue-repair";
 import type { PlacingFamily } from "../lib/issue-repair";
 import { REFUSAL_EXIT, issueTitleMap, main as planIssuesMain } from "../scripts/plan-issues";
-import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, declaresADecomposition, unreadablePlanHeader } from "../lib/issue-decomposition";
+import { PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, declaresADecomposition, readHeading, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { WORKFLOW_BOT_LOGIN } from "../lib/github";
 import type { DecomposeGitHub, IssueState, PlaceGitHub, PlanIssuesGitHub } from "../scripts/plan-issues";
 
@@ -1656,7 +1656,7 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
   HEADING_SHAPES["setext ---"] = ["Decomposition", "---"];
   HEADING_SHAPES["setext ==="] = ["Decomposition", "==="];
   HEADING_SHAPES["bare level 1"] = ["# Decomposition"];
-  HEADING_SHAPES["level 1 title opening on the word"] = ["# Decomposition: the plan"];
+  // Not here, on purpose: `# Decomposition: the plan` over prose declares no plan, and a table under it is refused (below).
   HEADING_SHAPES["level 1 title ending on the word"] = ["# ADR-050: Service decomposition"];
   HEADING_SHAPES["ATX inside a fence"] = ["```md", "## Decomposition", "```"];
   HEADING_SHAPES["a table row over a delimiter row"] = ["| Decomposition | x |", "|---|---|"];
@@ -1672,6 +1672,19 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
       });
     }
   }
+  test("#5064: readHeading reads a heading once, the GFM way", () => {
+    expect(readHeading(["    ## Decomposition"], 0)).toBeNull();
+    expect(readHeading(["Decomposition", "    ---"], 0)).toBeNull();
+    expect(readHeading(["> ## 4) Decomposition"], 0)).toEqual({ level: 2, text: "4) Decomposition" });
+    expect(readHeading(["   ### Decomposition ###"], 0)).toEqual({ level: 3, text: "Decomposition" });
+    expect(readHeading(["Decomposition", "==="], 0)).toEqual({ level: 1, text: "Decomposition" });
+    expect(readHeading(["Decomposition", "---"], 0)).toEqual({ level: 2, text: "Decomposition" });
+    expect(readHeading(["**5. Decomposition**"], 0)).toEqual({ level: 7, text: "5. Decomposition" });
+    expect(readHeading(["**a | b**"], 0)).toBeNull();
+    expect(readHeading(["| Decomposition | x |", "|---|---|"], 0)).toBeNull();
+    expect(readHeading(["####### Decomposition"], 0)).toBeNull();
+  });
+
   test("#5064: the shape table holds a shape each reader reads and one it does not (it can tell the two apart)", () => {
     const over = (heading: string[]) => ({
       declares: declaresADecomposition([...FM, ...heading, "", "Prose.", ""].join("\n")),
@@ -1680,5 +1693,7 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(over(["## Decomposition"])).toEqual({ declares: true, refuses: true });
     expect(over(["    ## Decomposition"])).toEqual({ declares: false, refuses: false });
     expect(over(["# ADR-050: Service decomposition"])).toEqual({ declares: false, refuses: false });
+    // The two predicates differ here on purpose (#4991): the title that opens on the word declares nothing over prose.
+    expect(over(["# Decomposition: the plan"])).toEqual({ declares: false, refuses: true });
   });
 });
