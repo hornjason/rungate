@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5092-nuc-w477",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-double-bracket.test.ts"
+      ],
+      "issue": 5092
+    }
+  ]
+}
