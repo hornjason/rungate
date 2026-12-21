@@ -912,7 +912,7 @@ if (import.meta.main) {
       // A path the tree lacks may be a file about to be added (fine) or a guess (#5063): say how a guess leaves the claim.
       const seen = new Set<string>();
       for (const p of missingPaths({ owner: args.owner, paths: [...new Set(args.claim)] } as FileClaim, args.project)) {
-        const key = normaliseRepoPath(p) ?? p;
+        const key = p.trim().replace(/\\/g, "/").replace(/^\/+/, "").replace(/:\d+(?::\d+)?$/, "").split("/").filter(s => s !== "" && s !== ".").join("/") || p; // case kept: two files that differ only in case are two files
         if (seen.has(key)) continue;
         seen.add(key);
         console.log(
