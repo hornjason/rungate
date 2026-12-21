@@ -276,36 +276,23 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export
                                         # guard accepts exactly that stamp);
                                         # `git checkout --` anything else (CODE-MAP.md churns)
 
-# 4. Census
-(cd "${WT:?}" && bun scripts/census-routing.ts)   # prints a `bun test --timeout <local budget> …` line (the budget is already on it, #4093); run it as (cd "$WT" && <that line>)
-#    EXPECTED: test/distribution-standing.test.ts fails 2 cases ("no release
-#    run for it in flight"). They clear once the tag's release.yml run starts
-#    (#1266). A final's laptop census can fail a third case in
-#    test/project-state-currency.test.ts:
-#    "no PR has landed since the last recorded session"
-#    On a laptop it reads origin/main, where the soak's merges are dated
-#    after the tree's newest session; a tag push and the rehearsal read the
-#    tree's own history (`historyRef`, #3770). Read that one file as the
-#    rehearsal reads it, and it must pass (27 of 27 at v0.8.65-rc.0); if it
-#    fails there, step 4b's reader refuses the rehearsal. The rehearsal's
-#    reading also fails when project-state.json's newest session
-#    predates PRs merged since. project-state.json is DA-owned (CLAUDE.md,
-#    #296), so a release worker cannot clear it: it posts `Blocked:` on the
-#    release issue, naming the DA session entry it needs, and stops before 4b
-#    (the 0.8.67-rc.0 worker, #4691, waited for PR #4681's session 128).
-#    If currency reads SHORT, ask the helm for the DA session entry. Once it
-#    merges, the cut's base is that entry's merge commit, not main's tip, so a
-#    later merge can't turn the rehearsal red: set `CUT_BASE=<the entry's merge
-#    commit>` and restart at step 2. (#4999: the 0.8.71 candidate, #4992, cut
-#    from #4984's merge commit.) The stopped cut pushed nothing, so discard it
-#    first: cutting alone, `git worktree remove --force "$WT"` and
-#    `git branch -D "$BRANCH"` (or set new BRANCH and WT names); a lane worker,
-#    read `git diff`, then `git restore .` to drop step 3's uncommitted edits,
-#    and a lane worker sets a new BRANCH name (the old one exists, and the
-#    final's block's `git switch -c` refuses it).
-#    Every cut reads this one file as the rehearsal reads it:
-(cd "${WT:?}" && GITHUB_WORKFLOW="Release rehearsal" bun test test/project-state-currency.test.ts)
-#    ANY OTHER red: stop and fix it before tagging.
+# 4. Census, as one command (#5045), reading BRANCH and WT as step 1b set them. It runs
+#    `bun scripts/census-routing.ts`, runs the one `bun test` line that prints with a JUnit
+#    report, and reads each failing case from the report. It accepts as expected only the
+#    2 `test/distribution-standing.test.ts` cases ("no release run for it in flight": they
+#    clear once the tag's release.yml run starts, #1266) and, for a final only, the one
+#    `test/project-state-currency.test.ts` case ("no PR has landed since the last recorded
+#    session": a laptop reads origin/main, a tag push and the rehearsal read the tree's own
+#    history, `historyRef`, #3770). It then reads that file as the rehearsal reads it
+#    (`GITHUB_WORKFLOW="Release rehearsal"`). It prints one line saying what it accepted.
+#    It refuses (UNMEASURED, exit 1, no tag) on: any other failing case, named with its
+#    file; no `bun test` line from census-routing; an unreadable or empty report, or a
+#    file that did not load; and a red rehearsal read. That last refusal prints the
+#    instruction for a project-state.json whose newest session predates PRs merged since
+#    (it is DA-owned, #296): post `Blocked:` on the release issue naming the DA session
+#    entry, stop before 4b, and restart at step 2 with `CUT_BASE` set to that entry's
+#    merge commit. Its tests: test/release-step.test.ts.
+bun scripts/release-step.ts 4 --version X.Y.Z
 
 # 4b. release.yml's test command, once, on release.yml's own runner: plain
 #    `bun test`, not sharded. CI runs four shards, and each one runs its files

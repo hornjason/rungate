@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * RELEASING.md steps 4b, 5, 6 and 8 as one tested command (#5012, #5026).
+ * RELEASING.md steps 4, 4b, 5, 6 and 8 as one tested command (#5012, #5026, #5045).
  *
- *   bun scripts/release-step.ts 4b|5|6|8 --version X.Y.Z[-rc.N] [--issue N] [--review FILE]
+ *   bun scripts/release-step.ts 4|4b|5|6|8 --version X.Y.Z[-rc.N] [--issue N] [--review FILE]
  *
  * `BRANCH` and `WT` are read from the environment, as step 1b sets them. Until
  * now each step was a `( set -euo pipefail ... )` block in the guide with
@@ -13,6 +13,10 @@
  *
  * Every refusal reads `UNMEASURED` on stderr and exits 1, and means no tag:
  *
+ *  - 4: the census (census-routing's one `bun test` line, run with a JUnit report) fails a case the guide does not
+ *    expect (only the 2 distribution-standing cases, and a final's currency case), census-routing prints no
+ *    line, the report is missing or empty, a file did not load, or the rehearsal's own read of
+ *    project-state-currency is red (the refusal carries the SHORT instruction: `Blocked:`, the DA entry, `CUT_BASE`);
  *  - a missing or malformed `--version`, a missing `--issue` (steps 5 and 6),
  *    an unset `BRANCH` or `WT`, or a `WT` that is not a directory: refused
  *    before any `git` or `gh` call;
@@ -37,7 +41,7 @@ import { isAbsolute, join, resolve } from "path";
 
 export const REFUSE_EXIT = 1;
 export const REPO = "hornjason/rungate";
-export const STEPS = ["4b", "5", "6", "8"] as const;
+export const STEPS = ["4", "4b", "5", "6", "8"] as const;
 export type Step = (typeof STEPS)[number];
 const POLLS = 12;
 const READINGS = /^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)/;
@@ -127,6 +131,94 @@ export function step4b(c: Ctx): void {
   // a red run exits 0 and the reader judges it; an unfinished one exits 1 and the reader refuses it
   sh("bun", ["scripts/release-wait.ts", "--run", run, "--wait-only"], wt, true);
   must("bun", ["scripts/release-rehearsal-read.ts", "--run", run, "--sha", headSha], wt, true); // non-zero unless it ACCEPTED
+}
+
+/** The cases step 4 expects red (file, test name): the guide's "no release run for it in flight" pair, which clear once the tag's release.yml run starts (#1266). */
+const EXPECTED_RED: readonly { file: string; name: string }[] = [
+  { file: "test/distribution-standing.test.ts", name: "the live tree has no distribution violations" },
+  { file: "test/distribution-standing.test.ts", name: "the live tree's version is one a consumer can obtain, or is being published now" },
+];
+/** A final's laptop census can fail this third case: it reads origin/main, where the soak's merges post-date the tree's newest session. A candidate gets no such pass. */
+const CURRENCY_FILE = "test/project-state-currency.test.ts";
+const CURRENCY_RED = { file: CURRENCY_FILE, name: "no PR has landed since the last recorded session" };
+const RELEASE_REHEARSAL_WORKFLOW = "Release rehearsal";
+
+const SHORT_TEXT =
+  `the rehearsal's own reading of ${CURRENCY_FILE} is red, so step 4b's reader would refuse the run. ` +
+  "It reads SHORT when project-state.json's newest session predates PRs merged since; project-state.json is DA-owned (CLAUDE.md, #296), so a release worker cannot clear it. " +
+  "Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b. " +
+  "Once that entry merges, the cut's base is the entry's merge commit, not main's tip, so a later merge cannot turn the rehearsal red: set `CUT_BASE=<the entry's merge commit>` and restart at step 2. " +
+  "The stopped cut pushed nothing: discard it first (cutting alone, `git worktree remove --force \"$WT\"` and `git branch -D \"$BRANCH\"`; a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name, since the old one exists and the final's `git switch -c` refuses it)";
+
+function xmlText(s: string): string {
+  return s.replace(/&quot;/g, '"').replace(/&apos;|&#39;/g, "'").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&amp;/g, "&");
+}
+
+/** Every failing case in a bun JUnit report, or null when the report holds no case at all (empty, truncated or not a report). */
+function junitFailures(xml: string): { file: string; name: string }[] | null {
+  if (!/<testsuites\b/.test(xml)) return null;
+  const failed: { file: string; name: string }[] = [];
+  let cases = 0;
+  for (const m of xml.matchAll(/<testcase\b([^>]*?)(?:\/>|>([\s\S]*?)<\/testcase>)/g)) {
+    cases++;
+    if (!/<(failure|error)\b/.test(m[2] ?? "")) continue;
+    const attr = (n: string) => xmlText(new RegExp(`\\b${n}="([^"]*)"`).exec(m[1])?.[1] ?? "");
+    failed.push({ file: attr("file"), name: attr("name") });
+  }
+  return cases === 0 ? null : failed;
+}
+
+/**
+ * Step 4: the census, run as the guide means it. Takes the one `bun test` line census-routing prints, runs it with a JUnit
+ * report, and accepts only the red the guide names; then reads project-state currency as the rehearsal reads it (#5045).
+ */
+export function step4(c: Ctx): void {
+  const { wt, version } = c;
+  const isFinal = !version.includes("-rc.");
+  const census = sh("bun", ["scripts/census-routing.ts"], wt);
+  if (census.status !== 0) throw new Refused(`\`bun scripts/census-routing.ts\` exited ${census.status}${census.stderr ? `: ${census.stderr.trim()}` : ""}: no census, no tag`);
+  const line = census.stdout.split("\n").map((l) => l.trim()).filter((l) => /^bun test(\s|$)/.test(l)).pop();
+  if (!line) throw new Refused("census-routing printed no `bun test` line, so nothing was run: no census, no tag");
+  const dir = mkdtempSync(join(tmpdir(), "release-census-"));
+  try {
+    const report = join(dir, "census.xml");
+    const env = { ...process.env };
+    delete env.GITHUB_WORKFLOW; // the laptop census: the rehearsal's workflow name is only for the read below
+    const argv = line.split(/\s+/).slice(2);
+    const ran = spawnSync("bun", ["test", ...argv, "--reporter=junit", `--reporter-outfile=${report}`], { cwd: wt, encoding: "utf-8", maxBuffer: 1 << 28, env });
+    process.stdout.write(ran.stdout ?? "");
+    process.stderr.write(ran.stderr ?? "");
+    const said = `${ran.stdout ?? ""}\n${ran.stderr ?? ""}`;
+    let xml = "";
+    try {
+      xml = readFileSync(report, "utf-8");
+    } catch {
+      /* refused below */
+    }
+    const failed = junitFailures(xml);
+    if (failed === null) throw new Refused(`the census's JUnit report is missing, empty or unreadable (\`${line}\` exited ${ran.status ?? "by signal"}): it never reads as clean, no tag`);
+    const expected = [...EXPECTED_RED, ...(isFinal ? [CURRENCY_RED] : [])];
+    const same = (a: { file: string; name: string }, b: { file: string; name: string }) => a.name === b.name && (a.file === b.file || a.file.endsWith(`/${b.file}`));
+    const others = failed.filter((f) => !expected.some((e) => same(f, e)));
+    if (others.length > 0) {
+      throw new Refused(`the census fails ${others.length} case(s) the guide does not expect: stop and fix them before tagging:\n${others.map((f) => `  ${f.file}: ${f.name}`).join("\n")}${isFinal ? "" : `\n(only a final's census may fail ${CURRENCY_FILE}'s "${CURRENCY_RED.name}")`}`);
+    }
+    // a file that fails to load is an error outside any case: bun counts it in its summary, never in the report
+    const errors = Number(/^\s*(\d+) errors?\s*$/m.exec(said)?.[1] ?? 0);
+    if (errors > 0) throw new Refused(`\`${line}\` reports ${errors} error(s) outside any test case (a file that did not load): not a clean census, no tag`);
+    const count = Number(/^\s*(\d+) fail\s*$/m.exec(said)?.[1] ?? failed.length);
+    if (count !== failed.length) throw new Refused(`bun counted ${count} failing case(s) and the report names ${failed.length}: the report is not the run, no tag`);
+    if ((ran.status ?? 1) !== 0 && failed.length === 0) throw new Refused(`\`${line}\` exited ${ran.status ?? "by signal"} with no failing case in its report: not a clean census, no tag`);
+    const accepted = failed.map((f) => `${f.file}: ${f.name}`);
+    const read = spawnSync("bun", ["test", CURRENCY_FILE], { cwd: wt, encoding: "utf-8", env: { ...process.env, GITHUB_WORKFLOW: RELEASE_REHEARSAL_WORKFLOW } });
+    if (read.status !== 0) {
+      const tail = `${read.stdout ?? ""}${read.stderr ?? ""}`.trim().split("\n").slice(-12).join("\n");
+      throw new Refused(`${SHORT_TEXT}\n${tail}`);
+    }
+    console.log(`step 4: accepted ${accepted.length} expected failing case(s)${accepted.length ? `: ${accepted.join("; ")}` : ""}; ${CURRENCY_FILE} reads green as the rehearsal reads it`);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 }
 
 /** Step 5: tag the SHA step 4b accepted, only when HEAD is it, and push the tag. */
@@ -239,7 +331,7 @@ export function step8(c: Ctx): void {
 /** Everything that can be refused is refused here, before any git or gh call. */
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
-  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4b|5|6|8 --version X.Y.Z --issue N [--review FILE] (got ${JSON.stringify(step ?? "")})`);
+  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4|4b|5|6|8 --version X.Y.Z --issue N [--review FILE] (got ${JSON.stringify(step ?? "")})`);
   const flag = (n: string): string => {
     const i = argv.indexOf(`--${n}`);
     return i === -1 ? "" : (argv[i + 1] ?? "");
@@ -247,7 +339,7 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   const version = flag("version");
   if (!/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) throw new Refused(`--version X.Y.Z (or X.Y.Z-rc.N) is required, got ${JSON.stringify(version)}`);
   const issue = flag("issue");
-  if (step !== "4b" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
+  if (step !== "4" && step !== "4b" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
   let review = "";
   if (step === "8") {
     const file = flag("review");
@@ -270,7 +362,8 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
 export function main(argv: string[], env: Record<string, string | undefined> = process.env): number {
   try {
     const { step, ctx } = parse(argv, env);
-    if (step === "4b") step4b(ctx);
+    if (step === "4") step4(ctx);
+    else if (step === "4b") step4b(ctx);
     else if (step === "5") step5(ctx);
     else if (step === "8") step8(ctx);
     else return step6(ctx);
