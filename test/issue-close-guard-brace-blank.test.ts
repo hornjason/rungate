@@ -52,8 +52,24 @@ describe("#5079: a blank inside an unquoted ${ } no longer ends the word", () =>
     expect(parse(`k=\${l%%\${m} *}; echo "$k" | wc -l`)).toEqual({ kind: "none" });
   });
 
-  test("an unclosed ${ keeps today's reading, in the lenient path too", () => {
-    expect(() => parse(`k=\${l%% *; echo "$k" | wc -l`)).not.toThrow();
+  test("an unclosed ${ keeps today's reading: it splits at the blank, so the built-text refusal stands", () => {
+    const r = parse(`k=\${l%% *; echo "$k" | wc -l`);
+    expect(r.kind).toBe("ambiguous");
+    expect((r as { reason: string }).reason).toContain(BUILT);
+  });
+
+  test.each([
+    ["a semicolon", `k=\${x:-a;b c}; echo "$k" | wc -l`],
+    ["a pipe", `k=\${x:-a|b c}; echo "$k" | wc -l`],
+    ["a single quote", `k=\${x:-'a b'}; echo "$k" | wc -l`],
+  ])("a span holding %s is left to the character loop and reads none", (_name, line) => {
+    expect(parse(line)).toEqual({ kind: "none" });
+  });
+
+  test("a span longer than the cap is left to the character loop, so a line of unclosed ${ stays fast", () => {
+    const start = performance.now();
+    parse("${a ".repeat(8000));
+    expect(performance.now() - start).toBeLessThan(5_000);
   });
 });
 
@@ -61,6 +77,14 @@ describe("#5079: what was refused stays refused", () => {
   test("a real glob command head still reads as run text", () => {
     const r = parse("*; echo x | sh");
     expect(r.kind).toBe("ambiguous");
+  });
+
+  test.each([
+    ["a close spelled inside the span", "${x:-gh issue close 5}"],
+    ["a substitution spelling a close inside the span", "${x:+$(gh issue close 5)}"],
+    ["an unquoted eval of a span with a blank", "eval ${x:-a b}"],
+  ])("%s stays refused", (_name, line) => {
+    expect(parse(line).kind).toBe("ambiguous");
   });
 
   test("eval of a quoted expansion reads as it did", () => {

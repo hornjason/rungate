@@ -207,6 +207,29 @@ interface ShellWord {
   tick?: boolean;
 }
 
+/** #5079: the longest `${ ... }` span read as one word; a longer one takes the character loop, so a line of unclosed `${` stays linear. */
+const BRACED_SPAN_LIMIT = 512;
+
+/**
+ * #5079: the index of the `}` that closes the `${` at `start`, counting nested braces, when the span holds a blank or tab and
+ * no character the tokenizer reads on its own (a quote, backslash, backtick, newline, `;`, `|`, `&`, a parenthesis or a
+ * redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
+ * The word it makes is meta: the caller sets that, as `$` and `{` do.
+ */
+function bracedExpansionEnd(src: string, start: number): number {
+  let depth = 0;
+  let blank = false;
+  const stop = Math.min(src.length, start + BRACED_SPAN_LIMIT);
+  for (let k = start + 1; k < stop; k++) {
+    const ch = src[k];
+    if (ch === "{") depth++;
+    else if (ch === "}") { depth--; if (depth === 0) return blank ? k : -1; }
+    else if (ch === " " || ch === "\t") blank = true;
+    else if (/['"`\\\n\r;|&()<>]/.test(ch)) return -1;
+  }
+  return -1;
+}
+
 /**
  * Split a command into simple commands of words, the way a POSIX shell does:
  * `;`, `|`, `&` and newline end a command outside quotes, and quotes only
@@ -219,24 +242,6 @@ interface ShellWord {
  * and a nested `bash -c "..."` as one string. Reading words removes the whole
  * class: what is inside one word is never a flag of its own.
  */
-/**
- * #5079: the index of the `}` that closes the `${` at `start`, counting nested braces, when the span holds a blank or tab and
- * no character the tokenizer reads on its own (a quote, backslash, backtick, newline, `;`, `|`, `&`, a parenthesis or a
- * redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
- */
-function bracedExpansionEnd(src: string, start: number): number {
-  let depth = 0;
-  let blank = false;
-  for (let k = start + 1; k < src.length; k++) {
-    const ch = src[k];
-    if (ch === "{") depth++;
-    else if (ch === "}") { depth--; if (depth === 0) return blank ? k : -1; }
-    else if (ch === " " || ch === "\t") blank = true;
-    else if (/['"`\\\n\r;|&()<>]/.test(ch)) return -1;
-  }
-  return -1;
-}
-
 function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   const commands: ShellWord[][] = [[]];
   let text = "";
