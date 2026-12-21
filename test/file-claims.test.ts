@@ -1270,6 +1270,8 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
         owner: "w/9-x",
         paths: ["lib/a.ts:12", "lib\\a.ts", "./lib/a.ts", "Lib/A.ts", "lib/MixedCase.ts:7", "lib\\MixedCase.ts", "lib/gone.ts:3"],
       } as FileClaim;
+      // The tree file differs from the claim only in letter case (#5063).
+      expect(missingPaths({ owner: "w/9-x", paths: ["lib/mixedcase.ts", "LIB/MIXEDCASE.TS:4"] } as FileClaim, dir)).toEqual([]);
       expect(missingPaths(claim, dir)).toEqual(["lib/gone.ts:3"]);
     } finally {
       rmSync(dir, { recursive: true, force: true });
