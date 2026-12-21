@@ -387,7 +387,7 @@ function wrappedCommands(words: ShellWord[]): ShellWord[][] {
   if (!words[0].meta && SHELL_KEYWORDS.has(words[0].text)) {
     const rest = words.slice(1);
     // An expansion head (`do $W gh issue $V 23`) may itself be a wrapper: scan what follows it for the wrapped gh, as before.
-    const viaExpansion = rest[0]?.meta && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
+    const viaExpansion = rest[0]?.meta && !ASSIGNMENT.test(rest[0].text) && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
     return [...out, ...viaExpansion, ...headCommands(rest).flatMap(wrappedCommands)];
   }
   out.push(...wrappedViaExpansion(words));
@@ -2560,7 +2560,9 @@ function onlyIdleAssignments(command: string): boolean {
     const lead = command.slice(0, at);
     const before = lead.slice(Math.max(...[";", "|", "&", "\n"].map(s => lead.lastIndexOf(s))) + 1);
     const after = command.slice(end + 1).match(/^[^;|&\n]*/)?.[0] ?? "";
-    const name = before.match(/^\s*([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
+    // #5053: right after a loop body's `do` (or an `if`'s `then`/`else`) no `;` precedes the
+    // assignment, so the keyword is part of the lead; it is the same assignment on its own.
+    const name = before.match(/^\s*(?:(?:do|then|else)\s+)?([A-Za-z_][A-Za-z0-9_]*)="?$/)?.[1];
     if (!name || EFFECTIVE_VARS.test(name) || !/^"?\s*$/.test(after)) return false;
     const inner = command.slice(at + 2, end);
     if (CLOSE_INVOCATION.test(inner) || wordsMentionClose(inner, 0) || /\beval\b/.test(inner)) return false;
