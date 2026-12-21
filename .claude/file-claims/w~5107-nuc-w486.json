@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5107-nuc-w486",
+      "paths": [
+        "lib/success-doc.ts",
+        "scripts/create-success.ts",
+        "templates/SUCCESS-TEMPLATE.md",
+        "test/scaffold-fresh-repo.test.ts",
+        "lib/scaffold/steps.ts",
+        "lib/issue-filing-gate.ts"
+      ],
+      "issue": 5107
+    }
+  ]
+}
