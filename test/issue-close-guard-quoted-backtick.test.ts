@@ -42,6 +42,28 @@ describe("#5062: a real substitution still reads as one, and a close beside it i
   });
 });
 
+describe("#5062: a plain close beside a single-quoted backtick or ${ is still read, as one target", () => {
+  test.each([
+    "V='a `b` c'; gh issue close 5 --repo a/b",
+    "V='x ${y}'; gh issue close 5 --repo a/b",
+    "V='x `y`'; echo \"$V\"; gh issue close 5 --repo a/b",
+    "X=$(date); V='x `y`'; gh issue close 5 -R a/b",
+    "echo 'a `b`'; gh issue close 5 -R a/b",
+  ])("%s", line => {
+    expect(parseCloseTarget(line, {} as NodeJS.ProcessEnv)).toEqual({ kind: "one", issue: "5", repo: "a/b" });
+  });
+});
+
+describe("#5062: a real backtick assignment beside a close still refuses", () => {
+  test.each([
+    "V=\"a `b` c\"; gh issue close 5 --repo a/b",
+    "V=`b`; gh issue close 5 --repo a/b",
+    "V=x`b`y; gh issue close 5 -R a/b",
+  ])("%s", line => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
 describe("#5062: what a single-quoted span hands to a shell, or a line the quote walk cannot read, still refuses", () => {
   test.each([
     "bash -c 'V=`gh issue close 5`'",

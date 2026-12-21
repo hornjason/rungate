@@ -2186,7 +2186,7 @@ function collectCloses(
       }
       if (atHead && ASSIGNMENT.test(w.text)) {
         // `NAME="a b"` is one word and still an assignment; a substitution in its value is a command this reader cannot place.
-        if (w.meta && /\$\(.*\)|`/.test(w.text) && !onlyIdleAssignments(w.text)) out.unresolved++;
+        if (w.meta && (/\$\(.*\)/.test(w.text) || w.tick) && !onlyIdleAssignments(w.text)) out.unresolved++;
         continue;
       }
       atHead = false;
