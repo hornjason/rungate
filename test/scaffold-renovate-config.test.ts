@@ -183,6 +183,29 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     expect(config.lockFileMaintenance).toMatchObject({ enabled: true, schedule: ["before 6am on monday"], automerge: true });
   });
 
+  test("#5093: every automerging group and the lock-file refresh is limited to one open pull request, so a base move rebases one Renovate branch, not all of them", () => {
+    // Renovate rebases every open branch behind its base (rebaseWhen "auto") while automerge is on; only one can merge per base move.
+    expect(text).not.toBeNull(); // the scaffold wrote the file, so the reads below are not of the empty fallback
+    for (const type of ["patch", "minor"] as const) {
+      expect(effective(config, npm("lodash", type)).prConcurrentLimit).toBe(1);
+      expect(effective(config, npm("bun-types", type)).prConcurrentLimit).toBe(1);
+      expect(effective(config, { dep: "oven/bun", type, manager: "dockerfile", datasource: "docker" }).prConcurrentLimit).toBe(1);
+    }
+    expect(config.lockFileMaintenance).toMatchObject({ prConcurrentLimit: 1 });
+  });
+
+  test("#5093: the limit leaves the rungate pin, every major and a non-merging update alone, and no rebaseWhen can strand an automerge branch", () => {
+    expect(effective(config, npm("rungate", "minor")).prConcurrentLimit).toBeUndefined();
+    expect(effective(config, npm("rungate", "patch")).prConcurrentLimit).toBeUndefined();
+    expect(effective(config, npm("lodash", "major")).prConcurrentLimit).toBeUndefined();
+    expect(effective(config, { dep: "left-pad", type: "minor", manager: "pip_requirements", datasource: "pypi" }).prConcurrentLimit).toBeUndefined();
+    // effective() reads no top-level key, so name it: a global limit would hold the pin and majors too.
+    expect("prConcurrentLimit" in config).toBe(false);
+    expect("prConcurrentLimit" in JSON.parse(text ?? "{}")).toBe(false);
+    // "never" and "conflicted" leave a branch behind a strict base forever; Renovate's own default keeps it merge-able.
+    expect(JSON.stringify(config)).not.toContain("rebaseWhen");
+  });
+
   test("security updates come from OSV: it is on, and `vulnerabilityAlerts` does not disable it (#3521)", () => {
     // Measured, Renovate 45.12.1 `--dry-run=lookup`, lodash 4.17.20: with
     // `vulnerabilityAlerts: { enabled: false }` beside OSV, "Dependency: lodash,

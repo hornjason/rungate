@@ -14,7 +14,8 @@
     "schedule": [
       "before 6am on monday"
     ],
-    "automerge": true
+    "automerge": true,
+    "prConcurrentLimit": 1
   },
   "gitIgnoredAuthors": [
     "rungate-upgrade@users.noreply.github.com"
@@ -51,7 +52,8 @@
         "patch"
       ],
       "groupName": "weekly patch and minor updates",
-      "automerge": true
+      "automerge": true,
+      "prConcurrentLimit": 1
     },
     {
       "description": "Bun, in one pull request: .bun-version, engines.bun, the oven/bun image and Bun's type packages",
@@ -77,7 +79,8 @@
         "minor",
         "patch"
       ],
-      "automerge": true
+      "automerge": true,
+      "prConcurrentLimit": 1
     },
     {
       "description": "A release is not taken until it has stood for three days (the rungate pin's soak is its channel's age gate, ADR-050)",
