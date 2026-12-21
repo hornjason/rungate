@@ -15,9 +15,7 @@
  */
 
 import { describe, expect, test } from "bun:test";
-import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
-import { tmpdir } from "os";
+import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { SOAK_MERGES_REQUIRED } from "../lib/release-soak";
 
@@ -56,7 +54,8 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
 
   test("the final is cut from the candidate's commit, not from main", () => {
     const s = section(TWO_CUTS);
-    expect(s).toContain('git worktree add -b "$BRANCH" "$WT" vX.Y.Z-rc.N');
+    // the base rule is written once, in step 2's note, and run in test/release-step.test.ts (#5076)
+    expect(s).toMatch(/Cut from the last candidate's commit, not from `main`: step 2\s+reads that tag/);
     expect(s).toMatch(/a final tagged from `main`\s+differs by whatever merged since the candidate/);
   });
 
@@ -84,87 +83,42 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
 
   test("the table publishes the candidate to next and the final to latest, not the reverse", () => {
     expect(section(TWO_CUTS)).toMatch(/\| Published to \| `next`[^|]*\| `latest` \|/);
-    expect(section(TWO_CUTS)).toMatch(/\| Worktree branches off \| `origin\/main` \| [^|]*`vX\.Y\.Z-rc\.N`[^|]*\|/);
+    expect(section(TWO_CUTS)).toMatch(/\| Worktree branches off \| `origin\/main` \| the last candidate's tag \(step 2 picks it\) \|/);
   });
 
-  test("step 2 is where the cuts part: a candidate's CUT_BASE is main, a final's is the candidate's tag", () => {
-    const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
-    expect(step2).toContain("CUT_BASE=vX.Y.Z-rc.N");
-    expect(step2).toContain('worktree add -b "$BRANCH" "$WT" "$BASE"');
+  test("step 2 is where the cuts part: it is one command, and its note says a candidate's base is main, a final's the candidate's tag", () => {
+    const step2 = flat(GUIDE.slice(GUIDE.indexOf("# 2. Cut the branch"), GUIDE.indexOf("# 2b.")));
+    expect(step2).toContain("a candidate branches off origin/main");
+    expect(step2).toContain("a final branches off the newest `vX.Y.Z-rc.N` tag on origin");
+    expect(step2).toContain("bun scripts/release-step.ts 2 --version X.Y.Z");
   });
 
   // #4999: a candidate whose currency read SHORT resumes from the DA entry's merge commit,
   // so a merge that races the entry cannot turn the rehearsal red again.
   const flat = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
 
-  test("step 4's currency paragraph names the DA entry's merge commit as the resumed cut's BASE (#4999)", () => {
+  test("step 4's currency paragraph and its refusal text send a candidate to step 2 with --resume, never a hand-set CUT_BASE (#4999, #5076)", () => {
     // #5045: the instruction moved into the command's refusal text (scripts/release-step.ts SHORT_TEXT); the guide points at it.
     const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
-    expect(step4).toContain("post `Blocked:` on the release issue naming the DA session entry, stop before 4b, and (a candidate only) restart at step 2 with `CUT_BASE` set to that entry's merge commit; a final keeps `CUT_BASE=vX.Y.Z-rc.N` and asks the helm");
+    expect(step4).toContain("post `Blocked:` on the release issue naming the DA session entry, stop before 4b, and (a candidate only) restart at step 2 with `--resume` set to that entry's merge commit; a final restarts nowhere and asks the helm");
     const src = flat(readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8"));
     expect(src).toContain("Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b.");
     expect(src).toContain("the cut's base is the entry's merge commit, not main's tip");
-    expect(src).toContain("set `CUT_BASE=<the entry's merge commit>` and restart at step 2.");
+    expect(src).toContain("restart at step 2 with `release-step.ts 2 --version X.Y.Z-rc.N --resume <the entry's merge commit>`");
+    expect(src).toContain("`--resume` refuses a final");
+    expect(src).not.toContain("CUT_BASE");
   });
 
-  test("step 2 branches a candidate off origin/main unless step 4 named a DA entry's merge commit as CUT_BASE (#4999)", () => {
-    const step2 = flat(GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b.")));
-    expect(step2).toMatch(/branches off origin\/main, unless step 4 named a DA entry's merge commit as `CUT_BASE`, and then it branches off that commit/);
-    // A lane worker's w/ branch fails the candidate block's merge-base check once main has moved, so it takes the final's block.
-    expect(step2).toMatch(/A lane worker then sets BRANCH as a final does \(step 1b\), and runs the final's lane-worker block below with CUT_BASE set to that commit/);
+  test("step 2 says a candidate resumes from step 4's DA entry with --resume, and a lane worker's own branch stays level with main (#4999, #5076)", () => {
+    const step2 = flat(GUIDE.slice(GUIDE.indexOf("# 2. Cut the branch"), GUIDE.indexOf("# 2b.")));
+    expect(step2).toContain("resumed from step 4's DA entry, off that entry's merge commit (add `--resume <the entry's merge commit>`; it must be on main)");
+    expect(step2).toContain("A lane worker's candidate with no `--resume` cuts no second branch");
+    expect(step2).toContain("a branch behind main: `git merge origin/main`, then run step 2 again");
   });
 
-  // The real step 2 block, run with git and bun stubbed to record their arguments.
-  function runStep2(env: Record<string, string>) {
-    const step2 = GUIDE.slice(GUIDE.indexOf("# 2. Branch off main"), GUIDE.indexOf("# 2b."));
-    const start = step2.indexOf("( set -euo pipefail");
-    const end = step2.indexOf("bun install --frozen-lockfile )", start) + "bun install --frozen-lockfile )".length;
-    const block = step2.slice(start, end);
-    expect(block).toContain("worktree add");
-    const dir = mkdtempSync(join(tmpdir(), "rg-step2-"));
-    try {
-      const log = join(dir, "git.log");
-      mkdirSync(join(dir, "bin"));
-      writeFileSync(join(dir, "bin/git"), `#!/bin/sh\necho "$@" >> "${log}"\necho abc1234\n`, { mode: 0o755 });
-      writeFileSync(join(dir, "bin/bun"), "#!/bin/sh\nexit 0\n", { mode: 0o755 });
-      mkdirSync(join(dir, "wt"));
-      const r = spawnSync("bash", ["-c", block], {
-        encoding: "utf-8",
-        env: { PATH: `${join(dir, "bin")}:${process.env.PATH}`, HOME: dir, BRANCH: "rg/release-X", WT: join(dir, "wt"), ...env },
-      });
-      const calls = existsSync(log) ? readFileSync(log, "utf-8") : "";
-      return { status: r.status, stderr: r.stderr, calls };
-    } finally {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  }
-
-  test("step 2's block refuses to run without CUT_BASE, and a stale BASE in the shell is ignored (#4999)", () => {
-    const unset = runStep2({});
-    expect(unset.status).not.toBe(0);
-    expect(unset.stderr).toContain("step 2 needs CUT_BASE");
-    expect(unset.calls).not.toContain("worktree add");
-    const stale = runStep2({ BASE: "stale-commit" });
-    expect(stale.status).not.toBe(0);
-    expect(stale.calls).not.toContain("stale-commit");
-    const ignored = runStep2({ BASE: "stale-commit", CUT_BASE: "origin/main" });
-    expect(ignored.status).toBe(0);
-    expect(ignored.calls).toContain('-b rg/release-X');
-    expect(ignored.calls).toMatch(/worktree add -b rg\/release-X \S+ origin\/main\n/);
-    expect(ignored.calls).not.toContain("stale-commit");
-  });
-
-  test("step 2's block cuts at the CUT_BASE each path names: main, a DA entry's commit, a candidate's tag (#4999)", () => {
-    for (const base of ["origin/main", "deadbeefcafe", "v1.2.3-rc.0"]) {
-      const r = runStep2({ CUT_BASE: base });
-      expect(r.status).toBe(0);
-      expect(r.calls).toMatch(new RegExp(`worktree add -b rg/release-X \\S+ ${base}\\n`));
-    }
-  });
-
-  test("step 1b's cutting-alone line sets CUT_BASE on purpose, and the lane worker's line names it (#4999)", () => {
-    expect(GUIDE).toMatch(/^BRANCH=rg\/release-XYZ; WT=\S+; CUT_BASE=origin\/main; export BRANCH WT CUT_BASE$/m);
-    expect(GUIDE).toMatch(/^#\s+BRANCH=w\/<N>-<worker>; WT=\S+; CUT_BASE=<[^>]+>; export BRANCH WT CUT_BASE$/m);
+  test("step 1b sets only BRANCH and WT, in the cutting-alone line and the lane worker's (#5076)", () => {
+    expect(GUIDE).toMatch(/^BRANCH=rg\/release-XYZ; WT=\S+; export BRANCH WT$/m);
+    expect(GUIDE).toMatch(/^#\s+BRANCH=w\/<N>-<worker>; WT=\/absolute\/path\/of\/your\/worktree; export BRANCH WT$/m);
   });
 
   test("a lane worker restarting a stopped candidate cut names a new BRANCH, the old one exists (#4999)", () => {
