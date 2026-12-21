@@ -1248,7 +1248,9 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     head = g(checkout, ["rev-parse", "HEAD"]);
     // A base that really holds a revert, for the case where the base IS what is read.
     g(checkout, ["checkout", "-q", "-b", "reverted-base", "main"]);
+    // Two reverts: one event is inside the breaker's margin (ADR-049 decision 6, #5101).
     commit('Revert "The third change (#3)" (#4)', 9);
+    commit('Revert "The second change (#2)" (#6)', 9);
     g(checkout, ["push", "-q", "origin", "reverted-base"]);
     g(checkout, ["checkout", "-q", "rg/planted"]);
   });

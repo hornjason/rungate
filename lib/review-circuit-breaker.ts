@@ -13,17 +13,18 @@
  *
  * ## The threshold, and the reading it comes from
  *
- * The threshold is the guardrail's own: a measured rate that ROSE. One rate
- * rising opens the breaker with a floor of one person; both rising, two.
- * It is not a tuned number, because the only reading there is cannot supply
- * one: on 2026-11-30 at fa997275b, over the 30 days to that date, reverts
- * were 0/787 against 0/958 in the 30 days before (HELD), and the incident
- * half read UNMEASURED because the case set held no confirmed row
- * (CRC-M10, `rungate guardrail-rates`). A rate of zero in both windows says
- * nothing about how large a rise is worth acting on. "Any rise" is the one
- * threshold that needs no invented magnitude. Once the case set holds
- * confirmed rows, the first reading with a rise is the data to derive a
- * margin from, and changing it is an edit to this file, not a new mechanism.
+ * The threshold is the guardrail's own, a measured rate that ROSE, less a
+ * margin of `BREAKER_RISE_MARGIN_EVENTS` events (ADR-049 decision 6, #5101).
+ * One rate rising past the margin opens the breaker with a floor of one
+ * person; both, two. Until 2026-12-21 the threshold was "any rise", because
+ * the only reading then (2026-11-30, reverts 0/787 against 0/958, incidents
+ * UNMEASURED) could not supply a margin. The first reading with a rise did:
+ * on 2026-12-21 one already-fixed incident moved the incident rate from
+ * 0/809 to 1/1161 and held every merge for it. A rise is measured in events:
+ * the current window's events less what the previous window's rate predicts
+ * for the current window's merges. One event or fewer is inside the margin
+ * and reads CLOSED, with a reason that says so; two or more opens it. A rise
+ * whose counts were not read gets no margin and opens it, as before.
  *
  * ## UNMEASURED does not tighten
  *
@@ -68,10 +69,49 @@ export interface BreakerReading {
   };
 }
 
+/**
+ * How many events a rise may carry before it opens the breaker (ADR-049
+ * decision 6, #5101): the events in the current window beyond what the
+ * previous window's rate predicts for the current window's merges. One is a
+ * margin; two is a rise. 0/809 to 1/1161 is one event over an expected 0, so
+ * it is inside; 0/809 to 2/1161 is two, so it is outside.
+ */
+export const BREAKER_RISE_MARGIN_EVENTS = 1;
+
+type RateSide = { rate: number | null; merges: number | null };
+type RateHalf = { trend: string; previous?: RateSide; current?: RateSide };
+
+/**
+ * The events a ROSE trend added beyond the previous window's rate, or `null`
+ * when the counts that would say so were not read: a margin nobody can justify
+ * from numbers is not granted, so a rise with no counts opens the breaker as it
+ * did before the margin.
+ */
+function riseInEvents(half: RateHalf, currentEvents: number | undefined): number | null {
+  const { previous, current } = half;
+  if (previous?.rate == null || current?.merges == null || currentEvents === undefined) return null;
+  return currentEvents - previous.rate * current.merges;
+}
+
 export function readBreaker(guardrail: GuardrailReading): BreakerReading {
   const tripped: TrippedRate[] = [];
-  if (guardrail.revert.trend === "ROSE") tripped.push("revert");
-  if (guardrail.incident.trend === "ROSE") tripped.push("incident");
+  const withinMargin: string[] = [];
+  const halves: Array<[TrippedRate, RateHalf, number | undefined]> = [
+    ["revert", guardrail.revert, guardrail.revert.current?.reverts?.length],
+    ["incident", guardrail.incident, guardrail.incident.current?.incidents?.length],
+  ];
+  for (const [name, half, events] of halves) {
+    if (half.trend !== "ROSE") continue;
+    const rise = riseInEvents(half, events);
+    if (rise !== null && rise <= BREAKER_RISE_MARGIN_EVENTS) {
+      const shown = Math.round(rise * 100) / 100;
+      withinMargin.push(
+        `${name} rate rose by ${shown} event${shown === 1 ? "" : "s"}, within the margin of ${BREAKER_RISE_MARGIN_EVENTS}`,
+      );
+    } else {
+      tripped.push(name);
+    }
+  }
 
   const basis = { sha: guardrail.sha, previous: guardrail.previous, current: guardrail.current };
 
@@ -81,7 +121,7 @@ export function readBreaker(guardrail: GuardrailReading): BreakerReading {
       state: "OPEN",
       humansFloor,
       tripped,
-      reasons: [`${tripped.join(" and ")} rate rose against the window before it`],
+      reasons: [`${tripped.join(" and ")} rate rose against the window before it`, ...withinMargin],
       basis,
     };
   }
@@ -89,7 +129,10 @@ export function readBreaker(guardrail: GuardrailReading): BreakerReading {
   const unread: string[] = [];
   if (guardrail.revert.trend === "UNMEASURED") unread.push("revert");
   if (guardrail.incident.trend === "UNMEASURED") unread.push("incident");
-  if (unread.length > 0 || guardrail.verdict !== "HELD") {
+  // The guardrail reads TRIPPED on any ROSE trend; a rise inside the margin is
+  // the one way to reach here with that verdict, and it is not unread.
+  const verdictUnread = guardrail.verdict === "TRIPPED" ? withinMargin.length === 0 : guardrail.verdict !== "HELD";
+  if (unread.length > 0 || verdictUnread) {
     return {
       state: "UNMEASURED",
       humansFloor: 0,
@@ -97,13 +140,20 @@ export function readBreaker(guardrail: GuardrailReading): BreakerReading {
       reasons: [
         `${unread.length > 0 ? unread.join(" and ") + " rate" : "guardrail"} UNMEASURED: ` +
           "nothing rose that could be read, and nothing is tightened on a rate nobody read",
+        ...withinMargin,
         ...guardrail.unmeasuredReasons,
       ],
       basis,
     };
   }
 
-  return { state: "CLOSED", humansFloor: 0, tripped, reasons: ["neither rate rose"], basis };
+  return {
+    state: "CLOSED",
+    humansFloor: 0,
+    tripped,
+    reasons: withinMargin.length > 0 ? withinMargin : ["neither rate rose"],
+    basis,
+  };
 }
 
 /** The reading with `humansRequired` raised to the breaker's floor. Never lowered. */

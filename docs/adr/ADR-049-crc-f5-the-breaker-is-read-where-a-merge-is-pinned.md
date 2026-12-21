@@ -2,7 +2,7 @@
 doc-type: adr
 status: accepted
 created: 2026-12-07
-updated: 2026-12-07
+updated: 2026-12-21
 ---
 
 # ADR-049 — CRC-F5: the breaker is read where a merge is pinned, and its floor is one person
@@ -13,6 +13,7 @@ updated: 2026-12-07
 Proposed for Jason to reverse: the refusal with an override (Decision 3). Open:
 whether a later ADR should move the check into branch protection (Not decided
 here).
+**Amended 2026-12-21 by worker nuc-w482 on #5101 (Amendment A1, decision 6), on Jason's D21 A (https://github.com/hornjason/rungate/issues/4037#issuecomment-7914390645). The merge is his, as code owner of `docs/adr/`.**
 Nothing here is irreversible: the wiring is one guard in one script, removed by
 deleting the call.
 
@@ -56,12 +57,13 @@ the PR; the author cannot approve its own.
 2. **The floor is capped at one person — proposed by the worker, following Jason's drop of the second-reviewer half (#3125).** `tightenApproval` can return two when both rates rose; with one human approver a count of two is a deadlock, which is why CRC-E8 was moved to *Blocked — needs a second person*. The guard asks for one person whether the breaker's floor read one or two, and its output says when the cap applied. `lib/review-circuit-breaker.ts` is not changed: the cap is the caller's, so the decision stays what its tests proved.
 3. **A refusal, with a named override — proposed by the worker; Jason's to reverse.** The guard exits non-zero and says which rate rose and which reading it came from. `--accept-unreviewed --reason "<why>"` waives it and writes the reason into the output, the same shape as `verify-merge-content --accept`. A warning nobody has to act on is what the breaker exists to replace.
 4. **The tick waits for a measured reading — by default.** CRC-F5 reads `needs: measurement`. It is ticked by `sync-sc-status --only CRC-F5` only once `bun scripts/guardrail-rates.ts` reads a verdict other than UNMEASURED on the commit the tick lands on, and the test that proves it is the describe "the breaker's decision across the whole reading", renamed to start `CRC-F5:`. Until then the wiring PR says `does not complete CRC-F5`.
-5. **The threshold stays "any measured rise" — by default.** No reading supplies a margin; changing it is an edit to `lib/review-circuit-breaker.ts`.
+5. **The threshold was "any measured rise" — by default, until Amendment A1 (decision 6).** When this ADR was written no reading supplied a margin; changing it is an edit to `lib/review-circuit-breaker.ts`, and decision 6 is that edit.
+6. **Amendment A1, 2026-12-21: a rise opens the breaker only past a margin of one event — Jason's D21 A, on #5101.** The breaker read OPEN at 08:32Z on 2026-12-21 on one old, already-fixed incident (case 2991, fixed by #3255 on 2026-12-01): the incident rate went from 0/809 to 1/1161 between the two 30-day windows, and `verify-merge-ref` refused every merge with `BREAKER_OPEN` for it. That is the reading the "Not decided here" margin was waiting for: a measured, non-zero rate. The margin is stated in events, not as a rate, because a rate margin would have to be invented and an event count can be read off the window: **a rise is the events in the current window less the previous window's rate times the current window's merges, and it opens the breaker only when that exceeds `BREAKER_RISE_MARGIN_EVENTS` = 1.** So 0/809 to 1/1161 is one event over an expected zero and reads CLOSED, with the reason "incident rate rose by 1 event, within the margin of 1"; 0/809 to 2/1161 is two and reads OPEN. It applies to the revert rate the same way. A rise whose counts were not read gets no margin and opens the breaker as before, and UNMEASURED stays UNMEASURED: a rise inside the margin beside an unread rate does not read CLOSED. Nothing else in decisions 1 to 5 changes.
 
 ## Not decided here
 
 - **Moving the check into branch protection.** A required status check would hold for a merge made without `verify-merge-ref`. It needs a workflow and a protection change; it is a later ADR, if the script proves too easy to skip.
-- **A margin for the rate rise.** Needs a reading with a measured, non-zero rate.
+- **A different margin.** Decision 6 sets one event, from one reading. A rate margin, or a margin that scales with the window's merge count, waits for a second reading with a rise.
 - **Which accounts count as human.** The first cut is "not `rungate-bot` and not a `[bot]` login"; a list in config is a follow-up if a second human is ever added.
 - **Confirming the incident case row.** That is a person's act (CRC-M10) and what moves the reading off UNMEASURED.
 
