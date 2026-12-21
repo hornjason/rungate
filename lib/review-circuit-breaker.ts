@@ -31,17 +31,18 @@
  * A breaker that tightened on UNMEASURED would be open for as long as the
  * incident half reads UNMEASURED, which is today, so it would carry no
  * information. UNMEASURED is reported as its own state, never CLOSED, so a
- * reader sees that nothing was read rather than that nothing rose. A rise on
- * one rate opens the breaker even when the other is UNMEASURED, since a
- * measured rise is a rise.
+ * reader sees that nothing was read rather than that nothing rose. A rise past
+ * the margin on one rate opens the breaker even when the other is UNMEASURED,
+ * since a measured rise is a rise; a rise inside the margin beside an
+ * UNMEASURED rate reads UNMEASURED.
  *
  * ## Not wired
  *
- * This is the decision, as a pure function. Nothing calls it from a live
- * approval path: `classifyChange` has no caller outside `lib/` and `test/`
- * either, so tightening an approval that nothing yet enforces would change no
- * merge. Wiring both into a gate is a gate change, and a gate change needs an
- * ADR (`lib/guardrail-rates.ts`).
+ * This is the decision, as a pure function. It is read where a merge is pinned:
+ * `lib/approval-floor.ts` calls `readBreaker`, and `scripts/verify-merge-ref.ts`
+ * refuses a merge on BREAKER_OPEN (ADR-049). `classifyChange` has no caller
+ * outside `lib/` and `test/`. A further gate is a gate change, and a gate
+ * change needs an ADR (`lib/guardrail-rates.ts`).
  */
 import type { GuardrailReading } from "./guardrail-rates";
 import { RISK_TIERS, type RiskReading } from "./risk-tier";
@@ -109,8 +110,9 @@ export function readBreaker(guardrail: GuardrailReading): BreakerReading {
     const rise = riseInEvents(previous, current);
     if (rise !== null && rise.excess <= BREAKER_RISE_MARGIN_EVENTS * rise.over) {
       const shown = Math.round((rise.excess / rise.over) * 100) / 100;
+      const text = shown === 0 ? "under 0.01 events" : `${shown} event${shown === 1 ? "" : "s"}`;
       withinMargin.push(
-        `${name} rate rose by ${shown} event${shown === 1 ? "" : "s"}, within the margin of ${BREAKER_RISE_MARGIN_EVENTS}`,
+        `${name} rate rose by ${text}, within the margin of ${BREAKER_RISE_MARGIN_EVENTS}`,
       );
     } else {
       tripped.push(name);
