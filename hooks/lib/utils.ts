@@ -269,7 +269,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
     if (patternPos) {
       // A pattern word is matched, never run: only `$` and a backtick make it meta. The unquoted `)` that closes the pattern list ends the command, so the arm's body reads as a command of its own.
-      if (c === "|") { text += c; has = true; continue; }
+      // A `|` here still ends a command, as everywhere: what it separates is only patterns, and the `)` that was the meta head of the next one is read above.
       if (c === "(" && !has) continue;
       if (c === "(") { patternParens++; text += c; has = true; continue; }
       if (c === ")") {
