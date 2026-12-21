@@ -233,7 +233,7 @@ It is `high` again when the head's result on that input is worse than the base's
 
 Code with no base line at all (a new file, function or branch) has no base result, so this section does not apply to it, and a new caller of existing code, or a new path into it, has no base result for the input it brings. Nor does this section demote the bug-fix rule above (a guard at the point of observation while the producer is still reachable by another caller), which names a path the base also left open and stays `high`.
 
-Data loss, a security hole, a gate that lets a bad merge through, a check that passes on an input it never looked at, and the "Still `high`" list in the local-hook section below are ranked as before, wherever they sit.
+Data loss, a security hole, a gate that lets a bad merge through, a check that passes on an input it never looked at, the failure that matters in any row of the table above (a quoted convention break, a config reader that reads a corrupt file as missing, a shell step that aborts, a test that cannot fail, a doc line that lies included), and the "Still `high`" list in the local-hook section below, like the tracked-check one, are ranked as before, wherever they sit.
 
 ## A local hook guards against accidents
 
