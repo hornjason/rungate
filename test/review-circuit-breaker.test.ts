@@ -231,7 +231,7 @@ describe("the tightened detail does not tell a reader to arm auto-merge", () => 
   });
 });
 
-describe("the breaker's decision across the whole reading", () => {
+describe("CRC-F5: the breaker's decision across the whole reading", () => {
   test("circuit breakers tighten approval when revert/incident rates move (the decision, hand-built readings)", () => {
     const rows: Array<[RateTrend, RateTrend, BreakerState, 0 | 1 | 2]> = [
       ["HELD", "HELD", "CLOSED", 0],
