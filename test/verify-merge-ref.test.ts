@@ -1298,11 +1298,11 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     try { rmSync(root, { recursive: true, force: true }); } catch {}
   });
 
-  const asked = (payload: Record<string, unknown>, name: string) => {
+  const asked = (payload: Record<string, unknown>, name: string, cwd = checkout) => {
     const gh = plantGh(join(root, name), { state: "OPEN", headRefName: "rg/planted", headRefOid: head, mergeCommit: null, ...payload });
     const bare = join(root, "hornjason", "rungate.git");
     const r = Bun.spawnSync(["bun", SCRIPT, "--pr", "1", "--remote", bare], {
-      cwd: checkout, env: { ...process.env, PATH: `${gh}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe",
+      cwd, env: { ...process.env, PATH: `${gh}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe",
     });
     return { code: r.exitCode, out: new TextDecoder().decode(r.stdout).trim(), err: new TextDecoder().decode(r.stderr).trim() };
   };
@@ -1324,6 +1324,15 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
   // #5111, CRC-F5: the rule that judges the merge is the base's, whatever tree the gate runs in.
   test("a base whose breaker is stricter than this tree's refuses: the tree the gate runs in cannot loosen it", () => {
     const r = asked({ baseRefName: "strict-base" }, "base-strict");
+    expect(r.err).toContain("BREAKER_OPEN: THE BASE'S RULE: a person must approve");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.out).toBe("");
+  }, 120_000);
+
+  test("run from a subdirectory of the checkout, the base's breaker still decides (the probe is not cwd-relative)", () => {
+    const sub = join(checkout, "lib");
+    mkdirSync(sub, { recursive: true });
+    const r = asked({ baseRefName: "strict-base" }, "base-strict-subdir", sub);
     expect(r.err).toContain("BREAKER_OPEN: THE BASE'S RULE: a person must approve");
     expect(r.code, r.err).toBe(REFUSE_EXIT);
     expect(r.out).toBe("");

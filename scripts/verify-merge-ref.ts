@@ -661,7 +661,12 @@ function breakerFloor(
   let scratch: string | undefined;
   // `ls-tree` exits 0 and prints nothing for an absent path, so "the base has no breaker" and
   // "git failed" are different readings: only the first may take the installed copy.
-  const held = baseRef === undefined ? undefined : run(["git", "ls-tree", "--name-only", baseRef, "lib/approval-floor.ts"], timeoutMs);
+  // The gate may be run from a subdirectory: every path below is the repository's, never the cwd's,
+  // so git is pointed at the top of the checkout (a cwd-relative path read "absent" and the branch's rule decided).
+  const top = baseRef === undefined ? undefined : run(["git", "rev-parse", "--show-toplevel"], timeoutMs);
+  if (top !== undefined && (!top.ok || top.out === "")) return null;
+  const inTop = top === undefined ? [] : ["git", "-C", top.out];
+  const held = baseRef === undefined ? undefined : run([...inTop, "ls-tree", "--full-tree", "--name-only", baseRef, "lib/approval-floor.ts"], timeoutMs);
   if (held !== undefined && !held.ok) return null;
   if (baseRef !== undefined && held !== undefined && held.out !== "") {
     const made = run(["mktemp", "-d"], timeoutMs);
@@ -669,7 +674,7 @@ function breakerFloor(
     scratch = made.out;
     const tar = `${scratch}/base.tar`;
     const extracted =
-      run(["git", "archive", "--format=tar", "-o", tar, baseRef, "lib", "scripts/guardrail-rates.ts"], timeoutMs).ok &&
+      run([...inTop, "archive", "--format=tar", "-o", tar, baseRef, "lib", "scripts/guardrail-rates.ts"], timeoutMs).ok &&
       run(["tar", "-xf", tar, "-C", scratch], timeoutMs).ok;
     if (!extracted) {
       run(["rm", "-rf", scratch], timeoutMs);
@@ -681,7 +686,7 @@ function breakerFloor(
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
     ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
-    ...(scratch !== undefined ? ["--root", process.cwd()] : []),
+    ...(scratch !== undefined ? ["--root", top?.out ?? process.cwd()] : []),
   ], Math.max(timeoutMs, 120_000));
   if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
   if (!r.ok) return null;
