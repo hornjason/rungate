@@ -15,10 +15,11 @@ import { parseCloseTarget } from "../hooks/lib/utils";
 setDefaultTimeout(30_000);
 
 const parse = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, COMMENT_INVOCATION.test(line));
+const D = "$";
 const BUILT = "text built by printf or echo";
 
 const ISSUE_LINE =
-  `today=$(date -u +%F); grep -E '^hornjason/fleetglass#' ~/.rungate/coord/holds | sed -E 's/^(hornjason\\/fleetglass#[0-9]+) .*until: (.*)$/\\1|\\2/' | while IFS='|' read item until; do case "$until" in "date "*) d=\${until#date }; [[ "$d" < "$today" || "$d" == "$today" ]] && echo "MET-DATE $item $until";; "closed "*) t=\${until#closed }; r=\${t%#*}; n=\${t#*#}; s=$(gh issue view $n -R $r --json state --jq .state 2>/dev/null); [ "$s" = CLOSED ] && echo "MET-CLOSED $item $until";; *) echo "OTHER $item $until";; esac; done 2>&1 | head -30`;
+  `today=$(date -u +%F); grep -E '^hornjason/fleetglass#' ~/.rungate/coord/holds | sed -E 's/^(hornjason\\/fleetglass#[0-9]+) .*until: (.*)$/\\1|\\2/' | while IFS='|' read item until; do case "$until" in "date "*) d=${D}{until#date }; [[ "$d" < "$today" || "$d" == "$today" ]] && echo "MET-DATE $item $until";; "closed "*) t=${D}{until#closed }; r=${D}{t%#*}; n=${D}{t#*#}; s=$(gh issue view $n -R $r --json state --jq .state 2>/dev/null); [ "$s" = CLOSED ] && echo "MET-CLOSED $item $until";; *) echo "OTHER $item $until";; esac; done 2>&1 | head -30`;
 
 describe("#5092: < and > inside [[ ]] are comparisons", () => {
   test("1 the line Ops ran reads none", () => {
