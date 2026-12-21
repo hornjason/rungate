@@ -165,10 +165,16 @@ describe("#4278: the breaker's revert window is the base, not the branch HEAD", 
     commit(dir, "The first change (#1)", 45);
     commit(dir, "The second change (#2)", 44);
     commit(dir, "The third change (#3)", 10);
-    if (onBase !== undefined) commit(dir, onBase, 9);
+    // Two reverts either way: one event is inside the breaker's margin (ADR-049 decision 6, #5101).
+    if (onBase !== undefined) {
+      commit(dir, onBase, 9);
+      commit(dir, 'Revert "The second change (#2)" (#6)', 9);
+    }
     git(dir, ["checkout", "-q", "-b", "pr"]);
     commit(dir, "The pull request's change (#5)", 8);
     commit(dir, 'Revert "The pull request\'s change (#5)"', 7);
+    commit(dir, "The pull request's other change (#7)", 6);
+    commit(dir, 'Revert "The pull request\'s other change (#7)"', 5);
     return dir;
   }
   const ask = (dir: string, ...more: string[]) => {
