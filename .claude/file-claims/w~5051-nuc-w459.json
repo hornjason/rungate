@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5051-nuc-w459",
+      "paths": [
+        "scripts/board-ready.ts",
+        "test/board-ready-fanout.test.ts"
+      ],
+      "issue": 5051
+    }
+  ]
+}
