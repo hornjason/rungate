@@ -75,19 +75,14 @@ export function unguardedSteps(guide: string): { guarded: string[]; unguarded: s
   return { guarded, unguarded };
 }
 
-/** The merge-base check a candidate cut on the worker's own `w/` branch runs (#4097). */
-const MERGE_BASE_CHECK = '[ "$(git merge-base HEAD origin/main)" = "$(git rev-parse origin/main)" ]';
-const CANDIDATE_MARKER = "#    A lane worker cutting a candidate cuts no second branch";
-const FINAL_MARKER = "#    A lane worker cutting a final cuts the release branch";
-
-/** Step 2's commented worker form for one cut, from its marker to the next marker or the step's end. */
-export function workerForm(guide: string, which: "candidate" | "final"): string {
+/** The lines of one step that run (not the `#` prose): step 2 must be the one command line (#5076). */
+export function stepCode(guide: string, id: string): string[] {
   const lines = sequenceBlock(guide);
-  const start = lines.findIndex((l) => l.startsWith(which === "candidate" ? CANDIDATE_MARKER : FINAL_MARKER));
-  if (start === -1) throw new Error(`RELEASING.md step 2 has no lane-worker form for a ${which}`);
-  let end = lines.findIndex((l, i) => i > start && (l.startsWith("#    A lane worker cutting") || /^# \d+[a-z]?\./.test(l)));
+  const start = lines.findIndex((l) => l.startsWith(`# ${id}.`));
+  if (start === -1) throw new Error(`RELEASING.md has no step ${id}`);
+  let end = lines.findIndex((l, i) => i > start && /^# \d+[a-z]?\./.test(l));
   if (end === -1) end = lines.length;
-  return lines.slice(start, end).join("\n");
+  return lines.slice(start, end).filter((l) => l.trim() && !l.trimStart().startsWith("#"));
 }
 
 /** The prose paragraph under `## The sequence`, up to its first fenced block, flattened to one line. */
@@ -120,36 +115,28 @@ describe("RELEASING.md: a candidate uses the worker's own w/ branch, a final the
     expect(sentenceWith(body, "final", "BRANCH=rg/release-XYZ", "tag")).not.toBe("");
   });
 
-  test("a candidate's worker form skips the switch and runs the merge-base check after a fetch", () => {
-    const form = workerForm(GUIDE, "candidate");
-    expect(form).not.toContain("git switch");
-    expect(form).toContain(MERGE_BASE_CHECK);
-    expect(form.indexOf("git fetch -q origin")).toBeGreaterThan(-1);
-    expect(form.indexOf("git fetch -q origin")).toBeLessThan(form.indexOf(MERGE_BASE_CHECK));
-    // The worker is on the branch BRANCH names, and the tree installs.
-    expect(form).toContain('[ "$(git branch --show-current)" = "$BRANCH" ]');
-    expect(form).toContain("bun install --frozen-lockfile");
-    // Inside a subshell that stops on the first failure, so the check can refuse; and never the shared checkout.
-    expect(form).toContain("( set -euo pipefail");
-    expect(form).toContain('[ "$(git branch --show-current)" != main ]');
-    expect(form).toContain("--absolute-git-dir");
-    expect(form).toContain("--git-common-dir");
+  // The cut itself (a candidate's level-with-main check, a final's tag base) is run, not read, in
+  // test/release-step.test.ts "step 2: the cut's base is decided in one function" (#5076).
+  test("step 2 is one command with the version and no base typed, and no line of the guide sets CUT_BASE", () => {
+    expect(stepCode(GUIDE, "2")).toEqual(["bun scripts/release-step.ts 2 --version X.Y.Z"]);
+    expect(GUIDE).not.toContain("CUT_BASE");
   });
 
-  test("a final's worker form still cuts BRANCH at the candidate's tag", () => {
-    const form = workerForm(GUIDE, "final");
-    expect(form).toContain("BASE=${CUT_BASE:?step 2 needs CUT_BASE: the last candidate tag, vX.Y.Z-rc.N}");
-    expect(form).toContain('git switch --no-track -c "$BRANCH" "$BASE"');
-    expect(form).not.toContain(MERGE_BASE_CHECK);
+  test("the guard can fail: a guide that types a base for step 2 again is caught", () => {
+    const typed = GUIDE.replace("bun scripts/release-step.ts 2 --version X.Y.Z", 'BASE=origin/main; git worktree add -b "$BRANCH" "$WT" "$BASE"');
+    expect(typed).not.toBe(GUIDE);
+    expect(stepCode(typed, "2")).not.toEqual(["bun scripts/release-step.ts 2 --version X.Y.Z"]);
+    const named = GUIDE.replace("BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; export BRANCH WT", "BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export BRANCH WT CUT_BASE");
+    expect(named).not.toBe(GUIDE);
+    expect(named).toContain("CUT_BASE");
   });
 
-  test("the guard can fail: dropping the merge-base check or restoring the switch is caught", () => {
-    const noCheck = GUIDE.replace(MERGE_BASE_CHECK, "true");
-    expect(noCheck).not.toBe(GUIDE);
-    expect(workerForm(noCheck, "candidate")).not.toContain(MERGE_BASE_CHECK);
-    const switched = GUIDE.replace(MERGE_BASE_CHECK, 'git switch --no-track -c "$BRANCH" "$BASE"');
-    expect(switched).not.toBe(GUIDE);
-    expect(workerForm(switched, "candidate")).toContain("git switch");
+  test("step 2's note states the base rule once: main or the DA entry's commit for a candidate, the newest rc tag for a final", () => {
+    const note = stepText("2").replace(/^#\s*/gm, "").replace(/\s+/g, " ");
+    expect(note.match(/newest `vX\.Y\.Z-rc\.N` tag/g)).toHaveLength(1);
+    expect(sentenceWith(note, "candidate", "origin/main", "--resume")).not.toBe("");
+    expect(sentenceWith(note, "final", "tag", "no `--resume`")).not.toBe("");
+    expect(note).toContain("level with origin/main");
   });
 });
 
@@ -164,18 +151,6 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
     expect(body).not.toMatch(/(WT|BRANCH)=\$\(git/);
   });
 
-  test("step 2 has a lane-worker form that cuts BRANCH on BASE in the worker's own worktree", () => {
-    const body = stepText("2");
-    expect(body).toContain('git switch --no-track -c "$BRANCH" "$BASE"');
-    // Never the worker's own `w/` branch reset to the tag's tree: a final's squash would revert main.
-    expect(body).not.toContain("read-tree");
-    expect(body).toContain('[ "$(git branch --show-current)" != main ]');
-    // A switch carries uncommitted edits onto the release branch, and a branch test cannot tell the shared checkout.
-    expect(body).toContain('[ -z "$(git status --porcelain)" ]');
-    expect(body).toContain("--absolute-git-dir");
-    expect(body).toContain("--git-common-dir");
-  });
-
   test("no command outside the naming step spells rg/release-XYZ or rg-wt-rel-XYZ", () => {
     expect(literalOutsideNaming(GUIDE)).toEqual([]);
   });
@@ -186,7 +161,7 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
     // Steps 4, 4b, 5 and 6 read the pair inside scripts/release-step.ts (#5012), which
     // refuses an unset BRANCH or WT before any git or gh call: test/release-step.test.ts.
     const steps = unguardedSteps(GUIDE);
-    expect(steps.guarded).toEqual(["2", "2b", "3"]);
+    expect(steps.guarded).toEqual(["2b", "3"]);
     expect(steps.unguarded).toEqual([]);
   });
 
@@ -200,7 +175,7 @@ describe("RELEASING.md: BRANCH and WT are set once", () => {
     const bad = GUIDE.replace("bun scripts/release-step.ts 4b --version X.Y.Z", "git push -u origin rg/release-XYZ");
     expect(bad).not.toBe(GUIDE);
     expect(literalOutsideNaming(bad)).toHaveLength(1);
-    const bad2 = GUIDE.replace('cd "$WT"', "cd ~/Projects/rg-wt-rel-XYZ");
+    const bad2 = GUIDE.replace('(cd "${WT:?}" && env -u GH_TOKEN bun test test/stage-ladder.test.ts)', "(cd ~/Projects/rg-wt-rel-XYZ && env -u GH_TOKEN bun test test/stage-ladder.test.ts)");
     expect(bad2).not.toBe(GUIDE);
     expect(literalOutsideNaming(bad2).length).toBeGreaterThan(0);
   });
@@ -362,7 +337,7 @@ describe("step 4 is one command, and its note names what it accepts and refuses 
     if (!/origin\/main/.test(flat) || !/historyRef/.test(flat)) return "step 4 does not say why: a laptop reads origin/main, a release run reads the tree's own history (historyRef)";
     if (!flat.includes(`GITHUB_WORKFLOW="${RELEASE_REHEARSAL_WORKFLOW}"`)) return "step 4 does not say it reads the currency file under the rehearsal's workflow name";
     if (!/post `Blocked:` on the release issue naming the DA session entry, stop before 4b/.test(flat)) return "step 4 does not say what a red rehearsal read means: post `Blocked:` naming the DA session entry, stop before 4b";
-    if (!/CUT_BASE/.test(flat) || !/UNMEASURED, exit 1, no tag/.test(flat)) return "step 4 does not say it refuses (UNMEASURED, exit 1, no tag) and where the cut restarts (CUT_BASE)";
+    if (!/restart at step 2 with `--resume`/.test(flat) || /CUT_BASE/.test(flat) || !/UNMEASURED, exit 1, no tag/.test(flat)) return "step 4 does not say it refuses (UNMEASURED, exit 1, no tag) and where the cut restarts (step 2 with --resume, no CUT_BASE)";
     return "";
   }
 
@@ -440,6 +415,11 @@ describe("step 5 says how a candidate takes main when the merge conflicts in a g
 describe("step 9 merges main into a final's PR after its tag when it reads DIRTY or BEHIND, and step 5 limits the no-merge rule to before the tag (#4614, #5065)", () => {
   const flatten = (s: string) => s.replace(/^#\s?/gm, "").replace(/\s+/g, " ");
   const SRC = readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8");
+  /** `edit` applied to step9 alone: an earlier step spells the same git words (step 2 reads the tags too). */
+  const inStep9 = (src: string, edit: (s: string) => string) => {
+    const at = src.indexOf("export function step9(");
+    return src.slice(0, at) + edit(src.slice(at));
+  };
 
   /** What is wrong with the guide's and the command's treatment of a final merging main after its publish, or "" when it is stated, read first and bounded. */
   function mergeMainViolation(guide: string, src: string): string {
@@ -496,7 +476,7 @@ describe("step 9 merges main into a final's PR after its tag when it reads DIRTY
   });
 
   test("the guard can fail: merging main before reading the tag, or after the pull request, is caught", () => {
-    const early = SRC.replace(`"ls-remote"`, `"ls-tree"`).replace(`  must("git", ["push", "origin", branch], wt, true);`, `  must("git", ["ls-remote"], wt);\n  must("git", ["push", "origin", branch], wt, true);`);
+    const early = inStep9(SRC, (s) => s.replace(`"ls-remote"`, `"ls-tree"`)).replace(`  must("git", ["push", "origin", branch], wt, true);`, `  must("git", ["ls-remote"], wt);\n  must("git", ["push", "origin", branch], wt, true);`);
     expect(early).not.toBe(SRC);
     expect(mergeMainViolation(GUIDE, early)).toBe("step9 does not read the tag before it merges main");
     const late = SRC.replace('"merge", "--no-edit", "origin/main"', '"merge-later"').replace(`  must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"]`, `  sh("git", ["merge", "--no-edit", "origin/main"], wt);\n  must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"]`);
@@ -508,7 +488,7 @@ describe("step 9 merges main into a final's PR after its tag when it reads DIRTY
     const dirty = GUIDE.replace(/DIRTY/g, "CONFLICTED");
     expect(dirty).not.toBe(GUIDE);
     expect(mergeMainViolation(dirty, SRC)).toBe("step 9 does not name DIRTY");
-    const tag = SRC.replace('"ls-remote"', '"ls-tree"');
+    const tag = inStep9(SRC, (s) => s.replace('"ls-remote"', '"ls-tree"'));
     expect(tag).not.toBe(SRC);
     expect(mergeMainViolation(GUIDE, tag)).toBe("step9 does not read the tag on origin");
     const ctx = GUIDE.replace(".protection.required_status_checks.contexts", ".protection");

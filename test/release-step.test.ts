@@ -94,6 +94,8 @@ function fixture(): Fix {
     `#!/bin/bash\necho "git $*" >> "$LOG"\nGIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_SYSTEM=/dev/null exec ${REAL_GIT} "$@"\n`,
     true,
   );
+  // `bun install` is logged and answered here; every other bun call is the real one
+  write(join(bin, "bun"), `#!/bin/bash\nif [ "$1" = install ]; then echo "bun $* (in $PWD)" >> "$LOG"; exit \${INSTALL_EXIT:-0}; fi\nexec ${REAL_BUN} "$@"\n`, true);
   write(
     join(bin, "gh"),
     `#!/bin/bash
@@ -138,7 +140,7 @@ esac
   };
 }
 
-function run(f: Fix, args: string[], env: Record<string, string | undefined> = {}, script = SCRIPT) {
+function run(f: Fix, args: string[], env: Record<string, string | undefined> = {}, script = SCRIPT, cwd = f.root) {
   const base: Record<string, string | undefined> = {
     ...process.env,
     PATH: `${f.bin}:${process.env.PATH}`,
@@ -149,7 +151,7 @@ function run(f: Fix, args: string[], env: Record<string, string | undefined> = {
     RELEASE_STEP_POLL_MS: "0",
   };
   for (const k of ["WAIT_EXIT", "WAIT_STDOUT", "WAIT_STDERR", "READ_EXIT", "GUARD_EXIT", "COMMENT_EXIT", "PIN_EXIT", "PIN_SHA", "MERGE_EXIT"]) delete base[k];
-  const r = Bun.spawnSync([REAL_BUN, script, ...args], { cwd: f.root, env: { ...base, ...env } as Record<string, string> });
+  const r = Bun.spawnSync([REAL_BUN, script, ...args], { cwd, env: { ...base, ...env } as Record<string, string> });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
 
@@ -459,7 +461,7 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     expect(r.code).toBe(1);
     expect(refusal(r)).toContain("test/project-state-currency.test.ts: " + CURRENCY_CASE);
     // the worker cannot fix the DA-owned session date (#4702), so the refusal carries the SHORT instruction too
-    expect(refusal(r)).toContain("CUT_BASE");
+    expect(refusal(r)).toContain("release-step.ts 2 --version X.Y.Z-rc.N --resume");
     expect(refusal(r)).toContain("Blocked:");
   });
 
@@ -490,7 +492,7 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     expect(r.out).toContain(CURRENCY_CASE);
   });
 
-  test("a red rehearsal read is refused with the SHORT text: Blocked, the DA entry, stop before 4b, CUT_BASE", () => {
+  test("a red rehearsal read is refused with the SHORT text: Blocked, the DA entry, stop before 4b, step 2 --resume", () => {
     const f = fixture();
     census(f);
     for (const v of ["7.7.7-rc.0", "7.7.7"]) {
@@ -499,20 +501,20 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
       const flat = refusal(r).replace(/\s+/g, " ");
       expect(flat).toContain("Post `Blocked:` on the release issue naming the DA session entry");
       expect(flat).toContain("stop before 4b");
-      expect(flat).toContain("CUT_BASE");
+      expect(flat).toContain("step 2");
       expect(flat).toContain("project-state.json is DA-owned");
     }
   });
 
-  test("a final's red read keeps its base at the candidate's tag and never names the DA entry's commit as CUT_BASE; a candidate's does", () => {
+  test("a final's red read keeps its base at the candidate's tag and never names the DA entry's commit as its restart; a candidate's does", () => {
     const f = fixture();
     census(f);
     const fin = refusal(run(f, args("7.7.7"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
-    expect(fin).toContain("CUT_BASE=vX.Y.Z-rc.N");
+    expect(fin).toContain("step 2 reads: do not restart it from the DA entry's commit");
     expect(fin).not.toContain("<the entry's merge commit>");
     const cand = refusal(run(f, args("7.7.7-rc.0"), { CUR_READ_RED: "1" })).replace(/\s+/g, " ");
-    expect(cand).toContain("set `CUT_BASE=<the entry's merge commit>`");
-    expect(cand).not.toContain("CUT_BASE=vX.Y.Z-rc.N");
+    expect(cand).toContain("release-step.ts 2 --version X.Y.Z-rc.N --resume <the entry's merge commit>");
+    expect(cand).not.toContain("do not restart it");
   });
 
   test("the rehearsal read runs under the rehearsal's workflow name, never the census's", () => {
@@ -939,6 +941,203 @@ describe("step 9: the release PR merges by hand, in the mode its version names, 
   test("the command never arms auto-merge and takes the mode from the version, never from a flag", () => {
     expect(SRC).not.toMatch(/"--auto"/);
     expect(SRC).toContain('isFinal ? "--squash" : "--merge"');
+  });
+});
+
+describe("step 2: the cut's base is decided in one function, never typed (#5076)", () => {
+  /**
+   * main is A (tagged v1.2.3-rc.9) -> B (tagged v1.2.3-rc.10) -> C (tip), all on origin.
+   * A lane worker's worktree `lane` is a linked worktree on w/2-y at C. A lone cutter runs from `f.wt`, the checkout.
+   */
+  interface Cut extends Fix {
+    A: string;
+    B: string;
+    C: string;
+    lane: string;
+    newWt: string;
+  }
+  function onMain(f: Fix, name: string): string {
+    git(f.wt, "switch", "-q", "main");
+    write(join(f.wt, name), name);
+    git(f.wt, "add", "-A");
+    git(f.wt, "commit", "-q", "-m", name);
+    git(f.wt, "push", "-q", "origin", "main");
+    const sha = git(f.wt, "rev-parse", "HEAD");
+    git(f.wt, "switch", "-q", "w/1-x");
+    return sha;
+  }
+  function cut(): Cut {
+    const f = fixture();
+    const A = git(f.wt, "rev-parse", "main");
+    git(f.wt, "tag", "v1.2.3-rc.9", A);
+    const B = onMain(f, "b.txt");
+    git(f.wt, "tag", "v1.2.3-rc.10", B);
+    const C = onMain(f, "c.txt");
+    git(f.wt, "push", "-q", "origin", "--tags");
+    const lane = join(f.root, "lane");
+    git(f.wt, "worktree", "add", "-q", "-b", "w/2-y", lane, "origin/main");
+    return { ...f, A, B, C, lane, newWt: join(f.root, "rel-wt") };
+  }
+  const loneRun = (c: Cut, args: string[], env: Record<string, string | undefined> = {}) => run(c, ["2", ...args], { BRANCH: "rg/release-x", WT: c.newWt, ...env }, SCRIPT, c.wt);
+  const laneRun = (c: Cut, args: string[], env: Record<string, string | undefined> = {}) => run(c, ["2", ...args], { BRANCH: "rg/release-x", WT: c.lane, ...env });
+  const branches = (c: Cut) => git(c.wt, "branch", "--list", "--format=%(refname:short)").split("\n").sort().join(" ");
+  const installed = (c: Cut) => c.lines().filter((l) => l.startsWith("bun install --frozen-lockfile"));
+
+  describe("a lone cutter: WT is made, off the base the version names", () => {
+    test("a candidate with no --resume is cut at origin/main's tip and installed in WT", () => {
+      const c = cut();
+      const r = loneRun(c, ["--version", "1.2.4-rc.0"]);
+      expect(r.err).toBe("");
+      expect(r.code).toBe(0);
+      expect(git(c.wt, "rev-parse", "rg/release-x")).toBe(c.C);
+      expect(git(c.newWt, "branch", "--show-current")).toBe("rg/release-x");
+      expect(installed(c)).toHaveLength(1);
+      expect(installed(c)[0]).toContain(c.newWt);
+    });
+    test("a candidate with --resume <commit> is cut at that commit, when it is on origin/main", () => {
+      const c = cut();
+      const r = loneRun(c, ["--version", "1.2.4-rc.0", "--resume", c.B]);
+      expect(r.err).toBe("");
+      expect(git(c.wt, "rev-parse", "rg/release-x")).toBe(c.B);
+    });
+    test("a final is cut at the newest candidate tag by N as a number: rc.10, not rc.9", () => {
+      const c = cut();
+      const r = loneRun(c, ["--version", "1.2.3"]);
+      expect(r.err).toBe("");
+      expect(git(c.wt, "rev-parse", "rg/release-x")).toBe(c.B);
+      expect(git(c.wt, "rev-parse", "rg/release-x")).not.toBe(c.A);
+    });
+    test("a CUT_BASE and a BASE left in the environment change nothing", () => {
+      const c = cut();
+      const r = loneRun(c, ["--version", "1.2.4-rc.0"], { CUT_BASE: c.A, BASE: c.A });
+      expect(r.err).toBe("");
+      expect(git(c.wt, "rev-parse", "rg/release-x")).toBe(c.C);
+      const d = cut();
+      loneRun(d, ["--version", "1.2.3"], { CUT_BASE: d.A, BASE: "origin/main" });
+      expect(git(d.wt, "rev-parse", "rg/release-x")).toBe(d.B);
+    });
+  });
+
+  describe("a lane worker: WT is its own linked worktree", () => {
+    test("a candidate with no --resume cuts no branch, and installs when WT is clean, on BRANCH and level with origin/main", () => {
+      const c = cut();
+      git(c.lane, "branch", "-m", "rg/release-x");
+      const before = branches(c);
+      const r = laneRun(c, ["--version", "1.2.4-rc.0"]);
+      expect(r.err).toBe("");
+      expect(r.code).toBe(0);
+      expect(branches(c)).toBe(before);
+      expect(git(c.lane, "rev-parse", "HEAD")).toBe(c.C);
+      expect(c.lines().filter((l) => /^git (switch|checkout)/.test(l))).toEqual([]);
+      expect(installed(c)).toHaveLength(1);
+      expect(installed(c)[0]).toContain(c.lane);
+    });
+    test("a candidate with --resume <commit> switches to a new BRANCH at that commit", () => {
+      const c = cut();
+      const r = laneRun(c, ["--version", "1.2.4-rc.0", "--resume", c.B]);
+      expect(r.err).toBe("");
+      expect(git(c.lane, "branch", "--show-current")).toBe("rg/release-x");
+      expect(git(c.lane, "rev-parse", "HEAD")).toBe(c.B);
+      expect(installed(c)).toHaveLength(1);
+    });
+    test("a final switches to a new BRANCH at the newest candidate tag", () => {
+      const c = cut();
+      const r = laneRun(c, ["--version", "1.2.3"], { CUT_BASE: c.A });
+      expect(r.err).toBe("");
+      expect(git(c.lane, "branch", "--show-current")).toBe("rg/release-x");
+      expect(git(c.lane, "rev-parse", "HEAD")).toBe(c.B);
+      expect(git(c.wt, "rev-parse", "w/2-y")).toBe(c.C);
+      expect(installed(c)).toHaveLength(1);
+    });
+  });
+
+  describe("every refusal reads UNMEASURED, exits 1 and leaves no branch", () => {
+    const refused = (c: Cut, r: { code: number | null; err: string }, why: RegExp) => {
+      expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toMatch(why);
+      expect(r.code).toBe(1);
+      expect(branches(c)).not.toContain("rg/release-x");
+      expect(installed(c)).toEqual([]);
+    };
+    test("a --resume commit that is not on origin/main", () => {
+      const c = cut();
+      git(c.wt, "switch", "-q", "-c", "side", "origin/main");
+      write(join(c.wt, "side.txt"), "s");
+      git(c.wt, "add", "-A");
+      git(c.wt, "commit", "-q", "-m", "side");
+      const side = git(c.wt, "rev-parse", "HEAD");
+      git(c.wt, "switch", "-q", "w/1-x");
+      refused(c, loneRun(c, ["--version", "1.2.4-rc.0", "--resume", side]), /ancestor of origin\/main/);
+      expect(existsSync(c.newWt)).toBe(false);
+      refused(c, laneRun(c, ["--version", "1.2.4-rc.0", "--resume", side]), /ancestor of origin\/main/);
+    });
+    test("--resume on a final", () => {
+      const c = cut();
+      refused(c, loneRun(c, ["--version", "1.2.3", "--resume", c.B]), /--resume/);
+      expect(existsSync(c.newWt)).toBe(false);
+      refused(c, laneRun(c, ["--version", "1.2.3", "--resume", c.B]), /--resume/);
+    });
+    test("a final with no candidate tag", () => {
+      const c = cut();
+      refused(c, loneRun(c, ["--version", "4.5.6"]), /no .*rc.* tag/);
+      expect(existsSync(c.newWt)).toBe(false);
+      refused(c, laneRun(c, ["--version", "4.5.6"]), /no .*rc.* tag/);
+    });
+    test("a malformed --resume", () => {
+      const c = cut();
+      refused(c, loneRun(c, ["--version", "1.2.4-rc.0", "--resume", "--detach"]), /--resume/);
+      refused(c, loneRun(c, ["--version", "1.2.4-rc.0", "--resume", "deadbeefdeadbeef"]), /--resume/);
+    });
+    test("a lane worker's candidate whose branch is behind origin/main", () => {
+      const c = cut();
+      git(c.lane, "branch", "-m", "rg/release-x");
+      onMain(c, "d.txt");
+      const r = laneRun(c, ["--version", "1.2.4-rc.0"]);
+      expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toMatch(/behind origin\/main|level with origin\/main/);
+      expect(r.code).toBe(1);
+      expect(installed(c)).toEqual([]);
+    });
+    test("a lane worker's candidate that is not on BRANCH", () => {
+      const c = cut(); // the lane is on w/2-y, BRANCH is rg/release-x
+      const r = laneRun(c, ["--version", "1.2.4-rc.0"]);
+      expect(r.err).toMatch(/UNMEASURED:.*BRANCH/);
+      expect(r.code).toBe(1);
+    });
+    test("a dirty worktree, for a candidate, a resumed candidate and a final", () => {
+      const c = cut();
+      git(c.lane, "branch", "-m", "rg/release-x");
+      write(join(c.lane, "scratch.txt"), "edits");
+      const r = laneRun(c, ["--version", "1.2.4-rc.0"]); // on BRANCH itself, so `refused`'s no-new-branch read would see it
+      expect(r.err).toMatch(/UNMEASURED:.*(clean|uncommitted)/);
+      expect(r.code).toBe(1);
+      expect(installed(c)).toEqual([]);
+      git(c.lane, "branch", "-m", "w/2-y");
+      refused(c, laneRun(c, ["--version", "1.2.4-rc.0", "--resume", c.B]), /clean|uncommitted/);
+      refused(c, laneRun(c, ["--version", "1.2.3"]), /clean|uncommitted/);
+    });
+    test("a WT that is the shared checkout, not a linked worktree", () => {
+      const c = cut();
+      refused(c, run(c, ["2", "--version", "1.2.3"], { BRANCH: "rg/release-x", WT: c.wt }), /linked worktree/);
+    });
+    test("a BRANCH that already exists", () => {
+      const c = cut();
+      refused(c, loneRun(c, ["--version", "1.2.4-rc.0"], { BRANCH: "w/1-x" }), /already exists/);
+      expect(existsSync(c.newWt)).toBe(false);
+      expect(branches(c)).toContain("w/1-x");
+    });
+    test("a failed install ends the step with its own words", () => {
+      const c = cut();
+      const r = loneRun(c, ["--version", "1.2.4-rc.0"], { INSTALL_EXIT: "1" });
+      expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toContain("bun install");
+      expect(r.code).toBe(1);
+    });
+  });
+
+  test("the base rule is one exported function the other steps do not restate", () => {
+    expect(SRC).toMatch(/export function cutBase\(/);
+    expect(SRC).not.toMatch(/process\.env\.(CUT_BASE|BASE)|env\.(CUT_BASE|BASE)\b/);
   });
 });
 
