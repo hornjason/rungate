@@ -72,10 +72,18 @@ export const BUN_GROUP_PACKAGES: readonly string[] = ["bun", "oven/bun", "docker
  * its whole CI once per merge. With one open, one is rebased and the next
  * opens when it merges. Set per rule (Renovate's `packageRules` and
  * `lockFileMaintenance` both take `prConcurrentLimit`), not at the top level,
- * so the rungate pin, majors and non-merging updates are not held back. The
- * limit gates opening a branch, never updating one already open. `rebaseWhen`
- * stays unset: `never` or `conflicted` strands an automerge branch behind a
- * strict base forever.
+ * so the rungate pin, majors and non-merging updates are not themselves held
+ * back from opening. The limit gates opening a branch, never updating one
+ * already open. `rebaseWhen` stays unset: `never` or `conflicted` strands an
+ * automerge branch behind a strict base forever.
+ *
+ * Two costs, read from Renovate's source (lib/workers/global/limits.ts,
+ * lib/workers/repository/process/limits.ts) on 2026-12-21: the count a
+ * limit is compared with is every open Renovate pull request in the
+ * repository, not only the rule's own, so an open rungate pin or an open
+ * non-merging update holds the automerging groups back until it merges; and
+ * a group held back opens only inside its schedule, so one that waits past
+ * the Monday window opens the following Monday.
  */
 export const AUTOMERGE_PR_CONCURRENT_LIMIT = 1;
 

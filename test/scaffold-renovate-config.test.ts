@@ -185,6 +185,7 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
 
   test("#5093: every automerging group and the lock-file refresh is limited to one open pull request, so a base move rebases one Renovate branch, not all of them", () => {
     // Renovate rebases every open branch behind its base (rebaseWhen "auto") while automerge is on; only one can merge per base move.
+    expect(text).not.toBeNull(); // the scaffold wrote the file, so the reads below are not of the empty fallback
     for (const type of ["patch", "minor"] as const) {
       expect(effective(config, npm("lodash", type)).prConcurrentLimit).toBe(1);
       expect(effective(config, npm("bun-types", type)).prConcurrentLimit).toBe(1);
