@@ -1685,6 +1685,14 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
     expect(readHeading(["####### Decomposition"], 0)).toBeNull();
   });
 
+  // Round 1: a plan-shaped header with a one-cell `---` under it is no GFM table, and readHeading reads it as a setext
+  // heading; the plan-shape check runs first, so the gate refuses it instead of skipping it as a heading.
+  test("#5064: a plan-shaped header line over a one-cell --- is refused, not skipped as a setext heading", () => {
+    const adr = [...FM, "## Decomposition", "", "Criterion | Outcome | Files", "---", ""].join("\n");
+    expect(unreadablePlanHeader(adr)).toBe("Criterion | Outcome | Files");
+    expect(declaresADecomposition(adr)).toBe(true);
+  });
+
   test("#5064: the shape table holds a shape each reader reads and one it does not (it can tell the two apart)", () => {
     const over = (heading: string[]) => ({
       declares: declaresADecomposition([...FM, ...heading, "", "Prose.", ""].join("\n")),

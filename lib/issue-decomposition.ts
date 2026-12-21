@@ -1516,7 +1516,7 @@ export function unreadablePlanHeader(text: string): string | null {
     const line = lines[i]!;
     if (roles[i] !== "prose" || i <= fmEnd) continue;
     // A quoted heading is still the author's heading: `readHeading` reads every shape, quote strip included.
-    const heading = readHeading(lines, i);
+    const heading = planShaped(line) ? null : readHeading(lines, i); // a plan-shaped header is a plan line, never a setext heading over a one-cell ---
     if (heading) {
       const bold = heading.level === 7; // a bold-only line has no level of its own
       // A level-1 heading is the document title (#4985), unless it IS the section: only the word
