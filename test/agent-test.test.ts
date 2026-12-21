@@ -16,7 +16,7 @@
  *   CONTROL  a test file the diff deleted is not named.
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, utimesSync, writeFileSync } from "fs";
 import { readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -1472,6 +1472,37 @@ describe("#5099: agent-test takes an exclusive per-worktree lock before it spawn
     // The mutant (REFUSED = 0) exits 0 on the same state, so the 2 above is the refusal and not an earlier failure.
     const mut = go(mutantScript());
     expect(mut.code, mut.text).toBe(0);
+  }, 60_000);
+
+  test("a worktree and a linked worktree of one repository overlap: each has its own git dir", async () => {
+    const shared = mkdtempSync(join(tmpdir(), "rg-agent-test-marker-"));
+    dirs.push(shared);
+    const gated = (me: string, other: string) =>
+      `import { test, expect } from "bun:test";\nimport { existsSync, writeFileSync } from "fs";\n` +
+      `test("overlap", () => { writeFileSync(${JSON.stringify(join(shared, me))}, "");\n` +
+      `  for (let i = 0; i < 160 && !existsSync(${JSON.stringify(join(shared, other))}); i++) Bun.sleepSync(50);\n` +
+      `  expect(existsSync(${JSON.stringify(join(shared, other))})).toBe(true); }, 20000);\n`;
+    const main = fixture();
+    const linked = join(shared, "linked");
+    git(main, "worktree", "add", "-q", "-b", "side", linked);
+    writeFileSync(join(main, "a.test.ts"), gated("m-main", "m-linked"));
+    writeFileSync(join(linked, "a.test.ts"), gated("m-linked", "m-main"));
+    const [r1, r2] = await Promise.all([finish(spawnRun(main, join(main, "l.log"))), finish(spawnRun(linked, join(linked, "l.log")))]);
+    expect(r1.code, r1.out.join("\n")).toBe(0);
+    expect(r2.code, r2.out.join("\n")).toBe(0);
+  }, 60_000);
+
+  test("a lock file with no readable pid is taken over once it is old, and not before", async () => {
+    const dir = fixture();
+    writeFileSync(join(dir, "a.test.ts"), PASS("alpha"));
+    writeFileSync(lockPath(dir), "garbage\n");
+    const fresh = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "l.log"), "--no-wait", "--text-dependents", join(import.meta.dir, "..", "scripts", "text-dependents.ts"), "--regex-backtracking", join(import.meta.dir, "..", "scripts", "regex-backtracking.ts")], { stdout: "pipe", stderr: "pipe" });
+    expect(fresh.exitCode, "a just-written unreadable lock is a writer mid-write: held").toBe(2);
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(lockPath(dir), old, old);
+    const r = await finish(spawnRun(dir, join(dir, "l.log")));
+    expect(r.code, r.out.join("\n")).toBe(0);
+    expect(existsSync(lockPath(dir))).toBe(false);
   }, 60_000);
 
   test("the lock is released when the suite fails", async () => {

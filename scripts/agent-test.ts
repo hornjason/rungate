@@ -80,7 +80,7 @@
  * only because the test rewrites that import to an absolute path (`carried()`
  * in test/agent-test.test.ts; checks-must-be-able-to-fail.md).
  */
-import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } from "fs";
+import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
@@ -465,35 +465,59 @@ const holderOf = (lock: string): number | undefined => {
 };
 const sleepMs = (ms: number) => new Promise<void>(r => setTimeout(r, ms));
 
+/** A lock file no one can read a pid from: held for this long it is treated as dead (a writer is never this slow). */
+const UNREADABLE_LOCK_MS = 10_000;
+const pause = (ms: number) => Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+/** Whose lock this is: a live pid, a dead pid, or `gone` (no file). An unreadable one is live until it has sat for UNREADABLE_LOCK_MS. */
+function readHolder(lock: string): { gone: true } | { gone?: false; pid: number | undefined; dead: boolean } {
+  let age: number;
+  try {
+    age = Date.now() - statSync(lock).mtimeMs;
+  } catch {
+    return { gone: true };
+  }
+  const pid = holderOf(lock);
+  return { pid, dead: pid === undefined ? age > UNREADABLE_LOCK_MS : !alive(pid) };
+}
+
 /**
  * Take the lock (a file holding our pid) or say who holds it. The file is made whole under a private name and
  * hard-linked into place, so a reader never sees it half written; the link fails when the lock exists. A lock whose
- * pid is dead is moved aside (atomic rename) and taken over. Returns the live holder's pid when it cannot be taken.
+ * pid is dead is taken over under a second lock (`<lock>.takeover`, made the same way), so two takers never both
+ * remove "the dead one" and one of them a live lock the other just made. Returns the holder's pid when it cannot be taken.
  */
 export function tryTakeLock(lock: string): { taken: true } | { taken: false; holder: number | undefined } {
   const mine = `${lock}.${process.pid}.tmp`;
+  const mutex = `${lock}.takeover`;
   writeFileSync(mine, `${process.pid}\n`);
+  const link = (to: string) => {
+    try {
+      linkSync(mine, to);
+      return true;
+    } catch (e) {
+      if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+      return false;
+    }
+  };
   try {
-    for (let attempt = 0; attempt < 5; attempt++) {
+    for (let attempt = 0; attempt < 40; attempt++) {
+      if (link(lock)) return { taken: true };
+      const h = readHolder(lock);
+      if (h.gone) continue; // released between the link and the read: try the link again
+      if (!h.dead) return { taken: false, holder: h.pid };
+      if (!link(mutex)) {
+        const m = readHolder(mutex);
+        if (!m.gone && m.dead) rmSync(mutex, { force: true }); // a taker that died mid-takeover
+        else pause(25); // another live taker is at it
+        continue;
+      }
       try {
-        linkSync(mine, lock);
-        return { taken: true };
-      } catch (e) {
-        if ((e as NodeJS.ErrnoException).code !== "EEXIST") throw e;
+        // Under the takeover lock nobody else removes a lock: look again, and remove it only if it is still dead.
+        const again = readHolder(lock);
+        if (again.gone || again.dead) rmSync(lock, { force: true });
+      } finally {
+        rmSync(mutex, { force: true });
       }
-      const holder = holderOf(lock);
-      if (holder === undefined || alive(holder)) return { taken: false, holder };
-      // Dead holder: move its lock aside, and put it back if what moved was not the dead holder's.
-      const aside = `${lock}.${process.pid}.stale`;
-      try {
-        renameSync(lock, aside);
-      } catch {
-        continue; // another taker moved it first: try the link again
-      }
-      if (holderOf(aside) !== holder) {
-        try { linkSync(aside, lock); } catch { /* a newer lock is there: it stays */ }
-      }
-      rmSync(aside, { force: true });
     }
     return { taken: false, holder: holderOf(lock) };
   } finally {
