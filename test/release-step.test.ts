@@ -82,6 +82,7 @@ function fixture(): Fix {
   write(join(wt, "scripts/release-wait.ts"), STUB("wait", "WAIT_EXIT", `if (process.env.WAIT_STDOUT) console.log(process.env.WAIT_STDOUT);\nif (process.env.WAIT_STDERR) console.error(process.env.WAIT_STDERR);\n`));
   write(join(wt, "scripts/release-rehearsal-read.ts"), STUB("read", "READ_EXIT"));
   write(join(wt, "scripts/release-guard.ts"), STUB("guard", "GUARD_EXIT"));
+  write(join(wt, "scripts/verify-merge-ref.ts"), STUB("pin", "PIN_EXIT", `if (process.argv.includes("--by-hand")) console.log(process.env.PIN_SHA ?? "");\n`));
   git(wt, "add", "-A");
   git(wt, "commit", "-q", "-m", "base");
   git(wt, "remote", "add", "origin", origin);
@@ -99,6 +100,14 @@ function fixture(): Fix {
 echo "gh $*" >> "$LOG"
 case "$1 $2" in
   "workflow run") touch "$FIX/dispatched"; exit 0;;
+  "pr view") [ -f "$FIX/pr.json" ] && cat "$FIX/pr.json" || exit 1; exit 0;;
+  "pr merge") exit \${MERGE_EXIT:-0};;
+  "api user") echo "worker-bot"; exit 0;;
+  "api graphql")
+    case "$*" in
+      *resolveReviewThread*) exit 0;;
+      *) [ -f "$FIX/threads.json" ] && cat "$FIX/threads.json" || exit 1; exit 0;;
+    esac;;
   "issue comment") exit \${COMMENT_EXIT:-0};;
   "issue view") [ -f "$FIX/issue.json" ] && cat "$FIX/issue.json" || exit 1; exit 0;;
   "pr create")
@@ -139,7 +148,7 @@ function run(f: Fix, args: string[], env: Record<string, string | undefined> = {
     WT: f.wt,
     RELEASE_STEP_POLL_MS: "0",
   };
-  for (const k of ["WAIT_EXIT", "WAIT_STDOUT", "WAIT_STDERR", "READ_EXIT", "GUARD_EXIT", "COMMENT_EXIT"]) delete base[k];
+  for (const k of ["WAIT_EXIT", "WAIT_STDOUT", "WAIT_STDERR", "READ_EXIT", "GUARD_EXIT", "COMMENT_EXIT", "PIN_EXIT", "PIN_SHA", "MERGE_EXIT"]) delete base[k];
   const r = Bun.spawnSync([REAL_BUN, script, ...args], { cwd: f.root, env: { ...base, ...env } as Record<string, string> });
   return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
 }
@@ -741,6 +750,198 @@ describe("step 8: the release PR body is written here and read by the closing-re
   });
 });
 
+describe("step 9: the release PR merges by hand, in the mode its version names, after every stop (#5065)", () => {
+  const TITLE = (v: string) => `chore(release): ${v} — the review fixes`;
+  const OK = [{ name: "test", conclusion: "SUCCESS", status: "COMPLETED" }, { name: "ai-review", conclusion: "SUCCESS", status: "COMPLETED" }];
+  const thread = (id: string, authors: string[], isResolved = false) => ({ id, isResolved, comments: { nodes: authors.map((login) => ({ author: { login } })) } });
+
+  /** A fixture whose pull request reads as `over` says, with threads on it and the tag v<version> on origin when `tagged`. */
+  function nine(version: string, over: Record<string, unknown> = {}, threads: unknown[] = [], tagged = true) {
+    const f = fixture();
+    write(join(f.wt, "bump.txt"), version + "\n");
+    git(f.wt, "add", "-A");
+    git(f.wt, "commit", "-q", "-m", "release bump");
+    const pr = { title: TITLE(version), state: "OPEN", headRefOid: f.head(), mergeStateStatus: "CLEAN", statusCheckRollup: OK, ...over };
+    writeFileSync(join(f.fix, "pr.json"), JSON.stringify(pr));
+    writeFileSync(join(f.fix, "threads.json"), JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false }, nodes: threads } } } } }));
+    if (tagged) {
+      git(f.wt, "tag", "-a", `v${version}`, "-m", "t");
+      git(f.wt, "push", "-q", "origin", `v${version}`);
+    }
+    return f;
+  }
+  const args = (v: string) => ["9", "--version", v, "--pr", "12"];
+  const calls = (f: Fix, re: RegExp) => f.lines().filter((l) => re.test(l));
+  const merges = (f: Fix) => calls(f, /^gh pr merge /);
+  const resolved = (f: Fix) => calls(f, /^gh api graphql .*resolveReviewThread/);
+  /** main moves on origin, then the branch is checked out again */
+  function moveMain(f: Fix, file: string, text: string) {
+    git(f.wt, "switch", "-q", "main");
+    write(join(f.wt, file), text);
+    git(f.wt, "add", "-A");
+    git(f.wt, "commit", "-q", "-m", `main moves ${file}`);
+    git(f.wt, "push", "-q", "origin", "main");
+    git(f.wt, "switch", "-q", "w/1-x");
+  }
+
+  test("a candidate, CLEAN, test SUCCESS, one answered thread: the thread is resolved, --merge on the by-hand head, --after-merge, exit 0", () => {
+    const f = nine("7.7.7-rc.0", {}, [thread("T1", ["reviewer-bot", "worker-bot"])]);
+    const r = run(f, args("7.7.7-rc.0"), { PIN_SHA: "abc123" });
+    expect(r.err).toBe("");
+    expect(r.code).toBe(0);
+    expect(resolved(f)).toHaveLength(1);
+    expect(resolved(f)[0]).toContain("id=T1");
+    expect(merges(f)).toEqual(["gh pr merge 12 -R hornjason/rungate --merge --match-head-commit abc123"]);
+    const all = f.lines();
+    expect(all.indexOf("pin --pr 12 --by-hand")).toBeGreaterThan(-1);
+    expect(all.indexOf("pin --pr 12 --by-hand")).toBeLessThan(all.indexOf(merges(f)[0]));
+    expect(all.indexOf(merges(f)[0])).toBeLessThan(all.indexOf("pin --pr 12 --after-merge"));
+    expect(all.indexOf(resolved(f)[0])).toBeLessThan(all.indexOf(merges(f)[0]));
+    expect(all.join("\n")).not.toContain("--auto");
+  });
+
+  test("a final merges with --squash", () => {
+    const f = nine("7.7.7");
+    const r = run(f, args("7.7.7"), { PIN_SHA: "def456" });
+    expect(r.err).toBe("");
+    expect(merges(f)).toEqual(["gh pr merge 12 -R hornjason/rungate --squash --match-head-commit def456"]);
+    expect(calls(f, /--after-merge/)).toHaveLength(1);
+  });
+
+  test("an open thread with no worker reply is refused and named, the answered one is resolved, and no gh pr merge follows", () => {
+    const f = nine("7.7.7-rc.0", {}, [thread("T1", ["reviewer-bot", "worker-bot"]), thread("T2", ["reviewer-bot"]), thread("T3", ["reviewer-bot", "someone-else"]), thread("T4", ["reviewer-bot"], true)]);
+    const r = run(f, args("7.7.7-rc.0"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("UNANSWERED");
+    expect(r.err).toContain("T2");
+    expect(r.err).toContain("T3");
+    expect(r.err).not.toContain("T4");
+    expect(resolved(f)).toHaveLength(1);
+    expect(merges(f)).toEqual([]);
+    expect(calls(f, /^pin /)).toEqual([]);
+  });
+
+  for (const [name, rollup] of [
+    ["pending", [{ name: "test", status: "IN_PROGRESS", conclusion: "" }]],
+    ["failed", [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }]],
+    ["absent", [{ name: "ai-review", status: "COMPLETED", conclusion: "SUCCESS" }]],
+  ] as const) {
+    test(`test ${name}: refused before any thread or merge call`, () => {
+      const f = nine("7.7.7-rc.0", { statusCheckRollup: rollup }, [thread("T1", ["a", "worker-bot"])]);
+      const r = run(f, args("7.7.7-rc.0"), { PIN_SHA: "abc123" });
+      expect(r.code).toBe(1);
+      expect(r.err).toContain("UNMEASURED:");
+      expect(r.err).toContain("wait for it");
+      expect(calls(f, /^gh api /)).toEqual([]);
+      expect(merges(f)).toEqual([]);
+      expect(calls(f, /^pin /)).toEqual([]);
+    });
+  }
+
+  test("BEHIND with the tag on origin: main is merged in and pushed, exit 1, no gh pr merge", () => {
+    const f = nine("7.7.7", { mergeStateStatus: "BEHIND" });
+    moveMain(f, "other.txt", "main moved\n");
+    const before = f.head();
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("origin/main is merged into w/1-x");
+    expect(f.head()).not.toBe(before);
+    expect(git(f.wt, "ls-remote", "origin", "refs/heads/w/1-x").split(/\s/)[0]).toBe(f.head());
+    expect(git(f.wt, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3); // a merge commit, never a rebase
+    expect(r.err).toContain(f.head());
+    expect(merges(f)).toEqual([]);
+    expect(calls(f, /^gh api /)).toEqual([]);
+  });
+
+  test("BEHIND with no tag on origin: refused, nothing merged, nothing pushed", () => {
+    const f = nine("7.7.7", { mergeStateStatus: "BEHIND" }, [], false);
+    moveMain(f, "other.txt", "main moved\n");
+    const before = f.head();
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("v7.7.7 is not on origin");
+    expect(f.head()).toBe(before);
+    expect(calls(f, /^git merge /)).toEqual([]);
+    expect(calls(f, /^git push /)).toEqual([]);
+    expect(merges(f)).toEqual([]);
+  });
+
+  test("DIRTY whose merge of main conflicts: aborted, the file named with the SUCCESS.md rule, nothing pushed", () => {
+    const f = fixture();
+    write(join(f.wt, "SUCCESS.md"), "standing: base\n");
+    git(f.wt, "add", "-A");
+    git(f.wt, "commit", "-q", "-m", "standing line");
+    git(f.wt, "push", "-q", "origin", "HEAD:main");
+    git(f.wt, "branch", "-f", "main", "HEAD");
+    write(join(f.wt, "SUCCESS.md"), "standing: the final\n");
+    git(f.wt, "commit", "-q", "-am", "final standing line");
+    writeFileSync(join(f.fix, "pr.json"), JSON.stringify({ title: TITLE("7.7.7"), state: "OPEN", headRefOid: f.head(), mergeStateStatus: "DIRTY", statusCheckRollup: OK }));
+    git(f.wt, "tag", "-a", "v7.7.7", "-m", "t");
+    git(f.wt, "push", "-q", "origin", "v7.7.7");
+    const branchHead = f.head();
+    git(f.wt, "push", "-q", "origin", "HEAD:refs/heads/w/1-x");
+    git(f.wt, "switch", "-q", "main");
+    write(join(f.wt, "SUCCESS.md"), "standing: main\n");
+    git(f.wt, "commit", "-q", "-am", "main standing line");
+    git(f.wt, "push", "-q", "origin", "main");
+    git(f.wt, "switch", "-q", "w/1-x");
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("conflicts in SUCCESS.md");
+    expect(r.err).toContain("keep the final's standing line and main's text everywhere else");
+    expect(f.head()).toBe(branchHead);
+    expect(git(f.wt, "status", "--porcelain")).toBe("");
+    expect(git(f.wt, "ls-remote", "origin", "refs/heads/w/1-x").split(/\s/)[0]).toBe(branchHead);
+    expect(calls(f, /^git merge --abort/)).toHaveLength(1);
+    expect(merges(f)).toEqual([]);
+  });
+
+  test("a title for another version: refused, and only the read of the pull request was called", () => {
+    const f = nine("7.7.7-rc.0", { title: TITLE("7.7.8") }, [thread("T1", ["a", "worker-bot"])]);
+    const r = run(f, args("7.7.7-rc.0"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("not this release's");
+    expect(f.lines().filter((l) => !l.startsWith("gh pr view "))).toEqual([]);
+  });
+
+  test("a title for a longer version of the same numbers (7.7.7 against 7.7.7-rc.0) is another release's too", () => {
+    const f = nine("7.7.7", { title: TITLE("7.7.7-rc.0") });
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("not this release's");
+    expect(merges(f)).toEqual([]);
+  });
+
+  test("a missing or malformed --pr is refused before any git or gh call", () => {
+    for (const a of [["9", "--version", "7.7.7"], ["9", "--version", "7.7.7", "--pr", "x"]]) {
+      const f = fixture();
+      const r = run(f, a);
+      expect(r.err).toContain("--pr N");
+      expect(r.code).toBe(1);
+      expect(f.lines()).toEqual([]);
+    }
+  });
+
+  test("a pull request that is not OPEN, or whose pin fails, merges nothing", () => {
+    const f = nine("7.7.7", { state: "MERGED" });
+    const m = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(m.code).toBe(1);
+    expect(m.err).toContain("is MERGED, not OPEN");
+    expect(merges(f)).toEqual([]);
+    const g = nine("7.7.7");
+    const r = run(g, args("7.7.7"), { PIN_EXIT: "1", PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("--by-hand` exited 1");
+    expect(calls(g, /^pin /)).toHaveLength(1);
+    expect(merges(g)).toEqual([]);
+  });
+
+  test("the command never arms auto-merge and takes the mode from the version, never from a flag", () => {
+    expect(SRC).not.toMatch(/"--auto"/);
+    expect(SRC).toContain('isFinal ? "--squash" : "--merge"');
+  });
+});
+
 describe("the script's refusals are one constant", () => {
   test("REFUSE_EXIT is declared once, nothing imports a sibling, and a mutant with it 0 stops refusing", () => {
     expect(SRC.match(/export const REFUSE_EXIT = /g)).toHaveLength(1);
@@ -754,7 +955,7 @@ describe("the script's refusals are one constant", () => {
   });
 });
 
-describe("RELEASING.md steps 4, 4b, 5, 6 and 8 name the command, not an inline block (#5012, #5045)", () => {
+describe("RELEASING.md steps 4, 4b, 5, 6, 8 and 9 name the command, not an inline block (#5012, #5045)", () => {
   const seq = [...GUIDE.matchAll(/```bash\n([\s\S]*?)\n```/g)].map((m) => m[1]).find((b) => b.startsWith("# 0. File the release issue")) as string;
   const step = (id: string): string => {
     const lines = seq.split("\n");
@@ -770,10 +971,11 @@ describe("RELEASING.md steps 4, 4b, 5, 6 and 8 name the command, not an inline b
     expect(code(step("4b"))).toEqual(["bun scripts/release-step.ts 4b --version X.Y.Z"]);
     expect(code(step("5"))).toEqual(["bun scripts/release-step.ts 5 --version X.Y.Z --issue <step-0 issue>"]);
     expect(code(step("6"))).toEqual(["bun scripts/release-step.ts 6 --version X.Y.Z --issue <step-0 issue>"]);
+    expect(code(step("9"))).toEqual(["bun scripts/release-step.ts 9 --version X.Y.Z --pr <release PR>"]);
   });
 
   test("no step keeps a subshell of its own", () => {
-    for (const id of ["4", "4b", "5", "6"]) expect(step(id)).not.toContain("set -euo pipefail");
+    for (const id of ["4", "4b", "5", "6", "9"]) expect(step(id)).not.toContain("set -euo pipefail");
   });
 
   test("the guide never calls gh run watch, and the script waits through release-wait --wait-only", () => {
