@@ -793,9 +793,7 @@ const UNCLAIMED_RATCHET = 150;
 // 268 -> 269 (#3143): CRC-M10 ticked by `sync-sc-status --only CRC-M10` — a recorded guardrail-rates reading
 // (both windows, four counts, verdict) that no registered pattern expresses;
 // test/crc-m10-guardrail-reading.test.ts names it.
-// 269 -> 270 (#3337, 2026-12-21): CRC-M4 ticked by `sync-sc-status --only CRC-M4` — the reviewer's files, a daily run over a changed reviewer, and its resolving to drift mode, which no registered pattern expresses;
-// the `CRC-M4:` describe in test/incident-drive.test.ts names it.
-const CLAIMED_UNBINDABLE = 270;
+const CLAIMED_UNBINDABLE = 269;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

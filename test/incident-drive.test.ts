@@ -709,7 +709,7 @@ const scoreOver = (rows: IncidentCase[], findings: string, reviewer = "rev-x") =
     ...RELOADED,
   });
 
-describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescored against the whole set", () => {
+describe("reviewer rescoring: any change to the reviewer's prompts, tools or model is rescored against the whole set", () => {
   const rows = () => [row(), row2()];
 
   /** A history whose tip changes the parent's model, tools and prompt, and the scheduled run over it. */
@@ -817,10 +817,8 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
     expect(compareToBaseline(worse, baseline, "drift").verdict).toBe("DRIFT");
     // An unmeasured daily reading is never HELD.
     expect(compareToBaseline({ ...now, reading: "UNMEASURED" as const, score: null }, baseline, "drift").verdict).toBe("UNMEASURED");
-    // The committed baseline parses, and scores 0, which no reading can fall below:
-    // DRIFT is out of reach until a baseline above 0 is committed.
+    // The committed baseline parses. (Its score is not pinned: re-taking it above 0 is what makes DRIFT reachable.)
     const committed = parseBaseline(readFileSync(join(REPO, "evals/incident-cases/baseline.json"), "utf-8"));
     expect("problems" in committed).toBe(false);
-    expect((committed as { score: number }).score).toBe(0);
   });
 });
