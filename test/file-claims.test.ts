@@ -1746,12 +1746,12 @@ process.stdout.write(JSON.stringify(owners.map(o => ({ headRefName: o, headRefOi
     }
   });
 
-  test("the five named are the oldest: the lowest-numbered issues", () => {
-    const { root, run, owners } = setup([21, 22, 23, 24, 25, 26]);
+  test("the five named are the oldest: the lowest issue numbers, not the first file names", () => {
+    const { root, run, owners } = setup([9, 10, 100, 11, 12, 13]);
     try {
       const r = run({ GH_STUB_OWNERS: owners.join(",") }, "--claim", "lib/new.ts", "--owner", "w/99-new");
-      for (const n of [21, 22, 23, 24, 25]) expect(r.stdout).toContain(`(#${n})`);
-      expect(r.stdout).not.toContain("(#26)");
+      for (const n of [9, 10, 11, 12, 13]) expect(r.stdout).toContain(`(#${n})`);
+      expect(r.stdout).not.toContain("(#100)");
     } finally {
       rmSync(root, { recursive: true, force: true });
     }
