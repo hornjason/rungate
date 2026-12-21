@@ -100,7 +100,7 @@ describe("RELEASING.md: candidate first, final after the soak (ADR-036)", () => 
   test("step 4's currency paragraph names the DA entry's merge commit as the resumed cut's BASE (#4999)", () => {
     // #5045: the instruction moved into the command's refusal text (scripts/release-step.ts SHORT_TEXT); the guide points at it.
     const step4 = flat(GUIDE.slice(GUIDE.indexOf("# 4. Census"), GUIDE.indexOf("# 4b.")));
-    expect(step4).toContain("post `Blocked:` on the release issue naming the DA session entry, stop before 4b, and restart at step 2 with `CUT_BASE` set to that entry's merge commit");
+    expect(step4).toContain("post `Blocked:` on the release issue naming the DA session entry, stop before 4b, and (a candidate only) restart at step 2 with `CUT_BASE` set to that entry's merge commit; a final keeps `CUT_BASE=vX.Y.Z-rc.N` and asks the helm");
     const src = flat(readFileSync(join(ROOT, "scripts/release-step.ts"), "utf-8"));
     expect(src).toContain("Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b.");
     expect(src).toContain("the cut's base is the entry's merge commit, not main's tip");

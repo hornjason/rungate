@@ -290,8 +290,9 @@ BRANCH=rg/release-XYZ; WT=~/Projects/rg-wt-rel-XYZ; CUT_BASE=origin/main; export
 #    file that did not load; and a red rehearsal read. That last refusal prints the
 #    instruction for a project-state.json whose newest session predates PRs merged since
 #    (it is DA-owned, #296): post `Blocked:` on the release issue naming the DA session
-#    entry, stop before 4b, and restart at step 2 with `CUT_BASE` set to that entry's
-#    merge commit. Its tests: test/release-step.test.ts.
+#    entry, stop before 4b, and (a candidate only) restart at step 2 with `CUT_BASE` set to
+#    that entry's merge commit; a final keeps `CUT_BASE=vX.Y.Z-rc.N` and asks the helm. Its
+#    tests: test/release-step.test.ts.
 bun scripts/release-step.ts 4 --version X.Y.Z
 
 # 4b. release.yml's test command, once, on release.yml's own runner: plain
