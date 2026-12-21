@@ -908,6 +908,7 @@ describe("step 9: the release PR merges by hand, in the mode its version names, 
     const f = nine("7.7.7", { title: TITLE("7.7.7-rc.0") });
     const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
     expect(r.code).toBe(1);
+    expect(r.err).toContain("not this release's");
     expect(merges(f)).toEqual([]);
   });
 
@@ -923,11 +924,15 @@ describe("step 9: the release PR merges by hand, in the mode its version names, 
 
   test("a pull request that is not OPEN, or whose pin fails, merges nothing", () => {
     const f = nine("7.7.7", { state: "MERGED" });
-    expect(run(f, args("7.7.7"), { PIN_SHA: "abc123" }).code).toBe(1);
+    const m = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(m.code).toBe(1);
+    expect(m.err).toContain("is MERGED, not OPEN");
     expect(merges(f)).toEqual([]);
     const g = nine("7.7.7");
     const r = run(g, args("7.7.7"), { PIN_EXIT: "1", PIN_SHA: "abc123" });
     expect(r.code).toBe(1);
+    expect(r.err).toContain("--by-hand` exited 1");
+    expect(calls(g, /^pin /)).toHaveLength(1);
     expect(merges(g)).toEqual([]);
   });
 
