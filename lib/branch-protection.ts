@@ -1121,6 +1121,24 @@ export function readThreadProducer(root: string): ThreadProducerReading {
   return { produces: false, where: null, unmeasured: null };
 }
 
+/**
+ * The command that writes the rule PROTECT-2 and PROTECT-4 ask for (#3933, ADR-047),
+ * spelled once: the setup table's OWED line and both remedies read it (#5106). A remedy
+ * that sent a person to Settings and named no command left a fresh consumer to set it by hand.
+ */
+export const PROTECT_COMMAND = "bunx rungate scaffold . --protect --fix";
+
+/** What that command sets, what it needs and how to undo it: appended to each remedy that names it. */
+export const PROTECT_WRITE_NOTE =
+  "Or let rungate write it: run the command above as an account with admin on the repository, after the scaffold's " +
+  "workflows are on the default branch. On an unprotected branch it makes one rule: conversation resolution on and " +
+  "every process check this tree's workflows owe required (ai-review-answered included), admins not enforced; on an " +
+  "existing rule it keeps the other required checks and settings, or refuses to rewrite one with required reviews or " +
+  "push restrictions. Two costs follow: once ai-review-answered is required, a push to the branch by a non-admin is " +
+  "refused (GH006), and on a repository with Actions off no pull request can merge, because the status never reports. " +
+  "To undo it: a rule the command made is deleted (Settings → Branches, or `gh api -X DELETE repos/{owner}/{repo}/branches/{branch}/protection`); " +
+  "on a rule you already had, take ai-review-answered out of the required checks, and turn conversation resolution off only if it was off before the command ran (it is set only then), and keep the rest.";
+
 /** One reading of whether a finding can be left undispositioned. */
 export interface DispositionReading {
   verdict: ProtectionVerdict;
@@ -1249,7 +1267,8 @@ export function readFindingDisposition(
       "required_pull_request_reviews and restrictions to be present even when you are only " +
       "turning one thing on — so read the current protection first and restate every field you " +
       "want to keep. An update that omits a field silently disables it, which is how this regressed " +
-      "once already. Clearing a false positive is a documented step, not a judgement call — " +
+      "once already. The command that does this for you: `" + PROTECT_COMMAND + "`. " + PROTECT_WRITE_NOTE + " " +
+      "Clearing a false positive is a documented step, not a judgement call — " +
       "reference/clearing-a-false-positive.md.",
   };
 }
@@ -1517,12 +1536,13 @@ export function readAnsweredGate(
         "one-context POST to required_status_checks/contexts returns 404 here and a PUT would replace the rest of " +
         "the rule: in Settings → Branches, edit (or add) the rule, turn on \"Require status checks to pass\" and " +
         `add ${AI_REVIEW_ANSWERED_CONTEXT}.`;
+  const named = `${remedy} The command that does this for you: \`${PROTECT_COMMAND}\`. ${PROTECT_WRITE_NOTE}`;
   return {
     verdict: "FAIL",
     reason:
       `${AI_REVIEW_ANSWERED_WORKFLOW_FILE} exists, so it sets an ${AI_REVIEW_ANSWERED_CONTEXT} status once AI Review has run or a reply is posted, and ` +
       `${AI_REVIEW_ANSWERED_CONTEXT} is not a required context (required: ${facts.contexts.join(", ") || "none"}), so a pull request ` +
       "merges with a finding thread nobody replied to.",
-    remedy,
+    remedy: named,
   };
 }

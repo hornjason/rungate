@@ -29,7 +29,7 @@ import { join } from "path";
 
 import { readBoardProjectId } from "../config-readers";
 import { createGitHubClient, parseOwnerRepo } from "../github";
-import { githubProtectionProbe, jobContextNames, readAnsweredWorkflow, readSecurityPass, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
+import { githubProtectionProbe, jobContextNames, PROTECT_COMMAND, readAnsweredWorkflow, readSecurityPass, type ProtectionFacts, type ProtectionProbe } from "../branch-protection";
 import { CODEQL_RESULT_CHECK } from "./security-review-workflow";
 import { AI_REVIEW_ANSWERED_CONTEXT } from "./ai-review-findings";
 import { parseRemoteSlug } from "../verified-push";
@@ -354,7 +354,7 @@ export function planProtection(h: HumanStepReadings): ProtectionPlan {
 export function protectionLines(plan: ProtectionPlan): string[] {
   if (plan.kind === "MET") return [];
   if (plan.kind === "UNMEASURED") return [`UNMEASURED: branch protection — ${plan.why}`];
-  const owed = `OWED: bunx rungate scaffold . --protect --fix   # ${plan.summary}`;
+  const owed = `OWED: ${PROTECT_COMMAND}   # ${plan.summary}`;
   return plan.unknown === undefined ? [owed] : [owed, `UNMEASURED: branch protection — ${plan.unknown}`];
 }
 

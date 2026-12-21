@@ -70,6 +70,8 @@ import {
   readThreadProducer,
   runsOnPushTo,
   unreadableFacts,
+  PROTECT_COMMAND,
+  PROTECT_WRITE_NOTE,
   THREAD_PRODUCER_STEP_ID,
   type ProtectionFacts,
   type PushCiReading,
@@ -889,6 +891,9 @@ describe("#1650: PROTECT-2 goes red when a review opens threads nothing has to a
     expect(m, "and the clearing procedure is where the next question goes").toContain(
       "reference/clearing-a-false-positive.md",
     );
+    // #5106: a person with no rule is told the command that writes it, not only Settings.
+    expect(m, "the command that writes the rule").toContain(`\`${PROTECT_COMMAND}\``);
+    expect(m, "what it sets, what it needs, how to undo it").toContain(PROTECT_WRITE_NOTE);
   });
 
   // THE PRECONDITION, and the case that stops this gate being advice nobody
@@ -1527,6 +1532,23 @@ describe("ADR-045: PROTECT-4 goes red when the answered status is generated and 
       expect(remedy(sc), sc).toContain("Settings → Branches");
       expect(remedy(sc), sc).not.toContain("-X POST");
     }
+  });
+
+  // #5106: the remedy sent a person to Settings and named no command, so a fresh
+  // consumer (fleet-sandbox) set the rule by hand though `scaffold --protect` writes it.
+  test("#5106: PROTECT-4's remedy names the rungate command in every state, and what it sets and how to undo it", () => {
+    for (const sc of ["unprotected", "no-required-checks", "required-checks"] as const) {
+      const remedy = readAnsweredGate(dispositionFacts({ contexts: [], statusChecks: sc }), { present: true, unmeasured: null }).remedy;
+      expect(remedy, sc).toContain(`\`${PROTECT_COMMAND}\``);
+      expect(remedy, sc).toContain(PROTECT_WRITE_NOTE);
+    }
+    expect(PROTECT_WRITE_NOTE).toContain("GH006");
+    expect(PROTECT_WRITE_NOTE).toContain("Actions");
+    expect(PROTECT_WRITE_NOTE).toContain("-X DELETE");
+    // The undo differs by shape: deleting a rule the person already had drops their other checks.
+    expect(PROTECT_WRITE_NOTE).toContain("on a rule you already had, take ai-review-answered out of the required checks, and turn conversation resolution off only if it was off before");
+    // A literal, so a flag rename in the CLI cannot leave the constant and its tests agreeing on a dead command.
+    expect(PROTECT_COMMAND).toBe("bunx rungate scaffold . --protect --fix");
   });
 
   test("readAnsweredWorkflow: the file is the reading; an unexaminable path is UNMEASURED, never absent", () => {

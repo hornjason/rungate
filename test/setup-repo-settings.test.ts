@@ -9,7 +9,8 @@
  */
 import { describe, expect, test } from "bun:test";
 
-import { planProtection, type HumanStepReadings } from "../lib/scaffold/human-steps";
+import { PROTECT_COMMAND } from "../lib/branch-protection";
+import { planProtection, protectionLines, type HumanStepReadings } from "../lib/scaffold/human-steps";
 import {
   applyRepoSettings,
   mergeSettingsState,
@@ -102,6 +103,11 @@ const prot = (value: Record<string, unknown>) =>
   human({ protection: read({ branch: "main", contexts: [], statusChecks: "required-checks", conversationResolution: true, ...value }) as never });
 
 describe("SC-2844: --protect: the default branch requires the process checks and conversation resolution", () => {
+  test("#5106: the command PROTECT-2 and PROTECT-4 name is the command the OWED line prints", () => {
+    const plan = planProtection(prot({ statusChecks: "unprotected", conversationResolution: false }));
+    expect(protectionLines(plan).join("\n")).toContain(PROTECT_COMMAND);
+  });
+
   test("an unprotected branch gets a new rule: the missing checks, conversation resolution, nothing else", async () => {
     const { writer, calls } = recorder();
     const out = await applyRepoSettings(settled({ human: prot({ statusChecks: "unprotected", conversationResolution: false }) }), PROTECT, writer);
