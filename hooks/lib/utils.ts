@@ -193,7 +193,7 @@ const ISSUE_URL = /https?:\/\/(?:[^/@\s]*@)?(?:www\.)?github\.com\/([A-Za-z0-9._
 
 /** One word of a shell command as the shell would hand it to the program. */
 interface ShellWord {
-  /** The word with its quotes and backslashes removed. */
+  /** The word with its quotes and backslashes removed (an unquoted `${ ... }` span holding a blank is kept verbatim, quotes included, #5079/#5088). */
   text: string;
   /** An unquoted character the shell would expand or reinterpret (`$ * ? [ { ( ) ~`, a leading `#`). */
   meta: boolean;
@@ -212,20 +212,27 @@ const BRACED_SPAN_LIMIT = 512;
 
 /**
  * #5079: the index of the `}` that closes the `${` at `start`, counting nested braces, when the span holds a blank or tab and
- * no character the tokenizer reads on its own (a quote, backslash, backtick, newline, `;`, `|`, `&`, a parenthesis or a
- * redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
+ * no character the tokenizer reads on its own (an unpaired or expanding quote, backslash, backtick, newline, `;`, `|`, `&`,
+ * a parenthesis or a redirect); -1 otherwise, which leaves the span to the character loop. No closing brace is the lenient path's reading too.
  * The word it makes is meta: the caller sets that, as `$` and `{` do.
  */
 function bracedExpansionEnd(src: string, start: number): number {
   let depth = 0;
   let blank = false;
+  let stepped = false;
   const stop = Math.min(src.length, start + BRACED_SPAN_LIMIT);
   for (let k = start + 1; k < stop; k++) {
     const ch = src[k];
     if (ch === "{") depth++;
-    else if (ch === "}") { depth--; if (depth === 0) return blank ? k : -1; }
+    else if (ch === "}") { depth--; if (depth === 0) return blank && !(stepped && /gh|issue|close/.test(src.slice(start, k).replace(/["']/g, ""))) ? k : -1; }
     else if (ch === " " || ch === "\t") blank = true;
-    else if (/['"`\\\n\r;|&()<>]/.test(ch)) return -1;
+    else if (ch === '"' || ch === "'") {
+      // #5088: a quote pair holding no expansion, brace, backslash or newline is text inside the span (`${a ?? ""}`): step over it. A span whose quote-stripped text spells gh, issue or close keeps the old reading (-1), so a quote-split close stays seen.
+      const end = src.indexOf(ch, k + 1);
+      if (end < 0 || end >= stop || /[\\`${}\n\r]/.test(src.slice(k + 1, end))) return -1;
+      k = end;
+      stepped = true;
+    } else if (/[`\\\n\r;|&()<>]/.test(ch)) return -1;
   }
   return -1;
 }
@@ -255,6 +262,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   let caseDepth = 0;
   let patternPos = false;
   let patternParens = 0;
+  let dblBracket = false;
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
@@ -263,6 +271,10 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     // #4780: a bare `[`, `[[`, `]` or `]]` is the test command's own word, not a glob head.
     const bracketWord = !quoted && /^(?:\[\[?|\]\]?)$/.test(text);
     if (has) {
+      // #5092: `[[ ... ]]` is the test command's own span: its `<`, `>`, `||` and `&&` are comparison and logic operators (read in the loop below).
+      // It opens at a command head and closes at its own `]]`.
+      if (!quoted && text === "[[" && commands[commands.length - 1].every(w => !w.quoted && (SHELL_KEYWORDS.has(w.text) || w.text === "!"))) dblBracket = true;
+      else if (!quoted && (text === "]]" || /^\]\][<>]/.test(text))) dblBracket = false;
       commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open, ...(tick ? { tick } : {}) });
       const cur = commands[commands.length - 1];
       let k = 0;
@@ -285,11 +297,21 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   };
   const endCommand = () => {
     endWord();
+    dblBracket = false;
     if (commands[commands.length - 1].length) commands.push([]);
   };
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
+    // An operator glued to the closing `]]` (`[[ a ]]&&x`) is outside the span: the pending word is the `]]` that ends it.
+    if (dblBracket && !(has && !quoted && text === "]]") && (c === "<" || c === ">" || ((c === "|" || c === "&") && src[i + 1] === c))) {
+      // #5092: inside `[[ ]]` these are string comparison and `||` / `&&`, never a redirect or a command separator. Each stands as a quoted word, so no reader takes it for either.
+      endWord();
+      const op = c === "<" || c === ">" ? c : c + c;
+      commands[commands.length - 1].push({ text: op, meta: false, quoted: true, parens: 0, open: -1 });
+      i += op.length - 1;
+      continue;
+    }
     if (patternPos) {
       // A pattern word is matched, never run: only `$` and a backtick make it meta. The unquoted `)` that closes the pattern list ends the command, so the arm's body reads as a command of its own.
       // A `|` here still ends a command, as everywhere: what it separates is only patterns, and the `)` that was the meta head of the next one is read above.
