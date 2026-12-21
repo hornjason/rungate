@@ -5,7 +5,9 @@
       "paths": [
         "lib/diff-round-bar.ts",
         "test/diff-round-bar.test.ts",
-        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/sc-binding-split.test.ts",
+        "CODE-MAP.md"
       ],
       "issue": 4544
     }
