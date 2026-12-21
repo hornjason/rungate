@@ -32,6 +32,15 @@ describe("#5053: a read-only assignment after `do`/`then`/`else` in a loop reads
   });
 });
 
+describe("#5053: a plain close beside a read-only assignment after `do`/`then` is still read, as one target", () => {
+  test.each([
+    `for n in 1; do h=$(grep -c x f); gh issue close 5 --repo a/b; done`,
+    `if true; then h=$(grep -c x f); gh issue close 5 --repo a/b; fi`,
+  ])("%s", line => {
+    expect(parseCloseTarget(line, {} as NodeJS.ProcessEnv)).toEqual({ kind: "one", issue: "5", repo: "a/b" });
+  });
+});
+
 describe("#5053: a loop body that closes, or whose substitution runs its input, still refuses", () => {
   test.each([
     `gh api x | while read n; do h=$(gh issue close $n); done`,
