@@ -98,6 +98,7 @@ import {
   missingPaths,
   ownerState,
   readClaimFiles,
+  syncRemedy,
   type FileClaim,
   type PullState,
 } from "../lib/file-claims.ts";
@@ -909,8 +910,15 @@ if (import.meta.main) {
           : `claimed ${added} new path(s) for ${args.owner} (${entry.paths.length} in the claim; kept ${kept.join(", ")}).`,
       );
       // A path the tree lacks may be a file about to be added (fine) or a guess (#5063): say how a guess leaves the claim.
+      const seen = new Set<string>();
       for (const p of missingPaths({ owner: args.owner, paths: [...new Set(args.claim)] } as FileClaim, args.project)) {
-        console.log(`${p} is not in the tree yet; if you write it under another name, --claim that name and run --sync to drop this one`);
+        const key = normaliseRepoPath(p) ?? p;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        console.log(
+          `${p} is not in the tree yet; if you write it under another name, --claim that name and run \`${syncRemedy(args.owner)}\`, ` +
+            `which drops every claimed path the tree lacks: this one and any you have yet to write`,
+        );
       }
       // `--claim` deletes no other owner's file (#4649): it only names the landed ones, so a worker's diff holds its own change.
       const { landed, unread } = landedPass(args.project, args.owner, args.fetch);

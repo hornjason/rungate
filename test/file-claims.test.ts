@@ -1305,12 +1305,17 @@ describe("#3654: one file per claim, so two claiming branches merge cleanly", ()
       writeFileSync(join(dir, "real.ts"), "");
       const r = claimCli(dir, "w/5-x", "real.ts", "guess.ts");
       expect(r.status).toBe(0);
-      const line = "guess.ts is not in the tree yet; if you write it under another name, --claim that name and run --sync to drop this one";
+      const line =
+        "guess.ts is not in the tree yet; if you write it under another name, --claim that name and run `bun scripts/claim-files.ts --sync --owner w/5-x`, " +
+        "which drops every claimed path the tree lacks: this one and any you have yet to write";
       const lines = r.stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
       expect(lines).toEqual([line]);
       // A path named twice gets one line, not two.
       const twice = claimCli(dir, "w/7-z", "guess.ts", "guess.ts").stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
-      expect(twice).toEqual([line]);
+      expect(twice).toEqual([line.replace("w/5-x", "w/7-z")]);
+      // One file spelled two ways is still one line.
+      const spelled = claimCli(dir, "w/8-q", "guess.ts", "./guess.ts").stdout.split("\n").filter(l => l.includes("is not in the tree yet"));
+      expect(spelled).toHaveLength(1);
       // Every claimed path is in the tree: no such line.
       expect(claimCli(dir, "w/6-y", "real.ts").stdout).not.toContain("is not in the tree yet");
     } finally {
