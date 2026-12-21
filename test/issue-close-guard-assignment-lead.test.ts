@@ -15,7 +15,7 @@ import { parseCloseTarget } from "../hooks/lib/utils";
 setDefaultTimeout(30_000);
 
 const C = "gh issue close 5 --repo a/b";
-const one = { kind: "one", issue: "5", repo: "a/b" };
+const one = { kind: "one", issue: "5", repo: "a/b" } as const;
 const parse = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv);
 
 describe("#5075: a plain close beside an idle assignment reads one, whatever leads into the assignment", () => {
