@@ -1390,6 +1390,35 @@ describe("#4873: an echo to the terminal beside a read-only substitution closes 
   });
 });
 
+describe("#5071: a `|` in a case pattern list is a pattern separator, not a pipe", () => {
+  const none = { kind: "none" as const };
+  const waitLoop = `for i in $(seq 1 40); do s=$(gh pr view 2266 -R hornjason/fleetglass --json state,mergeCommit --jq '.state+" "+(.mergeCommit.oid//"")'); case "$s" in MERGED*|CLOSED*) echo "$s"; exit 0;; esac; sleep 60; done; echo "still $s"`;
+  test.each([
+    ["the pull-request wait loop with a two-pattern alternation", waitLoop],
+    ["a two-pattern alternation", `s=x; case "$s" in A|B) echo hi;; esac`],
+    ["a three-pattern alternation with spaces round the pipes", `s=x; case "$s" in A | B | C) echo hi;; esac`],
+    ["an alternation on a later arm, after the first arm's ;;", `s=x; case "$s" in A) echo a;; B|C) echo hi;; esac`],
+    ["a parenthesised pattern list", `s=x; case "$s" in (A|B) echo hi;; esac`],
+    ["a quoted pattern in an alternation", `s=x; case "$s" in "A"|B*) echo hi;; esac`],
+  ])("runsBuiltText: %s reads false", (_label, command) => {
+    expect(runsBuiltText(command)).toBe(false);
+  });
+
+  test("the wait loop closes nothing", () => {
+    expect(parseCloseTarget(waitLoop, env)).toEqual(none);
+  });
+
+  test.each([
+    ["a real pipe to a shell in a case arm with an alternation", `s=x; case "$s" in A|B) printf '%s' "$c" | bash;; esac`],
+    ["a real pipe to a shell in a later arm", `s=x; case "$s" in A) echo a;; B|C) printf '%s' "$c" | bash;; esac`],
+    ["a built command run from an arm with an alternation", `s=x; case "$s" in A|B) $L;; esac`],
+    ["a command substitution in a pattern", `s=x; case "$s" in $(printf 'gh issue c%se 5' los)|B) echo hi;; esac`],
+    ["a pipe after esac", `case "$s" in A|B) echo hi;; esac; printf '%s' "$c" | bash`],
+  ])("runsBuiltText: %s still reads true", (_label, command) => {
+    expect(runsBuiltText(command)).toBe(true);
+  });
+});
+
 describe("#4876: an unquoted heredoc to a data sink whose body builds no command reads none", () => {
   const none = { kind: "none" as const };
   const nb = (s: string) => s; // a body line is written out whole: a `$` in it is the shell's, not the template's
