@@ -1546,7 +1546,7 @@ describe("ADR-045: PROTECT-4 goes red when the answered status is generated and 
     expect(PROTECT_WRITE_NOTE).toContain("Actions");
     expect(PROTECT_WRITE_NOTE).toContain("-X DELETE");
     // The undo differs by shape: deleting a rule the person already had drops their other checks.
-    expect(PROTECT_WRITE_NOTE).toContain("on a rule you already had, turn conversation resolution off");
+    expect(PROTECT_WRITE_NOTE).toContain("on a rule you already had, take ai-review-answered out of the required checks, and turn conversation resolution off only if it was off before");
     // A literal, so a flag rename in the CLI cannot leave the constant and its tests agreeing on a dead command.
     expect(PROTECT_COMMAND).toBe("bunx rungate scaffold . --protect --fix");
   });
