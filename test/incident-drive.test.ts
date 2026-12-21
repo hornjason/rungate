@@ -795,7 +795,9 @@ describe("CRC-M4: any change to the reviewer's prompts, tools or model is rescor
     const ref = resolve(score.env.BASELINE_REF);
     // Only a pull request takes the first branch; every other event takes the second.
     expect(mode[1]).toBe("github.event_name == 'pull_request'");
+    expect(mode[2]).toBe("'change'");
     expect(ref[1]).toBe("github.event_name == 'pull_request'");
+    expect(ref[2]).toBe("format('origin/{0}', github.base_ref)");
     expect(mode[3]).toBe("'drift'");
     expect(ref[3]).toBe("'HEAD'");
     expect(score.run).toContain('--mode "$MODE"');

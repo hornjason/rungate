@@ -186,7 +186,7 @@ it by hand with `--reader-change`. So commit a baseline from a SAME reading.
 `.github/workflows/reviewer-eval.yml` runs it daily, on demand, and on every
 pull request touching the reviewer's files. Its reading appears in the job
 summary and as an artifact. When it scored nothing, a warning annotation
-says UNMEASURED. `baseline.json` is committed: scheduled run 50737487188 (2026-12-21) read MEASURED, 0 of 1 scored, reader SAME at `rungate@0.8.72-rc.0`, committed on Jason's word (#5102). Each later re-take goes back to him.
+says UNMEASURED. `baseline.json` is committed: scheduled run 50737487188 (2026-12-21) read MEASURED, 1 scored, 0 caught, reader SAME at `rungate@0.8.72-rc.0`, committed on Jason's word (#5102). Each later re-take goes back to him.
 
 ## Putting a case in front of the reviewer
 
