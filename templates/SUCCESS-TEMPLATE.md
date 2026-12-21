@@ -60,6 +60,7 @@ observation above. If nothing produces it, this claim is not yet real.
 
 ## Standing
 
+<!-- rungate:placeholder — replace the sentence below with your own, or delete it. -->
 Where each claim actually stands today, not where it is meant to end up. A
 claim with no evidence is `untested`, which is a legitimate answer; a claim
 recorded as met without a measurement is the thing this whole file exists

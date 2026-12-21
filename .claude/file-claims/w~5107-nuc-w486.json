@@ -7,7 +7,8 @@
         "scripts/create-success.ts",
         "templates/SUCCESS-TEMPLATE.md",
         "test/scaffold-fresh-repo.test.ts",
-        "lib/scaffold/steps.ts"
+        "lib/scaffold/steps.ts",
+        "lib/issue-filing-gate.ts"
       ],
       "issue": 5107
     }

@@ -18,7 +18,7 @@
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import { appendClaim, readSuccessTemplate, seedFromTemplate, TEMPLATE_MISSING } from "../lib/success-doc";
+import { appendClaim, firstClaimDoc, isPristineSeed, readSuccessTemplate, seedFromTemplate, TEMPLATE_MISSING } from "../lib/success-doc";
 import { localCalendarDay } from "../lib/local-calendar-day";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -139,6 +139,55 @@ if (process.argv.includes("--add-claim")) {
     closeSync(fd);
   }
   console.log(`Added the claim in ${blockFile} to ${target}, with a standing row marked untested.`);
+  process.exit(0);
+}
+
+// `--thing --not --claim --fails --measure` (#5107): the whole first claim in
+// one command, for a project whose file is absent or the untouched seed. Any
+// one of the five asks for the path and the other four are then required.
+const FIRST_CLAIM_FLAGS = ["thing", "not", "claim", "fails", "measure"] as const;
+if (FIRST_CLAIM_FLAGS.some(f => process.argv.includes(`--${f}`))) {
+  const fail = (msg: string): never => {
+    console.error(`create-success: ${msg}`);
+    process.exit(1);
+  };
+  const answers = Object.fromEntries(FIRST_CLAIM_FLAGS.map(f => [f, arg(f)]));
+  const missing = FIRST_CLAIM_FLAGS.filter(f => answers[f] === null).map(f => `--${f}`);
+  if (missing.length > 0) fail(`the first claim needs all five of --thing, --not, --claim, --fails and --measure; missing ${missing.join(", ")}.`);
+  const template = readSuccessTemplate();
+  if (template === TEMPLATE_MISSING) {
+    fail(`templates/SUCCESS-TEMPLATE.md is not in this installation. See test/package-closure.test.ts.`);
+  }
+  if (present && !stat!.isFile()) fail(`will not write through ${target}: it is a symlink, not a regular file.`);
+  const owner = arg("owner") || process.env.USER || "TODO-OWNER";
+  if (/[\r\n:]/.test(owner)) fail(`--owner may not contain a newline or a colon (got ${JSON.stringify(owner)}).`);
+  const seed = seedFromTemplate(template, owner, localCalendarDay());
+  if (present && !force && !isPristineSeed(readFileSync(target, "utf-8"), template)) {
+    fail(
+      `${target} has been edited, so it is not the generator's seed and this will not write over it.\n` +
+        `Add a claim to it with --add-claim <file>, or pass --force only if you mean to restart it.`,
+    );
+  }
+  const result = firstClaimDoc(seed, {
+    thing: answers.thing!,
+    notThis: answers.not!,
+    claim: answers.claim!,
+    fails: answers.fails!,
+    measure: answers.measure!,
+  }, template);
+  if (!result.ok) fail(`the first claim was refused, and nothing was written:\n${result.violations.map(v => `  - ${v}`).join("\n")}`);
+  // `O_NOFOLLOW`: a symlink put at the path after the `lstatSync` is refused by the syscall.
+  try {
+    const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
+    try {
+      writeFileSync(fd, result.ok ? result.text : "");
+    } finally {
+      closeSync(fd);
+    }
+  } catch (e) {
+    fail(`refused to write ${target}: ${(e as Error).message}`);
+  }
+  console.log(`Wrote ${target} with one claim, standing untested. FindingArbiter can now read it; add more with --add-claim <file>.`);
   process.exit(0);
 }
 

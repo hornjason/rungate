@@ -986,3 +986,79 @@ export function appendClaim(text: string, block: string, template: string): Appe
   if (added.length > 0) return refuse(...added);
   return { ok: true, text: result };
 }
+
+/** What `firstClaimDoc` is given: five one-line answers, nothing else. */
+export interface FirstClaimInput {
+  thing: string;
+  notThis: string;
+  claim: string;
+  fails: string;
+  measure: string;
+}
+
+/** What `firstClaimDoc` returns: the new text, or the reasons it wrote nothing. */
+export type FirstClaimResult = { ok: true; text: string } | { ok: false; violations: string[] };
+
+/**
+ * #5107: SUCCESS.md with one claim, from five answers, for a project whose file
+ * is absent or still the generator's untouched seed. A scaffolded consumer
+ * could not file its first card (`NO_CLAIM`) until it had hand-edited template
+ * text, and a kept template sentence then failed SUCCESS-1.
+ *
+ * The document is BUILT, not edited: the frontmatter and title come from the
+ * seed and every other line is the caller's own, so no template sentence can
+ * survive into it. Then the one decider, `successViolations`, reads the result
+ * and any violation refuses; the five answers are never judged by a second
+ * predicate. Pure; takes the seed, the answers and the template.
+ *
+ * An answer must be one line: a newline would let it open a heading of its own.
+ */
+export function firstClaimDoc(seed: string, input: FirstClaimInput, template: string): FirstClaimResult {
+  const answers: Array<[string, string]> = [
+    ["--thing", input.thing],
+    ["--not", input.notThis],
+    ["--claim", input.claim],
+    ["--fails", input.fails],
+    ["--measure", input.measure],
+  ];
+  const own: string[] = [];
+  for (const [flag, value] of answers) {
+    if (/[\r\n]/.test(value)) own.push(`${flag} must be one line.`);
+    else if (unfilled(value)) own.push(`${flag} is empty or still a placeholder (${JSON.stringify(value.slice(0, 40))}).`);
+  }
+  if (own.length > 0) return { ok: false, violations: own };
+
+  // The seed up to its first comment: the frontmatter and the document title.
+  const head = seed.slice(0, Math.max(0, seed.indexOf("<!--"))).replace(/\s+$/, "");
+  const text = [
+    head,
+    "",
+    "## The thing",
+    "",
+    input.thing.trim(),
+    "",
+    "## What this is not",
+    "",
+    input.notThis.trim(),
+    "",
+    "## The claims",
+    "",
+    `### Claim 1 — ${input.claim.trim()}`,
+    "",
+    `**How it fails:** ${input.fails.trim()}`,
+    "",
+    `**How to measure it:** ${input.measure.trim()}`,
+    "",
+    "## Standing",
+    "",
+    "| Claim | Standing | Measured |",
+    "|---|---|---|",
+    "| 1 | untested | — |",
+    "",
+  ].join("\n");
+
+  const verdict = successViolations(text, template);
+  if (verdict.violations.length > 0) return { ok: false, violations: verdict.violations };
+  if (verdict.unmeasured) return { ok: false, violations: [verdict.unmeasured] };
+  return { ok: true, text };
+}
