@@ -146,6 +146,7 @@ if (process.argv.includes("--add-claim")) {
 // one command, for a project whose file is absent or the untouched seed. Any
 // one of the five asks for the path and the other four are then required.
 const FIRST_CLAIM_FLAGS = ["thing", "not", "claim", "fails", "measure"] as const;
+let firstBody: string | null = null;
 if (FIRST_CLAIM_FLAGS.some(f => process.argv.includes(`--${f}`))) {
   const fail = (msg: string): never => {
     console.error(`create-success: ${msg}`);
@@ -176,22 +177,12 @@ if (FIRST_CLAIM_FLAGS.some(f => process.argv.includes(`--${f}`))) {
     measure: answers.measure!,
   }, template);
   if (!result.ok) fail(`the first claim was refused, and nothing was written:\n${result.violations.map(v => `  - ${v}`).join("\n")}`);
-  // `O_NOFOLLOW`: a symlink put at the path after the `lstatSync` is refused by the syscall.
-  try {
-    const fd = openSync(target, constants.O_WRONLY | constants.O_CREAT | constants.O_TRUNC | constants.O_NOFOLLOW, 0o644);
-    try {
-      writeFileSync(fd, result.ok ? result.text : "");
-    } finally {
-      closeSync(fd);
-    }
-  } catch (e) {
-    fail(`refused to write ${target}: ${(e as Error).message}`);
-  }
-  console.log(`Wrote ${target} with one claim, standing untested. FindingArbiter can now read it; add more with --add-claim <file>.`);
-  process.exit(0);
+  // Not written here: the body goes through the one exclusive write below, the
+  // way `--force` does, so this file keeps exactly two write sites.
+  firstBody = result.text;
 }
 
-if (present && !force) {
+if (present && !force && firstBody === null) {
   console.error(
     `create-success: ${target} already exists.\n` +
       `This file is the project's own, and regenerating over it would discard the ` +
@@ -231,13 +222,13 @@ const today = localCalendarDay();
 
 // The SHARED substitution, so this and the scaffold's seed step cannot
 // produce different bytes for the same logical seed.
-const body = seedFromTemplate(readFileSync(templatePath, "utf-8"), owner, today);
+const body = firstBody ?? seedFromTemplate(readFileSync(templatePath, "utf-8"), owner, today);
 
 // `--force` means "restart THIS project's SUCCESS.md", never "write through
 // whatever this path points at". Unlinking first turns a symlink into an
 // absent path, so the `wx` write below creates a real file here rather than
 // following the link somewhere else.
-if (force && present) unlinkSync(target);
+if ((force || firstBody !== null) && present) unlinkSync(target);
 
 // `wx` is `O_CREAT|O_EXCL`: it refuses an existing path AND refuses a
 // symlink, dangling or not, at the syscall rather than in a check above it.
@@ -253,6 +244,11 @@ try {
       `symlink. The generator will not write through either.`,
   );
   process.exit(1);
+}
+
+if (firstBody !== null) {
+  console.log(`Wrote ${target} with one claim, standing untested. FindingArbiter can now read it; add more with --add-claim <file>.`);
+  process.exit(0);
 }
 
 console.log(`Created ${target} (from templates/SUCCESS-TEMPLATE.md)
