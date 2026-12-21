@@ -1,0 +1,91 @@
+# Not managed by rungate: this file belongs to this repository and is not
+# generated into consumers.
+#
+# #5087, claim 7 (file claims serialise the tracker's parallel work, #1413).
+# A worker's `--claim` deletes no other owner's claim file (#4649), so a
+# landed claim file stays on main until `--prune` removes it, and nothing ran
+# `--prune`: main held 202 of them. This job runs it daily and opens ONE pull
+# request when it removed any file, so the count stays small.
+#
+# The pull request is opened with RUNGATE_BOT_TOKEN, not the job's own
+# GITHUB_TOKEN: a pull request opened by GITHUB_TOKEN starts no workflow run,
+# so its required checks would never report and it could not merge. With the
+# token absent the job is RED, never a green no-op: an unmeasured prune is not
+# a prune that found nothing.
+#
+# The branch is one fixed name, so a run while the last prune pull request is
+# still open updates it rather than opening a second.
+#
+# Every `uses:` is pinned to a commit SHA, and test/file-claims.test.ts asserts it.
+name: Claim prune
+
+on:
+  schedule:
+    - cron: "43 5 * * *" # daily, off the hour to avoid the scheduler's peak
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: claim-prune
+  cancel-in-progress: false
+
+jobs:
+  prune:
+    runs-on: "ubuntu-latest"
+    timeout-minutes: 15
+    steps:
+      - name: Refuse to run without the bot token
+        env:
+          RUNGATE_BOT_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: |
+          if [ -z "$RUNGATE_BOT_TOKEN" ]; then
+            echo "::error::RUNGATE_BOT_TOKEN is not set, so a pull request opened here would start no checks. UNMEASURED: no claim file was pruned."
+            exit 1
+          fi
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.RUNGATE_BOT_TOKEN }}
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
+        with:
+          bun-version-file: ".bun-version"
+      - run: bun install --frozen-lockfile --ignore-scripts
+
+      - name: Prune the landed claim files
+        env:
+          GH_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+        run: bun scripts/claim-files.ts --prune
+
+      - name: Open one pull request when any file was removed
+        env:
+          GH_TOKEN: ${{ secrets.RUNGATE_BOT_TOKEN }}
+          BASE: ${{ github.event.repository.default_branch }}
+        run: |
+          set -eu
+          if [ -z "$(git status --porcelain -- .claude/file-claims)" ]; then
+            echo "No landed claim file to remove."
+            exit 0
+          fi
+          count="$(git status --porcelain -- .claude/file-claims | wc -l | tr -d ' ')"
+          branch="claim-prune/daily"
+          git config user.name "rungate-bot"
+          git config user.email "rungate-bot@users.noreply.github.com"
+          git checkout -B "$branch"
+          git add -A -- .claude/file-claims
+          git commit -m "chore(claims): prune $count landed claim file(s)"
+          git push --force-with-lease origin "$branch"
+          if [ -n "$(gh pr list --head "$branch" --state open --json number --jq '.[].number')" ]; then
+            echo "A prune pull request is already open; its branch is updated."
+            exit 0
+          fi
+          printf '%s\n' \
+            "\`bun scripts/claim-files.ts --prune\` removed $count claim file(s) whose pull request merged (#5087)." \
+            "" \
+            "Serves no criterion: housekeeping, no behaviour changes." \
+            > "$RUNNER_TEMP/prune-body.md"
+          gh pr create --base "$BASE" --head "$branch" \
+            --title "chore(claims): prune $count landed claim file(s)" \
+            --body-file "$RUNNER_TEMP/prune-body.md"
