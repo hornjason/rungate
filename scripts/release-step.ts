@@ -156,14 +156,16 @@ function xmlText(s: string): string {
 
 /** bun's summary line ` N fail` or ` N error(s)`, read line by line (a character walk, no backtracking), or null when there is none. */
 function summaryCount(text: string, word: "fail" | "error"): number | null {
+  let found: number | null = null;
+  // the LAST match: bun prints its summary after everything a test logged, so a test's own ` 0 errors` line cannot stand in for it
   for (const raw of text.split("\n")) {
     const l = raw.trim();
     const sp = l.indexOf(" ");
     if (sp < 1 || !/^\d+$/.test(l.slice(0, sp))) continue;
     const rest = l.slice(sp + 1);
-    if (rest === word || rest === `${word}s`) return Number(l.slice(0, sp));
+    if (rest === word || rest === `${word}s`) found = Number(l.slice(0, sp));
   }
-  return null;
+  return found;
 }
 
 /** Every failing case in a bun JUnit report, or null when the report holds no case at all (empty, truncated or not a report). */
@@ -188,8 +190,8 @@ export function step4(c: Ctx): void {
   const isFinal = !version.includes("-rc.");
   const census = sh("bun", ["scripts/census-routing.ts"], wt);
   if (census.status !== 0) throw new Refused(`\`bun scripts/census-routing.ts\` exited ${census.status}${census.stderr ? `: ${census.stderr.trim()}` : ""}: no census, no tag`);
-  const line = census.stdout.split("\n").map((l) => l.trim()).filter((l) => /^bun test(\s|$)/.test(l)).pop();
-  if (!line) throw new Refused("census-routing printed no `bun test` line, so nothing was run: no census, no tag");
+  const line = census.stdout.split("\n").map((l) => l.trim()).filter((l) => /^bun test\s+\S/.test(l)).pop();
+  if (!line) throw new Refused("census-routing printed no `bun test <files>` line, so nothing was run: no census, no tag");
   const dir = mkdtempSync(join(tmpdir(), "release-census-"));
   try {
     const report = join(dir, "census.xml");
@@ -212,7 +214,9 @@ export function step4(c: Ctx): void {
     const same = (a: { file: string; name: string }, b: { file: string; name: string }) => a.name === b.name && (a.file === b.file || a.file.endsWith(`/${b.file}`));
     const others = failed.filter((f) => !expected.some((e) => same(f, e)));
     if (others.length > 0) {
-      throw new Refused(`the census fails ${others.length} case(s) the guide does not expect: stop and fix them before tagging:\n${others.map((f) => `  ${f.file}: ${f.name}`).join("\n")}${isFinal ? "" : `\n(only a final's census may fail ${CURRENCY_FILE}'s "${CURRENCY_RED.name}")`}`);
+      // a candidate failing only the currency case is the stale DA-owned session date (#4702): a worker cannot fix that file, so it reads the SHORT instruction
+      const onlyCurrency = !isFinal && others.every((f) => same(f, CURRENCY_RED));
+      throw new Refused(`the census fails ${others.length} case(s) the guide does not expect: stop and fix them before tagging:\n${others.map((f) => `  ${f.file}: ${f.name}`).join("\n")}${isFinal ? "" : `\n(only a final's census may fail ${CURRENCY_FILE}'s "${CURRENCY_RED.name}")`}${onlyCurrency ? `\n${SHORT_TEXT}` : ""}`);
     }
     // a file that fails to load is an error outside any case: bun counts it in its summary, never in the report
     const errors = summaryCount(said, "error") ?? 0;

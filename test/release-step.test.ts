@@ -439,6 +439,17 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     const r = run(f, args("7.7.7-rc.0"), { CUR_CENSUS_RED: "1" });
     expect(r.code).toBe(1);
     expect(refusal(r)).toContain("test/project-state-currency.test.ts: " + CURRENCY_CASE);
+    // the worker cannot fix the DA-owned session date (#4702), so the refusal carries the SHORT instruction too
+    expect(refusal(r)).toContain("CUT_BASE");
+    expect(refusal(r)).toContain("Blocked:");
+  });
+
+  test("a bare `bun test` line (the whole suite, no file) is no census line: refused", () => {
+    const f = fixture();
+    census(f);
+    const r = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "bun test" });
+    expect(r.code).toBe(1);
+    expect(refusal(r)).toContain("no `bun test <files>` line");
   });
 
   test("a final whose census fails the currency case but whose rehearsal read passes exits 0", () => {
@@ -476,10 +487,10 @@ describe("step 4: the census accepts only the red the guide expects, and reads c
     census(f);
     const none = run(f, args("7.7.7-rc.0"), { NO_LINE: "1" });
     expect(none.code).toBe(1);
-    expect(refusal(none)).toContain("census-routing printed no `bun test` line");
+    expect(refusal(none)).toContain("census-routing printed no `bun test <files>` line");
     const other = run(f, args("7.7.7-rc.0"), { CENSUS_LINE: "echo hello" });
     expect(other.code).toBe(1);
-    expect(refusal(other)).toContain("census-routing printed no `bun test` line");
+    expect(refusal(other)).toContain("census-routing printed no `bun test <files>` line");
   });
 
   test("an unreadable or empty report never reads as clean", () => {
