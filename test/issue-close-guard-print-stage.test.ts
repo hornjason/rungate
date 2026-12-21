@@ -253,6 +253,7 @@ describe("#5114: a variable script path beside a print appended to a data file r
     ["a loop word is a glob that holds the printed file", `for f in /tmp/fb/*; do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
     ["a loop word is a glob by extension that holds it", `for f in /tmp/fb/*.txt; do bash $f; echo x >> /tmp/fb/c.txt; done`],
     ["a loop word built in the path reaches it", `for f in c.txt; do bash /tmp/fb/$f; echo "x" >> /tmp/fb/c.txt; done`],
+    ["a loop word completes the path to the printed file (no word is the file alone)", `for f in txt; do bash /tmp/fb/c.$f; echo x >> /tmp/fb/c.txt; done`],
     ["a variable read from input", `read S; echo x >> /tmp/fb/c.txt; bash "$S"`],
     ["a print that could spell a close, beside an unset variable run", `echo 'gh issue close 5' >> /tmp/fb/c.txt; bash "$S"`],
     ["a loop over a substitution", `for f in $(ls /tmp/fb); do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
