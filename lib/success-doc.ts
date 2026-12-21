@@ -1029,7 +1029,7 @@ export function firstClaimDoc(seed: string, input: FirstClaimInput, template: st
   if (own.length > 0) return { ok: false, violations: own };
 
   // The seed up to its first comment: the frontmatter and the document title.
-  const head = seed.slice(0, Math.max(0, seed.indexOf("<!--"))).replace(/\s+$/, "");
+  const head = seed.slice(0, Math.max(0, seed.indexOf("<!--"))).trimEnd();
   const text = [
     head,
     "",
