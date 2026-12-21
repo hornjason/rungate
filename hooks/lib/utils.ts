@@ -228,6 +228,10 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   let parens = 0;
   let open = -1;
   let tick = false;
+  // #5071: inside a `case` pattern list (after `in` or `;;`, up to the pattern's closing `)`) a `|` separates patterns and is no pipe.
+  let caseDepth = 0;
+  let patternPos = false;
+  let patternParens = 0;
   const endWord = () => {
     // `#23` is what an operator types for an issue; any other leading `#` would
     // start a shell comment the guard does not model.
@@ -235,7 +239,19 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     // the word, quoted or not, makes it meta. Every reader tests only `meta`.
     // #4780: a bare `[`, `[[`, `]` or `]]` is the test command's own word, not a glob head.
     const bracketWord = !quoted && /^(?:\[\[?|\]\]?)$/.test(text);
-    if (has) commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open, ...(tick ? { tick } : {}) });
+    if (has) {
+      commands[commands.length - 1].push({ text, meta: ((meta && !bracketWord) || /[$`]/.test(text)) && !(!quoted && /^#\d+$/.test(text)), quoted, parens, open, ...(tick ? { tick } : {}) });
+      const cur = commands[commands.length - 1];
+      let k = 0;
+      while (k < cur.length && SHELL_KEYWORDS.has(cur[k].text) && !cur[k].quoted) k++;
+      if (!quoted && text === "in" && cur.length === k + 3 && cur[k].text === "case" && !cur[k].quoted) {
+        caseDepth++;
+        patternPos = true;
+        // The first pattern list heads a command of its own, as every later one does after `;;`: a substitution in a pattern runs.
+        commands.push([]);
+      }
+      else if (!quoted && text === "esac" && cur.length === 1 && caseDepth > 0) { caseDepth--; patternPos = false; }
+    }
     text = "";
     has = false;
     meta = false;
@@ -251,6 +267,19 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
   for (let i = 0; i < src.length; i++) {
     const c = src[i];
     if (c === " " || c === "\t" || c === "\r") { endWord(); continue; }
+    if (patternPos) {
+      // A pattern word is matched, never run: only `$` and a backtick make it meta. The unquoted `)` that closes the pattern list ends the command, so the arm's body reads as a command of its own.
+      if (c === "|") { text += c; has = true; continue; }
+      if (c === "(" && !has) continue;
+      if (c === "(") { patternParens++; text += c; has = true; continue; }
+      if (c === ")") {
+        if (patternParens > 0) { patternParens--; text += c; has = true; continue; }
+        patternPos = false;
+        endCommand();
+        continue;
+      }
+    }
+    if (c === ";" && src[i - 1] === ";" && caseDepth > 0) { patternPos = true; patternParens = 0; }
     if (c === "\n" || c === ";" || c === "|") { endCommand(); continue; }
     if (c === "&") {
       // `2>&1`, `>&2` and `&>file` are redirections, not command separators.
@@ -327,7 +356,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
     if (c === "(") { parens++; if (src[i - 1] === "$" && text.endsWith("$") && open < 0) open = text.length - 1; }
     if (c === ")") parens--;
     if (c === "`") tick = true;
-    if (/[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
+    if (patternPos ? c === "$" : /[$*?[{()]/.test(c) || (!has && (c === "~" || c === "#"))) meta = true;
     text += c;
     has = true;
   }

@@ -1411,7 +1411,7 @@ describe("#5071: a `|` in a case pattern list is a pattern separator, not a pipe
   test.each([
     ["a real pipe to a shell in a case arm with an alternation", `s=x; case "$s" in A|B) printf '%s' "$c" | bash;; esac`],
     ["a real pipe to a shell in a later arm", `s=x; case "$s" in A) echo a;; B|C) printf '%s' "$c" | bash;; esac`],
-    ["a built command run from an arm with an alternation", `s=x; case "$s" in A|B) $L;; esac`],
+    ["a built command run from an arm with an alternation", `s=x; case "$s" in A|B) echo hi; $L;; esac`],
     ["a command substitution in a pattern", `s=x; case "$s" in $(printf 'gh issue c%se 5' los)|B) echo hi;; esac`],
     ["a pipe after esac", `case "$s" in A|B) echo hi;; esac; printf '%s' "$c" | bash`],
   ])("runsBuiltText: %s still reads true", (_label, command) => {
