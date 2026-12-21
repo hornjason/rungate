@@ -147,21 +147,35 @@ function arg(name: string): string | null {
   return i >= 0 && i + 1 < process.argv.length ? process.argv[i + 1] : null;
 }
 
+const GQL_TRANSIENT_RETRIES = 3;
+const GQL_RETRY_BACKOFF_MS = 250;
+
 async function gql(
   token: string,
   base: string,
   query: string,
   variables: Record<string, unknown>,
 ): Promise<any> {
-  const r = await fetch(`${base}/graphql`, {
-    method: "POST",
-    headers: {
-      authorization: `bearer ${token}`,
-      "content-type": "application/json",
-      accept: "application/vnd.github+json",
-    },
-    body: JSON.stringify({ query, variables }),
-  });
+  // **Only a 502, 503 or 504 is retried (#5051)**, a fixed three times with a
+  // short doubling backoff. Three keep-Ready runs died on one 502 each and left
+  // the cards that event freed out of Ready. A 401 (expired token), a 403
+  // (secondary rate limit) and every other non-2xx throw on the FIRST response:
+  // a rate limit is never retried in a loop. A 5xx that outlasts the retries
+  // falls through to the same throw below, so the run still fails loudly.
+  let r: Response;
+  for (let attempt = 0; ; attempt++) {
+    r = await fetch(`${base}/graphql`, {
+      method: "POST",
+      headers: {
+        authorization: `bearer ${token}`,
+        "content-type": "application/json",
+        accept: "application/vnd.github+json",
+      },
+      body: JSON.stringify({ query, variables }),
+    });
+    if (![502, 503, 504].includes(r.status) || attempt >= GQL_TRANSIENT_RETRIES) break;
+    await new Promise(done => setTimeout(done, GQL_RETRY_BACKOFF_MS * 2 ** attempt));
+  }
   // **`r.ok` first, before the body means anything.** A GraphQL *query* error
   // comes back 200 with an `errors` array, which is the check below and the
   // usual path. An expired PAT, a secondary-rate-limit 403 and a 5xx come back

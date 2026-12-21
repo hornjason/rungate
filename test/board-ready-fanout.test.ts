@@ -1600,6 +1600,124 @@ describe("BR-38..BR-39: every credentialed fetch reads its status before its bod
 });
 
 /**
+ * BR-93..BR-96 (#5051): `gql` retries a transient 502, 503 or 504 and nothing else.
+ *
+ * Three "Board — keep Ready full" runs died on one 502 each, leaving the cards
+ * that event freed out of Ready until a later event. The script runs as a
+ * subprocess against a loopback proxy in front of the fixture GitHub; the proxy
+ * answers the first N `/graphql` requests with a scripted status and forwards
+ * the rest, so no test reaches the network (P-055). What is observed is the
+ * number of `/graphql` requests the script made, not only its exit code: a
+ * 403 that is retried and then succeeds exits the same as one that is not.
+ */
+describe("BR-93..BR-96: gql retries a transient 5xx and nothing else", () => {
+  const PROJECT = "PVT_fixture";
+  const READY_OPT = "OPT_ready";
+  const FIELD = "PVTSSF_status";
+  const FAMILY = readBoardInputs(ROOT).milestonePrefix;
+  if (FAMILY === null) throw new Error("board.milestonePrefix is unset in this repository's config");
+
+  async function runWith(scripted: readonly number[]) {
+    const fake = startFakeGitHub({
+      projectId: PROJECT,
+      statusFieldId: FIELD,
+      options: { Ready: READY_OPT, Backlog: "OPT_backlog", "In progress": "OPT_wip" },
+      items: [
+        { itemId: "PVTI_a", number: 101, status: "Backlog", blockedBy: 0, assignees: 0, milestone: `${FAMILY} Phase 6` },
+      ],
+      openIssues: [101],
+      delivered: 20,
+    });
+    let graphql = 0;
+    const queue = [...scripted];
+    const proxy = Bun.serve({
+      port: 0,
+      hostname: "127.0.0.1",
+      async fetch(req) {
+        const url = new URL(req.url);
+        if (url.pathname === "/graphql") {
+          graphql += 1;
+          const status = queue.shift();
+          // 200 scripts a GraphQL `errors` body; any other status a plain message body.
+          if (status === 200) return Response.json({ errors: [{ message: "scripted-graphql-error" }] });
+          if (status !== undefined) return Response.json({ message: "scripted" }, { status });
+        }
+        return fetch(`${fake.url}${url.pathname}${url.search}`, {
+          method: req.method,
+          headers: req.headers,
+          body: req.method === "GET" ? undefined : await req.text(),
+        });
+      },
+    });
+    try {
+      const p = Bun.spawn(
+        ["bun", join(ROOT, "scripts", "board-ready.ts"), "--repo", "o/n", "--project", PROJECT, "--actor", "someone", "--top-up", "--write"],
+        {
+          cwd: ROOT,
+          stdout: "pipe",
+          stderr: "pipe",
+          env: {
+            ...process.env,
+            BOARD_PROJECT_TOKEN: "fixture-token",
+            RUNGATE_GITHUB_API_BASE: `http://127.0.0.1:${proxy.port}`,
+          },
+        },
+      );
+      const [stdout, stderr] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text()]);
+      await p.exited;
+      return { code: p.exitCode ?? -1, out: stdout + stderr, graphql, writes: fake.writes };
+    } finally {
+      await proxy.stop(true);
+      await fake.stop();
+    }
+  }
+
+  test("BR-93: a 502 then a 200 returns the 200's data and the card is moved", async () => {
+    const r = await runWith([502]);
+    expect(r.code, r.out).toBe(0);
+    expect(r.writes, r.out).toEqual([{ itemId: "PVTI_a", optionId: READY_OPT, fieldId: FIELD, projectId: PROJECT }]);
+    // The retry is observed: the 502 plus every request the clean run makes.
+    const clean = await runWith([]);
+    expect(r.graphql, r.out).toBe(clean.graphql + 1);
+  }, 60_000);
+
+  test("BR-93: 503 and 504 are retried as well", async () => {
+    for (const status of [503, 504]) {
+      const r = await runWith([status]);
+      expect(r.code, `${status}: ${r.out}`).toBe(0);
+      expect(r.writes, r.out).toHaveLength(1);
+    }
+  }, 60_000);
+
+  test("BR-94: a 5xx that outlasts every retry still throws the same error and writes nothing", async () => {
+    const r = await runWith([502, 502, 502, 502, 502, 502]);
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toContain("502 from the GraphQL endpoint");
+    expect(r.writes).toEqual([]);
+    // Bounded: the first attempt plus a small fixed number of retries, never a loop.
+    expect(r.graphql, r.out).toBe(4);
+  }, 60_000);
+
+  test("BR-95: a 403 and a 401 throw on the first response, with no second graphql request", async () => {
+    for (const status of [403, 401]) {
+      const r = await runWith([status]);
+      expect(r.code, `${status}: ${r.out}`).not.toBe(0);
+      expect(r.out).toContain(`${status} from the GraphQL endpoint`);
+      expect(r.graphql, `${status}: ${r.out}`).toBe(1);
+      expect(r.writes).toEqual([]);
+    }
+  }, 60_000);
+
+  test("BR-96: a GraphQL errors array on a 200 reads as today: thrown on the first response, not retried", async () => {
+    const r = await runWith([200]);
+    expect(r.code, r.out).not.toBe(0);
+    expect(r.out).toContain("scripted-graphql-error");
+    expect(r.graphql, r.out).toBe(1);
+    expect(r.writes).toEqual([]);
+  }, 60_000);
+});
+
+/**
  * BR-47..BR-52 — an issue that was **never blocked** can still reach Ready.
  *
  * #1842, G1. Everything above this line is the fan-out from a close, and the
