@@ -258,7 +258,7 @@ describe("rungate upgrade", () => {
     expect(r.calls.filter(x => /^gh issue/.test(x))).toEqual([]);
   });
 
-  // #5084 / SC-2859: an older bump that cannot merge is closed by the run; one about to merge is waited on.
+  // #5084, which serves but does not tick SC-2859 (held with #4080): an older bump that cannot merge is closed by the run; one about to merge is waited on.
   describe("an older open bump (#5084)", () => {
     const touched = (calls: string[]) => calls.filter(x => /^git (checkout|push|commit)|^gh pr (create|merge|close)/.test(x));
 
