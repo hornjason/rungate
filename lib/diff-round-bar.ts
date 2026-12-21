@@ -56,10 +56,11 @@ export type DiffRoundBarReading = {
 
 /**
  * Read the bar over ledger entries, in the order a ledger lists them. Only the
- * first entry per `(pr, round)` counts: a re-run of the same round is the same
- * round. A round with an empty or absent `scope_reads` was not read and is not
- * a diff round for this purpose, and a pin that cannot be ordered is not
- * assumed to carry #4406.
+ * first entry per `(pr, round)` that is a diff round read on a pin carrying
+ * #4406 counts: a re-run of the same round is the same round. An entry with an
+ * empty or absent `scope_reads` was not read and is skipped, so a later entry
+ * for that round can count; a pin that cannot be ordered is not assumed to
+ * carry #4406.
  */
 export function diffRoundBar(entries: LedgerRound[]): DiffRoundBarReading {
   const seen = new Set<string>();
@@ -74,10 +75,10 @@ export function diffRoundBar(entries: LedgerRound[]): DiffRoundBarReading {
   for (const e of entries) {
     const key = `${e.pr}#${e.round}`;
     if (seen.has(key)) continue;
-    seen.add(key);
     if (e.review_scope !== "diff") continue;
     if (!Array.isArray(e.scope_reads) || e.scope_reads.length === 0) continue;
     if (e.version === null || (compareVersions(e.version, PIN_FLOOR) ?? -1) < 0) continue;
+    seen.add(key);
     rounds++;
     prs.add(e.pr);
     let allConfined = true;

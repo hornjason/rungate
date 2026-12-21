@@ -93,6 +93,18 @@ describe("CRC-N2: diff-only re-review is a rate once the bar is met, and not bef
     expect(diffRoundBar(rows)).toMatchObject({ rounds: 2, widened: 0, fullyConfinedRounds: 2 });
   });
 
+  test("a first entry that does not qualify does not hide a later one that does", () => {
+    const rows = [
+      round(1, 3, { version: "0.8.63" }),
+      round(1, 3),
+      round(2, 3, { scope_reads: null }),
+      round(2, 3),
+      round(3, 3, { review_scope: "full" }),
+      round(3, 3),
+    ];
+    expect(diffRoundBar(rows)).toMatchObject({ rounds: 3, prs: 3, fullyConfinedRounds: 3 });
+  });
+
   test("a full-scope round, and a diff round whose reads were not kept, are not diff rounds read", () => {
     const rows = [
       round(1, 3, { review_scope: "full" }),
