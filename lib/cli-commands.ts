@@ -127,7 +127,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   "create-success": {
     script: "scripts/create-success.ts",
     summary: "Seed SUCCESS.md — what this project is for, and the claims that prove it",
-    usage: "rungate create-success [--owner <name>] [--force]",
+    usage: "rungate create-success [--owner <name>] [--force] [--thing <s> --not <s> --claim <s> --fails <s> --measure <s>] [--add-claim <file>]",
     projectRootFlag: true,
   },
   // #2606 / ADR-024 decision 7: the consumer-side audit. It drafts upstream

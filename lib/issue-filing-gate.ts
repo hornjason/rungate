@@ -4419,7 +4419,7 @@ export async function adjudicateFiling(
     const ask =
       claims.kind === "unwritten"
         ? `This repository's SUCCESS.md states no claim yet — its claims are still the template's ` +
-          `placeholders. Write them (\`rungate create-success\` seeds the file), then name one.`
+          `placeholders. Write them: \`rungate create-success --thing … --not … --claim … --fails … --measure …\` writes the first one in a single command. Then name it.`
         : claims.kind === "unreadable"
           ? `This repository's SUCCESS.md is present and could not be read, so no claim can be checked.`
           : `Name one as "Claim <${claimRange(claimNumbers(claims))}>" in the title or body.`;

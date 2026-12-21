@@ -130,3 +130,93 @@ describe("ensurePackageTestScript (SC-73)", () => {
     expect(actions).toEqual([]);
   });
 });
+
+/**
+ * #5107: a scaffolded consumer can file its first card. The scaffold seeds a
+ * SUCCESS.md of placeholders, and FindingArbiter refuses NO_CLAIM until it
+ * states one claim, so the path from the seed to one claim is one command
+ * (`create-success --thing … --not … --claim … --fails … --measure …`), not a
+ * hand edit of template text.
+ */
+import { claimsIn } from "../lib/issue-filing-gate";
+import { PLACEHOLDER_MARKER, readSuccessDoc, readSuccessTemplate, successClaimNumbers, successViolations } from "../lib/success-doc";
+import { seedSuccessDoc } from "../lib/scaffold/steps";
+
+const CREATE_SUCCESS = join(import.meta.dir, "..", "scripts", "create-success.ts");
+const FIRST_CLAIM = [
+  "--thing", "A consumer repository can turn an issue into a merged pull request with a report it can trust.",
+  "--not", "A general task runner: it does not schedule or deploy anything.",
+  "--claim", "Every merged pull request names the criterion it moves.",
+  "--fails", "A merged pull request whose body names no criterion, found in the last ten merges.",
+  "--measure", "Run `gh pr list --state merged --limit 10` and read each body for a criterion id.",
+];
+function seeded(): string {
+  const root = mkdtempSync(join(tmpdir(), "scaffold-first-claim-"));
+  roots.push(root);
+  seedSuccessDoc(root, []);
+  return root;
+}
+const createSuccess = (root: string, ...args: string[]) =>
+  Bun.spawnSync(["bun", CREATE_SUCCESS, "--project-root", root, ...args], { cwd: root });
+
+describe("a fresh scaffold reaches a fileable SUCCESS.md in one command (#5107)", () => {
+  test("the seed states no claim, so the gate would refuse NO_CLAIM", () => {
+    const text = readSuccessDoc(seeded());
+    expect(claimsIn(text).kind).toBe("unwritten");
+  });
+
+  test("the command turns the seed into one claim that SUCCESS-1 accepts and the claim reader finds", () => {
+    const root = seeded();
+    const run = createSuccess(root, ...FIRST_CLAIM);
+    expect(run.stderr.toString()).toBe("");
+    expect(run.exitCode).toBe(0);
+    const text = readSuccessDoc(root)!;
+    const verdict = successViolations(text, readSuccessTemplate());
+    expect(verdict.violations).toEqual([]);
+    expect(verdict.unmeasured).toBeNull();
+    expect(successClaimNumbers(text)).toEqual([1]);
+    expect(claimsIn(text)).toEqual({ kind: "claims", numbers: [1] });
+    expect(text).not.toContain(PLACEHOLDER_MARKER);
+    expect(text).toContain("A consumer repository can turn an issue");
+  });
+
+  test("it also seeds a project with no SUCCESS.md at all", () => {
+    const root = mkdtempSync(join(tmpdir(), "scaffold-first-claim-"));
+    roots.push(root);
+    expect(createSuccess(root, ...FIRST_CLAIM).exitCode).toBe(0);
+    expect(successViolations(readSuccessDoc(root), readSuccessTemplate()).violations).toEqual([]);
+  });
+
+  test("it refuses to overwrite a SUCCESS.md somebody has edited, and writes nothing", () => {
+    const root = seeded();
+    const path = join(root, "SUCCESS.md");
+    const edited = readFileSync(path, "utf-8").replace("TODO — one sentence.", "Our own sentence about the project.");
+    writeFileSync(path, edited);
+    const run = createSuccess(root, ...FIRST_CLAIM);
+    expect(run.exitCode).toBe(1);
+    expect(run.stderr.toString()).toContain("has been edited");
+    expect(readFileSync(path, "utf-8")).toBe(edited);
+  });
+
+  test("a missing flag, a placeholder answer or a multi-line answer is refused and writes nothing", () => {
+    const withValue = (flag: string, value: string) => FIRST_CLAIM.map((a, i) => (FIRST_CLAIM[i - 1] === flag ? value : a));
+    // Each case names the refusal only its own layer prints, so a crash or an
+    // earlier refusal cannot stand in for it.
+    const cases: Array<[string, string[], string]> = [
+      ["missing flag", FIRST_CLAIM.slice(0, -2), "missing --measure"],
+      ["TODO", withValue("--fails", "TODO — fill this in later"), "--fails is empty or still a placeholder"],
+      ["newline", withValue("--claim", "Every merged pull request names a criterion.\n## Standing"), "--claim must be one line"],
+      ["comment", withValue("--thing", `<!-- ${PLACEHOLDER_MARKER} --> A consumer repository can reach a merged pull request.`), "--thing must not open a heading"],
+      ["heading", withValue("--not", "## The claims"), "--not must not open a heading"],
+      ["add-claim", [...FIRST_CLAIM, "--add-claim", "block.md"], "cannot be combined"],
+    ];
+    for (const [label, args, refusal] of cases) {
+      const root = seeded();
+      const before = readFileSync(join(root, "SUCCESS.md"), "utf-8");
+      const run = createSuccess(root, ...args);
+      expect({ label, exit: run.exitCode }).toEqual({ label, exit: 1 });
+      expect({ label, stderr: run.stderr.toString() }).toEqual({ label, stderr: expect.stringContaining(refusal) });
+      expect(readFileSync(join(root, "SUCCESS.md"), "utf-8")).toBe(before);
+    }
+  });
+});

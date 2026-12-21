@@ -13,12 +13,19 @@
  * Refuses to overwrite. A project's SUCCESS.md is the one document nothing
  * should regenerate over, and `--force` exists only because a half-written
  * seed is a thing people want to restart.
+ *
+ * Two exceptions, both the caller's own words and never invented here:
+ * `--add-claim <file>` (#4256) appends a claim the caller wrote, and
+ * `--thing --not --claim --fails --measure` (#5107) writes the first claim
+ * from five answers over an absent file or the generator's untouched seed,
+ * so a scaffolded project reaches a fileable SUCCESS.md without hand-editing
+ * template text. An edited file is refused without `--force`.
  */
 
 import { closeSync, constants, existsSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } from "fs";
 import { dirname, join, resolve } from "path";
 import { fileURLToPath } from "url";
-import { appendClaim, readSuccessTemplate, seedFromTemplate, TEMPLATE_MISSING } from "../lib/success-doc";
+import { appendClaim, firstClaimDoc, isPristineSeed, readSuccessTemplate, seedFromTemplate, TEMPLATE_MISSING } from "../lib/success-doc";
 import { localCalendarDay } from "../lib/local-calendar-day";
 
 const PACKAGE_ROOT = join(dirname(fileURLToPath(import.meta.url)), "..");
@@ -97,6 +104,9 @@ if (process.argv.includes("--add-claim")) {
   const blockFile = arg("add-claim");
   if (blockFile === null) fail("needs the path of a file holding the claim block.");
   if (force) fail("cannot be combined with --force: --force replaces the whole file, --add-claim keeps it.");
+  if (["thing", "not", "claim", "fails", "measure"].some(f => process.argv.includes(`--${f}`))) {
+    fail("cannot be combined with --thing, --not, --claim, --fails or --measure: those write the first claim, --add-claim keeps the file.");
+  }
   if (!present) fail(`found no ${target}. Run create-success with no flag first to seed one.`);
   if (!stat!.isFile()) {
     fail(`will not write through ${target}: it is a symlink, not a regular file.`);
@@ -142,7 +152,46 @@ if (process.argv.includes("--add-claim")) {
   process.exit(0);
 }
 
-if (present && !force) {
+// `--thing --not --claim --fails --measure` (#5107): the whole first claim in
+// one command, for a project whose file is absent or the untouched seed. Any
+// one of the five asks for the path and the other four are then required.
+const FIRST_CLAIM_FLAGS = ["thing", "not", "claim", "fails", "measure"] as const;
+let firstBody: string | null = null;
+if (FIRST_CLAIM_FLAGS.some(f => process.argv.includes(`--${f}`))) {
+  const fail = (msg: string): never => {
+    console.error(`create-success: ${msg}`);
+    process.exit(1);
+  };
+  const answers = Object.fromEntries(FIRST_CLAIM_FLAGS.map(f => [f, arg(f)]));
+  const missing = FIRST_CLAIM_FLAGS.filter(f => answers[f] === null).map(f => `--${f}`);
+  if (missing.length > 0) fail(`the first claim needs all five of --thing, --not, --claim, --fails and --measure; missing ${missing.join(", ")}.`);
+  const template = readSuccessTemplate();
+  if (template === TEMPLATE_MISSING) {
+    fail(`templates/SUCCESS-TEMPLATE.md is not in this installation. See test/package-closure.test.ts.`);
+  }
+  if (present && !stat!.isFile()) fail(`will not write through ${target}: it is a symlink, not a regular file.`);
+  const owner = arg("owner") || process.env.USER || "TODO-OWNER";
+  if (/[\r\n:]/.test(owner)) fail(`--owner may not contain a newline or a colon (got ${JSON.stringify(owner)}).`);
+  const seed = seedFromTemplate(template, owner, localCalendarDay());
+  if (present && !force && !isPristineSeed(readFileSync(target, "utf-8"), template)) {
+    fail(
+      `${target} has been edited, so it is not the generator's seed and this will not write over it.\n` +
+        `Add a claim to it with --add-claim <file>, or pass --force only if you mean to restart it.`,
+    );
+  }
+  const result = firstClaimDoc(seed, {
+    thing: answers.thing!,
+    notThis: answers.not!,
+    claim: answers.claim!,
+    fails: answers.fails!,
+    measure: answers.measure!,
+  }, template);
+  // Not written here: the body goes through the one exclusive write below, the
+  // way `--force` does, so this file keeps exactly two write sites.
+  firstBody = result.ok ? result.text : fail(`the first claim was refused, and nothing was written:\n${result.violations.map(v => `  - ${v}`).join("\n")}`);
+}
+
+if (present && !force && firstBody === null) {
   console.error(
     `create-success: ${target} already exists.\n` +
       `This file is the project's own, and regenerating over it would discard the ` +
@@ -182,13 +231,13 @@ const today = localCalendarDay();
 
 // The SHARED substitution, so this and the scaffold's seed step cannot
 // produce different bytes for the same logical seed.
-const body = seedFromTemplate(readFileSync(templatePath, "utf-8"), owner, today);
+const body = firstBody ?? seedFromTemplate(readFileSync(templatePath, "utf-8"), owner, today);
 
 // `--force` means "restart THIS project's SUCCESS.md", never "write through
 // whatever this path points at". Unlinking first turns a symlink into an
 // absent path, so the `wx` write below creates a real file here rather than
 // following the link somewhere else.
-if (force && present) unlinkSync(target);
+if ((force || firstBody !== null) && present) unlinkSync(target);
 
 // `wx` is `O_CREAT|O_EXCL`: it refuses an existing path AND refuses a
 // symlink, dangling or not, at the syscall rather than in a check above it.
@@ -204,6 +253,11 @@ try {
       `symlink. The generator will not write through either.`,
   );
   process.exit(1);
+}
+
+if (firstBody !== null) {
+  console.log(`Wrote ${target} with one claim, standing untested. FindingArbiter can now read it; add more with --add-claim <file>.`);
+  process.exit(0);
 }
 
 console.log(`Created ${target} (from templates/SUCCESS-TEMPLATE.md)

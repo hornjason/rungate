@@ -2318,12 +2318,13 @@ export function seedSuccessDoc(root: string, actions: string[]): void {
   }
   if (verdict.violations.length > 0) {
     actions.push(
-      // NOT "run create-success" — by the time anyone reads this the file is
-      // already there, so that command refuses and the advice is a dead end.
+      // NOT a bare "run create-success" — the file is already there, so that
+      // command refuses. The five-answer form (#5107) writes over an untouched
+      // seed, so it is the one command this can name.
       `WARN: SUCCESS.md is not filled in — ${verdict.violations.length} item(s). ` +
         `The conformity suite REFUSES it in this state, deliberately. Edit ` +
-        `${join(root, "SUCCESS.md")} (or re-seed it with ` +
-        `\`bunx rungate create-success --force\`):`,
+        `${join(root, "SUCCESS.md")} (or, while it is still the untouched seed, write its first claim in one command with ` +
+        `\`bunx rungate create-success --thing … --not … --claim … --fails … --measure …\`):`,
     );
     for (const v of verdict.violations) actions.push(`  - ${v}`);
   }
