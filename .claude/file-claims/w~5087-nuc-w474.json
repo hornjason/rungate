@@ -4,8 +4,7 @@
       "owner": "w/5087-nuc-w474",
       "paths": [
         "scripts/claim-files.ts",
-        "test/file-claims.test.ts",
-        ".github/workflows/claim-prune.yml"
+        "test/file-claims.test.ts"
       ],
       "issue": 5087
     }
