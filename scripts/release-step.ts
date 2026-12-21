@@ -1,8 +1,8 @@
 #!/usr/bin/env bun
 /**
- * RELEASING.md steps 4, 4b, 5, 6, 8 and 9 as one tested command (#5012, #5026, #5045, #5065).
+ * RELEASING.md steps 2, 4, 4b, 5, 6, 8 and 9 as one tested command (#5012, #5026, #5045, #5065, #5076).
  *
- *   bun scripts/release-step.ts 4|4b|5|6|8|9 --version X.Y.Z[-rc.N] [--issue N] [--review FILE] [--pr N]
+ *   bun scripts/release-step.ts 2|4|4b|5|6|8|9 --version X.Y.Z[-rc.N] [--issue N] [--review FILE] [--pr N] [--resume COMMIT]
  *
  * `BRANCH` and `WT` are read from the environment, as step 1b sets them. Until
  * now each step was a `( set -euo pipefail ... )` block in the guide with
@@ -13,10 +13,15 @@
  *
  * Every refusal reads `UNMEASURED` on stderr and exits 1, and means nothing was done (no tag, no merge):
  *
+ *  - 2 (needs no `--issue`): cuts BRANCH at the base `cutBase` names (a candidate: origin/main, or `--resume <commit>` when that is an
+ *    ancestor of origin/main; a final: its newest `vX.Y.Z-rc.N` tag, never `--resume`) and installs. It ignores any base variable
+ *    in the environment. WT absent: a lone cutter, `worktree add` from the checkout it runs in. WT a linked worktree: a lane worker's;
+ *    a candidate with no `--resume` cuts no branch and wants WT clean, on BRANCH and level with origin/main. Refused: WT dirty, on
+ *    main or the shared checkout, BRANCH already exists, `--resume` off main or on a final, a final with no candidate tag;
  *  - 4: the census (census-routing's one `bun test` line, run with a JUnit report) fails a case the guide does not
  *    expect (only the 2 distribution-standing cases, and a final's currency case), census-routing prints no
  *    line, the report is missing or empty, a file did not load, or the rehearsal's own read of
- *    project-state-currency is red (the refusal carries the SHORT instruction: `Blocked:`, the DA entry, `CUT_BASE`);
+ *    project-state-currency is red (the refusal carries the SHORT instruction: `Blocked:`, the DA entry, and step 2 with `--resume`);
  *  - a missing or malformed `--version`, a missing `--issue` (steps 5, 6 and 8) or `--pr` (step 9),
  *    an unset `BRANCH` or `WT`, or a `WT` that is not a directory: refused
  *    before any `git` or `gh` call;
@@ -40,13 +45,13 @@
  */
 
 import { spawnSync } from "child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { isAbsolute, join, resolve } from "path";
 
 export const REFUSE_EXIT = 1;
 export const REPO = "hornjason/rungate";
-export const STEPS = ["4", "4b", "5", "6", "8", "9"] as const;
+export const STEPS = ["2", "4", "4b", "5", "6", "8", "9"] as const;
 export type Step = (typeof STEPS)[number];
 const POLLS = 12;
 const READINGS = /^(PUBLISHED|SPENT|NOT_PUBLISHED|NO_RUN|NO_OUTCOME|NOT_SERVED|UNMEASURED)/;
@@ -95,6 +100,75 @@ interface Ctx {
   issue: string;
   review: string;
   pr: string;
+  resume: string;
+}
+
+const isCandidate = (version: string): boolean => version.includes("-rc.");
+
+/**
+ * Step 2's one rule: the commit a cut branches from, written once (#5076).
+ *  - a candidate: origin/main, or `--resume <commit>` when that commit is an ancestor of origin/main (step 4's DA entry, #4999);
+ *  - a final: the newest `vX.Y.Z-rc.N` tag by N as a number, and never `--resume`.
+ * `tags` are the tag names on origin; `onMain` says whether a commit is an ancestor of origin/main. Nothing reads the environment.
+ */
+export function cutBase(version: string, resume: string, tags: string[], onMain: (commit: string) => boolean): string {
+  if (isCandidate(version)) {
+    if (!resume) return "origin/main";
+    if (!onMain(resume)) throw new Refused(`--resume ${resume} is not an ancestor of origin/main: a candidate resumes from a commit that has merged`);
+    return resume;
+  }
+  if (resume) throw new Refused("--resume is for a candidate: a final's base is its last candidate's tag, never a DA entry's commit");
+  const re = new RegExp(`^v${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}-rc\\.(\\d+)$`);
+  const newest = tags.map((t) => ({ t, n: Number(re.exec(t)?.[1]) })).filter((x) => Number.isInteger(x.n)).sort((a, b) => b.n - a.n)[0];
+  if (!newest) throw new Refused(`no v${version}-rc.N tag on origin: a final is cut at its soaked candidate's tag, so cut and soak a candidate first`);
+  return `refs/tags/${newest.t}`;
+}
+
+/** Step 2: cut BRANCH at `cutBase`, in WT, and install. WT absent: a lone cutter, made from the checkout this runs in; WT a linked worktree: a lane worker's own. */
+export function step2(c: Ctx): void {
+  const { wt, branch, version, resume } = c;
+  const lane = existsSync(wt);
+  let repo: string;
+  if (lane) {
+    repo = wt;
+    if (realpathSync(must("git", ["rev-parse", "--show-toplevel"], wt)) !== realpathSync(wt)) throw new Refused(`WT is not a worktree root: ${wt}`);
+    if (must("git", ["rev-parse", "--absolute-git-dir"], wt) === must("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], wt)) {
+      throw new Refused(`WT ${wt} is the shared checkout, not a linked worktree: a lane worker cuts in the worktree it was dispatched in`);
+    }
+    if (must("git", ["branch", "--show-current"], wt) === "main") throw new Refused("WT is on main: a cut never starts there");
+    if (must("git", ["status", "--porcelain"], wt)) throw new Refused("WT has uncommitted edits: commit or discard them first (a switch carries them onto the release branch)");
+  } else {
+    repo = must("git", ["rev-parse", "--show-toplevel"], process.cwd());
+  }
+  const level = lane && isCandidate(version) && !resume; // a lane worker's candidate stays on its own branch
+  if (level) {
+    if (must("git", ["branch", "--show-current"], wt) !== branch) throw new Refused(`WT is not on BRANCH ${branch}: a lane worker's candidate stays on the branch it was dispatched on`);
+  } else if (sh("git", ["show-ref", "--verify", "--quiet", `refs/heads/${branch}`], repo).status === 0) {
+    throw new Refused(`BRANCH ${branch} already exists: set a new BRANCH name (never delete or force-push the old one)`);
+  }
+  must("git", ["fetch", "-q", "origin", "--tags"], repo);
+  const listed = must("git", ["ls-remote", "--tags", "--refs", "origin"], repo)
+    .split("\n")
+    .map((l) => l.split("\t")[1]?.replace(/^refs\/tags\//, "") ?? "")
+    .filter(Boolean);
+  let commit = "";
+  if (resume) {
+    const r = sh("git", ["rev-parse", "--verify", "--quiet", `${resume}^{commit}`], repo);
+    if (r.status !== 0) throw new Refused(`--resume ${resume} is not a commit in this repository (after fetching origin)`);
+    commit = r.stdout.trim();
+  }
+  const base = cutBase(version, commit, listed, (sha) => sh("git", ["merge-base", "--is-ancestor", sha, "origin/main"], repo).status === 0);
+  console.log(`cutting at ${base} (${must("git", ["rev-parse", "--short", `${base}^{commit}`], repo)})`);
+  if (level) {
+    if (must("git", ["merge-base", "HEAD", "origin/main"], wt) !== must("git", ["rev-parse", "origin/main"], wt)) {
+      throw new Refused("WT's branch is behind origin/main (something merged since dispatch): `git merge origin/main`, then run step 2 again");
+    }
+  } else if (lane) {
+    must("git", ["switch", "--no-track", "-c", branch, base], wt);
+  } else {
+    must("git", ["worktree", "add", "-b", branch, wt, base], repo);
+  }
+  must("bun", ["install", "--frozen-lockfile"], wt, true);
 }
 
 /** Step 4b: dispatch the rehearsal on this commit, wait, and let the reader accept or refuse. */
@@ -154,13 +228,13 @@ const SHORT_HEAD =
   "It reads SHORT when project-state.json's newest session predates PRs merged since; project-state.json is DA-owned (CLAUDE.md, #296), so a release worker cannot clear it. " +
   "Post `Blocked:` on the release issue naming the DA session entry it needs, and stop before 4b. ";
 const SHORT_DISCARD =
-  "The stopped cut pushed nothing: discard it first (cutting alone, `git worktree remove --force \"$WT\"` and `git branch -D \"$BRANCH\"`; a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name, since the old one exists and the final's `git switch -c` refuses it)";
+  "The stopped cut pushed nothing: discard it first (cutting alone, `git worktree remove --force \"$WT\"` and `git branch -D \"$BRANCH\"`; a lane worker reads `git diff`, runs `git restore .` to drop step 3's uncommitted edits, and sets a new BRANCH name, since the old one exists and step 2 refuses an existing BRANCH)";
 
 const SHORT_CANDIDATE =
-  "Once that entry merges, the cut's base is the entry's merge commit, not main's tip, so a later merge cannot turn the rehearsal red: set `CUT_BASE=<the entry's merge commit>` and restart at step 2. ";
-/** A final's base is its candidate's tag (step 2), never a DA entry's commit, so it is not told to move it. */
+  "Once that entry merges, the cut's base is the entry's merge commit, not main's tip, so a later merge cannot turn the rehearsal red: restart at step 2 with `release-step.ts 2 --version X.Y.Z-rc.N --resume <the entry's merge commit>`. ";
+/** A final's base is its candidate's tag (step 2 reads it), never a DA entry's commit, so it is not told to move it. */
 const SHORT_FINAL =
-  "A final's base stays the soaked candidate's tag, `CUT_BASE=vX.Y.Z-rc.N` (step 2): do not restart it from the DA entry's commit. Wait for the entry, then ask the helm how the final proceeds. ";
+  "A final's base stays the soaked candidate's tag, which step 2 reads: do not restart it from the DA entry's commit (`--resume` refuses a final). Wait for the entry, then ask the helm how the final proceeds. ";
 function shortText(isFinal: boolean): string {
   return SHORT_HEAD + (isFinal ? SHORT_FINAL : SHORT_CANDIDATE) + SHORT_DISCARD;
 }
@@ -460,7 +534,7 @@ export function step9(c: Ctx): void {
 /** Everything that can be refused is refused here, before any git or gh call. */
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
-  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 4|4b|5|6|8|9 --version X.Y.Z --issue N [--review FILE] [--pr N] (got ${JSON.stringify(step ?? "")})`);
+  if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 2|4|4b|5|6|8|9 --version X.Y.Z --issue N [--review FILE] [--pr N] [--resume COMMIT] (got ${JSON.stringify(step ?? "")})`);
   const flag = (n: string): string => {
     const i = argv.indexOf(`--${n}`);
     return i === -1 ? "" : (argv[i + 1] ?? "");
@@ -468,7 +542,7 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   const version = flag("version");
   if (!/^\d+\.\d+\.\d+(-rc\.\d+)?$/.test(version)) throw new Refused(`--version X.Y.Z (or X.Y.Z-rc.N) is required, got ${JSON.stringify(version)}`);
   const issue = flag("issue");
-  if (step !== "4" && step !== "4b" && step !== "9" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
+  if (step !== "2" && step !== "4" && step !== "4b" && step !== "9" && !/^\d+$/.test(issue)) throw new Refused(`--issue N (the step-0 release issue) is required for step ${step}, got ${JSON.stringify(issue)}`);
   const pr = flag("pr");
   if (step === "9" && !/^\d+$/.test(pr)) throw new Refused(`--pr N (the release pull request) is required for step 9, got ${JSON.stringify(pr)}`);
   let review = "";
@@ -482,18 +556,23 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
     }
     if (!review.trim()) throw new Refused(`--review ${JSON.stringify(file)} is empty: the section holds what the fresh-context review read and found`);
   }
+  const resume = flag("resume");
+  if (argv.includes("--resume") && step !== "2") throw new Refused(`--resume is for step 2 only, got it for step ${step}`);
+  if (step === "2" && argv.includes("--resume") && !/^[0-9a-f]{7,40}$/i.test(resume)) throw new Refused(`--resume COMMIT (7 to 40 hex digits) is the DA entry's merge commit, got ${JSON.stringify(resume)}`);
   const branch = env.BRANCH ?? "";
   const wt = env.WT ?? "";
   if (!branch) throw new Refused("BRANCH is unset: set it as step 1b says");
   if (!wt) throw new Refused("WT is unset: set it as step 1b says");
-  if (!isAbsolute(wt) || !existsSync(wt) || !statSync(wt).isDirectory()) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
-  return { step: step as Step, ctx: { branch, wt, version, issue, review, pr } };
+  // step 2 makes WT when it is not there (a lone cutter); every other step needs it
+  if (!isAbsolute(wt) || (existsSync(wt) ? !statSync(wt).isDirectory() : step !== "2")) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
+  return { step: step as Step, ctx: { branch, wt, version, issue, review, pr, resume } };
 }
 
 export function main(argv: string[], env: Record<string, string | undefined> = process.env): number {
   try {
     const { step, ctx } = parse(argv, env);
-    if (step === "4") step4(ctx);
+    if (step === "2") step2(ctx);
+    else if (step === "4") step4(ctx);
     else if (step === "4b") step4b(ctx);
     else if (step === "5") step5(ctx);
     else if (step === "8") step8(ctx);
