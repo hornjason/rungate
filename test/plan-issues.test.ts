@@ -1628,4 +1628,57 @@ describe("#4981: plan-issues --decompose on an ADR with no Decomposition section
       expect(r.code).toBe(1);
     });
   }
+
+  // #5064: one heading reader. An ADR whose only Decomposition heading is indented four spaces is an
+  // indented code block to GFM, so it plans nothing: `declaresADecomposition` and `unreadablePlanHeader`
+  // used to disagree (the first trimmed the indent, the second allowed three spaces).
+  test("#5064: a Decomposition heading indented four spaces is no heading: exits 0, nothing to decompose", async () => {
+    const adr = [...FM, "    ## Decomposition", "", "Prose.", ""].join("\n");
+    const r = await run(adr, ["--dry-run"]);
+    expect(r.out).toContain("nothing to decompose");
+    expect(r.out).not.toContain("UNMEASURED");
+    expect(r.code).toBe(0);
+  });
+
+  // #5064: every shape a heading takes is decided once. For each, the shape over prose declares a plan exactly
+  // when the same shape over a `| Option | Cost |` table makes `unreadablePlanHeader` return that table.
+  const HEADING_SHAPES: Record<string, string[]> = {};
+  for (const hashes of ["##", "###", "####", "#####", "######"]) {
+    HEADING_SHAPES[`ATX ${hashes}`] = [`${hashes} Decomposition`];
+    HEADING_SHAPES[`ATX ${hashes} closing hashes`] = [`${hashes} Decomposition ${hashes}`];
+  }
+  HEADING_SHAPES["ATX numbered 4."] = ["## 4. Decomposition"];
+  HEADING_SHAPES["ATX numbered 4)"] = ["## 4) Decomposition"];
+  HEADING_SHAPES["quoted ATX"] = ["> ## Decomposition"];
+  HEADING_SHAPES["quoted numbered ATX"] = ["> ## 4) Decomposition"];
+  HEADING_SHAPES["bold **"] = ["**Decomposition**"];
+  HEADING_SHAPES["bold __"] = ["__Decomposition__"];
+  HEADING_SHAPES["setext ---"] = ["Decomposition", "---"];
+  HEADING_SHAPES["setext ==="] = ["Decomposition", "==="];
+  HEADING_SHAPES["bare level 1"] = ["# Decomposition"];
+  HEADING_SHAPES["level 1 title opening on the word"] = ["# Decomposition: the plan"];
+  HEADING_SHAPES["level 1 title ending on the word"] = ["# ADR-050: Service decomposition"];
+  HEADING_SHAPES["ATX inside a fence"] = ["```md", "## Decomposition", "```"];
+  HEADING_SHAPES["a table row over a delimiter row"] = ["| Decomposition | x |", "|---|---|"];
+  const TABLE = ["", "| Option | Cost |", "|---|---|", "| a | 1 |"];
+  for (const [name, shape] of Object.entries(HEADING_SHAPES)) {
+    for (const indent of [0, 3, 4]) {
+      test(`#5064: both readers agree on ${name}, indented ${indent}`, () => {
+        const pad = " ".repeat(indent);
+        const heading = shape.map(l => pad + l);
+        const declares = declaresADecomposition([...FM, ...heading, "", "Prose.", ""].join("\n"));
+        const refuses = unreadablePlanHeader([...FM, ...heading, ...TABLE, ""].join("\n")) !== null;
+        expect(declares).toBe(refuses);
+      });
+    }
+  }
+  test("#5064: the shape table holds a shape each reader reads and one it does not (it can tell the two apart)", () => {
+    const over = (heading: string[]) => ({
+      declares: declaresADecomposition([...FM, ...heading, "", "Prose.", ""].join("\n")),
+      refuses: unreadablePlanHeader([...FM, ...heading, ...TABLE, ""].join("\n")) !== null,
+    });
+    expect(over(["## Decomposition"])).toEqual({ declares: true, refuses: true });
+    expect(over(["    ## Decomposition"])).toEqual({ declares: false, refuses: false });
+    expect(over(["# ADR-050: Service decomposition"])).toEqual({ declares: false, refuses: false });
+  });
 });
