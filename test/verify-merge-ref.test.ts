@@ -1256,6 +1256,28 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     commit('Revert "The third change (#3)" (#4)', 9);
     commit('Revert "The second change (#2)" (#6)', 9);
     g(checkout, ["push", "-q", "origin", "reverted-base"]);
+    // #5111: bases that carry their OWN breaker, a stub that answers one fixed reading and
+    // ignores its input, so a reading can only have come from the copy that was run.
+    // `strict-base` has a clean history (the installed breaker would read CLOSED there);
+    // `lenient-base` holds two reverts (the installed breaker would read OPEN there).
+    const stub = (refuse: boolean, detail: string) => {
+      mkdirSync(join(checkout, "lib"), { recursive: true });
+      mkdirSync(join(checkout, "scripts"), { recursive: true });
+      writeFileSync(
+        join(checkout, "lib", "approval-floor.ts"),
+        `console.log(JSON.stringify({ refuse: ${refuse}, detail: ${JSON.stringify(detail)} }));\n`,
+      );
+      writeFileSync(join(checkout, "scripts", "guardrail-rates.ts"), "// the stub breaker never reads it\n");
+    };
+    for (const [name, from, refuse, detail] of [
+      ["strict-base", "main", true, "THE BASE'S RULE: a person must approve"],
+      ["lenient-base", "reverted-base", false, "THE BASE'S RULE: within the margin"],
+    ] as const) {
+      g(checkout, ["checkout", "-q", "-b", name, from]);
+      stub(refuse, detail);
+      commit(`The base's own breaker (${name})`, 5);
+      g(checkout, ["push", "-q", "origin", name]);
+    }
     g(checkout, ["checkout", "-q", "rg/planted"]);
   });
   afterAll(() => {
@@ -1282,6 +1304,46 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     const r = asked({ baseRefName: "reverted-base" }, "base-reverted");
     expect(r.code, r.err).toBe(REFUSE_EXIT);
     expect(r.err).toContain("BREAKER_OPEN");
+    expect(r.out).toBe("");
+  }, 120_000);
+
+  // #5111, CRC-F5: the rule that judges the merge is the base's, whatever tree the gate runs in.
+  test("a base whose breaker is stricter than this tree's refuses: the tree the gate runs in cannot loosen it", () => {
+    const r = asked({ baseRefName: "strict-base" }, "base-strict");
+    expect(r.err).toContain("BREAKER_OPEN: THE BASE'S RULE: a person must approve");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.out).toBe("");
+  }, 120_000);
+
+  test("a base whose breaker is more lenient than this tree's pins: a branch that predates a fix reads main's verdict", () => {
+    // The installed breaker reads OPEN over this base's two reverts (the case above).
+    const r = asked({ baseRefName: "lenient-base" }, "base-lenient");
+    expect(r.err).not.toContain("BREAKER_OPEN");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe(head);
+  }, 120_000);
+
+  test("a base without its own breaker (a consumer's repo) is judged by the installed one", () => {
+    // `reverted-base` carries no lib/approval-floor.ts: the installed copy opens on its two reverts.
+    const r = asked({ baseRefName: "reverted-base" }, "base-consumer");
+    expect(r.err).toContain("BREAKER_OPEN");
+    expect(r.err).not.toContain("THE BASE'S RULE");
+  }, 120_000);
+
+  test("a base whose breaker cannot be extracted is UNMEASURED and refuses, never the installed rule", () => {
+    // A base with lib/approval-floor.ts but no scripts/guardrail-rates.ts: `git archive` cannot name it.
+    const at = join(root, "hornjason", "rungate.git");
+    const tmp = join(root, "broken-checkout");
+    mkdirSync(tmp, { recursive: true });
+    g(tmp, ["init", "-q", "-b", "broken-base"]);
+    mkdirSync(join(tmp, "lib"), { recursive: true });
+    writeFileSync(join(tmp, "lib", "approval-floor.ts"), "console.log('{\"refuse\":false,\"detail\":\"\"}');\n");
+    g(tmp, ["add", "-A"]);
+    g(tmp, ["commit", "-q", "-m", "broken base"], 3);
+    g(tmp, ["push", "-q", at, "broken-base"]);
+    const r = asked({ baseRefName: "broken-base" }, "base-broken");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("UNMEASURED: the breaker was not read");
     expect(r.out).toBe("");
   }, 120_000);
 
