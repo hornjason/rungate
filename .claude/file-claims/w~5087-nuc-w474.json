@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5087-nuc-w474",
+      "paths": [
+        "scripts/claim-files.ts",
+        "test/file-claims.test.ts"
+      ],
+      "issue": 5087
+    }
+  ]
+}
