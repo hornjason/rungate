@@ -48,6 +48,8 @@ describe("#5088: a real substitution or a close beside the quoted template still
     // The quote step in the tokenizer must not swallow an expansion or a brace that a quote pair holds.
     "echo ${a ?? \"$(gh issue close 5)\"}",
     "echo ${a ?? \"`gh issue close 5`\"}",
+    "echo ${a ?? \"$(g''h issue close 5)\"}",
+    "echo ${a ?? \"`g''h issue close 5`\"}",
     "echo ${a ?? \"}\"}; gh issue close $V",
     "echo ${a ?? '}'}; $G issue close 5 -R a/b",
   ])("%s", line => {
