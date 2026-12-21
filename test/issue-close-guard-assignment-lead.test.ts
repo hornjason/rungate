@@ -68,6 +68,10 @@ describe("#5075: still refused", () => {
     `( h=$(gh issue close 5) ); :`,
     `( h=$(echo x) ); $h; ${C}`,
     `{ h=$(echo x) $h; }; ${C}`,
+    // The brace is stripped only before an assignment: a prefix command with a computed word stays a computed command.
+    `h=$(cat f); { env $h; }; ${C}`,
+    `h=$(cat f); { sudo $h; }; ${C}`,
+    `h=$(cat f); { if $h; then :; fi; }; ${C}`,
   ])("%s", line => {
     expect(parse(line).kind).toBe("ambiguous");
   });

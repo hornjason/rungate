@@ -2669,8 +2669,8 @@ function onlyIdleAssignments(command: string): boolean {
     // as its head: `L=$(printf 'gh issue close 5'); $L` runs what it printed.
     // Nor may any command of the line be a runner or a shell: `echo "$L" | sh`
     // runs what the substitution printed, with or without arguments.
-    // #5075: a brace group's own opener `{` is no command head: the command inside it is read, so `{ $h; }` still refuses.
-    if (at < 0) return !(tokenizeShell(command, true) ?? []).map(words => { let g = 0; while (g < words.length && !words[g].quoted && words[g].text === "{") g++; return words.slice(g); }).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
+    // #5075: a brace group's `{` before an assignment is no command head: the command inside it is read, so `{ $h; }` still refuses.
+    if (at < 0) return !(tokenizeShell(command, true) ?? []).map(words => { let g = 0; while (g < words.length - 1 && !words[g].quoted && words[g].text === "{") g++; return ASSIGNMENT.test(words[g].text) ? words.slice(g) : words; }).some(words => headCommands(words)[0]?.[0]?.meta || headCommands(words).some(c => runsItsArguments(c, command)));
     // Quote-aware: a paren in quotes or after a backslash is text, so it
     // neither ends the body early nor keeps it open.
     const end = closingParen(command, at + 1);
