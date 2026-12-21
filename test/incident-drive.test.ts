@@ -113,7 +113,7 @@ function history(rows: IncidentCase[] = [row()], withSecond = false) {
     { "lib/a.ts": "line 1\nline 2 changed\nline 3\nline 4\n", "lib/b.ts": "x\ry", "lib/blank.ts": "\n\ncode\n\n\n", " helper.ts": "h\n" },
     ["lib/gone.ts"],
   );
-  // CRC-M4: a second causing pull request, `merge2` on top of `parent2`, which
+  // CRC M4: a second causing pull request, `merge2` on top of `parent2`, which
   // `rows` can name as CAUSE2. Absent unless asked for, so every other case sees
   // the history it always did.
   const second = withSecond
@@ -675,7 +675,7 @@ describe("the workflow", () => {
   });
 });
 
-// ── CRC-M4 ───────────────────────────────────────────────────────────────
+// ── CRC M4 ───────────────────────────────────────────────────────────────
 
 const CAUSE2 = 5151;
 const row2 = (): IncidentCase => row({ causedBy: CAUSE2, fixedBy: 5152, where: ["lib/c.ts"], incident: "the second incident" });
@@ -760,7 +760,7 @@ describe("reviewer rescoring: any change to the reviewer's prompts, tools or mod
 
   test("after the change merges: the scheduled run measures every confirmed row under the new reviewer, and the reading is MEASURED over both", async () => {
     const { h, before, tip, rec, pushed, r } = await afterTheChangeMerges();
-    // The change is real: the three things CRC-M4 names differ between the parent and the tip.
+    // The change is real: the three things CRC M4 names differ between the parent and the tip.
     const diff = git(h.root, "diff", before, tip, "--", ".github/workflows/ai-review.yml");
     for (const what of ["--model model-", "--allowedTools Read", "prompt=prompt-"]) {
       expect(diff).toMatch(new RegExp(`^-.*${what}`, "m"));
