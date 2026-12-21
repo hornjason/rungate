@@ -125,7 +125,7 @@ interface Fakes {
   /** The exit code the handed-to `bunx rungate@<v> upgrade` run returns. */
   handoffExit?: number;
   /** The open `rungate-upgrade`-labelled pull requests the label list answers with (#5084); none when absent. */
-  openBumps?: { number: number; headRefName: string; autoMergeRequest?: object | null }[];
+  openBumps?: { number: number; headRefName: string; baseRefName?: string; autoMergeRequest?: object | null }[];
   /** Makes the label list (`gh pr list --label …`) fail. */
   bumpListError?: string;
   /** The required checks each bump's `gh pr checks <n> --required` reads, by number. */
@@ -178,7 +178,7 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
       if (args[0] === "auth") return { code: f.authToken ? 0 : 1, stdout: "", stderr: "" };
       if (args[0] === "pr" && args[1] === "list" && args.includes("--label")) {
         if (f.bumpListError) return { code: 1, stdout: "", stderr: f.bumpListError };
-        const bumps = (f.openBumps ?? []).map(b => ({ ...b, url: `https://github.com/o/r/pull/${b.number}`, autoMergeRequest: b.autoMergeRequest ?? null }));
+        const bumps = (f.openBumps ?? []).map(b => ({ baseRefName: f.base ?? "main", ...b, url: `https://github.com/o/r/pull/${b.number}`, autoMergeRequest: b.autoMergeRequest ?? null }));
         return { code: 0, stdout: JSON.stringify(bumps), stderr: "" };
       }
       if (args[0] === "pr" && args[1] === "checks") {
@@ -262,7 +262,7 @@ describe("rungate upgrade", () => {
   describe("an older open bump (#5084)", () => {
     const touched = (calls: string[]) => calls.filter(x => /^git (checkout|push|commit)|^gh pr (create|merge|close)/.test(x));
 
-    test("an unarmed 0.8.53 is closed with this command's line before the new pull request opens, and the branch is kept", async () => {
+    test("an unarmed 0.8.53 is closed with this command's line after the new pull request opens, and the branch is kept", async () => {
       const r = await run(c.root, "0.8.54", { openBumps: [{ number: 41, headRefName: "rungate-upgrade/0.8.53" }] });
       expect(r.code).toBe(0);
       const closes = r.calls.filter(x => x.startsWith("gh pr close"));
@@ -271,7 +271,7 @@ describe("rungate upgrade", () => {
       expect(closes[0]).toContain("0.8.54");
       expect(closes[0]).toContain("`rungate upgrade` closed it as superseded");
       expect(closes[0]).not.toContain("--delete-branch");
-      expect(r.calls.indexOf(closes[0]!)).toBeLessThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
+      expect(r.calls.indexOf(closes[0]!)).toBeGreaterThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
       // An unarmed bump is closed without reading its checks.
       expect(r.calls.filter(x => x.startsWith("gh pr checks"))).toEqual([]);
       expect(r.calls.filter(x => /^gh issue/.test(x))).toEqual([]);
@@ -327,13 +327,13 @@ describe("rungate upgrade", () => {
       expect(touched(checks.calls)).toEqual([]);
     });
 
-    test("a refused close is FAILED, exit 1, and no pull request is created", async () => {
+    test("a refused close is FAILED, exit 1, after the new pull request opened, and says so", async () => {
       const r = await run(c.root, "0.8.54", { openBumps: [{ number: 41, headRefName: "rungate-upgrade/0.8.53" }], closeError: "forbidden" });
       expect(r.code).toBe(EXIT_REFUSED);
       expect(r.out.join("\n")).toContain("FAILED");
       expect(r.out.join("\n")).toContain("#41");
-      expect(r.calls.some(x => x.startsWith("gh pr create"))).toBe(false);
-      expect(sh(c.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
+      expect(r.calls.some(x => x.startsWith("gh pr create"))).toBe(true);
+      expect(r.out.join("\n")).toContain("close it by hand");
     });
 
     test("gh's exit 8 (checks pending) still carries the reading: a pending armed bump WAITS", async () => {
@@ -383,7 +383,7 @@ describe("rungate upgrade", () => {
       const closes = r.calls.filter(x => x.startsWith("gh pr close"));
       expect(closes.map(x => x.split(" ")[3])).toEqual(["40", "41"]);
       expect(closes[1]).toContain("armed but a required check failed");
-      for (const close of closes) expect(r.calls.indexOf(close)).toBeLessThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
+      for (const close of closes) expect(r.calls.indexOf(close)).toBeGreaterThan(r.calls.findIndex(x => x.startsWith("gh pr create")));
     });
 
     test("a branch of ours already on origin refuses the run before any older bump is closed", async () => {
@@ -391,6 +391,24 @@ describe("rungate upgrade", () => {
       const r = await run(c.root, "0.8.54", { openBumps: [{ number: 41, headRefName: "rungate-upgrade/0.8.53" }] });
       expect(r.code).toBe(EXIT_REFUSED);
       expect(r.out.join("\n")).toContain("already exists");
+      expect(r.calls.filter(x => x.startsWith("gh pr close"))).toEqual([]);
+    });
+
+    test("a bump aimed at another base branch is neither closed, waited on, nor a newer refusal", async () => {
+      const r = await run(c.root, "0.8.54", {
+        openBumps: [
+          { number: 41, headRefName: "rungate-upgrade/0.8.53", baseRefName: "release-1" },
+          { number: 43, headRefName: "rungate-upgrade/0.8.55", baseRefName: "release-1", autoMergeRequest: { enabledAt: "x" } },
+        ],
+      });
+      expect(r.code).toBe(0);
+      expect(r.calls.filter(x => x.startsWith("gh pr close"))).toEqual([]);
+      expect(r.calls.some(x => x.startsWith("gh pr create"))).toBe(true);
+    });
+
+    test("a failure after the cut (push) leaves the older bump open", async () => {
+      const r = await run(c.root, "0.8.54", { openBumps: [{ number: 41, headRefName: "rungate-upgrade/0.8.53" }], pushError: "network down" });
+      expect(r.code).toBe(EXIT_REFUSED);
       expect(r.calls.filter(x => x.startsWith("gh pr close"))).toEqual([]);
     });
 
