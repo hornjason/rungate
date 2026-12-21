@@ -421,7 +421,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
         { cwd: clean, env: { ...deps.env, BUN_CONFIG_REGISTRY: opts.registry, [HANDED_TO_ENV]: version } },
       );
       rmSync(clean, { recursive: true, force: true });
-      for (const text of [handed.stdout, handed.stderr]) if (text.trim() !== "") out(text.replace(/\s+$/, ""));
+      for (const text of [handed.stdout, handed.stderr]) if (text.trim() !== "") out(text.trimEnd());
       return handed.code;
     }
   }
