@@ -1,0 +1,43 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+// #5133 step 1 (Foundation M2): the comments in these published files name no fleet account,
+// host or private repository. The board counts these strings in the npm tarball; a comment is
+// the cheapest place for one to come back, and it carries no behaviour that needs the name.
+const ROOT = join(import.meta.dir, "..");
+const COMMENT_ONLY_FILES = [
+  "lib/issue-filing-gate.ts",
+  "lib/hand-edits.ts",
+  "lib/project-state-root.ts",
+  "lib/closing-reference-audit.ts",
+  "lib/branch-protection.ts",
+  "lib/scaffold/setup-steps.ts",
+  "lib/scaffold/board-intake-workflow.ts",
+  "lib/scaffold/ai-review-step.ts",
+];
+const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01/;
+
+/** The lines of `text` that name a fleet string, as `line: text`. Exported shape: one reading, one site. */
+export function fleetLines(text: string): string[] {
+  return text
+    .split("\n")
+    .map((line, i) => ({ line, n: i + 1 }))
+    .filter(({ line }) => FLEET.test(line))
+    .map(({ line, n }) => `${n}: ${line.trim()}`);
+}
+
+describe("#5133 published comments name no fleet-specific string", () => {
+  test("the reading finds a planted fleet string (it can fail)", () => {
+    expect(fleetLines("// ok\n// signed as rungate-bot\n")).toEqual(["2: // signed as rungate-bot"]);
+  });
+
+  for (const file of COMMENT_ONLY_FILES) {
+    test(file, () => {
+      const hits = fleetLines(readFileSync(join(ROOT, file), "utf8"))
+        // Step 4 of #5133 moves this default into config; it is code, not a comment.
+        .filter(h => !h.includes("AI_REVIEW_LAND_OPS_ACCOUNT"));
+      expect(hits).toEqual([]);
+    });
+  }
+});
