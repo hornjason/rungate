@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/5148-nuc-w512",
+      "paths": [
+        "lib/scaffold/board-flow-workflow.ts",
+        "lib/scaffold/board-ready-workflow.ts",
+        "lib/scaffold/defaults.ts",
+        "scripts/board-flow.ts",
+        "scripts/board-ready.ts",
+        ".github/workflows/board-flow.yml",
+        ".github/workflows/board-ready.yml",
+        "test/published-comments-no-fleet.test.ts"
+      ],
+      "issue": 5148
+    }
+  ]
+}
