@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { join } from "path";
 import { holdRunMarker, parseHoldRunMarker } from "../lib/hand-edits";
-import { EXIT_REFUSED, main, placeFiling, report, type FileDeps, type FilingIssue } from "../scripts/board-file";
+import { EXIT_REFUSED, main, placeFiling, report, specPhasesOf, type FileDeps, type FilingIssue } from "../scripts/board-file";
 
 /**
  * #4852: a filing's queue label and phase milestone are written by a marked
@@ -16,6 +16,13 @@ const BOT = "rungate-bot";
 const QUEUE = "engine";
 const PHASE_1 = "Convergence Phase 1 — stop the repeats";
 const PHASE_2 = "Convergence Phase 2 — later";
+const SERVES_1 = "## Criteria this serves\n- SC-1: x";
+const SPEC = [
+  "# Spec", "", "- [ ] SC-1: one", "      placement: Phase 1",
+  "- [ ] SC-2: two", "      placement: Phase 2",
+  "- [ ] SC-3: three", "      placement: Blocked", "",
+].join("\n");
+const SPEC_PHASES = specPhasesOf(SPEC);
 
 function fakeDeps(
   issue: Partial<Omit<FilingIssue, "labels">> & { labels?: string[]; cutShort?: boolean } = {},
@@ -29,6 +36,8 @@ function fakeDeps(
     author: BOT,
     labels: { nodes: labels, pageInfo: { hasNextPage: cutShort } },
     milestone: null,
+    title: "an issue",
+    body: SERVES_1,
     ...rest,
   };
   const deps: FileDeps = {
@@ -38,11 +47,7 @@ function fakeDeps(
     },
     openMilestones: async () => {
       calls.push("read milestones");
-      return [{ milestone: PHASE_2 }, { milestone: PHASE_1 }, { milestone: null }];
-    },
-    milestoneId: async t => {
-      calls.push("read milestone id");
-      return t === PHASE_1 ? "MI_1" : null;
+      return [{ id: "MI_2", title: PHASE_2 }, { id: "MI_1", title: PHASE_1 }, { id: "MI_X", title: "Other Phase 1" }];
     },
     addLabel: async (n, l) => void calls.push(`label #${n} ${l}`),
     setMilestone: async (n, m) => void calls.push(`milestone #${n} ${m}`),
@@ -57,6 +62,7 @@ const input = (over: Record<string, unknown> = {}) => ({
   pipelineAccount: BOT,
   queueLabel: QUEUE,
   enginePrefix: "Convergence",
+  specPhases: SPEC_PHASES,
   ...over,
 });
 
@@ -66,14 +72,15 @@ describe("#4852: placing a filing", () => {
     const out = await placeFiling(input(), deps);
     expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`, `milestoned ${PHASE_1}`]);
     // Every read comes before the first write, so the marker lands inside its window of the writes.
-    expect(calls).toEqual(["read #7", "read milestones", "read milestone id", `label #7 ${QUEUE}`, "milestone #7 MI_1"]);
+    expect(calls).toEqual(["read #7", "read milestones", `label #7 ${QUEUE}`, "milestone #7 MI_1"]);
   });
 
   test("a milestone or label the marker format cannot carry is refused before any write", async () => {
-    for (const bad of ["Phase 1 | x", "Phase 1 > x", "Phase 1\nx"]) {
-      const f = fakeDeps({}, { openMilestones: async () => [{ milestone: bad }], milestoneId: async () => "MI_x" });
-      const out = await placeFiling(input({ enginePrefix: null }), f.deps);
+    for (const bad of [" | x", " > x", "\nx"]) {
+      const f = fakeDeps({}, { openMilestones: async () => [{ id: "MI_x", title: `Convergence Phase 1 ${bad}` }] });
+      const out = await placeFiling(input(), f.deps);
       expect(out.status, JSON.stringify(bad)).toBe("refused");
+      expect(out.status === "refused" && out.why).toContain("cannot carry");
       expect(f.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
     }
     const f = fakeDeps();
@@ -123,7 +130,7 @@ describe("#4852: placing a filing", () => {
   });
 
   test("a phase with no open milestone of that title, or an unread milestone list, is refused, never guessed", async () => {
-    const none = await placeFiling(input(), fakeDeps({}, { milestoneId: async () => null }).deps);
+    const none = await placeFiling(input(), fakeDeps({}, { openMilestones: async () => [] }).deps);
     expect(none.status).toBe("refused");
     const unread = await placeFiling(input(), fakeDeps({}, { openMilestones: async () => null }).deps);
     expect(unread.status).toBe("refused");
@@ -136,14 +143,137 @@ describe("#4852: placing a filing", () => {
   });
 });
 
+describe("#5128: a filing is placed in the phase of the criterion it names, never in the lowest open phase", () => {
+  const written = (calls: string[]) => calls.filter(c => c.startsWith("milestone #"));
+
+  test("one naming a criterion lands in that criterion's phase, not the lowest open one", async () => {
+    // Phase 1 is the lowest; SC-2 is Phase 2. The old rule wrote MI_1 here.
+    const f = fakeDeps({ body: "## Criteria this serves\n- SC-2: two" });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`, `milestoned ${PHASE_2}`]);
+    expect(written(f.calls)).toEqual(["milestone #7 MI_2"]);
+  });
+
+  test("a family's phase is found by number inside the engine family only", async () => {
+    // Only the other family has a Phase 1 here, so matching on the number alone would write MI_X.
+    const f = fakeDeps({}, { openMilestones: async () => [{ id: "MI_X", title: "Other Phase 1" }, { id: "MI_2", title: PHASE_2 }] });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status).toBe("refused");
+    expect(written(f.calls)).toEqual([]);
+    const both = fakeDeps({}, { openMilestones: async () => [{ id: "MI_X", title: "Other Phase 1" }, { id: "MI_1", title: PHASE_1 }] });
+    await placeFiling(input(), both.deps);
+    expect(written(both.calls)).toEqual(["milestone #7 MI_1"]);
+  });
+
+  test("one declaring it serves no criterion stays unplaced, and still gets its queue label", async () => {
+    const f = fakeDeps({ body: "serves no criterion" });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`]);
+    expect(written(f.calls)).toEqual([]);
+    expect(f.calls).not.toContain("read milestones");
+  });
+
+  test("one naming no criterion at all stays unplaced", async () => {
+    const f = fakeDeps({ body: "just a bug report" });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`]);
+    expect(written(f.calls)).toEqual([]);
+  });
+
+  test("one naming an unknown criterion stays unplaced", async () => {
+    const f = fakeDeps({ body: "## Criteria this serves\n- SC-9999: nope" });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`]);
+    expect(written(f.calls)).toEqual([]);
+  });
+
+  test("one naming a criterion the spec places outside every phase stays unplaced", async () => {
+    const f = fakeDeps({ body: "## Criteria this serves\n- SC-3: parked" });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`]);
+    expect(out.status === "placed" && out.message).toContain("placed in no phase");
+  });
+
+  test("criteria in two phases take the lowest, and say so", async () => {
+    const f = fakeDeps({ body: "## Criteria this serves\n- SC-2: two\n- SC-1: one" });
+    const out = await placeFiling(input(), f.deps);
+    expect(written(f.calls)).toEqual(["milestone #7 MI_1"]);
+    expect(out.status === "placed" && out.message).toContain("the lowest was chosen");
+  });
+
+  test("an unreadable engine spec refuses before any write; none configured places no phase", async () => {
+    const f = fakeDeps();
+    const out = await placeFiling(input({ specPhases: { unmeasured: "UNMEASURED: spec gone" } }), f.deps);
+    expect(out.status).toBe("refused");
+    expect(out.status === "refused" && out.why).toContain("spec gone");
+    expect(f.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
+    const none = fakeDeps();
+    const o2 = await placeFiling(input({ specPhases: null }), none.deps);
+    expect(o2.status === "placed" && o2.wrote).toEqual([`labeled ${QUEUE}`]);
+  });
+
+  test("a phase with no open milestone refuses rather than falling back to another phase", async () => {
+    const f = fakeDeps({}, { openMilestones: async () => [{ id: "MI_2", title: PHASE_2 }] });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status).toBe("refused");
+    expect(out.status === "refused" && out.why).toContain("phase 1");
+  });
+
+  test("specPhasesOf reads the engine spec's criteria and the phase of each placed one", () => {
+    expect(SPEC_PHASES.ids).toEqual(["SC-1", "SC-2", "SC-3"]);
+    expect([...SPEC_PHASES.phases]).toEqual([["SC-1", 1], ["SC-2", 2]]);
+  });
+
+  test("specPhasesOf refuses a spec whose placement reads UNMEASURED (both a table and lines)", () => {
+    const both = [SPEC, "### Phase placement", "", "| Placement | Criteria |", "|---|---|", "| Phase 2 | SC-1 |", ""].join("\n");
+    expect(() => specPhasesOf(both)).toThrow("UNMEASURED");
+    expect(() => specPhasesOf("# Spec\n\n- [ ] SC-1: one\n")).toThrow("UNMEASURED");
+  });
+
+  test("specPhasesOf refuses an unrecognised placement value and a criterion placed twice", () => {
+    const typo = ["# Spec", "", "- [ ] SC-1: one", "      placement: Phase 1", "- [ ] SC-2: two", "      placement: Phsae 2", ""].join("\n");
+    expect(() => specPhasesOf(typo)).toThrow("Phsae 2");
+    const twice = ["# Spec", "", "- [ ] SC-1: one", "      placement: Phase 1", "      placement: Phase 2", ""].join("\n");
+    expect(() => specPhasesOf(twice)).toThrow();
+  });
+
+  test("main reads the spec the config names and an absent file refuses with nothing written", async () => {
+    const root = mkdtempSync(join(tmpdir(), "board-file-spec-"));
+    try {
+      mkdirSync(join(root, ".claude"), { recursive: true });
+      writeFileSync(
+        join(root, ".claude", "rungate.json"),
+        JSON.stringify({ board: { id: "PVT_x", pipelineAccount: BOT, queueLabel: QUEUE, milestonePrefix: "Convergence", engineSpec: "specs/MISSING.md" } }),
+      );
+      const f = fakeDeps();
+      const logs: string[] = [];
+      const oe = console.error;
+      console.error = (...a: unknown[]) => void logs.push(a.join(" "));
+      let code: number;
+      try {
+        code = await main({ REPO: "o/r", ISSUE: "7", RUN_ID: "1", MARKER_TOKEN: "x" }, root, { deps: f.deps, poster: async () => {} });
+      } finally {
+        console.error = oe;
+      }
+      expect(code).toBe(EXIT_REFUSED);
+      expect(logs.join("\n")).toContain("could not be read");
+      expect(f.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("#4852: the run leaves its marker, and a run that cannot is red", () => {
   const withRoot = async <T>(f: (root: string) => Promise<T>): Promise<T> => {
     const root = mkdtempSync(join(tmpdir(), "board-file-"));
     try {
       mkdirSync(join(root, ".claude"), { recursive: true });
+      mkdirSync(join(root, "specs"), { recursive: true });
+      writeFileSync(join(root, "specs", "ENGINE.md"), SPEC);
       writeFileSync(
         join(root, ".claude", "rungate.json"),
-        JSON.stringify({ board: { id: "PVT_x", pipelineAccount: BOT, queueLabel: QUEUE, milestonePrefix: "Convergence" } }),
+        JSON.stringify({ board: { id: "PVT_x", pipelineAccount: BOT, queueLabel: QUEUE, milestonePrefix: "Convergence", engineSpec: "specs/ENGINE.md" } }),
       );
       return await f(root);
     } finally {

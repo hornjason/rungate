@@ -8,8 +8,13 @@
  * recording writer: a write that is not recorded did not happen.
  */
 import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
 
-import type { HumanStepReadings } from "../lib/scaffold/human-steps";
+import { LIVE_PROBES, type HumanStepProbes, type HumanStepReadings } from "../lib/scaffold/human-steps";
+import { applySetupAndBoard } from "../lib/scaffold/setup-steps";
+import { writeBoardConfig } from "../lib/config-loader";
 import {
   applyBot,
   botReport,
@@ -402,5 +407,62 @@ describe("SC-2843: the live writer asks for the token that fits each write", () 
     await w.addCollaborator("o/n", "b");
     await w.grantBoardWriter("PVT_1", "b");
     expect(asked).toEqual(["repo", "board"]);
+  });
+});
+
+describe("#5129: --setup --fix grants the lane account after the board step makes the board", () => {
+  const sequence = async (boardWrites: boolean, access = read("write"), extra: Record<string, unknown> = {}) => {
+    const d = mkdtempSync(join(tmpdir(), "rg-setup-bot-5129-"));
+    mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", ...extra }));
+    const probes: HumanStepProbes = {
+      ...LIVE_PROBES, // boardId is the live reader of the config this test's board step writes
+      slug: () => read("o/n"),
+      secret: async () => read(true),
+      variable: async () => read("true"),
+      protection: async () => ({ branch: "main", contexts: [], statusChecks: "required-checks" }) as any,
+    };
+    const { writer, calls } = recorder();
+    const order: string[] = [];
+    try {
+      const out = await applySetupAndBoard(d, [d, "--setup"], false, {
+        emit: () => {},
+        boardStep: async () => {
+          order.push("board");
+          if (boardWrites) writeBoardConfig(d, { id: "PVT_new", fields: { Status: "f1", Criteria: "f2" } });
+          return 0;
+        },
+        botWriter: { ...writer, grantBoardWriter: async (p, l) => (order.push("grant"), writer.grantBoardWriter(p, l)) },
+        access: () => access,
+        human: probes,
+        probes: { human: probes, run: () => ({ status: 1, stdout: "", stderr: "no gh in this test" }), secretNames: async () => read([]), trust: () => unmeasured("no record in this test") },
+        writer: { patchRepo: async () => {}, setVariable: async () => {}, getProtection: async () => ({}), putProtection: async () => {}, addRequiredChecks: async () => {} },
+      });
+      return { out, calls, order };
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  };
+
+  test("a fresh consumer with no board.id: the board step runs first, then one grant for the new board id, read back", async () => {
+    const { out, calls, order } = await sequence(true);
+    expect(order).toEqual(["board", "grant"]);
+    expect(calls).toEqual([{ op: "board", project: "PVT_new", login: "rungate-bot" }]);
+    expect(out.boardExit).toBe(0);
+    expect(out.bot.board).toEqual(read(true));
+  });
+
+  test("when the board step writes no board.id, the grant stops UNMEASURED and asks GitHub for nothing", async () => {
+    const { out, calls } = await sequence(false);
+    expect(calls).toEqual([]);
+    expect(out.bot.board).toEqual(unmeasured(expect.stringContaining("board.id is not set") as unknown as string));
+    expect(out.unmeasured).toBeGreaterThan((await sequence(true)).out.unmeasured);
+  });
+
+  test("a corrupt board.pipelineAccount is not read as missing: no grant to the rungate-bot default, and why is named", async () => {
+    const { out, calls } = await sequence(true, read("write"), { board: { pipelineAccount: 42 } });
+    expect(calls).toEqual([]);
+    expect(out.bot.login).toBe(DEFAULT_BOT);
+    expect(out.bot.problem).toContain("board.pipelineAccount");
   });
 });

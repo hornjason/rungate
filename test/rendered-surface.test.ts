@@ -128,7 +128,13 @@ beforeAll(() => {
  * from `SURFACE_DIRS` — a classifier built from the reader's own list would
  * agree with the reader however narrow it became.
  */
-const NOT_INSTRUCTIONS = [/^specs\//, /^docs\//, /^(CODE-MAP|PROJECT-STATE|SUCCESS)\.md$/];
+const NOT_INSTRUCTIONS = [
+  /^specs\//,
+  /^docs\//,
+  /^(CODE-MAP|PROJECT-STATE|SUCCESS)\.md$/,
+  // A card template is a form a person or `gh issue create --template` fills, not text an agent is told to load (#5132).
+  /^\.github\/ISSUE_TEMPLATE\//,
+];
 
 function reportedInstructionWrites(stdout: string): string[] {
   const out = new Set<string>();

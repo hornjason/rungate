@@ -84,6 +84,7 @@ import {
   parseBotFlag,
   readRepoAccess,
   type BotSetupReading,
+  type Access,
   type BotWriter,
 } from "./setup-bot";
 
@@ -898,6 +899,7 @@ function readBotRepoAccess(human: HumanStepReadings, login: string, run: Run): R
   return readRepoAccess(human.slug.value, login, run);
 }
 
+/* The CLI no longer calls this: it runs `applySetupAndBoard`, whose order puts the board step before the grant (#5129). Kept for callers that want the flags without a board step. */
 /**
  * Both repository-setting flags and `--bot` (on under `--setup`): the printed lines,
  * the count of UNMEASURED outcomes (the caller exits non-zero on any), and the
@@ -911,6 +913,53 @@ export async function applySetupFlags(
   botWriter: BotWriter = liveBotWriter(),
 ): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const repo = await applyRepoSettingFlags(root, args, writer, audit);
+  const bot = await applyBotFlag(root, args, audit, botWriter);
+  return { lines: [...repo.lines, ...bot.lines], unmeasured: repo.unmeasured + bot.unmeasured, bot: bot.bot };
+}
+
+/**
+ * The setup flags and the board, in the order the board needs (#5129): the repository
+ * settings, then the board step (which writes `board.id`), then `--bot`, whose board half
+ * asks GitHub for a writer on the board `board.id` names. The grant read `board.id` before
+ * the board step ran, so on a fresh consumer it stopped UNMEASURED and the board it then
+ * made had no lane writer. `boardStep` is the board command (its exit code is returned);
+ * `emit` prints the lines that belong before the board's own output.
+ */
+export async function applySetupAndBoard(
+  root: string,
+  args: string[],
+  audit: boolean,
+  deps: {
+    boardStep: () => Promise<number>;
+    /** Lines printed after the repository settings and before the board step (the AI-review lines). */
+    before?: string[];
+    /** Where lines go; the console unless a test says otherwise. */
+    emit?: (lines: string[]) => void;
+    writer?: RepoWriter;
+    botWriter?: BotWriter;
+    access?: Access;
+    human?: HumanStepProbes;
+    probes?: SetupProbes;
+  },
+): Promise<{ unmeasured: number; boardExit: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
+  const emit = deps.emit ?? (lines => { for (const l of lines) console.log(l); });
+  const repo = await applyRepoSettingFlags(root, args, deps.writer ?? liveRepoWriter(), audit, deps.probes);
+  emit([...repo.lines, ...(deps.before ?? [])]);
+  const boardExit = await deps.boardStep();
+  const bot = await applyBotFlag(root, args, audit, deps.botWriter ?? liveBotWriter(), deps.access, deps.human);
+  emit(bot.lines);
+  return { unmeasured: repo.unmeasured + bot.unmeasured, boardExit, bot: bot.bot };
+}
+
+/** `--bot` alone (on under `--setup`): its lines, its UNMEASURED count and the board reading step 4 shows. */
+async function applyBotFlag(
+  root: string,
+  args: string[],
+  audit: boolean,
+  botWriter: BotWriter,
+  access: Access = (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run),
+  humanProbes: HumanStepProbes = LIVE_SETUP_PROBES.human,
+): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const flag = parseBotFlag(args, audit);
   // One resolution of the login (every round of review found another place that chose it): the value --bot names,
   // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default, rungate-bot.
@@ -918,6 +967,10 @@ export async function applySetupFlags(
   let configured: string | null = null;
   let configProblem: string | undefined;
   try {
+    // A corrupt `board.pipelineAccount` is not a missing one (config-access.md): readPipelineAccount reads both as null.
+    const rawBoard = (tryLoadRungateConfig(root) as { board?: Record<string, unknown> } | null | undefined)?.board;
+    const raw = rawBoard && typeof rawBoard === "object" ? rawBoard.pipelineAccount : undefined;
+    if (raw !== undefined && (typeof raw !== "string" || raw.trim() === "")) throw new Error(`board.pipelineAccount is ${JSON.stringify(raw)}, not a non-blank string`);
     configured = readPipelineAccount(root);
   } catch (e) {
     configProblem = `the rungate config could not be read (${(e as Error).message})`;
@@ -928,18 +981,18 @@ export async function applySetupFlags(
   const login = resolved ?? fallback;
   if (flag.problem !== null) {
     const asked = args.find(a => a.startsWith("--bot="))?.slice("--bot=".length) ?? args[args.indexOf("--bot") + 1] ?? "";
-    return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
+    return { lines: ["", `--bot: ${flag.problem}`], unmeasured: 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
   }
-  if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
-  if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
+  if (defaulted && configProblem !== undefined) return { lines: [], unmeasured: 0, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
+  if (resolved === null) return { lines: [], unmeasured: 0, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
   // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
-  if (audit && named) return { lines: [...repo.lines, "", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
+  if (audit && named) return { lines: ["", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
   const note: string[] = [];
-  const human = await readHumanSteps(root, LIVE_SETUP_PROBES.human);
-  const { outcomes, board } = await applyBot(resolved, human, (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run), botWriter);
+  const human = await readHumanSteps(root, humanProbes);
+  const { outcomes, board } = await applyBot(resolved, human, access, botWriter);
   return {
-    lines: [...repo.lines, ...note, "", ...botReport(outcomes)],
-    unmeasured: repo.unmeasured + outcomes.filter(o => o.status === "UNMEASURED").length,
+    lines: [...note, "", ...botReport(outcomes)],
+    unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
     bot: { login, board },
   };
 }
@@ -950,13 +1003,13 @@ export async function applySetupFlags(
  * `unmeasured` counts the settings GitHub refused or that could not be read: the
  * caller exits non-zero on any, so a CI step that passes a flag sees the refusal.
  */
-export async function applyRepoSettingFlags(root: string, args: string[], writer: RepoWriter = liveRepoWriter(), audit = false): Promise<{ lines: string[]; unmeasured: number }> {
+export async function applyRepoSettingFlags(root: string, args: string[], writer: RepoWriter = liveRepoWriter(), audit = false, probes: SetupProbes = LIVE_SETUP_PROBES): Promise<{ lines: string[]; unmeasured: number }> {
   // Decided by default (#3900): a bare --setup in an audit (no --fix) is a read, so it writes nothing; --setup with --fix, or a named flag, is the ask.
   const flags = parseRepoSettingFlags(audit ? args.filter(a => a !== "--setup") : args);
   if (!anyRepoSetting(flags)) return { lines: [], unmeasured: 0 };
   // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
   if (audit) return { lines: ["", `Repository settings: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: 1 };
-  const outcomes = await applyRepoSettings(await readSetup(root, LIVE_SETUP_PROBES, { tryToken: false }), flags, writer);
+  const outcomes = await applyRepoSettings(await readSetup(root, probes, { tryToken: false }), flags, writer);
   return {
     lines: ["", "Repository settings:", ...repoSettingsReport(outcomes).map(l => `  ${l}`)],
     unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,

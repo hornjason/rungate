@@ -1672,6 +1672,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   for (const other of ctx.all) {
     if (other === s) continue;
     const { words: ws, head: oh, at: oat } = ctx.read(other);
+    // #5114: the list of a `for v in a b *.sh` loop only gives `v` its words: it is no use of a file when no word can be one of the targets.
+    if (forLoopWords(other, ctx)?.every(w => !globCouldBe(w, names))) continue;
     // A `cd` moves what a relative name means: the statement stays. An absolute name is the same after it, and a `cd` runs nothing.
     // #4821: a `cd` before the write moves the write and every use after it alike.
     if (oh && /^(?:cd|pushd|popd)$/.test(oh.text)) { if (absolute || ctx.all.indexOf(other) < ctx.all.indexOf(s)) continue; return false; }
@@ -1684,9 +1686,10 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
       // A process substitution reads the file through another command (`bash <(cat t)`): the print stays.
       if (rest.some(w => /^[<>]\(/.test(w.text))) return false;
       const script = scriptOperand(rest);
-      if (names_in(ws.slice(0, oat))) return false;
+      if (names_in(ws.slice(0, oat).filter(w => w.quoted || !/^[{(]$/.test(w.text)))) return false;
       // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
-      if (script && (/[$`*?[{]/.test(script.text) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
+      // #5114: a script path that holds only plain `$var` expansions is no reach to the file when none of them can name it (scriptCannotNameFile).
+      if (script && (/[`*?[{]/.test(script.text.replace(/\$\{\w+\}/g, "")) || (/\$/.test(script.text) && !scriptCannotNameFile(script.text, ctx, names)) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
       // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
       if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
       continue;
@@ -1697,6 +1700,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
     const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp|echo|printf|print)$/.test(oh.text);
     if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
+    // #5114: another print that only appends to plain files (`echo "MISS $r" >> log`) holds the name as text it prints, which runs nothing.
+    if (oh && !oh.meta && !oh.quoted && /^(?:echo|printf|print)$/.test(oh.text) && !other.pipeBefore && !other.pipeAfter && !other.subst && !/</.test(other.bare) && (writtenFiles(ws, oat + 1, true)?.length ?? 0) > 0 && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
     return false;
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
@@ -1719,13 +1724,75 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (o === s) return true;
     const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
-    if (!spells && runsLiteralScript(o, ctx)) return true;
+    if (!spells && runsLiteralScript(o, ctx, names, [...dirs])) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
 }
 
+/**
+ * #5114: the words of a `for v in w1 w2 …; do` statement, or null when `s` is no such loop or a word is more than a literal name or a glob
+ * (an expansion, a substitution, a tilde, a brace or bracket pattern).
+ */
+function forLoopWords(s: Stmt, ctx: { read: (s: Stmt) => StmtWords }): string[] | null {
+  if (s.subst || s.pipeBefore || s.pipeAfter || !/^\s*for\s+\w+\s+in\b/.test(s.bare)) return null;
+  const ws = ctx.read(s).words;
+  const k = ws.findIndex(w => w.text === "in" && !w.quoted);
+  if (k < 0) return null;
+  const list = ws.slice(k + 1);
+  return list.length > 0 && list.every(w => /^[\w.\/*?+,@%:-]+$/.test(w.text)) ? list.map(w => w.text) : null;
+}
+
+/** Whether the glob (or plain name) `w` could name a file whose base name is one of `names`: compared by last segment, as the targets are. */
+function globCouldBe(w: string, names: Set<string>): boolean {
+  const last = posix.basename(w.replace(/\/+$/, "") || "/");
+  const re = new RegExp("^" + last.replace(/[.+,@%:\\^$|()[\]{}-]/g, "\\$&").replace(/\*/g, ".*").replace(/\?/g, ".") + "$");
+  return [...names].some(n => re.test(n));
+}
+
+/**
+ * #5114: whether a script path made of literals and plain `$var` / `${var}` expansions cannot be a file the line printed to.
+ * A variable the line never sets takes its value from outside the line, which cannot name a file this line is only now writing;
+ * one a `for v in …` loop gives its words is read by those words, each tested as a glob against the names written.
+ * Any other way the line could set a variable (an assignment, `read`, `export`, `printf -v` …) leaves the path a reach.
+ */
+function scriptCannotNameFile(script: string, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }, names: Set<string>): boolean {
+  const rest = script.replace(/\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})/g, "");
+  if (/[$`*?[{~\\]/.test(rest)) return false;
+  const vars = [...script.matchAll(/\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/g)].map(m => m[1] ?? m[2]);
+  // `$_` is the last argument of the previous command on the line: it can name the printed file.
+  if (vars.includes("_")) return false;
+  const loops: string[][] = [];
+  for (const v of vars) {
+    const defs = ctx.all.filter(o => new RegExp(`(?:^|[\\s;&|({])${v}\\+?=|\\bfor\\s+${v}\\s+in\\b|\\b(?:read|mapfile|readarray|declare|typeset|local|export|getopts|printf\\s+-v)\\b[^;&|]*\\b${v}\\b|\\beval\\b|\\bnamerefs?\\b`).test(o.bare));
+    if (defs.length === 0) continue;
+    const words = defs.length === 1 ? forLoopWords(defs[0], ctx) : null;
+    if (!words || !new RegExp(`^\\s*for\\s+${v}\\s+in\\b`).test(defs[0].bare)) return false;
+    loops.push(words);
+  }
+  // Every variable is unset: the value comes from outside the line.
+  if (loops.length === 0) return true;
+  // One variable, a loop's: each of its words put in the path's place is tested. A mix of variables is not read.
+  return loops.length === 1 && vars.length === 1 && !globsReach(script, loops[0], vars[0], names);
+}
+
+/** Whether a loop word put in the script path's place gives a name whose last segment can be a name written. */
+function globsReach(script: string, words: string[], v: string, names: Set<string>): boolean {
+  return words.some(w => globCouldBe(script.replace(new RegExp(`\\$(?:${v}\\b|\\{${v}\\})`, "g"), w), names));
+}
+
+/**
+ * #5114: whether an operand could make a script read a folder that holds a printed file: a `..` climb, the folder itself, a folder above it,
+ * or a relative spelling of it (`fb` for `/tmp/fb`). A script run on such an operand may run what it finds there.
+ */
+function reachesFolder(operand: string, dirs: string[]): boolean {
+  if (operand.split("/").includes("..")) return true;
+  const o = normPath(operand).replace(/\/+$/, "");
+  if (o === "" || o === ".") return true;
+  return dirs.some(d => d === o || d.startsWith(o + "/") || d.endsWith("/" + o) || d.split("/").includes(o));
+}
+
 /** A shell run on one literal script, with no `-c` text, stdin, substitution or process substitution: what it runs is that script. */
-function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
+function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: Stmt[] }, names?: Set<string>, dirsOf?: string[]): boolean {
   if (o.subst || /</.test(o.bare)) return false;
   const { words, at: first } = ctx.read(o);
   // `nohup` and `setsid` take no option of their own that changes what the next word runs.
@@ -1737,7 +1804,13 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): bool
   if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text) || /^[<>]\(/.test(w.text))) return false;
   const script = scriptOperand(rest);
   // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
-  return !!script && !script.meta && !/[$`*?[{~]/.test(script.text) && rest.indexOf(script) === rest.length - 1;
+  // #5114: with `names`, an operand that is a plain literal naming none of the printed files (nor their folder) is no reach to them (`bash mb.sh --only 'rows'`).
+  const operands = script ? rest.slice(rest.indexOf(script) + 1) : [];
+  const plainOperand = (w: ShellWord) => !w.meta && !/[$`*?[{~\\]/.test(w.text) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !reachesFolder(w.text, dirsOf ?? []);
+  if (!script || (operands.length > 0 && !(names && operands.every(plainOperand)))) return false;
+  // #5114: with `names` and the line's statements, a path of plain `$var` expansions that cannot name those files is run like a literal one.
+  if (names && ctx.all && /\$/.test(script.text) && !/[`*?[{~]/.test(script.text.replace(/\$\{\w+\}/g, ""))) return scriptCannotNameFile(script.text, { read: ctx.read, all: ctx.all }, names);
+  return !script.meta && !/[$`*?[{~]/.test(script.text);
 }
 
 /**
