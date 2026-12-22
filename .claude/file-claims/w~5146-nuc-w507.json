@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/5146-nuc-w507",
+      "paths": [
+        "hooks/BashWriteGuard.hook.ts",
+        "hooks/lib/close-account.ts",
+        "lib/board-dispatch.ts",
+        "lib/board-mirror.ts",
+        "lib/board-ready-fanout.ts",
+        "lib/branch-cleanup.ts",
+        "lib/cli-commands.ts",
+        "lib/conformity.ts",
+        "lib/distribution-currency.ts",
+        "test/published-comments-no-fleet.test.ts"
+      ],
+      "issue": 5146
+    }
+  ]
+}
