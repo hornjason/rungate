@@ -204,6 +204,122 @@ describe("AR-1: dedupe keys on the measured symptom, not the title", () => {
   });
 });
 
+/**
+ * #5136: sibling cards on disjoint files read as one finding because they share
+ * the repository's own background numbers and a constant name each declares in
+ * its own file. The Files section is what says whether two cards change the
+ * same thing.
+ */
+describe("AR-1b: a shared repository-wide number or symbol name is not one finding when the Files sections are disjoint", () => {
+  const card = (id: string, files: string[], middle: string, symbol: string): Finding => ({
+    id,
+    title: `Move ${id} fixtures to fictional accounts`,
+    body:
+      `Card ${id} moves one suite's fixtures.\n\n` +
+      `The suite's \`${symbol}\` rows name real accounts.\n\n` +
+      `Predicted: the data-hygiene scan reads 344 files and 94 entries hashed. ${middle}\n\n` +
+      `## Files this will change\n\n${files.map(f => `- \`${f}\``).join("\n")}\n\n` +
+      `## How we will know\n\nA guard test over the fixtures goes green.\n`,
+  });
+
+  const folded = card("3254", ["test/folded-customer-lines.test.ts"], "Folded lines are 12 rows.", "CONFIG_ROWS");
+  const master = card("new", ["test/other-territory-master.test.ts"], "Master rows are 31 rows.", "CONFIG_ROWS");
+
+  test("control: the shared readings and the shared symbol are really in both cards' keys", () => {
+    // The per-card key producers, not `sharedKeys`, which is what is under test.
+    const keysOf = (f: Finding) => new Set([...symptomKeys(f), ...quantityKeys(f)]);
+    const shared = [...keysOf(master)].filter(k => keysOf(folded).has(k));
+    expect(shared).toContain("sym:CONFIG_ROWS");
+    expect(shared).toContain("qty:344:files");
+    expect(shared).toContain("qty:94:entries");
+  });
+
+  test("disjoint Files sections: shared qty totals and a shared symbol name are not a duplicate", () => {
+    const overlap = duplicateOverlap(master, folded);
+    expect(overlap.duplicate).toBe(false);
+    expect(overlap.keys.filter(k => k.startsWith("qty:") || k.startsWith("sym:"))).toEqual([]);
+  });
+
+  test("a shared changed file and a symbol in it is still a duplicate", () => {
+    const sibling = card("new", ["test/folded-customer-lines.test.ts"], "Folded lines are 12 rows.", "CONFIG_ROWS");
+    const overlap = duplicateOverlap(sibling, folded);
+    expect(overlap.duplicate).toBe(true);
+    expect(overlap.keys).toContain("sym:CONFIG_ROWS");
+  });
+
+  test("a Files section that cannot be read falls back to today's keying, never a pass", () => {
+    const unreadable: Finding = { ...master, body: master.body.replace("## Files this will change", "## Notes") };
+    expect(unreadable.body).not.toContain("Files this will change");
+    const overlap = duplicateOverlap(unreadable, folded);
+    expect(overlap.keys).toContain("sym:CONFIG_ROWS");
+    expect(overlap.keys).toContain("qty:344:files");
+    expect(overlap.duplicate).toBe(true);
+  });
+
+  test("a Files section with a directory or glob entry is only partly readable: today's keying", () => {
+    for (const entry of ["lib/", "test/*.test.ts", "finding-arbiter.ts", "scripts/run.py"]) {
+      const partial: Finding = {
+        ...master,
+        body: master.body.replace(
+          "- `test/other-territory-master.test.ts`",
+          `- \`test/other-territory-master.test.ts\`\n- \`${entry}\``,
+        ),
+      };
+      expect(partial.body).toContain(`\`${entry}\``);
+      const overlap = duplicateOverlap(partial, folded);
+      expect(overlap.keys, entry).toContain("sym:CONFIG_ROWS");
+      expect(overlap.duplicate, entry).toBe(true);
+    }
+  });
+
+  test("an unreadable entry sharing a line with a readable path, or on a prose line, is partly readable: today's keying", () => {
+    const shapes = [
+      "- `test/other-territory-master.test.ts` and `lib/finding-jury/`",
+      "- `test/other-territory-master.test.ts`, `scripts/run.py`",
+      "- `test/other-territory-master.test.ts` and `app/[id]/page.tsx`",
+      "- `test/other-territory-master.test.ts`\n  and `lib/scaffold/`",
+    ];
+    for (const shape of shapes) {
+      const partial: Finding = {
+        ...master,
+        body: master.body.replace("- `test/other-territory-master.test.ts`", shape),
+      };
+      expect(partial.body, shape).toContain(shape);
+      const overlap = duplicateOverlap(partial, folded);
+      expect(overlap.keys, shape).toContain("sym:CONFIG_ROWS");
+      expect(overlap.duplicate, shape).toBe(true);
+    }
+  });
+
+  test("a path named in a prose line of the Files section counts as changed", () => {
+    const prose: Finding = {
+      ...master,
+      body: master.body.replace(
+        "- `test/other-territory-master.test.ts`",
+        "- `test/other-territory-master.test.ts`\n\nAlso `test/folded-customer-lines.test.ts` loses its old export.",
+      ),
+    };
+    expect(duplicateOverlap(prose, folded).duplicate).toBe(true);
+  });
+
+  test("a leading ./ does not make one file two", () => {
+    const dotted = card("new", ["./test/folded-customer-lines.test.ts"], "Folded lines are 12 rows.", "CONFIG_ROWS");
+    expect(duplicateOverlap(dotted, folded).duplicate).toBe(true);
+  });
+
+  test("containment reads the same filtered keys, so a disjoint pair cannot ride the second arm", () => {
+    const names = ["alphaFixture", "betaFixture", "gammaFixture", "deltaFixture"];
+    const body = (file: string) =>
+      `${names.map(n => `\`${n}\``).join(" ")}\n\n## Files this will change\n\n- \`${file}\`\n`;
+    const a: Finding = { id: "a", title: "one", body: body("test/one.test.ts") };
+    const b: Finding = { id: "b", title: "two", body: body("test/two.test.ts") };
+    expect(containmentOf(a, b)).toBe(0);
+    expect(duplicateOverlap(a, b).duplicate).toBe(false);
+    const sameFile: Finding = { id: "c", title: "three", body: body("test/one.test.ts") };
+    expect(containmentOf(a, sameFile)).toBeGreaterThanOrEqual(DUPLICATE_CONTAINMENT_RATIO);
+  });
+});
+
 describe("AR-2: extraction refuses the shapes that are not readings", () => {
   test("an issue reference is not a quantity", () => {
     const keys = symptomKeys({ id: "x", title: "t", body: "Caused by #1188 and #1184, see SC-453." });

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5136-nuc-w501",
+      "paths": [
+        "lib/finding-arbiter.ts",
+        "test/finding-arbiter.test.ts"
+      ],
+      "issue": 5136
+    }
+  ]
+}

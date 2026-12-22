@@ -1436,9 +1436,10 @@ function cutStatements(raw: string, cuttable: (s: Stmt, ctx: { read: (s: Stmt) =
  * A pipe hands its matches to a shell (`grep '^gh issue close' todo | sh`), a `>` writes them where one may run them.
  * `2>/dev/null`, `2>&1` and `&>/dev/null` send the output nowhere a shell reads; a pipe into `head`, `wc` and the like only counts it.
  */
-function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }): { writes: boolean } | null {
+function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }, pipeIn = false): { writes: boolean } | null {
   const bare = s.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ");
-  if (s.subst || s.pipeBefore || /</.test(bare)) return null;
+  // #5143: `pipeIn` lets a search read the pipe before it (`grep -n x f | grep -E "a|b"`): it only filters what it is handed, and what it prints is judged below.
+  if (s.subst || (s.pipeBefore && !pipeIn) || /</.test(bare)) return null;
   // A `>` to a file is read like a print's: the file may only be read, never run (`grep x t > rows; bash mk.sh rows out`).
   const writes = />/.test(bare);
   if (writes && s.pipeAfter) return null;
@@ -1527,7 +1528,10 @@ function withoutSearches(raw: string): string {
   // A function or alias named like a search (`grep() { sh -c "$1"; }; grep 'gh issue close 5'`) runs its argument: nothing is a search.
   if (/\b(?:e|f)?grep\s*\(|\brg\s*\(|\bfunction\s+(?:(?:e|f)?grep|rg)\b|\balias\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    const out = outputStaysInert(s, ctx);
+    // Only a pipe from another search is read as one (`grep -n x f | grep -E "a|b"`): any other source (`git show … | grep`, `podman ps | grep`) keeps its own reading.
+    const prev = ctx.all[ctx.all.indexOf(s) - 1];
+    const fromSearch = !!prev && prev.pipeAfter && s.pipeBefore && (() => { const h = ctx.read(prev).head; return !!h && !h.meta && !h.quoted && /^(?:grep|egrep|fgrep|rg)$/.test(h.text); })();
+    const out = outputStaysInert(s, ctx, fromSearch);
     if (!out) return false;
     const { writes } = out;
     const { words, head, at } = ctx.read(s);
@@ -2192,6 +2196,35 @@ function trailingQuoted(text: string): { start: number; end: number; quote: stri
 }
 
 /**
+ * #5143: can the statement `o`, beside a literal script, write a file the literal could run, or run text a pipe hands it?
+ * A statement with no pipe and no redirect is not asked (it is read as before). A piped one writes nothing when it has no
+ * substitution or redirect and is a plain-named reader: a filter (`head`, `wc`, `grep`, ...) on any stage, a program that only
+ * prints (`ls`, `cat`, `date`, ...) or a shell asked for its version on the first stage. A shell, wrapper, `tee`, `xargs`, `eval`
+ * or any program not listed is read as one that writes or runs, so the literal stays.
+ */
+const PIPE_FILTERS = /^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/;
+const PIPE_PRINTERS = /^(?:ls|cat|date|pwd|stat|id|uname|whoami|df|du|nproc)$/;
+function pipeStageWritesNothing(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }): boolean {
+  if (/[<>]/.test(o.bare)) return false;
+  // A statement cut out before this reading (a search, an inert print) leaves only its pipe behind.
+  if (o.bare.trim() === "") return true;
+  if (!o.pipeBefore && !o.pipeAfter) return true;
+  if (o.subst) return false;
+  const { words, head, at } = ctx.read(o);
+  if (!head || head.meta || head.quoted || at !== 0) return false;
+  const rest = words.slice(1);
+  if (rest.some(w => w.meta)) return false;
+  if (!o.pipeBefore && SCRIPT_SHELLS.has(baseOf(head))) return rest.length === 1 && /^--?version$/.test(rest[0].text);
+  if (PIPE_FILTERS.test(head.text)) {
+    // `sort -o FILE`, `sort --compress-program=sh` and `uniq IN OUT` write a file or run a program.
+    if (/^(?:sort|uniq)$/.test(head.text) && rest.some(w => /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return false;
+    // `rest` leaves the head out: a second operand is the OUT file.
+    return !(head.text === "uniq" && rest.filter(w => !/^-./.test(w.text) || w.text === "-").length > 1);
+  }
+  return !o.pipeBefore && PIPE_PRINTERS.test(head.text);
+}
+
+/**
  * #4987: a script typed in the line is no text a print built. `bash -c '<literal>'`, `ssh host '<literal>'` and
  * `limactl shell vm -- bash -c "<literal>"` run the words between their quotes, and what that script prints goes to
  * the line's stdout (the statement has no pipe, redirect or substitution of its own). The literal is read on its own,
@@ -2202,9 +2235,10 @@ function trailingQuoted(text: string): { start: number; end: number; quote: stri
 function withoutLiteralScripts(raw: string): string {
   if (!/['"]/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    if (s.pipeBefore || s.pipeAfter || s.subst || /[<>]/.test(s.bare)) return false;
-    // A literal may read or run a file another statement wrote (`printf x > f; bash -c 'sh f'`): that use is found by reading the literal's words, so the literal stays when any other statement writes or pipes.
-    if (ctx.all.some(o => o !== s && (o.pipeBefore || o.pipeAfter || /[<>]/.test(o.bare)))) return false;
+    // #5143: input piped into the literal is read by its script (`echo ls | bash -c 'read l; $l'`), so it stays. Its output piped on is read by the next stage, checked below.
+    if (s.pipeBefore || s.subst || /[<>]/.test(s.bare)) return false;
+    // A literal may read or run a file another statement wrote (`printf x > f; bash -c 'sh f'`): that use is found by reading the literal's words, so the literal stays when any other statement writes a file or is a pipe stage that could run or write one.
+    if (ctx.all.some(o => o !== s && !pipeStageWritesNothing(o, ctx))) return false;
     const lit = trailingQuoted(s.text.trimEnd());
     if (!lit) return false;
     const before = s.text.slice(0, lit.start).trim().split(/\s+/);
