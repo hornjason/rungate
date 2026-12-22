@@ -687,7 +687,7 @@ function breakerFloor(
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
-    ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
+    ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile.startsWith("/") ? guardrailFile : `${process.cwd()}/${guardrailFile}`] : []),
     "--root", top?.out ?? process.cwd(),
   ], Math.max(timeoutMs, 120_000), undefined, scratch ?? (process.env.TMPDIR || "/tmp"));
   if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
