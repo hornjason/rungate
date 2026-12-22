@@ -131,9 +131,10 @@ import {
   REPO_FILINGS_PER_DAY_RELAXED,
   repoFilingsCap,
   type NetGrowthBasis,
+  LOOP_FILING_REFUSAL,
 } from "../lib/issue-filing-gate";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "../lib/board-mirror";
-import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
+import { API_BOOLEAN_FLAGS, filingDirectory, loopedCreate, UNREADABLE_COMMAND } from "../lib/issue-create-override";
 import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, SUCCESSOR_ISSUE_MARKER } from "../lib/issue-decomposition";
 import { plannedFrom } from "../lib/consumer-triage";
 import {
@@ -10309,5 +10310,77 @@ describe("#4890: a filing whose origin is a pull request's Follow-ups names a hi
       readExisting: async () => measuredCorpus([]),
     });
     expect(ok.rows[0].overridden, "control: the label still waives a non-runway card").toBe(true);
+  });
+});
+
+describe("#5154: a gh issue create inside a shell loop is refused before it runs", () => {
+  // Out of scope, and not covered: a create run through `xargs`, `find -exec` or `parallel`, or
+  // from a function called in a loop. The issue names `for`, `while` and `until`.
+  const LOOPS = [
+    `for f in a.md b.md; do gh issue create --title t --body-file "$f"; done`,
+    `for f in a.md b.md; do gh issue create --repo hornjason/rungate --title t --body-file "$f"; done`,
+    `while read f; do gh issue create --title t --body-file "$f"; done < list`,
+    `R=hornjason/rungate; for f in a.md b.md; do gh issue create --repo "$R" --title t --body-file "$f"; done`,
+    `until false; do gh issue create --repo hornjason/rungate --title t --body-file a.md; done`,
+    `bash -c 'for f in a b; do gh issue create --title t --body-file "$f"; done'`,
+    `for f in a b; do bash -c 'gh issue create --title t --body-file a.md'; done`,
+    `for ((i=0;i<3;i++)); do gh issue create --title t --body-file a.md; done`,
+    `select f in a b; do gh issue create --title t --body-file a.md; break; done`,
+  ];
+  const SINGLE = `gh issue create --title t --body-file a.md`;
+  const TWO = `gh issue create --repo hornjason/rungate --title t --body-file a.md; gh issue create --repo hornjason/rungate --title u --body-file b.md`;
+  const AND = `gh issue create --repo hornjason/rungate --title t --body-file a.md && gh issue create --repo hornjason/rungate --title u --body-file b.md`;
+
+  for (const cmd of LOOPS) {
+    test(`refused with the one-sentence remedy: ${cmd}`, async () => {
+      const r = await filingGate(cmd, { projectRoot: tmpdir() });
+      expect(r.refusal).toBe(LOOP_FILING_REFUSAL);
+      expect(r.rows, "refused before any clause was adjudicated").toEqual([]);
+    });
+  }
+
+  test("the refusal names the remedy", () => {
+    expect(LOOP_FILING_REFUSAL).toContain("its own `gh issue create` with a literal `--repo` and its own `--body-file`");
+  });
+
+  test("CONTROL: one create and two literal creates joined by ; or && read as on main", async () => {
+    expect(filingAttempts(SINGLE)).toHaveLength(1);
+    expect(filingAttempts(TWO)).toHaveLength(2);
+    expect(filingAttempts(AND)).toHaveLength(2);
+    for (const cmd of [SINGLE, TWO, AND]) {
+      expect(loopedCreate(cmd), cmd).toBe(false);
+      const r = await filingGate(cmd, { projectRoot: tmpdir() });
+      expect(r.refusal ?? "", cmd).not.toBe(LOOP_FILING_REFUSAL);
+    }
+  });
+
+  test("CONTROL: a loop that creates no issue, and a create beside a loop, are not refused", () => {
+    expect(loopedCreate(`for f in a b; do echo "$f"; done`)).toBe(false);
+    expect(loopedCreate(`for f in a b; do echo "$f"; done; gh issue create --title t --body-file a.md`)).toBe(false);
+    expect(loopedCreate(`echo 'for f in a; do gh issue create; done'`)).toBe(false);
+    // the word list runs once, so a create there is one filing
+    expect(loopedCreate(`for f in $(gh issue create --title t --body-file a.md); do echo "$f"; done`)).toBe(false);
+  });
+
+  test("a heredoc or herestring program is read as not looped, as on main (a named limit)", () => {
+    expect(loopedCreate(`for f in a b; do bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF\ndone`)).toBe(false);
+    expect(loopedCreate(`for f in a b; do bash <<< 'gh issue create --title t --body-file a.md'; done`)).toBe(false);
+    // CONTROL (round 3): a looped stdin shell beside an unlooped heredoc is one filing, not a loop
+    expect(loopedCreate(`for f in a b; do bash < "$f"; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+    expect(loopedCreate(`bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+  });
+
+  test("CONTROL: -c of a non-shell (grep -c) naming the create text in a loop is a count, not a filing", () => {
+    expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' "$f"; done`)).toBe(false);
+    expect(loopedCreate(`for f in a b; do eval 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
+  });
+
+  test("round 2: a command runner's -c is read, a shell named after the flag is not, a heredoc outside the loop stays single", () => {
+    expect(loopedCreate(`for f in a b; do flock /tmp/l -c "gh issue create --title t --body-file a.md"; done`)).toBe(true);
+    expect(loopedCreate(`for f in a b; do su -c "gh issue create --title t --body-file a.md"; done`)).toBe(true);
+    expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' sh; done`)).toBe(false);
+    // CONTROL: a looped shell that runs a script file or -c does not feed the later heredoc
+    expect(loopedCreate(`for f in a; do bash -c true; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+    expect(loopedCreate(`for f in a; do bash scripts/check.sh "$f"; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
   });
 });

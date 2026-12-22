@@ -3,6 +3,7 @@ import { join, resolve } from "path";
 
 import { forEachChild, parse } from "unbash";
 import { interpreterPrograms } from "./bash-write-guard";
+import { isShellWord } from "./interpreters";
 
 /**
  * Whether a `gh issue create` may run during VERIFY, and why not (#365).
@@ -284,18 +285,82 @@ function commandWords(node: SyntaxNode): string[] {
 }
 
 /** Every command `text` runs, in source order, each as its words, and whether the grammar's reading of it is `malformed`. */
-function parsedCommands(text: string): { commands: string[][]; malformed: boolean } {
+function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; malformed: boolean } {
   const commands: string[][] = [];
-  const walk = (node: SyntaxNode): void => {
+  // Parallel to `commands`: whether the command sits inside a `for`, `while`
+  // or `until` (unbash reads the last two as `While`), #5154.
+  const looped: boolean[] = [];
+  const walk = (node: SyntaxNode, inLoop: boolean): void => {
     if (node.type === "Command") {
       const words = commandWords(node);
-      if (words.length > 0) commands.push(words);
+      if (words.length > 0) {
+        commands.push(words);
+        looped.push(inLoop);
+      }
     }
-    forEachChild(node as never, walk as never);
+    // `for` and `select` run their word list once and only the body per
+    // iteration; `while`/`until` run the condition each time, and a C-style
+    // `for ((…))` runs its test and update each time, so all of those are
+    // inside as a whole.
+    const bodyOnly = node.type === "For" || node.type === "Select";
+    const wholeLoop = node.type === "While" || node.type === "ArithmeticFor";
+    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body))) as never);
   };
   const script = parse(text) as unknown as SyntaxNode;
-  walk(script);
-  return { commands, malformed: malformed(script) };
+  walk(script, false);
+  return { commands, looped, malformed: malformed(script) };
+}
+
+/** Programs whose `-c` runs a command line without being a shell by name. */
+const COMMAND_RUNNERS = new Set(["su", "runuser", "script", "flock", "sudo", "env", "timeout", "nice", "nohup", "setsid", "time", "doas", "chroot"]);
+
+/**
+ * The command lines this clause hands to a shell: the word after a `-c` that
+ * follows a shell or a command runner, and everything after `eval`. A `-c`
+ * after anything else (`grep -c`, `wc -c`, `cut -c`) is a count or a width,
+ * and a shell named only AFTER the flag is its argument, not its program
+ * (round 2 of #5161).
+ */
+function loopedInner(c: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < c.length; i++) {
+    if (basename(c[i]) === "eval") {
+      if (i + 1 < c.length) out.push(c.slice(i + 1).join(" "));
+      break;
+    }
+    if (/^-[A-Za-z]*c$/.test(c[i]) && i + 1 < c.length && c.slice(0, i).some(w => isShellWord(w) || COMMAND_RUNNERS.has(basename(w)))) {
+      out.push(c[i + 1]);
+    }
+  }
+  return out;
+}
+
+/**
+ * Whether this command runs a `gh issue create` (or an issue-creating
+ * `gh api`) inside a shell loop (#5154).
+ *
+ * A loop of creates read as ONE filing against the daily budget whatever the
+ * iteration count, and its `--body-file "$f"` names no file the dedupe can
+ * open, so the budget could not fail on a loop. It reads to the depth of 4 that
+ * `clauses` reads to, and a loop around `bash -c '…'` counts too: the inner
+ * create runs once per iteration. A `-c` is read only after a shell or a listed
+ * command runner, not after any program as `clauses` does (a limit).
+ */
+export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean {
+  // A heredoc or herestring program is read as not looped, as on main: which
+  // shell feeds which heredoc is not attributed (a limit, named in the PR body).
+  const main = parsedCommands(cmd);
+  for (const text of [cmd, ...interpreterPrograms(cmd).map(p => p.program)]) {
+    const read = text === cmd ? main : parsedCommands(text);
+    for (let i = 0; i < read.commands.length; i++) {
+      const c = read.commands[i];
+      const loop = inherited || read.looped[i];
+      if (loop && createsIssue(c)) return true;
+      if (depth >= 4) continue;
+      for (const inner of loopedInner(c)) if (loopedCreate(inner, depth + 1, loop)) return true;
+    }
+  }
+  return false;
 }
 
 /**
