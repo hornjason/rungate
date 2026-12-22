@@ -25,7 +25,7 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { chmodSync, symlinkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { dirname, join, relative, resolve } from "path";
+import { dirname, join, resolve } from "path";
 import {
   DEFAULT_TIMEOUT_MS,
   MAX_TIMEOUT_MS,
@@ -597,13 +597,13 @@ function plantGuardrail(file: string, trends: { revert: string; incident: string
   return file;
 }
 
-function runScript(path: string, ghBin: string, args: string[]) {
+function runScript(path: string, ghBin: string, args: string[], cwd = REPO) {
   // Hermetic by default: the live breaker moves with this repository's history,
   // and a case about the head must not turn red when a rate rises. A case about
   // the breaker passes its own `--guardrail-file`.
   const withReading = args.includes("--guardrail-file") ? args : [...args, "--guardrail-file", CLOSED_READING];
   const r = Bun.spawnSync(["bun", path, ...withReading], {
-    cwd: REPO,
+    cwd,
     env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}` },
     stdout: "pipe",
     stderr: "pipe",
@@ -771,9 +771,8 @@ describe("the script refuses, and the refusal is what each case observed", () =>
     });
 
     test("a --guardrail-file given relative to the gate's cwd is read from there, though the breaker child runs elsewhere", () => {
-      const rel = relative(REPO, open());
-      expect(rel.startsWith("/"), "the fixture path must be relative").toBe(false);
-      const r = bothHalves(planted("f5-relative", []), args(rel));
+      const file = open();
+      const r = runScript(SCRIPT, planted("f5-relative", []), args("open.json"), dirname(file));
       expect(r.err).toContain("circuit breaker is OPEN");
       expect(r.out).toBe("");
     });
