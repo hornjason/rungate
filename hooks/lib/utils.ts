@@ -1689,7 +1689,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
       if (names_in(ws.slice(0, oat).filter(w => w.quoted || !/^[{(]$/.test(w.text)))) return false;
       // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
       // #5114: a script path that holds only plain `$var` expansions is no reach to the file when none of them can name it (scriptCannotNameFile).
-      if (script && (/[`*?[{]/.test(script.text) || (/\$/.test(script.text) && !scriptCannotNameFile(script.text, ctx, names)) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
+      if (script && (/[`*?[{]/.test(script.text.replace(/\$\{\w+\}/g, "")) || (/\$/.test(script.text) && !scriptCannotNameFile(script.text, ctx, names)) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
       // The options before the script (`--rcfile T`) and the script itself; a shell with no script reads stdin, and its options are all there is.
       if (names_in(rest.slice(0, script ? rest.indexOf(script) : rest.length)) || (script && names.has(posix.basename(normPath(script.text.replace(/[)};&|]+$/, "")))))) return false;
       continue;
@@ -1756,9 +1756,11 @@ function globCouldBe(w: string, names: Set<string>): boolean {
  * Any other way the line could set a variable (an assignment, `read`, `export`, `printf -v` …) leaves the path a reach.
  */
 function scriptCannotNameFile(script: string, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[] }, names: Set<string>): boolean {
-  const rest = script.replace(/\$(?:\w+|\{\w+\})/g, "");
+  const rest = script.replace(/\$(?:[A-Za-z_]\w*|\{[A-Za-z_]\w*\})/g, "");
   if (/[$`*?[{~\\]/.test(rest)) return false;
-  const vars = [...script.matchAll(/\$(?:(\w+)|\{(\w+)\})/g)].map(m => m[1] ?? m[2]);
+  const vars = [...script.matchAll(/\$(?:([A-Za-z_]\w*)|\{([A-Za-z_]\w*)\})/g)].map(m => m[1] ?? m[2]);
+  // `$_` is the last argument of the previous command on the line: it can name the printed file.
+  if (vars.includes("_")) return false;
   const loops: string[][] = [];
   for (const v of vars) {
     const defs = ctx.all.filter(o => new RegExp(`(?:^|[\\s;&|({])${v}\\+?=|\\bfor\\s+${v}\\s+in\\b|\\b(?:read|mapfile|readarray|declare|typeset|local|export|getopts|printf\\s+-v)\\b[^;&|]*\\b${v}\\b|\\beval\\b|\\bnamerefs?\\b`).test(o.bare));
@@ -1778,6 +1780,17 @@ function globsReach(script: string, words: string[], v: string, names: Set<strin
   return words.some(w => globCouldBe(script.replace(new RegExp(`\\$(?:${v}\\b|\\{${v}\\})`, "g"), w), names));
 }
 
+/**
+ * #5114: whether an operand could make a script read a folder that holds a printed file: a `..` climb, the folder itself, a folder above it,
+ * or a relative spelling of it (`fb` for `/tmp/fb`). A script run on such an operand may run what it finds there.
+ */
+function reachesFolder(operand: string, dirs: string[]): boolean {
+  if (operand.split("/").includes("..")) return true;
+  const o = normPath(operand).replace(/\/+$/, "");
+  if (o === "" || o === ".") return true;
+  return dirs.some(d => d === o || d.startsWith(o + "/") || d.endsWith("/" + o) || d.split("/").includes(o));
+}
+
 /** A shell run on one literal script, with no `-c` text, stdin, substitution or process substitution: what it runs is that script. */
 function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: Stmt[] }, names?: Set<string>, dirsOf?: string[]): boolean {
   if (o.subst || /</.test(o.bare)) return false;
@@ -1793,10 +1806,10 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: S
   // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
   // #5114: with `names`, an operand that is a plain literal naming none of the printed files (nor their folder) is no reach to them (`bash mb.sh --only 'rows'`).
   const operands = script ? rest.slice(rest.indexOf(script) + 1) : [];
-  const plainOperand = (w: ShellWord) => !w.meta && !/[$`*?[{~\\]/.test(w.text) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !(dirsOf?.some(d => normPath(w.text).replace(/\/+$/, "") === d));
+  const plainOperand = (w: ShellWord) => !w.meta && !/[$`*?[{~\\]/.test(w.text) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !reachesFolder(w.text, dirsOf ?? []);
   if (!script || (operands.length > 0 && !(names && operands.every(plainOperand)))) return false;
   // #5114: with `names` and the line's statements, a path of plain `$var` expansions that cannot name those files is run like a literal one.
-  if (names && ctx.all && /\$/.test(script.text) && !/[`*?[{~]/.test(script.text)) return scriptCannotNameFile(script.text, { read: ctx.read, all: ctx.all }, names);
+  if (names && ctx.all && /\$/.test(script.text) && !/[`*?[{~]/.test(script.text.replace(/\$\{\w+\}/g, ""))) return scriptCannotNameFile(script.text, { read: ctx.read, all: ctx.all }, names);
   return !script.meta && !/[$`*?[{~]/.test(script.text);
 }
 

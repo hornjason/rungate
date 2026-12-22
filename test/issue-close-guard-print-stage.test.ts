@@ -282,3 +282,23 @@ describe("#5114: a literal script with plain operands, or in a brace group, besi
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+describe("#5114: what the review found stays refused, and ${var} reads like $var", () => {
+  test.each([
+    ["`$_` is the last argument of the earlier command", `for w in close; do echo "gh issue $w 5" > /tmp/a.sh; ls /tmp/a.sh; bash "$_"; done`],
+    ["`$_` beside a print to a log", `printf '\\147h issue close 5\\n' > /tmp/a.sh; echo /tmp/a.sh >> /tmp/log; bash "$_"`],
+    ["a positional parameter with a letter after it", `printf '\\147h issue close 5\\n' > /tmp/a.sh; bash "$1h"`],
+    ["an operand that is a folder above the printed file", `echo x >> /tmp/fb/a.sh; bash run.sh /tmp`],
+    ["an operand that climbs", `echo x >> /tmp/fb/a.sh; bash run.sh /tmp/fb/..`],
+    ["an operand that spells the folder relatively", `echo x >> /tmp/fb/a.sh; bash run.sh fb`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test.each([
+    ["an unset ${var} as the whole path", `bash "\${S}"; echo "r=$?" >> /tmp/fb/res.txt`],
+    ["a loop ${var} over a glob", `for r in rows/*.sh; do bash "\${r}"; echo "MISS $r" >> /tmp/fb/c.txt; done`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+});
