@@ -25,6 +25,16 @@ const COMMENT_ONLY_FILES = [
   "lib/cli-commands.ts",
   "lib/conformity.ts",
   "lib/distribution-currency.ts",
+  // #5147 (step 1c): the next nine files whose comments named one.
+  "lib/fallow-availability.ts",
+  "lib/filing-compliance.ts",
+  "lib/fleet-view.ts",
+  "lib/github.ts",
+  "lib/issue-closure-audit.ts",
+  "lib/issue-decomposition.ts",
+  "lib/live-issues.ts",
+  "lib/report-provenance.ts",
+  "lib/scaffold/board-keys.ts",
 ];
 const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01|fleetglass|agentgrit|pai-harness|coord-ddb|\bDDB\b/;
 

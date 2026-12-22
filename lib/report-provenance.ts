@@ -230,7 +230,7 @@ export function provenanceBlock(reading: ProvenanceReading): string {
  *
  * ## The measured cost, 2026-10-24
  *
- * `/Users/jhorn/Projects/rg-hooks-live` sat at `7817f1df` while `origin/main`
+ * A hooks checkout on one machine sat at `7817f1df` while `origin/main`
  * was at `2729ce62` — **135 commits behind**, measured with
  * `git rev-list --count 7817f1df..2729ce62`. Every session's own checkout was
  * clean and current, so `provenanceReading` reported CURRENT for all of them.
