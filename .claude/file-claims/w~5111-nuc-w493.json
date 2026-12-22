@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5111-nuc-w493",
+      "paths": [
+        "scripts/verify-merge-ref.ts",
+        "test/verify-merge-ref.test.ts"
+      ],
+      "issue": 5111
+    }
+  ]
+}
