@@ -932,6 +932,8 @@ export async function applySetupAndBoard(
   deps: {
     boardStep: () => Promise<number>;
     /** Lines printed after the repository settings and before the board step (the AI-review lines). */
+    before?: string[];
+    /** Where lines go; the console unless a test says otherwise. */
     emit?: (lines: string[]) => void;
     writer?: RepoWriter;
     botWriter?: BotWriter;
@@ -942,7 +944,7 @@ export async function applySetupAndBoard(
 ): Promise<{ unmeasured: number; boardExit: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const emit = deps.emit ?? (lines => { for (const l of lines) console.log(l); });
   const repo = await applyRepoSettingFlags(root, args, deps.writer ?? liveRepoWriter(), audit, deps.probes);
-  emit(repo.lines);
+  emit([...repo.lines, ...(deps.before ?? [])]);
   const boardExit = await deps.boardStep();
   const bot = await applyBotFlag(root, args, audit, deps.botWriter ?? liveBotWriter(), deps.access, deps.human);
   emit(bot.lines);
