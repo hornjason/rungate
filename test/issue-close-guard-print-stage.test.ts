@@ -302,3 +302,65 @@ describe("#5114: what the review found stays refused, and ${var} reads like $var
     expect(read(line)).toBe("none");
   });
 });
+
+/**
+ * #5143: a literal `<shell> -c '<script>'` that builds and runs no text reads none beside a pipe that writes no file,
+ * and a `|` inside a quoted argument splits no stage. A literal that runs a file another statement wrote, or is piped
+ * into or out of a shell, stays refused (#4716).
+ */
+describe("#5143: a literal script beside a pipe that writes no file runs nothing", () => {
+  test.each([
+    ["a filtered ls before the literal", `ls | head -1; bash -c 'echo hi'`],
+    ["a counted ls before the literal", `ls | wc -l; bash -c 'echo hi'`],
+    ["the literal, then a filtered ls", `bash -c 'echo hi'; ls | head -1`],
+    ["the literal piped into head", `bash -c 'echo hi' | head -1`],
+    ["a bash version read before the literal", `/bin/bash --version | head -1; bash -c 'echo hi'`],
+    ["the goals builder's line, a trap probe among greps", `/bin/bash --version | head -1; bash -c 'trap "echo hi" EXIT; x=$(trap -p EXIT); echo "[$x]"'; grep -n x f | grep -n y`],
+    ["a single-quoted literal into two filters", `bash -c 'echo hi' | grep h | wc -l`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["a print redirected to a file the literal runs", `printf x > f; bash -c 'sh f'`],
+    ["a print piped to tee, then the file run by the literal", `printf x | tee f; bash -c 'sh f'`],
+    ["a literal piped into a shell", `bash -c 'echo x' | sh`],
+    ["a literal piped through a filter into a shell", `bash -c 'echo x' | cat | sh`],
+    ["a literal piped into bash -c reading stdin", `bash -c 'echo ls' | bash -c 'read l; $l'`],
+    ["a print piped into a literal", `echo x | sh -c 'cat'`],
+    ["a literal piped into sort writing a file", `bash -c 'echo ls' | sort -o r.sh; bash r.sh`],
+    ["a literal piped into xargs sh", `bash -c 'echo ls' | xargs sh -c`],
+    ["a literal piped into eval", `bash -c 'echo ls' | eval`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5143: a pipe inside a quoted argument splits no stage", () => {
+  test.each([
+    ["a grep pattern naming sh -c and echo, double-quoted", `grep -n x f | grep -E "sh -c|echo"`],
+    ["the same, single-quoted", `grep -n x f | grep -E 'sh -c|echo'`],
+    ["no real pipe", `grep -n -E "bash -c|echo" f`],
+    ["a pattern with the print first", `grep -n x f | grep -E "echo|sh -c"`],
+    ["a pattern naming eval and printf", `grep -n x f | grep -E "eval|printf"`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["a print piped into sh -c", `echo x | sh -c 'cat'`],
+    ["a print piped into a shell, a pattern beside it", `echo ls | sh; grep -E "a|b" f`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5143: a search that reads a pipe still hands nothing to a shell", () => {
+  test.each([
+    ["a search piped on into a shell", `printf 'ls\\n' | grep -E "l|s" | sh`],
+    ["a search piped into bash -c reading stdin", `printf 'ls\\n' | grep -E "l|s" | bash -c 'read l; $l'`],
+    ["a search with a substitution in its pattern", `printf 'ls\\n' | grep -E "$(printf 'sh -c|echo')"; sh`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
