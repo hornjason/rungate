@@ -1686,7 +1686,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
       // A process substitution reads the file through another command (`bash <(cat t)`): the print stays.
       if (rest.some(w => /^[<>]\(/.test(w.text))) return false;
       const script = scriptOperand(rest);
-      if (names_in(ws.slice(0, oat))) return false;
+      if (names_in(ws.slice(0, oat).filter(w => w.quoted || !/^[{(]$/.test(w.text)))) return false;
       // A tilde script is a literal path unless it climbs out of the home folder (`~/../../tmp/x`).
       // #5114: a script path that holds only plain `$var` expansions is no reach to the file when none of them can name it (scriptCannotNameFile).
       if (script && (/[`*?[{]/.test(script.text) || (/\$/.test(script.text) && !scriptCannotNameFile(script.text, ctx, names)) || (script.text.startsWith("~") && script.text.includes("..")))) return false;
@@ -1724,7 +1724,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (o === s) return true;
     const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
-    if (!spells && runsLiteralScript(o, ctx, names)) return true;
+    if (!spells && runsLiteralScript(o, ctx, names, [...dirs])) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
 }
@@ -1779,7 +1779,7 @@ function globsReach(script: string, words: string[], v: string, names: Set<strin
 }
 
 /** A shell run on one literal script, with no `-c` text, stdin, substitution or process substitution: what it runs is that script. */
-function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: Stmt[] }, names?: Set<string>): boolean {
+function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: Stmt[] }, names?: Set<string>, dirsOf?: string[]): boolean {
   if (o.subst || /</.test(o.bare)) return false;
   const { words, at: first } = ctx.read(o);
   // `nohup` and `setsid` take no option of their own that changes what the next word runs.
@@ -1791,7 +1791,10 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: S
   if (rest.some(w => /^-[a-zA-Z]*c[a-zA-Z]*$/.test(w.text) || /^[<>]\(/.test(w.text))) return false;
   const script = scriptOperand(rest);
   // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
-  if (!script || rest.indexOf(script) !== rest.length - 1) return false;
+  // #5114: with `names`, an operand that is a plain literal naming none of the printed files (nor their folder) is no reach to them (`bash mb.sh --only 'rows'`).
+  const operands = script ? rest.slice(rest.indexOf(script) + 1) : [];
+  const plainOperand = (w: ShellWord) => !w.meta && !/[$`*?[{~\\]/.test(w.text) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !(dirsOf?.some(d => normPath(w.text).replace(/\/+$/, "") === d));
+  if (!script || (operands.length > 0 && !(names && operands.every(plainOperand)))) return false;
   // #5114: with `names` and the line's statements, a path of plain `$var` expansions that cannot name those files is run like a literal one.
   if (names && ctx.all && /\$/.test(script.text) && !/[`*?[{~]/.test(script.text)) return scriptCannotNameFile(script.text, { read: ctx.read, all: ctx.all }, names);
   return !script.meta && !/[$`*?[{~]/.test(script.text);

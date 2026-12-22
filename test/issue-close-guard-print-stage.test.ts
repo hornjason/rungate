@@ -262,3 +262,23 @@ describe("#5114: a variable script path beside a print appended to a data file r
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+describe("#5114: a literal script with plain operands, or in a brace group, beside a print appended to a data file", () => {
+  test.each([
+    ["a plain option operand after the script", `bash plugins/x/mb.sh --only 'rows'; echo "exit $?" >> /tmp/out`],
+    ["a plain operand and a redirect on the run", `bash plugins/x/mb.sh --only 'rows' > /tmp/out 2>&1; echo "exit $?" >> /tmp/out`],
+    ["the run inside a brace group", `{ bash a.sh; echo x >> /tmp/o; }`],
+    ["the run inside a brace group written to a file", `{ bash a.sh; echo x; } >> /tmp/o`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["an operand is the printed file's folder", `echo x >> /tmp/fb/c.txt; bash run.sh /tmp/fb`],
+    ["an operand holds an expansion", `echo x >> /tmp/fb/c.txt; bash run.sh "$F"`],
+    ["a print that could spell a close, beside a run with an operand", `echo 'gh issue close 5' >> /tmp/fb/c.txt; bash run.sh --only x`],
+    ["a brace group runs the printed file", `{ echo x >> /tmp/o; bash /tmp/o; }`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
