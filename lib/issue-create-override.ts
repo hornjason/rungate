@@ -329,8 +329,14 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
     // inside as a whole.
     const bodyOnly = node.type === "For" || node.type === "Select";
     const wholeLoop = node.type === "While" || node.type === "ArithmeticFor";
-    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body), inner)) as never);
-    return inner;
+    // What a group, loop or subshell hands a pipeline's next stage is what its
+    // last stdin-fed command hands on (`{ cat <<EOF; } | bash`), else what it read.
+    let out = inner;
+    forEachChild(node as never, ((c: SyntaxNode) => {
+      const r = walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body), inner);
+      if (r !== null) out = r;
+    }) as never);
+    return out;
   };
   const script = parse(text) as unknown as SyntaxNode;
   walk(script, false, null);

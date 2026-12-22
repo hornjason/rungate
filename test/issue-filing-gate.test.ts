@@ -10435,6 +10435,10 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       loopOf(`( cat | bash ) <<< '${CREATE_5172}'`),
       `for f in a b; do cat <<< '${CREATE_5172}' | bash; done`,
       `while read f; do { cat | bash; } <<'EOF'\n${CREATE_5172}\nEOF\ndone < list`,
+      loopOf(`{ cat <<'EOF'\n${CREATE_5172}\nEOF\n} | bash`),
+      loopOf(`( cat <<'EOF'\n${CREATE_5172}\nEOF\n) | bash`),
+      `for f in a; do for g in c; do cat <<'EOF'; done | bash\n${CREATE_5172}\nEOF\ndone`,
+      `for f in a b; do cat <<'EOF' | bash\n${CREATE_5172}\nEOF\ndone`,
     ]) expect(loopedCreate(cmd), cmd).toBe(true);
   });
 
@@ -10448,8 +10452,7 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       loopOf(`{ cat; } <<'EOF' | grep x\n${CREATE_5172}\nEOF\n`),
       loopOf(`{ cat; } <<'EOF'\n${CREATE_5172}\nEOF\n`),
       loopOf(`{ bash < "$f"; } <<'EOF'\n${CREATE_5172}\nEOF\n`),
-      `for f in a b; do echo "$f"; done | bash <<'EOF'\nx\nEOF`,
-      `for f in a b; do cat <<'EOF' | bash\nx\nEOF\ndone`,
+      `for f in a b; do echo "$f"; done | bash <<'EOF'\n${CREATE_5172}\nEOF`,
     ]) expect(loopedCreate(cmd), cmd).toBe(false);
   });
 
