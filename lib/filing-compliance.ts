@@ -331,7 +331,7 @@ export async function complianceReading(input: {
  * bun -e 'import {complianceReading, ghIssueComments} from "./lib/filing-compliance";
  *   const rows = (await Bun.file(process.env.HOME + "/.rungate/finding-ledger.jsonl").text())
  *     .trim().split("\n").map(l => JSON.parse(l));
- *   console.log(await complianceReading({rows, lookup: ghIssueComments("hornjason/pai-harness"),
+ *   console.log(await complianceReading({rows, lookup: ghIssueComments("<owner>/<repo>"),
  *     windowMs: 24 * 3_600_000}));'
  * ```
  *

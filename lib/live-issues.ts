@@ -338,7 +338,7 @@ export const STATE_BATCH = 50;
  *
  * `board-snapshot` needs to tell a FINISHED blocker from one that never
  * existed, and both are simply absent from the open population. The
- * obvious fix is to read closed issues too. Measured on hornjason/rungate:
+ * obvious fix is to read closed issues too. Measured on one repository:
  * 72 open issues, 805 in total — so that turns a one-page read into nine,
  * on a command CI runs and an unattended loop polls, and every extra page
  * is another chance at the HTTP 502 that was observed while this was being

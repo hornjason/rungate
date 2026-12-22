@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 /**
- * The fleet view (#3055, agent-workbench ADR-010): every live Claude session,
+ * The fleet view (#3055, a coordinator ADR): every live Claude session,
  * its helper agents, the issue each is on, and that issue's board lane, pull
  * request and CI state, in one read-only call of at most `FLEET_MAX_LINES`
  * lines. A coordinator reads state here instead of spending its own context
