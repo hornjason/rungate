@@ -2,7 +2,7 @@
 doc-type: adr
 status: accepted
 created: 2026-12-07
-updated: 2026-12-09
+updated: 2026-12-22
 ---
 
 # ADR-050 — A consumer runs the current rungate with no hand step (Engine Phase 12)
@@ -41,6 +41,7 @@ The engine criteria are `### Phase 12 — a consumer runs the current rungate wi
 7. **SC-2855..SC-2859, CRC-B19 and CRC-C5 stand as written in "## Criteria" — Jason, 2026-12-08 (PR #4042 comment 7517397923).** He accepted the seven criterion texts without edit and dropped none.
 8. **SC-2858 stays — Jason, 2026-12-08 (PR #4042 comment 7517397923).** Decision 1 needs no secret for `rungate upgrade`, but `rungate-upgrade.yml` (the Renovate path, row 3) still pushes with `RUNGATE_UPGRADE_TOKEN`, so SC-2858 lists it as a person step. If Renovate stops carrying the pin (SC-2857 dropped), that workflow and SC-2858 may go too.
 9. **Claim 5's check is the sentence below — Jason, 2026-12-08 (PR #4042 comment 7517397923).** `SUCCESS.md` names a full ship.js run with `projectRoot !== harnessRoot` at a non-LIGHT tier, but rungate's `ship.mode` is `direct` (`.claude/rules/ship-workflow.md`), so no consumer run can show it and the old check cannot be met. The new check: *"Check: the two most recent rungate releases reached every consumer's pin through `rungate upgrade` with no hand-filed bump, and each consumer's own required checks passed on the resulting pull request."* `SUCCESS.md` is DA-owned, so this pull request does not touch it: the DA writes the sentence into `SUCCESS.md` in its own state-only pull request after this one merges.
+10. **SC-2859 reads the next two releases after 2026-12-21T10:25Z — Jason, 2026-12-17: "Amend + defect card (Recommended)" (#4080 issuecomment-7814426135); the date is the helm's default, reply to reverse.** As first written, SC-2859 failed: 0.8.63 and 0.8.64 reached neither consumer, because the upgrade workflow ran only on pull-request events, never on a release (#4080 issuecomment-7790051118). His answer amends it to "the next two releases after `<date>`". The helm set `<date>` to 2026-12-21, so that the releases counted are 0.8.73 and the one after it (coord-steward-171, #4080). It is written here as 10:25Z, when #5086 (supersede a stuck bump), the last upgrade-path fix, merged. 0.8.72 was published at 07:12Z that day, before #5086, and its asaCommandCenter bump needed a worker-built pull request (aCC #3224), so a bare date would count a release cut before the path was whole. 0.8.73 was published at 20:48Z. The reading is `scripts/upgrade-reach-reading.ts` with its window opening at this time.
 
 ## Not decided here
 
@@ -55,7 +56,7 @@ Left open here; neither is a question for Jason.
 - SC-2856: `rungate upgrade --check` prints the consumer's pin beside its channel's dist-tag; the channel is `latest`, or `next` when the consumer's committed config opts in; the line reads CURRENT, or BEHIND with the number of releases between, and an unreadable registry reads UNMEASURED (ADR-050) (behavioral)
 - SC-2857: The generated Renovate rule for the rungate pin follows the consumer's channel, with no weekly schedule and no `minimumReleaseAge` for rungate, because a candidate's soak is its age gate; every other package keeps ADR-031's weekly policy (ADR-050; amends ADR-031 Decision 2) (behavioral)
 - SC-2858: `scaffold --setup` lists `RUNGATE_UPGRADE_TOKEN` as a person step, read by name from the repository's secret list, and a consumer whose `rungate-upgrade.yml` would push nothing reads OWED, never `SETUP: nothing owed` (ADR-050) (behavioral)
-- SC-2859: The next two rungate releases reach fleetglass's and asaCommandCenter's pins through `rungate upgrade` (SC-2855), with 0 bump issues filed by hand in that stretch; a stretch with no release reads UNMEASURED, never a pass (ADR-050; ADR-046) (behavioral)
+- SC-2859: The next two rungate releases after 2026-12-21T10:25Z reach fleetglass's and asaCommandCenter's pins through `rungate upgrade` (SC-2855), with 0 bump issues filed by hand in that stretch; a stretch with no release reads UNMEASURED, never a pass (ADR-050; ADR-046) (behavioral)
 - CRC-B19: After a reply with no new push, `ai-review-answered` reads the head's latest measured round from the ledger and counts the reply; it reports "no measured round" only when the ledger holds no round for that head, and a thread of info severity never turns the check to error (2026-12-07, ADR-050; #4022 carries the other half) (behavioral)
 - CRC-C5: A pull request cannot merge while a CI job that its own diff adds or changes is red on its head; "changes" includes a workflow file and the generator that writes it, the required `test` names the job and its run, and a job it cannot read holds the merge as UNMEASURED (2026-12-07, ADR-050) (behavioral)
 
@@ -71,7 +72,7 @@ Seven rows, ordered by dependency. SC-2856 waits on SC-2855 because both change 
 | SC-2858 | Setup lists RUNGATE_UPGRADE_TOKEN as a person step and reads OWED while it is missing | lib/scaffold/setup-steps.ts, lib/scaffold/rungate-upgrade-workflow.ts, test/setup-steps.test.ts, specs/SPEC-TO-BOARD-PIPELINE-SPEC.md | — | — |
 | CRC-B19 | ai-review-answered counts a reply against the head's latest measured round | scripts/ai-review-answered.ts, lib/scaffold/ai-review-findings.ts, test/ai-review-answered.test.ts, specs/CODE-REVIEW-CONVERGENCE-SPEC.md | — | — |
 | CRC-C5 | A pull request cannot merge while a CI job its own diff changed is red on its head | lib/changed-job-reading.ts, lib/scaffold/managed-workflow.ts, .github/workflows/ci.yml, test/changed-job-reading.test.ts, specs/CODE-REVIEW-CONVERGENCE-SPEC.md | — | — |
-| SC-2859 | The next two releases reach both consumers pins through rungate upgrade with no hand-filed bump | specs/SPEC-TO-BOARD-PIPELINE-SPEC.md | — | SC-2855, SC-2856, SC-2857 |
+| SC-2859 | The next two releases after 2026-12-21T10:25Z reach both consumers pins through rungate upgrade with no hand-filed bump | specs/SPEC-TO-BOARD-PIPELINE-SPEC.md | — | SC-2855, SC-2856, SC-2857 |
 
 ## Exit conditions
 
@@ -79,6 +80,6 @@ Each is observed, beside the state that must not read as a pass.
 
 | Observed | Must NOT read as a pass |
 |---|---|
-| The next two rungate releases reach fleetglass's and asaCommandCenter's pins through `rungate upgrade`, each as a pull request labelled `rungate-upgrade`, with 0 bump issues filed by hand (SC-2859, `needs: run`) | A stretch with no release: it reads UNMEASURED, not zero bumps |
+| The next two rungate releases after 2026-12-21T10:25Z reach fleetglass's and asaCommandCenter's pins through `rungate upgrade`, each as a pull request labelled `rungate-upgrade`, with 0 bump issues filed by hand (SC-2859, `needs: run`) | A stretch with no release: it reads UNMEASURED, not zero bumps |
 | `rungate upgrade --check` run in each consumer prints CURRENT for its channel after the bump merges | A registry that could not be read printing CURRENT: it must print UNMEASURED |
 | A planted red job in a pull request's own workflow diff holds the merge, naming the job and its run | A pull request whose changed job is green going red, or a job the check cannot read passing |
