@@ -220,3 +220,82 @@ describe("a fresh scaffold reaches a fileable SUCCESS.md in one command (#5107)"
     }
   });
 });
+
+/**
+ * #5132: a scaffolded consumer holds one card template its own filing gate
+ * admits. The test scaffolds a fresh repository, seeds its first claim with
+ * `create-success`, fills the written template's placeholders and gives the
+ * body to the gate's own `adjudicateFiling`: ALLOW. The same template left
+ * unfilled, or with the exemption line or a required heading cut, is refused,
+ * each by the check that owns it, so the template cannot clear the gate in its
+ * own words.
+ */
+import { adjudicateFiling, filingAttempts, measuredCorpus } from "../lib/issue-filing-gate";
+import { CARD_TEMPLATE_PATH, processFiles } from "../lib/scaffold/process-files";
+import { writeProcessFiles } from "../lib/scaffold/write-steps";
+
+describe("a fresh scaffold writes a card template its own filing gate admits (#5132)", () => {
+  const TITLE = "retryBudget in lib/retry.ts is never reset";
+
+  /** A consumer with a template written by scaffold and one claim written by `create-success`. */
+  function consumer(): { root: string; template: string; claims: ReturnType<typeof claimsIn> } {
+    const root = seeded();
+    writeProcessFiles(root, []);
+    expect(createSuccess(root, ...FIRST_CLAIM).exitCode).toBe(0);
+    return { root, template: readFileSync(join(root, CARD_TEMPLATE_PATH), "utf-8"), claims: claimsIn(readSuccessDoc(root)!) };
+  }
+
+  /** What `gh issue create --template` files: the template without its front matter. */
+  const bodyOf = (template: string) => template.replace(/^---\n[\s\S]*?\n---\n+/, "");
+
+  /** The placeholders a filer fills: the claim, the token, a file path and one line per section. */
+  function fill(body: string, parts: { claim?: boolean; token?: boolean; sections?: boolean } = { claim: true, token: true, sections: true }): string {
+    let out = body;
+    if (parts.claim) out = out.replace("Claim <N>", "Claim 1");
+    if (parts.token) out = out.replace("Cannot be a comment: <token>", "Cannot be a comment: out-of-pr-diff");
+    if (parts.sections) out = out.replace("`<path/to/file>`: <what changes in it>", "`lib/retry.ts`: reset the budget").replace(/^<(?!path)[^\n]*>$/gm, "one line");
+    return out;
+  }
+
+  async function verdict(root: string, body: string, claims: ReturnType<typeof claimsIn>) {
+    const file = join(root, "body.md");
+    writeFileSync(file, body);
+    const cmd = `gh issue create --title ${JSON.stringify(TITLE)} --body-file ${file}`;
+    return adjudicateFiling(filingAttempts(cmd)[0], async () => measuredCorpus([]), undefined, undefined, claims);
+  }
+
+  test("the template is written to the consumer, and the filled template is ALLOWED", async () => {
+    const { root, template, claims } = consumer();
+    expect(claims).toEqual({ kind: "claims", numbers: [1] });
+    expect(template).toContain("generated-sha:");
+    const v = await verdict(root, fill(bodyOf(template)), claims);
+    expect({ outcome: v.outcome, refusal: v.refusal, reason: v.reason }).toEqual({ outcome: "ALLOW", refusal: null, reason: v.reason });
+  });
+
+  test("the harness itself writes no card template: rungate keeps its own two forms", () => {
+    const written: string[] = [];
+    for (const f of processFiles(true)) written.push(f.path);
+    expect(written).not.toContain(CARD_TEMPLATE_PATH);
+  });
+
+  test("the unfilled template is refused, so it cannot clear the gate in its own words", async () => {
+    const { root, template, claims } = consumer();
+    const v = await verdict(root, bodyOf(template), claims);
+    expect(v.refusal).toBe("NO_CLAIM");
+  });
+
+  test("the filer picks the claim and the token: each alone is not enough", async () => {
+    const { root, template, claims } = consumer();
+    const body = bodyOf(template);
+    expect((await verdict(root, fill(body, { token: true, sections: true }), claims)).refusal).toBe("NO_CLAIM");
+    expect((await verdict(root, fill(body, { claim: true, sections: true }), claims)).refusal).toBe("COMMENT_INSTEAD");
+  });
+
+  test("without the exemption line, or one required heading, the filled template is refused", async () => {
+    const { root, template, claims } = consumer();
+    const noExemption = bodyOf(template).replace(/^Cannot be a comment:.*$/m, "");
+    expect((await verdict(root, fill(noExemption), claims)).refusal).toBe("COMMENT_INSTEAD");
+    const noHeading = bodyOf(template).replace(/^## How we will know$/m, "");
+    expect((await verdict(root, fill(noHeading), claims)).refusal).toBe("MALFORMED");
+  });
+});
