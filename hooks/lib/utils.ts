@@ -2736,11 +2736,12 @@ function closingParen(text: string, open: number): number {
  * #4906: a line whose every command is a plain read or move (IDLE_HEADS), at any depth of `$( )`, runs no `gh`: a command
  * word that is not one of those, quoted, or an expansion, refuses it. The arguments of such a command are data, whatever
  * quotes or expansions they hold. The line stays `ambiguous` for what it cannot read: a backtick, a heredoc, a process
- * substitution, an unbalanced `$(`, a head that could be `gh`.
+ * substitution in double quotes, an unbalanced `$(` or `<(`, a head that could be `gh`. A `<( )` or `>( )` body is read as a
+ * `$( )` body is, so one that holds a pipe of plain reads is no refusal (#5144).
  */
 function idleReadLine(command: string, depth = 0): boolean {
   // `$'\x63lose'` spells a word the tokenizer does not unescape: not read.
-  if (depth > 8 || /`|<<|[<>]\(|\$['"]/.test(command)) return false;
+  if (depth > 8 || /`|<<|\$['"]/.test(command)) return false;
   let flat = "";
   let quote = "";
   for (let i = 0; i < command.length; i++) {
@@ -2750,9 +2751,14 @@ function idleReadLine(command: string, depth = 0): boolean {
     if (ch === "\\") { flat += ch + (command[i + 1] ?? ""); i++; continue; }
     if (ch === "'" && quote === "") { quote = "'"; flat += ch; continue; }
     if (ch === '"') { quote = quote === '"' ? "" : '"'; flat += ch; continue; }
-    if (ch !== "$" || command[i + 1] !== "(") { flat += ch; continue; }
-    const end = closingParen(command, i + 1);
-    if (end < 0 || !idleReadLine(command.slice(i + 2, end), depth + 1)) return false;
+    // #5144: an unquoted `<(` or `>(` hands its body to another process, a command line read as `$( )`'s is, pipes and all.
+    // Inside double quotes it is text, so it is read only there where it cannot be one: refused as before.
+    const procSub = (ch === "<" || ch === ">") && command[i + 1] === "(";
+    if (procSub && quote === '"') return false;
+    if (!procSub && (ch !== "$" || command[i + 1] !== "(")) { flat += ch; continue; }
+    const open = i + 1;
+    const end = closingParen(command, open);
+    if (end < 0 || !idleReadLine(command.slice(open + 1, end), depth + 1)) return false;
     flat += "$x";
     i = end;
   }
