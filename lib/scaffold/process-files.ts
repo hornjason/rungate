@@ -35,6 +35,8 @@ export const DRY_RUN_COMMAND_PATH = ".claude/commands/dry-run.md";
 export const ADR_TEMPLATE_PATH = "docs/adr/TEMPLATE.md";
 export const BOARD_COMMAND_PATH = ".claude/commands/board.md";
 export const WORK_LOOP_COMMAND_PATH = ".claude/commands/work-loop.md";
+/** #5132: the card template a consumer's own tracker is filed from; built from the filing gate's deciders (`test/issue-shape.test.ts`). */
+export const CARD_TEMPLATE_PATH = ".github/ISSUE_TEMPLATE/card.md";
 
 /** Where the two sources ship. `templates/` is in `package.json` `files[]`. */
 export const PROCESS_TEMPLATES_DIR = join(import.meta.dir, "..", "..", "templates", "process");
@@ -101,6 +103,7 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
   const template = source("adr-template.md", dir);
   const board = source("board.md", dir);
   const workLoop = source("work-loop.md", dir);
+  const card = source("card.md", dir);
   const cli = harness ? "bun bin/rungate.ts" : "bunx rungate";
   const censusLoop = harness && !hasAgentTestCommand(agentTestCmd);
   return [
@@ -119,6 +122,8 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
     workLoop === null
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
       : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", () => testRun).replaceAll("{{TEST_NOTE}}", () => testNote).replaceAll("{{CENSUS}}", censusLoop ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", censusLoop ? CENSUS_AGAIN_CLAUSE : "").replaceAll("{{REVIEW_RERUN}}", () => reviewRerunClause(harness, agentTestCmd)) },
+    // #5132: a consumer's card form. rungate keeps its own two issue forms, so the harness itself writes none.
+    ...(harness ? [] : [card === null ? missing(CARD_TEMPLATE_PATH, "card.md") : { path: CARD_TEMPLATE_PATH, content: card }]),
   ];
 }
 

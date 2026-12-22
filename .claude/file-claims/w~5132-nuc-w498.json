@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5132-nuc-w498",
+      "paths": [
+        "templates/process/card.md",
+        "lib/scaffold/process-files.ts",
+        "lib/scaffold/owned-files.ts",
+        ".claude/rules/harness-managed.md",
+        "test/scaffold-fresh-repo.test.ts",
+        "test/issue-shape.test.ts"
+      ],
+      "issue": 5132
+    }
+  ]
+}
