@@ -11,7 +11,6 @@
  * from its caller: a flag that would carry either is refused by name.
  */
 import { join } from "node:path";
-import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { recordReading } from "../lib/run-recorder.ts";
 import { flipCheckboxes, withProofLine } from "./sync-sc-status.ts";
 
@@ -56,8 +55,8 @@ const done = recordReading({
   spec: specPath,
   id: args.criterion,
   now: new Date(),
-  // A reading is a dated observation; the day is the day it was taken.
-  date: localCalendarDay(),
+  // A reading is a dated observation; the UTC day it was taken, since the window opens at an instant and a proof is dated after it.
+  date: new Date().toISOString().slice(0, 10),
   writer: withProofLine,
   flip: (id, proof) => flipCheckboxes(file, [id], join(args.project, dir), false, new Map([[id, proof]])),
 });

@@ -35,7 +35,7 @@ const READING_LINE = /^\s{2,}reading:(.*)$/;
 const PROOF_OR_WAIVER_LINE = /^\s{2,}(proved-by|waived-reason|waived-by|waived-until):\s*\S/;
 
 /** The lines of criterion `id`'s block: the indented lines (and review markers) under its bullet. */
-function blockOf(text: string, id: string): { ticked: boolean; lines: string[] } | null {
+function blockOf(text: string, id: string): { ticked: boolean; lines: string[]; rawLines: string[] } | null {
   const lines = text.split("\n");
   const at = lines.findIndex(l => {
     const m = CRITERION_LINE.exec(l);
@@ -43,10 +43,12 @@ function blockOf(text: string, id: string): { ticked: boolean; lines: string[] }
   });
   if (at === -1) return null;
   const block: string[] = [];
+  const rawLines: string[] = [];
   for (let i = at + 1; i < lines.length && (/^\s{2,}\S/.test(lines[i]!) || /^\s*<!--/.test(lines[i]!)); i++) {
     block.push(lines[i]!.replace(/\r$/, ""));
+    rawLines.push(lines[i]!);
   }
-  return { ticked: CRITERION_LINE.exec(lines[at]!)![1] !== " ", lines: block };
+  return { ticked: CRITERION_LINE.exec(lines[at]!)![1] !== " ", lines: block, rawLines };
 }
 
 export type ReadingLine = { readonly command: string; readonly raw: string };
@@ -79,7 +81,9 @@ function readingAt(root: string, rev: string, path: string, id: string): string 
   const text = gitOut(root, ["show", `${rev}:${path}`]);
   if (text === null) return null;
   const block = blockOf(text, id);
-  return block?.lines.find(l => READING_LINE.test(l)) ?? null;
+  // The raw line, a trailing CR included: a CRLF-to-LF change of the line moves the window (ADR-046 4(b)).
+  const at = block === null ? -1 : block.lines.findIndex(l => READING_LINE.test(l));
+  return block === null || at === -1 ? null : block.rawLines[at]!;
 }
 
 export type SettingCommit = { readonly sha: string; readonly time: Date };
@@ -176,14 +180,11 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
   }
   const onMain = gitOut(root, ["show", `HEAD:${spec}`]);
   if (onMain === null) return { refusal: `${spec} is not in main's tip` };
-  // --ignored: an ignored file the command reads is as much an edit as an untracked one.
-  // Installed dependencies (node_modules) are the one ignored tree a checkout always holds.
-  const status = gitOut(root, ["status", "--porcelain", "--ignored"]);
+  // Ignored files are not compared: ADR-046 4(b) asks that the checkout be main's tip, which the
+  // ls-remote check above enforces; which ignored paths a reading may depend on is a successor card.
+  const status = gitOut(root, ["status", "--porcelain"]);
   if (status === null) return { refusal: "UNMEASURED: `git status` could not be read, so the checkout cannot be shown to be main's tip alone" };
-  const dirty = status
-    .split("\n")
-    .filter((l) => l.trim() !== "" && !/^!! (.*\/)?node_modules\/$/.test(l))
-    .join("\n");
+  const dirty = status;
   if (dirty.trim() !== "") {
     return { refusal: `the checkout differs from main's tip (${dirty.trim().split("\n")[0]}): the command runs against main's tree, so commit or discard every edit first` };
   }

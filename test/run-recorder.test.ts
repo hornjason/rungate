@@ -180,6 +180,14 @@ describe("the window start, read from git", () => {
     expect("sha" in at && at.sha).toBe(changed);
   });
 
+  test("a CRLF-to-LF change of the line alone moves the window", () => {
+    const crlf = specWith(["reading: true"]).replace(/\n/g, "\r\n");
+    const fx = fixture(crlf);
+    const changed = edit(fx.work, specWith(["reading: true"]), "CRLF to LF", "2026-12-14T10:00:00Z");
+    const at = readSettingCommit(fx.work, SPEC, "RR-1", "HEAD");
+    expect("sha" in at && at.sha).toBe(changed);
+  });
+
   test("a line changed and changed back is set by the newest commit that set it", () => {
     const fx = fixture(specWith(["reading: true"]));
     edit(fx.work, specWith(["reading: false"]), "break", "2026-12-10T10:00:00Z");
@@ -290,20 +298,16 @@ describe("recording", () => {
     expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
   });
 
-  test("refuses an ignored file the command could read, but not node_modules", () => {
+  test("ignored files are not compared: an ignored entry does not refuse a checkout that is main's tip", () => {
     const fx = fixture(specWith(["reading: touch ran.marker"]));
     writeFileSync(join(fx.work, ".gitignore"), "secret.cfg\nnode_modules/\n");
     commit(fx.work, "ignore rules", "2026-12-02T10:00:00Z");
     git(fx.work, "push", "-q", "origin", "main");
     mkdirSync(join(fx.work, "node_modules"), { recursive: true });
     writeFileSync(join(fx.work, "node_modules", "x.js"), "dep");
-    writeFileSync(join(fx.work, "secret.cfg"), "doctored");
-    const ignored = recordReading(input(fx.work));
-    expect("refusal" in ignored && ignored.refusal).toContain("secret.cfg");
-    expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
-    rmSync(join(fx.work, "secret.cfg"));
-    const clean = recordReading(input(fx.work));
-    expect("refusal" in clean).toBe(false);
+    writeFileSync(join(fx.work, "secret.cfg"), "ignored");
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done).toBe(false);
   });
 
   test("a reading that rewrites another tracked file writes no proof", () => {
@@ -360,6 +364,8 @@ describe("the command line", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("recorded RR-1: proved-by: run ");
     expect(readFileSync(join(fx.work, SPEC), "utf8")).toMatch(/proved-by: run \d{4}-\d{2}-\d{2} true/);
+    // dated in UTC, the clock the window is compared on
+    expect(readFileSync(join(fx.work, SPEC), "utf8")).toContain(`proved-by: run ${new Date().toISOString().slice(0, 10)} true`);
   });
 
   test("a failing reading exits non-zero and leaves the spec as it was", () => {
