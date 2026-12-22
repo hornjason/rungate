@@ -353,6 +353,15 @@ export const OWNED_FILES: OwnedFile[] = [
     avoid: "Keep `generated-sha`",
   },
   {
+    // #5132: a consumer's card form, built from the filing gate's deciders. A
+    // provenance file: a consumer may tailor it; a hand edit is kept and reported.
+    path: ".github/ISSUE_TEMPLATE/card.md",
+    strategy: "provenance",
+    servedBy: "writeProcessFiles (lib/scaffold/write-steps.ts) via decideRuleWrite — the rule-provenance decision; consumers only",
+    customize: "Edit freely; kept and reported",
+    avoid: "Keep `generated-sha`",
+  },
+  {
     // #2048, ADR-014 row 5: step 2's template. Regenerated with no marker,
     // because every ADR is copied from it and a marker would travel into each.
     path: "docs/adr/TEMPLATE.md",
