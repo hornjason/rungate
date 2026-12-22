@@ -899,6 +899,7 @@ function readBotRepoAccess(human: HumanStepReadings, login: string, run: Run): R
   return readRepoAccess(human.slug.value, login, run);
 }
 
+/* The CLI no longer calls this: it runs `applySetupAndBoard`, whose order puts the board step before the grant (#5129). Kept for callers that want the flags without a board step. */
 /**
  * Both repository-setting flags and `--bot` (on under `--setup`): the printed lines,
  * the count of UNMEASURED outcomes (the caller exits non-zero on any), and the
@@ -957,7 +958,6 @@ async function applyBotFlag(
   access: Access = (slug, l) => readRepoAccess(slug, l, LIVE_SETUP_PROBES.run),
   humanProbes: HumanStepProbes = LIVE_SETUP_PROBES.human,
 ): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
-  const repo = { lines: [] as string[], unmeasured: 0 };
   const flag = parseBotFlag(args, audit);
   // One resolution of the login (every round of review found another place that chose it): the value --bot names,
   // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default, rungate-bot.
@@ -975,18 +975,18 @@ async function applyBotFlag(
   const login = resolved ?? fallback;
   if (flag.problem !== null) {
     const asked = args.find(a => a.startsWith("--bot="))?.slice("--bot=".length) ?? args[args.indexOf("--bot") + 1] ?? "";
-    return { lines: [...repo.lines, "", `--bot: ${flag.problem}`], unmeasured: repo.unmeasured + 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
+    return { lines: ["", `--bot: ${flag.problem}`], unmeasured: 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
   }
-  if (defaulted && configProblem !== undefined) return { ...repo, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
-  if (resolved === null) return { ...repo, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
+  if (defaulted && configProblem !== undefined) return { lines: [], unmeasured: 0, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
+  if (resolved === null) return { lines: [], unmeasured: 0, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
   // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
-  if (audit && named) return { lines: [...repo.lines, "", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: repo.unmeasured + 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
+  if (audit && named) return { lines: ["", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
   const note: string[] = [];
   const human = await readHumanSteps(root, humanProbes);
   const { outcomes, board } = await applyBot(resolved, human, access, botWriter);
   return {
-    lines: [...repo.lines, ...note, "", ...botReport(outcomes)],
-    unmeasured: repo.unmeasured + outcomes.filter(o => o.status === "UNMEASURED").length,
+    lines: [...note, "", ...botReport(outcomes)],
+    unmeasured: outcomes.filter(o => o.status === "UNMEASURED").length,
     bot: { login, board },
   };
 }

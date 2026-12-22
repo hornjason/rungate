@@ -917,6 +917,16 @@ describe("SC-2845: scaffold --board and --hold-labels make the board, the keys a
     }
   };
 
+  test("#5129: under --keys-and-labels (what `scaffold --fix` runs, and grants right after) a new board prints no 'not yet a writer' line", async () => {
+    const d = tree();
+    const { api } = memoryBoard();
+    const { api: labels } = labelApi();
+    const r = await run(d, ["--write", "--keys-and-labels"], api, labels);
+    expect(r.code, r.out).toBe(0);
+    expect(r.out).toContain("created the project");
+    expect(r.out).not.toContain("lane account");
+  });
+
   test("SC-2845: --board new writes the default hold labels and the four keys, and creates every label", async () => {
     const d = tree();
     const { api } = memoryBoard();

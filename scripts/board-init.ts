@@ -328,7 +328,8 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
     return REFUSAL_EXIT;
   }
   // #5129: a private board made as the owner is unreadable to the lane account until it is a writer. The grant lives in `scaffold --bot` (one writer, lib/scaffold/setup-bot.ts); this names it, and says why it cannot check it.
-  if (r.changed.some(c => c.startsWith("created the project"))) {
+  // `--keys-and-labels` is how `scaffold --fix` runs this command, and it makes the grant right after, so the line would be wrong there.
+  if (!setupKeys && r.changed.some(c => c.startsWith("created the project"))) {
     let lane = DEFAULT_BOT;
     try {
       lane = readPipelineAccount(projectRoot) ?? DEFAULT_BOT;

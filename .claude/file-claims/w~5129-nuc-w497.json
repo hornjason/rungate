@@ -7,7 +7,8 @@
         "lib/scaffold/setup-steps.ts",
         "scripts/board-init.ts",
         "test/setup-bot.test.ts",
-        "test/board-init.test.ts"
+        "test/board-init.test.ts",
+        "lib/scaffold/setup-bot.ts"
       ],
       "issue": 5129
     }
