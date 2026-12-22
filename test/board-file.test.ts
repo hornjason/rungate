@@ -181,7 +181,7 @@ describe("#5128: a filing is placed in the phase of the criterion it names, neve
   });
 
   test("one naming an unknown criterion stays unplaced", async () => {
-    const f = fakeDeps({ body: "## Criteria this serves\n- SC-999: nope" });
+    const f = fakeDeps({ body: "## Criteria this serves\n- SC-9999: nope" });
     const out = await placeFiling(input(), f.deps);
     expect(out.status === "placed" && out.wrote).toEqual([`labeled ${QUEUE}`]);
     expect(written(f.calls)).toEqual([]);
