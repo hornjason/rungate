@@ -33,7 +33,8 @@
  * plain call's. It refuses, posting nothing, when the thread still owes (drop `--again`),
  * is resolved, is not a finding thread or is unknown, or when it comes with `--split` or
  * `--list`; after the post it reads the threads again and exits non-zero unless the thread
- * holds one more person's reply with exactly that body and owes none.
+ * holds one more person's reply with exactly that body and owes none. It never resolves (#5137): when the
+ * re-read still shows the thread open, it prints the `--resolve <id>` command that closes it; the exit code is the same.
  *
  * (#4857) `--key` goes with any word. Without `--split` it answers the one finding it names: the reply is
  * `<Word> (finding <digest>): <reason>`, the key is checked as a split's key is (one that matches nothing posts
@@ -1074,6 +1075,12 @@ function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThre
     return refuse(`reply posted, but thread ${args.thread} owes a reply on the re-read`);
   }
   console.log(`ai-review-reply: replied again on ${args.thread}; the re-read shows the reply and the thread owes none.`);
+  // #5137: this path never resolves, so say that the thread is still open and what closes it. The states are read from the
+  // re-read; a read that fails or a thread already resolved prints nothing more.
+  const reopened = findingThreadStates(reread.threads, citedText);
+  if (reopened.status !== "UNMEASURED" && reopened.entries.find(e => e.thread.id === args.thread)?.state === "resolve") {
+    console.log(`ai-review-reply: thread ${args.thread} is answered and still open; resolve it with:\n${resolveCommand(args, args.thread)}`);
+  }
   return 0;
 }
 
