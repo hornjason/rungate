@@ -224,6 +224,12 @@ describe("#5128: a filing is placed in the phase of the criterion it names, neve
     expect([...SPEC_PHASES.phases]).toEqual([["SC-1", 1], ["SC-2", 2]]);
   });
 
+  test("specPhasesOf refuses a spec whose placement reads UNMEASURED (both a table and lines)", () => {
+    const both = [SPEC, "### Phase placement", "", "| Placement | Criteria |", "|---|---|", "| Phase 2 | SC-1 |", ""].join("\n");
+    expect(() => specPhasesOf(both)).toThrow("UNMEASURED");
+    expect(() => specPhasesOf("# Spec\n\n- [ ] SC-1: one\n")).toThrow("UNMEASURED");
+  });
+
   test("main reads the spec the config names and an absent file refuses with nothing written", async () => {
     const root = mkdtempSync(join(tmpdir(), "board-file-spec-"));
     try {

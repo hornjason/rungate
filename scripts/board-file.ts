@@ -38,7 +38,7 @@ import { isAbsolute, join } from "path";
 import { criteriaNamedBy } from "../lib/board-mirror";
 import { holdAuthorised } from "../lib/board-hold";
 import { enginePrefixReading, readBoardInputs, readPipelineAccount, readQueueLabel } from "../lib/config-readers";
-import { PHASE_VALUE, phaseInFamily, placementsById } from "../lib/spec-placement";
+import { PHASE_VALUE, phaseInFamily, placementReading, placementsById } from "../lib/spec-placement";
 import { parseCriteria } from "../lib/spec-evidence";
 import { createGitHubClient } from "../lib/github";
 import { holdRunMarker } from "../lib/hand-edits";
@@ -185,8 +185,10 @@ type PlaceInput = {
   specPhases?: SpecPhases;
 };
 
-/** The engine spec's criteria and phases, from its text. Pure: `readSpecPhases` reads the file. */
+/** The engine spec's criteria and phases, from its text. Pure: `readSpecPhases` reads the file. Throws when the spec's placement reads UNMEASURED (`readSpecPhases` turns that into a refusal). */
 export function specPhasesOf(content: string): { ids: string[]; phases: Map<string, number> } {
+  const reading = placementReading(content);
+  if (reading.reading === "UNMEASURED") throw new Error(`the spec's placement reads UNMEASURED: ${reading.unmeasuredReasons.join("; ")}`);
   const phases = new Map<string, number>();
   for (const [id, placement] of placementsById(content)) {
     const m = placement.match(PHASE_VALUE);
