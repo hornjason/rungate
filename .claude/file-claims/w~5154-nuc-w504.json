@@ -3,6 +3,7 @@
     {
       "owner": "w/5154-nuc-w504",
       "paths": [
+        "lib/issue-create-override.ts",
         "lib/issue-filing-gate.ts",
         "test/issue-filing-gate.test.ts"
       ],

@@ -10314,6 +10314,8 @@ describe("#4890: a filing whose origin is a pull request's Follow-ups names a hi
 });
 
 describe("#5154: a gh issue create inside a shell loop is refused before it runs", () => {
+  // Out of scope, and not covered: a create run through `xargs`, `find -exec` or `parallel`, or
+  // from a function called in a loop. The issue names `for`, `while` and `until`.
   const LOOPS = [
     `for f in a.md b.md; do gh issue create --title t --body-file "$f"; done`,
     `for f in a.md b.md; do gh issue create --repo hornjason/rungate --title t --body-file "$f"; done`,
@@ -10322,6 +10324,8 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
     `until false; do gh issue create --repo hornjason/rungate --title t --body-file a.md; done`,
     `bash -c 'for f in a b; do gh issue create --title t --body-file "$f"; done'`,
     `for f in a b; do bash -c 'gh issue create --title t --body-file a.md'; done`,
+    `for ((i=0;i<3;i++)); do gh issue create --title t --body-file a.md; done`,
+    `select f in a b; do gh issue create --title t --body-file a.md; break; done`,
   ];
   const SINGLE = `gh issue create --title t --body-file a.md`;
   const TWO = `gh issue create --repo hornjason/rungate --title t --body-file a.md; gh issue create --repo hornjason/rungate --title u --body-file b.md`;
@@ -10332,9 +10336,12 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       const r = await filingGate(cmd, { projectRoot: tmpdir() });
       expect(r.refusal).toBe(LOOP_FILING_REFUSAL);
       expect(r.rows, "refused before any clause was adjudicated").toEqual([]);
-      expect(LOOP_FILING_REFUSAL).toContain("its own `gh issue create` with a literal `--repo` and its own `--body-file`");
     });
   }
+
+  test("the refusal names the remedy", () => {
+    expect(LOOP_FILING_REFUSAL).toContain("its own `gh issue create` with a literal `--repo` and its own `--body-file`");
+  });
 
   test("CONTROL: one create and two literal creates joined by ; or && read as on main", async () => {
     expect(filingAttempts(SINGLE)).toHaveLength(1);
@@ -10351,5 +10358,7 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
     expect(loopedCreate(`for f in a b; do echo "$f"; done`)).toBe(false);
     expect(loopedCreate(`for f in a b; do echo "$f"; done; gh issue create --title t --body-file a.md`)).toBe(false);
     expect(loopedCreate(`echo 'for f in a; do gh issue create; done'`)).toBe(false);
+    // the word list runs once, so a create there is one filing
+    expect(loopedCreate(`for f in $(gh issue create --title t --body-file a.md); do echo "$f"; done`)).toBe(false);
   });
 });

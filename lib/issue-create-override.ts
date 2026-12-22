@@ -297,8 +297,13 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
         looped.push(inLoop);
       }
     }
-    const inside = inLoop || node.type === "For" || node.type === "While";
-    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inside)) as never);
+    // `for` and `select` run their word list once and only the body per
+    // iteration; `while`/`until` run the condition each time, and a C-style
+    // `for ((…))` runs its test and update each time, so all of those are
+    // inside as a whole.
+    const bodyOnly = node.type === "For" || node.type === "Select";
+    const wholeLoop = node.type === "While" || node.type === "ArithmeticFor";
+    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body))) as never);
   };
   const script = parse(text) as unknown as SyntaxNode;
   walk(script, false);
