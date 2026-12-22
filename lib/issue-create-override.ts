@@ -290,17 +290,38 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
   // Parallel to `commands`: whether the command sits inside a `for`, `while`
   // or `until` (unbash reads the last two as `While`), #5154.
   const looped: boolean[] = [];
-  // Parallel to `commands`: the text a heredoc or herestring on THIS command
-  // feeds its stdin, or null when its stdin is not one (#5165).
+  // Parallel to `commands`: the text its standard input carries when a heredoc
+  // or herestring feeds it, on the command itself, on a group or loop around
+  // it, or through a pipeline ahead of it; null when its stdin is not one
+  // (#5165, #5172).
   const stdin: Array<string | null> = [];
-  const walk = (node: SyntaxNode, inLoop: boolean): void => {
+  // `fed` is the stdin text the node inherits. It returns the text the node
+  // hands on: what a pipeline's next stage reads.
+  const walk = (node: SyntaxNode, inLoop: boolean, fed: string | null): string | null => {
     if (node.type === "Command") {
+      const own = ownStdin(node);
+      const eff = own.set ? own.text : fed;
       const words = commandWords(node);
       if (words.length > 0) {
         commands.push(words);
         looped.push(inLoop);
-        stdin.push(redirectsStdin(node) ? stdinText(node) : null);
+        stdin.push(eff);
       }
+      forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop, eff)) as never);
+      return eff;
+    }
+    if (node.type === "Pipeline") {
+      // Each stage reads the one before it. Which text a stage writes is not
+      // knowable here (`sed` rewrites it), so it is taken to pass its stdin on
+      // whole: the direction that refuses.
+      let prev = fed;
+      for (const stage of (node.commands as SyntaxNode[] | undefined) ?? []) prev = walk(stage, inLoop, prev);
+      return prev;
+    }
+    let inner = fed;
+    if (node.type === "Redirected") {
+      const own = ownStdin(node);
+      if (own.set) inner = own.text;
     }
     // `for` and `select` run their word list once and only the body per
     // iteration; `while`/`until` run the condition each time, and a C-style
@@ -308,45 +329,45 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
     // inside as a whole.
     const bodyOnly = node.type === "For" || node.type === "Select";
     const wholeLoop = node.type === "While" || node.type === "ArithmeticFor";
-    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body))) as never);
+    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body), inner)) as never);
+    return inner;
   };
   const script = parse(text) as unknown as SyntaxNode;
-  walk(script, false);
+  walk(script, false, null);
   return { commands, looped, stdin, malformed: malformed(script) };
 }
 
 /**
- * What a heredoc or herestring on this command feeds its standard input, as
- * the shell reads it: the LAST redirection of stdin wins, so a later `< file`
- * (or `<&3`) leaves none, and one on another descriptor (`3<<EOF`) is not
- * stdin at all. An unquoted heredoc's expansions are left as written.
+ * What the redirections written on a node do to its standard input, as the
+ * shell reads them: the LAST redirection of stdin wins, so a heredoc or
+ * herestring sets its text, a later `< file` (or `<&3`) sets none, and one on
+ * another descriptor (`3<<EOF`) is not stdin at all. `set` is false when the
+ * node redirects no stdin, so it reads what it inherits. An unquoted heredoc's
+ * expansions are left as written.
  */
-function redirectsStdin(node: SyntaxNode): boolean {
-  const redirects = [
-    ...((node.prefix as SyntaxNode[] | undefined) ?? []),
-    ...((node.suffix as SyntaxNode[] | undefined) ?? []),
-  ];
-  return redirects.some(r => {
-    const fd = (r.descriptor as SyntaxNode | undefined)?.value;
-    if (fd !== undefined && String(fd) !== "0") return false;
-    return r.type === "HereDoc" || r.type === "HereString" || (r.type === "Redirect" && String(r.operator).startsWith("<"));
-  });
-}
-
-function stdinText(node: SyntaxNode): string | null {
+function ownStdin(node: SyntaxNode): { set: boolean; text: string | null } {
+  let set = false;
   let text: string | null = null;
   const redirects = [
     ...((node.prefix as SyntaxNode[] | undefined) ?? []),
     ...((node.suffix as SyntaxNode[] | undefined) ?? []),
+    ...((node.redirects as SyntaxNode[] | undefined) ?? []),
   ];
   for (const r of redirects) {
     const fd = (r.descriptor as SyntaxNode | undefined)?.value;
     if (fd !== undefined && String(fd) !== "0") continue;
-    if (r.type === "HereDoc") text = String((r.body as SyntaxNode | undefined)?.text ?? "");
-    else if (r.type === "HereString") text = String((r.target as SyntaxNode | undefined)?.value ?? "");
-    else if (r.type === "Redirect" && String(r.operator).startsWith("<")) text = null;
+    if (r.type === "HereDoc") {
+      set = true;
+      text = String((r.body as SyntaxNode | undefined)?.text ?? "");
+    } else if (r.type === "HereString") {
+      set = true;
+      text = String((r.target as SyntaxNode | undefined)?.value ?? "");
+    } else if (r.type === "Redirect" && String(r.operator).startsWith("<")) {
+      set = true;
+      text = null;
+    }
   }
-  return text;
+  return { set, text };
 }
 
 /**
@@ -365,28 +386,81 @@ const COUNTERS = new Set([
 const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
 
 /**
+ * What each wrapper in `TRANSPARENT` takes before the program it runs: the
+ * short flags that take a value (`sudo -u bob`, `timeout -s KILL`, and attached
+ * as `-ubob`), the long ones that do (`--user bob`; `--user=bob` carries its
+ * own), and how many operands come first (`timeout`'s duration). A flag not
+ * listed here takes none. #5172: a value read as the program made
+ * `sudo -u "$u" bash` run a program called `$u`, and `sudo -u grep bash -c …`
+ * run `grep`, a counter.
+ */
+const WRAPPER_ARGS: Record<string, { short: string; long: string[]; operands: number }> = {
+  env: { short: "uCSa", long: ["unset", "chdir", "split-string", "argv0"], operands: 0 },
+  timeout: { short: "ks", long: ["kill-after", "signal"], operands: 1 },
+  nice: { short: "n", long: ["adjustment"], operands: 0 },
+  nohup: { short: "", long: [], operands: 0 },
+  setsid: { short: "", long: [], operands: 0 },
+  time: { short: "fo", long: ["format", "output"], operands: 0 },
+  sudo: {
+    short: "ughpCDRrtTU",
+    long: ["user", "group", "host", "prompt", "close-from", "chdir", "chroot", "role", "type", "command-timeout", "other-user"],
+    operands: 0,
+  },
+  doas: { short: "uC", long: [], operands: 0 },
+  command: { short: "", long: [], operands: 0 },
+  exec: { short: "a", long: [], operands: 0 },
+  stdbuf: { short: "ioe", long: ["input", "output", "error"], operands: 0 },
+  ionice: { short: "cnpPu", long: ["class", "classdata", "pid", "pgid", "uid"], operands: 0 },
+  xargs: { short: "ILnPsdEa", long: ["max-args", "max-procs", "max-chars", "max-lines", "delimiter", "arg-file", "eof"], operands: 0 },
+};
+
+/** How many words after `c[i]`, a flag of this wrapper, it takes as its value: 0 or 1. */
+function flagValueWords(wrapper: string, flag: string): number {
+  const spec = WRAPPER_ARGS[wrapper];
+  if (flag.startsWith("--")) {
+    const name = flag.slice(2);
+    return !name.includes("=") && spec.long.includes(name) ? 1 : 0;
+  }
+  for (let j = 1; j < flag.length; j++) {
+    if (spec.short.includes(flag[j])) return j === flag.length - 1 ? 1 : 0; // `-ubob` carries its value
+  }
+  return 0;
+}
+
+/**
  * Where the program this clause runs sits among its words: past assignments,
- * past a wrapper (`timeout 5`, `nice -n 5`, `env A=1`), its flags and the
- * duration or number it takes, or -1 when nothing is left. A wrapper's own
- * flag takes a word this does not skip (`sudo -u bob grep`), so that reads as
- * a program it does not know, and an unknown program's `-c` is read as a
- * command (the direction that refuses).
+ * past each wrapper (`timeout 5`, `nice -n 5`, `env A=1`, `sudo -u bob`), its
+ * flags with the values they take and the operands it takes (`WRAPPER_ARGS`),
+ * or -1 when nothing is left. A wrapper's value spelled as a counter's name
+ * (`sudo -u grep bash -c …`) is a value, never the program.
  */
 function programAt(c: string[]): number {
-  let wrapped = false;
+  let wrapper: string | null = null;
+  let operands = 0;
+  let flagsDone = false;
   for (let i = 0; i < c.length; i++) {
     const w = c[i];
     if (ASSIGNMENT_WORD.test(w)) continue;
-    if (TRANSPARENT.has(basename(w))) {
-      wrapped = true;
+    if (wrapper !== null && !flagsDone && w === "--") {
+      flagsDone = true;
       continue;
     }
-    if (wrapped && (w.startsWith("-") || /^\d+(?:\.\d+)?[smhd]?$/.test(w))) continue;
-    return i;
+    if (wrapper !== null && !flagsDone && w.startsWith("-")) {
+      i += flagValueWords(wrapper, w);
+      continue;
+    }
+    if (wrapper !== null && operands > 0) {
+      operands--;
+      continue;
+    }
+    const name = basename(w);
+    if (!TRANSPARENT.has(name)) return i;
+    wrapper = name;
+    operands = WRAPPER_ARGS[name].operands;
+    flagsDone = false;
   }
   return -1;
 }
-
 /**
  * The command lines this clause hands to a program that runs them: the word
  * after a `-c`, read by the program it belongs to (`programAt`), and everything
@@ -413,15 +487,26 @@ function loopedInner(c: string[]): string[] {
 }
 
 /**
+ * Whether this word names a shell that reads a program from stdin: one of the
+ * shells `isShellWord` knows, a version or restricted spelling of one
+ * (`ksh93`, `rbash`, `mksh`), or the user's own, `"$SHELL"`. Decided by the
+ * name alone, so `cat "$f" <<EOF` and `tee "$f" <<EOF` are never read as one.
+ */
+function runsAsShell(word: string): boolean {
+  if (isShellWord(word)) return true;
+  const name = basename(word).replace(/^\\/, "");
+  return /^\$\{?SHELL\}?$/.test(word) || /^(?:(?:ba|da|z|k|mk|a)sh|rbash|rksh|rzsh|yash|sh)\d*$/.test(name);
+}
+
+/**
  * Whether this clause is a shell that reads its program from stdin: no `-c`,
  * and no script file operand unless `-s` came first (`bash -s "$f"` reads
  * stdin and `$f` is its `$1`; `bash check.sh` reads the file).
  */
 function readsStdinProgram(c: string[]): boolean {
-  // Only a program that is itself a shell by name: which program a wrapper
-  // with a value flag runs (`sudo -u bob bash`) is the successor issue's, so it reads as main does.
+  // The program a wrapper runs (`programAt` reads past its flags and their values), when it is a shell by name.
   const program = programAt(c);
-  if (program === -1 || !isShellWord(c[program])) return false;
+  if (program === -1 || !runsAsShell(c[program])) return false;
   let sawS = false;
   for (let i = program + 1; i < c.length; i++) {
     const w = c[i];
