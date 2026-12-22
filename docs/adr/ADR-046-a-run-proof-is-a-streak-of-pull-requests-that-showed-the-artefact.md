@@ -2,7 +2,7 @@
 doc-type: adr
 status: accepted
 created: 2026-12-03
-updated: 2026-12-03
+updated: 2026-12-22
 ---
 
 # ADR-046 — A run proof is a streak of pull requests that showed the artefact, and a tool writes it
@@ -10,6 +10,8 @@ updated: 2026-12-03
 ## Status
 
 **Written 2026-12-03 by worker rg-w220 on #3524, with `status: accepted` so the merge places it (ADR-030). Jason's merge is the acceptance, and the number N in decision 2 is his to set before he merges.** The Decisions agent chose this route on #3524 (ADR-033 decision 5, AGENTS.md rule 9): draft the ADR that defines the run proof, because a gate change goes to an ADR. `/dry-run` until Jason agrees.
+
+**Amended 2026-12-22 by worker nuc-w500 on #4644 (Amendment A1, decision 4), on Jason's D-4644 A (https://github.com/hornjason/rungate/issues/4644#issuecomment-7955416599: "reply all A your recommemsatiins", on the helm's list where A is ADR-046 decision 4). The merge is his, as code owner of `docs/adr/`.** The amendment adds no row to the Decomposition: the recorder change is a separate card, filed after this merge.
 
 ## Context
 
@@ -33,6 +35,14 @@ A `needs: run` criterion whose artefact the pre-PR check reads is ticked when th
 2. **N is 20 — proposed; Jason sets the number.** The reason comes from before the window, not from it: on 2026-12-01 the spec records a streak of 11 with no CI annotation running (`specs/CODE-REVIEW-CONVERGENCE-SPEC.md`, the CRC-A1 entry in its open-items list, line 1829: 31 of 52 owing pull requests showed the output, read with `bun scripts/pre-pr-evidence-reading.ts --since 2026-11-30T14:03:33Z --until 2026-12-01T08:44:36Z`), so ten in a row is reachable by agents who merely happen to follow step 4 that week, and independence between consecutive pull requests does not hold (the same workers and templates write them). Twenty is beyond anything seen unannotated and still takes under a week at the current merge rate. 10 would be reachable without the check doing anything; 30 only lengthens the wait. N lives as one exported constant in `lib/pre-pr-evidence-reading.ts`; the recorder's test pins it to the number on this line, so changing N is an edit to both.
 3. **AGENTS.md rule 6 is amended for `needs: run` criteria.** "The proof is a test, not a tick" gains one sentence: for a `needs: run` criterion the proof is a command that ran and a dated reading anyone can re-take (`proved-by: run <date> <command>`), written by a tool and never by hand. The rule's text is edited in the recorder row's pull request; Jason's merge of this ADR is the sanction.
 
+4. **Amendment A1, 2026-12-22: a `needs: run` criterion the pre-PR check does not read is proved by a command its own spec block declares — Jason's D-4644 A, on #4644.** Decisions 1 and 2 cover a criterion whose artefact the pre-PR check reads. Any other `needs: run` criterion had no route to a tick, and `lib/issue-decomposition.ts` tells a worker to leave it unticked. For a criterion whose proof is one command that exits 0 (fleetglass SC-1 and SC-4, rungate SC-2640):
+   - (a) **The reading is declared on main.** The criterion's spec block carries a `reading: <command>` line. The criterion carries its own reading; no config entry names it.
+   - (b) **The window opens at the commit that set the line.** It is read from git, as the first-parent commit on main whose diff added or last changed that line. A proof is written only for a run taken after that commit, so a pull request that edits the command starts the window again and cannot inherit an earlier run.
+   - (c) **The recorder runs the declared command itself.** It reads the line from main, never taking a command or an exit code from its caller. It writes `proved-by: run <date> <command>` only on exit 0, and on the machine where the reading is taken; any other exit, a missing line, or a line whose setting commit it cannot read refuses and writes nothing. This is decision 3's rule (a tool writes it, never a hand) applied to a command, not a streak; there is no N.
+   - (d) **Out of scope, each for its own ADR:** a human or outside event (fleetglass SC-7, SC-8, SC-9), and a criterion proved over time (CRC-M5, SC-2859, which ADR-050 decision 5 points at this ADR). Neither is a command that exits 0.
+
+   The recorder's code, its refusals, the spec-line parser and the `issue-decomposition.ts` message change are a separate card, filed after this merge. This amendment does not tick any criterion.
+
 What this ADR leaves to the implementation pull requests, where code and tests are the source: the window-start constant and how it is set, the recorder's behaviour and its refusals (`--record`, `--until`, `--limit`), the `criterion-successor` template change, and CRC-A2's own streak. The Decomposition rows below file that work.
 
 ## Not decided here
@@ -40,6 +50,8 @@ What this ADR leaves to the implementation pull requests, where code and tests a
 - **When the warning becomes a refusal** (ADR-033). A proof that the agent shows its output says nothing about refusing a body that does not.
 - **Whose config names the command** (ADR-033). The command is read from the pull request's own checkout, so a pull request can edit `dev.testCmd`. That still weakens a streak read over those pull requests; it needs fixing before either the refusal or, arguably, the proof, and it is the first thing a clean streak would be audited against. Open.
 - **Whether `sync-sc-status` should refuse a test claim on a `needs: run` criterion.** This ADR leaves it as it is; a guard there would be a gate change of its own.
+- **A criterion that needs a reading on more than one machine** (fleetglass SC-1 names a fresh macOS and a fresh Ubuntu machine). Decision 4 writes the proof on the machine where one reading is taken; whether two machines' readings combine is the recorder card's to propose.
+- **Whose repository records a proof for a consumer's criterion.** The fleetglass criteria live in hornjason/fleetglass, the recorder in rungate. Decision 4 says nothing of how the recorder reaches a spec outside its own checkout.
 - **The pin bump itself.** It is release work (0.8.54, #3368) and no row of this ADR.
 - **Whether a streak reset after the proof is written un-ticks the criterion.** No: a dated observation stays one. A later regression is the incident path, not this one.
 
