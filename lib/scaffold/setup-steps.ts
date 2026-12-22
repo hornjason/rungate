@@ -967,6 +967,10 @@ async function applyBotFlag(
   let configured: string | null = null;
   let configProblem: string | undefined;
   try {
+    // A corrupt `board.pipelineAccount` is not a missing one (config-access.md): readPipelineAccount reads both as null.
+    const rawBoard = (tryLoadRungateConfig(root) as { board?: Record<string, unknown> } | null | undefined)?.board;
+    const raw = rawBoard && typeof rawBoard === "object" ? rawBoard.pipelineAccount : undefined;
+    if (raw !== undefined && (typeof raw !== "string" || raw.trim() === "")) throw new Error(`board.pipelineAccount is ${JSON.stringify(raw)}, not a non-blank string`);
     configured = readPipelineAccount(root);
   } catch (e) {
     configProblem = `the rungate config could not be read (${(e as Error).message})`;

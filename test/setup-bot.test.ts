@@ -411,10 +411,10 @@ describe("SC-2843: the live writer asks for the token that fits each write", () 
 });
 
 describe("#5129: --setup --fix grants the lane account after the board step makes the board", () => {
-  const sequence = async (boardWrites: boolean, access = read("write")) => {
+  const sequence = async (boardWrites: boolean, access = read("write"), extra: Record<string, unknown> = {}) => {
     const d = mkdtempSync(join(tmpdir(), "rg-setup-bot-5129-"));
     mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
-    writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w" }));
+    writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", ...extra }));
     const probes: HumanStepProbes = {
       ...LIVE_PROBES, // boardId is the live reader of the config this test's board step writes
       slug: () => read("o/n"),
@@ -457,5 +457,12 @@ describe("#5129: --setup --fix grants the lane account after the board step make
     expect(calls).toEqual([]);
     expect(out.bot.board).toEqual(unmeasured(expect.stringContaining("board.id is not set") as unknown as string));
     expect(out.unmeasured).toBeGreaterThan((await sequence(true)).out.unmeasured);
+  });
+
+  test("a corrupt board.pipelineAccount is not read as missing: no grant to the rungate-bot default, and why is named", async () => {
+    const { out, calls } = await sequence(true, read("write"), { board: { pipelineAccount: 42 } });
+    expect(calls).toEqual([]);
+    expect(out.bot.login).toBe(DEFAULT_BOT);
+    expect(out.bot.problem).toContain("board.pipelineAccount");
   });
 });
