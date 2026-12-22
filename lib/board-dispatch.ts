@@ -2,7 +2,7 @@
  * A `Dispatch:` comment is how a worker's start reaches the board by the pipeline, not by hand (#4670).
  *
  * The fleet's dispatch wrote a `worker:<name>` label and moved the card to
- * In progress on every card it started, as `rungate-bot`, outside any run, so
+ * In progress on every card it started, as the pipeline login, outside any run, so
  * SC-2625's hand-edit reading counted each as a hand edit (2244 on 2026-12-05
  * to 2026-12-14). The declared source is a comment on the issue:
  *
