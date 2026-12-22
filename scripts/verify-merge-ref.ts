@@ -598,7 +598,7 @@ export function timeoutReading(raw: string | undefined): TimeoutReading {
   return { ok: true, ms };
 }
 
-function run(cmd: string[], timeoutMs: number, stdin?: string): { out: string; ok: boolean; timedOut: boolean } {
+function run(cmd: string[], timeoutMs: number, stdin?: string, cwd?: string): { out: string; ok: boolean; timedOut: boolean } {
   let r: ReturnType<typeof Bun.spawnSync>;
   try {
     r = Bun.spawnSync(cmd, {
@@ -606,6 +606,7 @@ function run(cmd: string[], timeoutMs: number, stdin?: string): { out: string; o
       stderr: "pipe",
       ...(stdin === undefined ? {} : { stdin: new TextEncoder().encode(stdin) }),
       timeout: timeoutMs,
+      ...(cwd === undefined ? {} : { cwd }),
       killSignal: "SIGKILL",
     });
   } catch {
@@ -650,12 +651,46 @@ function breakerFloor(
   baseRef: string | undefined,
   timeoutMs: number,
 ): { refuse: boolean; detail: string } | null {
-  const lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
+  // #5111: the breaker's rule is the BASE's, not the tree this script runs in (a
+  // branch cut before a fix, or an installed package, would keep the old rule, and a
+  // branch could loosen the breaker in its own diff). When the fetched base holds
+  // `lib/approval-floor.ts`, run that copy, extracted to a scratch directory.
+  // A base without one (a consumer's repo: the breaker ships in the package) is
+  // judged by the installed copy. A base that has it but cannot be extracted is a
+  // reading nobody took (null), never a fall back to the branch's rule.
+  let lib = Bun.fileURLToPath(new URL("../lib/approval-floor.ts", import.meta.url));
+  let scratch: string | undefined;
+  // `ls-tree` exits 0 and prints nothing for an absent path, so "the base has no breaker" and
+  // "git failed" are different readings: only the first may take the installed copy.
+  // The gate may be run from a subdirectory: every path below is the repository's, never the cwd's,
+  // so git is pointed at the top of the checkout (a cwd-relative path read "absent" and the branch's rule decided).
+  const top = baseRef === undefined ? undefined : run(["git", "rev-parse", "--show-toplevel"], timeoutMs);
+  if (top !== undefined && (!top.ok || top.out === "")) return null;
+  const inTop = top === undefined ? [] : ["git", "-C", top.out];
+  const held = baseRef === undefined ? undefined : run([...inTop, "ls-tree", "--full-tree", "--name-only", baseRef, "lib/approval-floor.ts"], timeoutMs);
+  if (held !== undefined && !held.ok) return null;
+  if (baseRef !== undefined && held !== undefined && held.out !== "") {
+    const made = run(["mktemp", "-d"], timeoutMs);
+    if (!made.ok || made.out === "") return null;
+    scratch = made.out;
+    const tar = `${scratch}/base.tar`;
+    const extracted =
+      run([...inTop, "archive", "--format=tar", "-o", tar, baseRef, "lib", "scripts/guardrail-rates.ts"], timeoutMs).ok &&
+      run(["tar", "-xf", tar, "-C", scratch], timeoutMs).ok;
+    if (!extracted) {
+      run(["rm", "-rf", scratch], timeoutMs);
+      return null;
+    }
+    lib = `${scratch}/lib/approval-floor.ts`;
+  }
+  // #5111 round 3: the breaker child runs in a neutral directory (the scratch copy, or the temp dir), never the branch checkout: Bun reads a cwd bunfig.toml preload, so a branch could run its own code inside the process that judges it. The checkout is named by --root.
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
-    ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
-  ], Math.max(timeoutMs, 120_000));
+    ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile.startsWith("/") ? guardrailFile : `${process.cwd()}/${guardrailFile}`] : []),
+    "--root", top?.out ?? process.cwd(),
+  ], Math.max(timeoutMs, 120_000), undefined, scratch ?? (process.env.TMPDIR || "/tmp"));
+  if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
   if (!r.ok) return null;
   try {
     const f = JSON.parse(r.out) as { refuse?: unknown; detail?: unknown };
@@ -911,7 +946,7 @@ export function main(argv: string[]): number {
       console.error(
         "UNMEASURED: the breaker was not read (" +
           (baseRead
-            ? "lib/approval-floor.ts failed"
+            ? "the breaker, the base's or the installed lib/approval-floor.ts, could not be run"
             : pj.baseRefName
               ? `the pull request's base \`${pj.baseRefName}\` could not be fetched from ${remote}`
               : "the pull request names no base branch, so no base was fetched") +

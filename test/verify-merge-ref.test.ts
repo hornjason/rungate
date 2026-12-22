@@ -597,13 +597,13 @@ function plantGuardrail(file: string, trends: { revert: string; incident: string
   return file;
 }
 
-function runScript(path: string, ghBin: string, args: string[]) {
+function runScript(path: string, ghBin: string, args: string[], cwd = REPO) {
   // Hermetic by default: the live breaker moves with this repository's history,
   // and a case about the head must not turn red when a rate rises. A case about
   // the breaker passes its own `--guardrail-file`.
   const withReading = args.includes("--guardrail-file") ? args : [...args, "--guardrail-file", CLOSED_READING];
   const r = Bun.spawnSync(["bun", path, ...withReading], {
-    cwd: REPO,
+    cwd,
     env: { ...process.env, PATH: `${ghBin}:${process.env.PATH}` },
     stdout: "pipe",
     stderr: "pipe",
@@ -768,6 +768,13 @@ describe("the script refuses, and the refusal is what each case observed", () =>
       expect(refused.err, "the cap is not mentioned").toContain("one person is the most this project can ask");
       const ok = runScript(SCRIPT, planted("f5-both-one", [approval("jason", plantedHead())]), args(both()));
       expect(ok.code, `a floor of two was enforced with one human approver:\n${ok.err}`).toBe(0);
+    });
+
+    test("a --guardrail-file given relative to the gate's cwd is read from there, though the breaker child runs elsewhere", () => {
+      const file = open();
+      const r = runScript(SCRIPT, planted("f5-relative", []), args("open.json"), dirname(file));
+      expect(r.err).toContain("circuit breaker is OPEN");
+      expect(r.out).toBe("");
     });
 
     test("an approval of an older head does not count", () => {
@@ -1256,17 +1263,64 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     commit('Revert "The third change (#3)" (#4)', 9);
     commit('Revert "The second change (#2)" (#6)', 9);
     g(checkout, ["push", "-q", "origin", "reverted-base"]);
+    // #5111: bases that carry their OWN breaker, a stub that answers one fixed reading and
+    // ignores its input, so a reading can only have come from the copy that was run.
+    // `strict-base` has a clean history (the installed breaker would read CLOSED there);
+    // `lenient-base` holds two reverts (the installed breaker would read OPEN there).
+    const stub = (refuse: boolean, detail: string) => {
+      mkdirSync(join(checkout, "lib"), { recursive: true });
+      mkdirSync(join(checkout, "scripts"), { recursive: true });
+      writeFileSync(
+        join(checkout, "lib", "approval-floor.ts"),
+        `console.log(JSON.stringify({ refuse: ${refuse}, detail: ${JSON.stringify(detail)} }));\n`,
+      );
+      writeFileSync(join(checkout, "scripts", "guardrail-rates.ts"), "// the stub breaker never reads it\n");
+    };
+    for (const [name, from, refuse, detail] of [
+      ["strict-base", "main", true, "THE BASE'S RULE: a person must approve"],
+      ["lenient-base", "reverted-base", false, "THE BASE'S RULE: within the margin"],
+    ] as const) {
+      g(checkout, ["checkout", "-q", "-b", name, from]);
+      stub(refuse, detail);
+      commit(`The base's own breaker (${name})`, 5);
+      g(checkout, ["push", "-q", "origin", name]);
+    }
+    // The breaker child must not run in the branch checkout (Bun would load its bunfig.toml preload): this stub refuses when its cwd holds a `.git`.
+    g(checkout, ["checkout", "-q", "-b", "cwd-base", "main"]);
+    mkdirSync(join(checkout, "lib"), { recursive: true });
+    mkdirSync(join(checkout, "scripts"), { recursive: true });
+    writeFileSync(
+      join(checkout, "lib", "approval-floor.ts"),
+      `import { existsSync } from "node:fs";\nconsole.log(JSON.stringify({ refuse: existsSync(".git"), detail: "THE CHILD RAN IN THE CHECKOUT" }));\n`,
+    );
+    writeFileSync(join(checkout, "scripts", "guardrail-rates.ts"), "// stub\n");
+    commit("The base's cwd-probing breaker", 5);
+    g(checkout, ["push", "-q", "origin", "cwd-base"]);
+    // The REAL breaker as a base's own copy (lib/ and the guardrail script, every import it needs),
+    // marked so a reading shows which copy ran. Over `reverted-base`'s two reverts it must open;
+    // over `main`'s clean history it must stay shut: the extracted tree reads real history.
+    for (const [name, from] of [["real-clean", "main"], ["real-reverted", "reverted-base"]] as const) {
+      g(checkout, ["checkout", "-q", "-b", name, from]);
+      rmSync(join(checkout, "lib"), { recursive: true, force: true });
+      Bun.spawnSync(["cp", "-r", join(REPO, "lib"), join(checkout, "lib")]);
+      mkdirSync(join(checkout, "scripts"), { recursive: true });
+      Bun.spawnSync(["cp", join(REPO, "scripts", "guardrail-rates.ts"), join(checkout, "scripts", "guardrail-rates.ts")]);
+      const floor = join(checkout, "lib", "approval-floor.ts");
+      writeFileSync(floor, readFileSync(floor, "utf-8").replace("the circuit breaker is OPEN", "EXTRACTED BASE COPY: the circuit breaker is OPEN"));
+      commit(`The base's own real breaker (${name})`, 4);
+      g(checkout, ["push", "-q", "origin", name]);
+    }
     g(checkout, ["checkout", "-q", "rg/planted"]);
   });
   afterAll(() => {
     try { rmSync(root, { recursive: true, force: true }); } catch {}
   });
 
-  const asked = (payload: Record<string, unknown>, name: string) => {
+  const asked = (payload: Record<string, unknown>, name: string, cwd = checkout) => {
     const gh = plantGh(join(root, name), { state: "OPEN", headRefName: "rg/planted", headRefOid: head, mergeCommit: null, ...payload });
     const bare = join(root, "hornjason", "rungate.git");
     const r = Bun.spawnSync(["bun", SCRIPT, "--pr", "1", "--remote", bare], {
-      cwd: checkout, env: { ...process.env, PATH: `${gh}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe",
+      cwd, env: { ...process.env, PATH: `${gh}:${process.env.PATH}` }, stdout: "pipe", stderr: "pipe",
     });
     return { code: r.exitCode, out: new TextDecoder().decode(r.stdout).trim(), err: new TextDecoder().decode(r.stderr).trim() };
   };
@@ -1282,6 +1336,74 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     const r = asked({ baseRefName: "reverted-base" }, "base-reverted");
     expect(r.code, r.err).toBe(REFUSE_EXIT);
     expect(r.err).toContain("BREAKER_OPEN");
+    expect(r.out).toBe("");
+  }, 120_000);
+
+  // #5111, CRC-F5: the rule that judges the merge is the base's, whatever tree the gate runs in.
+  test("a base whose breaker is stricter than this tree's refuses: the tree the gate runs in cannot loosen it", () => {
+    const r = asked({ baseRefName: "strict-base" }, "base-strict");
+    expect(r.err).toContain("BREAKER_OPEN: THE BASE'S RULE: a person must approve");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.out).toBe("");
+  }, 120_000);
+
+  test("the breaker child runs outside the branch checkout, so a branch bunfig.toml preload cannot load in it", () => {
+    const r = asked({ baseRefName: "cwd-base" }, "base-cwd");
+    expect(r.err).not.toContain("THE CHILD RAN IN THE CHECKOUT");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe(head);
+  }, 120_000);
+
+  test("run from a subdirectory of the checkout, the base's breaker still decides (the probe is not cwd-relative)", () => {
+    const sub = join(checkout, "lib");
+    mkdirSync(sub, { recursive: true });
+    const r = asked({ baseRefName: "strict-base" }, "base-strict-subdir", sub);
+    expect(r.err).toContain("BREAKER_OPEN: THE BASE'S RULE: a person must approve");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.out).toBe("");
+  }, 120_000);
+
+  test("a base whose breaker is more lenient than this tree's pins: a branch that predates a fix reads main's verdict", () => {
+    // The installed breaker reads OPEN over this base's two reverts (the case above).
+    const r = asked({ baseRefName: "lenient-base" }, "base-lenient");
+    expect(r.err).not.toContain("BREAKER_OPEN");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe(head);
+  }, 120_000);
+
+  test("the base's REAL breaker runs from the extracted tree, over the base's history", () => {
+    const open = asked({ baseRefName: "real-reverted" }, "base-real-reverted");
+    expect(open.err, "the extracted copy was not the one that ran").toContain("EXTRACTED BASE COPY: the circuit breaker is OPEN");
+    expect(open.code, open.err).toBe(REFUSE_EXIT);
+    const shut = asked({ baseRefName: "real-clean" }, "base-real-clean");
+    expect(shut.err).not.toContain("BREAKER_OPEN");
+    expect(shut.code, shut.err).toBe(0);
+    expect(shut.out).toBe(head);
+  }, 120_000);
+
+  test("a base without its own breaker (a consumer's repo) is judged by the installed one", () => {
+    // `reverted-base` carries no lib/approval-floor.ts: the installed copy opens on its two reverts.
+    const held = Bun.spawnSync(["git", "-C", checkout, "cat-file", "-e", "reverted-base:lib/approval-floor.ts"], { stdout: "pipe", stderr: "pipe" });
+    expect(held.exitCode, "the fixture base must hold no breaker of its own").not.toBe(0);
+    const r = asked({ baseRefName: "reverted-base" }, "base-consumer");
+    expect(r.err).toContain("BREAKER_OPEN");
+    expect(r.err).not.toContain("THE BASE'S RULE");
+  }, 120_000);
+
+  test("a base whose breaker cannot be extracted is UNMEASURED and refuses, never the installed rule", () => {
+    // A base with lib/approval-floor.ts but no scripts/guardrail-rates.ts: `git archive` cannot name it.
+    const at = join(root, "hornjason", "rungate.git");
+    const tmp = join(root, "broken-checkout");
+    mkdirSync(tmp, { recursive: true });
+    g(tmp, ["init", "-q", "-b", "broken-base"]);
+    mkdirSync(join(tmp, "lib"), { recursive: true });
+    writeFileSync(join(tmp, "lib", "approval-floor.ts"), "console.log('{\"refuse\":false,\"detail\":\"\"}');\n");
+    g(tmp, ["add", "-A"]);
+    g(tmp, ["commit", "-q", "-m", "broken base"], 3);
+    g(tmp, ["push", "-q", at, "broken-base"]);
+    const r = asked({ baseRefName: "broken-base" }, "base-broken");
+    expect(r.code, r.err).toBe(REFUSE_EXIT);
+    expect(r.err).toContain("UNMEASURED: the breaker was not read");
     expect(r.out).toBe("");
   }, 120_000);
 
