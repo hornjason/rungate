@@ -13,7 +13,7 @@ import { basename } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
-import { acknowledgeCommand, applyAiReviewFlag, auditWriteFlagRefusal, applySetupFlags, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
+import { acknowledgeCommand, applyAiReviewFlag, auditWriteFlagRefusal, applySetupAndBoard, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
 import { parseBotFlag } from "../lib/scaffold/setup-bot";
 import { parseAiReviewFlags, reviewModelPinNote } from "../lib/scaffold/ai-review-step";
 import { tryLoadRungateConfig } from "../lib/config-loader";
@@ -189,10 +189,16 @@ if (isStepIncluded("createCiWorkflows", profile)) {
 }
 
 // ADR-047, #3900, #4066: the flags write to GitHub and the config, so only --fix reaches them (an audit is refused above); UNMEASURED exits 1. The table below only reads.
-const repoSettingFlags = await applySetupFlags(projectPath, args, !fix);
-for (const line of [...repoSettingFlags.lines, ...aiReview.lines]) console.log(line);
-// ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
-const boardExit = boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
+// #5129: the board step runs before the --bot grant, because the grant asks GitHub for a writer on the board `board.id` names and a fresh consumer has none until the board step writes it.
+const repoSettingFlags = await applySetupAndBoard(projectPath, args, !fix, {
+  emit: lines => { for (const line of lines) console.log(line); },
+  // ADR-047, SC-2845: the board, its config keys and the labels, through board-init (the one writer of board.id).
+  boardStep: async () => {
+    for (const line of aiReview.lines) console.log(line);
+    return boardFlags.kind === "on" ? await scaffoldBoardStep(projectPath, boardFlags, !fix) : 0;
+  },
+});
+const boardExit = repoSettingFlags.boardExit;
 // #2051, SC-2749: what the scaffold cannot do, printed last. `minimal` skips createCiWorkflows, which writes the config the Renovate step reads.
 await printOwedSteps(projectPath, setup, isStepIncluded("createCiWorkflows", profile), repoSettingFlags.bot);
 if (!fix) console.log(`\n${REHEARSAL_SENTENCE}`); // #3997: the top notice is lost to a `| tail`

@@ -33,7 +33,8 @@ import {
   boardInit, boardKeyProblem, boardSetupKeys, holdLabelsProblem, describeLeftOff, ensureLabels, ensuredLabelsFor, parseBoardFlags, setupLabelsFor,
   type BoardApi, type LabelApi, type ProjectReading,
 } from "../lib/board-init";
-import { readBoardIdReading } from "../lib/config-readers";
+import { readBoardIdReading, readPipelineAccount } from "../lib/config-readers";
+import { DEFAULT_BOT } from "../lib/scaffold/setup-bot";
 import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
 import { createGitHubClient, createLabel, hasLabel, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
 import { expectedBoardKeys } from "../lib/scaffold/board-keys";
@@ -325,6 +326,16 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   } catch (e) {
     console.error(`board-init: UNMEASURED — the board and its config are whole, but a label could not be made (${(e as Error).message}). Run it again to make the labels.`);
     return REFUSAL_EXIT;
+  }
+  // #5129: a private board made as the owner is unreadable to the lane account until it is a writer. The grant lives in `scaffold --bot` (one writer, lib/scaffold/setup-bot.ts); this names it, and says why it cannot check it.
+  if (r.changed.some(c => c.startsWith("created the project"))) {
+    let lane = DEFAULT_BOT;
+    try {
+      lane = readPipelineAccount(projectRoot) ?? DEFAULT_BOT;
+    } catch (e) {
+      console.log(`board-init: board.pipelineAccount could not be read (${(e as Error).message}), so the lane account below is the default.`);
+    }
+    console.log(`board-init: ${lane} is the lane account and is not yet a writer on this new board. Make it one with \`bunx rungate scaffold . --bot ${lane} --fix\`. GitHub offers no read of a board's writers, so board-init cannot check it.`);
   }
   return 0;
 }

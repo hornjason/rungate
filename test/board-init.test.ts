@@ -1019,3 +1019,50 @@ describe("SC-2845: scaffold --board and --hold-labels make the board, the keys a
     expect(parseBoardFlags(["p", "--setup"], { audit: true })).toEqual({ kind: "off" });
   });
 });
+
+describe("#5129: a write that created the project names the lane account's grant", () => {
+  const runMain = async (config: Record<string, unknown>, projects: ProjectReading[], extra: string[] = []) => {
+    const d = mkdtempSync(join(tmpdir(), "rg-board-init-5129-"));
+    try {
+      mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
+      writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", ...config }));
+      const { api } = memoryBoard(projects, {}, ISSUES);
+      const real = { log: console.log, error: console.error };
+      const out: string[] = [];
+      console.log = (...a: unknown[]) => void out.push(a.join(" "));
+      console.error = (...a: unknown[]) => void out.push(a.join(" "));
+      let code: number;
+      try {
+        code = await boardInitMain(["--repo", REPO, "--project-root", d, "--write", ...extra], d, api, async () => {});
+      } finally {
+        console.log = real.log;
+        console.error = real.error;
+      }
+      expect(code, out.join("\n")).toBe(0);
+      return out;
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  };
+
+  test("a new board: the output ends with the lane login, the grant command, and why board-init cannot check it", async () => {
+    const out = await runMain({ board: { pipelineAccount: "lane-bot" } }, []);
+    const last = out[out.length - 1]!;
+    expect(last).toContain("lane-bot");
+    expect(last).toContain("scaffold . --bot lane-bot --fix");
+    expect(last).toContain("GitHub offers no read of a board's writers");
+  });
+
+  test("with no board.pipelineAccount the lane account is rungate-bot", async () => {
+    const out = await runMain({}, []);
+    expect(out[out.length - 1]).toContain("scaffold . --bot rungate-bot --fix");
+  });
+
+  test("a run that adopts an existing board prints no such line", async () => {
+    const mine = freshProject("MINE", "Our own board");
+    mine.linkedRepositories = [REPO];
+    const out = await runMain({}, [mine], ["--board", "MINE"]);
+    expect(out.join("\n")).not.toContain("--bot");
+    expect(out.join("\n")).not.toContain("lane account");
+  });
+});
