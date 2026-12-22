@@ -131,9 +131,10 @@ import {
   REPO_FILINGS_PER_DAY_RELAXED,
   repoFilingsCap,
   type NetGrowthBasis,
+  LOOP_FILING_REFUSAL,
 } from "../lib/issue-filing-gate";
 import { answerableIds, criteriaNamedBy, NAMES_NONE, specCriteriaIn } from "../lib/board-mirror";
-import { API_BOOLEAN_FLAGS, filingDirectory, UNREADABLE_COMMAND } from "../lib/issue-create-override";
+import { API_BOOLEAN_FLAGS, filingDirectory, loopedCreate, UNREADABLE_COMMAND } from "../lib/issue-create-override";
 import { closedIssueCounts, decomposedBody, PLAN_BOT_LOGIN, PLANNED_ISSUE_FOOTER, SUCCESSOR_ISSUE_MARKER } from "../lib/issue-decomposition";
 import { plannedFrom } from "../lib/consumer-triage";
 import {
@@ -10309,5 +10310,46 @@ describe("#4890: a filing whose origin is a pull request's Follow-ups names a hi
       readExisting: async () => measuredCorpus([]),
     });
     expect(ok.rows[0].overridden, "control: the label still waives a non-runway card").toBe(true);
+  });
+});
+
+describe("#5154: a gh issue create inside a shell loop is refused before it runs", () => {
+  const LOOPS = [
+    `for f in a.md b.md; do gh issue create --title t --body-file "$f"; done`,
+    `for f in a.md b.md; do gh issue create --repo hornjason/rungate --title t --body-file "$f"; done`,
+    `while read f; do gh issue create --title t --body-file "$f"; done < list`,
+    `R=hornjason/rungate; for f in a.md b.md; do gh issue create --repo "$R" --title t --body-file "$f"; done`,
+    `until false; do gh issue create --repo hornjason/rungate --title t --body-file a.md; done`,
+    `bash -c 'for f in a b; do gh issue create --title t --body-file "$f"; done'`,
+    `for f in a b; do bash -c 'gh issue create --title t --body-file a.md'; done`,
+  ];
+  const SINGLE = `gh issue create --title t --body-file a.md`;
+  const TWO = `gh issue create --repo hornjason/rungate --title t --body-file a.md; gh issue create --repo hornjason/rungate --title u --body-file b.md`;
+  const AND = `gh issue create --repo hornjason/rungate --title t --body-file a.md && gh issue create --repo hornjason/rungate --title u --body-file b.md`;
+
+  for (const cmd of LOOPS) {
+    test(`refused with the one-sentence remedy: ${cmd}`, async () => {
+      const r = await filingGate(cmd, { projectRoot: tmpdir() });
+      expect(r.refusal).toBe(LOOP_FILING_REFUSAL);
+      expect(r.rows, "refused before any clause was adjudicated").toEqual([]);
+      expect(LOOP_FILING_REFUSAL).toContain("its own `gh issue create` with a literal `--repo` and its own `--body-file`");
+    });
+  }
+
+  test("CONTROL: one create and two literal creates joined by ; or && read as on main", async () => {
+    expect(filingAttempts(SINGLE)).toHaveLength(1);
+    expect(filingAttempts(TWO)).toHaveLength(2);
+    expect(filingAttempts(AND)).toHaveLength(2);
+    for (const cmd of [SINGLE, TWO, AND]) {
+      expect(loopedCreate(cmd), cmd).toBe(false);
+      const r = await filingGate(cmd, { projectRoot: tmpdir() });
+      expect(r.refusal ?? "", cmd).not.toBe(LOOP_FILING_REFUSAL);
+    }
+  });
+
+  test("CONTROL: a loop that creates no issue, and a create beside a loop, are not refused", () => {
+    expect(loopedCreate(`for f in a b; do echo "$f"; done`)).toBe(false);
+    expect(loopedCreate(`for f in a b; do echo "$f"; done; gh issue create --title t --body-file a.md`)).toBe(false);
+    expect(loopedCreate(`echo 'for f in a; do gh issue create; done'`)).toBe(false);
   });
 });
