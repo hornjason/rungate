@@ -80,8 +80,8 @@
  *
  * `repoRootFrom` realpaths its answer and the claimed path has not been
  * realpathed, so the two can never agree through a symlink. Measured:
- * `/Users/jhorn/Projects/pai-harness` is a symlink to
- * `/Users/jhorn/Projects/rungate`, and the live `project-state.json` is
+ * `/home/user/Projects/old-name` is a symlink to
+ * `/home/user/Projects/repo`, and the live `project-state.json` is
  * written through the former. That spelling **refuses the only real caller
  * there is**, silently, as a security improvement. `AC-3` is that input.
  *

@@ -3459,7 +3459,7 @@ export const AI_REVIEW_FILE_SHAPED_PATHS: readonly string[] = [
  *
  * The one-component anchor below refused a real runner one level deeper, and
  * the entries named no file the runner writes at its root. Two measurements:
- * hornjason/fleetglass run 47948103615 (PR #232) failed attempts 1 to 3 on ten
+ * a consumer repository's run 47948103615 (PR #232) failed attempts 1 to 3 on ten
  * `Runner_*.log` and `Worker_*.log` paths under `pool/slot-3/_diag` to
  * `slot-7/_diag` in `/home/gharunner`; runs 48077821813, 48078037237 and
  * 48078115130 (2026-12-08) each failed attempt 1 on `runner-fg1/.runner_migrated`
@@ -5227,7 +5227,7 @@ export const AI_REVIEW_EXECUTION_STAGE_STEP_NAME =
  * A workflow artifact on a PUBLIC repository is world-readable, and the
  * execution file is the reviewer's full transcript — which is exactly why
  * it answers #1307 and exactly why publishing it must be a deliberate act.
- * `hornjason/pai-harness` is public, and so is every consumer who
+ * This package's own repository is public, and so is every consumer who
  * scaffolded from it without thinking about this.
  *
  * Read the way `AI_REVIEW_REQUIRE_VAR` is read: the literal string `true`
