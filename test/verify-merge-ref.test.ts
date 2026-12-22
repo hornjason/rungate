@@ -1278,6 +1278,17 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
       commit(`The base's own breaker (${name})`, 5);
       g(checkout, ["push", "-q", "origin", name]);
     }
+    // The breaker child must not run in the branch checkout (Bun would load its bunfig.toml preload): this stub refuses when its cwd holds a `.git`.
+    g(checkout, ["checkout", "-q", "-b", "cwd-base", "main"]);
+    mkdirSync(join(checkout, "lib"), { recursive: true });
+    mkdirSync(join(checkout, "scripts"), { recursive: true });
+    writeFileSync(
+      join(checkout, "lib", "approval-floor.ts"),
+      `import { existsSync } from "node:fs";\nconsole.log(JSON.stringify({ refuse: existsSync(".git"), detail: "THE CHILD RAN IN THE CHECKOUT" }));\n`,
+    );
+    writeFileSync(join(checkout, "scripts", "guardrail-rates.ts"), "// stub\n");
+    commit("The base's cwd-probing breaker", 5);
+    g(checkout, ["push", "-q", "origin", "cwd-base"]);
     // The REAL breaker as a base's own copy (lib/ and the guardrail script, every import it needs),
     // marked so a reading shows which copy ran. Over `reverted-base`'s two reverts it must open;
     // over `main`'s clean history it must stay shut: the extracted tree reads real history.
@@ -1327,6 +1338,13 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     expect(r.err).toContain("BREAKER_OPEN: THE BASE'S RULE: a person must approve");
     expect(r.code, r.err).toBe(REFUSE_EXIT);
     expect(r.out).toBe("");
+  }, 120_000);
+
+  test("the breaker child runs outside the branch checkout, so a branch bunfig.toml preload cannot load in it", () => {
+    const r = asked({ baseRefName: "cwd-base" }, "base-cwd");
+    expect(r.err).not.toContain("THE CHILD RAN IN THE CHECKOUT");
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).toBe(head);
   }, 120_000);
 
   test("run from a subdirectory of the checkout, the base's breaker still decides (the probe is not cwd-relative)", () => {

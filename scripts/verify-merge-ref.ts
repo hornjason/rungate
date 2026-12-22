@@ -598,7 +598,7 @@ export function timeoutReading(raw: string | undefined): TimeoutReading {
   return { ok: true, ms };
 }
 
-function run(cmd: string[], timeoutMs: number, stdin?: string): { out: string; ok: boolean; timedOut: boolean } {
+function run(cmd: string[], timeoutMs: number, stdin?: string, cwd?: string): { out: string; ok: boolean; timedOut: boolean } {
   let r: ReturnType<typeof Bun.spawnSync>;
   try {
     r = Bun.spawnSync(cmd, {
@@ -606,6 +606,7 @@ function run(cmd: string[], timeoutMs: number, stdin?: string): { out: string; o
       stderr: "pipe",
       ...(stdin === undefined ? {} : { stdin: new TextEncoder().encode(stdin) }),
       timeout: timeoutMs,
+      ...(cwd === undefined ? {} : { cwd }),
       killSignal: "SIGKILL",
     });
   } catch {
@@ -682,12 +683,13 @@ function breakerFloor(
     }
     lib = `${scratch}/lib/approval-floor.ts`;
   }
+  // #5111 round 3: the breaker child runs in a neutral directory (the scratch copy, or the temp dir), never the branch checkout: Bun reads a cwd bunfig.toml preload, so a branch could run its own code inside the process that judges it. The checkout is named by --root.
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
     ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile] : []),
-    ...(scratch !== undefined ? ["--root", top?.out ?? process.cwd()] : []),
-  ], Math.max(timeoutMs, 120_000));
+    "--root", top?.out ?? process.cwd(),
+  ], Math.max(timeoutMs, 120_000), undefined, scratch ?? (process.env.TMPDIR || "/tmp"));
   if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
   if (!r.ok) return null;
   try {
