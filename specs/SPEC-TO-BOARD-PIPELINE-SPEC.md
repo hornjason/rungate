@@ -826,6 +826,6 @@ edit or drop on that pull request.
       placement: Phase 12
       proved-by: test/setup-steps.test.ts "SC-2858: the upgrade token row — OWED while rungate-upgrade.yml would push nothing"
       fingerprint: 5ef7c229
-- [ ] SC-2859: The next two rungate releases reach fleetglass's and asaCommandCenter's pins through `rungate upgrade` (SC-2855), with 0 bump issues filed by hand in that stretch; a stretch with no release reads UNMEASURED, never a pass (ADR-050; ADR-046) (behavioral)
+- [ ] SC-2859: The next two rungate releases after 2026-12-21T10:25Z reach fleetglass's and asaCommandCenter's pins through `rungate upgrade` (SC-2855), with 0 bump issues filed by hand in that stretch; a stretch with no release reads UNMEASURED, never a pass (ADR-050; ADR-046) (behavioral)
       needs: run
       placement: Phase 12
