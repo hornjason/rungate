@@ -82,3 +82,38 @@ describe("#5144: process substitutions that hold a pipe", () => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
 });
+
+/**
+ * #5162: a line that names no gh and no close reads `none`, whether or not echo or printf text reaches a shell on it.
+ * The refusal for built text that is run (#4716) is about a close the text could spell; no close word, no gh, no expansion
+ * on the line leaves nothing for it to spell. Each line below closes nothing.
+ */
+describe("#5162: built text run by a shell, on a line with no gh and no close", () => {
+  const NONE = [
+    "echo 'grep -c x f' | bash",
+    "printf 'ls\\n' | bash -s",
+    `echo 'grep -c x f' | ssh nuc01 "bash -s"`,
+    "bash -c 'bash x.sh > out 2>&1; echo done >> out'",
+    `nohup bash -c 'bash x.sh > out 2>&1; echo "EXIT $?" >> out' >/dev/null 2>&1 &`,
+    "bash -c 'bash x.sh > out 2>&1'",
+    "bash x.sh > out; echo ok",
+  ];
+  test.each(NONE.map(c => [c]))("%s reads none", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("none");
+  });
+
+  // Built text that spells a close, or could (a name, an expansion, a gh), and is run stays refused (#4716).
+  const REFUSED = [
+    "echo '@CLOSE@ 5 -R a/b' | bash",
+    "printf '@CLOSE@ 5 -R a/b' | bash -s",
+    `echo '@CLOSE@ 5 -R a/b' | ssh nuc01 "bash -s"`,
+    "echo '@CLOSE@ 5 -R a/b' | sh; echo done",
+    "echo \"$CMD\" | bash",
+    "echo 'gh issue view 5' | bash",
+    "printf 'gh issue %s 5' $V | bash",
+    "echo \"gh issue `echo clo`se 5\" | bash",
+  ].map(c => c.replaceAll("@CLOSE@", CLOSE));
+  test.each(REFUSED.map(c => [c]))("%s is refused", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("ambiguous");
+  });
+});

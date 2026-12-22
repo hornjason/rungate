@@ -3278,7 +3278,10 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
   // A close built as text and run holds no close to detect (#4716).
-  if (runsBuiltText(command)) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
+  // #5162: text built on a line that names no gh, no close word (read with its quotes removed, as the shell will) and no expansion or glob (bar `$?`) cannot spell a close: it closes nothing, run or not.
+  const runs = runsBuiltText(command);
+  if (runs && !/gh|clos|[`$*?\[{]/i.test(command.replace(/["'\\]|\$\?/g, ""))) return { kind: "none" };
+  if (runs) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
   // — flag first, number last, which gh accepts — matched nothing, returned
