@@ -10373,4 +10373,13 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
     expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' "$f"; done`)).toBe(false);
     expect(loopedCreate(`for f in a b; do eval 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
   });
+
+  test("round 2: a command runner's -c is read, a shell named after the flag is not, a heredoc outside the loop stays single", () => {
+    expect(loopedCreate(`for f in a b; do flock /tmp/l -c "gh issue create --title t --body-file a.md"; done`)).toBe(true);
+    expect(loopedCreate(`for f in a b; do su -c "gh issue create --title t --body-file a.md"; done`)).toBe(true);
+    expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' sh; done`)).toBe(false);
+    // CONTROL: a looped shell that runs a script file or -c does not feed the later heredoc
+    expect(loopedCreate(`for f in a; do bash -c true; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+    expect(loopedCreate(`for f in a; do bash scripts/check.sh "$f"; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+  });
 });

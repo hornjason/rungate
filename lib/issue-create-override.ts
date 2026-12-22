@@ -311,6 +311,36 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
   return { commands, looped, malformed: malformed(script) };
 }
 
+/** Programs whose `-c` runs a command line without being a shell by name. */
+const COMMAND_RUNNERS = new Set(["su", "runuser", "script", "flock", "sudo", "env", "timeout", "nice", "nohup", "setsid", "time", "doas", "chroot"]);
+
+/**
+ * The command lines this clause hands to a shell: the word after a `-c` that
+ * follows a shell or a command runner, and everything after `eval`. A `-c`
+ * after anything else (`grep -c`, `wc -c`, `cut -c`) is a count or a width,
+ * and a shell named only AFTER the flag is its argument, not its program
+ * (round 2 of #5161).
+ */
+function loopedInner(c: string[]): string[] {
+  const out: string[] = [];
+  for (let i = 0; i < c.length; i++) {
+    if (basename(c[i]) === "eval") {
+      if (i + 1 < c.length) out.push(c.slice(i + 1).join(" "));
+      break;
+    }
+    if (/^-[A-Za-z]*c$/.test(c[i]) && i + 1 < c.length && c.slice(0, i).some(w => isShellWord(w) || COMMAND_RUNNERS.has(basename(w)))) {
+      out.push(c[i + 1]);
+    }
+  }
+  return out;
+}
+
+/** A shell that reads its program from stdin: no `-c`, no script operand. */
+const readsStdin = (c: string[]): boolean => {
+  const at = c.findIndex(isShellWord);
+  return at >= 0 && c.slice(at + 1).every(w => w.startsWith("-") && !/^-[A-Za-z]*c$/.test(w));
+};
+
 /**
  * Whether this command runs a `gh issue create` (or an issue-creating
  * `gh api`) inside a shell loop (#5154).
@@ -325,7 +355,7 @@ export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean
   // A heredoc or herestring program runs once per iteration of a loop that
   // holds a shell handing it one, so it inherits that loop (round 1 of #5161).
   const main = parsedCommands(cmd);
-  const feedsShell = main.commands.some((c, i) => main.looped[i] && c.some(isShellWord));
+  const feedsShell = main.commands.some((c, i) => main.looped[i] && readsStdin(c));
   for (const text of [cmd, ...interpreterPrograms(cmd).map(p => p.program)]) {
     const read = text === cmd ? main : parsedCommands(text);
     for (let i = 0; i < read.commands.length; i++) {
@@ -333,10 +363,7 @@ export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean
       const loop = inherited || read.looped[i] || (text !== cmd && feedsShell);
       if (loop && createsIssue(c)) return true;
       if (depth >= 4) continue;
-      // `-c` is a command line only to a shell or `eval`: `grep -c "gh issue
-      // create"` in a loop is a count, not a filing (round 1 of #5161).
-      if (!c.some(isShellWord) && !c.some(t => basename(t) === "eval")) continue;
-      for (const inner of commandArguments(c)) if (loopedCreate(inner, depth + 1, loop)) return true;
+      for (const inner of loopedInner(c)) if (loopedCreate(inner, depth + 1, loop)) return true;
     }
   }
   return false;
