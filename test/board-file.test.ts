@@ -230,6 +230,13 @@ describe("#5128: a filing is placed in the phase of the criterion it names, neve
     expect(() => specPhasesOf("# Spec\n\n- [ ] SC-1: one\n")).toThrow("UNMEASURED");
   });
 
+  test("specPhasesOf refuses an unrecognised placement value and a criterion placed twice", () => {
+    const typo = ["# Spec", "", "- [ ] SC-1: one", "      placement: Phase 1", "- [ ] SC-2: two", "      placement: Phsae 2", ""].join("\n");
+    expect(() => specPhasesOf(typo)).toThrow("Phsae 2");
+    const twice = ["# Spec", "", "- [ ] SC-1: one", "      placement: Phase 1", "      placement: Phase 2", ""].join("\n");
+    expect(() => specPhasesOf(twice)).toThrow();
+  });
+
   test("main reads the spec the config names and an absent file refuses with nothing written", async () => {
     const root = mkdtempSync(join(tmpdir(), "board-file-spec-"));
     try {

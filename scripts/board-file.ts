@@ -189,6 +189,8 @@ type PlaceInput = {
 export function specPhasesOf(content: string): { ids: string[]; phases: Map<string, number> } {
   const reading = placementReading(content);
   if (reading.reading === "UNMEASURED") throw new Error(`the spec's placement reads UNMEASURED: ${reading.unmeasuredReasons.join("; ")}`);
+  if (reading.unrecognised.length > 0) throw new Error(`the spec places criteria in a value that is neither a phase nor a known non-phase placement: ${reading.unrecognised.join(', ')}`);
+  if (reading.doubled.length > 0) throw new Error(`the spec places a criterion more than once: ${reading.doubled.map(d => d.id).join(', ')}`);
   const phases = new Map<string, number>();
   for (const [id, placement] of placementsById(content)) {
     const m = placement.match(PHASE_VALUE);
