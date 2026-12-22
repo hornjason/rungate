@@ -1074,6 +1074,12 @@ function againMode(args: Extract<Args, { mode: "reply" }>, threads: AnsweredThre
     return refuse(`reply posted, but thread ${args.thread} owes a reply on the re-read`);
   }
   console.log(`ai-review-reply: replied again on ${args.thread}; the re-read shows the reply and the thread owes none.`);
+  // #5137: this path never resolves, so say that the thread is still open and what closes it. The states are read from the
+  // re-read; a read that fails or a thread already resolved prints nothing more.
+  const reopened = findingThreadStates(reread.threads, citedText);
+  if (reopened.status !== "UNMEASURED" && reopened.entries.find(e => e.thread.id === args.thread)?.state === "resolve") {
+    console.log(`ai-review-reply: thread ${args.thread} is answered and still open; resolve it with:\n${resolveCommand(args, args.thread)}`);
+  }
   return 0;
 }
 
