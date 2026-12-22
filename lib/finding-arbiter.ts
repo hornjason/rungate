@@ -420,7 +420,18 @@ function sectionSpan(body: string, id: string): { from: number; end: number } | 
 function changedFilesOf(finding: Finding): string[] {
   const span = sectionSpan(finding.body, "files");
   if (!span) return [];
-  return [...new Set(pathsIn(finding.body.slice(span.from, span.end)))];
+  const paths = new Set<string>();
+  // Skip the heading line itself; every list or table line must name a path.
+  for (const line of finding.body.slice(span.from, span.end).split("\n").slice(1)) {
+    if (!/^\s*(?:[-*+]|\d+[.)]|\|)\s*\S/.test(line)) continue;
+    const found = pathsIn(line);
+    // A directory (`lib/`), a glob, a bare filename or an extension `pathsIn`
+    // does not know: the section is only partly readable, and a partly read
+    // section would call two cards disjoint that are not.
+    if (found.length === 0) return [];
+    for (const p of found) paths.add(p.replace(/^\.\//, ""));
+  }
+  return [...paths];
 }
 
 /**

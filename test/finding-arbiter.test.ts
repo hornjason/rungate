@@ -256,6 +256,27 @@ describe("AR-1b: a shared repository-wide number or symbol name is not one findi
     expect(overlap.duplicate).toBe(true);
   });
 
+  test("a Files section with a directory or glob entry is only partly readable: today's keying", () => {
+    for (const entry of ["lib/", "test/*.test.ts", "finding-arbiter.ts", "scripts/run.py"]) {
+      const partial: Finding = {
+        ...master,
+        body: master.body.replace(
+          "- `test/other-territory-master.test.ts`",
+          `- \`test/other-territory-master.test.ts\`\n- \`${entry}\``,
+        ),
+      };
+      expect(partial.body).toContain(`\`${entry}\``);
+      const overlap = duplicateOverlap(partial, folded);
+      expect(overlap.keys, entry).toContain("sym:CONFIG_ROWS");
+      expect(overlap.duplicate, entry).toBe(true);
+    }
+  });
+
+  test("a leading ./ does not make one file two", () => {
+    const dotted = card("new", ["./test/folded-customer-lines.test.ts"], "Folded lines are 12 rows.", "CONFIG_ROWS");
+    expect(duplicateOverlap(dotted, folded).duplicate).toBe(true);
+  });
+
   test("containment reads the same filtered keys, so a disjoint pair cannot ride the second arm", () => {
     const names = ["alphaFixture", "betaFixture", "gammaFixture", "deltaFixture"];
     const body = (file: string) =>
