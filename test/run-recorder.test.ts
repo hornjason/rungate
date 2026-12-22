@@ -159,6 +159,13 @@ describe("the window start, read from git", () => {
     expect(at).toEqual({ sha: fx.first, time: new Date("2026-12-01T10:00:00Z") });
   });
 
+  test("a later edit of the same spec that leaves the line alone does not move the window", () => {
+    const fx = fixture(specWith(["reading: true"]));
+    edit(fx.work, specWith(["reading: true"]).replace("an unrelated criterion", "an unrelated criterion, reworded"), "reword RR-2", "2026-12-06T10:00:00Z");
+    const at = readSettingCommit(fx.work, SPEC, "RR-1", "HEAD");
+    expect("sha" in at && at.sha).toBe(fx.first);
+  });
+
   test("any change to the line's text moves it to the commit that changed it", () => {
     const fx = fixture(specWith(["reading: true"]));
     const changed = edit(fx.work, specWith(["reading: true --quiet"]), "edit the command", "2026-12-10T10:00:00Z");
