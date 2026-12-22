@@ -59,7 +59,7 @@ What this ADR leaves to the implementation pull requests, where code and tests a
 Quoted from their spec lines exactly, both in `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` under "Layer 1 — before the PR", `needs: run`, `placement: Phase 4`. This ADR adds none.
 
 - CRC-A1: The agent is given something runnable and must show the output, not assert completion.
-- CRC-A2: A fresh-context subagent reviews the diff before the PR opens.
+- CRC-A2: A fresh-context subagent reviews the diff before the PR opens. caveats: observed over ONE window (36 merged pull requests, 2026-12-16T06:04:02Z to 23:22:39Z), after closing-references began refusing a body with no section (ADR-053), so a streak of 20 measures bodies that must carry the section, not agents choosing to; every section is text its author wrote, so the reading cannot show the review ran or that the reviewer was a fresh agent
 
 ## Decomposition
 
