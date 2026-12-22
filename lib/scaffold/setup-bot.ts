@@ -120,7 +120,7 @@ function refusal(what: string, err: unknown): string {
   return `${what}: ${status ? `GitHub refused (HTTP ${status})` : "could not write"}${said ? ` — ${said}` : ""}`;
 }
 
-type Access = (slug: string, login: string) => Reading<string>;
+export type Access = (slug: string, login: string) => Reading<string>;
 
 async function repoHalf(slug: string, login: string, access: Access, writer: BotWriter): Promise<BotOutcome> {
   const unmeasured = (detail: string): BotOutcome => ({ key: "bot-repo", status: "UNMEASURED", detail });
