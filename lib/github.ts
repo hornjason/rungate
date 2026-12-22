@@ -582,8 +582,8 @@ export interface OpenIssue {
 /**
  * Issue authors whose text may be used to suppress something.
  *
- * `hornjason/pai-harness` is a PUBLIC repository, so **anyone on the internet
- * can open an issue**, and `lib/issue-filing-gate.ts` deduplicates proposed
+ * A public repository is one **anyone on the internet
+ * can open an issue** in, and `lib/issue-filing-gate.ts` deduplicates proposed
  * filings against the open-issue corpus. Without this filter that is a
  * remote, unauthenticated path to switching off our own quality mechanism:
  * open an issue stuffed with the right symbols, files and readings, and every

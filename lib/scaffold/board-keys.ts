@@ -6,7 +6,7 @@
  * with either unset it places no milestones when an ADR is accepted. A
  * consumer that opted a spec in with `board: { scope: active, prefix: X }`
  * still had both keys unset after `scaffold --fix` and `board-init --write`,
- * and nothing said they were owed (hornjason/fleetglass, 2026-12-05).
+ * and nothing said they were owed (a consumer repository, 2026-12-05).
  *
  * The spec's own frontmatter already says both answers when exactly one spec is
  * `scope: active`: its path, and its `prefix`. So scaffold writes them, into a

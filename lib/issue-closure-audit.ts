@@ -93,7 +93,7 @@ export const CROSS_REFERENCE_FIELD = "crossReferences";
  * The date this control went live. Issues closed before it are not findings.
  *
  * **This is a ratchet, and the number it banks was measured.** Run read-only
- * against `hornjason/pai-harness` on 2026-10-13 with no epoch, the audit
+ * against a real repository on 2026-10-13 with no epoch, the audit
  * reported **19 of the last 100 closed issues**. Spot-checking #344, #343,
  * #152, #274 and #141 found no merge commit, no closing PR and no
  * `## Completion Report` comment on any of them — so they are true positives,

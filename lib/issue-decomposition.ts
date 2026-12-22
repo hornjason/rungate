@@ -1463,7 +1463,7 @@ export function hasPlanTable(text: string): boolean {
  * The header of a table that is shaped like a plan but that the parser does
  * not read, or `null` (#3813). A document with such a table skips both
  * merge-audit plan checks and is placed as "no plan", which is how
- * hornjason/fleetglass#2 and #4 merged an ADR whose rows were never placed.
+ * two consumer ADRs merged with rows that were never placed.
  * The claim (#3827): any Markdown table under a Decomposition heading, in any
  * heading style, a level-1 heading only when it is the bare word (a longer one is a title, #4985), is read by {@link parseDecompositionPlan} or refused here.
  * A non-bare level-1 title that opens on the word is a section only to the next ATX or
