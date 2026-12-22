@@ -22,8 +22,8 @@
  * restricts merge queues to organization-owned repositories, and private org
  * repos additionally need Enterprise Cloud. Measured the same day:
  *
- *     gh api repos/hornjason/pai-harness -q .owner.type   -> "User"
- *     POST /repos/hornjason/pai-harness/rulesets, merge_queue rule
+ *     gh api repos/<owner>/<repo> -q .owner.type   -> "User"
+ *     POST /repos/<owner>/<repo>/rulesets, merge_queue rule
  *       -> 422 Validation Failed, "Invalid rule 'merge_queue': "
  *
  * The identical ruleset without that one rule is accepted, so the 422 is

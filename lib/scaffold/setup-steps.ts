@@ -4,7 +4,7 @@
  *
  * {@link SETUP_STEPS} is the only place a setup step is declared (ADR-047
  * decision 7). The report, the closing line and the test that every step of
- * agent-workbench #622's list 1-12 appears are all derived from it: a step added
+ * the numbered setup list, steps 1-12, appears are all derived from it: a step added
  * in prose and not in the table is the failure this exists to end.
  *
  * Three things a reader must not confuse:
@@ -962,7 +962,7 @@ async function applyBotFlag(
 ): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const flag = parseBotFlag(args, audit);
   // One resolution of the login (every round of review found another place that chose it): the value --bot names,
-  // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default, rungate-bot.
+  // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default.
   const named = args.includes("--bot") || args.some(a => a.startsWith("--bot="));
   let configured: string | null = null;
   let configProblem: string | undefined;

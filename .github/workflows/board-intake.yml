@@ -1,4 +1,4 @@
-# generated-sha: 371ee02754c99f62
+# generated-sha: ea727924f71287b7
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Every new issue and pull request goes on the board, and a pull request
@@ -172,7 +172,7 @@ jobs:
           echo "itemId=${item}" >> "${GITHUB_OUTPUT}"
           echo "projectId=${project}" >> "${GITHUB_OUTPUT}"
       # The run marker for the add (#4870): the add is signed by the board
-      # credential (rungate-bot), which the hand-edit reading counts as a hand
+      # credential (the pipeline login), which the hand-edit reading counts as a hand
       # edit unless a marker from this run, signed by the workflow's own token,
       # accounts for it. Issues only: the reading reads issues.
       - name: Leave the run marker for the add

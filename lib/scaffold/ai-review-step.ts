@@ -175,7 +175,7 @@ export const AI_REVIEW_AMBIENT_ADC = "adc";
  * The secret this job used to authenticate with, named so a consumer sitting
  * on it is not silently downgraded.
  *
- * pai-harness holds this secret today. agentgrit's generated workflow reads
+ * This repository holds this secret today. A scaffolded consumer workflow reads
  * it and the secret does not exist there. Both repositories' AI review would
  * change behaviour under this commit, and a review that quietly stops running
  * is the exact defect #630 and #631 exist against — so the state is named.
@@ -1650,7 +1650,7 @@ export const AI_REVIEW_DEFAULT_REGION = "global";
  * They are consumer identity. `SC-A1` refuses a consumer's name in the
  * harness and it is right to: a provider path names a GCP project number, a
  * pool and a provider, all of which belong to whoever owns the repository.
- * pai-harness's own values go in pai-harness's own
+ * This repository's own values go in its own
  * `.claude/rungate/config.json`, and `test/ai-review-wif.test.ts` greps
  * `lib/`, `gates/` and `scripts/` to keep them out of here.
  *
@@ -2366,7 +2366,7 @@ export const AI_REVIEW_CARRY_STEP_NAME =
  * push, and the population rule (CRC-N7) and the answer rule (CRC-B8) decided
  * from that read. An author pushes a fix and then replies, so the replies to
  * round N landed after round N+1 had read the threads, and that round refused
- * replies that were there (DDB #2511 run 46296678708; rungate #3022, #3026,
+ * replies that were there (rungate #3022, #3026,
  * #3072).
  *
  * ## Only the replies move
@@ -3459,7 +3459,7 @@ export const AI_REVIEW_FILE_SHAPED_PATHS: readonly string[] = [
  *
  * The one-component anchor below refused a real runner one level deeper, and
  * the entries named no file the runner writes at its root. Two measurements:
- * hornjason/fleetglass run 47948103615 (PR #232) failed attempts 1 to 3 on ten
+ * a consumer repository's run 47948103615 (PR #232) failed attempts 1 to 3 on ten
  * `Runner_*.log` and `Worker_*.log` paths under `pool/slot-3/_diag` to
  * `slot-7/_diag` in `/home/gharunner`; runs 48077821813, 48078037237 and
  * 48078115130 (2026-12-08) each failed attempt 1 on `runner-fg1/.runner_migrated`
@@ -5227,7 +5227,7 @@ export const AI_REVIEW_EXECUTION_STAGE_STEP_NAME =
  * A workflow artifact on a PUBLIC repository is world-readable, and the
  * execution file is the reviewer's full transcript — which is exactly why
  * it answers #1307 and exactly why publishing it must be a deliberate act.
- * `hornjason/pai-harness` is public, and so is every consumer who
+ * This package's own repository is public, and so is every consumer who
  * scaffolded from it without thinking about this.
  *
  * Read the way `AI_REVIEW_REQUIRE_VAR` is read: the literal string `true`

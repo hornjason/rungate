@@ -1221,7 +1221,7 @@ export async function readNetGrowth(
  * Every `gh issue create` runs this gate in a fresh process with the session's
  * own token, outside the fleet's call ledger, and a burst of filings used to
  * repeat the same reads against an almost unchanged tracker. Measured on
- * hornjason/rungate 2026-12-05: a filing that names files costs one corpus
+ * a live tracker 2026-12-05: a filing that names files costs one corpus
  * read, two net-growth pages, one `listComments` per open issue that has
  * comments (22 of 23 open issues), and one PR lookup.
  */
@@ -1595,7 +1595,7 @@ export interface RunReading {
  * **A session outside a checkout is its own run (#4756).** Every lane
  * coordinator launches from a directory that is not a checkout, so the one
  * shared bucket made one lane's filings spend every other lane's per-run
- * cap: coord-ddb-91 was refused a release card at 24 of 24 that it had not
+ * cap: one lane was refused a release card at 24 of 24 that it had not
  * spent. The bucket is now keyed by the session, `NON_CHECKOUT:<session id>`,
  * read from `LEDGER_SESSION_ENV`. The filer still cannot mint allowance by
  * choosing a DIRECTORY, but this DOES partly reverse FG-160 for a filer that
@@ -3003,7 +3003,7 @@ export function declaredExemption(text: string): CommentExemption | null {
 }
 
 /**
- * Runway cards (#4890; the rungate twin of fleetglass #1929, whose classifier at fleetglass PR #1936's 33798d88 this copies,
+ * Runway cards (#4890; the twin of a classifier kept elsewhere, which this copies,
  * so a card its prep refuses is a card this gate refuses). The lane goals' rule: a runway card comes from a goal step or a
  * consumer's milestone, never from a merged pull request's `## Follow-ups`, and under #4815 only a high finding becomes a
  * card. In one consumer repository's week to 2026-12-19, 21 of its 108 closes were runway cards (that repository's #3116, goal-3.2 count).
@@ -3169,7 +3169,7 @@ const DAY_MS = 86_400_000;
  * Is the cited comment the repository owner's record of the quoted ask? (#3881)
  *
  * **Owner-only (Jason, 2026-12-06, PR #3882).** The pipeline account,
- * `rungate-bot`, is the login every fleet agent posts as, so trusting it lets
+ * the configured bot login, is the login every agent posts as, so trusting it lets
  * the agents the cap constrains write their own waiver. Only a comment whose
  * author is the owner of the repository the filing goes to counts, and the
  * owner in the URL has to be that same owner. A filer with no resolvable owner
@@ -3860,8 +3860,8 @@ const asGhWould = (values: string[]): string => values.at(-1) ?? "";
  * `openFindings` — so for three spellings `gh` files perfectly well against,
  * the corpus read came back `null`, the dedupe never ran, and the filing was
  * ALLOWED as UNMEASURED. Measured against this tracker: `gh issue list --repo`
- * returned the same first issue for `hornjason/pai-harness`,
- * `https://github.com/hornjason/pai-harness` and `github.com/hornjason/pai-harness`,
+ * returned the same first issue for `owner/repo`,
+ * `https://github.com/owner/repo` and `github.com/owner/repo`,
  * while `parseOwnerRepo` threw `Invalid repo format` for the last two.
  *
  * `githubSlugFromRemoteUrl` already parses every host-bearing form — it is
