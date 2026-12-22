@@ -3275,7 +3275,7 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 }
 
 /** A program that decodes, rewrites or interprets text: text built on a line that holds one can turn into anything at run time. */
-const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox)\b/;
+const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox|paste|cut|base32|basenc|dd|fold|head|tail|nl|column|expand|unexpand|fmt|join)\b/;
 
 /**
  * #5162: text built on this line is inert, so it closes nothing whether or not a shell runs it. The text is one literal print
@@ -3285,7 +3285,7 @@ const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*
  */
 function inertBuiltText(command: string): boolean {
   const flat = command.replace(/["']/g, "");
-  if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat)) return false;
+  if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat) || /(^|[\s;&|(])\.\s/.test(flat)) return false;
   if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
 }
