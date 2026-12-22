@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/5147-nuc-w511",
+      "paths": [
+        "lib/fallow-availability.ts",
+        "lib/filing-compliance.ts",
+        "lib/fleet-view.ts",
+        "lib/github.ts",
+        "lib/issue-closure-audit.ts",
+        "lib/issue-decomposition.ts",
+        "lib/live-issues.ts",
+        "lib/report-provenance.ts",
+        "lib/scaffold/board-keys.ts",
+        "test/published-comments-no-fleet.test.ts"
+      ],
+      "issue": 5147
+    }
+  ]
+}

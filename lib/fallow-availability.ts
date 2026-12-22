@@ -125,7 +125,7 @@ export function fallowRunFailed(detail: string): FallowUnavailable {
  * is the two disagreeing. `lib/conformity.ts` spawned with `timeout: 30_000`
  * inside a `test()` that passed no timeout at all — so bun killed the body at
  * its 5000ms default and the 30s was unreachable, a budget nothing could
- * spend. Measured on `hornjason/agentgrit` PR #310: FALLOW-1 died at 5010ms
+ * spend. Measured on a consumer repository's pull request: FALLOW-1 died at 5010ms
  * on a commit that changed two markdown files, four times in one day.
  *
  * A second literal anywhere is the whole bug returning, so
