@@ -373,9 +373,19 @@ function quantitiesIn(body: string): string[] {
  * end the section.
  */
 function withoutProof(body: string): string {
-  const proof = ISSUE_SECTIONS.find(s => s.id === "proof");
-  const at = proof ? headingOccurrencesOf(body, headingFor(proof))[0] : undefined;
-  if (at === undefined) return body;
+  const span = sectionSpan(body, "proof");
+  return span ? body.slice(0, span.from) + body.slice(span.end) : body;
+}
+
+/**
+ * Where the section `id` (an `ISSUE_SECTIONS` id) sits in `body`, as character
+ * offsets: from its heading to the next heading of the same or a higher level,
+ * or to the end. `null` when the body has no such heading. Fence-aware.
+ */
+function sectionSpan(body: string, id: string): { from: number; end: number } | null {
+  const section = ISSUE_SECTIONS.find(s => s.id === id);
+  const at = section ? headingOccurrencesOf(body, headingFor(section))[0] : undefined;
+  if (at === undefined) return null;
   const lines = body.split("\n");
   const { roles } = readFences(lines);
   let offset = 0;
@@ -396,7 +406,35 @@ function withoutProof(body: string): string {
     }
     offset += line.length + 1;
   }
-  return body.slice(0, at) + body.slice(end);
+  return { from: at, end };
+}
+
+/**
+ * The repository paths a card's `## Files this will change` section names, or
+ * `[]` when the card has no such section or it names no path (#5136).
+ *
+ * Empty means "cannot be read", and every caller treats it as today's keying,
+ * never as "disjoint": a card whose Files section cannot be read is not
+ * evidence that it shares nothing with anybody.
+ */
+function changedFilesOf(finding: Finding): string[] {
+  const span = sectionSpan(finding.body, "files");
+  if (!span) return [];
+  return [...new Set(pathsIn(finding.body.slice(span.from, span.end)))];
+}
+
+/**
+ * Do these two cards each name the files they change, and name none in
+ * common? Then a `qty:` or `sym:` key they share is not evidence of one
+ * finding (#5136): a number that describes the whole repository (a scan's file
+ * total, a guard's entry total) is quoted by every card in a series, and a
+ * constant name may be declared once per suite file.
+ */
+function disjointFiles(a: Finding, b: Finding): boolean {
+  const left = new Set(changedFilesOf(a));
+  const right = changedFilesOf(b);
+  if (left.size === 0 || right.length === 0) return false;
+  return !right.some(p => left.has(p));
 }
 
 /**
@@ -531,7 +569,10 @@ export function symptomHash(finding: Finding): string {
  */
 export function sharedKeys(a: Finding, b: Finding): string[] {
   const left = new Set([...symptomKeys(a), ...quantityKeys(a)]);
-  return [...symptomKeys(b), ...quantityKeys(b)].filter(k => left.has(k)).sort();
+  const shared = [...symptomKeys(b), ...quantityKeys(b)].filter(k => left.has(k)).sort();
+  // Two cards whose Files sections share no path drop their shared readings
+  // and symbol names (#5136); a shared `file:` key stays.
+  return disjointFiles(a, b) ? shared.filter(k => k.startsWith("file:")) : shared;
 }
 
 /**
@@ -818,15 +859,20 @@ export function duplicateOverlap(a: Finding, b: Finding): { duplicate: boolean; 
  * (`.claude/rules/checks-must-be-able-to-fail.md`, fourth shape).
  */
 export function containmentOf(a: Finding, b: Finding): number {
-  const left = new Set(symptomKeys(a));
+  // Disjoint Files sections (#5136): a symbol name is not evidence of one
+  // finding, so it leaves both sides of the ratio, as it leaves `sharedKeys`.
+  const identity = (f: Finding) =>
+    disjointFiles(a, b) ? symptomKeys(f).filter(k => !k.startsWith("sym:")) : symptomKeys(f);
+  const left = new Set(identity(a));
   const sizeA = left.size;
-  const sizeB = symptomKeys(b).length;
+  const keysB = identity(b);
+  const sizeB = keysB.length;
   if (Math.min(sizeA, sizeB) < DUPLICATE_CONTAINMENT_MIN_KEYS) return 0;
   // Identity keys ONLY, on both sides of the ratio (#1536). A reading in the
   // denominator makes the ratio move when a finding re-states a number, and
   // that is what cost #1175/#1177 when the qualifier was tried inside
   // `symptomKeys` — see that function's header.
-  const shared = symptomKeys(b).filter(k => left.has(k)).length;
+  const shared = keysB.filter(k => left.has(k)).length;
   return Math.max(shared / sizeA, shared / sizeB);
 }
 
