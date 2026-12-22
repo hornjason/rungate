@@ -192,7 +192,7 @@ function hasContent(body: string, heading: string): boolean {
     const rest = body.slice(at).split("\n").slice(1);
     for (const line of rest) {
       if (/^#{1,6}\s+\S/.test(line)) break; // the next section, with nothing between
-      if (line.trim() !== "") return true;
+      if (line.trim() !== "" && !/^<!--.*-->$/.test(line.trim())) return true; // a one-line HTML comment is a prompt, not text
     }
   }
   return false;

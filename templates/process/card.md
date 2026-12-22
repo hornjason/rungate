@@ -13,12 +13,12 @@ Replace <token> with the one that is true: `out-of-pr-diff` (the subject is outs
 
 ## What must become true
 
-<One or two sentences: what is true when this card is done, that is not true today.>
+<!-- One or two sentences: what is true when this card is done, that is not true today. -->
 
 ## Files this will change
 
-- `<path/to/file>`: <what changes in it>
+<!-- one bullet per file: `path/to/file`: what changes in it -->
 
 ## How we will know
 
-<The test or command that shows it, and what it prints when the card is done.>
+<!-- The test or command that shows it, and what it prints when the card is done. -->

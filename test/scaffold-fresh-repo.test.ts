@@ -253,7 +253,7 @@ describe("a fresh scaffold writes a card template its own filing gate admits (#5
     let out = body;
     if (parts.claim) out = out.replace("Claim <N>", "Claim 1");
     if (parts.token) out = out.replace("Cannot be a comment: <token>", "Cannot be a comment: out-of-pr-diff");
-    if (parts.sections) out = out.replace("`<path/to/file>`: <what changes in it>", "`lib/retry.ts`: reset the budget").replace(/^<(?!path)[^\n]*>$/gm, "one line");
+    if (parts.sections) out = out.replace(/^<!--.*-->$/gm, "one line");
     return out;
   }
 
@@ -289,6 +289,12 @@ describe("a fresh scaffold writes a card template its own filing gate admits (#5
     const body = bodyOf(template);
     expect((await verdict(root, fill(body, { token: true, sections: true }), claims)).refusal).toBe("NO_CLAIM");
     expect((await verdict(root, fill(body, { claim: true, sections: true }), claims)).refusal).toBe("COMMENT_INSTEAD");
+  });
+
+  test("claim and token filled but the sections left as the template wrote them: MALFORMED", async () => {
+    const { root, template, claims } = consumer();
+    const v = await verdict(root, fill(bodyOf(template), { claim: true, token: true }), claims);
+    expect(v.refusal).toBe("MALFORMED");
   });
 
   test("without the exemption line, or one required heading, the filled template is refused", async () => {
