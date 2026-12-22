@@ -1068,6 +1068,14 @@ describe("#5129: a write that created the project names the lane account's grant
     expect(out[out.length - 1]).toContain("scaffold . --bot rungate-bot --fix");
   });
 
+  test("a corrupt board.pipelineAccount is not read as missing: no account is named", async () => {
+    const out = await runMain({ board: { pipelineAccount: 42 } }, []);
+    const last = out[out.length - 1]!;
+    expect(last).toContain("UNMEASURED");
+    expect(last).toContain("board.pipelineAccount");
+    expect(last).not.toContain("rungate-bot");
+  });
+
   test("a run that adopts an existing board prints no such line", async () => {
     const mine = freshProject("MINE", "Our own board");
     mine.linkedRepositories = [REPO];
