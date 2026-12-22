@@ -230,6 +230,16 @@ describe("IS-20: consumer — the issue forms on disk", () => {
     expect(fieldIds("everyday-work")).not.toContain("criteria");
     expect(sectionsOf("everyday-work").map(s => s.id)).not.toContain("criteria");
   });
+
+  test("IS-23 (#5132): the card template a consumer is scaffolded EQUALS the everyday form's required headings, in order", () => {
+    // The template's source ships under templates/ and is written to a consumer's
+    // `.github/ISSUE_TEMPLATE/card.md`. An equality, not a containment: a heading
+    // the decider does not require, or one it does and the template lacks, fails.
+    const card = readFileSync(join(ROOT, "templates", "process", "card.md"), "utf8");
+    const headings = card.split("\n").filter(l => /^#{1,6}\s+\S/.test(l)).map(l => l.trimEnd());
+    expect(headings.length, "the template carries headings at all").toBeGreaterThan(0);
+    expect(headings).toEqual(requiredHeadings("everyday-work"));
+  });
 });
 
 describe("IS-30: consumer — the decomposition generator", () => {
