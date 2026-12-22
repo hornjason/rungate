@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5165-nuc-w509",
+      "paths": [
+        "lib/issue-create-override.ts",
+        "test/issue-filing-gate.test.ts"
+      ],
+      "issue": 5165
+    }
+  ]
+}
