@@ -15,6 +15,16 @@ const COMMENT_ONLY_FILES = [
   "lib/scaffold/setup-steps.ts",
   "lib/scaffold/board-intake-workflow.ts",
   "lib/scaffold/ai-review-step.ts",
+  // #5146 (step 1b): the next nine files whose comments named one.
+  "hooks/BashWriteGuard.hook.ts",
+  "hooks/lib/close-account.ts",
+  "lib/board-dispatch.ts",
+  "lib/board-mirror.ts",
+  "lib/board-ready-fanout.ts",
+  "lib/branch-cleanup.ts",
+  "lib/cli-commands.ts",
+  "lib/conformity.ts",
+  "lib/distribution-currency.ts",
 ];
 const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01|fleetglass|agentgrit|pai-harness|coord-ddb|\bDDB\b/;
 
