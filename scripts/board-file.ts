@@ -173,7 +173,7 @@ export type FileOutcome =
  * engine spec is configured (nothing to place by); `unmeasured` means it is
  * configured and could not be read, which refuses rather than guesses.
  */
-export type SpecPhases = { ids: string[]; phaseOf: ReadonlyMap<string, number> } | { unmeasured: string } | null;
+export type SpecPhases = { ids: string[]; phases: ReadonlyMap<string, number> } | { unmeasured: string } | null;
 
 type PlaceInput = {
   issue: number;
@@ -186,13 +186,13 @@ type PlaceInput = {
 };
 
 /** The engine spec's criteria and phases, from its text. Pure: `readSpecPhases` reads the file. */
-export function specPhasesOf(content: string): { ids: string[]; phaseOf: Map<string, number> } {
-  const phaseOf = new Map<string, number>();
+export function specPhasesOf(content: string): { ids: string[]; phases: Map<string, number> } {
+  const phases = new Map<string, number>();
   for (const [id, placement] of placementsById(content)) {
     const m = placement.match(PHASE_VALUE);
-    if (m) phaseOf.set(id, Number(m[1]));
+    if (m) phases.set(id, Number(m[1]));
   }
-  return { ids: parseCriteria(content).map(c => c.id), phaseOf };
+  return { ids: parseCriteria(content).map(c => c.id), phases };
 }
 
 /** `board.engineSpec` read from `root`: `null` when none is configured, `unmeasured` when it cannot be read. */
@@ -207,10 +207,10 @@ export function readSpecPhases(root: string): SpecPhases {
 }
 
 /** The phase a filing belongs in: the lowest phase of the criteria it names, or why it has none. */
-export function phaseOfFiling(i: { title: string; body: string }, spec: { ids: string[]; phaseOf: ReadonlyMap<string, number> }): { phase: number; note?: string } | { none: string } {
+export function phaseOfFiling(i: { title: string; body: string }, spec: { ids: string[]; phases: ReadonlyMap<string, number> }): { phase: number; note?: string } | { none: string } {
   const named = criteriaNamedBy(i, spec.ids);
   if (named.length === 0) return { none: "it names no criterion of the engine spec" };
-  const phases = named.flatMap(id => (spec.phaseOf.has(id) ? [{ id, phase: spec.phaseOf.get(id)! }] : []));
+  const phases = named.flatMap(id => (spec.phases.has(id) ? [{ id, phase: spec.phases.get(id)! }] : []));
   if (phases.length === 0) return { none: `${named.join(", ")} is placed in no phase` };
   const lowest = Math.min(...phases.map(p => p.phase));
   const distinct = new Set(phases.map(p => p.phase));

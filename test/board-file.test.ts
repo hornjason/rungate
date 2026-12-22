@@ -221,7 +221,7 @@ describe("#5128: a filing is placed in the phase of the criterion it names, neve
 
   test("specPhasesOf reads the engine spec's criteria and the phase of each placed one", () => {
     expect(SPEC_PHASES.ids).toEqual(["SC-1", "SC-2", "SC-3"]);
-    expect([...SPEC_PHASES.phaseOf]).toEqual([["SC-1", 1], ["SC-2", 2]]);
+    expect([...SPEC_PHASES.phases]).toEqual([["SC-1", 1], ["SC-2", 2]]);
   });
 
   test("main reads the spec the config names and an absent file refuses with nothing written", async () => {
