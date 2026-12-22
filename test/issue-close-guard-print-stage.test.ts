@@ -60,10 +60,10 @@ describe("#4945: a print fed to a runner stays ambiguous", () => {
     ["an sh -c script that pipes its own print into a shell", `ls | xargs -I{} sh -c 'printf "ls" | sh'`],
     ["a print inside sh -c piped on to a shell", `sh -c 'echo gh issue close 5' | sh`],
     ["an sh -c script that writes a file the line runs", `sh -c 'printf "gh issue close 5" > x.sh'; bash x.sh`],
-    ["a cat heredoc body with a print and a runner, then bash on the file", `cat > f <<EOF\nprintf 'x' | bash\nEOF\nbash f`],
+    ["a cat heredoc body with a print and a runner, then bash on the file", `cat > f <<EOF\nprintf 'gh issue close 5' | bash\nEOF\nbash f`],
     ["a cat heredoc body opening with an expansion, beside an echo", `A=gh; cat > f <<EOF\n$A issue close 5\nEOF\necho hi; bash f`],
-    ["a cat heredoc piped into a shell", `cat <<EOF | sh\n# note\nEOF\necho hi`],
-    ["an unquoted heredoc operator in a print's line", `printf x > f <<EOF\n# c\nEOF\nbash f`],
+    ["a cat heredoc piped into a shell", `cat <<EOF | sh\n# gh issue close 5 -R o/r\nEOF\necho hi`],
+    ["an unquoted heredoc operator in a print's line", `printf 'gh issue close 5' > f <<EOF\n# c\nEOF\nbash f`],
   ])("%s", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
   });
@@ -94,8 +94,11 @@ describe("#4945: a print fed to a runner stays ambiguous", () => {
     expect(performance.now() - t).toBeLessThan(1000);
   });
 
+  test("a pipe into sh with no close word reads none (inert text, #5162)", () => {
+    expect(read(`printf 'ls -la\\n' | sh`)).toBe("none");
+  });
+
   test.each([
-    ["a pipe into sh with no close word", `printf 'ls -la\\n' | sh`],
     ["a variable into bash with no close word", `echo "$cmd" | bash`],
     ["a file read into sh with no close word", `{ printf 'ls\\n'; } > /tmp/y.sh; sh < /tmp/y.sh`],
     ["a brace group piped into sh", `{ printf 'a\\n'; echo b; } | sh`],
@@ -129,10 +132,10 @@ describe("#4987: a print into a data file, or inside a literal script, runs noth
 
   test.each([
     ["A: two prints that spell a close between them, an absolute file each, handed to a script", `echo gh issue > /tmp/a; echo close 1 > /tmp/b; bash run.sh /tmp/a /tmp/b`],
-    ["A: a relative file the line then runs",`printf 'ls\\n' > r; bash r`],
+    ["A: a relative file the line then runs",`printf 'gh issue close 5 -R o/r\\n' > r; bash r`],
     ["A: a relative file the script run is passed, then run", `${TICK} > ticks.tsv; bash fttick.sh ticks.tsv tick; bash ticks.tsv`],
-    ["A: a relative file, then a cd and a run", `printf 'ls\\n' > r; cd d; bash r`],
-    ["A: a relative file a shell reads on stdin", `printf 'ls\\n' > r; bash < r`],
+    ["A: a relative file, then a cd and a run", `printf 'gh issue close 5 -R o/r\\n' > r; cd d; bash r`],
+    ["A: a relative file a shell reads on stdin", `printf 'gh issue close 5 -R o/r\\n' > r; bash < r`],
     ["B: a literal that runs an absolute file the line printed", `printf '\\x67\\x68' > /tmp/f; bash t.sh /tmp/f; bash -c 'sh /tmp/f'`],
     ["B: a literal that sources a relative file the line printed", `printf '\\x67\\x68' > f; bash t.sh f; bash -c '. f'`],
     ["B: an ssh literal that runs a file the line printed", `printf '\\x67\\x68' > /tmp/f; ssh localhost 'sh /tmp/f'`],
@@ -140,11 +143,11 @@ describe("#4987: a print into a data file, or inside a literal script, runs noth
     ["B: a literal that runs a file a print piped to tee", `printf '\\x67\\x68' | tee f; bash -c 'sh f'`],
     ["B: a bash -c script built by a substitution", `bash -c "$(printf 'ls')"`],
     ["B: a bash -c double-quoted script that expands a variable", `bash -c "echo hi; $c"`],
-    ["B: a script piped on into a shell", `bash -c 'echo ls' | sh`],
-    ["B: an ssh script that pipes its echo into a shell", `ssh mini 'echo ls | sh'`],
-    ["B: an ssh script that pipes its echo into a bash -c", `ssh mini 'bash -c "echo ls | bash"'`],
-    ["B: a script that writes a file the line runs", `bash -c 'echo ls > o.sh'; bash o.sh`],
-    ["B: a script that pipes its print to tee, then the file run", `bash -c 'echo ls | tee o.sh'; bash o.sh`],
+    ["B: a script piped on into a shell", `bash -c 'echo gh issue close 5 -R o/r' | sh`],
+    ["B: an ssh script that pipes its echo into a shell", `ssh mini 'echo gh issue close 5 -R o/r | sh'`],
+    ["B: an ssh script that pipes its echo into a bash -c", `ssh mini 'bash -c "echo gh issue close 5 -R o/r | bash"'`],
+    ["B: a script that writes a file the line runs", `bash -c 'echo gh issue close 5 -R o/r > o.sh'; bash o.sh`],
+    ["B: a script that pipes its print to tee, then the file run", `bash -c 'echo gh issue close 5 -R o/r | tee o.sh'; bash o.sh`],
     ["B: a script fed by a pipe", `echo ls | bash -c 'read l; $l'`],
     ["B: a script that eval-s a substitution of its own echo", `bash -c 'eval "$(echo ls)"'`],
   ])("%s stays ambiguous", (_label, line) => {
@@ -247,7 +250,7 @@ describe("#5114: a variable script path beside a print appended to a data file r
 
   test.each([
     ["the file the run takes as its path is the one printed to", `echo x > "$S"; bash "$S"`],
-    ["the variable is set on the line to the printed file", `S=/tmp/fb/c.txt; echo x >> /tmp/fb/c.txt; bash "$S"`],
+    ["the variable is set on the line to the printed file", `S=/tmp/fb/c.txt; echo 'gh issue close 5 -R o/r' >> /tmp/fb/c.txt; bash "$S"`],
     ["the variable is set after the write", `echo x >> /tmp/fb/c.txt; bash /tmp/fb/$F.sh; F=c`],
     ["a loop word is the printed file", `for f in /tmp/fb/c.txt; do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
     ["a loop word is a glob that holds the printed file", `for f in /tmp/fb/*; do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
@@ -274,7 +277,7 @@ describe("#5114: a literal script with plain operands, or in a brace group, besi
   });
 
   test.each([
-    ["an operand is the printed file's folder", `echo x >> /tmp/fb/c.txt; bash run.sh /tmp/fb`],
+    ["an operand is the printed file's folder", `echo 'gh issue close 5 -R o/r' >> /tmp/fb/c.txt; bash run.sh /tmp/fb`],
     ["an operand holds an expansion", `echo x >> /tmp/fb/c.txt; bash run.sh "$F"`],
     ["a print that could spell a close, beside a run with an operand", `echo 'gh issue close 5' >> /tmp/fb/c.txt; bash run.sh --only x`],
     ["a brace group runs the printed file", `{ echo x >> /tmp/o; bash /tmp/o; }`],
@@ -288,9 +291,9 @@ describe("#5114: what the review found stays refused, and ${var} reads like $var
     ["`$_` is the last argument of the earlier command", `for w in close; do echo "gh issue $w 5" > /tmp/a.sh; ls /tmp/a.sh; bash "$_"; done`],
     ["`$_` beside a print to a log", `printf '\\147h issue close 5\\n' > /tmp/a.sh; echo /tmp/a.sh >> /tmp/log; bash "$_"`],
     ["a positional parameter with a letter after it", `printf '\\147h issue close 5\\n' > /tmp/a.sh; bash "$1h"`],
-    ["an operand that is a folder above the printed file", `echo x >> /tmp/fb/a.sh; bash run.sh /tmp`],
-    ["an operand that climbs", `echo x >> /tmp/fb/a.sh; bash run.sh /tmp/fb/..`],
-    ["an operand that spells the folder relatively", `echo x >> /tmp/fb/a.sh; bash run.sh fb`],
+    ["an operand that is a folder above the printed file", `echo 'gh issue close 5 -R o/r' >> /tmp/fb/a.sh; bash run.sh /tmp`],
+    ["an operand that climbs", `echo 'gh issue close 5 -R o/r' >> /tmp/fb/a.sh; bash run.sh /tmp/fb/..`],
+    ["an operand that spells the folder relatively", `echo 'gh issue close 5 -R o/r' >> /tmp/fb/a.sh; bash run.sh fb`],
   ])("%s stays ambiguous", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
   });
@@ -322,14 +325,14 @@ describe("#5143: a literal script beside a pipe that writes no file runs nothing
   });
 
   test.each([
-    ["a print redirected to a file the literal runs", `printf x > f; bash -c 'sh f'`],
-    ["a print piped to tee, then the file run by the literal", `printf x | tee f; bash -c 'sh f'`],
-    ["a literal piped into a shell", `bash -c 'echo x' | sh`],
-    ["a literal piped through a filter into a shell", `bash -c 'echo x' | cat | sh`],
+    ["a print redirected to a file the literal runs", `printf 'gh issue close 5 -R o/r' > f; bash -c 'sh f'`],
+    ["a print piped to tee, then the file run by the literal", `printf 'gh issue close 5 -R o/r' | tee f; bash -c 'sh f'`],
+    ["a literal piped into a shell", `bash -c 'echo gh issue close 5 -R o/r' | sh`],
+    ["a literal piped through a filter into a shell", `bash -c 'echo gh issue close 5 -R o/r' | cat | sh`],
     ["a literal piped into bash -c reading stdin", `bash -c 'echo ls' | bash -c 'read l; $l'`],
-    ["a print piped into a literal", `echo x | sh -c 'cat'`],
-    ["a literal piped into sort writing a file", `bash -c 'echo ls' | sort -o r.sh; bash r.sh`],
-    ["a literal piped into uniq writing its second operand", `bash -c 'echo ls' | uniq - r.sh; sh r.sh`],
+    ["a print piped into a literal", `echo gh issue close 5 -R o/r | sh -c 'cat'`],
+    ["a literal piped into sort writing a file", `bash -c 'echo gh issue close 5 -R o/r' | sort -o r.sh; bash r.sh`],
+    ["a literal piped into uniq writing its second operand", `bash -c 'echo gh issue close 5 -R o/r' | uniq - r.sh; sh r.sh`],
     ["a literal piped through head into uniq writing a file", `bash -c 'echo ls' | head -1 | uniq - r.sh; bash r.sh`],
     ["a literal piped into xargs sh", `bash -c 'echo ls' | xargs sh -c`],
     ["a literal piped into eval", `bash -c 'echo ls' | eval`],
@@ -350,8 +353,8 @@ describe("#5143: a pipe inside a quoted argument splits no stage", () => {
   });
 
   test.each([
-    ["a print piped into sh -c", `echo x | sh -c 'cat'`],
-    ["a print piped into a shell, a pattern beside it", `echo ls | sh; grep -E "a|b" f`],
+    ["a print piped into sh -c", `echo gh issue close 5 -R o/r | sh -c 'cat'`],
+    ["a print piped into a shell, a pattern beside it", `echo gh issue close 5 -R o/r | sh; grep -E "a|b" f`],
   ])("%s stays ambiguous", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
   });
@@ -359,7 +362,7 @@ describe("#5143: a pipe inside a quoted argument splits no stage", () => {
 
 describe("#5143: a search that reads a pipe still hands nothing to a shell", () => {
   test.each([
-    ["a search piped on into a shell", `printf 'ls\\n' | grep -E "l|s" | sh`],
+    ["a search piped on into a shell", `printf 'gh issue close 5 -R o/r\\n' | grep -E "l|s" | sh`],
     ["a search piped into bash -c reading stdin", `printf 'ls\\n' | grep -E "l|s" | bash -c 'read l; $l'`],
     ["a search with a substitution in its pattern", `printf 'ls\\n' | grep -E "$(printf 'sh -c|echo')"; sh`],
   ])("%s stays ambiguous", (_label, line) => {

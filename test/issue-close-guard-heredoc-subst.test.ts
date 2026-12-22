@@ -31,8 +31,8 @@ describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
     expect(kind(cmd)).toBe("none");
   });
 
-  test("a body with no substitution keeps today's reading (out of this change's scope)", () => {
-    expect(kind(heredoc("- echo x | sh is refused"))).toBe("ambiguous");
+  test("a body with no substitution and no close reads none (inert text, #5162)", () => {
+    expect(kind(heredoc("- echo x | sh is refused"))).toBe("none");
   });
 
   test("a substitution that itself runs built text still reads ambiguous", () => {

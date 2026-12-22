@@ -124,6 +124,11 @@ describe("#5162: built text run by a shell, on a line with no gh and no close", 
     "echo \"python3 -c 'import os'\" | bash",
     "echo x | bash; g''h issue cl''ose 5 -R a/b",
     "echo x | bash; g?  issue cl?se 5 -R a/b",
+    "printf 'g\\nh issue clo\\nse 5 -R a/b' | paste -sd '' | bash",
+    "echo 'gXh issue cXlose 5 -R a/b' | cut -c1,3-11,13- | bash",
+    "echo 'gh issue close 5 -R a/b' | base32 | base32 -d | bash",
+    "(echo -n g; head -c 10 <<< 'h issue cl'; head -c 5 <<< 'ose 5') | bash",
+    "echo x > f; . f",
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
   test.each(REFUSED.map(c => [c]))("%s is refused", command => {
     expect(parseCloseTarget(command, env, true).kind).toBe("ambiguous");
