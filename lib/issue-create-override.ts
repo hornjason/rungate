@@ -3,6 +3,7 @@ import { join, resolve } from "path";
 
 import { forEachChild, parse } from "unbash";
 import { interpreterPrograms } from "./bash-write-guard";
+import { isShellWord } from "./interpreters";
 
 /**
  * Whether a `gh issue create` may run during VERIFY, and why not (#365).
@@ -321,13 +322,20 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
  * counts too: the inner create runs once per iteration.
  */
 export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean {
+  // A heredoc or herestring program runs once per iteration of a loop that
+  // holds a shell handing it one, so it inherits that loop (round 1 of #5161).
+  const main = parsedCommands(cmd);
+  const feedsShell = main.commands.some((c, i) => main.looped[i] && c.some(isShellWord));
   for (const text of [cmd, ...interpreterPrograms(cmd).map(p => p.program)]) {
-    const read = parsedCommands(text);
+    const read = text === cmd ? main : parsedCommands(text);
     for (let i = 0; i < read.commands.length; i++) {
       const c = read.commands[i];
-      const loop = inherited || read.looped[i];
+      const loop = inherited || read.looped[i] || (text !== cmd && feedsShell);
       if (loop && createsIssue(c)) return true;
       if (depth >= 4) continue;
+      // `-c` is a command line only to a shell or `eval`: `grep -c "gh issue
+      // create"` in a loop is a count, not a filing (round 1 of #5161).
+      if (!c.some(isShellWord) && !c.some(t => basename(t) === "eval")) continue;
       for (const inner of commandArguments(c)) if (loopedCreate(inner, depth + 1, loop)) return true;
     }
   }

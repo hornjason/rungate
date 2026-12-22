@@ -10361,4 +10361,16 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
     // the word list runs once, so a create there is one filing
     expect(loopedCreate(`for f in $(gh issue create --title t --body-file a.md); do echo "$f"; done`)).toBe(false);
   });
+
+  test("a heredoc or herestring handed to a shell inside a loop inherits the loop", () => {
+    expect(loopedCreate(`for f in a b; do bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF\ndone`)).toBe(true);
+    expect(loopedCreate(`for f in a b; do bash <<< 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
+    // CONTROL: the same heredoc outside any loop is one filing
+    expect(loopedCreate(`bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+  });
+
+  test("CONTROL: -c of a non-shell (grep -c) naming the create text in a loop is a count, not a filing", () => {
+    expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' "$f"; done`)).toBe(false);
+    expect(loopedCreate(`for f in a b; do eval 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
+  });
 });
