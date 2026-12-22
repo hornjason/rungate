@@ -13,7 +13,7 @@
  * for the question #875 was filed about. The harm in the issue is not a label:
  * it is that `bunx rungate` hands a consumer the **pre-#863 tier-2 secret
  * scan**, which reported five property references as credential assignments
- * and turned `gates` red on `hornjason/agentgrit`. That consumer is no better
+ * and turned `gates` red on a consumer repository. That consumer is no better
  * off if `package.json` says `0.7.0`.
  *
  * So this module asks the consumer's question: **is the published artifact the
