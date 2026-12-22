@@ -284,18 +284,49 @@ function commandWords(node: SyntaxNode): string[] {
 }
 
 /** Every command `text` runs, in source order, each as its words, and whether the grammar's reading of it is `malformed`. */
-function parsedCommands(text: string): { commands: string[][]; malformed: boolean } {
+function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; malformed: boolean } {
   const commands: string[][] = [];
-  const walk = (node: SyntaxNode): void => {
+  // Parallel to `commands`: whether the command sits inside a `for`, `while`
+  // or `until` (unbash reads the last two as `While`), #5154.
+  const looped: boolean[] = [];
+  const walk = (node: SyntaxNode, inLoop: boolean): void => {
     if (node.type === "Command") {
       const words = commandWords(node);
-      if (words.length > 0) commands.push(words);
+      if (words.length > 0) {
+        commands.push(words);
+        looped.push(inLoop);
+      }
     }
-    forEachChild(node as never, walk as never);
+    const inside = inLoop || node.type === "For" || node.type === "While";
+    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inside)) as never);
   };
   const script = parse(text) as unknown as SyntaxNode;
-  walk(script);
-  return { commands, malformed: malformed(script) };
+  walk(script, false);
+  return { commands, looped, malformed: malformed(script) };
+}
+
+/**
+ * Whether this command runs a `gh issue create` (or an issue-creating
+ * `gh api`) inside a shell loop (#5154).
+ *
+ * A loop of creates read as ONE filing against the daily budget whatever the
+ * iteration count, and its `--body-file "$f"` names no file the dedupe can
+ * open, so the budget could not fail on a loop. It is read the way `clauses`
+ * reads a command, to the same depth of 4, and a loop around `bash -c '…'`
+ * counts too: the inner create runs once per iteration.
+ */
+export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean {
+  for (const text of [cmd, ...interpreterPrograms(cmd).map(p => p.program)]) {
+    const read = parsedCommands(text);
+    for (let i = 0; i < read.commands.length; i++) {
+      const c = read.commands[i];
+      const loop = inherited || read.looped[i];
+      if (loop && createsIssue(c)) return true;
+      if (depth >= 4) continue;
+      for (const inner of commandArguments(c)) if (loopedCreate(inner, depth + 1, loop)) return true;
+    }
+  }
+  return false;
 }
 
 /**
