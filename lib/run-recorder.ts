@@ -1,0 +1,197 @@
+/**
+ * The run recorder (ADR-046 Amendment A1, decision 4; #5167).
+ *
+ * A `needs: run` criterion whose spec block carries one `reading: <command>` line is
+ * proved by that command: the recorder runs it, from main's tip, and writes
+ * `proved-by: run <date> <command>` only when it exits 0. Three rules, each its own
+ * function so a test can break it:
+ *
+ * (a) `parseReadingLine` reads the declared command from the criterion's own block.
+ * (b) `readSettingCommit` reads from git the first-parent commit that added or changed
+ *     that line, text and whitespace included; a move of the spec file counts. The
+ *     recorder refuses before a window that has not opened.
+ * (c) `recordReading` takes no command and no exit code from its caller: its input has
+ *     neither. It runs the line it read from main, and any exit but 0 writes nothing.
+ *
+ * Out of scope here, each for its own ADR: a human or over-time criterion, and how the
+ * recorder reaches a spec in another repository.
+ */
+import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { runProofWriteRefusal } from "./pre-pr-evidence-reading.ts";
+
+export type Refusal = { readonly refusal: string };
+
+/** `git` run in `cwd`; `null` when it exits non-zero, so a caller refuses instead of guessing. */
+function gitOut(cwd: string, args: readonly string[]): string | null {
+  const r = spawnSync("git", ["-C", cwd, ...args], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024 });
+  return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
+}
+
+const CRITERION_LINE = /^- \[( |x|X)\] (\S+?):/;
+const NEEDS_LINE = /^\s{2,}needs:\s*(.*?)\s*$/;
+const READING_LINE = /^\s{2,}reading:(.*)$/;
+const PROOF_OR_WAIVER_LINE = /^\s{2,}(proved-by|waived-reason|waived-by|waived-until):\s*\S/;
+
+/** The lines of criterion `id`'s block: the indented lines (and review markers) under its bullet. */
+function blockOf(text: string, id: string): { ticked: boolean; lines: string[] } | null {
+  const lines = text.split("\n");
+  const at = lines.findIndex(l => {
+    const m = CRITERION_LINE.exec(l);
+    return m !== null && m[2] === id;
+  });
+  if (at === -1) return null;
+  const block: string[] = [];
+  for (let i = at + 1; i < lines.length && (/^\s{2,}\S/.test(lines[i]!) || /^\s*<!--/.test(lines[i]!)); i++) {
+    block.push(lines[i]!.replace(/\r$/, ""));
+  }
+  return { ticked: CRITERION_LINE.exec(lines[at]!)![1] !== " ", lines: block };
+}
+
+export type ReadingLine = { readonly command: string; readonly raw: string };
+
+/**
+ * The declared reading of criterion `id` in `specText`: the rest of the one `reading:` line in
+ * its block, and that line verbatim (`raw`, whitespace included, for the git comparison).
+ * Refuses a criterion that is absent, ticked, already proved or waived, not `needs: run`, or whose
+ * block holds no `reading:` line, more than one, or one that names no command.
+ */
+export function parseReadingLine(specText: string, id: string): ReadingLine | Refusal {
+  const block = blockOf(specText, id);
+  if (block === null) return { refusal: `${id} is not an unticked criterion of the spec` };
+  if (block.ticked) return { refusal: `${id} is not an unticked criterion of the spec: it is ticked already` };
+  const needs = block.lines.map(l => NEEDS_LINE.exec(l)?.[1]).find(v => v !== undefined);
+  if (needs !== "run") return { refusal: `${id} declares \`needs: ${needs ?? ""}\`: the run recorder proves only a \`needs: run\` criterion` };
+  if (block.lines.some(l => PROOF_OR_WAIVER_LINE.test(l))) {
+    return { refusal: `${id}'s block already carries a proved-by or waiver line, so a run proof would not be written` };
+  }
+  const readings = block.lines.filter(l => READING_LINE.test(l));
+  if (readings.length === 0) return { refusal: `${id}'s block has no \`reading:\` line, so no command is declared for it` };
+  if (readings.length > 1) return { refusal: `${id}'s block has ${readings.length} \`reading:\` lines; it declares exactly one` };
+  const command = READING_LINE.exec(readings[0]!)![1]!.trim();
+  if (command === "") return { refusal: `${id}'s \`reading:\` line names no command` };
+  return { command, raw: readings[0]! };
+}
+
+/** The `reading:` line of `id` in `path` at `rev`, verbatim; `null` when the file, the criterion or the line is absent there. */
+function readingAt(root: string, rev: string, path: string, id: string): string | null {
+  const text = gitOut(root, ["show", `${rev}:${path}`]);
+  if (text === null) return null;
+  const block = blockOf(text, id);
+  return block?.lines.find(l => READING_LINE.test(l)) ?? null;
+}
+
+export type SettingCommit = { readonly sha: string; readonly time: Date };
+
+/**
+ * When the window opens (decision 4b): the newest first-parent commit of `rev` whose diff added or
+ * changed criterion `id`'s `reading:` line in `path`. It walks the commits that touch the file, newest
+ * first, for the one whose version holds the line as it is now and whose first parent's version does
+ * not. Any change to the text counts, whitespace included, and so does a move of the file (the parent
+ * has no such file), so a doubt resolves to a later window. A line changed and changed back is set by
+ * the change back.
+ *
+ * Refuses on a shallow clone (the commit may be past the cut), on a failing git, and when no commit sets it.
+ */
+export function readSettingCommit(root: string, path: string, id: string, rev: string): SettingCommit | Refusal {
+  const shallow = gitOut(root, ["rev-parse", "--is-shallow-repository"]);
+  if (shallow === null) return { refusal: `${root} is not a git checkout git can read` };
+  if (shallow.trim() !== "false") {
+    return { refusal: `the clone is shallow, so the commit that set the reading line may be past the cut: fetch the full history (git fetch --unshallow)` };
+  }
+  const current = readingAt(root, rev, path, id);
+  if (current === null) return { refusal: `${rev} holds no \`reading:\` line for ${id} in ${path}` };
+  const log = gitOut(root, ["log", "--first-parent", "--diff-merges=first-parent", "--no-patch", "--format=%H %ct", rev, "--", path]);
+  if (log === null) return { refusal: `git log over ${path} failed` };
+  for (const line of log.split("\n")) {
+    const m = /^([0-9a-f]{40}) (\d+)$/.exec(line.trim());
+    if (m === null) continue;
+    if (readingAt(root, m[1]!, path, id) !== current) continue;
+    if (readingAt(root, `${m[1]}^`, path, id) === current) continue;
+    return { sha: m[1]!, time: new Date(Number(m[2]) * 1000) };
+  }
+  return { refusal: `no first-parent commit of ${rev} added or changed ${id}'s \`reading:\` line in ${path}` };
+}
+
+/** Main's tip on the remote, read live; `null` when it cannot be read. */
+function remoteTip(root: string, remote: string, branch: string): string | null {
+  const out = gitOut(root, ["ls-remote", remote, `refs/heads/${branch}`]);
+  const m = out === null ? null : /^([0-9a-f]{40})\s/.exec(out);
+  return m === null ? null : m[1]!;
+}
+
+/** What the command did: its exit status, or `null` when a signal or the timeout ended it. */
+export type CommandRun = { readonly status: number | null };
+
+/** The 30 minutes a declared reading may take before the recorder treats it as not having passed. */
+export const READING_TIMEOUT_MS = 30 * 60 * 1000;
+
+function runCommand(command: string, cwd: string): CommandRun {
+  const r = spawnSync("sh", ["-c", command], { cwd, stdio: ["ignore", "inherit", "inherit"], timeout: READING_TIMEOUT_MS });
+  return { status: r.status };
+}
+
+/**
+ * Everything the recorder is given. There is no command and no exit code in it, on purpose:
+ * the command comes from the spec on main, and the exit code from running it here.
+ * `writer` and `flip` are sync-sc-status's, passed in so lib/ imports nothing from scripts/.
+ */
+export interface RecordInput {
+  readonly root: string;
+  /** Repo-relative, `/`-separated path of the spec that holds the criterion. */
+  readonly spec: string;
+  readonly id: string;
+  readonly now: Date;
+  /** The calendar day the proof is dated, `YYYY-MM-DD`. */
+  readonly date: string;
+  readonly writer: (content: string, id: string, proof: string) => { wrote: boolean };
+  readonly flip: (id: string, proof: string) => number;
+  readonly remote?: string;
+  readonly branch?: string;
+  /** A test hook for the run; the script never passes it. */
+  readonly run?: (command: string, cwd: string) => CommandRun;
+}
+
+export type Recorded = { readonly proof: string; readonly setBy: string };
+
+/**
+ * The whole recording step. Every refusal comes back as `{ refusal }` and nothing is written before
+ * the last has passed; the command runs only after every check that does not need it.
+ */
+export function recordReading(input: RecordInput): Recorded | Refusal {
+  const { root, spec, id } = input;
+  const remote = input.remote ?? "origin";
+  const branch = input.branch ?? "main";
+
+  const tip = remoteTip(root, remote, branch);
+  if (tip === null) return { refusal: `UNMEASURED: ${remote}'s ${branch} tip could not be read, so the checkout cannot be shown to be main's tip` };
+  const head = gitOut(root, ["rev-parse", "HEAD"])?.trim();
+  if (head !== tip) {
+    return { refusal: `HEAD (${head ?? "unreadable"}) is not main's tip (${tip}): fetch and check out ${remote}/${branch}, so an older run is not recorded again` };
+  }
+  const onMain = gitOut(root, ["show", `HEAD:${spec}`]);
+  if (onMain === null) return { refusal: `${spec} is not in main's tip` };
+  const working = readFileSync(join(root, spec), "utf8");
+  if (working !== onMain) return { refusal: `${spec} differs from main's: the command is read from main, so commit or discard the edit first` };
+
+  const line = parseReadingLine(onMain, id);
+  if ("refusal" in line) return line;
+
+  const setBy = readSettingCommit(root, spec, id, "HEAD");
+  if ("refusal" in setBy) return setBy;
+  if (input.now.getTime() < setBy.time.getTime()) {
+    return { refusal: `the clock (${input.now.toISOString()}) is before the window opened at ${setBy.time.toISOString()} (${setBy.sha}), so a proof would not be dated after it` };
+  }
+
+  const proof = `run ${input.date} ${line.command}`;
+  const unwritable = runProofWriteRefusal(onMain, id, proof, input.writer);
+  if (unwritable !== null) return { refusal: unwritable };
+
+  const ran = (input.run ?? runCommand)(line.command, root);
+  if (ran.status !== 0) {
+    return { refusal: `the reading \`${line.command}\` ${ran.status === null ? "did not finish" : `exited ${ran.status}`}; nothing is written` };
+  }
+  if (input.flip(id, proof) === 0) return { refusal: `${id} is not an unticked criterion` };
+  return { proof, setBy: setBy.sha };
+}
