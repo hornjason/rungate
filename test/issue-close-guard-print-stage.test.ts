@@ -329,6 +329,8 @@ describe("#5143: a literal script beside a pipe that writes no file runs nothing
     ["a literal piped into bash -c reading stdin", `bash -c 'echo ls' | bash -c 'read l; $l'`],
     ["a print piped into a literal", `echo x | sh -c 'cat'`],
     ["a literal piped into sort writing a file", `bash -c 'echo ls' | sort -o r.sh; bash r.sh`],
+    ["a literal piped into uniq writing its second operand", `bash -c 'echo ls' | uniq - r.sh; sh r.sh`],
+    ["a literal piped through head into uniq writing a file", `bash -c 'echo ls' | head -1 | uniq - r.sh; bash r.sh`],
     ["a literal piped into xargs sh", `bash -c 'echo ls' | xargs sh -c`],
     ["a literal piped into eval", `bash -c 'echo ls' | eval`],
   ])("%s stays ambiguous", (_label, line) => {

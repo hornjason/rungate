@@ -2215,7 +2215,8 @@ function pipeStageWritesNothing(o: Stmt, ctx: { read: (s: Stmt) => StmtWords }):
   if (PIPE_FILTERS.test(head.text)) {
     // `sort -o FILE`, `sort --compress-program=sh` and `uniq IN OUT` write a file or run a program.
     if (/^(?:sort|uniq)$/.test(head.text) && rest.some(w => /^-[a-zA-Z]*o|^--[oc]/.test(w.text))) return false;
-    return !(head.text === "uniq" && rest.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2);
+    // `rest` leaves the head out: a second operand is the OUT file.
+    return !(head.text === "uniq" && rest.filter(w => !/^-./.test(w.text) || w.text === "-").length > 1);
   }
   return !o.pipeBefore && PIPE_PRINTERS.test(head.text);
 }
