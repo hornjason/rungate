@@ -33,7 +33,8 @@
  * plain call's. It refuses, posting nothing, when the thread still owes (drop `--again`),
  * is resolved, is not a finding thread or is unknown, or when it comes with `--split` or
  * `--list`; after the post it reads the threads again and exits non-zero unless the thread
- * holds one more person's reply with exactly that body and owes none.
+ * holds one more person's reply with exactly that body and owes none. It never resolves (#5137): when the
+ * re-read still shows the thread open, it prints the `--resolve <id>` command that closes it; the exit code is the same.
  *
  * (#4857) `--key` goes with any word. Without `--split` it answers the one finding it names: the reply is
  * `<Word> (finding <digest>): <reason>`, the key is checked as a split's key is (one that matches nothing posts
