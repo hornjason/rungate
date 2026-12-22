@@ -2,7 +2,7 @@
  * close-account.ts — which account a `gh issue close` command runs as (#3548).
  *
  * IssueCloseGuard reads the issue's labels with an API token. In the fleet the
- * session's GH_TOKEN is rungate-bot's, but a close that unsets GH_TOKEN runs
+ * session's GH_TOKEN is the pipeline login's, but a close that unsets GH_TOKEN runs
  * as the keyring account, which can see repositories the bot cannot. Reading
  * labels as the wrong account 404s and refuses a legitimate close.
  *

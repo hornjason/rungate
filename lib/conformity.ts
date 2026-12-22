@@ -5522,7 +5522,7 @@ export function runWorkflowDriftValidation(root: string) {
  * The workflow carries `board.engineSpec` and `board.milestonePrefix` as `SPEC:`
  * and `PREFIX:` from scaffold time, so a key changed in the config afterwards
  * does nothing until the next scaffold, and nothing said so (two instances on
- * hornjason/fleetglass, 2026-12-05). WORKFLOW-DRIFT-1 cannot see it: the file is
+ * a consumer repository, 2026-12-05). WORKFLOW-DRIFT-1 cannot see it: the file is
  * byte-for-byte what the generator wrote, for the OLD config.
  *
  * What it compares against is {@link expectedBoardKeys}, the board-keys repair

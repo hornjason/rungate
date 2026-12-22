@@ -228,7 +228,7 @@ const TABLE_ID = /^\s*\|\s*\**([A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+)\b/;
 /**
  * The ids that are the first cell of a row under a spec's "Deliberately not
  * adopted" heading: the way the daily readout reads a retired criterion
- * (`retiredIds`, hornjason/agent-workbench `scripts/health/readout.ts`), and
+ * (`retiredIds` in the consumer's own health readout script), and
  * the one `test/retired-criteria-table-rows.test.ts` binds each retirement to
  * (#4271). One reader here, so the readout and every reader of `unticked`
  * agree (#4296).

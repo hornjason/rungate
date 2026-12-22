@@ -31,9 +31,9 @@
  * both imports are rungate-owned and in `package.json` `files[]`. No
  * PAI-owned path is read.
  *
- * Issues: hornjason/pai-config#473, tuned there in
- * hornjason/pai-config#474 — a DIFFERENT repository from this one, whose
- * own #473/#474 are `lib/scaffold/steps.ts` bugs. Reworked in #1120.
+ * Issues: #473 in the repository this guard was first written for, tuned
+ * there in its #474 — a DIFFERENT repository from this one, whose own
+ * #473/#474 are `lib/scaffold/steps.ts` bugs. Reworked in #1120.
  */
 
 import { parseHookInput } from './lib/parseStdin';

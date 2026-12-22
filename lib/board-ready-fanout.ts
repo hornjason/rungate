@@ -561,7 +561,7 @@ export function truncatedReadings(
  * admin access — so on a run triggered by the repository owner the read comes
  * back unreadable and `null` refuses the person who owns the board. Run
  * `42080290624` is the record: the first execution of this lane that got as
- * far as the decider, refusing `hornjason` on `hornjason/rungate`.
+ * far as the decider, refusing the owner on the owner's own repository.
  *
  * The owner is trusted by identity rather than by a permission read, because
  * the identity is a fact the run already holds and the permission is one it

@@ -346,7 +346,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     usage:
       'rungate work-status [--repo <owner/name>] [--milestone "<name>"|none] [--project-root <dir>]   (repository defaults to GITHUB_REPOSITORY, then the origin remote)',
   },
-  // #3055 (agent-workbench ADR-010): the live sessions on this machine,
+  // #3055 (the fleet coordinator's ADR-010): the live sessions on this machine,
   // their helpers, and each one's issue, lane, PR and CI. Read-only. It
   // reads `claude agents --json` and ~/.claude, not a project tree, so it
   // takes no root flag. It ships through `files`' `lib/` entry.

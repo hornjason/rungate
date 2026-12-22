@@ -16,7 +16,7 @@
  *
  * `hasOpenPR` decides whether a branch may be deleted, and it decides it by
  * asking ONE repository. Until #1079 that repository defaulted to the literal
- * `hornjason/pai-harness` whenever a caller passed no `repo` — and the only
+ * one fixed `<owner>/<repo>` slug whenever a caller passed no `repo` — and the only
  * caller in the tree, `hooks/StaleTTLCleanup.hook.ts`, passes none. So on any
  * project that is not this one the guard asked about the wrong repository,
  * every branch came back "no open PR" because the branch is not in the
