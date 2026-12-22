@@ -415,7 +415,10 @@ function sectionSpan(body: string, id: string): { from: number; end: number } | 
  * or a bare filename? Such a token is a file the reader did not take in.
  */
 function hasUnreadPath(line: string): boolean {
-  const rest = line.replace(/(?:[\w.@-]+\/)+[\w.-]+\.(?:ts|tsx|js|mjs|cjs|md|json|ya?ml|sh)\b/gi, " ").replace(/`/g, " ");
+  // Cut by position, from the reading `pathsIn` already did.
+  let rest = line.toLowerCase();
+  for (const p of pathsIn(line)) rest = rest.split(p).join(" ");
+  rest = rest.replace(/`/g, " ");
   return /[/*\[\]]|\b[\w-]+\.[a-z]{1,4}\b/i.test(rest);
 }
 
