@@ -3274,13 +3274,29 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
   return read;
 }
 
+/** A program that decodes, rewrites or interprets text: text built on a line that holds one can turn into anything at run time. */
+const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox)\b/;
+
+/**
+ * #5162: text built on this line is inert, so it closes nothing whether or not a shell runs it. The text is one literal print
+ * (no second print to join fragments, no `%` format, no escape but `\n` and `\t`), it spells no gh and no close word with its
+ * quotes removed, no expansion or glob stands in for a letter (bar `$?`), and no program that decodes or rewrites text is on
+ * the line. Anything else keeps the refusal (#4716): a missing literal says nothing about what a decoder or a join will run.
+ */
+function inertBuiltText(command: string): boolean {
+  const flat = command.replace(/["']/g, "");
+  if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat)) return false;
+  if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
+  return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
   // A close built as text and run holds no close to detect (#4716).
   // #5162: text built on a line that names no gh, no close word (read with its quotes removed, as the shell will) and no expansion or glob (bar `$?`) cannot spell a close: it closes nothing, run or not.
   const runs = runsBuiltText(command);
-  if (runs && !/gh|clos|[`$*?\[{]/i.test(command.replace(/["'\\]|\$\?/g, ""))) return { kind: "none" };
+  if (runs && inertBuiltText(command)) return { kind: "none" };
   if (runs) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
