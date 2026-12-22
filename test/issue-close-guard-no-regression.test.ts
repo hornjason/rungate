@@ -112,6 +112,8 @@ describe("#5162: built text run by a shell, on a line with no gh and no close", 
     "echo 'gh issue view 5' | bash",
     "printf 'gh issue %s 5' $V | bash",
     "echo \"gh issue `echo clo`se 5\" | bash",
+    "echo x | bash; g''h issue cl''ose 5 -R a/b",
+    "echo x | bash; g?  issue cl?se 5 -R a/b",
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
   test.each(REFUSED.map(c => [c]))("%s is refused", command => {
     expect(parseCloseTarget(command, env, true).kind).toBe("ambiguous");
