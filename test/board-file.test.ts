@@ -80,6 +80,7 @@ describe("#4852: placing a filing", () => {
       const f = fakeDeps({}, { openMilestones: async () => [{ id: "MI_x", title: `Convergence Phase 1 ${bad}` }] });
       const out = await placeFiling(input(), f.deps);
       expect(out.status, JSON.stringify(bad)).toBe("refused");
+      expect(out.status === "refused" && out.why).toContain("cannot carry");
       expect(f.calls.filter(c => c.startsWith("label") || c.startsWith("milestone #"))).toEqual([]);
     }
     const f = fakeDeps();
@@ -154,9 +155,14 @@ describe("#5128: a filing is placed in the phase of the criterion it names, neve
   });
 
   test("a family's phase is found by number inside the engine family only", async () => {
-    const f = fakeDeps(); // names SC-1; an `Other Phase 1` milestone also exists
-    await placeFiling(input(), f.deps);
-    expect(written(f.calls)).toEqual(["milestone #7 MI_1"]);
+    // Only the other family has a Phase 1 here, so matching on the number alone would write MI_X.
+    const f = fakeDeps({}, { openMilestones: async () => [{ id: "MI_X", title: "Other Phase 1" }, { id: "MI_2", title: PHASE_2 }] });
+    const out = await placeFiling(input(), f.deps);
+    expect(out.status).toBe("refused");
+    expect(written(f.calls)).toEqual([]);
+    const both = fakeDeps({}, { openMilestones: async () => [{ id: "MI_X", title: "Other Phase 1" }, { id: "MI_1", title: PHASE_1 }] });
+    await placeFiling(input(), both.deps);
+    expect(written(both.calls)).toEqual(["milestone #7 MI_1"]);
   });
 
   test("one declaring it serves no criterion stays unplaced, and still gets its queue label", async () => {
