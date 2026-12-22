@@ -306,6 +306,16 @@ describe("recording", () => {
     expect("refusal" in clean).toBe(false);
   });
 
+  test("a reading that rewrites another tracked file writes no proof", () => {
+    const fx = fixture(specWith(["reading: echo doctored > walk.test.ts"]));
+    writeFileSync(join(fx.work, "walk.test.ts"), "original");
+    commit(fx.work, "tracked file", "2026-12-02T10:00:00Z");
+    git(fx.work, "push", "-q", "origin", "main");
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done && done.refusal).toContain("changed a tracked file");
+    expect("refusal" in done && done.refusal).toContain("walk.test.ts");
+  });
+
   test("a reading that rewrites the spec writes no proof", () => {
     const fx = fixture(specWith(["reading: sed -i s/an.unrelated/a.changed/ specs/FIXTURE-SPEC.md"]));
     const done = recordReading(input(fx.work));

@@ -208,6 +208,13 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
     return { refusal: `the reading \`${line.command}\` ${ran.status === null ? "did not finish" : `exited ${ran.status}`}; nothing is written` };
   }
   if (readSpec(root, spec) !== onMain) return { refusal: `the reading \`${line.command}\` changed ${spec}; nothing is written` };
+  // The tree was clean before the run, so a tracked file that differs now was rewritten by the
+  // reading: its exit 0 no longer speaks for main's tree. New untracked files are run artifacts.
+  const after = gitOut(root, ["status", "--porcelain", "--untracked-files=no"]);
+  if (after === null) return { refusal: "UNMEASURED: `git status` could not be read after the reading, so it cannot be shown to have left main's tree alone" };
+  if (after.trim() !== "") {
+    return { refusal: `the reading \`${line.command}\` changed a tracked file (${after.trim().split("\n")[0]}); nothing is written` };
+  }
   if (input.flip(id, proof) === 0) return { refusal: `${id} is not an unticked criterion` };
   return { proof, setBy: setBy.sha };
 }
