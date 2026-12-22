@@ -10374,6 +10374,7 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       `for f in a b; do timeout -s KILL 5 bash -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do bash -eo pipefail <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do bash -eO extglob -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do bash -oe pipefail <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do ksh93 <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do "$SHELL" <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do rbash <<'EOF'\n${create}\nEOF\ndone`,

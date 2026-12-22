@@ -457,7 +457,7 @@ function readsStdinProgram(c: string[]): boolean {
     if (/^-[A-Za-z]+$/.test(w)) {
       if (w.includes("c")) return false;
       if (w.includes("s")) sawS = true;
-      if (/[oO]$/.test(w)) i++; // `-eo pipefail`: a cluster ending in o/O takes the next word as its value
+      if (/[oO]/.test(w)) i++; // `-eo pipefail`, `-oe pipefail`: o or O anywhere in a cluster takes the next word as its value
       continue;
     }
     if (w.startsWith("-") || w.startsWith("+")) continue;
