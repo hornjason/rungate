@@ -16,7 +16,7 @@ const COMMENT_ONLY_FILES = [
   "lib/scaffold/board-intake-workflow.ts",
   "lib/scaffold/ai-review-step.ts",
 ];
-const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01/;
+const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01|fleetglass|agentgrit|pai-harness|coord-ddb|\bDDB\b/;
 
 /** The lines of `text` that name a fleet string, as `line: text`. Exported shape: one reading, one site. */
 export function fleetLines(text: string): string[] {

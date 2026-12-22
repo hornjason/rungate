@@ -1595,7 +1595,7 @@ export interface RunReading {
  * **A session outside a checkout is its own run (#4756).** Every lane
  * coordinator launches from a directory that is not a checkout, so the one
  * shared bucket made one lane's filings spend every other lane's per-run
- * cap: coord-ddb-91 was refused a release card at 24 of 24 that it had not
+ * cap: one lane was refused a release card at 24 of 24 that it had not
  * spent. The bucket is now keyed by the session, `NON_CHECKOUT:<session id>`,
  * read from `LEDGER_SESSION_ENV`. The filer still cannot mint allowance by
  * choosing a DIRECTORY, but this DOES partly reverse FG-160 for a filer that
@@ -3003,7 +3003,7 @@ export function declaredExemption(text: string): CommentExemption | null {
 }
 
 /**
- * Runway cards (#4890; the rungate twin of fleetglass #1929, whose classifier at fleetglass PR #1936's 33798d88 this copies,
+ * Runway cards (#4890; the twin of a classifier kept elsewhere, which this copies,
  * so a card its prep refuses is a card this gate refuses). The lane goals' rule: a runway card comes from a goal step or a
  * consumer's milestone, never from a merged pull request's `## Follow-ups`, and under #4815 only a high finding becomes a
  * card. In one consumer repository's week to 2026-12-19, 21 of its 108 closes were runway cards (that repository's #3116, goal-3.2 count).

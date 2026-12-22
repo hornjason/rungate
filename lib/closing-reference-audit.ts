@@ -778,7 +778,7 @@ export interface RefsLinkedConflict {
  * span or fenced block) for that GitHub's linked set holds in this repository.
  *
  * The linked set decides, and the body is read only to say what linked it, as
- * with `strayClosingReferences`: fleetglass PR #373 said `Refs #140` and
+ * with `strayClosingReferences`: a pull request said `Refs #140` and
  * "merging must not close #140", and the second sentence closed #140.
  */
 export function refsLinkedConflicts(
@@ -996,7 +996,7 @@ function inertCaseLine(refs: InertClosingReference[]): string {
  * #4371: the annotation for a keyword found only in a fenced block when the PR
  * already links an issue in this repository. It names the keyword and the issue
  * and does not refuse: a fenced block is quoted output, and the live link closes
- * what the author meant to close (fleetglass PR #783, `Fixes #42` in a test log).
+ * what the author meant to close (a pull request, `Fixes #42` in a test log).
  */
 export function fencedWarningMessage(
   fenced: InertClosingReference[],

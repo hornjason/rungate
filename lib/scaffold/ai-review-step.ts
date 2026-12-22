@@ -175,7 +175,7 @@ export const AI_REVIEW_AMBIENT_ADC = "adc";
  * The secret this job used to authenticate with, named so a consumer sitting
  * on it is not silently downgraded.
  *
- * pai-harness holds this secret today. agentgrit's generated workflow reads
+ * This repository holds this secret today. A scaffolded consumer workflow reads
  * it and the secret does not exist there. Both repositories' AI review would
  * change behaviour under this commit, and a review that quietly stops running
  * is the exact defect #630 and #631 exist against — so the state is named.
@@ -1650,7 +1650,7 @@ export const AI_REVIEW_DEFAULT_REGION = "global";
  * They are consumer identity. `SC-A1` refuses a consumer's name in the
  * harness and it is right to: a provider path names a GCP project number, a
  * pool and a provider, all of which belong to whoever owns the repository.
- * pai-harness's own values go in pai-harness's own
+ * This repository's own values go in its own
  * `.claude/rungate/config.json`, and `test/ai-review-wif.test.ts` greps
  * `lib/`, `gates/` and `scripts/` to keep them out of here.
  *
@@ -2366,7 +2366,7 @@ export const AI_REVIEW_CARRY_STEP_NAME =
  * push, and the population rule (CRC-N7) and the answer rule (CRC-B8) decided
  * from that read. An author pushes a fix and then replies, so the replies to
  * round N landed after round N+1 had read the threads, and that round refused
- * replies that were there (DDB #2511 run 46296678708; rungate #3022, #3026,
+ * replies that were there (rungate #3022, #3026,
  * #3072).
  *
  * ## Only the replies move
