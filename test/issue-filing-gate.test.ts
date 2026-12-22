@@ -10370,6 +10370,8 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       `for f in a b; do bash <<< '${create}'; done`,
       `for f in a b; do sudo -n bash -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
       `while read f; do /bin/sh <<'EOF'\n${create}\nEOF\ndone < list`,
+      `for f in a b; do sudo -u bob bash <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do timeout -s KILL 5 bash -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
     ]) expect(loopedCreate(cmd), cmd).toBe(true);
   });
 

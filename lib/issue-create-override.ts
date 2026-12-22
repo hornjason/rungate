@@ -406,8 +406,11 @@ function loopedInner(c: string[]): string[] {
  * stdin and `$f` is its `$1`; `bash check.sh` reads the file).
  */
 function readsStdinProgram(c: string[]): boolean {
-  const program = programAt(c);
-  if (program === -1 || !isShellWord(c[program])) return false;
+  // The shell is the program, or the first shell word behind a wrapper flag that takes a value
+  // (`sudo -u bob bash`, `env -u X bash`, `timeout -s KILL 5 bash`): the direction that refuses.
+  const at = programAt(c);
+  const program = at !== -1 && isShellWord(c[at]) ? at : c.findIndex(isShellWord);
+  if (program === -1) return false;
   let sawS = false;
   for (let i = program + 1; i < c.length; i++) {
     const w = c[i];
