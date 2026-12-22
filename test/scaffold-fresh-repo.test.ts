@@ -253,7 +253,7 @@ describe("a fresh scaffold writes a card template its own filing gate admits (#5
     let out = body;
     if (parts.claim) out = out.replace("Claim <N>", "Claim 1");
     if (parts.token) out = out.replace("Cannot be a comment: <token>", "Cannot be a comment: out-of-pr-diff");
-    if (parts.sections) out = out.replace(/^<!--.*-->$/gm, "one line");
+    if (parts.sections) out = out.split("\n").map(l => (l.startsWith("<!--") && l.endsWith("-->") ? "one line" : l)).join("\n");
     return out;
   }
 

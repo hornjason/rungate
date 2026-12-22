@@ -187,12 +187,17 @@ export function missingSections(body: string, form: IssueForm): string[] {
 }
 
 /** True when `heading` opens a section with non-blank text under it. */
+/** A prompt the template wrote, not text a filer wrote: one line opening with the comment marker and closing with its end. */
+function isPromptLine(t: string): boolean {
+  return t.startsWith("<!--") && t.endsWith("-->");
+}
+
 function hasContent(body: string, heading: string): boolean {
   for (const at of headingOccurrencesOf(body, heading)) {
     const rest = body.slice(at).split("\n").slice(1);
     for (const line of rest) {
       if (/^#{1,6}\s+\S/.test(line)) break; // the next section, with nothing between
-      if (line.trim() !== "" && !/^<!--.*-->$/.test(line.trim())) return true; // a one-line HTML comment is a prompt, not text
+      if (line.trim() !== "" && !isPromptLine(line.trim())) return true; // a one-line HTML comment is a prompt, not text
     }
   }
   return false;
