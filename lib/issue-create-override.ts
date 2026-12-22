@@ -293,14 +293,26 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
   // Parallel to `commands`: the text a heredoc or herestring on THIS command
   // feeds its stdin, or null when its stdin is not one (#5165).
   const stdin: Array<string | null> = [];
-  const walk = (node: SyntaxNode, inLoop: boolean): void => {
+  // `fed` is the text an enclosing heredoc (`{ bash; } <<EOF`) or the previous
+  // pipeline stage's heredoc (`cat <<EOF | bash`) feeds the command, unless the
+  // command redirects its own stdin.
+  const walk = (node: SyntaxNode, inLoop: boolean, fed: string | null = null): void => {
     if (node.type === "Command") {
       const words = commandWords(node);
       if (words.length > 0) {
         commands.push(words);
         looped.push(inLoop);
-        stdin.push(stdinText(node));
+        stdin.push(redirectsStdin(node) ? stdinText(node) : fed);
       }
+    }
+    if (node.type === "Pipeline") {
+      const stages = (node.commands as SyntaxNode[] | undefined) ?? [];
+      stages.forEach((s, k) => walk(s, inLoop, k > 0 && stages[k - 1].type === "Command" ? stdinText(stages[k - 1]) : null));
+      return;
+    }
+    if (node.type === "Redirected") {
+      const own = stdinText({ suffix: (node.redirects as SyntaxNode[] | undefined) ?? [] });
+      if (own !== null) fed = own;
     }
     // `for` and `select` run their word list once and only the body per
     // iteration; `while`/`until` run the condition each time, and a C-style
@@ -308,7 +320,7 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
     // inside as a whole.
     const bodyOnly = node.type === "For" || node.type === "Select";
     const wholeLoop = node.type === "While" || node.type === "ArithmeticFor";
-    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body))) as never);
+    forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body), fed)) as never);
   };
   const script = parse(text) as unknown as SyntaxNode;
   walk(script, false);
@@ -321,6 +333,18 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
  * (or `<&3`) leaves none, and one on another descriptor (`3<<EOF`) is not
  * stdin at all. An unquoted heredoc's expansions are left as written.
  */
+function redirectsStdin(node: SyntaxNode): boolean {
+  const redirects = [
+    ...((node.prefix as SyntaxNode[] | undefined) ?? []),
+    ...((node.suffix as SyntaxNode[] | undefined) ?? []),
+  ];
+  return redirects.some(r => {
+    const fd = (r.descriptor as SyntaxNode | undefined)?.value;
+    if (fd !== undefined && String(fd) !== "0") return false;
+    return r.type === "HereDoc" || r.type === "HereString" || (r.type === "Redirect" && String(r.operator).startsWith("<"));
+  });
+}
+
 function stdinText(node: SyntaxNode): string | null {
   let text: string | null = null;
   const redirects = [
@@ -400,6 +424,17 @@ function loopedInner(c: string[]): string[] {
   return out;
 }
 
+const SHELL_SHAPED = /^(?:r?(?:ba|z|da|k|a|c|tc|mk|fi|pdk)?sh|yash|osh|ksh\d+)\d*$/;
+
+/**
+ * A shell by name, by the shape of a shell's name (`ksh93`, `rbash`, `osh`,
+ * `mksh`), or by being a word the shell expands (`"$SHELL"`), whose program
+ * is then unknown and read as a shell (the direction that refuses).
+ */
+function shellLike(w: string): boolean {
+  return isShellWord(w) || SHELL_SHAPED.test(basename(w)) || /^["']?\$/.test(w);
+}
+
 /**
  * Whether this clause is a shell that reads its program from stdin: no `-c`,
  * and no script file operand unless `-s` came first (`bash -s "$f"` reads
@@ -409,7 +444,7 @@ function readsStdinProgram(c: string[]): boolean {
   // The shell is the program, or the first shell word behind a wrapper flag that takes a value
   // (`sudo -u bob bash`, `env -u X bash`, `timeout -s KILL 5 bash`): the direction that refuses.
   const at = programAt(c);
-  const program = at !== -1 && isShellWord(c[at]) ? at : c.findIndex(isShellWord);
+  const program = at !== -1 && shellLike(c[at]) ? at : c.findIndex(shellLike);
   if (program === -1) return false;
   let sawS = false;
   for (let i = program + 1; i < c.length; i++) {

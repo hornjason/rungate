@@ -10374,6 +10374,11 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       `for f in a b; do timeout -s KILL 5 bash -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do bash -eo pipefail <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do bash -eO extglob -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do ksh93 <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do "$SHELL" <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do rbash <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do cat <<'EOF' | bash\n${create}\nEOF\ndone`,
+      `for f in a b; do { bash; } <<'EOF'\n${create}\nEOF\ndone`,
     ]) expect(loopedCreate(cmd), cmd).toBe(true);
   });
 
@@ -10387,6 +10392,10 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       `for f in a b; do bash <<'EOF' < "$f"\n${create}\nEOF\ndone`,
       `for f in a b; do cat <<'EOF'\n${create}\nEOF\ndone`,
       `for f in a b; do echo "$f"; done; bash <<'EOF'\n${create}\nEOF`,
+      `for f in a b; do cat <<'EOF' | grep x\n${create}\nEOF\ndone`,
+      `for f in a b; do cat <<'EOF' | bash < "$f"\n${create}\nEOF\ndone`,
+      `for f in a b; do push <<'EOF'\n${create}\nEOF\ndone`,
+      `cat <<'EOF' | bash\n${create}\nEOF`,
     ]) expect(loopedCreate(cmd), cmd).toBe(false);
   });
 
