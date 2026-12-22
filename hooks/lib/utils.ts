@@ -1528,7 +1528,10 @@ function withoutSearches(raw: string): string {
   // A function or alias named like a search (`grep() { sh -c "$1"; }; grep 'gh issue close 5'`) runs its argument: nothing is a search.
   if (/\b(?:e|f)?grep\s*\(|\brg\s*\(|\bfunction\s+(?:(?:e|f)?grep|rg)\b|\balias\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    const out = outputStaysInert(s, ctx, true);
+    // Only a pipe from another search is read as one (`grep -n x f | grep -E "a|b"`): any other source (`git show … | grep`, `podman ps | grep`) keeps its own reading.
+    const prev = ctx.all[ctx.all.indexOf(s) - 1];
+    const fromSearch = !!prev && prev.pipeAfter && s.pipeBefore && (() => { const h = ctx.read(prev).head; return !!h && !h.meta && !h.quoted && /^(?:grep|egrep|fgrep|rg)$/.test(h.text); })();
+    const out = outputStaysInert(s, ctx, fromSearch);
     if (!out) return false;
     const { writes } = out;
     const { words, head, at } = ctx.read(s);
