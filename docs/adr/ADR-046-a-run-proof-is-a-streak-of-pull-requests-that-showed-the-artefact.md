@@ -17,6 +17,8 @@ updated: 2026-12-22
 
 ADR-033 shipped the artefact check for CRC-A1 (the body shows the test command and its output) and CRC-A2 (a Pre-PR review section), and left two things open: what a run proof is, and which tool writes it. Both criteria are `needs: run`, and the only tool that ticks is `sync-sc-status`, which reads test claims. #3524 is `criterion-successor`'s issue for CRC-A1, and its generated "How we will know" asks for a test claim, which ADR-033 decision 5 forbids for this criterion.
 
+The table is the tree as read on 2026-12-03, when this ADR was written, and is not restated since: later changes (a `proved-by: run` line on CRC-A2, a successor template that reads `needs:`, the recorder flags that now exist) are read from the commands in its last column, not from this table.
+
 | Fact | Reading | How it was read |
 |---|---|---|
 | The check's judge and the reading exist | `scripts/pre-pr-evidence-reading.ts` runs the same judge as `closing-references` over merged pull requests and prints shown, missing, exempt and the current streak. It decides nothing about a tick, by design: "a threshold chosen after looking at the numbers would be a tick chosen, not measured" | `sed -n 10,20p lib/pre-pr-evidence-reading.ts` |
