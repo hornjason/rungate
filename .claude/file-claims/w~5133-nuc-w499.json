@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/5133-nuc-w499",
+      "paths": [
+        "lib/issue-filing-gate.ts",
+        "lib/hand-edits.ts",
+        "lib/project-state-root.ts",
+        "lib/closing-reference-audit.ts",
+        "lib/branch-protection.ts",
+        "lib/scaffold/setup-steps.ts",
+        "lib/scaffold/board-intake-workflow.ts",
+        "lib/scaffold/ai-review-step.ts"
+      ],
+      "issue": 5133
+    }
+  ]
+}
