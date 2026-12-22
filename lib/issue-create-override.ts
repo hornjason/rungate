@@ -335,32 +335,26 @@ function loopedInner(c: string[]): string[] {
   return out;
 }
 
-/** A shell that reads its program from stdin: no `-c`, no script operand. */
-const readsStdin = (c: string[]): boolean => {
-  const at = c.findIndex(isShellWord);
-  return at >= 0 && c.slice(at + 1).every(w => w.startsWith("-") && !/^-[A-Za-z]*c$/.test(w));
-};
-
 /**
  * Whether this command runs a `gh issue create` (or an issue-creating
  * `gh api`) inside a shell loop (#5154).
  *
  * A loop of creates read as ONE filing against the daily budget whatever the
  * iteration count, and its `--body-file "$f"` names no file the dedupe can
- * open, so the budget could not fail on a loop. It is read the way `clauses`
- * reads a command, to the same depth of 4, and a loop around `bash -c '…'`
- * counts too: the inner create runs once per iteration.
+ * open, so the budget could not fail on a loop. It reads to the depth of 4 that
+ * `clauses` reads to, and a loop around `bash -c '…'` counts too: the inner
+ * create runs once per iteration. A `-c` is read only after a shell or a listed
+ * command runner, not after any program as `clauses` does (a limit).
  */
 export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean {
-  // A heredoc or herestring program runs once per iteration of a loop that
-  // holds a shell handing it one, so it inherits that loop (round 1 of #5161).
+  // A heredoc or herestring program is read as not looped, as on main: which
+  // shell feeds which heredoc is not attributed (a limit, named in the PR body).
   const main = parsedCommands(cmd);
-  const feedsShell = main.commands.some((c, i) => main.looped[i] && readsStdin(c));
   for (const text of [cmd, ...interpreterPrograms(cmd).map(p => p.program)]) {
     const read = text === cmd ? main : parsedCommands(text);
     for (let i = 0; i < read.commands.length; i++) {
       const c = read.commands[i];
-      const loop = inherited || read.looped[i] || (text !== cmd && feedsShell);
+      const loop = inherited || read.looped[i];
       if (loop && createsIssue(c)) return true;
       if (depth >= 4) continue;
       for (const inner of loopedInner(c)) if (loopedCreate(inner, depth + 1, loop)) return true;

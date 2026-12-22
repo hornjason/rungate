@@ -10362,10 +10362,11 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
     expect(loopedCreate(`for f in $(gh issue create --title t --body-file a.md); do echo "$f"; done`)).toBe(false);
   });
 
-  test("a heredoc or herestring handed to a shell inside a loop inherits the loop", () => {
-    expect(loopedCreate(`for f in a b; do bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF\ndone`)).toBe(true);
-    expect(loopedCreate(`for f in a b; do bash <<< 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
-    // CONTROL: the same heredoc outside any loop is one filing
+  test("a heredoc or herestring program is read as not looped, as on main (a named limit)", () => {
+    expect(loopedCreate(`for f in a b; do bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF\ndone`)).toBe(false);
+    expect(loopedCreate(`for f in a b; do bash <<< 'gh issue create --title t --body-file a.md'; done`)).toBe(false);
+    // CONTROL (round 3): a looped stdin shell beside an unlooped heredoc is one filing, not a loop
+    expect(loopedCreate(`for f in a b; do bash < "$f"; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
     expect(loopedCreate(`bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
   });
 
