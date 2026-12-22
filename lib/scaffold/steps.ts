@@ -5032,8 +5032,9 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
 
   // SC-2784, ADR-020 Decision 2: a consumer's issue is triaged when it is
   // filed or labelled, and every day, through the published CLI.
+  // #5156: it starts on every `issues` event, so it takes the board runner.
   const consumerIntakeYml = buildConsumerIntakeWorkflow({
-    runsOn,
+    runsOn: boardRunsOn,
     checkout: actionRef("actions/checkout"),
     setupBun: actionRef("oven-sh/setup-bun"),
     setupBunWith: bunStep,
