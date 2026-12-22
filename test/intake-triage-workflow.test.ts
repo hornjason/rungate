@@ -20,7 +20,7 @@ import {
   buildConsumerIntakeWorkflow,
   triageRun,
 } from "../lib/scaffold/consumer-intake-workflow";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { CONSUMER_INTAKE_GRACE_MS } from "../scripts/board-conformance";
@@ -28,6 +28,7 @@ import { spawnSync } from "child_process";
 import { CONSUMER_LABEL, TRUSTED_ASSOCIATIONS } from "../lib/consumer-triage";
 import { CLI_COMMANDS } from "../lib/cli-commands";
 import { OWNED_FILES } from "../lib/scaffold/owned-files";
+import { createCiWorkflows } from "../lib/scaffold/steps";
 
 const OPTS = {
   runsOn: '"ubuntu-latest"',
@@ -291,5 +292,40 @@ describe("#2571: the board's Criteria column is mirrored after a triage writes",
     const script = readFileSync(join(import.meta.dir, "..", "scripts", "consumer-triage.ts"), "utf-8");
     expect(script).toContain("await gh.setMilestone(repo, issue.number, triage.milestone);\n        row.results.push(`milestone \"${triage.milestone}\"`);");
     expect(script).toContain("for (const x of r.results) console.log(`      ${x}`);");
+  });
+});
+
+// #5156: consumer-intake.yml starts on every `issues` event and once a day, so
+// on a self-hosted `ci.runner` it queued ahead of pull-request CI. It takes
+// `ci.boardRunner` the way criterion-label.yml does (#5120).
+describe("#5156: consumer-intake.yml takes ci.boardRunner", () => {
+  const BOARD = "board-hosted";
+  const CI = "mini-linux";
+  const emit = (ci: Record<string, unknown>): string => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-intake-runner-"));
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(dir, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "intake-runner-fixture", ci: { bunVersion: "1.2.0", ...ci } }, null, 2) + "\n",
+    );
+    createCiWorkflows(dir, []);
+    const text = readFileSync(join(dir, ".github", "workflows", CONSUMER_INTAKE_WORKFLOW_FILE), "utf-8");
+    rmSync(dir, { recursive: true, force: true });
+    return text;
+  };
+  const runsOn = (text: string) => [...text.matchAll(/^ {4}runs-on: (.*)$/gm)].map(m => m[1]);
+
+  test("the job runs on ci.boardRunner when it is set", () => {
+    const text = emit({ runner: CI, boardRunner: BOARD });
+    expect(runsOn(text)).toEqual([`"${BOARD}"`]);
+    expect(text).not.toContain(CI);
+  });
+
+  test("with no ci.boardRunner it is byte-identical to the ci.runner emission", () => {
+    const unkeyed = emit({ runner: CI });
+    expect(runsOn(unkeyed)).toEqual([`"${CI}"`]);
+    const keyed = emit({ runner: CI, boardRunner: BOARD });
+    const strip = (t: string) => t.replace(/^# generated-sha: .*\n/m, "");
+    expect(strip(keyed.replaceAll(`"${BOARD}"`, `"${CI}"`))).toBe(strip(unkeyed));
   });
 });
