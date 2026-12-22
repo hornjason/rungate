@@ -285,17 +285,21 @@ function commandWords(node: SyntaxNode): string[] {
 }
 
 /** Every command `text` runs, in source order, each as its words, and whether the grammar's reading of it is `malformed`. */
-function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; malformed: boolean } {
+function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; stdin: Array<string | null>; malformed: boolean } {
   const commands: string[][] = [];
   // Parallel to `commands`: whether the command sits inside a `for`, `while`
   // or `until` (unbash reads the last two as `While`), #5154.
   const looped: boolean[] = [];
+  // Parallel to `commands`: the text a heredoc or herestring on THIS command
+  // feeds its stdin, or null when its stdin is not one (#5165).
+  const stdin: Array<string | null> = [];
   const walk = (node: SyntaxNode, inLoop: boolean): void => {
     if (node.type === "Command") {
       const words = commandWords(node);
       if (words.length > 0) {
         commands.push(words);
         looped.push(inLoop);
+        stdin.push(stdinText(node));
       }
     }
     // `for` and `select` run their word list once and only the body per
@@ -308,31 +312,119 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
   };
   const script = parse(text) as unknown as SyntaxNode;
   walk(script, false);
-  return { commands, looped, malformed: malformed(script) };
+  return { commands, looped, stdin, malformed: malformed(script) };
 }
 
-/** Programs whose `-c` runs a command line without being a shell by name. */
-const COMMAND_RUNNERS = new Set(["su", "runuser", "script", "flock", "sudo", "env", "timeout", "nice", "nohup", "setsid", "time", "doas", "chroot"]);
+/**
+ * What a heredoc or herestring on this command feeds its standard input, as
+ * the shell reads it: the LAST redirection of stdin wins, so a later `< file`
+ * (or `<&3`) leaves none, and one on another descriptor (`3<<EOF`) is not
+ * stdin at all. An unquoted heredoc's expansions are left as written.
+ */
+function stdinText(node: SyntaxNode): string | null {
+  let text: string | null = null;
+  const redirects = [
+    ...((node.prefix as SyntaxNode[] | undefined) ?? []),
+    ...((node.suffix as SyntaxNode[] | undefined) ?? []),
+  ];
+  for (const r of redirects) {
+    const fd = (r.descriptor as SyntaxNode | undefined)?.value;
+    if (fd !== undefined && String(fd) !== "0") continue;
+    if (r.type === "HereDoc") text = String((r.body as SyntaxNode | undefined)?.text ?? "");
+    else if (r.type === "HereString") text = String((r.target as SyntaxNode | undefined)?.value ?? "");
+    else if (r.type === "Redirect" && String(r.operator).startsWith("<")) text = null;
+  }
+  return text;
+}
 
 /**
- * The command lines this clause hands to a shell: the word after a `-c` that
- * follows a shell or a command runner, and everything after `eval`. A `-c`
- * after anything else (`grep -c`, `wc -c`, `cut -c`) is a count or a width,
- * and a shell named only AFTER the flag is its argument, not its program
- * (round 2 of #5161).
+ * Programs that wrap another and are not the one a flag after them belongs to:
+ * `timeout 5 grep -c x` runs `grep`, whose `-c` is a count. Not here: a runner
+ * with a `-c` of its own (`su`, `runuser`, `script`, `flock`, `sg`).
+ */
+const TRANSPARENT = new Set(["env", "timeout", "nice", "nohup", "setsid", "time", "sudo", "doas", "command", "exec", "stdbuf", "ionice", "xargs"]);
+
+/** Programs whose `-c` counts or measures, so its argument is text and never a command line. */
+const COUNTERS = new Set([
+  "grep", "egrep", "fgrep", "rgrep", "zgrep", "zegrep", "zfgrep", "rg", "ag", "ack",
+  "wc", "cut", "head", "tail", "uniq", "sort", "fold", "column",
+]);
+
+const ASSIGNMENT_WORD = /^[A-Za-z_][A-Za-z0-9_]*(?:\[[^\]]*\])?\+?=/;
+
+/**
+ * Where the program this clause runs sits among its words: past assignments,
+ * past a wrapper (`timeout 5`, `nice -n 5`, `env A=1`), its flags and the
+ * duration or number it takes, or -1 when nothing is left. A wrapper's own
+ * flag takes a word this does not skip (`sudo -u bob grep`), so that reads as
+ * a program it does not know, and an unknown program's `-c` is read as a
+ * command (the direction that refuses).
+ */
+function programAt(c: string[]): number {
+  let wrapped = false;
+  for (let i = 0; i < c.length; i++) {
+    const w = c[i];
+    if (ASSIGNMENT_WORD.test(w)) continue;
+    if (TRANSPARENT.has(basename(w))) {
+      wrapped = true;
+      continue;
+    }
+    if (wrapped && (w.startsWith("-") || /^\d+(?:\.\d+)?[smhd]?$/.test(w))) continue;
+    return i;
+  }
+  return -1;
+}
+
+/**
+ * The command lines this clause hands to a program that runs them: the word
+ * after a `-c`, read by the program it belongs to (`programAt`), and everything
+ * after `eval`. The program need not be a shell by name: `"$SHELL" -c '…'` and
+ * `sg group -c '…'` run it, as `clauses` reads them. It is text when the
+ * program is a counter (`grep -c`, `timeout 5 grep -c`, `wc -c`, `cut -c`),
+ * which `COUNTERS` lists, so a program nobody listed reads as a runner. A
+ * limit: `find … -exec grep -c … {} \;` and `git grep -c` read as runners, and
+ * are refused only when the text after the flag is itself a create in a loop.
  */
 function loopedInner(c: string[]): string[] {
   const out: string[] = [];
+  const program = programAt(c);
   for (let i = 0; i < c.length; i++) {
     if (basename(c[i]) === "eval") {
       if (i + 1 < c.length) out.push(c.slice(i + 1).join(" "));
       break;
     }
-    if (/^-[A-Za-z]*c$/.test(c[i]) && i + 1 < c.length && c.slice(0, i).some(w => isShellWord(w) || COMMAND_RUNNERS.has(basename(w)))) {
+    if (COMMAND_FLAG.test(c[i]) && i + 1 < c.length && program !== -1 && program < i && !COUNTERS.has(basename(c[program]))) {
       out.push(c[i + 1]);
     }
   }
   return out;
+}
+
+/**
+ * Whether this clause is a shell that reads its program from stdin: no `-c`,
+ * and no script file operand unless `-s` came first (`bash -s "$f"` reads
+ * stdin and `$f` is its `$1`; `bash check.sh` reads the file).
+ */
+function readsStdinProgram(c: string[]): boolean {
+  const program = programAt(c);
+  if (program === -1 || !isShellWord(c[program])) return false;
+  let sawS = false;
+  for (let i = program + 1; i < c.length; i++) {
+    const w = c[i];
+    if (w === "--") return sawS || i + 1 >= c.length;
+    if (/^[-+][oO]$/.test(w) || w === "--rcfile" || w === "--init-file") {
+      i++;
+      continue;
+    }
+    if (/^-[A-Za-z]+$/.test(w)) {
+      if (w.includes("c")) return false;
+      if (w.includes("s")) sawS = true;
+      continue;
+    }
+    if (w.startsWith("-") || w.startsWith("+")) continue;
+    return sawS; // the first operand is a script file, unless -s made it an argument
+  }
+  return true;
 }
 
 /**
@@ -343,12 +435,14 @@ function loopedInner(c: string[]): string[] {
  * iteration count, and its `--body-file "$f"` names no file the dedupe can
  * open, so the budget could not fail on a loop. It reads to the depth of 4 that
  * `clauses` reads to, and a loop around `bash -c '…'` counts too: the inner
- * create runs once per iteration. A `-c` is read only after a shell or a listed
- * command runner, not after any program as `clauses` does (a limit).
+ * create runs once per iteration.
+ *
+ * A heredoc or herestring is attributed to the command it is written on
+ * (`stdinText`): when that command is a shell reading stdin
+ * (`readsStdinProgram`), its text runs where the command does, in the loop or
+ * out of it, #5165. Any other heredoc is read as on main, as not looped.
  */
 export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean {
-  // A heredoc or herestring program is read as not looped, as on main: which
-  // shell feeds which heredoc is not attributed (a limit, named in the PR body).
   const main = parsedCommands(cmd);
   for (const text of [cmd, ...interpreterPrograms(cmd).map(p => p.program)]) {
     const read = text === cmd ? main : parsedCommands(text);
@@ -358,6 +452,8 @@ export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean
       if (loop && createsIssue(c)) return true;
       if (depth >= 4) continue;
       for (const inner of loopedInner(c)) if (loopedCreate(inner, depth + 1, loop)) return true;
+      const fed = read.stdin[i];
+      if (fed !== null && readsStdinProgram(c) && loopedCreate(fed, depth + 1, loop)) return true;
     }
   }
   return false;

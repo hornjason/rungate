@@ -10362,14 +10362,52 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
     expect(loopedCreate(`for f in $(gh issue create --title t --body-file a.md); do echo "$f"; done`)).toBe(false);
   });
 
-  test("a heredoc or herestring program is read as not looped, as on main (a named limit)", () => {
-    expect(loopedCreate(`for f in a b; do bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF\ndone`)).toBe(false);
-    expect(loopedCreate(`for f in a b; do bash <<< 'gh issue create --title t --body-file a.md'; done`)).toBe(false);
-    // CONTROL (round 3): a looped stdin shell beside an unlooped heredoc is one filing, not a loop
-    expect(loopedCreate(`for f in a b; do bash < "$f"; done; bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
-    expect(loopedCreate(`bash <<'EOF'\ngh issue create --title t --body-file a.md\nEOF`)).toBe(false);
+  test("#5165: a heredoc or herestring fed to a shell the loop runs reads as looped", () => {
+    const create = "gh issue create --title t --body-file a.md";
+    for (const cmd of [
+      `for f in a b; do bash <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do bash -s "$f" <<EOF\n${create}\nEOF\ndone`,
+      `for f in a b; do bash <<< '${create}'; done`,
+      `for f in a b; do sudo -n bash -s "$f" <<'EOF'\n${create}\nEOF\ndone`,
+      `while read f; do /bin/sh <<'EOF'\n${create}\nEOF\ndone < list`,
+    ]) expect(loopedCreate(cmd), cmd).toBe(true);
   });
 
+  test("#5165 CONTROL: only the heredoc of the shell the loop runs is looped", () => {
+    const create = "gh issue create --title t --body-file a.md";
+    for (const cmd of [
+      `for f in a; do bash -c true; done; bash <<'EOF'\n${create}\nEOF`,
+      `for f in a b; do bash < "$f"; done; bash <<'EOF'\n${create}\nEOF`,
+      `for f in a b; do bash scripts/check.sh "$f" <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do bash -c 'cat' <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do bash <<'EOF' < "$f"\n${create}\nEOF\ndone`,
+      `for f in a b; do cat <<'EOF'\n${create}\nEOF\ndone`,
+      `for f in a b; do echo "$f"; done; bash <<'EOF'\n${create}\nEOF`,
+    ]) expect(loopedCreate(cmd), cmd).toBe(false);
+  });
+
+  test("#5165: a -c is read by the program it belongs to, not by a name list", () => {
+    const create = "gh issue create --title t --body-file a.md";
+    for (const cmd of [
+      `for f in a b; do "$SHELL" -c '${create}'; done`,
+      `for f in a b; do sg group -c '${create}'; done`,
+      `for f in a b; do timeout 5 bash -c '${create}'; done`,
+      `for f in a b; do env A=1 sg group -c '${create}'; done`,
+    ]) expect(loopedCreate(cmd), cmd).toBe(true);
+    for (const cmd of [
+      `for f in a b; do grep -c 'gh issue create' "$f"; done`,
+      `for f in a b; do timeout 5 grep -c 'gh issue create' "$f"; done`,
+      `for f in a b; do nice -n 5 env A=1 wc -c 'gh issue create' "$f"; done`,
+    ]) expect(loopedCreate(cmd), cmd).toBe(false);
+  });
+
+  test("#5165: the refusal reaches the gate for each new reading", async () => {
+    const create = "gh issue create --title t --body-file a.md";
+    for (const cmd of [`for f in a b; do bash -s "$f" <<'EOF'\n${create}\nEOF\ndone`, `for f in a b; do sg g -c '${create}'; done`]) {
+      const r = await filingGate(cmd, { projectRoot: tmpdir() });
+      expect(r.refusal, cmd).toBe(LOOP_FILING_REFUSAL);
+    }
+  });
   test("CONTROL: -c of a non-shell (grep -c) naming the create text in a loop is a count, not a filing", () => {
     expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' "$f"; done`)).toBe(false);
     expect(loopedCreate(`for f in a b; do eval 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
