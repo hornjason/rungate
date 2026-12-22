@@ -30,7 +30,7 @@ function gitOut(cwd: string, args: readonly string[]): string | null {
 }
 
 const CRITERION_LINE = /^- \[( |x|X)\] (\S+?):/;
-const NEEDS_LINE = /^\s{2,}needs:\s*(.*?)\s*$/;
+const NEEDS_LINE = /^\s{2,}needs:(.*)$/; // the value is trimmed by the caller: a lazy group between two \s* repeats backtracks
 const READING_LINE = /^\s{2,}reading:(.*)$/;
 const PROOF_OR_WAIVER_LINE = /^\s{2,}(proved-by|waived-reason|waived-by|waived-until):\s*\S/;
 
@@ -61,7 +61,7 @@ export function parseReadingLine(specText: string, id: string): ReadingLine | Re
   const block = blockOf(specText, id);
   if (block === null) return { refusal: `${id} is not an unticked criterion of the spec` };
   if (block.ticked) return { refusal: `${id} is not an unticked criterion of the spec: it is ticked already` };
-  const needs = block.lines.map(l => NEEDS_LINE.exec(l)?.[1]).find(v => v !== undefined);
+  const needs = block.lines.map(l => NEEDS_LINE.exec(l)?.[1]?.trim()).find(v => v !== undefined);
   if (needs !== "run") return { refusal: `${id} declares \`needs: ${needs ?? ""}\`: the run recorder proves only a \`needs: run\` criterion` };
   if (block.lines.some(l => PROOF_OR_WAIVER_LINE.test(l))) {
     return { refusal: `${id}'s block already carries a proved-by or waiver line, so a run proof would not be written` };
