@@ -8,7 +8,7 @@
  * it finds inside backticks or a fenced block, so the PR merges, the author
  * sees the sentence they wrote, and the issue stays open.
  *
- * Measured on `hornjason/pai-harness` at 2026-10-23T15:31Z: of **50** open
+ * Measured on a user-owned repository at 2026-10-23T15:31Z: of **50** open
  * issues, **27** carry at least one merged pull request cross-reference, from
  * **65** distinct merged pull requests. Running this detector over all 65
  * produced **one** report — PR #1208, naming #1148 and #1157. Its second line
@@ -166,7 +166,7 @@ function closingKeywordPattern(): RegExp {
   // from the squash subject "fix(#1148): …" (PR #1208), the conventional-commit
   // form most subjects here take.
   // And an optional `owner/repo` before the `#` (AI review of #2120):
-  // `Fixes hornjason/rungate#1717` closes #1717 as surely as the bare form.
+  // `Fixes <owner>/<repo>#1717` closes #1717 as surely as the bare form.
   // Group 1 the keyword, 2 the repository if spelled, 3 the number.
   return new RegExp(
     `\\b(${CLOSING_KEYWORDS.join("|")})\\b[ \\t]*[:(]?[ \\t]*([\\w.-]+\\/[\\w.-]+)?#(\\d+)\\b`,
@@ -778,7 +778,7 @@ export interface RefsLinkedConflict {
  * span or fenced block) for that GitHub's linked set holds in this repository.
  *
  * The linked set decides, and the body is read only to say what linked it, as
- * with `strayClosingReferences`: fleetglass PR #373 said `Refs #140` and
+ * with `strayClosingReferences`: a pull request said `Refs #140` and
  * "merging must not close #140", and the second sentence closed #140.
  */
 export function refsLinkedConflicts(
@@ -996,7 +996,7 @@ function inertCaseLine(refs: InertClosingReference[]): string {
  * #4371: the annotation for a keyword found only in a fenced block when the PR
  * already links an issue in this repository. It names the keyword and the issue
  * and does not refuse: a fenced block is quoted output, and the live link closes
- * what the author meant to close (fleetglass PR #783, `Fixes #42` in a test log).
+ * what the author meant to close (a pull request, `Fixes #42` in a test log).
  */
 export function fencedWarningMessage(
   fenced: InertClosingReference[],

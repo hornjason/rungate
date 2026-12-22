@@ -33,8 +33,9 @@ import {
   boardInit, boardKeyProblem, boardSetupKeys, holdLabelsProblem, describeLeftOff, ensureLabels, ensuredLabelsFor, parseBoardFlags, setupLabelsFor,
   type BoardApi, type LabelApi, type ProjectReading,
 } from "../lib/board-init";
-import { readBoardIdReading } from "../lib/config-readers";
-import { resolveConfig, writeBoardConfig } from "../lib/config-loader";
+import { readBoardIdReading, readPipelineAccount } from "../lib/config-readers";
+import { DEFAULT_BOT } from "../lib/scaffold/setup-bot";
+import { resolveConfig, tryLoadRungateConfig, writeBoardConfig } from "../lib/config-loader";
 import { createGitHubClient, createLabel, hasLabel, parseOwnerRepo, resolveGitHubToken, type GitHubClient } from "../lib/github";
 import { expectedBoardKeys } from "../lib/scaffold/board-keys";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -325,6 +326,25 @@ export async function main(argv: string[], root = process.cwd(), api?: BoardApi,
   } catch (e) {
     console.error(`board-init: UNMEASURED — the board and its config are whole, but a label could not be made (${(e as Error).message}). Run it again to make the labels.`);
     return REFUSAL_EXIT;
+  }
+  // #5129: a private board made as the owner is unreadable to the lane account until it is a writer. The grant lives in `scaffold --bot` (one writer, lib/scaffold/setup-bot.ts); this names it, and says why it cannot check it.
+  // `--keys-and-labels` is how `scaffold --fix` runs this command, and it makes the grant right after, so the line would be wrong there.
+  if (!setupKeys && r.changed.some(c => c.startsWith("created the project"))) {
+    let lane = DEFAULT_BOT;
+    try {
+      // A corrupt `board.pipelineAccount` is not a missing one (config-access.md): readPipelineAccount reads both as null.
+      const rawBoard = (tryLoadRungateConfig(projectRoot) as { board?: Record<string, unknown> } | null | undefined)?.board;
+      const raw = rawBoard && typeof rawBoard === "object" ? rawBoard.pipelineAccount : undefined;
+      if (raw !== undefined && (typeof raw !== "string" || raw.trim() === "")) {
+        console.log(`board-init: UNMEASURED — board.pipelineAccount is ${JSON.stringify(raw)}, which must be a non-blank string, so no lane account is named. Fix it, then run \`bunx rungate scaffold . --bot <login> --fix\` to make the lane account a writer on this new board.`);
+        return 0;
+      }
+      lane = readPipelineAccount(projectRoot) ?? DEFAULT_BOT;
+    } catch (e) {
+      console.log(`board-init: UNMEASURED — board.pipelineAccount could not be read (${(e as Error).message}), so no lane account is named. Fix the config, then run \`bunx rungate scaffold . --bot <login> --fix\`.`);
+      return 0;
+    }
+    console.log(`board-init: ${lane} is the lane account and is not yet a writer on this new board. Make it one with \`bunx rungate scaffold . --bot ${lane} --fix\`. GitHub offers no read of a board's writers, so board-init cannot check it.`);
   }
   return 0;
 }

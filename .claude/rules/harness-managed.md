@@ -41,6 +41,7 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `.claude/commands/dry-run.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `.claude/commands/board.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `.claude/commands/work-loop.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
+| `.github/ISSUE_TEMPLATE/card.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `docs/adr/TEMPLATE.md` | regenerate | Copy to docs/adr/ADR-<n>-<slug>.md | Don't edit the template |
 | `.claude/rules/*.md` | provenance | Edit under `## Project-owned` (#1553) | Don't edit outside it (refused) |
 | `.claude/scaffold-profile.json` | regenerate | `scaffold --profile` | Don't edit |
@@ -50,4 +51,4 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `PROJECT-STATE.md` | create-only | DA-owned (#296); derivation: `.claude/rules/key-files.md` | Don't edit directly |
 | `SUCCESS.md` | create-only | Seeded (#485); `bunx rungate create-success` re-seeds | Replace the seed (SUCCESS-1) |
 
-Strategies, section ownership, CI-job rules, incidents: `reference/harness-managed-worked-instances.md`. This file sets the PEAK instruction surface (#544, #1069).
+More: `reference/harness-managed-worked-instances.md`.

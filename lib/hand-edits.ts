@@ -5,8 +5,8 @@
  * through the pipeline "with no agent editing any issue, milestone, edge or
  * field by hand", and that a run with a hand edit fails and names the edit.
  * Nothing could tell a tool's write from a person's while the pipeline wrote
- * as the same account people use. Jason's decision of 2026-11-17 gave the
- * pipeline its own account, `rungate-bot`, and said the measure starts once
+ * as the same account people use. The decision of 2026-11-17 gave the
+ * pipeline its own account, a bot login, and said the measure starts once
  * a board write is seen signed by it.
  *
  * So the reading has three parts, all here and all pure:
@@ -15,7 +15,7 @@
  *  - how one issue's GraphQL timeline becomes writes: {@link boardWritesOf}.
  *
  * Since #4227 the account does not settle it alone: lane coordinators, workers,
- * shepherds and Ops all sign as `rungate-bot`, so a write it signed is the
+ * shepherds and Ops all sign as that one login, so a write it signed is the
  * pipeline's only when a run's marker accounts for it (below). Today `board-hold.yml`
  * (for a Hold, an edge, or a worker's Dispatch), `board-flow.yml` (for a lane),
  * `board-file.yml` (for a filing's queue label and milestone, #4852) and
@@ -194,8 +194,8 @@ export type HandEditVerdict =
   | { status: "short"; since: string; read: number; edits: string[] };
 
 function sameLogin(a: string, b: string): boolean {
-  // GitHub logins are case-insensitive: `Rungate-Bot` signs as the same
-  // account as `rungate-bot`.
+  // GitHub logins are case-insensitive: `Pipeline-Bot` signs as the same
+  // account as `pipeline-bot`.
   return a.toLowerCase() === b.toLowerCase();
 }
 
@@ -241,9 +241,9 @@ export interface PipelineIdentity {
 /**
  * The verdict over every write read for the payload's issues.
  *
- * A person's write before `since` is history, not a hand edit. Jason's
+ * A person's write before `since` is history, not a hand edit. The
  * words were "the measure starts once a board write is seen signed by
- * rungate-bot", so nothing is certified until the account has written at or
+ * the bot login", so nothing is certified until the account has written at or
  * after `since`.
  */
 export function handEditVerdict(

@@ -13,8 +13,12 @@
  *
  * What it writes, and only when the issue lacks it:
  *  - the queue label (`board.queueLabel`), so the issue is in the work queue;
- *  - the milestone `activeMilestone` names: the lowest engine phase that holds
- *    an open issue, as the Ready filler reads it.
+ *  - the milestone of the phase the issue's criterion is placed in (#5128), read
+ *    from the engine spec (`board.engineSpec`) as `board-conformance` reads it.
+ *    An issue that names no criterion, declares that it serves none, or names
+ *    one the engine spec does not place in a phase is left unplaced: it used to
+ *    go to the lowest open phase (`activeMilestone`), so the phase said nothing
+ *    about the plan. When it names criteria in several phases, the lowest wins.
  * An issue that already carries one is left alone and the marker does not
  * claim it: a marker lists what THIS run wrote.
  *
@@ -29,10 +33,13 @@
  *
  * Relative imports are `../lib/` only, so a test can run a copy from a temp dir.
  */
-import { activeMilestone } from "../lib/board-ready-rule";
+import { readFileSync } from "fs";
+import { isAbsolute, join } from "path";
+import { criteriaNamedBy } from "../lib/board-mirror";
 import { holdAuthorised } from "../lib/board-hold";
-import { readOpenIssueMilestones } from "../lib/active-milestone";
-import { enginePrefixReading, readPipelineAccount, readQueueLabel } from "../lib/config-readers";
+import { enginePrefixReading, readBoardInputs, readPipelineAccount, readQueueLabel } from "../lib/config-readers";
+import { PHASE_VALUE, phaseInFamily, placementReading, placementsById } from "../lib/spec-placement";
+import { parseCriteria } from "../lib/spec-evidence";
 import { createGitHubClient } from "../lib/github";
 import { holdRunMarker } from "../lib/hand-edits";
 
@@ -47,14 +54,15 @@ export interface FilingIssue {
   /** The label connection as GitHub returned it: `pageInfo` says whether the list was cut short (#1853). */
   labels: { nodes: string[]; pageInfo: { hasNextPage: boolean } };
   milestone: string | null;
+  /** What the criterion reading needs (#5128). */
+  title: string;
+  body: string;
 }
 
 export interface FileDeps {
   read(issue: number): Promise<FilingIssue>;
-  /** Every open issue's milestone in the repository, or `null` when it could not be read to the end. */
-  openMilestones(): Promise<{ milestone: string | null }[] | null>;
-  /** The node id of an OPEN milestone by title, or `null` when the repository has none. */
-  milestoneId(title: string): Promise<string | null>;
+  /** The repository's OPEN milestones, or `null` when the list could not be read to the end. */
+  openMilestones(): Promise<{ id: string; title: string }[] | null>;
   addLabel(issue: number, label: string): Promise<void>;
   setMilestone(issue: number, milestoneId: string): Promise<void>;
 }
@@ -80,7 +88,7 @@ const ISSUE_QUERY = `query($owner:String!,$name:String!,$number:Int!){
   repository(owner:$owner,name:$name){
     issueOrPullRequest(number:$number){
       __typename
-      ... on Issue{ id state author{ login } milestone{ title } labels(first:100){ pageInfo{ hasNextPage } nodes{ name } } }
+      ... on Issue{ id state title body author{ login } milestone{ title } labels(first:100){ pageInfo{ hasNextPage } nodes{ name } } }
     }
   }
 }`;
@@ -103,6 +111,8 @@ export function liveDeps(repo: string, graphql: Graphql): FileDeps {
             __typename?: string;
             id?: string;
             state?: string;
+            title?: string;
+            body?: string | null;
             author?: { login?: string } | null;
             milestone?: { title?: string } | null;
             labels?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { name?: string }[] };
@@ -111,7 +121,7 @@ export function liveDeps(repo: string, graphql: Graphql): FileDeps {
       };
       const i = r.repository?.issueOrPullRequest;
       if (!i) throw new Error(`#${issue} was not found in ${repo}`);
-      if (i.__typename !== "Issue") return { isPullRequest: true, open: false, author: "", labels: { nodes: [], pageInfo: { hasNextPage: false } }, milestone: null };
+      if (i.__typename !== "Issue") return { isPullRequest: true, open: false, author: "", labels: { nodes: [], pageInfo: { hasNextPage: false } }, milestone: null, title: "", body: "" };
       if (typeof i.id !== "string") throw new Error(`#${issue} carried no node id`);
       issueIds.set(issue, i.id);
       const page = i.labels?.pageInfo;
@@ -125,21 +135,18 @@ export function liveDeps(repo: string, graphql: Graphql): FileDeps {
           pageInfo: { hasNextPage: page?.hasNextPage !== false },
         },
         milestone: typeof i.milestone?.title === "string" ? i.milestone.title : null,
+        title: String(i.title ?? ""),
+        body: String(i.body ?? ""),
       };
     },
-    openMilestones: () => {
-      const client = createGitHubClient();
-      return readOpenIssueMilestones((q, v) => client.graphql(q, v), owner, name);
-    },
-    async milestoneId(title) {
+    async openMilestones() {
       const r = (await graphql(MILESTONES_QUERY, { owner, name })) as {
         repository?: { milestones?: { pageInfo?: { hasNextPage?: boolean }; nodes?: { id?: string; title?: string }[] } };
       };
       const ms = r.repository?.milestones;
-      const hit = (ms?.nodes ?? []).find(m => m.title === title);
-      if (hit && typeof hit.id === "string") return hit.id;
-      if (ms?.pageInfo?.hasNextPage !== false) throw new Error("the repository's open milestones run past one page, so none was found");
-      return null;
+      // A list cut short is not read: a phase whose milestone sat on page two would read as absent.
+      if (ms?.pageInfo?.hasNextPage !== false) return null;
+      return (ms.nodes ?? []).filter(m => typeof m.id === "string" && typeof m.title === "string").map(m => ({ id: m.id!, title: m.title! }));
     },
     async addLabel(issue, label) {
       const r = (await graphql(LABEL_QUERY, { owner, name, label })) as { repository?: { label?: { id?: string } | null } };
@@ -161,7 +168,58 @@ export type FileOutcome =
   | { status: "ignored"; why: string }
   | { status: "refused"; why: string; wrote: string[] };
 
-type PlaceInput = { issue: number; owner: string; pipelineAccount: string | null; queueLabel: string | null; enginePrefix: string | null; enginePrefixUnmeasured?: string | null };
+/**
+ * The engine spec's criteria and the phase each is placed in. `null` means no
+ * engine spec is configured (nothing to place by); `unmeasured` means it is
+ * configured and could not be read, which refuses rather than guesses.
+ */
+export type SpecPhases = { ids: string[]; phases: ReadonlyMap<string, number> } | { unmeasured: string } | null;
+
+type PlaceInput = {
+  issue: number;
+  owner: string;
+  pipelineAccount: string | null;
+  queueLabel: string | null;
+  enginePrefix: string | null;
+  enginePrefixUnmeasured?: string | null;
+  specPhases?: SpecPhases;
+};
+
+/** The engine spec's criteria and phases, from its text. Pure: `readSpecPhases` reads the file. Throws when the spec's placement reads UNMEASURED (`readSpecPhases` turns that into a refusal). */
+export function specPhasesOf(content: string): { ids: string[]; phases: Map<string, number> } {
+  const reading = placementReading(content);
+  if (reading.reading === "UNMEASURED") throw new Error(`the spec's placement reads UNMEASURED: ${reading.unmeasuredReasons.join("; ")}`);
+  if (reading.unrecognised.length > 0) throw new Error(`the spec has a placement of an unknown kind (not a phase, not a known non-phase one): ${reading.unrecognised.join(', ')}`);
+  if (reading.doubled.length > 0) throw new Error(`the spec places a criterion more than once: ${reading.doubled.map(d => d.id).join(', ')}`);
+  const phases = new Map<string, number>();
+  for (const [id, placement] of placementsById(content)) {
+    const m = placement.match(PHASE_VALUE);
+    if (m) phases.set(id, Number(m[1]));
+  }
+  return { ids: parseCriteria(content).map(c => c.id), phases };
+}
+
+/** `board.engineSpec` read from `root`: `null` when none is configured, `unmeasured` when it cannot be read. */
+export function readSpecPhases(root: string): SpecPhases {
+  const spec = readBoardInputs(root).engineSpec;
+  if (spec === null) return null;
+  try {
+    return specPhasesOf(readFileSync(isAbsolute(spec) ? spec : join(root, spec), "utf-8"));
+  } catch (e) {
+    return { unmeasured: `UNMEASURED: board.engineSpec ${spec} could not be read (${(e as Error).message})` };
+  }
+}
+
+/** The phase a filing belongs in: the lowest phase of the criteria it names, or why it has none. */
+export function phaseOfFiling(i: { title: string; body: string }, spec: { ids: string[]; phases: ReadonlyMap<string, number> }): { phase: number; note?: string } | { none: string } {
+  const named = criteriaNamedBy(i, spec.ids);
+  if (named.length === 0) return { none: "it names no criterion of the engine spec" };
+  const phases = named.flatMap(id => (spec.phases.has(id) ? [{ id, phase: spec.phases.get(id)! }] : []));
+  if (phases.length === 0) return { none: `${named.join(", ")} is placed in no phase` };
+  const lowest = Math.min(...phases.map(p => p.phase));
+  const distinct = new Set(phases.map(p => p.phase));
+  return distinct.size > 1 ? { phase: lowest, note: `it names criteria in phases ${[...distinct].sort((a, b) => a - b).join(", ")}, so the lowest was chosen` } : { phase: lowest };
+}
 
 /** Read the issue, then decide and write. Pure over its deps; no marker here. */
 export async function placeFiling(input: PlaceInput, deps: FileDeps): Promise<FileOutcome> {
@@ -191,19 +249,26 @@ export async function placeRead(input: PlaceInput, i: FilingIssue, deps: FileDep
   } else {
     try {
       if (input.enginePrefixUnmeasured) throw new Error(input.enginePrefixUnmeasured);
-      const open = await deps.openMilestones();
-      if (open === null) {
-        failed.push("the open issues' milestones were not read to the end, so no phase was chosen");
+      const spec = input.specPhases ?? null;
+      if (spec !== null && "unmeasured" in spec) throw new Error(spec.unmeasured);
+      if (spec === null || input.enginePrefix === null) {
+        notes.push("no engine spec and milestone family are configured, so no phase was written");
       } else {
-        const title = activeMilestone(open, input.enginePrefix).title;
-        if (title === null) {
-          notes.push("no open issue sits in a phase milestone, so none was written");
-        } else if (UNMARKABLE.test(title)) {
-          failed.push(`milestone ${JSON.stringify(title)} holds a character the run marker cannot carry (| > or a line break), so it was not written`);
+        const want = phaseOfFiling(i, spec);
+        if ("none" in want) {
+          notes.push(`${want.none}, so no phase milestone was written`);
         } else {
-          const id = await deps.milestoneId(title);
-          if (id === null) failed.push(`milestone ${JSON.stringify(title)} is not an open milestone of the repository`);
-          else milestone = { title, id };
+          if (want.note) notes.push(want.note);
+          const open = await deps.openMilestones();
+          if (open === null) {
+            failed.push("the repository's open milestones were not read to the end, so no phase was chosen");
+          } else {
+            const hit = open.find(m => phaseInFamily(m.title, input.enginePrefix!) === want.phase);
+            if (hit === undefined) failed.push(`phase ${want.phase} of ${input.enginePrefix} has no open milestone in the repository`);
+            else if (UNMARKABLE.test(hit.title)) {
+              failed.push(`milestone ${JSON.stringify(hit.title)} holds a character the run marker cannot carry (| > or a line break), so it was not written`);
+            } else milestone = { title: hit.title, id: hit.id };
+          }
         }
       }
     } catch (e) {
@@ -293,6 +358,7 @@ export async function main(
         owner: repo.split("/")[0]!,
         pipelineAccount: readPipelineAccount(root),
         queueLabel: readQueueLabel(root),
+        specPhases: readSpecPhases(root),
         ...(() => { const r = enginePrefixReading(root); return { enginePrefix: r.prefix, enginePrefixUnmeasured: r.unmeasured }; })(),
       },
       read,

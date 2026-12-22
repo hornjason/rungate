@@ -196,6 +196,8 @@ function run(
     viewer?: string;
     /** After the post, serve the thread with the body that was posted, as `viewer`, not a canned "Fixed: r" (#4305). */
     echoPost?: boolean;
+    /** With `echoPost`: the re-read holds the thread resolved (#5137). */
+    resolvedOnReread?: boolean;
     /** Extra environment for the script (#4356: the ballot directory). */
     env?: Record<string, string>;
     /** #4832: the review comments `gh api --paginate --slurp` serves (one page), and each PR's `merged_at` (absent: not merged). */
@@ -241,7 +243,10 @@ const doc = JSON.parse(readFileSync(d + "/before.json", "utf8"));
 const id = readFileSync(d + "/id.txt", "utf8");
 const body = readFileSync(d + "/body.txt", "utf8");
 for (const n of doc.data.repository.pullRequest.reviewThreads.nodes) {
-  if (n.id === id) n.comments.nodes.push({ body, author: { __typename: "User", login: process.argv[3] }, originalCommit: { oid: "a".repeat(40) } });
+  if (n.id === id) {
+    n.comments.nodes.push({ body, author: { __typename: "User", login: process.argv[3] }, originalCommit: { oid: "a".repeat(40) } });
+    if (process.argv[4] === "resolved") n.isResolved = true;
+  }
 }
 console.log(JSON.stringify(doc));
 `,
@@ -299,7 +304,7 @@ case "$*" in
     ${opts.splitReadFails ? 'case "$*" in *isResolved*) ;; *) echo "HTTP 502" >&2; exit 1 ;; esac' : ":"}
     # #4449: GitHub serves a field only when the query names it, so databaseId is stripped unless the query asked.
     case "$*" in *databaseId*) strip=cat ;; *) strip="sed s/.databaseId.:[0-9]*,//g" ;; esac
-    if [ -f "$D/posts.log" ]; then { ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}"` : 'cat "$D/after.json"'}; } | $strip; else $strip < "$D/before.json"; fi ;;
+    if [ -f "$D/posts.log" ]; then { ${opts.echoPost ? `bun "$D/echo.ts" "$D" "${opts.viewer ?? PIPELINE}" ${opts.resolvedOnReread ? "resolved" : "open"}` : 'cat "$D/after.json"'}; } | $strip; else $strip < "$D/before.json"; fi ;;
   *user\\ --jq*) ${opts.viewerFails ? 'echo "HTTP 401" >&2; exit 1 ;;' : `echo ${opts.viewer ?? PIPELINE} ;;`}
   *actions/workflows*)
     ${opts.runsFail ? 'echo "HTTP 502" >&2; exit 1' : 'cat "$D/runs.json"'} ;;
@@ -1071,6 +1076,36 @@ describe("ai-review-reply --again (#4455)", () => {
     expect(r.posts).toBe(1);
     expect(r.code).not.toBe(0);
     expect(r.out).toContain("re-read");
+  });
+
+  // #5137: --again never resolves, so a success that leaves the thread open names the command that closes it.
+  test("#5137: --again on an answered, open thread whose re-read still shows it open names the exact --resolve command, and still resolves nothing", () => {
+    const r = run(["--thread", "T0", "--again", ...pointer], { threads: answered, echoPost: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.resolves).toEqual([]);
+    expect(r.out).toContain("thread T0 is answered and still open; resolve it with:\n  rungate ai-review-reply --repo o/r --pr 7 --resolve T0");
+  });
+
+  test("#5137: a keyed reply on an answered thread that leaves the thread open prints the same line", () => {
+    // A two-finding thread a plain reply already answered owes nothing, so the keyed reply goes through againMode.
+    const keyFor = (s: string) => `scripts/install-hooks.ts\u0000t:function creategithooks() {\u0000${s}`;
+    const keyed: Fixture[] = [
+      { title: "x", key: keyFor("one"), extraKeys: [keyFor("two")], path: "scripts/install-hooks.ts", line: 70, replies: [{ body: "Fixed: both" }] },
+    ];
+    const r = run(["--thread", "T0", "--key", "2", ...pointer], { threads: keyed, echoPost: true });
+    expect(r.out).not.toContain("unexpected gh call");
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.resolves).toEqual([]);
+    expect(r.out).toContain("thread T0 is answered and still open; resolve it with:\n  rungate ai-review-reply --repo o/r --pr 7 --resolve T0");
+  });
+
+  test("#5137: --again whose re-read shows the thread resolved prints no --resolve line", () => {
+    const r = run(["--thread", "T0", "--again", ...pointer], { threads: answered, echoPost: true, resolvedOnReread: true });
+    expect(r.code).toBe(0);
+    expect(r.posts).toBe(1);
+    expect(r.out).not.toContain("--resolve");
   });
 
   test("a word outside the four is refused unposted, as on the plain call", () => {

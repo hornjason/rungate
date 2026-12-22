@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5125-nuc-w494",
+      "paths": [
+        "package.json"
+      ],
+      "issue": 5125
+    }
+  ]
+}

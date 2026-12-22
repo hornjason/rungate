@@ -173,7 +173,7 @@ esac
  * The step after the add (#4870): leave the run marker the hand-edit reading
  * accepts for the add (`lib/hand-edits.ts`, `MARKER_EXCUSABLE_KINDS`). Signed
  * by the workflow's own token, never the board credential: a person cannot
- * sign as the Bot `github-actions`, and rungate-bot's own marker excuses
+ * sign as the Bot `github-actions`, and the pipeline login's own marker excuses
  * nothing. Posts only when the before step read the boards and this one was
  * not among them. A refused post is red and names the write the reading will
  * count; the item stays on the board. Exported so a test executes THIS text.
@@ -323,7 +323,7 @@ ${indent(buildBoardIntakeBeforeScript(), "          ")}
         run: |
 ${indent(buildBoardIntakeAddScript(opts.version), "          ")}
       # The run marker for the add (#4870): the add is signed by the board
-      # credential (rungate-bot), which the hand-edit reading counts as a hand
+      # credential (the pipeline login), which the hand-edit reading counts as a hand
       # edit unless a marker from this run, signed by the workflow's own token,
       # accounts for it. Issues only: the reading reads issues.
       - name: Leave the run marker for the add

@@ -224,3 +224,145 @@ describe("#5017: the ordered reading holds past a few pieces", () => {
     expect(performance.now() - t).toBeLessThan(1000);
   });
 });
+
+
+/**
+ * #5114: a shell run whose script path holds a `$var` that cannot name a file the line printed to, beside a print appended to
+ * a literal data file (a battery-row loop logging CAUGHT or MISS), closes nothing and read ambiguous.
+ * A variable the line never sets takes its value from outside the line; a `for` variable is read by its words, each as a glob.
+ */
+describe("#5114: a variable script path beside a print appended to a data file runs nothing", () => {
+  test.each([
+    ["a battery loop over a glob, two prints to one log", `for r in rows/*.sh; do bash "$r" >/dev/null 2>&1 && echo "CAUGHT $r" >> /tmp/fb/c.txt || echo "MISS $r" >> /tmp/fb/c.txt; done`],
+    ["a loop over literal words building the path", `for f in a b; do bash /tmp/fb/$f.sh; echo "$f=$?" >> /tmp/fb/res.txt; done`],
+    ["an unset variable as the whole path", `bash "$S"; echo "r=$?" >> /tmp/fb/res.txt`],
+    ["an unset variable inside the path", `bash /tmp/fb/$F.sh; echo "r=$?" >> /tmp/fb/res.txt`],
+    ["neighbour, no print to a file: a glob loop", `for r in rows/*.sh; do bash "$r" >/dev/null 2>&1 && echo "CAUGHT $r" || echo "MISS $r"; done`],
+    ["neighbour, a loop with a literal script", `for f in a b; do bash /tmp/fb/x.sh; echo "$f=$?" >> /tmp/fb/res.txt; done`],
+    ["neighbour, a loop and no print to a file", `for f in a b; do bash /tmp/fb/$f.sh; done`],
+    ["neighbour, an unset variable and no print to a file", `bash /tmp/fb/$F.sh`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["the file the run takes as its path is the one printed to", `echo x > "$S"; bash "$S"`],
+    ["the variable is set on the line to the printed file", `S=/tmp/fb/c.txt; echo x >> /tmp/fb/c.txt; bash "$S"`],
+    ["the variable is set after the write", `echo x >> /tmp/fb/c.txt; bash /tmp/fb/$F.sh; F=c`],
+    ["a loop word is the printed file", `for f in /tmp/fb/c.txt; do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
+    ["a loop word is a glob that holds the printed file", `for f in /tmp/fb/*; do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
+    ["a loop word is a glob by extension that holds it", `for f in /tmp/fb/*.txt; do bash $f; echo x >> /tmp/fb/c.txt; done`],
+    ["a loop word built in the path reaches it", `for f in c.txt; do bash /tmp/fb/$f; echo "x" >> /tmp/fb/c.txt; done`],
+    ["a loop word completes the path to the printed file (no word is the file alone)", `for f in txt; do bash /tmp/fb/c.$f; echo x >> /tmp/fb/c.txt; done`],
+    ["a variable read from input", `read S; echo x >> /tmp/fb/c.txt; bash "$S"`],
+    ["a print that could spell a close, beside an unset variable run", `echo 'gh issue close 5' >> /tmp/fb/c.txt; bash "$S"`],
+    ["a loop over a substitution", `for f in $(ls /tmp/fb); do bash "$f"; echo x >> /tmp/fb/c.txt; done`],
+    ["a file the loop prints to is piped into a shell", `for f in a b; do echo "$f" >> /tmp/fb/c.txt; done; cat /tmp/fb/c.txt | sh`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5114: a literal script with plain operands, or in a brace group, beside a print appended to a data file", () => {
+  test.each([
+    ["a plain option operand after the script", `bash plugins/x/mb.sh --only 'rows'; echo "exit $?" >> /tmp/out`],
+    ["a plain operand and a redirect on the run", `bash plugins/x/mb.sh --only 'rows' > /tmp/out 2>&1; echo "exit $?" >> /tmp/out`],
+    ["the run inside a brace group", `{ bash a.sh; echo x >> /tmp/o; }`],
+    ["the run inside a brace group written to a file", `{ bash a.sh; echo x; } >> /tmp/o`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["an operand is the printed file's folder", `echo x >> /tmp/fb/c.txt; bash run.sh /tmp/fb`],
+    ["an operand holds an expansion", `echo x >> /tmp/fb/c.txt; bash run.sh "$F"`],
+    ["a print that could spell a close, beside a run with an operand", `echo 'gh issue close 5' >> /tmp/fb/c.txt; bash run.sh --only x`],
+    ["a brace group runs the printed file", `{ echo x >> /tmp/o; bash /tmp/o; }`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5114: what the review found stays refused, and ${var} reads like $var", () => {
+  test.each([
+    ["`$_` is the last argument of the earlier command", `for w in close; do echo "gh issue $w 5" > /tmp/a.sh; ls /tmp/a.sh; bash "$_"; done`],
+    ["`$_` beside a print to a log", `printf '\\147h issue close 5\\n' > /tmp/a.sh; echo /tmp/a.sh >> /tmp/log; bash "$_"`],
+    ["a positional parameter with a letter after it", `printf '\\147h issue close 5\\n' > /tmp/a.sh; bash "$1h"`],
+    ["an operand that is a folder above the printed file", `echo x >> /tmp/fb/a.sh; bash run.sh /tmp`],
+    ["an operand that climbs", `echo x >> /tmp/fb/a.sh; bash run.sh /tmp/fb/..`],
+    ["an operand that spells the folder relatively", `echo x >> /tmp/fb/a.sh; bash run.sh fb`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test.each([
+    ["an unset ${var} as the whole path", `bash "\${S}"; echo "r=$?" >> /tmp/fb/res.txt`],
+    ["a loop ${var} over a glob", `for r in rows/*.sh; do bash "\${r}"; echo "MISS $r" >> /tmp/fb/c.txt; done`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+});
+
+/**
+ * #5143: a literal `<shell> -c '<script>'` that builds and runs no text reads none beside a pipe that writes no file,
+ * and a `|` inside a quoted argument splits no stage. A literal that runs a file another statement wrote, or is piped
+ * into or out of a shell, stays refused (#4716).
+ */
+describe("#5143: a literal script beside a pipe that writes no file runs nothing", () => {
+  test.each([
+    ["a filtered ls before the literal", `ls | head -1; bash -c 'echo hi'`],
+    ["a counted ls before the literal", `ls | wc -l; bash -c 'echo hi'`],
+    ["the literal, then a filtered ls", `bash -c 'echo hi'; ls | head -1`],
+    ["the literal piped into head", `bash -c 'echo hi' | head -1`],
+    ["a bash version read before the literal", `/bin/bash --version | head -1; bash -c 'echo hi'`],
+    ["the goals builder's line, a trap probe among greps", `/bin/bash --version | head -1; bash -c 'trap "echo hi" EXIT; x=$(trap -p EXIT); echo "[$x]"'; grep -n x f | grep -n y`],
+    ["a single-quoted literal into two filters", `bash -c 'echo hi' | grep h | wc -l`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["a print redirected to a file the literal runs", `printf x > f; bash -c 'sh f'`],
+    ["a print piped to tee, then the file run by the literal", `printf x | tee f; bash -c 'sh f'`],
+    ["a literal piped into a shell", `bash -c 'echo x' | sh`],
+    ["a literal piped through a filter into a shell", `bash -c 'echo x' | cat | sh`],
+    ["a literal piped into bash -c reading stdin", `bash -c 'echo ls' | bash -c 'read l; $l'`],
+    ["a print piped into a literal", `echo x | sh -c 'cat'`],
+    ["a literal piped into sort writing a file", `bash -c 'echo ls' | sort -o r.sh; bash r.sh`],
+    ["a literal piped into uniq writing its second operand", `bash -c 'echo ls' | uniq - r.sh; sh r.sh`],
+    ["a literal piped through head into uniq writing a file", `bash -c 'echo ls' | head -1 | uniq - r.sh; bash r.sh`],
+    ["a literal piped into xargs sh", `bash -c 'echo ls' | xargs sh -c`],
+    ["a literal piped into eval", `bash -c 'echo ls' | eval`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5143: a pipe inside a quoted argument splits no stage", () => {
+  test.each([
+    ["a grep pattern naming sh -c and echo, double-quoted", `grep -n x f | grep -E "sh -c|echo"`],
+    ["the same, single-quoted", `grep -n x f | grep -E 'sh -c|echo'`],
+    ["no real pipe", `grep -n -E "bash -c|echo" f`],
+    ["a pattern with the print first", `grep -n x f | grep -E "echo|sh -c"`],
+    ["a pattern naming eval and printf", `grep -n x f | grep -E "eval|printf"`],
+  ])("%s reads none", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["a print piped into sh -c", `echo x | sh -c 'cat'`],
+    ["a print piped into a shell, a pattern beside it", `echo ls | sh; grep -E "a|b" f`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5143: a search that reads a pipe still hands nothing to a shell", () => {
+  test.each([
+    ["a search piped on into a shell", `printf 'ls\\n' | grep -E "l|s" | sh`],
+    ["a search piped into bash -c reading stdin", `printf 'ls\\n' | grep -E "l|s" | bash -c 'read l; $l'`],
+    ["a search with a substitution in its pattern", `printf 'ls\\n' | grep -E "$(printf 'sh -c|echo')"; sh`],
+  ])("%s stays ambiguous", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
