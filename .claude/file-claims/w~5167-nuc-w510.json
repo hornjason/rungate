@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/5167-nuc-w510",
+      "paths": [
+        "lib/run-recorder.ts",
+        "scripts/run-recorder.ts",
+        "lib/cli-commands.ts",
+        "lib/issue-decomposition.ts",
+        "test/run-recorder.test.ts"
+      ],
+      "issue": 5167
+    }
+  ]
+}
