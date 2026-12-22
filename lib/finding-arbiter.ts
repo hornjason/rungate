@@ -410,6 +410,16 @@ function sectionSpan(body: string, id: string): { from: number; end: number } | 
 }
 
 /**
+ * Does `line` still hold a path-shaped token after the paths `pathsIn` reads
+ * are cut out: a directory, a glob, a bracketed route, an unknown extension
+ * or a bare filename? Such a token is a file the reader did not take in.
+ */
+function hasUnreadPath(line: string): boolean {
+  const rest = line.replace(/(?:[\w.@-]+\/)+[\w.-]+\.(?:ts|tsx|js|mjs|cjs|md|json|ya?ml|sh)\b/gi, " ").replace(/`/g, " ");
+  return /[/*\[\]]|\b[\w-]+\.[a-z]{1,4}\b/i.test(rest);
+}
+
+/**
  * The repository paths a card's `## Files this will change` section names, or
  * `[]` when the card has no such section or it names no path (#5136).
  *
@@ -423,12 +433,16 @@ function changedFilesOf(finding: Finding): string[] {
   const paths = new Set<string>();
   // Skip the heading line itself; every list or table line must name a path.
   for (const line of finding.body.slice(span.from, span.end).split("\n").slice(1)) {
-    if (!/^\s*(?:[-*+]|\d+[.)]|\|)\s*\S/.test(line)) continue;
     const found = pathsIn(line);
+    const isEntry = /^\s*(?:[-*+]|\d+[.)]|\|)\s*\S/.test(line);
     // A directory (`lib/`), a glob, a bare filename or an extension `pathsIn`
     // does not know: the section is only partly readable, and a partly read
     // section would call two cards disjoint that are not.
-    if (found.length === 0) return [];
+    if (isEntry && found.length === 0) return [];
+    // The same holds when such an entry shares a line with a readable path,
+    // or sits on a prose or wrapped line: whatever is left once the readable
+    // paths are cut out must hold no path-shaped token.
+    if (hasUnreadPath(line)) return [];
     for (const p of found) paths.add(p.replace(/^\.\//, ""));
   }
   return [...paths];

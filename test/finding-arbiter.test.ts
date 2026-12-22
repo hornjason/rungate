@@ -272,6 +272,36 @@ describe("AR-1b: a shared repository-wide number or symbol name is not one findi
     }
   });
 
+  test("an unreadable entry sharing a line with a readable path, or on a prose line, is partly readable: today's keying", () => {
+    const shapes = [
+      "- `test/other-territory-master.test.ts` and `lib/finding-jury/`",
+      "- `test/other-territory-master.test.ts`, `scripts/run.py`",
+      "- `test/other-territory-master.test.ts` and `app/[id]/page.tsx`",
+      "- `test/other-territory-master.test.ts`\n  and `lib/scaffold/`",
+    ];
+    for (const shape of shapes) {
+      const partial: Finding = {
+        ...master,
+        body: master.body.replace("- `test/other-territory-master.test.ts`", shape),
+      };
+      expect(partial.body, shape).toContain(shape);
+      const overlap = duplicateOverlap(partial, folded);
+      expect(overlap.keys, shape).toContain("sym:CONFIG_ROWS");
+      expect(overlap.duplicate, shape).toBe(true);
+    }
+  });
+
+  test("a path named in a prose line of the Files section counts as changed", () => {
+    const prose: Finding = {
+      ...master,
+      body: master.body.replace(
+        "- `test/other-territory-master.test.ts`",
+        "- `test/other-territory-master.test.ts`\n\nAlso `test/folded-customer-lines.test.ts` loses its old export.",
+      ),
+    };
+    expect(duplicateOverlap(prose, folded).duplicate).toBe(true);
+  });
+
   test("a leading ./ does not make one file two", () => {
     const dotted = card("new", ["./test/folded-customer-lines.test.ts"], "Folded lines are 12 rows.", "CONFIG_ROWS");
     expect(duplicateOverlap(dotted, folded).duplicate).toBe(true);
