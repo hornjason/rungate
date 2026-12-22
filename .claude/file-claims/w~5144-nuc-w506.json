@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5144-nuc-w506",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-no-regression.test.ts"
+      ],
+      "issue": 5144
+    }
+  ]
+}
