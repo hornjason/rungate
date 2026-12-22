@@ -290,6 +290,22 @@ describe("recording", () => {
     expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
   });
 
+  test("refuses an ignored file the command could read, but not node_modules", () => {
+    const fx = fixture(specWith(["reading: touch ran.marker"]));
+    writeFileSync(join(fx.work, ".gitignore"), "secret.cfg\nnode_modules/\n");
+    commit(fx.work, "ignore rules", "2026-12-02T10:00:00Z");
+    git(fx.work, "push", "-q", "origin", "main");
+    mkdirSync(join(fx.work, "node_modules"), { recursive: true });
+    writeFileSync(join(fx.work, "node_modules", "x.js"), "dep");
+    writeFileSync(join(fx.work, "secret.cfg"), "doctored");
+    const ignored = recordReading(input(fx.work));
+    expect("refusal" in ignored && ignored.refusal).toContain("secret.cfg");
+    expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
+    rmSync(join(fx.work, "secret.cfg"));
+    const clean = recordReading(input(fx.work));
+    expect("refusal" in clean).toBe(false);
+  });
+
   test("a reading that rewrites the spec writes no proof", () => {
     const fx = fixture(specWith(["reading: sed -i s/an.unrelated/a.changed/ specs/FIXTURE-SPEC.md"]));
     const done = recordReading(input(fx.work));

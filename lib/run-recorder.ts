@@ -176,8 +176,14 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
   }
   const onMain = gitOut(root, ["show", `HEAD:${spec}`]);
   if (onMain === null) return { refusal: `${spec} is not in main's tip` };
-  const dirty = gitOut(root, ["status", "--porcelain"]);
-  if (dirty === null) return { refusal: "UNMEASURED: `git status` could not be read, so the checkout cannot be shown to be main's tip alone" };
+  // --ignored: an ignored file the command reads is as much an edit as an untracked one.
+  // Installed dependencies (node_modules) are the one ignored tree a checkout always holds.
+  const status = gitOut(root, ["status", "--porcelain", "--ignored"]);
+  if (status === null) return { refusal: "UNMEASURED: `git status` could not be read, so the checkout cannot be shown to be main's tip alone" };
+  const dirty = status
+    .split("\n")
+    .filter((l) => l.trim() !== "" && !/^!! (.*\/)?node_modules\/$/.test(l))
+    .join("\n");
   if (dirty.trim() !== "") {
     return { refusal: `the checkout differs from main's tip (${dirty.trim().split("\n")[0]}): the command runs against main's tree, so commit or discard every edit first` };
   }
