@@ -275,6 +275,35 @@ describe("recording", () => {
     expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
   });
 
+  test("refuses a checkout whose other files differ from main's, tracked or untracked, so the command never reads a doctored tree", () => {
+    const fx = fixture(specWith(["reading: touch ran.marker"]));
+    writeFileSync(join(fx.work, "walk.test.ts"), "tracked");
+    commit(fx.work, "tracked file", "2026-12-02T10:00:00Z");
+    git(fx.work, "push", "-q", "origin", "main");
+    writeFileSync(join(fx.work, "walk.test.ts"), "doctored to pass");
+    const tracked = recordReading(input(fx.work));
+    expect("refusal" in tracked && tracked.refusal).toContain("the checkout differs from main's tip");
+    git(fx.work, "checkout", "--", "walk.test.ts");
+    writeFileSync(join(fx.work, "extra.ts"), "untracked");
+    const untracked = recordReading(input(fx.work));
+    expect("refusal" in untracked && untracked.refusal).toContain("the checkout differs from main's tip");
+    expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
+  });
+
+  test("a reading that rewrites the spec writes no proof", () => {
+    const fx = fixture(specWith(["reading: sed -i s/an.unrelated/a.changed/ specs/FIXTURE-SPEC.md"]));
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done && done.refusal).toContain("changed specs/FIXTURE-SPEC.md");
+    expect(readFileSync(join(fx.work, SPEC), "utf8")).not.toContain("proved-by: run");
+  });
+
+  test("a spec deleted from the working tree is a refusal, not a crash", () => {
+    const fx = fixture(specWith(["reading: true"]));
+    rmSync(join(fx.work, SPEC));
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done && done.refusal).toContain("differs from");
+  });
+
   test("refuses when main's tip cannot be read", () => {
     const fx = fixture(specWith(["reading: true"]));
     git(fx.work, "remote", "set-url", "origin", join(root, "no-such-origin.git"));

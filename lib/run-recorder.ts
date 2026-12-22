@@ -137,6 +137,14 @@ function runCommand(command: string, cwd: string): CommandRun {
  * the command comes from the spec on main, and the exit code from running it here.
  * `writer` and `flip` are sync-sc-status's, passed in so lib/ imports nothing from scripts/.
  */
+function readSpec(root: string, spec: string): string | null {
+  try {
+    return readFileSync(join(root, spec), "utf8");
+  } catch {
+    return null;
+  }
+}
+
 export interface RecordInput {
   readonly root: string;
   /** Repo-relative, `/`-separated path of the spec that holds the criterion. */
@@ -147,10 +155,6 @@ export interface RecordInput {
   readonly date: string;
   readonly writer: (content: string, id: string, proof: string) => { wrote: boolean };
   readonly flip: (id: string, proof: string) => number;
-  readonly remote?: string;
-  readonly branch?: string;
-  /** A test hook for the run; the script never passes it. */
-  readonly run?: (command: string, cwd: string) => CommandRun;
 }
 
 export type Recorded = { readonly proof: string; readonly setBy: string };
@@ -161,8 +165,8 @@ export type Recorded = { readonly proof: string; readonly setBy: string };
  */
 export function recordReading(input: RecordInput): Recorded | Refusal {
   const { root, spec, id } = input;
-  const remote = input.remote ?? "origin";
-  const branch = input.branch ?? "main";
+  const remote = "origin";
+  const branch = "main";
 
   const tip = remoteTip(root, remote, branch);
   if (tip === null) return { refusal: `UNMEASURED: ${remote}'s ${branch} tip could not be read, so the checkout cannot be shown to be main's tip` };
@@ -172,8 +176,13 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
   }
   const onMain = gitOut(root, ["show", `HEAD:${spec}`]);
   if (onMain === null) return { refusal: `${spec} is not in main's tip` };
-  const working = readFileSync(join(root, spec), "utf8");
-  if (working !== onMain) return { refusal: `${spec} differs from main's: the command is read from main, so commit or discard the edit first` };
+  const dirty = gitOut(root, ["status", "--porcelain"]);
+  if (dirty === null) return { refusal: "UNMEASURED: `git status` could not be read, so the checkout cannot be shown to be main's tip alone" };
+  if (dirty.trim() !== "") {
+    return { refusal: `the checkout differs from main's tip (${dirty.trim().split("\n")[0]}): the command runs against main's tree, so commit or discard every edit first` };
+  }
+  const working = readSpec(root, spec);
+  if (working === null || working !== onMain) return { refusal: `${spec} differs from main's: the command is read from main, so commit or discard the edit first` };
 
   const line = parseReadingLine(onMain, id);
   if ("refusal" in line) return line;
@@ -188,10 +197,11 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
   const unwritable = runProofWriteRefusal(onMain, id, proof, input.writer);
   if (unwritable !== null) return { refusal: unwritable };
 
-  const ran = (input.run ?? runCommand)(line.command, root);
+  const ran = runCommand(line.command, root);
   if (ran.status !== 0) {
     return { refusal: `the reading \`${line.command}\` ${ran.status === null ? "did not finish" : `exited ${ran.status}`}; nothing is written` };
   }
+  if (readSpec(root, spec) !== onMain) return { refusal: `the reading \`${line.command}\` changed ${spec}; nothing is written` };
   if (input.flip(id, proof) === 0) return { refusal: `${id} is not an unticked criterion` };
   return { proof, setBy: setBy.sha };
 }
