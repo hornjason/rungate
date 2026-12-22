@@ -148,6 +148,7 @@ import {
   graphqlDocument,
   graphqlVariables,
   labelValues,
+  loopedCreate,
   unreadableFiling,
 } from "./issue-create-override";
 import { headingFor, ISSUE_SECTIONS, missingSections, requiredSections } from "./issue-shape";
@@ -5289,6 +5290,16 @@ export interface FilingGateReading {
   rows: FilingLedgerRow[];
 }
 
+/**
+ * The refusal for a create inside a shell loop (#5154): one sentence, the same
+ * whether `--repo` is literal, a variable or absent, because the defect is the
+ * loop and not the repository. A loop passed as ONE filing however many issues
+ * it created, so the daily budget could not fail on it.
+ */
+export const LOOP_FILING_REFUSAL =
+  "[FindingArbiter] A `gh issue create` inside a shell loop is one filing to the budget however many issues it creates: " +
+  "file each issue as its own `gh issue create` with a literal `--repo` and its own `--body-file`.";
+
 /** Nothing here created an issue, so there is nothing to adjudicate. */
 const NO_FILING: FilingGateReading = { refusal: null, note: null, rows: [] };
 
@@ -5399,6 +5410,7 @@ export async function filingGate(
   // names gh, is refused here rather than read a second way.
   const unreadable = unreadableFiling(cmd);
   if (unreadable !== null) return { refusal: `[FindingArbiter] ${unreadable}`, note: null, rows: [] };
+  if (loopedCreate(cmd)) return { refusal: LOOP_FILING_REFUSAL, note: null, rows: [] };
   const attempts = filingAttempts(cmd);
   if (attempts.length === 0) return NO_FILING;
 
