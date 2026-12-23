@@ -171,7 +171,7 @@ describe("#4933 mutants: each fix is what turns its line none", () => {
   const text = readFileSync(SRC, "utf8");
   const cases: { fix: string; swap: [string, string]; line: string; want?: string }[] = [
     { fix: "arithmetic is rewritten before the idle-assignment scan", swap: ["command = withoutArithmetic(command);", "void withoutArithmetic;"], line: `t=$(( 5 + 1 )); ${CLOSE} 5 -R o/r`, want: "one" },
-    { fix: "a headCommands arithmetic body is read as commands", swap: ["const subs = depth <= 0 ? arithmeticSubstitutions(text) : null;", "const subs: string[] | null = null;"], line: `t=$(( $(date -u +%s) )); sleep $t` },
+    { fix: "a headCommands arithmetic body is read as commands", swap: ["const subs = depth <= 0 ? arithmeticSubstitutions(text) : null;", "const subs: string[] | null = null;"], line: `if true; then t=$(( $(date -u +%s) )); fi; sleep $t` },
     { fix: "runsItsArguments steps over a jq name", swap: ["&& !isJqVariableName(words, i));", ");"], line: `now=$(date); jq --arg at "$now" '.t = $at' x; ${CLOSE} 5 -R o/r`, want: "one" },
     { fix: "commandMentionsClose steps over a jq name", swap: ["|| isJqVariableName(words, k)) continue;", ") continue;"], line: `now=$(date); jq --arg at "$now" '.t = $at' x > y && mv y x` },
     { fix: "a quoted cat heredoc to a data file is cut", swap: ["if (consumer && (dataFile ||", "if (consumer && (false ||"], line: WRITE },

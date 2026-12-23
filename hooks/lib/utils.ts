@@ -3308,6 +3308,13 @@ function idleSubstitution(text: string): boolean {
  * `NAME=x`. An assignment runs only its substitution, and an idle one closes nothing, so the rest of the line is read alone; the
  * reading of a substitution inside one (which the head check refuses as unreadable) is no longer asked. Quoted text is kept as it is.
  */
+/** #5181: the text ends in `NAME=` at a command's start (after `;`, `&`, `|`, `(`, a newline or earlier assignments), never an argument such as `--filter name=`. */
+function assignmentPrefix(out: string): boolean {
+  let start = 0;
+  for (let k = out.length - 1; k >= 0; k--) if (";&|(\n".includes(out[k])) { start = k + 1; break; }
+  return /^\s*(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*=$/.test(out.slice(start));
+}
+
 function withoutIdleAssignedSubstitutions(text: string): string {
   let out = "";
   let quote = "";
@@ -3317,7 +3324,7 @@ function withoutIdleAssignedSubstitutions(text: string): string {
     if (ch === "\\") { out += ch + (text[i + 1] ?? ""); i++; continue; }
     if (ch === "'" && quote === "") { quote = "'"; out += ch; continue; }
     if (ch === '"') { quote = quote === '"' ? "" : '"'; out += ch; continue; }
-    if (quote === "" && ch === "$" && text[i + 1] === "(" && /(?:^|[\s;&|(){}])[A-Za-z_]\w*=$/.test(out)) {
+    if (quote === "" && ch === "$" && text[i + 1] === "(" && assignmentPrefix(out)) {
       const end = closingParen(text, i + 1);
       if (end > 0 && idleSubstitution(text.slice(i, end + 1))) { out += "x"; i = end; continue; }
     }
