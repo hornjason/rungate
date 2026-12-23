@@ -633,7 +633,7 @@ describe("initWorkflow", () => {
     const target = join(TMP_DIR, "sub", "workflow-state.json");
     initWorkflow(target, {
       issue: 453,
-      repo: "hornjason/pai-config",
+      repo: "example-org/app",
       projectRoot: "/tmp/test",
       slug: "write-time-validation",
       issueGoal: "Add Zod write-time validation",
@@ -655,36 +655,36 @@ describe("initWorkflow", () => {
     const target = join(TMP_DIR, "init-test-1.json");
     initWorkflow(target, {
       issue: 453,
-      repo: "hornjason/pai-config",
-      issueRepo: "hornjason/asaCommandCenter",
+      repo: "example-org/app",
+      issueRepo: "example-org/tracker",
       projectRoot: "/tmp/test",
       slug: "test",
       issueGoal: "test goal",
     });
 
     const state = JSON.parse(readFileSync(target, "utf-8"));
-    expect(state.issueRepo).toBe("hornjason/asaCommandCenter");
+    expect(state.issueRepo).toBe("example-org/tracker");
   });
 
   test("defaults issueRepo to opts.repo when not provided", () => {
     const target = join(TMP_DIR, "init-test-2.json");
     initWorkflow(target, {
       issue: 453,
-      repo: "hornjason/pai-config",
+      repo: "example-org/app",
       projectRoot: "/tmp/test",
       slug: "test",
       issueGoal: "test goal",
     });
 
     const state = JSON.parse(readFileSync(target, "utf-8"));
-    expect(state.issueRepo).toBe("hornjason/pai-config");
+    expect(state.issueRepo).toBe("example-org/app");
   });
 
   test("creates parent directory if it doesn't exist", () => {
     const target = join(TMP_DIR, "deep", "nested", "dir", "workflow-state.json");
     initWorkflow(target, {
       issue: 453,
-      repo: "hornjason/pai-config",
+      repo: "example-org/app",
       projectRoot: "/tmp/test",
       slug: "test",
       issueGoal: "test goal",
@@ -697,7 +697,7 @@ describe("initWorkflow", () => {
     const target = join(TMP_DIR, "init-opts.json");
     initWorkflow(target, {
       issue: 453,
-      repo: "hornjason/pai-config",
+      repo: "example-org/app",
       projectRoot: "/tmp/test",
       slug: "test",
       issueGoal: "test goal",

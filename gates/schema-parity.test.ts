@@ -249,7 +249,7 @@ describe("GI-1: gate failure detail includes Zod error paths", () => {
  * the backward scan from the NEXT failure walks straight over it, and the
  * timed-out test is left with nothing.
  *
- * Observed on `/Users/jhorn/.rungate/.../workflow-state.json`: `tsc-pass`
+ * Observed on `<home>/.rungate/.../workflow-state.json`: `tsc-pass`
  * recorded `detail: "failed"` while the following check's detail OPENED with
  * `^ this test timed out after 5000ms.` — a diagnosis of a different check,
  * which is how it was first read.
