@@ -109,7 +109,7 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
     const corpus = readCorpus()!;
     const ab = runFilterAB(corpus.findings);
     // Recorded 2026-12-23 over #4382..#5200: the deployed arm reads WITHIN_NOISE, so the headline is MEASURED.
-    expect(renderFilterAB(ab, corpus.provenance)).toContain("MEASURED; deployed filter (deployed-demotion): WITHIN_NOISE");
+    expect(renderFilterAB(ab, corpus.provenance)).toContain("CRC-B6 filter A/B: MEASURED; deployed filter (deployed-demotion): WITHIN_NOISE");
   });
 
   test("a later round re-raising a finding is one finding; two at one line in one round are two", () => {
