@@ -210,7 +210,7 @@ describe("#5192: every board-token workflow step prints the line around its comm
     expect(flow).toContain(indent(buildBoardFlowScript(v as string)));
   });
 
-  // #5211: a release candidate's branch pins `0.8.75-rc.0`, and the capture once stopped at the patch number.
+  // #5211: a release candidate's branch pins `0.8.75-rc.0`, and the capture once matched no pin at all there (the prerelease suffix broke the match).
   test("the pin capture reads a plain version and a prerelease one, whole", () => {
     const pinOf = (v: string) => BOARD_READY_PIN.exec(`run: bunx rungate@${v} board-ready`)?.[1];
     expect(pinOf("0.8.75")).toBe("0.8.75");
