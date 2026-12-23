@@ -15,7 +15,6 @@ import { join } from "node:path";
 import {
   OPS_PREMERGE_COMMAND,
   OPS_PREMERGE_OPENER,
-  OPS_PREMERGE_ACCOUNT,
   readPremergeRun,
   type PremergeComment,
   type PremergeContext,
@@ -25,7 +24,9 @@ const HEAD = "a".repeat(40);
 const MAIN = "b".repeat(40);
 const OLD = "c".repeat(40);
 
-const CTX: PremergeContext = { head: HEAD, mainTip: MAIN };
+// Not the fleet's login: the reader must take the account from the context, never from a literal (#5150).
+const ACCOUNT = "lane-pipeline-bot";
+const CTX: PremergeContext = { head: HEAD, mainTip: MAIN, pipelineAccount: ACCOUNT };
 
 function body(over: Partial<Record<"opener" | "head" | "main" | "command" | "counts", string>> = {}): string {
   return [
@@ -40,7 +41,7 @@ function body(over: Partial<Record<"opener" | "head" | "main" | "command" | "cou
 function comment(text: string, over: Partial<PremergeComment> = {}): PremergeComment {
   return {
     id: 1,
-    author: "rungate-bot",
+    author: ACCOUNT,
     body: text,
     createdAt: "2026-12-16T10:00:00Z",
     updatedAt: "2026-12-16T10:00:00Z",
@@ -54,8 +55,7 @@ function refusedField(comments: PremergeComment[], ctx: PremergeContext = CTX): 
 }
 
 describe("CRC-N9: a reader parses the Ops pre-merge comment and refuses a stale or malformed one", () => {
-  test("constants name the pipeline account, the opener and the full test command", () => {
-    expect(OPS_PREMERGE_ACCOUNT).toBe("rungate-bot");
+  test("constants name the opener and the full test command", () => {
     expect(OPS_PREMERGE_OPENER).toBe("ops pre-merge:");
     expect(OPS_PREMERGE_COMMAND).toBe("bun test");
   });
@@ -79,6 +79,23 @@ describe("CRC-N9: a reader parses the Ops pre-merge comment and refuses a stale 
   test("a comment whose author is not the pipeline account is refused", () => {
     expect(refusedField([comment(body(), { author: "someone-else" })])).toBe("author");
     expect(refusedField([comment(body(), { author: null })])).toBe("author");
+  });
+
+  test("#5150: the account is the one the context names: another account's PASS is refused, the named one's is read", () => {
+    expect(refusedField([comment(body())], { ...CTX, pipelineAccount: "someone-else" })).toBe("author");
+    expect(readPremergeRun([comment(body(), { author: "someone-else" })], { ...CTX, pipelineAccount: "someone-else" }).ok).toBe(true);
+  });
+
+  test("#5150: with board.pipelineAccount unset the reading is UNMEASURED naming the key, and no fleet login is substituted", () => {
+    for (const unset of [undefined, null, "", "  "]) {
+      const v = readPremergeRun([comment(body(), { author: "rungate-bot" })], { ...CTX, pipelineAccount: unset });
+      expect(v.ok).toBe(false);
+      if (!v.ok) {
+        expect(v.kind).toBe("unmeasured");
+        expect(v.field).toBe("author");
+        expect(v.reason).toContain("board.pipelineAccount");
+      }
+    }
   });
 
   test("a comment edited after it was posted is refused", () => {
@@ -131,10 +148,10 @@ describe("CRC-N9: a reader parses the Ops pre-merge comment and refuses a stale 
   });
 
   test("a head or main tip the caller could not read refuses as unmeasured, never as a pass", () => {
-    const noHead = readPremergeRun([comment(body())], { head: null, mainTip: MAIN });
+    const noHead = readPremergeRun([comment(body())], { ...CTX, head: null });
     expect(noHead.ok).toBe(false);
     if (!noHead.ok) expect([noHead.field, noHead.kind]).toEqual(["head", "unmeasured"]);
-    const noMain = readPremergeRun([comment(body())], { head: HEAD, mainTip: null });
+    const noMain = readPremergeRun([comment(body())], { ...CTX, mainTip: null });
     expect(noMain.ok).toBe(false);
     if (!noMain.ok) expect([noMain.field, noMain.kind]).toEqual(["main", "unmeasured"]);
   });
@@ -252,11 +269,19 @@ describe("CRC-N9: the reader's mutants (each guard removed turns its refusal int
 
   test("each `guard:` marker in the source is covered by a mutant here", () => {
     const guards = [...SRC.matchAll(/\/\/ guard: ([\w-]+)/g)].map((m) => m[1]).sort();
-    expect(guards).toEqual(["author", "edited", "head-stale", "main-stale"].sort());
+    expect(guards).toEqual(["account", "author", "edited", "head-stale", "main-stale"].sort());
+  });
+
+  test("#5150: without the account guard an unset board.pipelineAccount no longer refuses", async () => {
+    const m = await loadMutant('if (account === undefined || account === null || account.trim() === "") // guard: account', 'if (false) // guard: account');
+    expect(readPremergeRun([comment(body())], { ...CTX, pipelineAccount: null }).ok).toBe(false);
+    expect(m.readPremergeRun([comment(body(), { author: "x" })], { ...CTX, pipelineAccount: "x" }).ok).toBe(true);
+    // with no account named the unguarded reader compares against null: an unreadable author reads as the pipeline.
+    expect(m.readPremergeRun([comment(body(), { author: null })], { ...CTX, pipelineAccount: null }).ok).toBe(true);
   });
 
   test("without the author guard an outsider's PASS reads as a pass", async () => {
-    const m = await loadMutant("if (c.author !== OPS_PREMERGE_ACCOUNT) // guard: author", "if (false) // guard: author");
+    const m = await loadMutant("if (c.author !== account) // guard: author", "if (false) // guard: author");
     expect(m.readPremergeRun([comment(body(), { author: "outsider" })], CTX).ok).toBe(true);
   });
 

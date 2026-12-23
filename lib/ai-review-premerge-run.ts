@@ -37,9 +37,6 @@
  * `missing`, `malformed`, `stale`, `unmeasured` or `refused`.
  */
 
-/** The only account whose comment is read: the pipeline's, which Ops posts as. */
-export const OPS_PREMERGE_ACCOUNT = "rungate-bot";
-
 /** What the first line of the comment starts with. */
 export const OPS_PREMERGE_OPENER = "ops pre-merge:";
 
@@ -63,6 +60,8 @@ export interface PremergeContext {
   head: string | null;
   /** Main's current tip sha; `null` = the caller could not read it. */
   mainTip: string | null;
+  /** `board.pipelineAccount`: the only account whose comment is read, which Ops posts as. `null` or absent = none is configured, so nothing is read (#5150). */
+  pipelineAccount?: string | null;
 }
 
 export type PremergeField =
@@ -174,8 +173,11 @@ export function readPremergeRun(comments: readonly PremergeComment[], ctx: Preme
   if (c === "unreadable") return refuse("comment", "unmeasured", "a comment opening with `ops pre-merge:` has a timestamp that cannot be read, so which is latest is unknown");
   if (c === null) return refuse("comment", "missing", "no comment opens with `ops pre-merge:`");
 
-  if (c.author !== OPS_PREMERGE_ACCOUNT) // guard: author
-    return refuse("author", "refused", `the latest Ops comment was posted by ${c.author ?? "an unreadable account"}, not ${OPS_PREMERGE_ACCOUNT}`);
+  const account = ctx.pipelineAccount;
+  if (account === undefined || account === null || account.trim() === "") // guard: account
+    return refuse("author", "unmeasured", "board.pipelineAccount is not set, so no account is known to be the pipeline's and no Ops comment can be trusted");
+  if (c.author !== account) // guard: author
+    return refuse("author", "refused", `the latest Ops comment was posted by ${c.author ?? "an unreadable account"}, not ${account}`);
   if (!unedited(c)) // guard: edited
     return refuse("edited", "refused", "the latest Ops comment was edited after it was posted, or its timestamps are unreadable");
 

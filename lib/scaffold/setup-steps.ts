@@ -79,7 +79,6 @@ import {
   botBoardState,
   botReport,
   botRepoState,
-  DEFAULT_BOT,
   liveBotWriter,
   parseBotFlag,
   readRepoAccess,
@@ -87,6 +86,10 @@ import {
   type Access,
   type BotWriter,
 } from "./setup-bot";
+
+/** The login a bot reading carries when none is known; the problem beside it says why (#5150). */
+const NO_BOT_LOGIN = "(no login)";
+const NO_PIPELINE_ACCOUNT = "UNMEASURED: board.pipelineAccount is not set, so no pipeline bot login is known";
 
 export type StepState =
   /** `unread` names what the reading did not cover; the closing line carries it, so "nothing owed" never hides it (SC-2848). */
@@ -286,6 +289,13 @@ export function readClaudeLogin(run: Run): LoginReadings["claude"] {
     const how = r.status === null ? "was stopped" : `exited ${r.status}`;
     return { kind: "UNMEASURED", why: `claude auth status ${how} and printed no JSON` };
   }
+}
+
+/** The bot reading when no `--bot` ran: `board.pipelineAccount`, else a problem naming that key (#5150). */
+function botFromConfig(root: string): { login: string; problem?: string } {
+  const r = readBotLogin(root);
+  if (r.kind === "UNMEASURED") return { login: NO_BOT_LOGIN, problem: r.why };
+  return r.value === null ? { login: NO_BOT_LOGIN, problem: NO_PIPELINE_ACCOUNT } : { login: r.value };
 }
 
 export function readBotLogin(root: string): LoginReadings["bot"] {
@@ -817,7 +827,7 @@ export async function readSetup(
   root: string,
   probes: SetupProbes = LIVE_SETUP_PROBES,
   opts: { tryToken?: boolean } = {},
-  bot: { login: string; board?: BotSetupReading["board"]; problem?: string } = { login: DEFAULT_BOT },
+  bot: { login: string; board?: BotSetupReading["board"]; problem?: string } = botFromConfig(root),
 ): Promise<SetupContext> {
   const human = await readHumanSteps(root, probes.human);
   const boardBlock = readBoardBlock(root);
@@ -962,7 +972,7 @@ async function applyBotFlag(
 ): Promise<{ lines: string[]; unmeasured: number; bot: { login: string; board?: BotSetupReading["board"]; problem?: string } }> {
   const flag = parseBotFlag(args, audit);
   // One resolution of the login (every round of review found another place that chose it): the value --bot names,
-  // else the account the pipeline signs as (board.pipelineAccount), else the criterion's default.
+  // else the account the pipeline signs as (board.pipelineAccount), else nothing: UNMEASURED naming that key (#5150).
   const named = args.includes("--bot") || args.some(a => a.startsWith("--bot="));
   let configured: string | null = null;
   let configProblem: string | undefined;
@@ -975,16 +985,16 @@ async function applyBotFlag(
   } catch (e) {
     configProblem = `the rungate config could not be read (${(e as Error).message})`;
   }
-  const fallback = configured ?? DEFAULT_BOT;
-  const defaulted = flag.login === DEFAULT_BOT && !named;
-  const resolved = defaulted ? fallback : flag.login;
-  const login = resolved ?? fallback;
+  const defaulted = flag.fromConfig;
+  const resolved = defaulted ? configured : flag.login;
+  const login = resolved ?? configured ?? NO_BOT_LOGIN;
   if (flag.problem !== null) {
     const asked = args.find(a => a.startsWith("--bot="))?.slice("--bot=".length) ?? args[args.indexOf("--bot") + 1] ?? "";
     return { lines: ["", `--bot: ${flag.problem}`], unmeasured: 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
   }
   if (defaulted && configProblem !== undefined) return { lines: [], unmeasured: 0, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
-  if (resolved === null) return { lines: [], unmeasured: 0, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : {}) } };
+  if (defaulted && resolved === null) return { lines: ["", `--bot: UNMEASURED — ${NO_PIPELINE_ACCOUNT}; name one with --bot <login>`], unmeasured: 1, bot: { login, problem: NO_PIPELINE_ACCOUNT } };
+  if (resolved === null) return { lines: [], unmeasured: 0, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : configured === null ? { problem: NO_PIPELINE_ACCOUNT } : {}) } };
   // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.
   if (audit && named) return { lines: ["", `--bot: ${auditWriteFlagRefusal(args, false) ?? "an audit writes nothing"}`], unmeasured: 1, bot: { login, problem: "an audit (no --fix) does not apply --bot" } };
   const note: string[] = [];

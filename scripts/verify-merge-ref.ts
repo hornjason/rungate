@@ -717,7 +717,10 @@ function findingsFact(): LandFact {
 const PREMERGE_READER =
   "const m = await import(process.argv[1]);" +
   "const a = JSON.parse(await Bun.stdin.text());" +
-  "console.log(JSON.stringify(m.readPremergeRun(a.comments, a.ctx)));";
+  "const cr = await import(process.argv[2]);" +
+  // `board.pipelineAccount` through the config loader (#5150); a corrupt config throws here, and the caller reads empty output as UNMEASURED.
+  "const account = cr.readPipelineAccount(process.argv[3]);" +
+  "console.log(JSON.stringify(m.readPremergeRun(a.comments, { ...a.ctx, pipelineAccount: account })));";
 
 /**
  * A3, the latest Ops pre-merge comment, read by `lib/ai-review-premerge-run.ts`
@@ -734,6 +737,9 @@ function premergeFact(
   timeoutMs: number,
 ): LandFact {
   const lib = Bun.fileURLToPath(new URL("../lib/ai-review-premerge-run.ts", import.meta.url));
+  const readers = Bun.fileURLToPath(new URL("../lib/config-readers.ts", import.meta.url));
+  const top = run(["git", "rev-parse", "--show-toplevel"], timeoutMs);
+  const root = top.ok && top.out !== "" ? top.out : process.cwd();
   const listed = repo
     ? run(["gh", "api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`], timeoutMs)
     : { out: "", ok: false, timedOut: false };
@@ -762,7 +768,7 @@ function premergeFact(
   const tip = base ? run(["git", "ls-remote", remote, `refs/heads/${base}`], timeoutMs) : { out: "", ok: false, timedOut: false };
   const mainTip = tip.ok && tip.out !== "" ? tip.out.split(/\s+/)[0] : null;
   const r = run(
-    ["bun", "-e", PREMERGE_READER, lib],
+    ["bun", "-e", PREMERGE_READER, lib, readers, root],
     Math.max(timeoutMs, 120_000),
     // On stdin, not argv: a long comment list over the argument limit would not start the reader.
     JSON.stringify({ comments: mapped, ctx: { head: head ?? null, mainTip } }),
