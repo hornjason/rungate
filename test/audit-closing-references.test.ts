@@ -2282,14 +2282,14 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(warnings(r.out), r.out).toHaveLength(1);
   });
 
-  test("the command is the checkout's own: a project whose test script is another command must show that one", () => {
-    const root = checkout({});
-    writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: { test: "npm test" } }));
-    const bun = run(SCRIPT, pr(SHOWN), THIS_REPO, ON, root);
+  test("#5189: the command is the base branch's own: a base whose test script is another command must show that one", () => {
+    const base = treeWith(null, JSON.stringify({ scripts: { test: "npm test" } }));
+    const head = checkout({});
+    const bun = run(SCRIPT, pr(SHOWN), THIS_REPO, ON, head, ["--base-tree", base]);
     expect(bun.code, bun.err).toBe(0);
     expect(warnings(bun.out), bun.out).toHaveLength(1);
     expect(warnings(bun.out)[0]).toContain("`npm test`");
-    const npm = run(SCRIPT, pr(SHOWN.replace("bun test", "npm test")), THIS_REPO, ON, root);
+    const npm = run(SCRIPT, pr(SHOWN.replace("bun test", "npm test")), THIS_REPO, ON, head, ["--base-tree", base]);
     expect(npm.code, npm.err).toBe(0);
     expect(npm.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
@@ -2334,12 +2334,13 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
   // directory `--base-tree` names (or nothing), so no case reaches GitHub (P-055).
   const OFF_CONFIG = JSON.stringify({ closingReferences: { prePrReview: "off" } });
   /** A tree whose `.claude/rungate/config.json` is `config`, standing for a branch's committed files. */
-  const treeWith = (config: string | null): string => {
+  const treeWith = (config: string | null, manifest: string | null = null): string => {
     const root = mkdtempSync(join(scratch, "tree-"));
     if (config !== null) {
       mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
       writeFileSync(join(root, ".claude", "rungate", "config.json"), config);
     }
+    if (manifest !== null) writeFileSync(join(root, "package.json"), manifest);
     return root;
   };
   const withBase = (body: string, base: string | null, head: string | null, refs: unknown[] = [closes(9)]) =>
@@ -2405,5 +2406,65 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(refused.err).not.toContain("CRC-A2");
     const passed = goal(`${OUTPUT}\nPredicted: the round count falls from 4.5 to 2 by 2027-01-15.\n`);
     expect(passed.code, passed.err).toBe(0);
+  });
+
+  // #5189: CRC-A1's command is the BASE branch's, so a pull request cannot rewrite the command its body must show.
+  const testCmdConfig = (cmd: string) => JSON.stringify({ dev: { testCmd: cmd } });
+  /** A checkout (the pull request's merge commit) whose own config sets `dev.testCmd`. */
+  const headWithCmd = (cmd: string): string => {
+    const head = checkout({});
+    mkdirSync(join(head, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(head, ".claude", "rungate", "config.json"), testCmdConfig(cmd));
+    return head;
+  };
+  const shows = (cmd: string) => `Fixes #9\n\n${FENCE}\n$ ${cmd}\n 3 pass\n${FENCE}\n${REVIEWED}`;
+  const crcA1 = (out: string) => warnings(out).filter(w => w.includes("CRC-A1"));
+
+  test("#5189: a checkout that names `true` does not change the command: the base's `bun test` is the one a body must show", () => {
+    const base = treeWith(testCmdConfig("bun test"));
+    const r = withBase(shows("true"), base, headWithCmd("true"));
+    expect(r.code, r.err).toBe(0);
+    expect(crcA1(r.out), r.out).toHaveLength(1);
+    expect(crcA1(r.out)[0]).toContain("`bun test`");
+    expect(crcA1(r.out)[0]).not.toContain("`true`");
+  });
+
+  test("#5189: the reverse: a body showing the base's `bun test` carries no warning while the checkout names `true`", () => {
+    const base = treeWith(testCmdConfig("bun test"));
+    const r = withBase(shows("bun test"), base, headWithCmd("true"));
+    expect(r.code, r.err).toBe(0);
+    expect(r.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+  });
+
+  test("#5189: a base with no `dev.testCmd` and a manifest `scripts.test` uses that script; a base config's command beats the script", () => {
+    const script = withBase(shows("bun test"), treeWith(null, JSON.stringify({ scripts: { test: "npm test" } })), null);
+    expect(script.code, script.err).toBe(0);
+    expect(crcA1(script.out), script.out).toHaveLength(1);
+    expect(crcA1(script.out)[0]).toContain("`npm test`");
+    const noKey = withBase(shows("bun test"), treeWith(JSON.stringify({ project: "x" }), JSON.stringify({ scripts: { test: "npm test" } })), null);
+    expect(crcA1(noKey.out)[0]).toContain("`npm test`");
+    const both = withBase(shows("make check"), treeWith(testCmdConfig("make check"), JSON.stringify({ scripts: { test: "npm test" } })), null);
+    expect(both.code, both.err).toBe(0);
+    expect(both.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+  });
+
+  test("#5189: a base with neither a command nor a script uses `bun test`, whatever the checkout's manifest says", () => {
+    const head = checkout({});
+    writeFileSync(join(head, "package.json"), JSON.stringify({ scripts: { test: "true" } }));
+    const r = withBase(shows("true"), treeWith(null), head);
+    expect(crcA1(r.out), r.out).toHaveLength(1);
+    expect(crcA1(r.out)[0]).toContain("`bun test`");
+  });
+
+  test("#5189: a base config that does not parse is a CRC-A1 UNMEASURED warning naming it; the checkout's command is not read", () => {
+    const r = withBase(shows("true"), treeWith("{ not json"), headWithCmd("true"));
+    expect(r.code, r.err).toBe(0);
+    const a1 = crcA1(r.out);
+    expect(a1, r.out).toHaveLength(1);
+    expect(a1[0]).toContain("UNMEASURED");
+    expect(a1[0]).toContain("base branch");
+    // Neither the checkout's command nor the default was taken as the answer: the body showing `true` is not "shown".
+    expect(a1[0]).not.toContain("`true`");
+    expect(a1[0]).not.toContain("`bun test`");
   });
 });

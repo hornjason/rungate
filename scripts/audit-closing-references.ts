@@ -73,7 +73,7 @@
  *     refusal, same place, and `Part of #N` with #N not linked still passes.
  *
  * And one reading taken just before refusals 4 and 5 are decided (#3193,
- * #3129, ADR-033, ADR-053): a body that does not show the checkout's test
+ * #3129, ADR-033, ADR-053): a body that does not show the BASE branch's test
  * command with its output gets a warning annotation under
  * `PRE_PR_EVIDENCE_PREFIX`, from `prePrEvidenceViolations`, and never refuses.
  * A body with no `Pre-PR review` section saying what the review found is
@@ -81,7 +81,10 @@
  * the changed-file list is unread and holds only `docs/adr/` paths, which is
  * annotated, or unless the BASE branch's committed rungate config sets
  * `closingReferences.prePrReview` to `"off"` (#5031), which makes that one refusal an
- * annotation naming the key. GOAL-PREDICTED and CRC-A1 never read it. Offline
+ * annotation naming the key. GOAL-PREDICTED and CRC-A1 never read it. CRC-A1's command comes from
+ * that same base read (#5189), in `testCommandDecision`'s order: the committed `dev.testCmd`, then the
+ * committed manifest's `scripts.test`, then `bun test`; never the checkout, which a pull request can
+ * edit. A base that cannot be read is a CRC-A1 UNMEASURED warning, never the checkout's command. Offline
  * (`--fixture`) the base is `--base-tree <dir>`, or nothing. A run refused before that point, by refusals 1 to 3 or by a
  * reading that could not be taken (an UNMEASURED payload field or spec sweep),
  * prints none.
@@ -135,7 +138,7 @@ import { criterionMentionsOutsideForms, outOfFormLine, specFilesIn } from "../li
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_SETTING, prePrEvidenceRefusals, prePrEvidenceViolations, prePrReviewOff } from "../lib/pre-pr-evidence";
-import { testCommandDecision } from "../lib/test-command";
+import { committedTestCommandDecision } from "../lib/test-command";
 import { type CommittedFiles, readCommittedConfig } from "../lib/config-loader";
 
 /** The one exit code every refusal travels through. */
@@ -729,14 +732,31 @@ async function main(): Promise<void> {
   // thrown, which would turn this required check red, and the review section is still read.
   const evidenceWarning = (message: string) =>
     console.log(`::warning title=Pre-PR evidence (not enforced)::${message.replace(/\n/g, "%0A")}`);
-  let testCommand: string | null = null;
-  try {
-    testCommand = testCommandDecision(process.cwd()).command;
-  } catch (e) {
-    evidenceWarning(
-      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be read from ${process.cwd()} ` +
-        `(${(e as Error).message}), so whether this body shows its output was never read.`,
+  // #5189: CRC-A1's command comes from the BASE branch's committed files, never the checkout, which
+  // is the pull request's merge commit: a command read there is one the pull request can rewrite.
+  const baseFiles = (problems: string[]): CommittedFiles =>
+    baseCommittedFiles(
+      repoNameWithOwner,
+      typeof pr.baseRefName === "string" && pr.baseRefName !== "" ? pr.baseRefName : null,
+      arg("fixture") !== null,
+      arg("base-tree"),
+      problems,
     );
+  let testCommand: string | null = null;
+  const commandProblems: string[] = [];
+  const committed = committedTestCommandDecision(baseFiles(commandProblems));
+  if (committed.status === "unreadable") {
+    evidenceWarning(
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be read from the base branch's ` +
+        `committed config (${committed.why}), so whether this body shows its output was never read.`,
+    );
+  } else if (commandProblems.length > 0) {
+    evidenceWarning(
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be fetched from the base branch ` +
+        `(${commandProblems.join("; ")}), so whether this body shows its output was never read.`,
+    );
+  } else {
+    testCommand = committed.decision.command;
   }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
   // #4940: the bodies of the issues closed here, so a `Source: goal` card's PR must carry a `Predicted:` line.
@@ -747,13 +767,7 @@ async function main(): Promise<void> {
   const readPrePrReviewRefuses = (): boolean => {
     if (prePrReviewRefuses !== null) return prePrReviewRefuses;
     const problems: string[] = [];
-    const files = baseCommittedFiles(
-      repoNameWithOwner,
-      typeof pr.baseRefName === "string" && pr.baseRefName !== "" ? pr.baseRefName : null,
-      arg("fixture") !== null,
-      arg("base-tree"),
-      problems,
-    );
+    const files = baseFiles(problems);
     const reading = readCommittedConfig(files);
     let refuses = true;
     if (reading.status === "unreadable") {

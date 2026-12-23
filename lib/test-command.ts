@@ -52,7 +52,7 @@
  */
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
-import { tryLoadRungateConfig } from "./config-loader";
+import { type CommittedFiles, readCommittedConfig, tryLoadRungateConfig } from "./config-loader";
 
 export type TestCommandSource = "config" | "package-script" | "default";
 
@@ -124,9 +124,19 @@ export function agentTestCommand(root: string): string | null {
  */
 export function inferredTestCommand(root: string): TestCommandDecision {
   const pkgPath = join(root, "package.json");
-  if (existsSync(pkgPath)) {
+  return manifestTestCommand(existsSync(pkgPath) ? readFileSync(pkgPath, "utf-8") : null);
+}
+
+/**
+ * The manifest and default rungs over a manifest's TEXT (`null` for no
+ * manifest): the one place they are decided, for a directory
+ * ({@link inferredTestCommand}) and for a commit's files
+ * ({@link committedTestCommandDecision}) alike.
+ */
+function manifestTestCommand(manifest: string | null): TestCommandDecision {
+  if (manifest !== null) {
     try {
-      const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
+      const pkg = JSON.parse(manifest);
       const script = pkg?.scripts?.test;
       if (typeof script === "string" && script.trim() !== "") {
         return {
@@ -147,6 +157,41 @@ export function inferredTestCommand(root: string): TestCommandDecision {
     source: "default",
     reason: "the project declares neither `dev.testCmd` nor a `test` script",
   };
+}
+
+/** {@link committedTestCommandDecision}'s answer: a decision, or why the commit's files could not give one. */
+export type CommittedTestCommand =
+  | { status: "decided"; decision: TestCommandDecision }
+  | { status: "unreadable"; why: string };
+
+/**
+ * {@link testCommandDecision}, over one commit's files instead of a directory (#5189).
+ *
+ * The same ladder, in the same order: `dev.testCmd` from the committed config (through
+ * `readCommittedConfig`, the loader's committed-config reader), then the committed manifest's
+ * `scripts.test`, then the default. A caller that must not take the command from a checkout a pull
+ * request can edit hands it the BASE branch's files.
+ *
+ * A config that cannot be read is `unreadable`, never the manifest's or the default's command: an
+ * unread config is not an absent one (`.claude/rules/config-access.md`). The manifest is read only
+ * when the config declares no command, as the directory form does. A `show` that cannot tell "not
+ * there" from "could not be fetched" is the caller's to report: it knows the failures it swallowed.
+ */
+export function committedTestCommandDecision(files: CommittedFiles): CommittedTestCommand {
+  const reading = readCommittedConfig(files);
+  if (reading.status === "unreadable") return { status: "unreadable", why: reading.why };
+  const declared = reading.status === "resolved" ? (reading.config as { dev?: { testCmd?: unknown } }).dev?.testCmd : undefined;
+  if (typeof declared === "string" && declared.trim() !== "") {
+    return {
+      status: "decided",
+      decision: {
+        command: declared,
+        source: "config",
+        reason: "the project declares `dev.testCmd`, which beats anything inferred",
+      },
+    };
+  }
+  return { status: "decided", decision: manifestTestCommand(files.show("package.json")) };
 }
 
 /**
