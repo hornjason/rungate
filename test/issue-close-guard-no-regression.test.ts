@@ -183,6 +183,13 @@ describe("#5191: an echo whose output reaches no shell", () => {
     `echo x | wc -l; x=$(source ./f)`,
     `echo "$(bash /tmp/x.sh)" | wc -l`,
     "echo \"`bash /tmp/x.sh`\" | wc -l",
+    // Round 5: the exemption belongs to one statement, never to the line; every other statement is read as on main.
+    `echo "$files" | wc -w; bash -c "@CLOSE@ $N"`,
+    `echo "$files" | wc -w && bash -c "@CLOSE@ $N"`,
+    `echo "$files" | wc -w || bash -c "@CLOSE@ $N"`,
+    `echo x | wc -l; bash -c "$(printf 'g%s issue clo%s 5' h se)"`,
+    `echo x | wc -l; echo y | bash`,
+    `echo x | wc -l; printf 'g%s issue clo%s 5\\n' h se | bash`,
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
   test.each(REFUSED.map(c => [c]))("%s is refused or reads the close", command => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
