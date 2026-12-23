@@ -2475,16 +2475,97 @@ function holdsRunner(raw: string, flat: string): boolean {
   return false;
 }
 
+/** Programs that only read what a pipe hands them: they run none of it, and their own output goes to the terminal. */
+const PIPE_READERS = /^(?:wc|grep|egrep|fgrep|cat|head|tail|cut)$/;
+
+/**
+ * #5191: a statement that is a print (`echo`, `printf`, `print`) heading a pipeline whose other stages are all pipe readers
+ * (`echo "$files" | wc -w`) hands what it prints to no shell, no `eval` and no file. Returns the line with each such statement
+ * replaced by `:` and every other statement as it was, so those are read exactly as before. Conservative: a print word anywhere
+ * but a stage head (inside a quoted string, a substitution, a heredoc), a redirect on any stage of that pipeline, or a stage
+ * that is no reader leaves that statement as it was; a line that sources, evals, execs or defines a function is returned whole.
+ */
+function withoutReaderPrints(raw: string): string {
+  if (raw.includes("<<") || raw.includes("|&")) return raw;
+  const stages: { text: string; sep: string }[] = [];
+  let cur = "";
+  let sep = "";
+  let q = "";
+  let depth = 0;
+  let tick = false;
+  const split = (next: string) => { stages.push({ text: cur, sep }); cur = ""; sep = next; };
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    // A backslash is literal inside single quotes: `'a\'` ends at the second quote.
+    if (q === "'") { cur += c; if (c === "'") q = ""; continue; }
+    if (c === "\\") { cur += c + (raw[++i] ?? ""); continue; }
+    if (q) { cur += c; if (c === q) q = ""; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === "`") tick = !tick;
+    else if (c === "(" || c === "{") depth++;
+    else if (c === ")" || c === "}") depth--;
+    if (depth > 0 || tick || depth < 0) { cur += c; continue; }
+    if (c === "|") { if (raw[i + 1] === "|") { i++; split("||"); } else split("|"); continue; }
+    if (c === ";" || c === "\n") { split(";"); continue; }
+    if (c === "&") {
+      // `2>&1`, `>&2` and `&>file` are redirections, not separators.
+      if (/[<>]/.test(raw[i - 1] ?? "") || raw[i + 1] === ">") { cur += c; continue; }
+      if (raw[i + 1] === "&") { i++; split("&&"); } else split("&");
+      continue;
+    }
+    cur += c;
+  }
+  if (q || depth !== 0 || tick) return raw;
+  split("");
+  const heads = stages.map(s => (s.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
+  // A stage that sources a file, evals text, or defines a function runs what it is handed: that line keeps the old reading, as every test of it expects.
+  if (stages.some(s => s.text.replace(/["'\\]/g, "").split(/[\s(){}]+/).some(w => /^(?:\.|source|eval|exec|builtin|command)$/.test(w)) || /^\s*(?:function\s|[A-Za-z_][\w.:-]*\s*\(\s*\))/.test(s.text))) return raw;
+  // A head that expands (`$X`, `$(which gh)`, a backtick) runs text this function cannot read: the line keeps the old reading.
+  if (heads.some(h => /[$`]/.test(h))) return raw;
+  // The shell removes quotes and backslashes first: `p\rintf` and `"echo"` are prints.
+  const bare = (h: string) => h.replace(/["'\\]/g, "");
+  const printAt = heads.map(h => /^(?:echo|printf|print)$/.test(bare(h)));
+  const printCount = printAt.filter(Boolean).length;
+  if (printCount === 0 || printCount !== (raw.replace(/["'\\]/g, "").match(/\b(?:echo|printf|print)\b/g) ?? []).length) return raw;
+  // One statement is a print stage plus the reader stages piped after it; it drops out only when every check holds.
+  const exempt = new Set<number>();
+  stages.forEach((s, k) => {
+    if (!printAt[k] || s.sep === "|" || /[<>]/.test(s.text)) return;
+    // A substitution in the print's own text runs inside it: `echo "$(bash x)" | wc` runs bash.
+    if (/\$\(|`/.test(s.text)) return;
+    // `printf -v VAR` stores its text in a variable a later command can run.
+    if (s.text.trim().split(/\s+/).slice(1).some(w => /^-v/.test(w))) return;
+    let end = k + 1;
+    while (end < stages.length && stages[end].sep === "|") end++;
+    if (end === k + 1) return;
+    // A reader is a bare name (`./cat` is any program), and its words hold no redirect and no expansion: `wc $(bash)` hands the pipe to bash.
+    if (!stages.slice(k + 1, end).every((r, j) => PIPE_READERS.test(heads[k + 1 + j]) && r.text.trim().startsWith(heads[k + 1 + j]) && !/[<>$`]/.test(r.text))) return;
+    for (let j = k; j < end; j++) exempt.add(j);
+  });
+  if (exempt.size === 0) return raw;
+  let out = "";
+  stages.forEach((s, k) => {
+    if (exempt.has(k) && stages[k].sep === "|") return;
+    out += s.sep;
+    out += exempt.has(k) ? " :" : s.text;
+  });
+  return out;
+}
+
 export function runsBuiltText(text: string): boolean {
   const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(text))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
-  if (holdsRunner(raw, flat)) return true;
+  // #5191: a statement that prints into bare pipe readers is read as `:`; every other statement is read as on main.
+  const text2 = withoutReaderPrints(raw);
+  const flat2 = text2.replace(/["'\\]/g, "");
+  if (!PRINT_STAGE.test(flat2)) return false;
+  if (holdsRunner(text2, flat2)) return true;
   // `source` spelled `.` is read outside single quotes: `jq 'select(. as $x | …)'` holds a jq dot, not a sourcing one (#4810).
   // An escaped backtick is a literal one (a markdown code span in a heredoc body), and a backslash pair is one backslash: neither heads a command.
-  if (sourcesWithDot(blankEscapedOutsideBackticks(blankSingleQuoted(raw)).replace(/["'\\]/g, ""))) return true;
-  return (tokenizeShell(raw, true) ?? []).some(cmd => {
+  if (sourcesWithDot(blankEscapedOutsideBackticks(blankSingleQuoted(text2)).replace(/["'\\]/g, ""))) return true;
+  return (tokenizeShell(text2, true) ?? []).some(cmd => {
     let words = commandWords([...cmd]);
     // #4921: `name() { body; }` defines a function: `name()` is no command head (its parentheses read as meta), and the body reads like any command list.
     const defLen = words.length && /^[A-Za-z_][\w.:-]*\(\s*\)$/.test(words[0].text) ? 1 : words.length > 1 && /^[A-Za-z_][\w.:-]*$/.test(words[0].text) && /^\(\s*\)$/.test(words[1].text) ? 2 : 0;
@@ -3322,7 +3403,8 @@ const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*
  * the line. Anything else keeps the refusal (#4716): a missing literal says nothing about what a decoder or a join will run.
  */
 function inertBuiltText(command: string): boolean {
-  const flat = command.replace(/["']/g, "");
+  // #5191: an escaped `\$?` inside a double-quoted `bash -c` string is the inner shell's `$?`, inert as a bare one is.
+  const flat = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
   if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat) || /(^|[\s;&|(])\.\s/.test(flat)) return false;
   if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
