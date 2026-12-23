@@ -6517,7 +6517,7 @@ function listJsFiles(projectPath: string, glob = "*.js"): { files: string[] } | 
   return { files: (r.stdout?.toString() ?? "").split("\0").filter(Boolean) };
 }
 
-const ES_MODULE_FORMS = new Set(["es6", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022", "es2023", "es2024", "esnext", "node16", "node18", "node20", "nodenext", "preserve"]);
+const ES_MODULE_FORMS = new Set(["es6", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022", "es2023", "es2024", "esnext", "preserve"]);
 
 /**
  * #5188: a code repository with no `.js` file yet may still emit some at its first build.

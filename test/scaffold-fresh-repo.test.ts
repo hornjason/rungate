@@ -477,6 +477,7 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
         withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext", noEmit: true } }), { scripts: { build: "bun build src/a.ts --format cjs --outdir dist" } }),
         withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }), { scripts: { build: "tsc -p tsconfig.build.json" } }),
         withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }), { scripts: { compile: "tsc" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "NodeNext" } })),
       ]) {
         expect(owed(run(root)).length).toBe(1);
         expect(read(root).type).toBeUndefined();
@@ -493,7 +494,7 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
     }, 60_000);
 
     test("an ES-module form with only a test script, or noEmit, is written; so is the scaffold's own tsconfig", () => {
-      const es = withTsconfig(JSON.stringify({ compilerOptions: { module: "NodeNext", outDir: "dist" } }), { scripts: { test: "bun test" } });
+      const es = withTsconfig(JSON.stringify({ compilerOptions: { module: "ES2022", outDir: "dist" } }), { scripts: { test: "bun test" } });
       run(es);
       expect(read(es).type).toBe("module");
       const noEmit = withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }));
