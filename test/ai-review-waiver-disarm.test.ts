@@ -138,7 +138,10 @@ import {
   AI_REVIEW_DISARM_LAND_FINDINGS_VAR,
   AI_REVIEW_LAND_CLEARED_TITLE,
   AI_REVIEW_LAND_FINDINGS_OUTPUT,
-  AI_REVIEW_LAND_OPS_ACCOUNT,
+  AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR,
+  disarmPipelineAccount,
+  buildReviewRunStep,
+  type VertexCiDecision,
   AI_REVIEW_LAND_OPS_COMMAND,
   AI_REVIEW_LAND_OPS_OPENER,
   AI_REVIEW_DISARM_CLI,
@@ -185,6 +188,11 @@ import {
   readPremergeRun,
 } from "../lib/ai-review-premerge-run";
 import { stubBunx, stubBunxAbsent } from "./helpers/stub-bunx";
+import { actionRef } from "../lib/workflow-actions";
+import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
+import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
+import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
+import { readPipelineAccount } from "../lib/config-readers";
 
 /** The shell GitHub supplies for a `run:` step, declared so the parity scan can see it. */
 const RUNNER_SHELL_FLAGS = ["-e"];
@@ -1250,6 +1258,8 @@ const LAND_HEAD = "1111111111111111111111111111111111111111";
 const LAND_TIP = "2222222222222222222222222222222222222222";
 const LAND_STALE = "3333333333333333333333333333333333333333";
 const LAND_T0 = "2026-12-16T19:00:00Z";
+/** A fixture login: the suite names no real account, the step is handed whichever the config holds (#5151). */
+const LAND_ACCOUNT = "ops-fixture";
 const LAND_T1 = "2026-12-16T19:05:00Z";
 
 interface LandComment {
@@ -1272,7 +1282,7 @@ function passBody(over: { head?: string; main?: string; command?: string; counts
 }
 
 function landComment(over: Partial<LandComment> = {}): LandComment {
-  return { id: 100, login: AI_REVIEW_LAND_OPS_ACCOUNT, created: LAND_T0, updated: LAND_T0, body: passBody(), ...over };
+  return { id: 100, login: LAND_ACCOUNT, created: LAND_T0, updated: LAND_T0, body: passBody(), ...over };
 }
 
 /** The comments the REST API returns, from the shape `readPremergeRun` reads. */
@@ -1287,6 +1297,8 @@ interface LandFixture {
   tip: string | "unreadable";
   head?: string;
   findings?: string;
+  /** The configured pipeline account; "" = none is configured. Default: LAND_ACCOUNT. */
+  account?: string;
 }
 
 interface LandRun extends Run {
@@ -1348,6 +1360,7 @@ exit 1
     {
       [AI_REVIEW_DISARM_HEAD_VAR]: fx.head ?? LAND_HEAD,
       [AI_REVIEW_DISARM_BASE_VAR]: "main",
+      [AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR]: fx.account ?? LAND_ACCOUNT,
       [AI_REVIEW_DISARM_LAND_FINDINGS_VAR]: fx.findings ?? AI_REVIEW_WAIVED_OUTPUT_VALUE,
     },
   );
@@ -1359,7 +1372,7 @@ function reader(fx: LandFixture) {
   const cs = fx.comments === "unreadable" ? [] : fx.comments;
   return readPremergeRun(
     cs.map((c) => ({ id: c.id, author: c.login, body: c.body, createdAt: c.created, updatedAt: c.updated })),
-    { head: fx.head ?? LAND_HEAD, mainTip: fx.tip === "unreadable" ? null : fx.tip, pipelineAccount: AI_REVIEW_LAND_OPS_ACCOUNT },
+    { head: fx.head ?? LAND_HEAD, mainTip: fx.tip === "unreadable" ? null : fx.tip, pipelineAccount: (fx.account ?? LAND_ACCOUNT) === "" ? null : (fx.account ?? LAND_ACCOUNT) },
   );
 }
 
@@ -1381,6 +1394,9 @@ const LAND_ROWS: LandRow[] = [
   { name: "the comments call fails", fx: { comments: "unreadable", tip: LAND_TIP }, field: "comment" },
   { name: "a comment from another account", fx: { comments: [landComment({ login: "someone-else" })], tip: LAND_TIP }, field: "author" },
   { name: "a newer comment from another account shadowing a PASS", fx: { comments: [landComment({ id: 1 }), landComment({ id: 2, login: "someone-else", created: LAND_T1, updated: LAND_T1 })], tip: LAND_TIP }, field: "author" },
+  { name: "no pipeline account is configured (empty), even for an otherwise good comment", fx: { comments: [landComment()], tip: LAND_TIP, account: "" }, field: "author" },
+  { name: "no pipeline account is configured and the comment is from the usual fleet login", fx: { comments: [landComment({ login: "rungate-bot" })], tip: LAND_TIP, account: "" }, field: "author" },
+  { name: "a configured account other than the fixture clears for its own comment", fx: { comments: [landComment({ login: "other-bot" })], tip: LAND_TIP, account: "other-bot" } },
   { name: "an edited comment", fx: { comments: [landComment({ updated: LAND_T1 })], tip: LAND_TIP }, field: "edited" },
   { name: "a FAIL", fx: { comments: [landComment({ body: passBody({ opener: "ops pre-merge: FAIL" }) })], tip: LAND_TIP }, field: "fail" },
   { name: "a newer FAIL over an older PASS", fx: { comments: [landComment({ id: 1 }), landComment({ id: 2, created: LAND_T1, updated: LAND_T1, body: passBody({ opener: "ops pre-merge: FAIL" }) })], tip: LAND_TIP }, field: "fail" },
@@ -1438,6 +1454,54 @@ describe("AC-9 (CRC-N9, #4789): a waived, armed review lands only through an ope
     expect(yml).toContain(
       `${AI_REVIEW_DISARM_LAND_FINDINGS_VAR}: \${{ steps.${AI_REVIEW_RUN_STEP_ID}.outputs.${AI_REVIEW_LAND_FINDINGS_OUTPUT} }}`,
     );
+  });
+
+  describe("AC-9g (#5151): the pipeline account reaches the step from board.pipelineAccount, never from this package", () => {
+    const VERTEX = {
+      config: { project: "fixture-project", region: "global", workloadIdentityProvider: "projects/1/locations/global/workloadIdentityPools/p/providers/g" },
+      reason: "fixture",
+    } as VertexCiDecision;
+    const step = (account: unknown): string =>
+      buildReviewRunStep(
+        VERTEX,
+        {
+          checkout: actionRef("actions/checkout"),
+          auth: actionRef(GOOGLE_AUTH_ACTION),
+          review: actionRef(CLAUDE_CODE_ACTION),
+          setupBun: actionRef("oven-sh/setup-bun"),
+          setupBunWith: setupBunWith(declaredBunVersion(ROOT), "    "),
+          setupBunEnv: setupBunEnv("  "),
+          uploadArtifact: actionRef("actions/upload-artifact"),
+        },
+        FIXTURE_VERSION,
+        "      ",
+        undefined,
+        account,
+      );
+
+    test("a configured account is written into the step's env", () => {
+      expect(step("ops-fixture")).toContain(`    ${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}: "ops-fixture"`);
+    });
+
+    test("no configured account writes an empty one, and no login of this package's own appears", () => {
+      for (const unset of [undefined, null]) {
+        const yml = step(unset);
+        expect(yml).toContain(`    ${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}: ""`);
+      }
+      expect(buildDisarmScript()).not.toContain("rungate-bot");
+    });
+
+    test("a corrupt value throws instead of reading as unset", () => {
+      for (const bad of ["", "  ", 7, {}, 'a"b', "a b", "a\nb"]) {
+        expect(() => disarmPipelineAccount(bad), JSON.stringify(bad)).toThrow(/board\.pipelineAccount/);
+      }
+    });
+
+    test("the committed workflow carries this repository's own board.pipelineAccount", () => {
+      const configured = readPipelineAccount(ROOT);
+      expect(configured, "this repository's config names its pipeline account").not.toBeNull();
+      expect(readFileSync(COMMITTED, "utf-8")).toContain(`${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}: "${configured}"`);
+    });
   });
 
   test("AC-9e: nothing writes the findings output yet, so the committed step cannot clear in production", () => {

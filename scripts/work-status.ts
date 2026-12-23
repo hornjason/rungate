@@ -55,7 +55,7 @@ import {
   workStatusCandidates,
   readyCensus,
   mergedCriterionLines,
-  MERGED_AUTHOR,
+  mergedAuthor,
   MERGED_WINDOW_HOURS,
   withReadTimeout,
   type MergedPullRequest,
@@ -104,7 +104,7 @@ import {
   type Throughput,
 } from "../lib/board-ready-rule";
 import { specCriteriaIn } from "../lib/board-mirror";
-import { enginePrefixReading, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
+import { enginePrefixReading, readPipelineAccountStrict, readBoardProjectId, readExpediteLabel, readHoldLabels, readReadyFloor } from "../lib/config-readers";
 import { measureClosedIssues } from "../lib/board-throughput";
 import { nextCursor } from "../lib/graphql-cursor";
 import { closingCriteria } from "../lib/closing-reference-audit";
@@ -778,6 +778,7 @@ for (const line of pullRequestViewLines(view)) console.log(line);
 // ticked, so an unticked one reads as a tick task and not as done.
 bar("MERGED, CRITERION TICK — pull requests by the lane's account in the last 24h");
 try {
+  const author = mergedAuthor(readPipelineAccountStrict(ROOT));
   const sinceMs = Date.now() - MERGED_WINDOW_HOURS * 3_600_000;
   const since = new Date(sinceMs).toISOString().replace(/\.\d+Z$/, "Z");
   const merged: MergedPullRequest[] = [];
@@ -788,7 +789,7 @@ try {
          pageInfo{hasNextPage endCursor}
          nodes{... on PullRequest{number title body
            closingIssuesReferences(first:100){pageInfo{hasNextPage} nodes{number title body repository{nameWithOwner}}}}}}}`,
-      { q: `repo:${REPO} is:pr is:merged author:${MERGED_AUTHOR} merged:>=${since}`, c: mergedAfter },
+      { q: `repo:${REPO} is:pr is:merged author:${author} merged:>=${since}`, c: mergedAfter },
     );
     for (const n of page.search.nodes) {
       if (!n?.number) continue;

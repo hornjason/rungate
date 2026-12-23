@@ -1352,8 +1352,18 @@ export function mergedCriterionLines(
   return lines;
 }
 
-/** The account whose merges the readout's `criteria-progress` row judges, and its window (#4426). */
-export const MERGED_AUTHOR = "rungate-bot";
+/**
+ * The account whose merges the readout's `criteria-progress` row judges is `board.pipelineAccount`; no login is
+ * built in (#5151). Unset reads as UNMEASURED naming that key, never as a default: the caller prints the message.
+ */
+export function mergedAuthor(pipelineAccount: string | null | undefined): string {
+  if (pipelineAccount === undefined || pipelineAccount === null || pipelineAccount.trim() === "") {
+    throw new Error("board.pipelineAccount is not set, so no account is known whose merges this row judges");
+  }
+  return pipelineAccount.trim();
+}
+
+/** The window of that row (#4426). */
 export const MERGED_WINDOW_HOURS = 24;
 
 /**
