@@ -182,7 +182,7 @@ describe("#5182: a cat heredoc body that holds printf words", () => {
     "cat >> /tmp/x/x.md <<EOF\n\\$(printf pyt)hon3\nEOF\nbun /tmp/x/x.ts",
     "cat >> /tmp/x/x.md <<EOF\n\\$(printf pyt)hon3\nEOF",
     'cat >> /tmp/x/x.md <<EOF\nan eval "\\$(/usr/libexec/path_helper -s)" line\nEOF\nbun /tmp/x/x.ts',
-    "cat >> /tmp/x/x.md <<EOF\nthe review found `printf pyt` spelled out\nEOF\nbun /tmp/x/x.ts".replace(/`/g, "\\`"),
+    "cat >> /tmp/x/x.md <<EOF\nthe review found \\`printf pyt\\` spelled out\nEOF\nbun /tmp/x/x.ts",
     "cat >> /tmp/x/x.md <<EOF\nrun printf hello then echo hi\nEOF\nbun /tmp/x/x.ts",
     "cat <<EOF\n\\$(printf pyt)hon3\nEOF\nbun /tmp/x/x.ts",
   ];
