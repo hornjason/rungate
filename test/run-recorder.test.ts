@@ -364,7 +364,7 @@ describe("the command line", () => {
     expect(r.status).toBe(0);
     expect(r.stdout).toContain("recorded RR-1: proved-by: run ");
     expect(readFileSync(join(fx.work, SPEC), "utf8")).toMatch(/proved-by: run \d{4}-\d{2}-\d{2} true/);
-    // dated in UTC, the clock the window is compared on
+    // UTC-INTENTIONAL: the recorder dates a proof in UTC, the clock its window is compared on.
     expect(readFileSync(join(fx.work, SPEC), "utf8")).toContain(`proved-by: run ${new Date().toISOString().slice(0, 10)} true`);
   });
 
