@@ -6547,12 +6547,12 @@ export function ensureModuleType(projectPath: string, actions: string[], opts: {
   if (opts.guardJs) {
     const listed = listJsFiles(projectPath);
     if ("unreadable" in listed) {
-      actions.push(`OWED: PKG-2 package.json "type" — git could not list the tree (${listed.unreadable}), so whether a .js file would change meaning is unknown and nothing was written; add "type": "module" by hand if the tree has no CommonJS .js file`);
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — git could not list the tree (${listed.unreadable}), so whether a .js file would change meaning is unknown and nothing was written; add "type": "module" by hand if the tree has no CommonJS .js file`);
       return;
     }
     if (listed.files.length > 0) {
       const shown = listed.files.slice(0, 3).join(", ") + (listed.files.length > 3 ? `, and ${listed.files.length - 3} more` : "");
-      actions.push(`OWED: PKG-2 package.json "type" — ${shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
       return;
     }
   }

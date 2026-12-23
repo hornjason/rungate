@@ -334,7 +334,7 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
   const owedPkg2 = (out: string) => out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
 
   test("no .js file: the field is added and the scaffolded conformity suite passes PKG-2 unedited", () => {
-    const root = fresh({ private: true, devDependencies: { rungate: "^0.8.74" } });
+    const root = fresh({ private: true, devDependencies: { rungate: "^7.7.73" } });
     const out = scaffold(root);
     expect(read(root).type).toBe("module");
     expect(out).toContain('UPDATED: package.json ("type": "module")');
@@ -359,7 +359,7 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
   }, 180_000);
 
   test("a tracked .js file: package.json is byte-identical and the OWED line names PKG-2 and that file", () => {
-    const root = fresh({ scripts: { test: "bun test" }, devDependencies: { rungate: "^0.8.74" } }, { "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
+    const root = fresh({ scripts: { test: "bun test" }, devDependencies: { rungate: "^7.7.73" } }, { "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
     const before = readFileSync(join(root, "package.json"), "utf-8");
     const out = scaffold(root);
     expect(read(root).type).toBeUndefined();

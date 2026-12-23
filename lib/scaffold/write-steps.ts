@@ -186,6 +186,11 @@ export function runScaffoldWriteSteps(
   // whether to emit a type check by looking for tsconfig.json on disk.
   createTsconfig(projectPath, actions);
 
+  // Before Phase 0.5 too: AGENTS.md names ESM from the manifest's `type`, so a field written after it makes the second run differ from the first (SC-364).
+  // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
+  if (projectType === "workflow") ensureModuleType(projectPath, actions);
+  else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
+
   // Phase 0.5: Generate AGENTS.md
   const agentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile);
   // Through the owned-file writer, not a bare `writeFileSync` (#568). Two
@@ -277,9 +282,6 @@ What does this workflow produce?
   seedSuccessDoc(projectPath, actions);
   runAuditSpecsFix(projectPath, actions);
   addPaiHarnessDevDep(projectPath, actions);
-  // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
-  if (projectType === "workflow") ensureModuleType(projectPath, actions);
-  else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
   createClaudeMdBridge(projectPath, actions);
   // See STEPS_NOT_MINIMAL.
   if (isStepIncluded("createCiWorkflows", profile)) {
