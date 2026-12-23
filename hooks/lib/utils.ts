@@ -1033,7 +1033,7 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
       // its text is a command line, read as one.
       const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
-      if (/`|\$\(/.test(inner) && !ghApiRead(inner)) unreadable = true;
+      if (/`|\$\(/.test(withoutRevisionSubstitutions(inner)) && !ghApiRead(inner)) unreadable = true; // #5207
       for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
       continue;
     }
@@ -1044,7 +1044,7 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
       body.push(cur);
     }
-    if (body.some(b => /`|\$\(/.test(b.text)) && !ghApiRead(body.map(b => b.text).join(" "))) unreadable = true;
+    if (/`|\$\(/.test(withoutRevisionSubstitutions(body.map(b => b.text).join(" "))) && !ghApiRead(body.map(b => b.text).join(" "))) unreadable = true; // #5207
     bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
   // Two expansion words read as an expansion head and noun: the caller refuses.
@@ -2780,6 +2780,7 @@ const READ_COMMANDS = new Set(["cat", "head", "tail", "date", "ls", "echo", "pri
  * the pipeline, no expansion in a command head (#4662).
  */
 function onlyReadCommands(inner: string): boolean {
+  inner = withoutRevisionSubstitutions(inner); // #5207
   if (/`|\$\(|\$\{/.test(inner)) return false;
   const commands = tokenizeShell(inner, false);
   if (!commands) return false;
@@ -2851,6 +2852,21 @@ function closingParen(text: string, open: number): number {
   return -1;
 }
 
+/** #5207: `inner` with each innermost `$( )` that can only print a revision id (printsOnlyARevision) written as the word REV. */
+function withoutRevisionSubstitutions(inner: string): string {
+  return inner.replace(/\$\(([^()`$]*)\)/g, (whole, body: string) => (printsOnlyARevision(body) ? "REV" : whole));
+}
+
+/** #5207: whether a `$( )` body can only print a revision id: `git merge-base` or `git rev-parse` on literal refs. */
+function printsOnlyARevision(body: string): boolean {
+  const commands = tokenizeShell(body);
+  if (!commands || commands.length !== 1) return false;
+  const [head, sub, ...args] = commands[0];
+  // Literal ref arguments only: one starting with `-` is an option (`rev-parse --flags` prints options back), one holding an expansion is unread.
+  return head?.text === "git" && !head.quoted && !head.meta && !!sub && !sub.quoted && !sub.meta && (sub.text === "merge-base" || sub.text === "rev-parse")
+    && args.length > 0 && args.every(w => !w.meta && !/^-|[$`]/.test(w.text));
+}
+
 /**
  * #4906: a line whose every command is a plain read or move (IDLE_HEADS), at any depth of `$( )`, runs no `gh`: a command
  * word that is not one of those, quoted, or an expansion, refuses it. The arguments of such a command are data, whatever
@@ -2878,7 +2894,8 @@ function idleReadLine(command: string, depth = 0): boolean {
     const open = i + 1;
     const end = closingParen(command, open);
     if (end < 0 || !idleReadLine(command.slice(open + 1, end), depth + 1)) return false;
-    flat += "$x";
+    // #5207: a substitution that can only print a revision id is a plain word, not an expansion that might spell an option naming a program.
+    flat += !procSub && printsOnlyARevision(command.slice(open + 1, end)) ? "REV" : "$x";
     i = end;
   }
   // A function or alias defined on the line may shadow an idle head, so a body can run gh through it (round 2).
