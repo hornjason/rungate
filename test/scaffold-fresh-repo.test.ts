@@ -468,20 +468,32 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
       expect(o[0]).toContain("commonjs");
     }, 60_000);
 
-    test("no module form, an extends, an unparsable tsconfig, or a build script with no ES-module form all read OWED", () => {
+    test("no module form, an extends, an unparsable tsconfig, or any script but test all read OWED", () => {
       for (const root of [
         withTsconfig(JSON.stringify({ compilerOptions: { outDir: "dist" } })),
         withTsconfig(JSON.stringify({ extends: "./base.json", compilerOptions: { module: "esnext" } })),
         withTsconfig('{ // comment\n "compilerOptions": { "module": "esnext" } }'),
         withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }), { scripts: { build: "tsc" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext", noEmit: true } }), { scripts: { build: "bun build src/a.ts --format cjs --outdir dist" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }), { scripts: { build: "tsc -p tsconfig.build.json" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }), { scripts: { compile: "tsc" } }),
       ]) {
         expect(owed(run(root)).length).toBe(1);
         expect(read(root).type).toBeUndefined();
       }
     }, 240_000);
 
-    test("an ES-module form, or noEmit with no build script, is written; so is the scaffold's own tsconfig", () => {
-      const es = withTsconfig(JSON.stringify({ compilerOptions: { module: "NodeNext", outDir: "dist" } }), { scripts: { build: "tsc" } });
+    test("a second tsconfig (tsconfig.cjs.json beside an ES-module root) reads OWED", () => {
+      const root = withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }));
+      writeFileSync(join(root, "tsconfig.cjs.json"), JSON.stringify({ compilerOptions: { module: "commonjs" } }));
+      const o = owed(run(root));
+      expect(o.length).toBe(1);
+      expect(o[0]).toContain("tsconfig.cjs.json");
+      expect(read(root).type).toBeUndefined();
+    }, 60_000);
+
+    test("an ES-module form with only a test script, or noEmit, is written; so is the scaffold's own tsconfig", () => {
+      const es = withTsconfig(JSON.stringify({ compilerOptions: { module: "NodeNext", outDir: "dist" } }), { scripts: { test: "bun test" } });
       run(es);
       expect(read(es).type).toBe("module");
       const noEmit = withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }));

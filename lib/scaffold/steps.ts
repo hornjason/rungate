@@ -6499,13 +6499,13 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
  * What git lists as a `.js` file in the tree (tracked, untracked or ignored; dependencies under node_modules are left out: they follow their own package.json):
  * `{ files }` on a read, `{ unreadable }` with the reason when git could not list it.
  */
-function listJsFiles(projectPath: string): { files: string[] } | { unreadable: string } {
+function listJsFiles(projectPath: string, glob = "*.js"): { files: string[] } | { unreadable: string } {
   // Under a git hook GIT_DIR and friends are set and would point git at the wrong repository.
   const env: Record<string, string | undefined> = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
   let r: ReturnType<typeof Bun.spawnSync>;
   try {
-    r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "-z", "--", "*.js", ":(exclude,glob)**/node_modules/**"], { timeout: 10_000, env });
+    r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "-z", "--", glob, ":(exclude,glob)**/node_modules/**"], { timeout: 10_000, env });
   } catch (e) {
     return { unreadable: (e as Error).message };
   }
@@ -6521,17 +6521,27 @@ const ES_MODULE_FORMS = new Set(["es6", "es2015", "es2016", "es2017", "es2018", 
 
 /**
  * #5188: a code repository with no `.js` file yet may still emit some at its first build.
- * `undefined` when the tree says it emits no CommonJS (no tsconfig.json and no `build` script,
- * or a tsconfig that parses as JSON, has no `extends`, and either sets `compilerOptions.module`
- * to an ES-module form or sets `noEmit: true` with no `build` script); otherwise the reason it is unknown.
+ * `undefined` only when all of these hold (Decisions round 4, #5188): package.json's `scripts` is
+ * absent or holds no key but `test` (any other script could build, and its output form is not read);
+ * git lists no tsconfig*.json but the root tsconfig.json (a second config is how a build emits another
+ * form); and the root tsconfig.json is absent, or parses as JSON, has no `extends`, and either sets
+ * `compilerOptions.module` to a form in ES_MODULE_FORMS or sets `noEmit: true`. Otherwise the reason it is unknown.
  */
 function emitsCommonJs(projectPath: string, pkg: Record<string, unknown>): string | undefined {
   const scripts = pkg.scripts;
-  const hasBuild = typeof scripts === "object" && scripts !== null && !Array.isArray(scripts) && (scripts as Record<string, unknown>).build !== undefined;
+  if (scripts !== undefined) {
+    if (typeof scripts !== "object" || scripts === null || Array.isArray(scripts)) return 'package.json "scripts" is not an object';
+    const other = Object.keys(scripts).filter((k) => k !== "test");
+    if (other.length > 0) return `package.json has a "${other[0]}" script and its output form is not read`;
+  }
+  const configs = listJsFiles(projectPath, "*tsconfig*.json");
+  if ("unreadable" in configs) return `git could not list the tsconfig files (${configs.unreadable})`;
+  const second = configs.files.find((f) => f !== "tsconfig.json");
+  if (second !== undefined) return `${second} is a second TypeScript config and a build could emit through it`;
   const tsconfigPath = join(projectPath, "tsconfig.json");
   let present = true;
   try { lstatSync(tsconfigPath); } catch { present = false; }
-  if (!present) return hasBuild ? 'package.json has a "build" script and no tsconfig.json says what it emits' : undefined;
+  if (!present) return undefined;
   let config: unknown;
   try {
     config = JSON.parse(readFileSync(tsconfigPath, "utf-8"));
@@ -6544,7 +6554,7 @@ function emitsCommonJs(projectPath: string, pkg: Record<string, unknown>): strin
   const options = typeof c.compilerOptions === "object" && c.compilerOptions !== null ? (c.compilerOptions as Record<string, unknown>) : {};
   const form = typeof options.module === "string" ? options.module.toLowerCase() : undefined;
   if (form !== undefined && ES_MODULE_FORMS.has(form)) return undefined;
-  if (options.noEmit === true && !hasBuild) return undefined;
+  if (options.noEmit === true) return undefined;
   return form === undefined ? 'tsconfig.json sets no "module" form' : `tsconfig.json sets "module": "${options.module}"`;
 }
 
