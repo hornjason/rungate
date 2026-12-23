@@ -12,7 +12,7 @@ import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { parseReadingLine, readSettingCommit, recordReading, type RecordInput } from "../lib/run-recorder";
+import { parseReadingLine, readSettingCommit, recordReading, RECORDER_IGNORED_ALLOWLIST, type RecordInput } from "../lib/run-recorder";
 import { decomposedBody } from "../lib/issue-decomposition";
 import { flipCheckboxes, withProofLine } from "../scripts/sync-sc-status";
 
@@ -306,16 +306,61 @@ describe("recording", () => {
     expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
   });
 
-  test("ignored files are not compared: an ignored entry does not refuse a checkout that is main's tip", () => {
-    const fx = fixture(specWith(["reading: touch ran.marker"]));
-    writeFileSync(join(fx.work, ".gitignore"), "secret.cfg\nnode_modules/\n");
+  function ignoring(spec: string, rules: string): ReturnType<typeof fixture> {
+    const fx = fixture(spec);
+    writeFileSync(join(fx.work, ".gitignore"), rules);
     commit(fx.work, "ignore rules", "2026-12-02T10:00:00Z");
     git(fx.work, "push", "-q", "origin", "main");
+    return fx;
+  }
+
+  test("an ignored entry the allowlist does not name refuses, and the command never runs", () => {
+    const fx = ignoring(specWith(["reading: touch ran.marker"]), "secret.cfg\nnode_modules/\n");
+    writeFileSync(join(fx.work, "secret.cfg"), "edited so the reading passes");
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done && done.refusal).toContain("ignored file secret.cfg");
+    expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
+  });
+
+  test("an ignored directory outside the allowlist refuses, and so does a node_modules lookalike", () => {
+    const fx = ignoring(specWith(["reading: touch ran.marker"]), "build/\nnode_modules_old/\nnode_modules/\n");
+    mkdirSync(join(fx.work, "build"), { recursive: true });
+    writeFileSync(join(fx.work, "build", "x.js"), "out");
+    const dir = recordReading(input(fx.work));
+    expect("refusal" in dir && dir.refusal).toContain("ignored file build/x.js");
+    rmSync(join(fx.work, "build"), { recursive: true });
+    mkdirSync(join(fx.work, "node_modules_old"), { recursive: true });
+    writeFileSync(join(fx.work, "node_modules_old", "x.js"), "out");
+    const look = recordReading(input(fx.work));
+    expect("refusal" in look && look.refusal).toContain("ignored file node_modules_old/x.js");
+    expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
+  });
+
+  test("ignored entries that are all on the allowlist, node_modules/ among them, do not refuse", () => {
+    const fx = ignoring(specWith(["reading: touch ran.marker"]), "node_modules/\n");
+    mkdirSync(join(fx.work, "node_modules", "dep"), { recursive: true });
+    writeFileSync(join(fx.work, "node_modules", "dep", "x.js"), "dep");
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done).toBe(false);
+    expect(existsSync(join(fx.work, "ran.marker"))).toBe(true);
+  });
+
+  test("a node_modules/ nested in a workspace package is on the allowlist too", () => {
+    const fx = ignoring(specWith(["reading: touch ran.marker"]), "node_modules/\n");
+    mkdirSync(join(fx.work, "packages", "a", "node_modules"), { recursive: true });
+    writeFileSync(join(fx.work, "packages", "a", "node_modules", "x.js"), "dep");
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done).toBe(false);
+  });
+
+  test("an allowlisted entry beside one that is not still refuses, and the allowlist is a declared list", () => {
+    expect(RECORDER_IGNORED_ALLOWLIST).toContain("node_modules/");
+    const fx = ignoring(specWith(["reading: touch ran.marker"]), "secret.cfg\nnode_modules/\n");
     mkdirSync(join(fx.work, "node_modules"), { recursive: true });
     writeFileSync(join(fx.work, "node_modules", "x.js"), "dep");
     writeFileSync(join(fx.work, "secret.cfg"), "ignored");
     const done = recordReading(input(fx.work));
-    expect("refusal" in done).toBe(false);
+    expect("refusal" in done && done.refusal).toContain("ignored file secret.cfg");
   });
 
   test("a reading that rewrites another tracked file writes no proof", () => {

@@ -29,6 +29,17 @@ function gitOut(cwd: string, args: readonly string[]): string | null {
   return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
 }
 
+/**
+ * The ignored paths a reading may depend on (#5174): a directory ends in `/` and covers everything
+ * under it, at the checkout root or nested. Every other ignored entry refuses `recordReading`.
+ */
+export const RECORDER_IGNORED_ALLOWLIST: readonly string[] = ["node_modules/"];
+
+/** `git status --ignored --untracked-files=all` names every ignored file by its own path. */
+function ignoredPathAllowed(path: string): boolean {
+  return RECORDER_IGNORED_ALLOWLIST.some((allowed) => path === allowed || path.startsWith(allowed) || path.includes(`/${allowed}`));
+}
+
 const CRITERION_LINE = /^- \[( |x|X)\] (\S+?):/;
 const NEEDS_LINE = /^\s{2,}needs:(.*)$/; // the value is trimmed by the caller: a lazy group between two \s* repeats backtracks
 const READING_LINE = /^\s{2,}reading:(.*)$/;
@@ -181,13 +192,18 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
   }
   const onMain = gitOut(root, ["show", `HEAD:${spec}`]);
   if (onMain === null) return { refusal: `${spec} is not in main's tip` };
-  // Ignored files are not compared: ADR-046 4(b) asks that the checkout be main's tip, which the
-  // ls-remote check above enforces; which ignored paths a reading may depend on is a successor card.
-  const status = gitOut(root, ["status", "--porcelain"]);
+  // -z: one NUL-separated record per entry, so a path with a space or a quote is read as it is; -uall: one record per file, since git folds a directory holding only ignored files into its parent (`!! packages/`) and the allowlist could not see the `node_modules/` inside.
+  const status = gitOut(root, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=all"]);
   if (status === null) return { refusal: "UNMEASURED: `git status` could not be read, so the checkout cannot be shown to be main's tip alone" };
-  const dirty = status;
-  if (dirty.trim() !== "") {
-    return { refusal: `the checkout differs from main's tip (${dirty.trim().split("\n")[0]}): the command runs against main's tree, so commit or discard every edit first` };
+  const entries = status.split("\0").filter((e) => e !== "");
+  const dirty = entries.find((e) => !e.startsWith("!! "));
+  if (dirty !== undefined) {
+    return { refusal: `the checkout differs from main's tip (${dirty}): the command runs against main's tree, so commit or discard every edit first` };
+  }
+  // An ignored file is not main's tree, and a reading can read it: only the declared allowlist may be there.
+  const stray = entries.map((e) => e.slice(3)).find((p) => !ignoredPathAllowed(p));
+  if (stray !== undefined) {
+    return { refusal: `the checkout holds an ignored file ${stray} that a reading may not depend on (allowed: ${RECORDER_IGNORED_ALLOWLIST.join(", ")}): delete it, so the exit 0 speaks for main's tree` };
   }
   const working = readSpec(root, spec);
   if (working === null || working !== onMain) return { refusal: `${spec} differs from main's: the command is read from main, so commit or discard the edit first` };
