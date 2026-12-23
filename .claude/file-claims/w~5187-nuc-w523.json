@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5187-nuc-w523",
+      "paths": [
+        "evals/incident-cases/cases.json"
+      ],
+      "issue": 5187
+    }
+  ]
+}
