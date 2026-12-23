@@ -4946,6 +4946,8 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     reviewPin.version,
     undefined,
     reviewDepth,
+    // #5151. board.pipelineAccount, as the config holds it: the account the land route trusts an Ops comment from.
+    (harness as { board?: { pipelineAccount?: unknown } } | null | undefined)?.board?.pipelineAccount,
   )}`;
 
   // #1488. The second AI-review workflow: `workflow_run: completed`, which is

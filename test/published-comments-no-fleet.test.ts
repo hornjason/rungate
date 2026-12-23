@@ -60,9 +60,7 @@ describe("#5133 published comments name no fleet-specific string", () => {
 
   for (const file of COMMENT_ONLY_FILES) {
     test(file, () => {
-      const hits = fleetLines(readFileSync(join(ROOT, file), "utf8"))
-        // Step 4 of #5133 moves this default into config; it is code, not a comment.
-        .filter(h => !h.includes("AI_REVIEW_LAND_OPS_ACCOUNT"));
+      const hits = fleetLines(readFileSync(join(ROOT, file), "utf8"));
       expect(hits).toEqual([]);
     });
   }

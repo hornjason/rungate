@@ -15,7 +15,7 @@
  * `--consumer owner/name[@next]` names a consumer and the channel its pin
  * follows (`latest` by default: finals only; `next`: finals and candidates).
  * `--lane-login` names the account a lane opens pull requests as (default
- * rungate-bot), `--registry` replaces the npm registry. `--until` defaults to
+ * `board.pipelineAccount`), `--registry` replaces the npm registry. `--until` defaults to
  * now, and the recorded command names both ends so a later reader re-takes the
  * same rows. Exits 0 on MET or SHORT (a reading, not a gate) and non-zero when
  * the reading could not be taken (UNMEASURED) or `--record` was refused.
@@ -27,8 +27,8 @@ import { join } from "node:path";
 
 import { windowBound } from "../lib/pre-pr-evidence-reading.ts";
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
+import { readPipelineAccountStrict } from "../lib/config-readers.ts";
 import {
-  DEFAULT_LANE_LOGIN,
   REACH_CRITERION,
   REACH_SPEC,
   channelReleases,
@@ -61,14 +61,14 @@ interface Args {
   until?: string;
   consumers: { arg: string; repo: string; channel: Channel }[];
   limit: number;
-  lane: string;
+  lane: string | null;
   registry: string;
   project: string;
   record: boolean;
 }
 
 function parseArgs(argv: string[]): Args {
-  const a: Args = { consumers: [], limit: DEFAULT_LIMIT, lane: DEFAULT_LANE_LOGIN, registry: DEFAULT_REGISTRY, project: process.cwd(), record: false };
+  const a: Args = { consumers: [], limit: DEFAULT_LIMIT, lane: null, registry: DEFAULT_REGISTRY, project: process.cwd(), record: false };
   for (let i = 0; i < argv.length; i++) {
     const k = argv[i]!;
     if (k === "--record") {
@@ -168,6 +168,14 @@ async function fetchReleases(registry: string, window: { since: string; until: s
 }
 
 const args = parseArgs(process.argv.slice(2));
+// The lane's login: `--lane-login`, else `board.pipelineAccount` (#5151); neither = the reading says UNMEASURED naming the key. A corrupt key is a refusal, never an unset one.
+if (args.lane === null) {
+  try {
+    args.lane = readPipelineAccountStrict(args.project);
+  } catch (e) {
+    refuse((e as Error).message);
+  }
+}
 const since = args.since!;
 const until = args.until ?? new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 const releases = await fetchReleases(args.registry, { since, until });
@@ -178,7 +186,7 @@ const reading = readUpgradeReach({
   until,
   releases,
   consumers: args.consumers.map((c) => fetchConsumer(c.repo, c.channel, since, until, args.limit)),
-  laneLogin: args.lane,
+  laneLogin: args.lane ?? undefined,
 });
 process.stdout.write(renderUpgradeReach(reading));
 if (reading.reading === "UNMEASURED") refuse(reading.reason ?? "the reading could not be taken");

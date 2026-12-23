@@ -651,6 +651,13 @@ export const AI_REVIEW_DISARM_TOKEN_VAR = "AI_REVIEW_DISARM_TOKEN";
  */
 export const AI_REVIEW_DISARM_HEAD_VAR = "AI_REVIEW_DISARM_HEAD";
 
+/**
+ * `board.pipelineAccount`, written into the step's env by the scaffold (#5151): the only account whose
+ * Ops pre-merge comment the land route reads. Empty = the config names none, and the route stays shut at
+ * `author`, as `readPremergeRun` refuses with `unmeasured`. No login is built in.
+ */
+export const AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR = "AI_REVIEW_DISARM_PIPELINE_ACCOUNT";
+
 /** The branch the pull request merges into: the ref whose tip the Ops comment's `main` must equal. */
 export const AI_REVIEW_DISARM_BASE_VAR = "AI_REVIEW_DISARM_BASE";
 
@@ -679,7 +686,6 @@ export const AI_REVIEW_LAND_FINDINGS_OUTPUT = "land_findings";
  * `test/ai-review-waiver-disarm.test.ts` AC-9 runs row for row against
  * `readPremergeRun`.
  */
-export const AI_REVIEW_LAND_OPS_ACCOUNT = "rungate-bot";
 export const AI_REVIEW_LAND_OPS_OPENER = "ops pre-merge:";
 export const AI_REVIEW_LAND_OPS_COMMAND = "bun test";
 // The workflow text must not hold that command literally: test/release-guard.test.ts (SC-832) treats any
@@ -14052,8 +14058,12 @@ land_route_open() {
     return 1
   fi
 
-  if [ "\${b_login}" != "${AI_REVIEW_LAND_OPS_ACCOUNT}" ]; then
-    land_shut author "the latest Ops comment was posted by \${b_login:-an unreadable account}, not ${AI_REVIEW_LAND_OPS_ACCOUNT}"
+  if [ -z "\${${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}:-}" ]; then
+    land_shut author "board.pipelineAccount is not set, so no account is known to be the pipeline's and no Ops comment can be trusted"
+    return 1
+  fi
+  if [ "\${b_login}" != "\${${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}}" ]; then
+    land_shut author "the latest Ops comment was posted by \${b_login:-an unreadable account}, not \${${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}}"
     return 1
   fi
   if [ -z "\${b_updated}" ] || [ "\${b_created}" != "\${b_updated}" ]; then
@@ -15948,13 +15958,28 @@ exit 0
 `;
 }
 
+/**
+ * `board.pipelineAccount` as the disarm step's env carries it (#5151): the login, or "" when the config names
+ * none (`undefined`/`null`). A value present that is not a GitHub login throws: a corrupt key is never an unset
+ * one (config-access.md), and the charset admits nothing that needs YAML or shell escaping.
+ */
+export function disarmPipelineAccount(raw: unknown): string {
+  if (raw === undefined || raw === null) return "";
+  if (typeof raw !== "string" || !/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/.test(raw.trim())) {
+    throw new Error(`board.pipelineAccount is ${JSON.stringify(raw)}, which must be a GitHub login`);
+  }
+  return raw.trim();
+}
+
 export function buildReviewRunStep(
   vertex: VertexCiDecision,
   refs: AiReviewActionRefs,
   version: string,
   indent = "      ",
   depth: ReviewDepthDecision = AI_REVIEW_UNSET_DEPTH,
+  pipelineAccount: unknown = undefined,
 ): string {
+  const account = disarmPipelineAccount(pipelineAccount);
   const modeIs = (mode: string) =>
     `steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == '${mode}'`;
   const credential = (mode: string, secret: string) =>
@@ -16824,6 +16849,8 @@ export function buildReviewRunStep(
     // which nothing writes yet, so the route stays shut until a row does.
     `    ${AI_REVIEW_DISARM_HEAD_VAR}: \${{ github.event.pull_request.head.sha }}`,
     `    ${AI_REVIEW_DISARM_BASE_VAR}: \${{ github.event.pull_request.base.ref }}`,
+    // #5151. board.pipelineAccount as the scaffold read it; "" = none configured, and the route shuts at `author`.
+    `    ${AI_REVIEW_DISARM_PIPELINE_ACCOUNT_VAR}: "${account}"`,
     `    ${AI_REVIEW_DISARM_LAND_FINDINGS_VAR}: \${{ steps.${AI_REVIEW_RUN_STEP_ID}.outputs.${AI_REVIEW_LAND_FINDINGS_OUTPUT} }}`,
     // #1428. The CLI this step drives, resolved by a step that ran BEFORE
     // the reviewer. A `command -v` here would resolve it out of a PATH the
