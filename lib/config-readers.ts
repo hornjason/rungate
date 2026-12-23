@@ -356,6 +356,20 @@ export function readPipelineAccount(projectRoot: string): string | null {
 }
 
 /**
+ * `readPipelineAccount`, but a key that is present and not a non-blank string
+ * throws instead of reading as `null`: a corrupt value is never a missing one
+ * (config-access.md, #5150). Absent is still `null`.
+ */
+export function readPipelineAccountStrict(projectRoot: string): string | null {
+  const board = (tryLoadRungateConfig(projectRoot) as { board?: unknown } | null | undefined)?.board;
+  const raw = board !== null && typeof board === "object" ? (board as Record<string, unknown>).pipelineAccount : undefined;
+  if (raw !== undefined && (typeof raw !== "string" || raw.trim() === "")) {
+    throw new Error(`board.pipelineAccount is ${JSON.stringify(raw)}, which must be a non-blank string`);
+  }
+  return readPipelineAccount(projectRoot);
+}
+
+/**
  * When the current run started, as an ISO time, or `null` (#1722). The
  * hand-edit window opens here. The first run opened when the pipeline began
  * signing as `board.pipelineAccount`; it failed on one forced edit, and the

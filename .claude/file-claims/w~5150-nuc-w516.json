@@ -8,7 +8,14 @@
         "lib/ai-review-premerge-run.ts",
         "test/setup-bot.test.ts",
         "test/approval-floor.test.ts",
-        "test/ai-review-premerge-run.test.ts"
+        "test/ai-review-premerge-run.test.ts",
+        "lib/scaffold/setup-steps.ts",
+        "scripts/board-init.ts",
+        "scripts/verify-merge-ref.ts",
+        "lib/config-readers.ts",
+        "test/ai-review-waiver-disarm.test.ts",
+        "test/board-init.test.ts",
+        "test/setup-steps.test.ts"
       ],
       "issue": 5150
     }

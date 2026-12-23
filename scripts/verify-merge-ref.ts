@@ -719,7 +719,9 @@ const PREMERGE_READER =
   "const a = JSON.parse(await Bun.stdin.text());" +
   "const cr = await import(process.argv[2]);" +
   // `board.pipelineAccount` through the config loader (#5150); a corrupt config throws here, and the caller reads empty output as UNMEASURED.
-  "const account = cr.readPipelineAccount(process.argv[3]);" +
+  // A corrupt value is reported as such, not as "nothing readable" and not as an unset key.
+  "let account; try { account = cr.readPipelineAccountStrict(process.argv[3]); } catch (e) {" +
+  " console.log(JSON.stringify({ ok: false, field: 'author', kind: 'unmeasured', reason: 'UNMEASURED: the rungate config could not be read for board.pipelineAccount (' + e.message + ')' })); process.exit(0); }" +
   "console.log(JSON.stringify(m.readPremergeRun(a.comments, { ...a.ctx, pipelineAccount: account })));";
 
 /**

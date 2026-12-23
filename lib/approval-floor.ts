@@ -26,7 +26,7 @@
 import { readFileSync } from "fs";
 import { join, resolve } from "path";
 import type { GuardrailReading } from "./guardrail-rates";
-import { readPipelineAccount } from "./config-readers";
+import { readPipelineAccountStrict } from "./config-readers";
 import { readBreaker, type BreakerReading, type BreakerState } from "./review-circuit-breaker";
 
 /** The most people the guard ever asks for: the one that exists (ADR-049 Decision 2). */
@@ -190,7 +190,14 @@ export function main(argv: readonly string[]): number {
     const root = resolve(flag(argv, "root") ?? process.cwd());
     const breaker = readBreaker(guardrailOf(root, flag(argv, "guardrail-file"), flag(argv, "ref")));
     // Read through the config loader; a corrupt config throws, which the catch below reports as a reading nobody took.
-    const pipelineAccount = readPipelineAccount(root);
+    // A corrupt board.pipelineAccount throws (never reads as unset); it is reported as a config problem, not a breaker one.
+    let pipelineAccount: string | null;
+    try {
+      pipelineAccount = readPipelineAccountStrict(root);
+    } catch (e) {
+      console.error(`UNMEASURED: the rungate config's board.pipelineAccount could not be read: ${(e as Error).message}`);
+      return 1;
+    }
     console.log(JSON.stringify(approvalFloorReading({ breaker, reviews, prAuthor: author, head, pipelineAccount })));
     return 0;
   } catch (e) {

@@ -159,6 +159,14 @@ describe("ADR-049: the command a pin spawns", () => {
     rmSync(bare, { recursive: true, force: true });
     expect(unset.code).toBe(0);
     expect(JSON.parse(unset.out)).toMatchObject({ refuse: true, detail: expect.stringContaining("board.pipelineAccount") });
+    // A corrupt key is not an unset one: it exits 1 with no reading, where the unset case above exits 0 with a refusal.
+    const corrupt = mkdtempSync(join(tmpdir(), "rg-approval-floor-corrupt-"));
+    mkdirSync(join(corrupt, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(corrupt, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", board: { pipelineAccount: 42 } }));
+    const bent = quiet(() => main(["--root", corrupt, "--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
+    rmSync(corrupt, { recursive: true, force: true });
+    expect(bent.code, "a corrupt board.pipelineAccount was read as unset").toBe(1);
+    expect(bent.out).toBe("");
     const bad = quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", join(dir, "nope.json")]));
     expect(bad.code, "a guardrail nobody could read exited zero").toBe(1);
     expect(quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "{}", "--guardrail-file", file])).code).toBe(1);
