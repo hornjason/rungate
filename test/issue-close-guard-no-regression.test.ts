@@ -136,6 +136,38 @@ describe("#5162: built text run by a shell, on a line with no gh and no close", 
 });
 
 /**
+ * #5191: an echo or printf whose output goes to a file, to a pipe into a non-shell command or nowhere is no text a shell runs,
+ * whatever `bash -c "literal"` sits elsewhere on the line, and an escaped `\$?` in a double-quoted string is inert as `$?` is.
+ * Text that does reach a shell stays refused.
+ */
+describe("#5191: an echo whose output reaches no shell", () => {
+  const NONE = [
+    `nohup bash -c "bash run.sh > /tmp/x/out 2>&1; echo exit=\\$? >> /tmp/x/out" > /dev/null 2>&1 &`,
+    `echo x | wc -w; bash -c "bun test a"`,
+    `files=$(ls test); echo "$files" | wc -w; bash -c "bun test $files"`,
+    `nohup bash -c "bash run.sh > /tmp/x/out 2>&1; echo done >> /tmp/x/out" > /dev/null 2>&1 &`,
+    `bash run.sh > /tmp/x/out 2>&1; echo exit=$? >> /tmp/x/out`,
+    `files=$(ls test); bash -c "bun test $files"`,
+  ];
+  test.each(NONE.map(c => [c]))("%s reads none", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("none");
+  });
+
+  const REFUSED = [
+    `echo "@CLOSE@ 5" | bash`,
+    `bash -c "$(printf '@CLOSE@ 5')"`,
+    `@CLOSE@ 5 --comment "$(printf 'done')"`,
+    // The same shapes with a close the text spells, or a wrapper that carries the print into the shell.
+    `echo "@CLOSE@ 5" | wc -w; bash -c "bun test a"`,
+    `echo "@CLOSE@ 5" | tee x | bash`,
+    `echo "@CLOSE@ 5" > f; bash -c "bun test a"; bash f`,
+  ].map(c => c.replaceAll("@CLOSE@", CLOSE));
+  test.each(REFUSED.map(c => [c]))("%s is refused or reads the close", command => {
+    expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
+  });
+});
+
+/**
  * #5181: a substitution nested inside an assignment's substitution (`t=$(date -f x "$(date)" +%s)`, or inside an arithmetic
  * expansion) whose bodies are all plain read commands closes nothing, so the line reads `none`, whatever runs after it. A nested
  * substitution whose body is not idle, or that closes through one, stays refused.

@@ -2475,11 +2475,65 @@ function holdsRunner(raw: string, flat: string): boolean {
   return false;
 }
 
+/** Programs that only read what a pipe hands them: they run none of it, and their own output goes to the terminal. */
+const PIPE_READERS = /^(?:wc|grep|egrep|fgrep|uniq|cat|head|tail|cut)$/;
+
+/**
+ * #5191: every print (`echo`, `printf`, `print`) on the line heads a pipeline whose other stages are all pipe readers
+ * (`echo "$files" | wc -w`), so what it prints reaches no shell, no `eval` and no file. Conservative: a print word anywhere
+ * but a stage head (inside a quoted string, a substitution, a heredoc), a redirect on any stage of that pipeline, or a stage
+ * that is no reader reads false, and the line keeps the old reading.
+ */
+function printsFeedOnlyReaders(raw: string): boolean {
+  if (raw.includes("<<") || raw.includes("|&")) return false;
+  const stages: { text: string; sep: string }[] = [];
+  let cur = "";
+  let sep = "";
+  let q = "";
+  let depth = 0;
+  let tick = false;
+  const split = (next: string) => { stages.push({ text: cur, sep }); cur = ""; sep = next; };
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (c === "\\") { cur += c + (raw[++i] ?? ""); continue; }
+    if (q) { cur += c; if (c === q) q = ""; continue; }
+    if (c === '"' || c === "'") { q = c; cur += c; continue; }
+    if (c === "`") tick = !tick;
+    else if (c === "(" || c === "{") depth++;
+    else if (c === ")" || c === "}") depth--;
+    if (depth > 0 || tick || depth < 0) { cur += c; continue; }
+    if (c === "|") { if (raw[i + 1] === "|") { i++; split("||"); } else split("|"); continue; }
+    if (c === ";" || c === "\n") { split(";"); continue; }
+    if (c === "&") {
+      // `2>&1`, `>&2` and `&>file` are redirections, not separators.
+      if (/[<>]/.test(raw[i - 1] ?? "") || raw[i + 1] === ">") { cur += c; continue; }
+      if (raw[i + 1] === "&") { i++; split("&&"); } else split("&");
+      continue;
+    }
+    cur += c;
+  }
+  if (q || depth !== 0 || tick) return false;
+  split("");
+  const heads = stages.map(s => (s.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
+  const printAt = heads.map(h => /^(?:echo|printf|print)$/.test(h));
+  const printCount = printAt.filter(Boolean).length;
+  if (printCount === 0 || printCount !== (raw.match(/\b(?:echo|printf|print)\b/g) ?? []).length) return false;
+  return stages.every((s, k) => {
+    if (!printAt[k]) return true;
+    if (s.sep === "|" || /[<>]/.test(s.text)) return false;
+    let end = k + 1;
+    while (end < stages.length && stages[end].sep === "|") end++;
+    if (end === k + 1) return false;
+    return stages.slice(k + 1, end).every((r, j) => PIPE_READERS.test(heads[k + 1 + j].split("/").pop() ?? "") && !/[<>]/.test(r.text));
+  });
+}
+
 export function runsBuiltText(text: string): boolean {
   const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(text))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
+  if (printsFeedOnlyReaders(raw)) return false;
   if (holdsRunner(raw, flat)) return true;
   // `source` spelled `.` is read outside single quotes: `jq 'select(. as $x | …)'` holds a jq dot, not a sourcing one (#4810).
   // An escaped backtick is a literal one (a markdown code span in a heredoc body), and a backslash pair is one backslash: neither heads a command.
@@ -3322,7 +3376,8 @@ const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*
  * the line. Anything else keeps the refusal (#4716): a missing literal says nothing about what a decoder or a join will run.
  */
 function inertBuiltText(command: string): boolean {
-  const flat = command.replace(/["']/g, "");
+  // #5191: an escaped `\$?` inside a double-quoted `bash -c` string is the inner shell's `$?`, inert as a bare one is.
+  const flat = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
   if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat) || /(^|[\s;&|(])\.\s/.test(flat)) return false;
   if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
