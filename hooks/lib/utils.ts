@@ -3290,6 +3290,42 @@ function inertBuiltText(command: string): boolean {
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
 }
 
+/**
+ * #5181: text that is exactly one `$( … )` or `$(( … ))` whose commands, at every depth of `$( )`, are plain read commands
+ * (`idleReadLine`). An arithmetic expansion is read as the substitutions it holds: its own operators run nothing.
+ */
+function idleSubstitution(text: string): boolean {
+  if (!text.startsWith("$(") || closingParen(text, 1) !== text.length - 1) return false;
+  if (text.startsWith("$((")) {
+    if (closingParen(text, 2) !== text.length - 2) return false;
+    return idleReadLine("echo " + text.slice(3, -2).replace(/[;|&<>]/g, " "));
+  }
+  return idleReadLine(text.slice(2, -1));
+}
+
+/**
+ * #5181: the text with each unquoted `NAME=$( … )` or `NAME=$(( … ))` whose substitution is idle (`idleSubstitution`) replaced by
+ * `NAME=x`. An assignment runs only its substitution, and an idle one closes nothing, so the rest of the line is read alone; the
+ * reading of a substitution inside one (which the head check refuses as unreadable) is no longer asked. Quoted text is kept as it is.
+ */
+function withoutIdleAssignedSubstitutions(text: string): string {
+  let out = "";
+  let quote = "";
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (quote === "'") { out += ch; if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { out += ch + (text[i + 1] ?? ""); i++; continue; }
+    if (ch === "'" && quote === "") { quote = "'"; out += ch; continue; }
+    if (ch === '"') { quote = quote === '"' ? "" : '"'; out += ch; continue; }
+    if (quote === "" && ch === "$" && text[i + 1] === "(" && /(?:^|[\s;&|(){}])[A-Za-z_]\w*=$/.test(out)) {
+      const end = closingParen(text, i + 1);
+      if (end > 0 && idleSubstitution(text.slice(i, end + 1))) { out += "x"; i = end; continue; }
+    }
+    out += ch;
+  }
+  return out;
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
@@ -3307,7 +3343,8 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // Detected on the raw text AND on the words the shell will build from it:
   // `g''h issue close` has no `gh` in its raw text, and answering "none" there
   // steps the guard aside for a close that runs.
-  if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(command, 0)) return { kind: "none" };
+  // #5181: read without the idle assigned substitutions (`t=$(date -f x "$(date)" +%s); bash run.sh`): they run no gh.
+  if (!CLOSE_INVOCATION.test(command) && !wordsMentionClose(withoutIdleAssignedSubstitutions(command), 0)) return { kind: "none" };
   // #4906: no word spells a close, and every command is a plain read, at any depth of `$( )`: no gh runs.
   if (!CLOSE_INVOCATION.test(command) && !CLOSE_INVOCATION.test(allWordsText(command)) && idleReadLine(command)) return { kind: "none" };
 
