@@ -642,11 +642,15 @@ describe("#690 AC-2: the measuring shell survives, and still records the exit co
       // survived the signal and died before writing would pass a liveness
       // check and leave the same truncated log.
       const deadline = Date.now() + 15_000;
-      while (!existsSync(p.exitLog) && Date.now() < deadline) sleepFor(0.1);
+      // `echo … > log` creates the file before it writes the line, so the file
+      // existing is not the line being there: wait for a non-empty read, or a
+      // poll that lands between the two reads "" (main, #5171 run 51213294776).
+      const exitLine = () => (existsSync(p.exitLog) ? readFileSync(p.exitLog, "utf-8").trim() : "");
+      while (exitLine() === "" && Date.now() < deadline) sleepFor(0.1);
       expect(existsSync(p.exitLog)).toBe(true);
       // EXIT=0, not EXIT=143: `S` was never signalled either, so the wrapper
       // records the run's real outcome and not the reaper's.
-      expect(readFileSync(p.exitLog, "utf-8").trim()).toBe("EXIT=0");
+      expect(exitLine()).toBe("EXIT=0");
     },
     40_000,
   );

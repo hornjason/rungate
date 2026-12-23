@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5167-nuc-w518",
+      "paths": [
+        "test/orphan-reaper-live.test.ts"
+      ],
+      "issue": 5167
+    }
+  ]
+}
