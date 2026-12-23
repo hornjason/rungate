@@ -2,7 +2,7 @@
  * `rungate scaffold --bot <login>` — ADR-047, SC-2843, #3901. The pipeline's
  * bot login becomes a collaborator on the repository with write access and a
  * writer on the project board, and both are read back afterwards. Under
- * `--setup` the login defaults to `rungate-bot`.
+ * `--setup` the login is `board.pipelineAccount`; with that key unset it is UNMEASURED, never a login this package picked.
  *
  * Two halves, each its own outcome:
  * - repository: `collaborators/<login>/permission` is read, the login is added
@@ -30,13 +30,13 @@ import {
 } from "../github";
 import type { HumanStepReadings, Reading, Run } from "./human-steps";
 
-export const DEFAULT_BOT = "rungate-bot";
-
 export interface BotFlag {
   /** The login to make a writer; null when nothing was asked. */
   login: string | null;
   /** Index in argv of `--bot`'s value, which is not the project path; -1 when none. */
   valueAt: number;
+  /** True when no `--bot` was given and `--setup` asks for the configured account (`board.pipelineAccount`): the caller reads it, this names none. */
+  fromConfig: boolean;
   /** Why `--bot` could not be read, when it was given and is unusable. */
   problem: string | null;
 }
@@ -45,7 +45,7 @@ export interface BotFlag {
 const LOGIN = /^[A-Za-z0-9](?:[A-Za-z0-9]|-(?=[A-Za-z0-9])){0,38}$/;
 
 /**
- * `--bot <login>` or `--bot=<login>` out of argv; `--setup` supplies the default.
+ * `--bot <login>` or `--bot=<login>` out of argv; a bare `--setup` sets `fromConfig`.
  * In an `audit` (no `--fix`) a bare `--setup` is a read, as for the repository
  * settings (#3900): only a named `--bot` writes then.
  */
@@ -53,14 +53,14 @@ export function parseBotFlag(args: string[], audit: boolean): BotFlag {
   const at = args.indexOf("--bot");
   const eq = args.find(a => a.startsWith("--bot="));
   if (at === -1 && eq === undefined) {
-    return { login: args.includes("--setup") && !audit ? DEFAULT_BOT : null, valueAt: -1, problem: null };
+    return { login: null, fromConfig: args.includes("--setup") && !audit, valueAt: -1, problem: null };
   }
   const next = at !== -1 ? args[at + 1] : undefined;
   const value = eq !== undefined ? eq.slice("--bot=".length) : next !== undefined && !next.startsWith("--") ? next : "";
   const valueAt = eq === undefined && value !== "" ? at + 1 : -1;
-  if (value === "") return { login: null, valueAt, problem: "--bot needs a login: --bot <login>" };
-  if (!LOGIN.test(value)) return { login: null, valueAt, problem: `--bot ${JSON.stringify(value)} is not a GitHub login` };
-  return { login: value, valueAt, problem: null };
+  if (value === "") return { login: null, fromConfig: false, valueAt, problem: "--bot needs a login: --bot <login>" };
+  if (!LOGIN.test(value)) return { login: null, fromConfig: false, valueAt, problem: `--bot ${JSON.stringify(value)} is not a GitHub login` };
+  return { login: value, fromConfig: false, valueAt, problem: null };
 }
 
 // ── Reading ────────────────────────────────────────────────────

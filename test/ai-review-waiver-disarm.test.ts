@@ -180,7 +180,6 @@ import {
   buildReviewRunScript,
 } from "../lib/scaffold/ai-review-step";
 import {
-  OPS_PREMERGE_ACCOUNT,
   OPS_PREMERGE_COMMAND,
   OPS_PREMERGE_OPENER,
   readPremergeRun,
@@ -1360,7 +1359,7 @@ function reader(fx: LandFixture) {
   const cs = fx.comments === "unreadable" ? [] : fx.comments;
   return readPremergeRun(
     cs.map((c) => ({ id: c.id, author: c.login, body: c.body, createdAt: c.created, updatedAt: c.updated })),
-    { head: fx.head ?? LAND_HEAD, mainTip: fx.tip === "unreadable" ? null : fx.tip },
+    { head: fx.head ?? LAND_HEAD, mainTip: fx.tip === "unreadable" ? null : fx.tip, pipelineAccount: AI_REVIEW_LAND_OPS_ACCOUNT },
   );
 }
 
@@ -1427,8 +1426,7 @@ describe("AC-9 (CRC-N9, #4789): a waived, armed review lands only through an ope
     });
   }
 
-  test("AC-9c: the step's constants for the Ops comment equal the library's", () => {
-    expect(AI_REVIEW_LAND_OPS_ACCOUNT).toBe(OPS_PREMERGE_ACCOUNT);
+  test("AC-9c: the step's opener and command for the Ops comment equal the library's", () => {
     expect(AI_REVIEW_LAND_OPS_OPENER).toBe(OPS_PREMERGE_OPENER);
     expect(AI_REVIEW_LAND_OPS_COMMAND).toBe(OPS_PREMERGE_COMMAND);
   });

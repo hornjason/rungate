@@ -31,9 +31,6 @@ import { readBreaker, type BreakerReading, type BreakerState } from "./review-ci
 /** The most people the guard ever asks for: the one that exists (ADR-049 Decision 2). */
 export const APPROVAL_FLOOR_CAP = 1;
 
-/** The accounts that are agents and never count as the person the floor asks for. */
-export const BOT_LOGINS: readonly string[] = ["rungate-bot"];
-
 /** The slice of `gh pr view --json reviews` this reads. */
 export interface PrReview {
   author?: { login?: string } | null;
@@ -64,9 +61,11 @@ export const APPROVER_ASSOCIATIONS: readonly string[] = ["OWNER", "MEMBER", "COL
  * Bot's login with no `[bot]` (`github-actions`), so the suffix proves nothing
  * and the association does the work. A review with no association is not one.
  */
-export function isHuman(login: string, prAuthor: string, association?: string): boolean {
+export function isHuman(login: string, prAuthor: string, association?: string, pipelineAccount?: string | null): boolean {
   if (login === "" || login === prAuthor) return false;
-  if (login.endsWith("[bot]") || login.startsWith("app/") || BOT_LOGINS.includes(login)) return false;
+  if (login.endsWith("[bot]") || login.startsWith("app/")) return false;
+  // The pipeline's own account is an agent, named by `board.pipelineAccount`; no login is built in (#5150).
+  if (pipelineAccount !== undefined && pipelineAccount !== null && login.toLowerCase() === pipelineAccount.trim().toLowerCase()) return false;
   return association !== undefined && APPROVER_ASSOCIATIONS.includes(association);
 }
 
@@ -77,11 +76,11 @@ export function isHuman(login: string, prAuthor: string, association?: string): 
  * same account replaces its approval; a COMMENTED does not, as on GitHub. An
  * approval of an older head is not an approval of the one being pinned.
  */
-export function humanApprovers(reviews: readonly PrReview[], prAuthor: string, head: string): string[] {
+export function humanApprovers(reviews: readonly PrReview[], prAuthor: string, head: string, pipelineAccount?: string | null): string[] {
   const latest = new Map<string, PrReview>();
   for (const r of reviews) {
     const login = r.author?.login ?? "";
-    if (!isHuman(login, prAuthor, r.authorAssociation)) continue;
+    if (!isHuman(login, prAuthor, r.authorAssociation, pipelineAccount)) continue;
     if (r.state === "APPROVED" || r.state === "CHANGES_REQUESTED" || r.state === "DISMISSED") latest.set(login, r);
   }
   return [...latest.entries()]
@@ -95,6 +94,8 @@ export function approvalFloorReading(input: {
   reviews: readonly PrReview[];
   prAuthor: string;
   head: string;
+  /** `board.pipelineAccount`, the agent account that never counts as a person; `null` = none is configured. */
+  pipelineAccount?: string | null;
 }): ApprovalFloorReading {
   const { breaker } = input;
   if (breaker.state !== "OPEN") {
@@ -107,7 +108,20 @@ export function approvalFloorReading(input: {
       detail: `the circuit breaker reads ${breaker.state}, which asks nothing of this merge: ${breaker.reasons[0] ?? "no reason recorded"}.`,
     };
   }
-  const approvers = humanApprovers(input.reviews, input.prAuthor, input.head);
+  if (input.pipelineAccount === undefined || input.pipelineAccount === null || input.pipelineAccount.trim() === "") {
+    // Without the account's name an agent's approval cannot be told from a person's, so the floor cannot be judged: UNMEASURED, and shut (#5150).
+    return {
+      refuse: true,
+      state: "OPEN",
+      required: APPROVAL_FLOOR_CAP,
+      capped: breaker.humansFloor > APPROVAL_FLOOR_CAP,
+      approvers: [],
+      detail:
+        `UNMEASURED: the circuit breaker is OPEN, but board.pipelineAccount is not set, so the pipeline's own approval cannot be told from a person's. ` +
+        `Set board.pipelineAccount in the rungate config, or waive this with \`--accept-unreviewed --reason "<why>"\`.`,
+    };
+  }
+  const approvers = humanApprovers(input.reviews, input.prAuthor, input.head, input.pipelineAccount);
   const required = APPROVAL_FLOOR_CAP;
   const capped = breaker.humansFloor > APPROVAL_FLOOR_CAP;
   const asked =
@@ -172,8 +186,20 @@ export function main(argv: readonly string[]): number {
     }
     const reviews = JSON.parse(reviewsJson) as PrReview[];
     if (!Array.isArray(reviews)) throw new Error("--reviews-json is not a list");
-    const breaker = readBreaker(guardrailOf(resolve(flag(argv, "root") ?? process.cwd()), flag(argv, "guardrail-file"), flag(argv, "ref")));
-    console.log(JSON.stringify(approvalFloorReading({ breaker, reviews, prAuthor: author, head })));
+    const root = resolve(flag(argv, "root") ?? process.cwd());
+    const breaker = readBreaker(guardrailOf(root, flag(argv, "guardrail-file"), flag(argv, "ref")));
+    // Read through the config loader; a corrupt config throws, which the catch below reports as a reading nobody took.
+    // A corrupt board.pipelineAccount throws (never reads as unset); it is reported as a config problem, not a breaker one.
+    let pipelineAccount: string | null;
+    try {
+      // `--pipeline-account` is the caller's own reading (verify-merge-ref hands it over, since a base's extracted tree has no node_modules for the config loader's zod); empty means unset.
+      const given = flag(argv, "pipeline-account");
+      pipelineAccount = given !== undefined ? (given.trim() === "" ? null : given) : (require("./config-readers") as typeof import("./config-readers")).readPipelineAccountStrict(root);
+    } catch (e) {
+      console.error(`UNMEASURED: the rungate config's board.pipelineAccount could not be read: ${(e as Error).message}`);
+      return 1;
+    }
+    console.log(JSON.stringify(approvalFloorReading({ breaker, reviews, prAuthor: author, head, pipelineAccount })));
     return 0;
   } catch (e) {
     console.error(`the breaker was not read: ${(e as Error).message}`);

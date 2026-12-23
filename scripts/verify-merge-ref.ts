@@ -683,12 +683,22 @@ function breakerFloor(
     }
     lib = `${scratch}/lib/approval-floor.ts`;
   }
+  // #5150: the account is read here with the INSTALLED config reader and handed over, because the base's extracted tree has no node_modules for the loader's zod. A corrupt value, or a reader that cannot run, is a reading nobody took.
+  const readersLib = Bun.fileURLToPath(new URL("../lib/config-readers.ts", import.meta.url));
+  const acct = run(
+    ["bun", "-e", "const cr = await import(process.argv[1]); try { console.log(JSON.stringify({ account: cr.readPipelineAccountStrict(process.argv[2]) })); } catch (e) { console.log(JSON.stringify({ unreadable: true })); }", readersLib, top?.out ?? process.cwd()],
+    Math.max(timeoutMs, 120_000), undefined, process.env.TMPDIR || "/tmp",
+  );
+  if (!acct.ok) return null;
+  let account = "";
+  try { const a = JSON.parse(acct.out) as { account?: unknown ; unreadable?: unknown }; if (a.unreadable === true) return null; account = typeof a.account === "string" ? a.account : ""; } catch { return null; }
   // #5111 round 3: the breaker child runs in a neutral directory (the scratch copy, or the temp dir), never the branch checkout: Bun reads a cwd bunfig.toml preload, so a branch could run its own code inside the process that judges it. The checkout is named by --root.
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
     ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile.startsWith("/") ? guardrailFile : `${process.cwd()}/${guardrailFile}`] : []),
     "--root", top?.out ?? process.cwd(),
+    "--pipeline-account", account,
   ], Math.max(timeoutMs, 120_000), undefined, scratch ?? (process.env.TMPDIR || "/tmp"));
   if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
   if (!r.ok) return null;
@@ -717,7 +727,12 @@ function findingsFact(): LandFact {
 const PREMERGE_READER =
   "const m = await import(process.argv[1]);" +
   "const a = JSON.parse(await Bun.stdin.text());" +
-  "console.log(JSON.stringify(m.readPremergeRun(a.comments, a.ctx)));";
+  "const cr = await import(process.argv[2]);" +
+  // `board.pipelineAccount` through the config loader (#5150); a corrupt config throws here, and the caller reads empty output as UNMEASURED.
+  // A corrupt value is reported as such, not as "nothing readable" and not as an unset key.
+  "let account; try { account = cr.readPipelineAccountStrict(process.argv[3]); } catch (e) {" +
+  " console.log(JSON.stringify({ ok: false, field: 'author', kind: 'unmeasured', reason: 'UNMEASURED: the rungate config could not be read for board.pipelineAccount (' + e.message + ')' })); process.exit(0); }" +
+  "console.log(JSON.stringify(m.readPremergeRun(a.comments, { ...a.ctx, pipelineAccount: account })));";
 
 /**
  * A3, the latest Ops pre-merge comment, read by `lib/ai-review-premerge-run.ts`
@@ -734,6 +749,9 @@ function premergeFact(
   timeoutMs: number,
 ): LandFact {
   const lib = Bun.fileURLToPath(new URL("../lib/ai-review-premerge-run.ts", import.meta.url));
+  const readers = Bun.fileURLToPath(new URL("../lib/config-readers.ts", import.meta.url));
+  const top = run(["git", "rev-parse", "--show-toplevel"], timeoutMs);
+  const root = top.ok && top.out !== "" ? top.out : process.cwd();
   const listed = repo
     ? run(["gh", "api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments`], timeoutMs)
     : { out: "", ok: false, timedOut: false };
@@ -762,7 +780,7 @@ function premergeFact(
   const tip = base ? run(["git", "ls-remote", remote, `refs/heads/${base}`], timeoutMs) : { out: "", ok: false, timedOut: false };
   const mainTip = tip.ok && tip.out !== "" ? tip.out.split(/\s+/)[0] : null;
   const r = run(
-    ["bun", "-e", PREMERGE_READER, lib],
+    ["bun", "-e", PREMERGE_READER, lib, readers, root],
     Math.max(timeoutMs, 120_000),
     // On stdin, not argv: a long comment list over the argument limit would not start the reader.
     JSON.stringify({ comments: mapped, ctx: { head: head ?? null, mainTip } }),
