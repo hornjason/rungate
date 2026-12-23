@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5189-nuc-w525",
+      "paths": [
+        "lib/test-command.ts",
+        "scripts/audit-closing-references.ts",
+        "test/audit-closing-references.test.ts"
+      ],
+      "issue": 5189
+    }
+  ]
+}
