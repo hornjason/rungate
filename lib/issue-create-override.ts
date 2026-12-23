@@ -544,7 +544,7 @@ function readsStdinProgram(c: string[]): boolean {
  * create runs once per iteration.
  *
  * A heredoc or herestring is attributed to the command it is written on
- * (`stdinText`): when that command is a shell reading stdin
+ * (`ownStdin`): when that command is a shell reading stdin
  * (`readsStdinProgram`), its text runs where the command does, in the loop or
  * out of it, #5165. Any other heredoc is read as on main, as not looped.
  */
