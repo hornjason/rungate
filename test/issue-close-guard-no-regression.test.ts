@@ -207,6 +207,11 @@ describe("#5182: a cat heredoc body that holds printf words", () => {
     "cat > .git/hooks/post-commit <<EOF\n\\$(printf pyt)hon3\nEOF\nchmod +x .git/hooks/p*; git commit --allow-empty -m x",
     "cat > package.json <<EOF\n\\$(printf pyt)hon3\nEOF\nbun run build",
     "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbun .",
+    // Round 2: the file is renamed by a glob, or loaded by an assignment or an extensionless path.
+    "cat > /tmp/d/zz9 <<EOF\n\\$(printf pyt)hon3\nEOF\nmv /tmp/d/z* /tmp/d/r.sh\nbun /tmp/d/r.sh",
+    "cat > /tmp/d/zz9 <<EOF\n\\$(printf pyt)hon3\nEOF\ncd /tmp/d && mv z* r.sh && bun r.sh",
+    "cat > /tmp/d/run.js <<EOF\n\\$(printf pyt)hon3\nEOF\nNODE_OPTIONS=--require=/tmp/d/run node /tmp/y.js",
+    "cat > /tmp/d/run.js <<EOF\n\\$(printf pyt)hon3\nEOF\nNODE_OPTIONS=--require=other.js node /tmp/y.js",
     // A plain `cat` inside a group, a substitution or a process substitution that a shell reads.
     "{\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n} | sh",
     "(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n) | sh",

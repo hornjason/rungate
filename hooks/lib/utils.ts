@@ -2045,6 +2045,9 @@ function writesOnlyAFileNoOtherLineNames(m: { target: string | null }, outside: 
   // A file a runner reads on its own (a manifest, a config, an env file, a hook, a dotfile, a makefile) is run without being named.
   if (/^\.|^(?:package\.json|bunfig\.toml|tsconfig\.json|Makefile|makefile|GNUmakefile|Dockerfile|Justfile)$|rc$/.test(base) || /(?:^|\/)\.(?:git|husky)\//.test(m.target)) return false;
   if (outside.includes(base) || outside.replace(/["'\\]/g, "").includes(base)) return false;
+  // A module loader resolves a path without its extension (`--require=/d/run` finds `run.js`): that spelling names the file too.
+  const stem = base.replace(/\.(?:[cm]?[jt]sx?|json|node)$/, "");
+  if (stem !== base && outside.replace(/["'\\]/g, "").split(/[\s=:,]+/).some(w => (w.split("/").pop() ?? "") === stem)) return false;
   return runsNothingFrom(outside, true);
 }
 
@@ -2095,6 +2098,8 @@ function runsNothingFrom(outside: string, literalRunners = false): boolean {
   if (/\$\(|`|<\(|>\(/.test(outside)) return false;
   for (const stage of outside.split(/[\n;&|]+/)) {
     const words = stage.replace(/["'\\]/g, "").trim().split(/\s+/).filter(w => w !== "" && !/^[A-Za-z_]\w*=\S*$/.test(w));
+    // #5182: in the file-target reading, a glob or tilde anywhere (a `mv z* r.sh` that renames the file, a `cat z* > r.js`) or an assignment before a runner (`NODE_OPTIONS=--require=f node a.js`) can reach the written file without naming it.
+    if (literalRunners && (/[*?[{~]/.test(stage) || (/^\s*[A-Za-z_]\w*=/.test(stage) && words.length > 0 && /^(?:bun|node|deno|tsx)$/.test(words[0])))) return false;
     if (words.length === 0) continue;
     // #5182: a script run by name, every argument a plain word (no flag, glob, expansion or shell word, each ending in a file extension), is no shell and runs no file the words do not spell.
     if (literalRunners && /^(?:bun|node|deno|tsx)$/.test(words[0]) && words.length > 1 && words.slice(1).every(w => /^[\w.\/@+:=,]*\.\w+$/.test(w) && !TEXT_RUNNER.test(` ${w} `))) continue;
