@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5211-nuc-w533",
+      "paths": [
+        "test/bucket-line.test.ts"
+      ],
+      "issue": 5211
+    }
+  ]
+}
