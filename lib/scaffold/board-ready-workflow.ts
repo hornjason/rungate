@@ -123,8 +123,7 @@ esac
  * the checkout brought (#2165).
  */
 export function buildBoardReadyScript(version: string): string {
-  return `${buildBucketLineShell()}
-# An array, and every expansion quoted, so no input can become a flag (BR-54).
+  return `# An array, and every expansion quoted, so no input can become a flag (BR-54).
 args=(--repo "$GITHUB_REPOSITORY" --actor "$ACTOR")
 case "$MODE" in
   closed)
@@ -163,6 +162,7 @@ echo "mode=$MODE, args=\${args[*]}"
 # (.claude/rules/config-access.md). Only that refusal is: every other exit stands.
 err="$RUNNER_TEMP/board-ready.stderr"
 code=0
+${buildBucketLineShell()}
 bucket_before=$(bucket_read)
 bunx rungate@${version} ${BOARD_READY_COMMAND} "\${args[@]}" 2>"$err" || code=$?
 bucket_line board-ready fill-ready "$bucket_before" "$(bucket_read)"

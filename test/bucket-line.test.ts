@@ -150,6 +150,15 @@ describe("#5192: the shell snippet the generated workflows carry prints the same
     expect(runShell([rateLimit(4900, 100), rateLimit(20, 4980)], DRIVE)).toContain("graphql_spent=unmeasured");
   });
 
+  test("no board token: unmeasured, and gh is never called (it would answer from another identity)", () => {
+    const r = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", `${buildBucketLineShell()}\nb=$(bucket_read); bucket_line wf step "$b" "$b"`], {
+      encoding: "utf-8",
+      env: { PATH: "/nonexistent-so-gh-cannot-run" },
+    });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout.trim()).toBe(formatBucketLine("wf", "step", FAILED, FAILED));
+  });
+
   test("an answer that is not two numbers is unmeasured, not a spend", () => {
     const out = runShell([JSON.stringify({ resources: {} }), rateLimit(5, 4995)], DRIVE);
     expect(out).toContain("graphql_used_before=unmeasured");

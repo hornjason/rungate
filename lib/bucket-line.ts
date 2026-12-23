@@ -117,7 +117,9 @@ export function buildBucketLineShell(): string {
 # upper bound: every session acting as the same token shares the bucket.
 bucket_read() {
   local out
-  out=$(GH_TOKEN="$BOARD_PROJECT_TOKEN" gh api rate_limit --jq '${BUCKET_JQ}' 2>/dev/null) || out=""
+  # No token, no read: a measuring step never answers from another identity's bucket.
+  if [ -z "\${BOARD_PROJECT_TOKEN:-}" ]; then echo "${UNMEASURED}"; return; fi
+  out=$(GH_TOKEN="\$BOARD_PROJECT_TOKEN" gh api rate_limit --jq '${BUCKET_JQ}' 2>/dev/null) || out=""
   case "$out" in
     [0-9]*" "[0-9]*) echo "$out" ;;
     *) echo "${UNMEASURED}" ;;
