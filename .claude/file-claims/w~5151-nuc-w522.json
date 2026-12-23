@@ -1,0 +1,19 @@
+{
+  "claims": [
+    {
+      "owner": "w/5151-nuc-w522",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/work-status.ts",
+        "lib/upgrade-reach-reading.ts",
+        "lib/rungate-upgrade.ts",
+        "lib/incident-cases.ts",
+        "test/work-status-merged-excuse.test.ts",
+        "test/upgrade-reach-reading.test.ts",
+        "test/incident-cases.test.ts",
+        "test/rungate-upgrade-check.test.ts"
+      ],
+      "issue": 5151
+    }
+  ]
+}
