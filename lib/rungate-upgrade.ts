@@ -40,7 +40,7 @@
  * ## The login is the lane's
  *
  * ADR-050 decision 1: the pull request is opened as the fleet's lane login,
- * rungate-bot, so there is no new secret. The credential read here is
+ * the lane's bot, so there is no new secret. The credential read here is
  * whatever `gh` already holds (`GH_TOKEN`, `GITHUB_TOKEN`, or a stored login).
  * An unreadable one is the UNMEASURED line, not a guess that the push works.
  *
@@ -83,7 +83,7 @@ export const EXIT_USAGE = 3;
 
 /** What the command tells a person to set when it cannot push. */
 export const MISSING_CREDENTIAL =
-  "GH_TOKEN (the lane's rungate-bot token, or a `gh auth login` that can push and open pull requests)";
+  "GH_TOKEN (the lane's bot token, or a `gh auth login` that can push and open pull requests)";
 
 export interface ExecResult {
   code: number;

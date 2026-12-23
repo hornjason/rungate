@@ -514,6 +514,9 @@ describe("rungate upgrade", () => {
     expect(text).toContain("UNMEASURED");
     expect(text).toContain("GH_TOKEN");
     expect(text).toContain(MISSING_CREDENTIAL);
+    // #5151: the message names the lane's bot token, never one fleet's account.
+    expect(MISSING_CREDENTIAL).toContain("the lane's bot token");
+    expect(text).not.toContain("rungate-bot");
     expect(r.calls.filter(x => x.startsWith("gh pr create") || x.startsWith("git push"))).toEqual([]);
     expect(sh(c.root, "branch", "--list", upgradeBranch("0.8.54"))).toBe("");
     expect(readFileSync(join(c.root, "package.json"), "utf-8")).toContain("0.8.50");
