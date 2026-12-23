@@ -38,7 +38,7 @@ export function upstreamRepository(pkg: unknown): string {
   for (const raw of [urlOf(p.bugs), urlOf(p.repository)]) {
     if (typeof raw !== "string") continue;
     const m =
-      raw.match(/github\.com[/:]([^/\s]+)\/([^/#?\s]+?)(?:\.git)?(?:[/#?]|$)/) ?? raw.match(/^github:([^/\s]+)\/([^/#?\s]+)$/);
+      raw.match(/(?:^|[/@])github\.com[/:]([^/\s]+)\/([^/#?\s]+?)(?:\.git)?(?:[/#?]|$)/) ?? raw.match(/^github:([^/\s]+)\/([^/#?\s]+?)(?:\.git)?$/);
     if (m) return `${m[1]}/${m[2]}`;
   }
   throw new Error("package.json names no GitHub repository in bugs.url or repository.url, so the upstream filing repository is unknown");

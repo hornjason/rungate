@@ -601,6 +601,12 @@ describe("#5152: the upstream filing repository comes from rungate's package.jso
   test("#5152: a package.json with neither field fails loudly, not with a literal", () => {
     expect(() => upstreamRepository({ name: "rungate" })).toThrow(/bugs\.url|repository/);
     expect(() => upstreamRepository({ bugs: { url: "https://example.com/not-github" } })).toThrow(/bugs\.url|repository/);
+    expect(
+      () => upstreamRepository({ bugs: { url: "https://notgithub.com/acme/widgets/issues" } }),
+      "a host that merely ends in github.com is not GitHub",
+    ).toThrow(/bugs\.url|repository/);
+    expect(upstreamRepository({ repository: "github:acme/gizmos.git" })).toBe("acme/gizmos");
+    expect(upstreamRepository({ repository: { url: "git@github.com:acme/gadgets.git" } })).toBe("acme/gadgets");
   });
 
   test("#5152: the filing command and the rule's two mentions read the package's value", () => {
