@@ -163,6 +163,9 @@ describe("#5181: a nested idle substitution in an assignment", () => {
     't=$(date "$($G issue $V 5)"); bash /tmp/x/guest-read.sh',
     'g=$(echo "$(bash -c "$X")"); sleep 1',
     't=$(date "$(sh /tmp/x/run.sh)"); sleep 1',
+    // The arithmetic path: an idle substitution beside a non-idle one in the same expansion.
+    "t=$(( $(date) + $(g''h issue c''lose 5 -R a/b) )); sleep 1",
+    't=$(( $(date "$(date)") + $(bash -c "$X") )); sleep 1',
   ];
   test.each(REFUSED.map(c => [c]))("%s is refused", command => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
