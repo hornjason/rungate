@@ -134,3 +134,37 @@ describe("#5162: built text run by a shell, on a line with no gh and no close", 
     expect(parseCloseTarget(command, env, true).kind).toBe("ambiguous");
   });
 });
+
+/**
+ * #5181: a substitution nested inside an assignment's substitution (`t=$(date -f x "$(date)" +%s)`, or inside an arithmetic
+ * expansion) whose bodies are all plain read commands closes nothing, so the line reads `none`, whatever runs after it. A nested
+ * substitution whose body is not idle, or that closes through one, stays refused.
+ */
+describe("#5181: a nested idle substitution in an assignment", () => {
+  const NONE = [
+    "t=$(( $(date -j -f '%Y' \"$(date -u +%Y)\" +%s) - 1 )); sleep 1",
+    "t=$(date -j -f '%Y' \"$(date -u +%Y)\" +%s); bash /tmp/x/guest-read.sh",
+    "t=$(date -j -u -f '%Y' \"$(date -u +%Y)\" +%s); sleep 1",
+    "t=$(( $(date -u +%s) - 5 )); sleep 1",
+    "t=$(date -u +%s); bash /tmp/x/guest-read.sh",
+    "bash /tmp/x/guest-read.sh 2>&1 | head -30",
+    "t=$(( $(date -j -u -f '%Y-%m-%dT%H:%M:%S' \"$(date -u +%Y-%m-%d)T$AT\" +%s) - $(date -u +%s) )); [ $t -gt 0 ] && sleep $t; bash /tmp/x/guest-read.sh 2>&1 | head -30",
+  ];
+  test.each(NONE.map(c => [c]))("%s reads none", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("none");
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  const REFUSED = [
+    `${CLOSE} "$(echo "$N")"`,
+    `t=$(${CLOSE} "$(echo 1)" --repo a/b); sleep 1`,
+    `t=$(date "$(${CLOSE} 5 -R a/b)"); bash /tmp/x/guest-read.sh`,
+    `t=$(( $(${CLOSE} 5 -R a/b) - 1 )); sleep 1`,
+    't=$(date "$($G issue $V 5)"); bash /tmp/x/guest-read.sh',
+    'g=$(echo "$(bash -c "$X")"); sleep 1',
+    't=$(date "$(sh /tmp/x/run.sh)"); sleep 1',
+  ];
+  test.each(REFUSED.map(c => [c]))("%s is refused", command => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+});
