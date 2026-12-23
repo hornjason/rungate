@@ -6508,11 +6508,11 @@ function listJsFiles(projectPath: string): { files: string[] } | { unreadable: s
     return { unreadable: (e as Error).message };
   }
   if (r.exitCode !== 0) {
-    const why = r.stderr.toString().trim().split("\n")[0] || (r.exitCode === null ? "git did not finish in 10 s" : `git exited ${r.exitCode}`);
+    const why = (r.stderr?.toString() ?? "").trim().split("\n")[0] || (r.exitCode === null ? "git did not finish in 10 s" : `git exited ${r.exitCode}`);
     return { unreadable: why };
   }
   // --cached also lists an index entry whose file was deleted: that file is not in the tree.
-  return { files: r.stdout.toString().split("\0").filter(f => f && existsSync(join(projectPath, f))) };
+  return { files: (r.stdout?.toString() ?? "").split("\0").filter(f => f && existsSync(join(projectPath, f))) };
 }
 
 /**
