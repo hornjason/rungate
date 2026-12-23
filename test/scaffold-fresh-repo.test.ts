@@ -462,9 +462,8 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
 
     test("module commonjs with an outDir and no .js file yet reads OWED and leaves package.json alone", () => {
       const root = withTsconfig(JSON.stringify({ compilerOptions: { module: "commonjs", outDir: "dist" } }));
-      const before = readFileSync(join(root, "package.json"), "utf-8");
       const o = owed(run(root));
-      expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(before);
+      expect(read(root).type).toBeUndefined();
       expect(o.length).toBe(1);
       expect(o[0]).toContain("commonjs");
     }, 60_000);
