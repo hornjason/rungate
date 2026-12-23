@@ -32,6 +32,9 @@
  *   do, ADR-031 decision 8). GitHub's alerts feed Renovate
  *   until Dependabot alerts are turned off per repository (ADR-031 step 7,
  *   Jason's to take): a setting this file cannot carry and no test reads;
+ * - `rebaseWhen: "conflicted"` and `updateNotScheduled: false` (#5205): an open
+ *   pull request is rebased for a conflict, or, for an automerging rule, which
+ *   restates `behind-base-branch`, only inside its schedule (DEFAULT_REBASE_WHEN);
  * - `lockFileMaintenance` weekly, within the declared ranges, self-merging;
  * - every action `lib/workflow-actions.ts` declares disabled for the
  *   `github-actions` manager, rendered from that declaration, so a consumer's
@@ -92,7 +95,7 @@ export const AUTOMERGE_PR_CONCURRENT_LIMIT = 1;
  * When Renovate rebases an open branch (#5205). `auto` read as
  * `behind-base-branch` here (automerge on, strict branch protection), so every
  * open pull request took a fresh CI run on every base move, schedule or not:
- * 23 test jobs and 733 runner-minutes in 24 h on asaCommandCenter, for 8
+ * 23 test jobs and 733 runner-minutes in 24 h on one consumer, for 8
  * merges. The default is now `conflicted`: the rungate pin (completed by
  * `rungate-upgrade.yml`, merged by a person), every major and every
  * non-merging update are rebased only when they conflict.
@@ -105,6 +108,14 @@ export const AUTOMERGE_PR_CONCURRENT_LIMIT = 1;
  * in the same window; if the window closes first it waits, behind, and is
  * rebased in the next one, so a week at most, and one rebase per base move
  * only inside the window.
+ *
+ * Not covered, accepted: a vulnerability-alert pull request ignores the
+ * schedule (Renovate's `vulnerabilityAlerts` sets `schedule: []`, and the OSV
+ * rules copy it), and an npm patch or minor fix matches the automerging rules
+ * above, so it keeps `behind-base-branch` and is rebased on every base move.
+ * Leaving it to `conflicted` would strand a security fix behind a strict base;
+ * no `packageRules` matcher selects an alert, and a `vulnerabilityAlerts` key
+ * would disable OSV (#3521). A major fix takes the default.
  */
 export const DEFAULT_REBASE_WHEN = "conflicted";
 export const AUTOMERGE_REBASE_WHEN = "behind-base-branch";

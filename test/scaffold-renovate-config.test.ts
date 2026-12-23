@@ -210,9 +210,9 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     expect("prConcurrentLimit" in config).toBe(false);
     expect("prConcurrentLimit" in JSON.parse(text ?? "{}")).toBe(false);
     // #5205 revisits #5093's "rebaseWhen stays unset": it is set per automerging rule below, because a top-level "conflicted" alone would strand them.
-    for (const rule of (config.packageRules as Record<string, unknown>[]).filter(r => r.automerge === true)) {
-      expect(rule.rebaseWhen).toBe("behind-base-branch");
-    }
+    const merging = (config.packageRules as Record<string, unknown>[]).filter(r => r.automerge === true);
+    expect(merging.length).toBe(2); // the weekly group and the Bun group: a loop over none would pass
+    for (const rule of merging) expect(rule.rebaseWhen).toBe("behind-base-branch");
   });
 
   test("#5205: an open Renovate pull request is not rebased on every base move: a rebase happens in the schedule or for a conflict, never otherwise", () => {
@@ -222,9 +222,15 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     expect(top.updateNotScheduled).toBe(false);
     expect(top.rebaseWhen).toBe("conflicted");
     // The pin, every major and a non-merging update: no schedule, no automerge, so only a conflict rebases them.
-    for (const u of [npm("rungate", "minor"), npm("rungate", "patch"), npm("lodash", "major"), { dep: "left-pad", type: "minor", manager: "pip_requirements", datasource: "pypi" } as Update]) {
-      expect(resolved(top, effective(config, u)).rebaseWhen).toBe("conflicted");
+    // A schedule on the pin would be held back by updateNotScheduled: false, so say it has none.
+    for (const u of [npm("rungate", "minor"), npm("rungate", "patch"), npm("lodash", "major"), npm("bun-types", "major"), { dep: "left-pad", type: "minor", manager: "pip_requirements", datasource: "pypi" } as Update]) {
+      const r = resolved(top, effective(config, u));
+      expect(r.rebaseWhen).toBe("conflicted");
+      expect(r.automerge).not.toBe(true);
+      if (u.dep === "rungate" || u.type === "major") expect(r.schedule).toBeUndefined();
     }
+    // Accepted cost, pinned so a change to it is deliberate: an npm security fix matches the automerging rules, so it keeps rebasing (see the note above DEFAULT_REBASE_WHEN).
+    expect(resolved(top, effective(config, npm("hono", "patch"))).rebaseWhen).toBe("behind-base-branch");
   });
 
   test("#5205: a behind automerging update still reaches a merge: it is rebased to the base head inside its schedule, and only there", () => {
