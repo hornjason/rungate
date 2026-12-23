@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5150-nuc-w516",
+      "paths": [
+        "lib/scaffold/setup-bot.ts",
+        "lib/approval-floor.ts",
+        "lib/ai-review-premerge-run.ts",
+        "test/setup-bot.test.ts",
+        "test/approval-floor.test.ts",
+        "test/ai-review-premerge-run.test.ts"
+      ],
+      "issue": 5150
+    }
+  ]
+}
