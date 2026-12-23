@@ -4,6 +4,8 @@
   "dependencyDashboard": true,
   "dependencyDashboardFooter": "This issue serves no criterion: it is Renovate's view of its own work (ADR-031). Update pull requests come from `renovate[bot]`.",
   "osvVulnerabilityAlerts": true,
+  "rebaseWhen": "conflicted",
+  "updateNotScheduled": false,
   "platformAutomerge": true,
   "automergeType": "pr",
   "major": {
@@ -15,7 +17,8 @@
       "before 6am on monday"
     ],
     "automerge": true,
-    "prConcurrentLimit": 1
+    "prConcurrentLimit": 1,
+    "rebaseWhen": "behind-base-branch"
   },
   "gitIgnoredAuthors": [
     "rungate-upgrade@users.noreply.github.com"
@@ -53,7 +56,8 @@
       ],
       "groupName": "weekly patch and minor updates",
       "automerge": true,
-      "prConcurrentLimit": 1
+      "prConcurrentLimit": 1,
+      "rebaseWhen": "behind-base-branch"
     },
     {
       "description": "Bun, in one pull request: .bun-version, engines.bun, the oven/bun image and Bun's type packages",
@@ -80,7 +84,8 @@
         "patch"
       ],
       "automerge": true,
-      "prConcurrentLimit": 1
+      "prConcurrentLimit": 1,
+      "rebaseWhen": "behind-base-branch"
     },
     {
       "description": "A release is not taken until it has stood for three days (the rungate pin's soak is its channel's age gate, ADR-050)",

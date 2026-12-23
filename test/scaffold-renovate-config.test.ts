@@ -65,6 +65,13 @@ function effective(config: RenovateConfig, u: Update): Record<string, unknown> {
   return out;
 }
 
+/** `effective` over the top-level keys it does not read: a rule's own key wins, the top level fills the rest (#5205). */
+function resolved(top: Record<string, unknown>, rule: Record<string, unknown>): Record<string, unknown> {
+  const inherited: Record<string, unknown> = {};
+  for (const k of ["rebaseWhen", "updateNotScheduled", "automerge"]) if (k in top) inherited[k] = top[k];
+  return { ...inherited, ...rule };
+}
+
 /**
  * Whether a lookup that finds an OSV advisory ends in a pull request. Modelled on
  * what Renovate 45.12.1 did in the dry runs recorded on #3521: OSV must be on,
@@ -202,8 +209,51 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
     // effective() reads no top-level key, so name it: a global limit would hold the pin and majors too.
     expect("prConcurrentLimit" in config).toBe(false);
     expect("prConcurrentLimit" in JSON.parse(text ?? "{}")).toBe(false);
-    // "never" and "conflicted" leave a branch behind a strict base forever; Renovate's own default keeps it merge-able.
-    expect(JSON.stringify(config)).not.toContain("rebaseWhen");
+    // #5205 revisits #5093's "rebaseWhen stays unset": it is set per automerging rule below, because a top-level "conflicted" alone would strand them.
+    const merging = (config.packageRules as Record<string, unknown>[]).filter(r => r.automerge === true);
+    expect(merging.length).toBe(2); // the weekly group and the Bun group: a loop over none would pass
+    for (const rule of merging) expect(rule.rebaseWhen).toBe("behind-base-branch");
+  });
+
+  test("#5205: an open Renovate pull request is not rebased on every base move: a rebase happens in the schedule or for a conflict, never otherwise", () => {
+    expect(text).not.toBeNull();
+    // Top level, in the file the scaffold wrote: effective() reads no top-level key, so name them.
+    const top = JSON.parse(text ?? "{}");
+    expect(top.updateNotScheduled).toBe(false);
+    expect(top.rebaseWhen).toBe("conflicted");
+    // The pin, every major and a non-merging update: no schedule, no automerge, so only a conflict rebases them.
+    // A schedule on the pin would be held back by updateNotScheduled: false, so say it has none.
+    for (const u of [npm("rungate", "minor"), npm("rungate", "patch"), npm("lodash", "major"), npm("bun-types", "major"), { dep: "left-pad", type: "minor", manager: "pip_requirements", datasource: "pypi" } as Update]) {
+      const r = resolved(top, effective(config, u));
+      expect(r.rebaseWhen).toBe("conflicted");
+      expect(r.automerge).not.toBe(true);
+      if (u.dep === "rungate" || u.type === "major") expect(r.schedule).toBeUndefined();
+    }
+    // Accepted cost, pinned so a change to it is deliberate: an npm security fix matches the automerging rules, so it keeps rebasing (see the note above DEFAULT_REBASE_WHEN).
+    expect(resolved(top, effective(config, npm("hono", "patch"))).rebaseWhen).toBe("behind-base-branch");
+  });
+
+  test("#5205: a behind automerging update still reaches a merge: it is rebased to the base head inside its schedule, and only there", () => {
+    expect(text).not.toBeNull();
+    const top = JSON.parse(text ?? "{}");
+    const automerging: Record<string, unknown>[] = [
+      ...(["patch", "minor"] as const).flatMap(type => [
+        effective(config, npm("lodash", type)),
+        effective(config, npm("bun-types", type)),
+        effective(config, { dep: "oven/bun", type, manager: "dockerfile", datasource: "docker" }),
+      ]),
+      config.lockFileMaintenance as Record<string, unknown>,
+    ];
+    expect(automerging.length).toBe(7);
+    for (const rule of automerging) {
+      const r = resolved(top, rule);
+      expect(r.automerge).toBe(true);
+      // "conflicted" or "never" strands a non-conflicted branch behind a strict base forever (#5093); only behind-base-branch merges it.
+      expect(r.rebaseWhen).toBe("behind-base-branch");
+      // ...and that rebase happens in the Monday window only: a schedule exists and updates outside it are off.
+      expect(r.schedule).toEqual(["before 6am on monday"]);
+      expect(r.updateNotScheduled).toBe(false);
+    }
   });
 
   test("security updates come from OSV: it is on, and `vulnerabilityAlerts` does not disable it (#3521)", () => {
