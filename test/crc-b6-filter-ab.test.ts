@@ -108,7 +108,8 @@ describe("CRC-B6: the ledger's votes are read as the population", () => {
   test("the headline names the deployed filter's reading beside the population's", () => {
     const corpus = readCorpus()!;
     const ab = runFilterAB(corpus.findings);
-    expect(renderFilterAB(ab, corpus.provenance)).toContain("PARTIAL; deployed filter (deployed-demotion): UNMEASURED");
+    // Recorded 2026-12-23 over #4382..#5200: the deployed arm reads WITHIN_NOISE, so the headline is MEASURED.
+    expect(renderFilterAB(ab, corpus.provenance)).toContain("CRC-B6 filter A/B: MEASURED; deployed filter (deployed-demotion): WITHIN_NOISE");
   });
 
   test("a later round re-raising a finding is one finding; two at one line in one round are two", () => {
@@ -239,11 +240,15 @@ describe("CRC-B6: the filters were A/B tested on real pull requests", () => {
     // Real Actions run ids, not the planted-looking synthetic ones this file uses.
     expect(c.findings.every(f => /^\d{9,}$/.test(f.run ?? ""))).toBe(true);
     expect(c.findings.every(f => f.pr >= c.provenance.pullNumbers[0]!)).toBe(true);
+    // The window reaches back to the first reading's start (#4433) and so holds it and everything merged after.
+    expect(c.provenance.pullNumbers[0]!).toBeLessThanOrEqual(4433);
+    expect(c.provenance.pullNumbers.at(-1)!).toBeGreaterThanOrEqual(5200);
+    expect([c.provenance.pullsRead, c.provenance.pullsUnreadable]).toEqual([395, 5]);
   });
 
-  test("the reading is PARTIAL (the deployed arm is UNMEASURED), with a variance that is neither null nor zero", () => {
+  test("the reading is MEASURED, with a variance that is neither null nor zero", () => {
     const ab = runFilterAB(corpus!.findings);
-    expect(ab.verdict).toBe("PARTIAL");
+    expect(ab.verdict).toBe("MEASURED");
     expect(ab.findings).toBeGreaterThanOrEqual(MIN_FINDINGS);
     expect(ab.pulls).toBeGreaterThanOrEqual(MIN_PULLS);
     expect(ab.deviation.rate).not.toBeNull();
@@ -254,23 +259,25 @@ describe("CRC-B6: the filters were A/B tested on real pull requests", () => {
     }
   });
 
-  test("what it read: the deployed demotion is UNMEASURED, and no other filter has enough to read", () => {
+  test("what it read: the deployed demotion is WITHIN_NOISE on one existence claim, and two filters read EFFECT", () => {
     const ab = runFilterAB(corpus!.findings);
     const arm = (n: string) => ab.arms.find(a => a.name === n)!;
-    // Recorded 2026-12-14 over 54 findings and 18 pull requests, #4433..#4635.
-    // The population holds no existence claim, which is why the deployed arm cannot be read.
-    expect(distinctFindings(corpus!.findings).filter(f => f.existenceClaim)).toHaveLength(0);
-    expect(arm("deployed-demotion")).toMatchObject({ stable: 0, variance: 0, verdict: "UNMEASURED" });
-    expect(arm("unanimous-not-real")).toMatchObject({ stable: 1, variance: 0, verdict: "WITHIN_NOISE" });
-    expect(arm("majority-not-real")).toMatchObject({ stable: 1, variance: 0, verdict: "WITHIN_NOISE" });
-    expect(arm("unanimity-required")).toMatchObject({ stable: 1, variance: 3, verdict: "WITHIN_NOISE" });
+    // Recorded 2026-12-23 over 521 findings and 118 pull requests, #4382..#5200: 50 deviant votes in 1,563 (0.0320).
+    expect([ab.findings, ab.pulls, ab.deviation.deviant]).toEqual([521, 118, 50]);
+    expect(ab.deviation.rate!.toFixed(4)).toBe("0.0320");
+    expect(distinctFindings(corpus!.findings).filter(f => f.existenceClaim)).toHaveLength(1);
+    expect(arm("deployed-demotion")).toMatchObject({ stable: 0, variance: 0, verdict: "WITHIN_NOISE" });
+    expect(arm("unanimous-not-real")).toMatchObject({ stable: 23, variance: 0, verdict: "EFFECT" });
+    expect(arm("majority-not-real")).toMatchObject({ stable: 37, variance: 0, verdict: "EFFECT" });
+    expect(arm("unanimity-required")).toMatchObject({ stable: 37, variance: 36, verdict: "WITHIN_NOISE" });
+    expect(arm("unanimity-required").noiseDrops!.toFixed(2)).toBe("44.98");
     const text = renderFilterAB(ab, corpus!.provenance);
     expect(text).toContain("not measured here: whether a dropped finding was real");
   });
 
   test("the CLI reads the committed corpus and refuses a missing one", () => {
-    // The deployed filter reads UNMEASURED, so the CLI refuses: a headline MEASURED must not exit 0 over it.
-    expect(main([])).toBe(2);
+    // The CLI's exit follows the headline: MEASURED over the committed corpus exits 0.
+    expect(main([])).toBe(0);
     const dir = mkdtempSync(join(tmpdir(), "crc-b6-"));
     try {
       expect(main(["--corpus", join(dir, "absent.json")])).toBe(2);

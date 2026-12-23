@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5203-nuc-w529",
+      "paths": [
+        "evals/ai-review-control/filter-ab-corpus.json",
+        "test/crc-b6-filter-ab.test.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 5203
+    }
+  ]
+}

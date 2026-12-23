@@ -1,9 +1,34 @@
 {
  "provenance": {
   "repo": "hornjason/rungate",
-  "pullsRead": 100,
-  "pullsUnreadable": 0,
+  "pullsRead": 395,
+  "pullsUnreadable": 5,
   "pullNumbers": [
+   4382,
+   4383,
+   4385,
+   4386,
+   4389,
+   4390,
+   4393,
+   4394,
+   4395,
+   4401,
+   4402,
+   4403,
+   4405,
+   4406,
+   4407,
+   4410,
+   4412,
+   4413,
+   4415,
+   4419,
+   4420,
+   4423,
+   4429,
+   4430,
+   4431,
    4433,
    4435,
    4438,
@@ -103,9 +128,284 @@
    4630,
    4632,
    4633,
-   4635
+   4635,
+   4636,
+   4638,
+   4639,
+   4640,
+   4642,
+   4643,
+   4645,
+   4648,
+   4653,
+   4654,
+   4655,
+   4657,
+   4658,
+   4659,
+   4660,
+   4661,
+   4663,
+   4665,
+   4666,
+   4671,
+   4674,
+   4675,
+   4677,
+   4678,
+   4679,
+   4681,
+   4682,
+   4684,
+   4686,
+   4687,
+   4692,
+   4693,
+   4694,
+   4696,
+   4698,
+   4700,
+   4704,
+   4705,
+   4707,
+   4708,
+   4711,
+   4712,
+   4713,
+   4717,
+   4719,
+   4722,
+   4724,
+   4725,
+   4726,
+   4727,
+   4730,
+   4731,
+   4733,
+   4734,
+   4737,
+   4738,
+   4740,
+   4746,
+   4750,
+   4753,
+   4754,
+   4755,
+   4757,
+   4758,
+   4759,
+   4761,
+   4764,
+   4765,
+   4766,
+   4769,
+   4773,
+   4774,
+   4775,
+   4777,
+   4778,
+   4782,
+   4783,
+   4785,
+   4790,
+   4793,
+   4795,
+   4798,
+   4799,
+   4800,
+   4801,
+   4803,
+   4804,
+   4805,
+   4806,
+   4807,
+   4808,
+   4811,
+   4812,
+   4813,
+   4816,
+   4817,
+   4823,
+   4824,
+   4828,
+   4829,
+   4830,
+   4833,
+   4835,
+   4841,
+   4842,
+   4845,
+   4850,
+   4851,
+   4853,
+   4854,
+   4855,
+   4858,
+   4860,
+   4861,
+   4863,
+   4864,
+   4865,
+   4868,
+   4869,
+   4872,
+   4874,
+   4875,
+   4879,
+   4880,
+   4881,
+   4886,
+   4887,
+   4891,
+   4893,
+   4894,
+   4899,
+   4900,
+   4904,
+   4908,
+   4909,
+   4910,
+   4912,
+   4913,
+   4914,
+   4923,
+   4924,
+   4925,
+   4926,
+   4927,
+   4932,
+   4934,
+   4936,
+   4937,
+   4939,
+   4946,
+   4948,
+   4949,
+   4952,
+   4953,
+   4954,
+   4956,
+   4957,
+   4960,
+   4962,
+   4963,
+   4965,
+   4966,
+   4967,
+   4971,
+   4972,
+   4973,
+   4974,
+   4976,
+   4980,
+   4982,
+   4984,
+   4986,
+   4989,
+   4990,
+   4994,
+   4995,
+   4996,
+   5003,
+   5004,
+   5005,
+   5006,
+   5008,
+   5009,
+   5010,
+   5011,
+   5014,
+   5015,
+   5018,
+   5019,
+   5020,
+   5022,
+   5024,
+   5027,
+   5028,
+   5034,
+   5035,
+   5042,
+   5047,
+   5048,
+   5049,
+   5055,
+   5057,
+   5058,
+   5061,
+   5066,
+   5067,
+   5068,
+   5069,
+   5070,
+   5072,
+   5073,
+   5077,
+   5078,
+   5081,
+   5082,
+   5083,
+   5085,
+   5086,
+   5089,
+   5090,
+   5094,
+   5095,
+   5096,
+   5098,
+   5100,
+   5103,
+   5104,
+   5108,
+   5109,
+   5110,
+   5113,
+   5115,
+   5117,
+   5119,
+   5121,
+   5123,
+   5124,
+   5127,
+   5130,
+   5131,
+   5139,
+   5140,
+   5141,
+   5142,
+   5145,
+   5155,
+   5157,
+   5158,
+   5159,
+   5160,
+   5161,
+   5163,
+   5164,
+   5166,
+   5168,
+   5169,
+   5170,
+   5171,
+   5173,
+   5175,
+   5177,
+   5178,
+   5179,
+   5180,
+   5183,
+   5184,
+   5185,
+   5186,
+   5190,
+   5193,
+   5194,
+   5195,
+   5197,
+   5198,
+   5200
   ],
-  "command": "bun evals/ai-review-control/filter-ab.ts --live --repo hornjason/rungate --limit 100"
+  "command": "bun evals/ai-review-control/filter-ab.ts --live --repo hornjason/rungate --limit 400"
  },
  "findings": [
   {
@@ -679,66 +979,6 @@
    ]
   },
   {
-   "pr": 4615,
-   "run": "49355196618",
-   "round": 2,
-   "sha": "6191dc25ea32f5b2ccbddeb7d64455fe270ededc",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 293,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    true
-   ]
-  },
-  {
-   "pr": 4615,
-   "run": "49355196618",
-   "round": 2,
-   "sha": "6191dc25ea32f5b2ccbddeb7d64455fe270ededc",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 328,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    true
-   ]
-  },
-  {
-   "pr": 4615,
-   "run": "49357062867",
-   "round": 3,
-   "sha": "9284969e3a36c4b72212e2c81ed7386458ef44ab",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 340,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    true
-   ]
-  },
-  {
-   "pr": 4615,
-   "run": "49364719454",
-   "round": 5,
-   "sha": "cd748bdf5a579ba16c262e7962fdf08aa9a46362",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 329,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    true
-   ]
-  },
-  {
    "pr": 4616,
    "run": "49353628460",
    "round": 1,
@@ -835,51 +1075,6 @@
    "sha": "db15e0c85e25b50b880e7a6d2ff6b374e2ea94fb",
    "file": "scripts/ai-review-reply.ts",
    "line": 357,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    true
-   ]
-  },
-  {
-   "pr": 4629,
-   "run": "49387055833",
-   "round": 5,
-   "sha": "0ce242b709135d90f91d4a4a066ab37edde40248",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 325,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    true
-   ]
-  },
-  {
-   "pr": 4629,
-   "run": "49387055833",
-   "round": 5,
-   "sha": "0ce242b709135d90f91d4a4a066ab37edde40248",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 411,
-   "severity": "high",
-   "existenceClaim": false,
-   "votes": [
-    true,
-    true,
-    false
-   ]
-  },
-  {
-   "pr": 4629,
-   "run": "49390538378",
-   "round": 8,
-   "sha": "197a70317c781d1b5d9a932480a053ea5d9de089",
-   "file": "lib/payload-edit-guard.ts",
-   "line": 297,
    "severity": "high",
    "existenceClaim": false,
    "votes": [
@@ -1045,6 +1240,8646 @@
    "sha": "82e3af978efc02fc093f98eaa3aa04947d86820e",
    "file": "lib/board-mirror.ts",
    "line": 465,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4638,
+   "run": "49403415203",
+   "round": 1,
+   "sha": "fefe723a7ed464bf43ea1b5784824421053392bb",
+   "file": "evals/ai-review-control/filter-ab.ts",
+   "line": 456,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4638,
+   "run": "49403415203",
+   "round": 1,
+   "sha": "fefe723a7ed464bf43ea1b5784824421053392bb",
+   "file": "evals/ai-review-control/filter-ab.ts",
+   "line": 406,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4638,
+   "run": "49403415203",
+   "round": 1,
+   "sha": "fefe723a7ed464bf43ea1b5784824421053392bb",
+   "file": "evals/ai-review-control/filter-ab.ts",
+   "line": 454,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4638,
+   "run": "49407307532",
+   "round": 2,
+   "sha": "6122202f2af316817210996e56e9f033068661f8",
+   "file": "evals/ai-review-control/filter-ab.ts",
+   "line": 414,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4638,
+   "run": "49410439517",
+   "round": 4,
+   "sha": "e5d616f7360a351fb51c0167a5191dfe13bdee37",
+   "file": "evals/ai-review-control/filter-ab.ts",
+   "line": 125,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4640,
+   "run": "49415365205",
+   "round": 2,
+   "sha": "9d18c17a6565cab227f8aa613535f0b4ea0a1955",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 7857,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4640,
+   "run": "49415365205",
+   "round": 2,
+   "sha": "9d18c17a6565cab227f8aa613535f0b4ea0a1955",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 7857,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49414326560",
+   "round": 1,
+   "sha": "8bd7da69b40fbd817acb6f40b976cf275d549769",
+   "file": "hooks/lib/utils.ts",
+   "line": 569,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49414326560",
+   "round": 1,
+   "sha": "8bd7da69b40fbd817acb6f40b976cf275d549769",
+   "file": "hooks/lib/utils.ts",
+   "line": 579,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49414326560",
+   "round": 1,
+   "sha": "8bd7da69b40fbd817acb6f40b976cf275d549769",
+   "file": "hooks/lib/utils.ts",
+   "line": 569,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49414326560",
+   "round": 1,
+   "sha": "8bd7da69b40fbd817acb6f40b976cf275d549769",
+   "file": "hooks/lib/utils.ts",
+   "line": 571,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49414326560",
+   "round": 1,
+   "sha": "8bd7da69b40fbd817acb6f40b976cf275d549769",
+   "file": "hooks/lib/utils.ts",
+   "line": 569,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49416440823",
+   "round": 2,
+   "sha": "bbfd72ee4735e6ea3d4b37c2042914a755bbf357",
+   "file": "hooks/lib/utils.ts",
+   "line": 584,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49416440823",
+   "round": 2,
+   "sha": "bbfd72ee4735e6ea3d4b37c2042914a755bbf357",
+   "file": "hooks/lib/utils.ts",
+   "line": 579,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49416440823",
+   "round": 2,
+   "sha": "bbfd72ee4735e6ea3d4b37c2042914a755bbf357",
+   "file": "hooks/lib/utils.ts",
+   "line": 584,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49416440823",
+   "round": 2,
+   "sha": "bbfd72ee4735e6ea3d4b37c2042914a755bbf357",
+   "file": "hooks/lib/utils.ts",
+   "line": 470,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49416440823",
+   "round": 2,
+   "sha": "bbfd72ee4735e6ea3d4b37c2042914a755bbf357",
+   "file": "hooks/lib/utils.ts",
+   "line": 457,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 579,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 584,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 457,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 579,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 470,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 584,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4643,
+   "run": "49420349284",
+   "round": 3,
+   "sha": "fa6d4790fd46b3b0145788ca9ef9f4039bcdec43",
+   "file": "hooks/lib/utils.ts",
+   "line": 470,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4659,
+   "run": "49442093818",
+   "round": 1,
+   "sha": "3f7dacf241440a136c0926e1b06ba5388a23f04e",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 14752,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4659,
+   "run": "49442093818",
+   "round": 1,
+   "sha": "3f7dacf241440a136c0926e1b06ba5388a23f04e",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 14753,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49453560387",
+   "round": 1,
+   "sha": "90aa7258f8c9bcaf49812ed4daf9bfaec980c378",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49453560387",
+   "round": 1,
+   "sha": "90aa7258f8c9bcaf49812ed4daf9bfaec980c378",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49454677593",
+   "round": 2,
+   "sha": "985c1ca51b693ec5560b75a7258934456ce22130",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49454677593",
+   "round": 2,
+   "sha": "985c1ca51b693ec5560b75a7258934456ce22130",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49454677593",
+   "round": 2,
+   "sha": "985c1ca51b693ec5560b75a7258934456ce22130",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49454677593",
+   "round": 2,
+   "sha": "985c1ca51b693ec5560b75a7258934456ce22130",
+   "file": "lib/incident-cases.ts",
+   "line": 219,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49456994639",
+   "round": 3,
+   "sha": "e33e55da73da77b43ec7d6a023d864a3a5f2f102",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49456994639",
+   "round": 3,
+   "sha": "e33e55da73da77b43ec7d6a023d864a3a5f2f102",
+   "file": "lib/incident-cases.ts",
+   "line": 219,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49456994639",
+   "round": 3,
+   "sha": "e33e55da73da77b43ec7d6a023d864a3a5f2f102",
+   "file": "lib/incident-cases.ts",
+   "line": 219,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4665,
+   "run": "49456994639",
+   "round": 3,
+   "sha": "e33e55da73da77b43ec7d6a023d864a3a5f2f102",
+   "file": "lib/incident-cases.ts",
+   "line": 212,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4671,
+   "run": "49457152711",
+   "round": 1,
+   "sha": "479ad465c67fddcbcda81a5305dc6b8c4f41419f",
+   "file": "lib/issue-extraction.ts",
+   "line": 290,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4671,
+   "run": "49459018585",
+   "round": 2,
+   "sha": "d0ce97ef1c9cf2049191e64ac1073979ffaba9cf",
+   "file": "lib/issue-extraction.ts",
+   "line": 290,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4679,
+   "run": "49470302563",
+   "round": 2,
+   "sha": "74a5782f675c2d31340c57a524de0295f0cfb4e4",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 7846,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4682,
+   "run": "49471398506",
+   "round": 1,
+   "sha": "075202d145a482ee89231454fe58a50b498385da",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 127,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4682,
+   "run": "49471398506",
+   "round": 1,
+   "sha": "075202d145a482ee89231454fe58a50b498385da",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 114,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4693,
+   "run": "49484751309",
+   "round": 1,
+   "sha": "d7f74042c7fb8d82851a573710041151e5c499d2",
+   "file": "scripts/agent-test.ts",
+   "line": 295,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4693,
+   "run": "49484751309",
+   "round": 1,
+   "sha": "d7f74042c7fb8d82851a573710041151e5c499d2",
+   "file": "scripts/agent-test.ts",
+   "line": 295,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4693,
+   "run": "49485861070",
+   "round": 2,
+   "sha": "3c522ee84263cb361c7f064a6f0d3a938efee9be",
+   "file": "scripts/agent-test.ts",
+   "line": 295,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4693,
+   "run": "49485861070",
+   "round": 2,
+   "sha": "3c522ee84263cb361c7f064a6f0d3a938efee9be",
+   "file": "scripts/agent-test.ts",
+   "line": 295,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49602532294",
+   "round": 1,
+   "sha": "8540bf679689c46065047d432bc7e9e8deb9bfff",
+   "file": "hooks/lib/utils.ts",
+   "line": 719,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49602532294",
+   "round": 1,
+   "sha": "8540bf679689c46065047d432bc7e9e8deb9bfff",
+   "file": "hooks/lib/utils.ts",
+   "line": 925,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49606361121",
+   "round": 2,
+   "sha": "0c0b2d96b971fa23ce4245e98077195d36d5096a",
+   "file": "hooks/lib/utils.ts",
+   "line": 927,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49606361121",
+   "round": 2,
+   "sha": "0c0b2d96b971fa23ce4245e98077195d36d5096a",
+   "file": "hooks/lib/utils.ts",
+   "line": 907,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49606361121",
+   "round": 2,
+   "sha": "0c0b2d96b971fa23ce4245e98077195d36d5096a",
+   "file": "hooks/lib/utils.ts",
+   "line": 947,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49606361121",
+   "round": 2,
+   "sha": "0c0b2d96b971fa23ce4245e98077195d36d5096a",
+   "file": "hooks/lib/utils.ts",
+   "line": 925,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49606361121",
+   "round": 2,
+   "sha": "0c0b2d96b971fa23ce4245e98077195d36d5096a",
+   "file": "hooks/lib/utils.ts",
+   "line": 929,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49606361121",
+   "round": 2,
+   "sha": "0c0b2d96b971fa23ce4245e98077195d36d5096a",
+   "file": "hooks/lib/utils.ts",
+   "line": 907,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 901,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 901,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 901,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 910,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 901,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 901,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4711,
+   "run": "49611115214",
+   "round": 3,
+   "sha": "bf00f35ccc7f92d478fefc4530a944000c8d78f3",
+   "file": "hooks/lib/utils.ts",
+   "line": 901,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49614136920",
+   "round": 1,
+   "sha": "994b235d2a3b741c12337ce0ff304db240b13707",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 218,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49614136920",
+   "round": 1,
+   "sha": "994b235d2a3b741c12337ce0ff304db240b13707",
+   "file": "lib/incident-cases.ts",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49614136920",
+   "round": 1,
+   "sha": "994b235d2a3b741c12337ce0ff304db240b13707",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 145,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49614136920",
+   "round": 1,
+   "sha": "994b235d2a3b741c12337ce0ff304db240b13707",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 218,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 145,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "lib/incident-cases.ts",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 218,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "lib/incident-cases.ts",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 218,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 145,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49617314982",
+   "round": 2,
+   "sha": "526c803a51c071c6d5075ff964a80997e193aa11",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 144,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49758954008",
+   "round": 3,
+   "sha": "9a25812e28b50422254410fe96d20577a99f2592",
+   "file": "lib/incident-cases.ts",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49758954008",
+   "round": 3,
+   "sha": "9a25812e28b50422254410fe96d20577a99f2592",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 145,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49758954008",
+   "round": 3,
+   "sha": "9a25812e28b50422254410fe96d20577a99f2592",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 144,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4717,
+   "run": "49758954008",
+   "round": 3,
+   "sha": "9a25812e28b50422254410fe96d20577a99f2592",
+   "file": "lib/incident-cases.ts",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49629308222",
+   "round": 3,
+   "sha": "1f8973a9f12f6990ca12011d5298ae72780db126",
+   "file": "hooks/lib/utils.ts",
+   "line": 991,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49629308222",
+   "round": 3,
+   "sha": "1f8973a9f12f6990ca12011d5298ae72780db126",
+   "file": "hooks/lib/utils.ts",
+   "line": 991,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49629308222",
+   "round": 3,
+   "sha": "1f8973a9f12f6990ca12011d5298ae72780db126",
+   "file": "hooks/lib/utils.ts",
+   "line": 526,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49634906109",
+   "round": 4,
+   "sha": "1fbde8b3ba3f3b0a9fb792c5d51a58c62cd6c3bd",
+   "file": "hooks/lib/utils.ts",
+   "line": 955,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49634906109",
+   "round": 4,
+   "sha": "1fbde8b3ba3f3b0a9fb792c5d51a58c62cd6c3bd",
+   "file": "hooks/lib/utils.ts",
+   "line": 955,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49634906109",
+   "round": 4,
+   "sha": "1fbde8b3ba3f3b0a9fb792c5d51a58c62cd6c3bd",
+   "file": "hooks/lib/utils.ts",
+   "line": 955,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49637816023",
+   "round": 5,
+   "sha": "db3f238c3547a9e22620c6e26078c7418679c670",
+   "file": "hooks/lib/utils.ts",
+   "line": 958,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49637816023",
+   "round": 5,
+   "sha": "db3f238c3547a9e22620c6e26078c7418679c670",
+   "file": "hooks/lib/utils.ts",
+   "line": 953,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49637816023",
+   "round": 5,
+   "sha": "db3f238c3547a9e22620c6e26078c7418679c670",
+   "file": "hooks/lib/utils.ts",
+   "line": 674,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49637816023",
+   "round": 5,
+   "sha": "db3f238c3547a9e22620c6e26078c7418679c670",
+   "file": "hooks/lib/utils.ts",
+   "line": 953,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49644342877",
+   "round": 6,
+   "sha": "4887499b4e0a84c04e3fc585068389075d235f14",
+   "file": "hooks/lib/utils.ts",
+   "line": 689,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4722,
+   "run": "49644342877",
+   "round": 6,
+   "sha": "4887499b4e0a84c04e3fc585068389075d235f14",
+   "file": "hooks/lib/utils.ts",
+   "line": 674,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4724,
+   "run": "49627830878",
+   "round": 1,
+   "sha": "6e9367f4c41139987da1f27138e24022f6aaa395",
+   "file": ".claude/rules/incident-cases.md",
+   "line": 55,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4724,
+   "run": "49627830878",
+   "round": 1,
+   "sha": "6e9367f4c41139987da1f27138e24022f6aaa395",
+   "file": ".claude/rules/incident-cases.md",
+   "line": 54,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4724,
+   "run": "49627830878",
+   "round": 1,
+   "sha": "6e9367f4c41139987da1f27138e24022f6aaa395",
+   "file": ".claude/rules/incident-cases.md",
+   "line": 59,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4724,
+   "run": "49630682168",
+   "round": 2,
+   "sha": "79c9255898cc58086f982b8ebe601cce400c2192",
+   "file": ".claude/rules/incident-cases.md",
+   "line": 21,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4724,
+   "run": "49630682168",
+   "round": 2,
+   "sha": "79c9255898cc58086f982b8ebe601cce400c2192",
+   "file": ".claude/rules/incident-cases.md",
+   "line": 60,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4724,
+   "run": "49630682168",
+   "round": 2,
+   "sha": "79c9255898cc58086f982b8ebe601cce400c2192",
+   "file": ".claude/rules/incident-cases.md",
+   "line": 21,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49654207961",
+   "round": 1,
+   "sha": "b7a2914e95c58b90ba086b79803ed9a4bd167694",
+   "file": "hooks/lib/utils.ts",
+   "line": 666,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49654207961",
+   "round": 1,
+   "sha": "b7a2914e95c58b90ba086b79803ed9a4bd167694",
+   "file": "hooks/lib/utils.ts",
+   "line": 797,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49654207961",
+   "round": 1,
+   "sha": "b7a2914e95c58b90ba086b79803ed9a4bd167694",
+   "file": "hooks/lib/utils.ts",
+   "line": 609,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 582,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 801,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 801,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 1065,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 624,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 793,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 1065,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 646,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49659922832",
+   "round": 2,
+   "sha": "9f677935dbcf0bff189a4d6017fe7b5155a13f0a",
+   "file": "hooks/lib/utils.ts",
+   "line": 783,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 608,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 554,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 1065,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 582,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 783,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 1065,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 646,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49665601284",
+   "round": 3,
+   "sha": "a1374c0957a069a9a296c084f27c6bb52be2966d",
+   "file": "hooks/lib/utils.ts",
+   "line": 783,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 791,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1092,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 650,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 809,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 582,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 791,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 809,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 653,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1092,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 582,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49670425872",
+   "round": 4,
+   "sha": "60048f5771666ae575f9889c629c4e7c4df3999e",
+   "file": "hooks/lib/utils.ts",
+   "line": 791,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1136,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 618,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 828,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 596,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1136,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 686,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4731,
+   "run": "49679049053",
+   "round": 6,
+   "sha": "e3d9dfeda823cefe843fe25cfec2faabfbfa9ec8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1136,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4740,
+   "run": "49675666958",
+   "round": 1,
+   "sha": "1dcf6ce2e50d5b9d71c64c97c6c9c6e669cb8560",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 458,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4740,
+   "run": "49677286383",
+   "round": 2,
+   "sha": "6d97fc40468e0e3dc1f81baa37f26c06bd870701",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 458,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4740,
+   "run": "49677286383",
+   "round": 2,
+   "sha": "6d97fc40468e0e3dc1f81baa37f26c06bd870701",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 458,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4740,
+   "run": "49677286383",
+   "round": 2,
+   "sha": "6d97fc40468e0e3dc1f81baa37f26c06bd870701",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 458,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4750,
+   "run": "49706006155",
+   "round": 1,
+   "sha": "b7a5064665f65819652b4b3154138e7f3be397d7",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 15422,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4750,
+   "run": "49706006155",
+   "round": 1,
+   "sha": "b7a5064665f65819652b4b3154138e7f3be397d7",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 15422,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4759,
+   "run": "49727593982",
+   "round": 1,
+   "sha": "7df6f4148d1966ab1fda7a4250f0cdf73320a53f",
+   "file": "lib/issue-filing-gate.ts",
+   "line": 1601,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4759,
+   "run": "49729251332",
+   "round": 2,
+   "sha": "b565597b04a2683878e74e689b8873bd49e19d9f",
+   "file": "lib/issue-filing-gate.ts",
+   "line": 1610,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4759,
+   "run": "49729251332",
+   "round": 2,
+   "sha": "b565597b04a2683878e74e689b8873bd49e19d9f",
+   "file": "lib/issue-filing-gate.ts",
+   "line": 1610,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4759,
+   "run": "49729251332",
+   "round": 2,
+   "sha": "b565597b04a2683878e74e689b8873bd49e19d9f",
+   "file": "lib/issue-filing-gate.ts",
+   "line": 1611,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4766,
+   "run": "49741293654",
+   "round": 1,
+   "sha": "baafed0a4510efba8210f975717ae39e1d25ceb5",
+   "file": "test/rule-retention-eval-disabled.test.ts",
+   "line": 168,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4766,
+   "run": "49741293654",
+   "round": 1,
+   "sha": "baafed0a4510efba8210f975717ae39e1d25ceb5",
+   "file": "test/rule-retention-eval-disabled.test.ts",
+   "line": 74,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49758966522",
+   "round": 1,
+   "sha": "53255b115d5785d60654d10d9154a7314d01d96e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1182,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49758966522",
+   "round": 1,
+   "sha": "53255b115d5785d60654d10d9154a7314d01d96e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1178,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49758966522",
+   "round": 1,
+   "sha": "53255b115d5785d60654d10d9154a7314d01d96e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1163,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49758966522",
+   "round": 1,
+   "sha": "53255b115d5785d60654d10d9154a7314d01d96e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1180,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1188,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1187,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1188,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1188,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1151,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1188,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49762097261",
+   "round": 2,
+   "sha": "7c8a182076ff116be62930576e8ab5e13ac025fc",
+   "file": "hooks/lib/utils.ts",
+   "line": 1188,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49764225359",
+   "round": 3,
+   "sha": "c1e54a751c13771fa95fe013013e7242a8d6b6c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1191,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49764225359",
+   "round": 3,
+   "sha": "c1e54a751c13771fa95fe013013e7242a8d6b6c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1192,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49764225359",
+   "round": 3,
+   "sha": "c1e54a751c13771fa95fe013013e7242a8d6b6c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1191,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49764225359",
+   "round": 3,
+   "sha": "c1e54a751c13771fa95fe013013e7242a8d6b6c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1187,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49764225359",
+   "round": 3,
+   "sha": "c1e54a751c13771fa95fe013013e7242a8d6b6c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1191,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1196,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1196,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1200,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1200,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1196,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1200,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1200,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1196,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1196,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4777,
+   "run": "49765458600",
+   "round": 4,
+   "sha": "990389362d0a9093caed52a3153ada00eb925002",
+   "file": "hooks/lib/utils.ts",
+   "line": 1132,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49776870767",
+   "round": 1,
+   "sha": "e5c9b16732dec46a05db080a2ad9de9bc4c1e453",
+   "file": "hooks/lib/utils.ts",
+   "line": 1006,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49776870767",
+   "round": 1,
+   "sha": "e5c9b16732dec46a05db080a2ad9de9bc4c1e453",
+   "file": "hooks/lib/utils.ts",
+   "line": 955,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49776870767",
+   "round": 1,
+   "sha": "e5c9b16732dec46a05db080a2ad9de9bc4c1e453",
+   "file": "hooks/lib/utils.ts",
+   "line": 1009,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49776870767",
+   "round": 1,
+   "sha": "e5c9b16732dec46a05db080a2ad9de9bc4c1e453",
+   "file": "hooks/lib/utils.ts",
+   "line": 955,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1024,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1008,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1039,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 859,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1043,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1024,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49779696777",
+   "round": 2,
+   "sha": "6cb98aafe4cd308355e4339d460941b510510ea9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1034,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49783149474",
+   "round": 3,
+   "sha": "5cc9971b2d7c46bf0ae7b6e664c99c56d6558b64",
+   "file": "hooks/lib/utils.ts",
+   "line": 1015,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49783149474",
+   "round": 3,
+   "sha": "5cc9971b2d7c46bf0ae7b6e664c99c56d6558b64",
+   "file": "hooks/lib/utils.ts",
+   "line": 1006,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49783149474",
+   "round": 3,
+   "sha": "5cc9971b2d7c46bf0ae7b6e664c99c56d6558b64",
+   "file": "hooks/lib/utils.ts",
+   "line": 1029,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49788487971",
+   "round": 4,
+   "sha": "68fca2d295e79ec9e11c95477ecfda64dc578433",
+   "file": "hooks/lib/utils.ts",
+   "line": 905,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49788487971",
+   "round": 4,
+   "sha": "68fca2d295e79ec9e11c95477ecfda64dc578433",
+   "file": "hooks/lib/utils.ts",
+   "line": 905,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49788487971",
+   "round": 4,
+   "sha": "68fca2d295e79ec9e11c95477ecfda64dc578433",
+   "file": "hooks/lib/utils.ts",
+   "line": 905,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49790785542",
+   "round": 5,
+   "sha": "08e7de1918558a68128c23cfbe5ffd9be428c4f1",
+   "file": "hooks/lib/utils.ts",
+   "line": 922,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49790785542",
+   "round": 5,
+   "sha": "08e7de1918558a68128c23cfbe5ffd9be428c4f1",
+   "file": "hooks/lib/utils.ts",
+   "line": 922,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49790785542",
+   "round": 5,
+   "sha": "08e7de1918558a68128c23cfbe5ffd9be428c4f1",
+   "file": "hooks/lib/utils.ts",
+   "line": 929,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49793086067",
+   "round": 6,
+   "sha": "f95f9e33a85ef62c6f937b62664d995f2de87ae9",
+   "file": "hooks/lib/utils.ts",
+   "line": 931,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49793086067",
+   "round": 6,
+   "sha": "f95f9e33a85ef62c6f937b62664d995f2de87ae9",
+   "file": "hooks/lib/utils.ts",
+   "line": 924,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49793086067",
+   "round": 6,
+   "sha": "f95f9e33a85ef62c6f937b62664d995f2de87ae9",
+   "file": "hooks/lib/utils.ts",
+   "line": 931,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4783,
+   "run": "49793086067",
+   "round": 6,
+   "sha": "f95f9e33a85ef62c6f937b62664d995f2de87ae9",
+   "file": "hooks/lib/utils.ts",
+   "line": 857,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49833735142",
+   "round": 1,
+   "sha": "865a06d4541632b8c2e738ca6f9107be8c815508",
+   "file": "lib/incident-cases.ts",
+   "line": 352,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49833735142",
+   "round": 1,
+   "sha": "865a06d4541632b8c2e738ca6f9107be8c815508",
+   "file": "lib/incident-cases.ts",
+   "line": 388,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49833735142",
+   "round": 1,
+   "sha": "865a06d4541632b8c2e738ca6f9107be8c815508",
+   "file": "lib/incident-cases.ts",
+   "line": 388,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49836572404",
+   "round": 2,
+   "sha": "5b564f7d234f8821be1ff1499222f2c247ea82e8",
+   "file": "lib/incident-cases.ts",
+   "line": 390,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49836572404",
+   "round": 2,
+   "sha": "5b564f7d234f8821be1ff1499222f2c247ea82e8",
+   "file": "lib/incident-cases.ts",
+   "line": 352,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49836572404",
+   "round": 2,
+   "sha": "5b564f7d234f8821be1ff1499222f2c247ea82e8",
+   "file": "lib/incident-cases.ts",
+   "line": 352,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4790,
+   "run": "49836572404",
+   "round": 2,
+   "sha": "5b564f7d234f8821be1ff1499222f2c247ea82e8",
+   "file": "lib/incident-cases.ts",
+   "line": 390,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4799,
+   "run": "49850764830",
+   "round": 1,
+   "sha": "ab47e20395a54f2fa6db0c8cb8af1e5e8c1d155b",
+   "file": "scripts/incident-confirmations-check.ts",
+   "line": 237,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49862332292",
+   "round": 1,
+   "sha": "1cfbd5be7483ce0b2ab9abfe33fe094240dadbb4",
+   "file": "hooks/lib/utils.ts",
+   "line": 1017,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49862332292",
+   "round": 1,
+   "sha": "1cfbd5be7483ce0b2ab9abfe33fe094240dadbb4",
+   "file": "hooks/lib/utils.ts",
+   "line": 1017,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49862332292",
+   "round": 1,
+   "sha": "1cfbd5be7483ce0b2ab9abfe33fe094240dadbb4",
+   "file": "hooks/lib/utils.ts",
+   "line": 387,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 1020,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 387,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 387,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 1020,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 1021,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 949,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49864246788",
+   "round": 2,
+   "sha": "4d3e06529b01215a511804db85860b4625cbd40f",
+   "file": "hooks/lib/utils.ts",
+   "line": 387,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49867957602",
+   "round": 3,
+   "sha": "14f81e26c99730b9bb2ea24e26e328c3149e19f8",
+   "file": "hooks/lib/utils.ts",
+   "line": 827,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49867957602",
+   "round": 3,
+   "sha": "14f81e26c99730b9bb2ea24e26e328c3149e19f8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1032,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4803,
+   "run": "49867957602",
+   "round": 3,
+   "sha": "14f81e26c99730b9bb2ea24e26e328c3149e19f8",
+   "file": "hooks/lib/utils.ts",
+   "line": 824,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49898331440",
+   "round": 1,
+   "sha": "836e3ef77f9ae42fc59d653655b6c4f3bb6303a8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1188,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49898331440",
+   "round": 1,
+   "sha": "836e3ef77f9ae42fc59d653655b6c4f3bb6303a8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1096,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49898331440",
+   "round": 1,
+   "sha": "836e3ef77f9ae42fc59d653655b6c4f3bb6303a8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1216,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49898331440",
+   "round": 1,
+   "sha": "836e3ef77f9ae42fc59d653655b6c4f3bb6303a8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1003,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49898331440",
+   "round": 1,
+   "sha": "836e3ef77f9ae42fc59d653655b6c4f3bb6303a8",
+   "file": "hooks/lib/utils.ts",
+   "line": 1096,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49901492418",
+   "round": 2,
+   "sha": "23015ce05bb10232cafa7a3cf3676caf827407f4",
+   "file": "hooks/lib/utils.ts",
+   "line": 586,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49901492418",
+   "round": 2,
+   "sha": "23015ce05bb10232cafa7a3cf3676caf827407f4",
+   "file": "hooks/lib/utils.ts",
+   "line": 1202,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49901492418",
+   "round": 2,
+   "sha": "23015ce05bb10232cafa7a3cf3676caf827407f4",
+   "file": "hooks/lib/utils.ts",
+   "line": 1093,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49901492418",
+   "round": 2,
+   "sha": "23015ce05bb10232cafa7a3cf3676caf827407f4",
+   "file": "hooks/lib/utils.ts",
+   "line": 1218,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49901492418",
+   "round": 2,
+   "sha": "23015ce05bb10232cafa7a3cf3676caf827407f4",
+   "file": "hooks/lib/utils.ts",
+   "line": 586,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49901492418",
+   "round": 2,
+   "sha": "23015ce05bb10232cafa7a3cf3676caf827407f4",
+   "file": "hooks/lib/utils.ts",
+   "line": 1097,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49904500257",
+   "round": 3,
+   "sha": "f49b5fdc95ee862bc144fdad44e9dfc5cc2387ec",
+   "file": "hooks/lib/utils.ts",
+   "line": 1094,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49904500257",
+   "round": 3,
+   "sha": "f49b5fdc95ee862bc144fdad44e9dfc5cc2387ec",
+   "file": "hooks/lib/utils.ts",
+   "line": 1094,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49904500257",
+   "round": 3,
+   "sha": "f49b5fdc95ee862bc144fdad44e9dfc5cc2387ec",
+   "file": "hooks/lib/utils.ts",
+   "line": 1238,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49904500257",
+   "round": 3,
+   "sha": "f49b5fdc95ee862bc144fdad44e9dfc5cc2387ec",
+   "file": "hooks/lib/utils.ts",
+   "line": 1093,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49904500257",
+   "round": 3,
+   "sha": "f49b5fdc95ee862bc144fdad44e9dfc5cc2387ec",
+   "file": "hooks/lib/utils.ts",
+   "line": 1223,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4813,
+   "run": "49909673563",
+   "round": 4,
+   "sha": "4a1413a9ac4297f4d4884254a8b8f4361faeaf06",
+   "file": "hooks/lib/utils.ts",
+   "line": 1094,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49920171590",
+   "round": 1,
+   "sha": "49db5fdb8cae7fdb5096a1ef516eefb15ffdbc54",
+   "file": "hooks/lib/utils.ts",
+   "line": 1263,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49920171590",
+   "round": 1,
+   "sha": "49db5fdb8cae7fdb5096a1ef516eefb15ffdbc54",
+   "file": "hooks/lib/utils.ts",
+   "line": 1278,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49920171590",
+   "round": 1,
+   "sha": "49db5fdb8cae7fdb5096a1ef516eefb15ffdbc54",
+   "file": "hooks/lib/utils.ts",
+   "line": 1300,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49920171590",
+   "round": 1,
+   "sha": "49db5fdb8cae7fdb5096a1ef516eefb15ffdbc54",
+   "file": "hooks/lib/utils.ts",
+   "line": 1300,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49925841827",
+   "round": 2,
+   "sha": "6bd3c99f4ac555ed335bd7981aac7eb237ef8996",
+   "file": "hooks/lib/utils.ts",
+   "line": 1306,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49925841827",
+   "round": 2,
+   "sha": "6bd3c99f4ac555ed335bd7981aac7eb237ef8996",
+   "file": "hooks/lib/utils.ts",
+   "line": 1302,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4816,
+   "run": "49925841827",
+   "round": 2,
+   "sha": "6bd3c99f4ac555ed335bd7981aac7eb237ef8996",
+   "file": "hooks/lib/utils.ts",
+   "line": 1306,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4817,
+   "run": "49921132286",
+   "round": 1,
+   "sha": "a97465aa5f978cee0a61dfd6ee9f903a848f7503",
+   "file": "REVIEW.md",
+   "line": 210,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4817,
+   "run": "49922721554",
+   "round": 2,
+   "sha": "bc4f1fe9da3d56e6f49ba158ad327a82890683f8",
+   "file": "REVIEW.md",
+   "line": 210,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4835,
+   "run": "50349385317",
+   "round": 2,
+   "sha": "3182b836d9cd081ac1733379858f15149d705dd3",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 216,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4835,
+   "run": "50349385317",
+   "round": 2,
+   "sha": "3182b836d9cd081ac1733379858f15149d705dd3",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 216,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50398956727",
+   "round": 1,
+   "sha": "c8b66eb70dfec5f50c9859f843119286f2b526a6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1510,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50398956727",
+   "round": 1,
+   "sha": "c8b66eb70dfec5f50c9859f843119286f2b526a6",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50404194671",
+   "round": 2,
+   "sha": "1ff8b1565c7239e38199d98af3f219cdbd0b4d67",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50404194671",
+   "round": 2,
+   "sha": "1ff8b1565c7239e38199d98af3f219cdbd0b4d67",
+   "file": "hooks/lib/utils.ts",
+   "line": 1445,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50404194671",
+   "round": 2,
+   "sha": "1ff8b1565c7239e38199d98af3f219cdbd0b4d67",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50404194671",
+   "round": 2,
+   "sha": "1ff8b1565c7239e38199d98af3f219cdbd0b4d67",
+   "file": "hooks/lib/utils.ts",
+   "line": 1525,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50404194671",
+   "round": 2,
+   "sha": "1ff8b1565c7239e38199d98af3f219cdbd0b4d67",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 1162,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 1450,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 1162,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 785,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50408249333",
+   "round": 3,
+   "sha": "2c9b0344172faf73ec0abbdd1e8127d15dbe5217",
+   "file": "hooks/lib/utils.ts",
+   "line": 1450,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50412241444",
+   "round": 4,
+   "sha": "c728cce58ff020393d4d0a6ee24a4006a96d5d39",
+   "file": "hooks/lib/utils.ts",
+   "line": 1137,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50412241444",
+   "round": 4,
+   "sha": "c728cce58ff020393d4d0a6ee24a4006a96d5d39",
+   "file": "hooks/lib/utils.ts",
+   "line": 1137,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50413448522",
+   "round": 5,
+   "sha": "0cc5e40028aed4490af68ccb6338e6bed41c8dd9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1421,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50413448522",
+   "round": 5,
+   "sha": "0cc5e40028aed4490af68ccb6338e6bed41c8dd9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1421,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50414348373",
+   "round": 6,
+   "sha": "efce937f0f5ac0aa658ba0606b084221659d9993",
+   "file": "hooks/lib/utils.ts",
+   "line": 1423,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50414348373",
+   "round": 6,
+   "sha": "efce937f0f5ac0aa658ba0606b084221659d9993",
+   "file": "hooks/lib/utils.ts",
+   "line": 1423,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4851,
+   "run": "50414348373",
+   "round": 6,
+   "sha": "efce937f0f5ac0aa658ba0606b084221659d9993",
+   "file": "hooks/lib/utils.ts",
+   "line": 1423,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4854,
+   "run": "50404609545",
+   "round": 2,
+   "sha": "44ef549a2fb43c30192273e57dd9ef0d6b5e5800",
+   "file": "lib/closing-reference-audit.ts",
+   "line": 335,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4858,
+   "run": "50408457494",
+   "round": 1,
+   "sha": "8ea70593e1b2b4f5aee45d8a91acc79364f0f43f",
+   "file": "scripts/board-flow.ts",
+   "line": 501,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4858,
+   "run": "50408457494",
+   "round": 1,
+   "sha": "8ea70593e1b2b4f5aee45d8a91acc79364f0f43f",
+   "file": "scripts/board-flow.ts",
+   "line": 501,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50416024717",
+   "round": 1,
+   "sha": "f56654c126d879cc583c0a23f9a30706e281996a",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50416024717",
+   "round": 1,
+   "sha": "f56654c126d879cc583c0a23f9a30706e281996a",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 176,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50417297867",
+   "round": 2,
+   "sha": "efe1c4b247922b0f9607d7c9bbaaaa6fe88277f6",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50417297867",
+   "round": 2,
+   "sha": "efe1c4b247922b0f9607d7c9bbaaaa6fe88277f6",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50417297867",
+   "round": 2,
+   "sha": "efe1c4b247922b0f9607d7c9bbaaaa6fe88277f6",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50424670888",
+   "round": 4,
+   "sha": "caa6f23772b5dd430ea23271f3a51f8be2ba1a0b",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50424670888",
+   "round": 4,
+   "sha": "caa6f23772b5dd430ea23271f3a51f8be2ba1a0b",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50424670888",
+   "round": 4,
+   "sha": "caa6f23772b5dd430ea23271f3a51f8be2ba1a0b",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4863,
+   "run": "50424670888",
+   "round": 4,
+   "sha": "caa6f23772b5dd430ea23271f3a51f8be2ba1a0b",
+   "file": "scripts/ai-review-reply.ts",
+   "line": 1123,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4864,
+   "run": "50417470110",
+   "round": 1,
+   "sha": "5c4e22a620fb660b71179435a098b71b5567299e",
+   "file": "scripts/board-file.ts",
+   "line": 295,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4864,
+   "run": "50417470110",
+   "round": 1,
+   "sha": "5c4e22a620fb660b71179435a098b71b5567299e",
+   "file": "scripts/board-file.ts",
+   "line": 295,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4864,
+   "run": "50418437656",
+   "round": 2,
+   "sha": "b6a5c7a307dd906fc59d43fb0d000b73171979ff",
+   "file": "scripts/board-file.ts",
+   "line": 217,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4864,
+   "run": "50418437656",
+   "round": 2,
+   "sha": "b6a5c7a307dd906fc59d43fb0d000b73171979ff",
+   "file": "scripts/board-file.ts",
+   "line": 217,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50424027029",
+   "round": 1,
+   "sha": "d320386f724514b5b5736e04ff82704ed02e39b1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1460,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50424027029",
+   "round": 1,
+   "sha": "d320386f724514b5b5736e04ff82704ed02e39b1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50424027029",
+   "round": 1,
+   "sha": "d320386f724514b5b5736e04ff82704ed02e39b1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50424027029",
+   "round": 1,
+   "sha": "d320386f724514b5b5736e04ff82704ed02e39b1",
+   "file": "hooks/lib/utils.ts",
+   "line": 793,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50426327433",
+   "round": 2,
+   "sha": "d757af4c7c36dae745c4b7b51d62fe996546d7d9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50426327433",
+   "round": 2,
+   "sha": "d757af4c7c36dae745c4b7b51d62fe996546d7d9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50426327433",
+   "round": 2,
+   "sha": "d757af4c7c36dae745c4b7b51d62fe996546d7d9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50426327433",
+   "round": 2,
+   "sha": "d757af4c7c36dae745c4b7b51d62fe996546d7d9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50426327433",
+   "round": 2,
+   "sha": "d757af4c7c36dae745c4b7b51d62fe996546d7d9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4868,
+   "run": "50426327433",
+   "round": 2,
+   "sha": "d757af4c7c36dae745c4b7b51d62fe996546d7d9",
+   "file": "hooks/lib/utils.ts",
+   "line": 1462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4869,
+   "run": "50426761398",
+   "round": 1,
+   "sha": "2e5327de3148ff4c5a9641d80b4103a3fce0c446",
+   "file": "scripts/board-ready.ts",
+   "line": 1322,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4869,
+   "run": "50426761398",
+   "round": 1,
+   "sha": "2e5327de3148ff4c5a9641d80b4103a3fce0c446",
+   "file": "scripts/board-ready.ts",
+   "line": 1322,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4874,
+   "run": "50431591431",
+   "round": 1,
+   "sha": "a868f62465e50bd4c1b42a963abb9a5e683c735d",
+   "file": "lib/scaffold/ai-review-findings.ts",
+   "line": 2302,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4874,
+   "run": "50431591431",
+   "round": 1,
+   "sha": "a868f62465e50bd4c1b42a963abb9a5e683c735d",
+   "file": "lib/scaffold/ai-review-findings.ts",
+   "line": 2322,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50434231049",
+   "round": 1,
+   "sha": "97c486522c73e2a8b6e3fefef7223b104a42831a",
+   "file": "hooks/lib/utils.ts",
+   "line": 1974,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50434231049",
+   "round": 1,
+   "sha": "97c486522c73e2a8b6e3fefef7223b104a42831a",
+   "file": "hooks/lib/utils.ts",
+   "line": 1974,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50435004265",
+   "round": 2,
+   "sha": "c747bf49e8e216e2e15dc8a99803fc1ac24de013",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50435004265",
+   "round": 2,
+   "sha": "c747bf49e8e216e2e15dc8a99803fc1ac24de013",
+   "file": "hooks/lib/utils.ts",
+   "line": 1974,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50436436939",
+   "round": 3,
+   "sha": "9d0f2b4ecc812c4fed87123f0129deee698eb3c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50436436939",
+   "round": 3,
+   "sha": "9d0f2b4ecc812c4fed87123f0129deee698eb3c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50436436939",
+   "round": 3,
+   "sha": "9d0f2b4ecc812c4fed87123f0129deee698eb3c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1934,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50436436939",
+   "round": 3,
+   "sha": "9d0f2b4ecc812c4fed87123f0129deee698eb3c7",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50438621613",
+   "round": 4,
+   "sha": "bf34110fd3b2747d9b3e981d63bf96ad4e12fd20",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50438621613",
+   "round": 4,
+   "sha": "bf34110fd3b2747d9b3e981d63bf96ad4e12fd20",
+   "file": "hooks/lib/utils.ts",
+   "line": 1935,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50438621613",
+   "round": 4,
+   "sha": "bf34110fd3b2747d9b3e981d63bf96ad4e12fd20",
+   "file": "hooks/lib/utils.ts",
+   "line": 1935,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50438621613",
+   "round": 4,
+   "sha": "bf34110fd3b2747d9b3e981d63bf96ad4e12fd20",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50438621613",
+   "round": 4,
+   "sha": "bf34110fd3b2747d9b3e981d63bf96ad4e12fd20",
+   "file": "hooks/lib/utils.ts",
+   "line": 1935,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50438621613",
+   "round": 4,
+   "sha": "bf34110fd3b2747d9b3e981d63bf96ad4e12fd20",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50439565092",
+   "round": 5,
+   "sha": "1a269484d04a070efaadf9338b1e36e02d9011e1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1934,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50439565092",
+   "round": 5,
+   "sha": "1a269484d04a070efaadf9338b1e36e02d9011e1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50439565092",
+   "round": 5,
+   "sha": "1a269484d04a070efaadf9338b1e36e02d9011e1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50439565092",
+   "round": 5,
+   "sha": "1a269484d04a070efaadf9338b1e36e02d9011e1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1565,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50439565092",
+   "round": 5,
+   "sha": "1a269484d04a070efaadf9338b1e36e02d9011e1",
+   "file": "hooks/lib/utils.ts",
+   "line": 1934,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50441687629",
+   "round": 6,
+   "sha": "226c8b080c6464f19be6ebc8ac11b7fa74a331b6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1935,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50441687629",
+   "round": 6,
+   "sha": "226c8b080c6464f19be6ebc8ac11b7fa74a331b6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1565,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50441687629",
+   "round": 6,
+   "sha": "226c8b080c6464f19be6ebc8ac11b7fa74a331b6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1036,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50441687629",
+   "round": 6,
+   "sha": "226c8b080c6464f19be6ebc8ac11b7fa74a331b6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1934,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50441687629",
+   "round": 6,
+   "sha": "226c8b080c6464f19be6ebc8ac11b7fa74a331b6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1565,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4875,
+   "run": "50441687629",
+   "round": 6,
+   "sha": "226c8b080c6464f19be6ebc8ac11b7fa74a331b6",
+   "file": "hooks/lib/utils.ts",
+   "line": 1934,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4879,
+   "run": "50442819920",
+   "round": 1,
+   "sha": "cdc86df20e7b6603f05018cc6622edccc2d23a0e",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 234,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4879,
+   "run": "50445855835",
+   "round": 2,
+   "sha": "27213d38e7e27a3cb5d5c64bfb1978260b2dc2c5",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 234,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4879,
+   "run": "50447316945",
+   "round": 3,
+   "sha": "6cc7fdeb526d5dd321d961a7c655760e59101985",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 234,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4879,
+   "run": "50447316945",
+   "round": 3,
+   "sha": "6cc7fdeb526d5dd321d961a7c655760e59101985",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 234,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4881,
+   "run": "50445405056",
+   "round": 1,
+   "sha": "325292f7130811549f5d05467c83e18bcca8d8a5",
+   "file": "hooks/lib/utils.ts",
+   "line": 2000,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4881,
+   "run": "50445405056",
+   "round": 1,
+   "sha": "325292f7130811549f5d05467c83e18bcca8d8a5",
+   "file": "hooks/lib/utils.ts",
+   "line": 2048,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4887,
+   "run": "50455074819",
+   "round": 1,
+   "sha": "bb09f88175351c2fde323cbffd7c8906fb20b5a3",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 83,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4887,
+   "run": "50455074819",
+   "round": 1,
+   "sha": "bb09f88175351c2fde323cbffd7c8906fb20b5a3",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 82,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4887,
+   "run": "50455074819",
+   "round": 1,
+   "sha": "bb09f88175351c2fde323cbffd7c8906fb20b5a3",
+   "file": "lib/scaffold/board-ready-workflow.ts",
+   "line": 83,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4891,
+   "run": "50462845418",
+   "round": 1,
+   "sha": "2cf0e93dd2cc239ec12a4078d81e3a7be377a059",
+   "file": "REVIEW.md",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4891,
+   "run": "50464350158",
+   "round": 2,
+   "sha": "31bc24153aa56442d6bca1878559c39c6f972848",
+   "file": "REVIEW.md",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4891,
+   "run": "50464350158",
+   "round": 2,
+   "sha": "31bc24153aa56442d6bca1878559c39c6f972848",
+   "file": "REVIEW.md",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4891,
+   "run": "50518731973",
+   "round": 3,
+   "sha": "d9cfb15d1babe9ad5b02e4ae16b363e0ee062c1f",
+   "file": "REVIEW.md",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4891,
+   "run": "50518731973",
+   "round": 3,
+   "sha": "d9cfb15d1babe9ad5b02e4ae16b363e0ee062c1f",
+   "file": "REVIEW.md",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4891,
+   "run": "50518731973",
+   "round": 3,
+   "sha": "d9cfb15d1babe9ad5b02e4ae16b363e0ee062c1f",
+   "file": "REVIEW.md",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4893,
+   "run": "50463471739",
+   "round": 1,
+   "sha": "f0e99a3771a0cffa78b49fd1329b3b1d1fa8d073",
+   "file": "lib/issue-filing-gate.ts",
+   "line": 5793,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4893,
+   "run": "50463471739",
+   "round": 1,
+   "sha": "f0e99a3771a0cffa78b49fd1329b3b1d1fa8d073",
+   "file": "lib/issue-filing-gate.ts",
+   "line": 5796,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4894,
+   "run": "50463797581",
+   "round": 1,
+   "sha": "f3d62a13f9c23e20c19f4b0cce21f1bc3f5563c2",
+   "file": "lib/follow-up-reading.ts",
+   "line": 146,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50482913632",
+   "round": 1,
+   "sha": "2a38630ddccca524ceea1dc31f2d1f095a952f0c",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 353,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50482913632",
+   "round": 1,
+   "sha": "2a38630ddccca524ceea1dc31f2d1f095a952f0c",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 471,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50482913632",
+   "round": 1,
+   "sha": "2a38630ddccca524ceea1dc31f2d1f095a952f0c",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 356,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50482913632",
+   "round": 1,
+   "sha": "2a38630ddccca524ceea1dc31f2d1f095a952f0c",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 356,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 356,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 356,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 471,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 353,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 471,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 353,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50483356904",
+   "round": 2,
+   "sha": "e982b9f7a8d29a1a803825800b6622ec4a201810",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 471,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 378,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 370,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 370,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 483,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 88,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 370,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4908,
+   "run": "50484863100",
+   "round": 3,
+   "sha": "d48e83914fe0a5777061821b1514f78bf467d0c4",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 379,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4910,
+   "run": "50485835795",
+   "round": 1,
+   "sha": "3c7df0efba5277bb6ea0bc87c3b6b73cd20678ce",
+   "file": "hooks/lib/utils.ts",
+   "line": 1851,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4910,
+   "run": "50485835795",
+   "round": 1,
+   "sha": "3c7df0efba5277bb6ea0bc87c3b6b73cd20678ce",
+   "file": "test/issue-close-guard-words.test.ts",
+   "line": 1516,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4910,
+   "run": "50485835795",
+   "round": 1,
+   "sha": "3c7df0efba5277bb6ea0bc87c3b6b73cd20678ce",
+   "file": "hooks/lib/utils.ts",
+   "line": 1792,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4910,
+   "run": "50489476233",
+   "round": 3,
+   "sha": "e47d57aff98caa7559c182620a217c9284d78a61",
+   "file": "hooks/lib/utils.ts",
+   "line": 1848,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50487191179",
+   "round": 1,
+   "sha": "3c912fe3ed9f30e25b316f4fcb8ef73e4b62811b",
+   "file": "lib/board-mirror.ts",
+   "line": 596,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50491154519",
+   "round": 3,
+   "sha": "c3983781bd0839009b692af4bad5db9928e421ce",
+   "file": "lib/finding-promotion.ts",
+   "line": 371,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50491154519",
+   "round": 3,
+   "sha": "c3983781bd0839009b692af4bad5db9928e421ce",
+   "file": "lib/board-mirror.ts",
+   "line": 590,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50491154519",
+   "round": 3,
+   "sha": "c3983781bd0839009b692af4bad5db9928e421ce",
+   "file": "lib/finding-promotion.ts",
+   "line": 371,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50493199086",
+   "round": 4,
+   "sha": "b48fdb704fa98a292c8c8e836796a282ef594fec",
+   "file": "lib/board-mirror.ts",
+   "line": 590,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50493199086",
+   "round": 4,
+   "sha": "b48fdb704fa98a292c8c8e836796a282ef594fec",
+   "file": "lib/board-mirror.ts",
+   "line": 457,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50493199086",
+   "round": 4,
+   "sha": "b48fdb704fa98a292c8c8e836796a282ef594fec",
+   "file": "lib/board-mirror.ts",
+   "line": 590,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50494117653",
+   "round": 5,
+   "sha": "ea8b0a31e9890dbf4e2fefe56e21c157ccf149ee",
+   "file": "lib/board-mirror.ts",
+   "line": 590,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50494117653",
+   "round": 5,
+   "sha": "ea8b0a31e9890dbf4e2fefe56e21c157ccf149ee",
+   "file": "lib/board-mirror.ts",
+   "line": 590,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50494117653",
+   "round": 5,
+   "sha": "ea8b0a31e9890dbf4e2fefe56e21c157ccf149ee",
+   "file": "lib/board-mirror.ts",
+   "line": 474,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4912,
+   "run": "50494117653",
+   "round": 5,
+   "sha": "ea8b0a31e9890dbf4e2fefe56e21c157ccf149ee",
+   "file": "lib/board-mirror.ts",
+   "line": 590,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4913,
+   "run": "50488362359",
+   "round": 1,
+   "sha": "63ea8fb7f6d19d66348d9c9c3d8fe12befbf2d26",
+   "file": "lib/scaffold/ai-review-step.ts",
+   "line": 2773,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50489800299",
+   "round": 1,
+   "sha": "88a62fb43498aa898daad2cbe7c3f34cba290933",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 487,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50490839014",
+   "round": 2,
+   "sha": "f2398b415d8902685b73f93dc17ab768f5f2b8f6",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 488,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50490839014",
+   "round": 2,
+   "sha": "f2398b415d8902685b73f93dc17ab768f5f2b8f6",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 490,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50490839014",
+   "round": 2,
+   "sha": "f2398b415d8902685b73f93dc17ab768f5f2b8f6",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 490,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50492416259",
+   "round": 3,
+   "sha": "b16c6f206f979accda24ca8c51514d423caf2752",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 281,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50492416259",
+   "round": 3,
+   "sha": "b16c6f206f979accda24ca8c51514d423caf2752",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 227,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50495211580",
+   "round": 4,
+   "sha": "22a266a8da905ad35915aaf53da99e19587e2d52",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 219,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50495211580",
+   "round": 4,
+   "sha": "22a266a8da905ad35915aaf53da99e19587e2d52",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 219,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4914,
+   "run": "50495211580",
+   "round": 4,
+   "sha": "22a266a8da905ad35915aaf53da99e19587e2d52",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 219,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4923,
+   "run": "50498927200",
+   "round": 2,
+   "sha": "3d7053bb54fd35a799efd6fd4718d279603ca6cb",
+   "file": "test/checkout-writes-ignored.test.ts",
+   "line": 141,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4924,
+   "run": "50498783799",
+   "round": 1,
+   "sha": "5e3f1d7f6bfa25d1143bb82fff387b91fe69a74e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1489,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4924,
+   "run": "50498783799",
+   "round": 1,
+   "sha": "5e3f1d7f6bfa25d1143bb82fff387b91fe69a74e",
+   "file": "hooks/lib/utils.ts",
+   "line": 1489,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4924,
+   "run": "50499897967",
+   "round": 2,
+   "sha": "8cbb50c5ab314f5808d962db9ebd9709a361cd10",
+   "file": "hooks/lib/utils.ts",
+   "line": 1600,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4924,
+   "run": "50504419062",
+   "round": 3,
+   "sha": "b6f10324c971ff537c39724fa12277881e32d575",
+   "file": "hooks/lib/utils.ts",
+   "line": 1605,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4924,
+   "run": "50504419062",
+   "round": 3,
+   "sha": "b6f10324c971ff537c39724fa12277881e32d575",
+   "file": "hooks/lib/utils.ts",
+   "line": 1472,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4925,
+   "run": "50498966538",
+   "round": 1,
+   "sha": "fd84713e679d7482a9ea3de7facec004558b4a5e",
+   "file": "lib/criterion-successor.ts",
+   "line": 390,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50499710826",
+   "round": 1,
+   "sha": "e1f69d373e0a519b56e5fe468c63175da6867adc",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 628,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50499710826",
+   "round": 1,
+   "sha": "e1f69d373e0a519b56e5fe468c63175da6867adc",
+   "file": ".claude/test-timeout-layering-baseline.json",
+   "line": 53,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50500684180",
+   "round": 2,
+   "sha": "4f76ff92f186de687d1d09f7fe356d9803a5bd1d",
+   "file": ".claude/test-timeout-layering-baseline.json",
+   "line": 53,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50500684180",
+   "round": 2,
+   "sha": "4f76ff92f186de687d1d09f7fe356d9803a5bd1d",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 630,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50500684180",
+   "round": 2,
+   "sha": "4f76ff92f186de687d1d09f7fe356d9803a5bd1d",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 631,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50500684180",
+   "round": 2,
+   "sha": "4f76ff92f186de687d1d09f7fe356d9803a5bd1d",
+   "file": ".claude/test-timeout-layering-baseline.json",
+   "line": 53,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50500684180",
+   "round": 2,
+   "sha": "4f76ff92f186de687d1d09f7fe356d9803a5bd1d",
+   "file": "test/test-timeout-layering.test.ts",
+   "line": 631,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4926,
+   "run": "50503414322",
+   "round": 3,
+   "sha": "a13a6b37b44317cf905a09b71f2da448a10cac46",
+   "file": ".claude/test-timeout-layering-baseline.json",
+   "line": 53,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4936,
+   "run": "50516624500",
+   "round": 1,
+   "sha": "639da833fc812298219166eec263ce9760e35dc0",
+   "file": "test/preload-live-login.ts",
+   "line": 108,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4936,
+   "run": "50516624500",
+   "round": 1,
+   "sha": "639da833fc812298219166eec263ce9760e35dc0",
+   "file": "test/preload-live-login.ts",
+   "line": 130,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4936,
+   "run": "50518930436",
+   "round": 3,
+   "sha": "79a5e3fa393260c591e6402b0d548feb59a961a7",
+   "file": "test/stage-ladder.test.ts",
+   "line": 1155,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4936,
+   "run": "50518930436",
+   "round": 3,
+   "sha": "79a5e3fa393260c591e6402b0d548feb59a961a7",
+   "file": "test/preload-live-login.ts",
+   "line": 111,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4936,
+   "run": "50521882702",
+   "round": 4,
+   "sha": "e23ee923ab8cb6be910550936021f92de2bcd74a",
+   "file": "test/preload-live-login.ts",
+   "line": 111,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4936,
+   "run": "50521882702",
+   "round": 4,
+   "sha": "e23ee923ab8cb6be910550936021f92de2bcd74a",
+   "file": "test/preload-live-login.ts",
+   "line": 111,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50517736818",
+   "round": 1,
+   "sha": "8988c0f630d6d1e8a731adaf4dadaf899dc04775",
+   "file": "hooks/lib/utils.ts",
+   "line": 2275,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50517736818",
+   "round": 1,
+   "sha": "8988c0f630d6d1e8a731adaf4dadaf899dc04775",
+   "file": "hooks/lib/utils.ts",
+   "line": 2312,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50517736818",
+   "round": 1,
+   "sha": "8988c0f630d6d1e8a731adaf4dadaf899dc04775",
+   "file": "hooks/lib/utils.ts",
+   "line": 2275,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50519077646",
+   "round": 2,
+   "sha": "a4f6324703c0f53a2737ee875ba60dde87c31340",
+   "file": "hooks/lib/utils.ts",
+   "line": 2268,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50519077646",
+   "round": 2,
+   "sha": "a4f6324703c0f53a2737ee875ba60dde87c31340",
+   "file": "hooks/lib/utils.ts",
+   "line": 2327,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50519077646",
+   "round": 2,
+   "sha": "a4f6324703c0f53a2737ee875ba60dde87c31340",
+   "file": "hooks/lib/utils.ts",
+   "line": 2274,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4937,
+   "run": "50519077646",
+   "round": 2,
+   "sha": "a4f6324703c0f53a2737ee875ba60dde87c31340",
+   "file": "hooks/lib/utils.ts",
+   "line": 2312,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 4946,
+   "run": "50547090983",
+   "round": 1,
+   "sha": "d6bf7418fee37aa569434b9f4102c1653f4926a2",
+   "file": "lib/pre-pr-evidence.ts",
+   "line": 268,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4946,
+   "run": "50547090983",
+   "round": 1,
+   "sha": "d6bf7418fee37aa569434b9f4102c1653f4926a2",
+   "file": "lib/pre-pr-evidence.ts",
+   "line": 268,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4948,
+   "run": "50548767723",
+   "round": 1,
+   "sha": "d5d642a3c1079a8213d2aaaae3db63176edd3626",
+   "file": "lib/scaffold/criterion-label-workflow.ts",
+   "line": 309,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4953,
+   "run": "50555695930",
+   "round": 1,
+   "sha": "36d069513ef9c7014757039cf0d9f44379b9b376",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 420,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50571176066",
+   "round": 1,
+   "sha": "b470577dbad52b6aabda0615e896347365c1c8f5",
+   "file": "hooks/lib/utils.ts",
+   "line": 1786,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50572321203",
+   "round": 2,
+   "sha": "fb568ff5617f43f16561ba2114a1fdbe49bb08bf",
+   "file": "hooks/lib/utils.ts",
+   "line": 1773,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50572321203",
+   "round": 2,
+   "sha": "fb568ff5617f43f16561ba2114a1fdbe49bb08bf",
+   "file": "hooks/lib/utils.ts",
+   "line": 1795,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50573383274",
+   "round": 3,
+   "sha": "b329218a81f0c96d16d6957c7d356e80df4faf84",
+   "file": "hooks/lib/utils.ts",
+   "line": 1773,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50573383274",
+   "round": 3,
+   "sha": "b329218a81f0c96d16d6957c7d356e80df4faf84",
+   "file": "hooks/lib/utils.ts",
+   "line": 1798,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50573383274",
+   "round": 3,
+   "sha": "b329218a81f0c96d16d6957c7d356e80df4faf84",
+   "file": "hooks/lib/utils.ts",
+   "line": 1773,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50573383274",
+   "round": 3,
+   "sha": "b329218a81f0c96d16d6957c7d356e80df4faf84",
+   "file": "hooks/lib/utils.ts",
+   "line": 1798,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50573383274",
+   "round": 3,
+   "sha": "b329218a81f0c96d16d6957c7d356e80df4faf84",
+   "file": "hooks/lib/utils.ts",
+   "line": 1798,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4966,
+   "run": "50573383274",
+   "round": 3,
+   "sha": "b329218a81f0c96d16d6957c7d356e80df4faf84",
+   "file": "hooks/lib/utils.ts",
+   "line": 1773,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4971,
+   "run": "50578404398",
+   "round": 1,
+   "sha": "1ba4fe66b448f4ec08fc2ccd70dcfb8c7290cf53",
+   "file": "hooks/lib/utils.ts",
+   "line": 1800,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4982,
+   "run": "50594395643",
+   "round": 1,
+   "sha": "76e0e62183b5c9e869cc01c26603c0f8c074cacc",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1337,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 4982,
+   "run": "50594395643",
+   "round": 1,
+   "sha": "76e0e62183b5c9e869cc01c26603c0f8c074cacc",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1339,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4982,
+   "run": "50595257274",
+   "round": 2,
+   "sha": "62d41e1e9bd41a55f78426ae37c5d154e87718c4",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1338,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4982,
+   "run": "50595257274",
+   "round": 2,
+   "sha": "62d41e1e9bd41a55f78426ae37c5d154e87718c4",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1311,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4982,
+   "run": "50595257274",
+   "round": 2,
+   "sha": "62d41e1e9bd41a55f78426ae37c5d154e87718c4",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1337,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4982,
+   "run": "50595908339",
+   "round": 3,
+   "sha": "579882163926089ab3a843ab6137e989a5be5073",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1489,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4986,
+   "run": "50597553683",
+   "round": 1,
+   "sha": "3312d835256b3378420f55c50bb2bf18ca849f02",
+   "file": "hooks/lib/utils.ts",
+   "line": 1328,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4986,
+   "run": "50597553683",
+   "round": 1,
+   "sha": "3312d835256b3378420f55c50bb2bf18ca849f02",
+   "file": "hooks/lib/utils.ts",
+   "line": 788,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4989,
+   "run": "50599134098",
+   "round": 1,
+   "sha": "98a991b50b6a6cca522a5a8162aa535856b1ea7f",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1490,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4989,
+   "run": "50599134098",
+   "round": 1,
+   "sha": "98a991b50b6a6cca522a5a8162aa535856b1ea7f",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1490,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4989,
+   "run": "50599893787",
+   "round": 2,
+   "sha": "a827b23df1e4f521b240f6107ae1a3f52956c976",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1311,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4989,
+   "run": "50600776038",
+   "round": 3,
+   "sha": "ae16100c83c1882ab562b55f9a722e16ca5ec779",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1499,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50609350809",
+   "round": 1,
+   "sha": "7546ccb683528ff7b5fa2fec20e6cfaeddad8fc2",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1503,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50609350809",
+   "round": 1,
+   "sha": "7546ccb683528ff7b5fa2fec20e6cfaeddad8fc2",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1503,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50609350809",
+   "round": 1,
+   "sha": "7546ccb683528ff7b5fa2fec20e6cfaeddad8fc2",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1503,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50610280531",
+   "round": 2,
+   "sha": "81c04ecc70328158f0d1cb33d2ec1c74b0fc24a1",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1338,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50610280531",
+   "round": 2,
+   "sha": "81c04ecc70328158f0d1cb33d2ec1c74b0fc24a1",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1338,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50611112980",
+   "round": 3,
+   "sha": "6b0a8f67a606e924b474dad5a2f8a4415831e011",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1506,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 4995,
+   "run": "50612956948",
+   "round": 4,
+   "sha": "5af2f11381d7423bbcc34292e9447b6c321dde60",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1504,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50615680330",
+   "round": 1,
+   "sha": "4d1c6a2360d99a80b12aa6b9a496edda2d84e214",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50615680330",
+   "round": 1,
+   "sha": "4d1c6a2360d99a80b12aa6b9a496edda2d84e214",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50615680330",
+   "round": 1,
+   "sha": "4d1c6a2360d99a80b12aa6b9a496edda2d84e214",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50616405018",
+   "round": 2,
+   "sha": "f1dd32f3082ce12c756580ad157982eea0ea7203",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50616405018",
+   "round": 2,
+   "sha": "f1dd32f3082ce12c756580ad157982eea0ea7203",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50617029264",
+   "round": 3,
+   "sha": "63bdcbf3faa1c6331b997a37a24238c066d7d95c",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50617029264",
+   "round": 3,
+   "sha": "63bdcbf3faa1c6331b997a37a24238c066d7d95c",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50617029264",
+   "round": 3,
+   "sha": "63bdcbf3faa1c6331b997a37a24238c066d7d95c",
+   "file": "docs/guides/RELEASING.md",
+   "line": 167,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50617029264",
+   "round": 3,
+   "sha": "63bdcbf3faa1c6331b997a37a24238c066d7d95c",
+   "file": "docs/guides/RELEASING.md",
+   "line": 193,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5003,
+   "run": "50617029264",
+   "round": 3,
+   "sha": "63bdcbf3faa1c6331b997a37a24238c066d7d95c",
+   "file": "test/releasing-guide-candidate.test.ts",
+   "line": 122,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5004,
+   "run": "50616047208",
+   "round": 1,
+   "sha": "bdd305703e82eac2dc35f149ed91a67ce96fd82b",
+   "file": "lib/scaffold/managed-workflow.ts",
+   "line": 1127,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5004,
+   "run": "50649293416",
+   "round": 2,
+   "sha": "0610fa39a45f40bd647c29d58c481fafc42b31e0",
+   "file": "lib/scaffold/managed-workflow.ts",
+   "line": 1184,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5004,
+   "run": "50649293416",
+   "round": 2,
+   "sha": "0610fa39a45f40bd647c29d58c481fafc42b31e0",
+   "file": "lib/scaffold/managed-workflow.ts",
+   "line": 1184,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5004,
+   "run": "50649293416",
+   "round": 2,
+   "sha": "0610fa39a45f40bd647c29d58c481fafc42b31e0",
+   "file": "lib/scaffold/managed-workflow.ts",
+   "line": 1184,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5005,
+   "run": "50618543739",
+   "round": 1,
+   "sha": "4be84677c5250859cea0b1e579056fbefa58e108",
+   "file": "scripts/update-project-state.ts",
+   "line": 230,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5005,
+   "run": "50618543739",
+   "round": 1,
+   "sha": "4be84677c5250859cea0b1e579056fbefa58e108",
+   "file": "scripts/update-project-state.ts",
+   "line": 245,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50624242753",
+   "round": 1,
+   "sha": "42446256fac716f77db263e200558fdbc16e3c7c",
+   "file": "lib/ai-review-split.ts",
+   "line": 636,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50625342128",
+   "round": 2,
+   "sha": "9a7c2563892cf733f8a65116ac36b1787db15264",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50625342128",
+   "round": 2,
+   "sha": "9a7c2563892cf733f8a65116ac36b1787db15264",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50625342128",
+   "round": 2,
+   "sha": "9a7c2563892cf733f8a65116ac36b1787db15264",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50626342606",
+   "round": 3,
+   "sha": "04abe28b8ca384b444bf1d1312e1e466250a8406",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50626342606",
+   "round": 3,
+   "sha": "04abe28b8ca384b444bf1d1312e1e466250a8406",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50627892397",
+   "round": 4,
+   "sha": "03156f628df24b286d9daa9e363d7cb6d1851a92",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50627892397",
+   "round": 4,
+   "sha": "03156f628df24b286d9daa9e363d7cb6d1851a92",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50627892397",
+   "round": 4,
+   "sha": "03156f628df24b286d9daa9e363d7cb6d1851a92",
+   "file": "lib/ai-review-split.ts",
+   "line": 627,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50628951718",
+   "round": 5,
+   "sha": "04996fa6a28604f7ea5688e5b049b565cd3507a6",
+   "file": "lib/ai-review-split.ts",
+   "line": 628,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50628951718",
+   "round": 5,
+   "sha": "04996fa6a28604f7ea5688e5b049b565cd3507a6",
+   "file": "lib/ai-review-split.ts",
+   "line": 628,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5009,
+   "run": "50628951718",
+   "round": 5,
+   "sha": "04996fa6a28604f7ea5688e5b049b565cd3507a6",
+   "file": "lib/ai-review-split.ts",
+   "line": 628,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5014,
+   "run": "50634991196",
+   "round": 1,
+   "sha": "4cd58d88ce73622a92bb428be0d1dc1d46c8d0b1",
+   "file": "lib/scaffold/managed-workflow.ts",
+   "line": 696,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5014,
+   "run": "50634991196",
+   "round": 1,
+   "sha": "4cd58d88ce73622a92bb428be0d1dc1d46c8d0b1",
+   "file": "lib/scaffold/managed-workflow.ts",
+   "line": 1146,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5019,
+   "run": "50639655580",
+   "round": 1,
+   "sha": "cb117165a8ac13046f519445cd4907c3034209c0",
+   "file": "hooks/lib/utils.ts",
+   "line": 1673,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5027,
+   "run": "50664349161",
+   "round": 1,
+   "sha": "b69856bc81850a9cbe58c550a10865444fab2618",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 555,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5027,
+   "run": "50665107858",
+   "round": 2,
+   "sha": "58fd6d5c6f64e42eb99a261cea20bca191dd4977",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 556,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5027,
+   "run": "50665107858",
+   "round": 2,
+   "sha": "58fd6d5c6f64e42eb99a261cea20bca191dd4977",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 556,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5027,
+   "run": "50665107858",
+   "round": 2,
+   "sha": "58fd6d5c6f64e42eb99a261cea20bca191dd4977",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 556,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5027,
+   "run": "50666293864",
+   "round": 3,
+   "sha": "4521034ab43203f8162e4a1143291a0d85fa7d14",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 556,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5028,
+   "run": "50665473887",
+   "round": 2,
+   "sha": "65c4e58c1814cb5fe2e51fbb9315f3162b8caf6b",
+   "file": "scripts/release-step.ts",
+   "line": 221,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 5048,
+   "run": "50702845955",
+   "round": 1,
+   "sha": "446658e66893e505210fb431730203d5f3187481",
+   "file": "scripts/release-step.ts",
+   "line": 191,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5048,
+   "run": "50705370009",
+   "round": 2,
+   "sha": "819902e9b9072844cfa6b302f01d9735269d233a",
+   "file": "scripts/release-step.ts",
+   "line": 234,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5048,
+   "run": "50708573442",
+   "round": 4,
+   "sha": "e5b3904a6adf23455eef36a224691678e4f0868f",
+   "file": "scripts/release-step.ts",
+   "line": 241,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5049,
+   "run": "50703400239",
+   "round": 1,
+   "sha": "2b040de23b817675721fd9a0ef13f17cc49886bf",
+   "file": "REVIEW.md",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5049,
+   "run": "50704150536",
+   "round": 2,
+   "sha": "d7a5b34625505cd4b2f2f6e30974e80745c87ed4",
+   "file": "REVIEW.md",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5049,
+   "run": "50704150536",
+   "round": 2,
+   "sha": "d7a5b34625505cd4b2f2f6e30974e80745c87ed4",
+   "file": "REVIEW.md",
+   "line": 224,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5057,
+   "run": "50708950497",
+   "round": 1,
+   "sha": "f9699752c58786c5427e2b0c04d1cf6c609fa805",
+   "file": "scripts/board-ready.ts",
+   "line": 206,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5057,
+   "run": "50709951540",
+   "round": 2,
+   "sha": "e4f4356c7fb942b0e7f497f9b294242d7ffa96ab",
+   "file": "scripts/board-ready.ts",
+   "line": 181,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5067,
+   "run": "50721009480",
+   "round": 1,
+   "sha": "a32cb362a15c40b24047137dcbee2d94a21e3f03",
+   "file": "scripts/claim-files.ts",
+   "line": 913,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5067,
+   "run": "50722849248",
+   "round": 2,
+   "sha": "c7a44b874b9fd647b4d37d848934c4f991679dd2",
+   "file": "scripts/claim-files.ts",
+   "line": 914,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5067,
+   "run": "50723974608",
+   "round": 3,
+   "sha": "a8f5d1ecc1479825579d26360ac5da8952c1f537",
+   "file": "scripts/claim-files.ts",
+   "line": 914,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5067,
+   "run": "50723974608",
+   "round": 3,
+   "sha": "a8f5d1ecc1479825579d26360ac5da8952c1f537",
+   "file": "scripts/claim-files.ts",
+   "line": 914,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5068,
+   "run": "50723781273",
+   "round": 1,
+   "sha": "f0bd8e7ec9dfab193cac01137f6e456506e7e6c3",
+   "file": "lib/issue-decomposition.ts",
+   "line": 1519,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50756071937",
+   "round": 1,
+   "sha": "7f30c2a0a31d111e4c8a8d8271c50321c2569ab7",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50756071937",
+   "round": 1,
+   "sha": "7f30c2a0a31d111e4c8a8d8271c50321c2569ab7",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50758606580",
+   "round": 2,
+   "sha": "ce2f9517d885fe2222244bebf8f4317fc8d7ef9d",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50758606580",
+   "round": 2,
+   "sha": "ce2f9517d885fe2222244bebf8f4317fc8d7ef9d",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50758606580",
+   "round": 2,
+   "sha": "ce2f9517d885fe2222244bebf8f4317fc8d7ef9d",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50758606580",
+   "round": 2,
+   "sha": "ce2f9517d885fe2222244bebf8f4317fc8d7ef9d",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5082,
+   "run": "50761777772",
+   "round": 3,
+   "sha": "4335ff1647c3c05a3b63352d405af018049fd296",
+   "file": "hooks/lib/utils.ts",
+   "line": 849,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5086,
+   "run": "50771449746",
+   "round": 1,
+   "sha": "50d3da6f09be45cdff358d97940c1583e2565cb9",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 476,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5086,
+   "run": "50771449746",
+   "round": 1,
+   "sha": "50d3da6f09be45cdff358d97940c1583e2565cb9",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 543,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5086,
+   "run": "50773375295",
+   "round": 2,
+   "sha": "6be739f2efce0e7197f80abe617bc692e5ce30a6",
+   "file": "lib/rungate-upgrade.ts",
+   "line": 518,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5090,
+   "run": "50783297644",
+   "round": 1,
+   "sha": "99e50993c0b858151df9489d23173bf0fad8e7e5",
+   "file": ".github/workflows/claim-prune.yml",
+   "line": 101,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5094,
+   "run": "50791791474",
+   "round": 1,
+   "sha": "347f1f327c0dd5c56bccea84dfe8690396014147",
+   "file": "hooks/lib/utils.ts",
+   "line": 277,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5095,
+   "run": "50795383029",
+   "round": 1,
+   "sha": "9f0de24aa6f7ebe36cdafdf0b1f8a039f2b39231",
+   "file": "test/scaffold-renovate-config.test.ts",
+   "line": 197,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5096,
+   "run": "50795688184",
+   "round": 1,
+   "sha": "4343885ac3dfe4ac21a1614e0fc847ea53ec51e5",
+   "file": "test/file-claims.test.ts",
+   "line": 1831,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5096,
+   "run": "50795688184",
+   "round": 1,
+   "sha": "4343885ac3dfe4ac21a1614e0fc847ea53ec51e5",
+   "file": "test/file-claims.test.ts",
+   "line": 1830,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5096,
+   "run": "50795688184",
+   "round": 1,
+   "sha": "4343885ac3dfe4ac21a1614e0fc847ea53ec51e5",
+   "file": "test/file-claims.test.ts",
+   "line": 1804,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5104,
+   "run": "50821581670",
+   "round": 1,
+   "sha": "0104677524a44f8b441e7713977b4fc992bf0247",
+   "file": "docs/adr/ADR-049-crc-f5-the-breaker-is-read-where-a-merge-is-pinned.md",
+   "line": 26,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5104,
+   "run": "50823539330",
+   "round": 2,
+   "sha": "3df685402a18221a9bee1a1713846e818e0d28d3",
+   "file": "lib/review-circuit-breaker.ts",
+   "line": 40,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 5104,
+   "run": "50825958999",
+   "round": 3,
+   "sha": "85df303ebf74bc7de8660e8c7169b5dd7638fc03",
+   "file": "test/verify-merge-ref.test.ts",
+   "line": 1246,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5104,
+   "run": "50825958999",
+   "round": 3,
+   "sha": "85df303ebf74bc7de8660e8c7169b5dd7638fc03",
+   "file": "test/verify-merge-ref.test.ts",
+   "line": 1272,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5104,
+   "run": "50825958999",
+   "round": 3,
+   "sha": "85df303ebf74bc7de8660e8c7169b5dd7638fc03",
+   "file": "test/verify-merge-ref.test.ts",
+   "line": 1246,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50831067121",
+   "round": 1,
+   "sha": "1a6f9da88f391f83b8be596727d51ab043357d97",
+   "file": "test/incident-drive.test.ts",
+   "line": 749,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50831067121",
+   "round": 1,
+   "sha": "1a6f9da88f391f83b8be596727d51ab043357d97",
+   "file": "test/incident-drive.test.ts",
+   "line": 805,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50833285232",
+   "round": 2,
+   "sha": "664626bba49e99a366abbfe9ed60a462cbfe1375",
+   "file": "test/incident-drive.test.ts",
+   "line": 806,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50833285232",
+   "round": 2,
+   "sha": "664626bba49e99a366abbfe9ed60a462cbfe1375",
+   "file": "test/incident-drive.test.ts",
+   "line": 805,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50834495121",
+   "round": 3,
+   "sha": "4b73e35dffda9a6d3ce5d83faec02e9a166116b1",
+   "file": "test/incident-drive.test.ts",
+   "line": 797,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50834495121",
+   "round": 3,
+   "sha": "4b73e35dffda9a6d3ce5d83faec02e9a166116b1",
+   "file": "test/incident-drive.test.ts",
+   "line": 822,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50838783570",
+   "round": 4,
+   "sha": "20f60e39b2b24e23645c2d41d92b2af7c48b38a8",
+   "file": "test/incident-drive.test.ts",
+   "line": 822,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5108,
+   "run": "50838783570",
+   "round": 4,
+   "sha": "20f60e39b2b24e23645c2d41d92b2af7c48b38a8",
+   "file": "test/incident-drive.test.ts",
+   "line": 822,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5110,
+   "run": "50838134538",
+   "round": 1,
+   "sha": "493e1cbb52cd228f67e7a0ce7cb5fbc0d41b35d6",
+   "file": "lib/branch-protection.ts",
+   "line": 1140,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5110,
+   "run": "50838134538",
+   "round": 1,
+   "sha": "493e1cbb52cd228f67e7a0ce7cb5fbc0d41b35d6",
+   "file": "lib/branch-protection.ts",
+   "line": 1140,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5117,
+   "run": "50864540807",
+   "round": 1,
+   "sha": "540cf47d556b8ef22ebb245429f75569978d6cbd",
+   "file": "lib/board-hold.ts",
+   "line": 157,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5117,
+   "run": "50864540807",
+   "round": 1,
+   "sha": "540cf47d556b8ef22ebb245429f75569978d6cbd",
+   "file": "lib/board-hold.ts",
+   "line": 157,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5119,
+   "run": "50875210075",
+   "round": 1,
+   "sha": "e7be52e33d89a348f33eee095e951ce9cb929bd2",
+   "file": "test/review-circuit-breaker.test.ts",
+   "line": 3,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5119,
+   "run": "50875210075",
+   "round": 1,
+   "sha": "e7be52e33d89a348f33eee095e951ce9cb929bd2",
+   "file": "test/review-circuit-breaker.test.ts",
+   "line": 234,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5124,
+   "run": "50904109261",
+   "round": 1,
+   "sha": "2fd4e8bc941621d8a30d00e23427f71b1eb86c3d",
+   "file": "scripts/verify-merge-ref.ts",
+   "line": 664,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5124,
+   "run": "51150676598",
+   "round": 6,
+   "sha": "bab646c2f57faa6b1199ec5ebd40da7211b2bf7f",
+   "file": "scripts/verify-merge-ref.ts",
+   "line": 685,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5124,
+   "run": "51150680983",
+   "round": 6,
+   "sha": "bab646c2f57faa6b1199ec5ebd40da7211b2bf7f",
+   "file": "scripts/verify-merge-ref.ts",
+   "line": 685,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5124,
+   "run": "51150680983",
+   "round": 6,
+   "sha": "bab646c2f57faa6b1199ec5ebd40da7211b2bf7f",
+   "file": "scripts/verify-merge-ref.ts",
+   "line": 685,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5124,
+   "run": "51150680983",
+   "round": 6,
+   "sha": "bab646c2f57faa6b1199ec5ebd40da7211b2bf7f",
+   "file": "scripts/verify-merge-ref.ts",
+   "line": 685,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5124,
+   "run": "51169118057",
+   "round": 7,
+   "sha": "f93369cd0787649b0e1d6851533acabd4b9ab99b",
+   "file": "scripts/verify-merge-ref.ts",
+   "line": 690,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5130,
+   "run": "50952036825",
+   "round": 1,
+   "sha": "2692fcbf2b82da5cc7223e888f8b9237742d0c8e",
+   "file": "docs/adr/ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md",
+   "line": 59,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5130,
+   "run": "50952036825",
+   "round": 1,
+   "sha": "2692fcbf2b82da5cc7223e888f8b9237742d0c8e",
+   "file": "docs/adr/ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md",
+   "line": 59,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5131,
+   "run": "50952042831",
+   "round": 1,
+   "sha": "c61759517196ca828876fd571e6a08b006aff37d",
+   "file": "scripts/board-file.ts",
+   "line": 191,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5131,
+   "run": "50953316706",
+   "round": 2,
+   "sha": "68aab5d5da264d45996274af609663d9215ed2f7",
+   "file": "scripts/board-file.ts",
+   "line": 191,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5140,
+   "run": "51097812490",
+   "round": 1,
+   "sha": "fa3fafcb54c2abd8a39bd7de8c60e9896991a1d5",
+   "file": "templates/process/card.md",
+   "line": 16,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5140,
+   "run": "51097812490",
+   "round": 1,
+   "sha": "fa3fafcb54c2abd8a39bd7de8c60e9896991a1d5",
+   "file": "templates/process/card.md",
+   "line": 16,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5140,
+   "run": "51097812490",
+   "round": 1,
+   "sha": "fa3fafcb54c2abd8a39bd7de8c60e9896991a1d5",
+   "file": ".claude/rules/harness-managed.md",
+   "line": 44,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5140,
+   "run": "51097812490",
+   "round": 1,
+   "sha": "fa3fafcb54c2abd8a39bd7de8c60e9896991a1d5",
+   "file": "templates/process/card.md",
+   "line": 16,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5140,
+   "run": "51097812490",
+   "round": 1,
+   "sha": "fa3fafcb54c2abd8a39bd7de8c60e9896991a1d5",
+   "file": ".claude/rules/harness-managed.md",
+   "line": 44,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5140,
+   "run": "51102954928",
+   "round": 2,
+   "sha": "7fd5e107d79ea20928158b70165b042f71d2fee8",
+   "file": ".claude/rules/harness-managed.md",
+   "line": 44,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5141,
+   "run": "51099314788",
+   "round": 1,
+   "sha": "2cbffc1dc651219878db149ae6945efa557a90c4",
+   "file": "scripts/board-init.ts",
+   "line": 335,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5141,
+   "run": "51101490446",
+   "round": 2,
+   "sha": "2e94cd35af6c5e9d6bc1fcad83dafd6bc87aa2ae",
+   "file": "lib/scaffold/setup-steps.ts",
+   "line": 970,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    false
+   ]
+  },
+  {
+   "pr": 5155,
+   "run": "51138528749",
+   "round": 1,
+   "sha": "b6f17f375b5d4138657781d8a26e69ef0d14d98e",
+   "file": "test/published-comments-no-fleet.test.ts",
+   "line": 19,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5157,
+   "run": "51146051494",
+   "round": 2,
+   "sha": "38bc01de86f767b0a658531bf6f4fe285a77ea76",
+   "file": "docs/adr/ADR-046-a-run-proof-is-a-streak-of-pull-requests-that-showed-the-artefact.md",
+   "line": 26,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    false,
+    false,
+    false
+   ]
+  },
+  {
+   "pr": 5158,
+   "run": "51152916440",
+   "round": 1,
+   "sha": "0478a4cc54b7c3f2e5f4c200ea97229ef7bf2852",
+   "file": "lib/finding-arbiter.ts",
+   "line": 431,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5161,
+   "run": "51159819474",
+   "round": 1,
+   "sha": "ed48cb8c1aae25014fe43ebbe80690482db98f15",
+   "file": "lib/issue-create-override.ts",
+   "line": 328,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5161,
+   "run": "51159819474",
+   "round": 1,
+   "sha": "ed48cb8c1aae25014fe43ebbe80690482db98f15",
+   "file": "lib/issue-create-override.ts",
+   "line": 331,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5161,
+   "run": "51165547376",
+   "round": 3,
+   "sha": "b7c4a9ed27acfa65451cc0b96b399d5214af6c42",
+   "file": "lib/issue-create-override.ts",
+   "line": 363,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51183386467",
+   "round": 1,
+   "sha": "22d19cd99251fc345a8220b91cc483fc931c9df6",
+   "file": "lib/issue-create-override.ts",
+   "line": 422,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51186288763",
+   "round": 2,
+   "sha": "a2303582da46604934efe7504c228a7b24114b7b",
+   "file": "lib/issue-create-override.ts",
+   "line": 451,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51186288763",
+   "round": 2,
+   "sha": "a2303582da46604934efe7504c228a7b24114b7b",
+   "file": "lib/issue-create-override.ts",
+   "line": 412,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51188824319",
+   "round": 3,
+   "sha": "b9176832886f79f85b42e25a56beaf13195c4f0b",
+   "file": "lib/issue-create-override.ts",
+   "line": 310,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51189076805",
+   "round": 4,
+   "sha": "0eff9587302524fb2d03a5374274fe43bb945936",
+   "file": "lib/issue-create-override.ts",
+   "line": 310,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51189076805",
+   "round": 4,
+   "sha": "0eff9587302524fb2d03a5374274fe43bb945936",
+   "file": "lib/issue-create-override.ts",
+   "line": 310,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51189076805",
+   "round": 4,
+   "sha": "0eff9587302524fb2d03a5374274fe43bb945936",
+   "file": "lib/issue-create-override.ts",
+   "line": 447,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51189076805",
+   "round": 4,
+   "sha": "0eff9587302524fb2d03a5374274fe43bb945936",
+   "file": "lib/issue-create-override.ts",
+   "line": 310,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51189076805",
+   "round": 4,
+   "sha": "0eff9587302524fb2d03a5374274fe43bb945936",
+   "file": "lib/issue-create-override.ts",
+   "line": 310,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51195209081",
+   "round": 5,
+   "sha": "7f84d8c00a9d7ff34e4cd166f3b6e547709029f9",
+   "file": "lib/issue-create-override.ts",
+   "line": 463,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5169,
+   "run": "51195209081",
+   "round": 5,
+   "sha": "7f84d8c00a9d7ff34e4cd166f3b6e547709029f9",
+   "file": "lib/issue-create-override.ts",
+   "line": 462,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5171,
+   "run": "51194639697",
+   "round": 1,
+   "sha": "28d0ebb18c81efe5441e4b3519bc4ebeb2ce583e",
+   "file": "lib/run-recorder.ts",
+   "line": 179,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5171,
+   "run": "51197141033",
+   "round": 2,
+   "sha": "5db46a66e53bc87622db418dfde8262a1b200d1e",
+   "file": "lib/run-recorder.ts",
+   "line": 210,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5171,
+   "run": "51198716491",
+   "round": 3,
+   "sha": "8f38d6e9e254ef1e18a0361ce141a34320bb4a13",
+   "file": "lib/run-recorder.ts",
+   "line": 185,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5175,
+   "run": "51203451864",
+   "round": 1,
+   "sha": "b44ae0a33a21702008866711128b1b33cc2715a6",
+   "file": "lib/issue-create-override.ts",
+   "line": 547,
+   "severity": "high",
+   "existenceClaim": true,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 5184,
+   "run": "51220185479",
+   "round": 1,
+   "sha": "fcf7e5df580cfa185ce0c409ae2929b19f75405a",
+   "file": "lib/approval-floor.ts",
+   "line": 196,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5184,
+   "run": "51220185479",
+   "round": 1,
+   "sha": "fcf7e5df580cfa185ce0c409ae2929b19f75405a",
+   "file": "lib/scaffold/setup-steps.ts",
+   "line": 995,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5186,
+   "run": "51227774479",
+   "round": 1,
+   "sha": "043098c8aeed3533bff7634e1519aa0ed23bdb53",
+   "file": "lib/follow-up-reading.ts",
+   "line": 110,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5186,
+   "run": "51227774479",
+   "round": 1,
+   "sha": "043098c8aeed3533bff7634e1519aa0ed23bdb53",
+   "file": "lib/follow-up-reading.ts",
+   "line": 107,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5186,
+   "run": "51228753553",
+   "round": 2,
+   "sha": "ffa5a1e900d0e17d5c90bc6f64693b765be08729",
+   "file": "lib/follow-up-reading.ts",
+   "line": 107,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    false,
+    true
+   ]
+  },
+  {
+   "pr": 5194,
+   "run": "51241060729",
+   "round": 1,
+   "sha": "81159f137403ddbc6cc7219503c2ab95240e100a",
+   "file": "lib/scaffold/steps.ts",
+   "line": 6506,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5194,
+   "run": "51243246635",
+   "round": 3,
+   "sha": "8b5e098b1e97ca41bfce9ebc3aeea2f465232462",
+   "file": "lib/scaffold/steps.ts",
+   "line": 6553,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5194,
+   "run": "51249375238",
+   "round": 4,
+   "sha": "548acdc9ba57639a8f6d64488d0df2f1b4f5d41f",
+   "file": "lib/scaffold/steps.ts",
+   "line": 6546,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5194,
+   "run": "51249375238",
+   "round": 4,
+   "sha": "548acdc9ba57639a8f6d64488d0df2f1b4f5d41f",
+   "file": "lib/scaffold/steps.ts",
+   "line": 6546,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5194,
+   "run": "51251703659",
+   "round": 5,
+   "sha": "8fc89faa36f8d91031797d46a8f22b26a13ff29a",
+   "file": "lib/scaffold/steps.ts",
+   "line": 6520,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5197,
+   "run": "51254603210",
+   "round": 5,
+   "sha": "c4a9393633c0e41dbb89668bc09efb38b749a501",
+   "file": "hooks/lib/utils.ts",
+   "line": 2549,
+   "severity": "high",
+   "existenceClaim": false,
+   "votes": [
+    true,
+    true,
+    true
+   ]
+  },
+  {
+   "pr": 5197,
+   "run": "51254603210",
+   "round": 5,
+   "sha": "c4a9393633c0e41dbb89668bc09efb38b749a501",
+   "file": "hooks/lib/utils.ts",
+   "line": 2549,
    "severity": "high",
    "existenceClaim": false,
    "votes": [
