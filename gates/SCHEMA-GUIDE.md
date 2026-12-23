@@ -110,7 +110,7 @@ Paths must be relative to projectRoot (not `~/`). The gate resolves: `join(proje
 
 ### governingSpec format
 ```json
-{ "path": "/Users/jhorn/.claude/PAI/specs/CI-ENFORCEMENT-SPEC.md",
+{ "path": "<home>/.claude/PAI/specs/CI-ENFORCEMENT-SPEC.md",
   "detectedFrom": "ship-workflow-discovery" }
 ```
 Path must be absolute (starts with `/`) or relative to projectRoot. `~` is NOT expanded.
