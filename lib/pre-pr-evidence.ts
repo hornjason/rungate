@@ -48,7 +48,7 @@ export interface PrePrEvidenceInput {
   readonly changedPaths: readonly string[];
   readonly author: PullRequestAuthor | null;
   /**
-   * `testCommandDecision(checkout).command`, or `null` when it could not be
+   * `committedTestCommandDecision(base branch's files).command` (#5189), or `null` when it could not be
    * read. The caller reports that as UNMEASURED with its own error; the CRC-A1
    * rule is then not read, and the rules that do not need it still are.
    */

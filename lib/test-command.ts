@@ -191,7 +191,17 @@ export function committedTestCommandDecision(files: CommittedFiles): CommittedTe
       },
     };
   }
-  return { status: "decided", decision: manifestTestCommand(files.show("package.json")) };
+  const manifest = files.show("package.json");
+  if (manifest !== null) {
+    // The directory form shrugs at a manifest that does not parse. Here a manifest that is there and
+    // unreadable is an unread rung, not an absent one: taking the default would be a guess (#5189).
+    try {
+      JSON.parse(manifest);
+    } catch (e) {
+      return { status: "unreadable", why: `package.json does not parse (${(e as Error).message})` };
+    }
+  }
+  return { status: "decided", decision: manifestTestCommand(manifest) };
 }
 
 /**

@@ -725,7 +725,7 @@ async function main(): Promise<void> {
     criteria = read;
   }
 
-  // ADR-033 decisions 1 to 3 (#3193, #3129): the body shows the checkout's
+  // ADR-033 decisions 1 to 3 (#3193, #3129): the body shows the base branch's
   // test command with its output, and a `Pre-PR review` section. The test
   // output is annotated only (decision 2); the missing review section refuses
   // (ADR-053). A config that cannot be read is reported UNMEASURED by name, not

@@ -2460,6 +2460,14 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(crcA1(r.out)[0]).toContain("`bun test`");
   });
 
+  test("#5189: a base package.json that does not parse is a CRC-A1 UNMEASURED warning, not the default `bun test`", () => {
+    const r = withBase(shows("bun test"), treeWith(null, "{ not json"), headWithCmd("true"));
+    expect(r.code, r.err).toBe(0);
+    expect(crcA1(r.out), r.out).toHaveLength(1);
+    expect(crcA1(r.out)[0]).toContain("UNMEASURED");
+    expect(crcA1(r.out)[0]).toContain("package.json");
+  });
+
   test("#5189: a base config that does not parse is a CRC-A1 UNMEASURED warning naming it; the checkout's command is not read", () => {
     const r = withBase(shows("true"), treeWith("{ not json"), headWithCmd("true"));
     expect(r.code, r.err).toBe(0);
