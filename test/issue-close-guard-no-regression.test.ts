@@ -178,6 +178,9 @@ describe("#5191: an echo whose output reaches no shell", () => {
     `printf -v X 'g%s issue clo%s 5' h se | wc; $X`,
     `echo x | wc -l; { . ./f; }`,
     `echo x | wc -l; builtin source ./e.sh`,
+    `echo "$files" | wc -l; (eval "gh issue close 5191")`,
+    `echo x | wc -l; (. ./f)`,
+    `echo x | wc -l; x=$(source ./f)`,
     `echo "$(bash /tmp/x.sh)" | wc -l`,
     "echo \"`bash /tmp/x.sh`\" | wc -l",
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
