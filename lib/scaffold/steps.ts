@@ -4946,6 +4946,8 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     reviewPin.version,
     undefined,
     reviewDepth,
+    // #5151. board.pipelineAccount, as the config holds it: the account the land route trusts an Ops comment from.
+    (harness as { board?: { pipelineAccount?: unknown } } | null | undefined)?.board?.pipelineAccount,
   )}`;
 
   // #1488. The second AI-review workflow: `workflow_run: completed`, which is
@@ -6494,16 +6496,85 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
 }
 
 /**
+ * What git lists as a `.js` file in the tree (tracked, untracked or ignored; dependencies under node_modules are left out: they follow their own package.json):
+ * `{ files }` on a read, `{ unreadable }` with the reason when git could not list it.
+ */
+function listJsFiles(projectPath: string, glob = "*.js"): { files: string[] } | { unreadable: string } {
+  // Under a git hook GIT_DIR and friends are set and would point git at the wrong repository.
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  let r: ReturnType<typeof Bun.spawnSync>;
+  try {
+    r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "-z", "--", glob, ":(exclude,glob)**/node_modules/**"], { timeout: 10_000, env });
+  } catch (e) {
+    return { unreadable: (e as Error).message };
+  }
+  if (r.exitCode !== 0) {
+    const why = (r.stderr?.toString() ?? "").trim().split("\n")[0] || (r.exitCode === null ? "git did not finish in 10 s" : `git exited ${r.exitCode}`);
+    return { unreadable: why };
+  }
+  // A file the index lists counts whether or not it is on disk: sparse-checkout and skip-worktree leave a tracked file off the disk, and it loads as CommonJS once it is back.
+  return { files: (r.stdout?.toString() ?? "").split("\0").filter(Boolean) };
+}
+
+const ES_MODULE_FORMS = new Set(["es6", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022", "es2023", "es2024", "esnext", "preserve"]);
+
+/**
+ * #5188: a code repository with no `.js` file yet may still emit some at its first build.
+ * `undefined` only when all of these hold (Decisions round 4, #5188): package.json's `scripts` is
+ * absent or holds no key but `test` (any other script could build, and its output form is not read);
+ * git lists no tsconfig*.json but the root tsconfig.json (a second config is how a build emits another
+ * form); and the root tsconfig.json is absent, or parses as JSON, has no `extends`, and either sets
+ * `compilerOptions.module` to a form in ES_MODULE_FORMS or sets `noEmit: true`. Otherwise the reason it is unknown.
+ */
+function emitsCommonJs(projectPath: string, pkg: Record<string, unknown>): string | undefined {
+  const scripts = pkg.scripts;
+  if (scripts !== undefined) {
+    if (typeof scripts !== "object" || scripts === null || Array.isArray(scripts)) return 'package.json "scripts" is not an object';
+    const other = Object.keys(scripts).filter((k) => k !== "test");
+    if (other.length > 0) return `package.json has a "${other[0]}" script and its output form is not read`;
+  }
+  const configs = listJsFiles(projectPath, "*tsconfig*.json");
+  if ("unreadable" in configs) return `git could not list the tsconfig files (${configs.unreadable})`;
+  const second = configs.files.find((f) => f !== "tsconfig.json");
+  if (second !== undefined) return `${second} is a second TypeScript config and a build could emit through it`;
+  const tsconfigPath = join(projectPath, "tsconfig.json");
+  let present = true;
+  try { lstatSync(tsconfigPath); } catch { present = false; }
+  if (!present) return undefined;
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(tsconfigPath, "utf-8"));
+  } catch (e) {
+    return `tsconfig.json could not be read as JSON (${(e as Error).message})`;
+  }
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return "tsconfig.json is not a JSON object";
+  const c = config as Record<string, unknown>;
+  if (c.extends !== undefined) return 'tsconfig.json has "extends", so its module form is not read here';
+  const options = typeof c.compilerOptions === "object" && c.compilerOptions !== null ? (c.compilerOptions as Record<string, unknown>) : {};
+  const form = typeof options.module === "string" ? options.module.toLowerCase() : undefined;
+  if (form !== undefined && ES_MODULE_FORMS.has(form)) return undefined;
+  if (options.noEmit === true) return undefined;
+  return form === undefined ? 'tsconfig.json sets no "module" form' : `tsconfig.json sets "module": "${options.module}"`;
+}
+
+/**
  * #5105: the generated suite's PKG-2 needs `"type": "module"`. A workflow repository is
  * fresh (nothing in it is CommonJS yet), so the scaffold adds the field when `package.json`
- * has none, and never changes one that is there. It is not done for a code repository: adding
- * it there would turn an existing CommonJS project's `.js` files into modules.
+ * has none, and never changes one that is there.
+ * #5188: a code repository gets the same field only when nothing in the tree would change
+ * meaning, which is when git lists no `.js` file (`guardJs`): the field decides how a `.js`
+ * file loads and no other (`.mjs`, `.cjs` and `.ts` load as they did). With a `.js` file there,
+ * or when git cannot list the tree, nothing is written and an OWED line names PKG-2, the field
+ * and the reason, so the hand step is read at scaffold time and not found at the first push.
  * A symbolic link, an unreadable file or a non-object is reported and left alone.
  */
-export function ensureModuleType(projectPath: string, actions: string[]): void {
+export function ensureModuleType(projectPath: string, actions: string[], opts: { guardJs?: boolean } = {}): void {
   const pkgPath = join(projectPath, "package.json");
-  if (!existsSync(pkgPath)) return;
-  if (lstatSync(pkgPath).isSymbolicLink()) {
+  // lstat, not existsSync: a dangling symbolic link must reach the refusal below.
+  let pkgStat: ReturnType<typeof lstatSync>;
+  try { pkgStat = lstatSync(pkgPath); } catch { return; }
+  if (pkgStat.isSymbolicLink()) {
     actions.push('REFUSED: package.json "type" (a symbolic link; the scaffold does not write through one)');
     return;
   }
@@ -6518,6 +6589,23 @@ export function ensureModuleType(projectPath: string, actions: string[]): void {
     return;
   }
   if (pkg.type !== undefined) return;
+  if (opts.guardJs) {
+    const listed = listJsFiles(projectPath);
+    if ("unreadable" in listed) {
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — git could not list the tree (${listed.unreadable}), so whether a .js file would change meaning is unknown and nothing was written; add "type": "module" by hand if the tree has no CommonJS .js file`);
+      return;
+    }
+    if (listed.files.length > 0) {
+      const shown = listed.files.slice(0, 3).join(", ") + (listed.files.length > 3 ? `, and ${listed.files.length - 3} more` : "");
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
+      return;
+    }
+    const emits = emitsCommonJs(projectPath, pkg);
+    if (emits) {
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${emits}, so a build could emit CommonJS .js files that "type": "module" would break and nothing was written; add "type": "module" by hand once the build emits modules`);
+      return;
+    }
+  }
   pkg.type = "module";
   const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
   const body = JSON.stringify(pkg, null, indent) + "\n";

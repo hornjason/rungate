@@ -1,7 +1,8 @@
 /**
  * A fresh scaffold must pass its own PKG-2 check (#3816, SC-73). This file covers
- * the `scripts.test` field only: PKG-2 also needs `"type": "module"`, which the scaffold
- * does not write yet (a follow-up on SC-73), so a package.json without it still fails there.
+ * the `scripts.test` field, and (#5188) the `"type": "module"` field of a fresh code
+ * repository, which the scaffold writes when git lists no `.js` file and otherwise
+ * reports as OWED (a workflow repository's field is covered by scaffold-workflow-type.test.ts).
  *
  * hornjason/fleetglass had `devDependencies.rungate` already, so
  * `addPaiHarnessDevDep` took its SKIP path and returned before it reached the
@@ -10,11 +11,15 @@
  * `pkg.scripts?.test`. The scaffold now writes `scripts.test` itself, on every
  * path, when it is missing — and never overwrites one that is there.
  */
-import { afterEach, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { spawnSync } from "child_process";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
+
+// Each test spawns the scaffold (spawnSync timeout 45 s); the test budget must outlive it (#550, #4901).
+setDefaultTimeout(120_000);
 
 const roots: string[] = [];
 afterEach(() => {
@@ -303,5 +308,205 @@ describe("a fresh scaffold writes a card template its own filing gate admits (#5
     expect((await verdict(root, fill(noExemption), claims)).refusal).toBe("COMMENT_INSTEAD");
     const noHeading = bodyOf(template).replace(/^## How we will know$/m, "");
     expect((await verdict(root, fill(noHeading), claims)).refusal).toBe("MALFORMED");
+  });
+});
+
+// #5188 / SC-73: a fresh code repository reaches PKG-2 with "type": "module" already there,
+// unless a `.js` file would change meaning, in which case the scaffold says so (OWED) and writes nothing.
+describe("a fresh code repository's package type (#5188, SC-73)", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const scaffoldScript = join(ROOT, "scripts/scaffold-project.ts");
+  // Under a git hook GIT_DIR and friends are set; without this the temp repo's git would act on the real one.
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+
+  function fresh(pkg: Record<string, unknown>, files: Record<string, string> = {}, track: string[] = []): string {
+    const root = repoWith(JSON.stringify({ name: "fresh-code", version: "1.0.0", ...pkg }, null, 2));
+    const git = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, encoding: "utf-8" });
+    git("init", "-q");
+    for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(root, name)), { recursive: true }); writeFileSync(join(root, name), text); }
+    if (track.length) git("add", ...track);
+    return root;
+  }
+  const scaffold = (root: string, extraEnv: Record<string, string> = {}) => {
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env: { ...env, ...extraEnv } });
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    return `${r.stdout}\n${r.stderr}`;
+  };
+  const owedPkg2 = (out: string) => out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+
+  test("no .js file: the field is added and the scaffolded conformity suite passes PKG-2 unedited", () => {
+    const root = fresh({ private: true, devDependencies: { rungate: "^7.7.73" } });
+    const out = scaffold(root);
+    expect(read(root).type).toBe("module");
+    expect(out).toContain('UPDATED: package.json ("type": "module")');
+    expect(owedPkg2(out)).toEqual([]);
+
+    // A first push has a commit behind it: the suite reads git dates. It imports `rungate/…`; this one links the checkout under test.
+    const git = (...args: string[]) =>
+      spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, encoding: "utf-8" });
+    git("add", "-A");
+    git("commit", "-q", "-m", "init");
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    // The run reached the check the defect lived in, and did not skip it.
+    expect(xml).toContain("PKG-2: required fields present");
+    expect(xml).not.toMatch(/name="\S[^"]*PKG-2: required fields present[^"]*"[^>]*>\s*<skipped/);
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+  }, 180_000);
+
+  test("a tracked .js file: package.json is byte-identical and the OWED line names PKG-2 and that file", () => {
+    const root = fresh({ scripts: { test: "bun test" }, devDependencies: { rungate: "^7.7.73" } }, { "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
+    const before = readFileSync(join(root, "package.json"), "utf-8");
+    const out = scaffold(root);
+    expect(read(root).type).toBeUndefined();
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(before);
+    const owed = owedPkg2(out);
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain('"type"');
+    expect(owed[0]).toContain("legacy.js");
+  }, 60_000);
+
+  test("an untracked .js file counts too, and so does an ignored one, but not one under node_modules", () => {
+    const untracked = fresh({}, { "a.js": "1;\n" });
+    expect(owedPkg2(scaffold(untracked)).join("\n")).toContain("a.js");
+    expect(read(untracked).type).toBeUndefined();
+
+    const ignored = fresh({}, { ".gitignore": "dist/\n", "dist/cli.js": "module.exports = 1;\n" }, [".gitignore"]);
+    expect(owedPkg2(scaffold(ignored)).join("\n")).toContain("dist/cli.js");
+    expect(read(ignored).type).toBeUndefined();
+
+    const deps = fresh({}, { ".gitignore": "node_modules/\n", "node_modules/x/i.js": "module.exports = 1;\n" }, [".gitignore"]);
+    scaffold(deps);
+    expect(read(deps).type).toBe("module");
+  }, 120_000);
+
+  test("git cannot list the tree: nothing is written and the OWED line says why", () => {
+    const root = repoWith(JSON.stringify({ name: "no-git", version: "1.0.0" }));
+    // `git init` is not run, so the tree is not a repository (this holds while tmpdir() is outside any repository).
+    const out = scaffold(root);
+    expect(read(root).type).toBeUndefined();
+    const owed = owedPkg2(out);
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("git could not list the tree");
+  }, 60_000);
+
+  test('an existing "type": "commonjs" is left as it is, with no OWED line for it', () => {
+    const root = fresh({ type: "commonjs" });
+    const out = scaffold(root);
+    expect(read(root).type).toBe("commonjs");
+    expect(owedPkg2(out)).toEqual([]);
+  }, 60_000);
+});
+
+describe("the .js listing of a fresh code repository reads the tree, not the caller's git environment (#5188)", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const scaffoldScript = join(ROOT, "scripts/scaffold-project.ts");
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  const git = (cwd: string, ...args: string[]) =>
+    spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, env, encoding: "utf-8" });
+  const run = (root: string, extra: Record<string, string> = {}) => {
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env: { ...env, ...extra } });
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    return `${r.stdout}\n${r.stderr}`;
+  };
+
+  test("a GIT_DIR in the caller's environment (a git hook) does not stand in for the tree's own repository", () => {
+    const root = repoWith(JSON.stringify({ name: "hooked", version: "1.0.0" }));
+    git(root, "init", "-q");
+    writeFileSync(join(root, "a.js"), "1;\n");
+    // Left in, GIT_DIR pointing nowhere makes git fail; the step must drop it and still name a.js, not "could not list".
+    const out = run(root, { GIT_DIR: join(root, "no-such-git-dir") });
+    expect(read(root).type).toBeUndefined();
+    const owed = out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("a.js");
+    expect(owed[0]).not.toContain("could not list");
+  }, 60_000);
+
+  test("a .js file the index lists but the tree lacks (staged then deleted, skip-worktree) still blocks the field", () => {
+    const root = repoWith(JSON.stringify({ name: "gone", version: "1.0.0" }));
+    git(root, "init", "-q");
+    writeFileSync(join(root, "old.js"), "1;\n");
+    git(root, "add", "old.js");
+    rmSync(join(root, "old.js"));
+    const out = run(root);
+    expect(read(root).type).toBeUndefined();
+    expect(out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l)).join("\n")).toContain("old.js");
+  }, 60_000);
+
+  test("a dangling package.json symbolic link reaches the refusal and is reported", () => {
+    const root = repoWith(JSON.stringify({ name: "dangling", version: "1.0.0" }));
+    git(root, "init", "-q");
+    rmSync(join(root, "package.json"));
+    symlinkSync(join(root, "no-such-target.json"), join(root, "package.json"));
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
+    expect(`${r.stdout}\n${r.stderr}`).toContain('REFUSED: package.json "type"');
+  }, 60_000);
+
+  describe("a build that may emit CommonJS keeps the field unwritten", () => {
+    const owed = (out: string) => out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+    const withTsconfig = (config: string, pkg: Record<string, unknown> = {}) => {
+      const root = repoWith(JSON.stringify({ name: "ts-repo", version: "1.0.0", ...pkg }));
+      git(root, "init", "-q");
+      writeFileSync(join(root, "tsconfig.json"), config);
+      return root;
+    };
+
+    test("module commonjs with an outDir and no .js file yet reads OWED and leaves package.json alone", () => {
+      const root = withTsconfig(JSON.stringify({ compilerOptions: { module: "commonjs", outDir: "dist" } }));
+      const o = owed(run(root));
+      expect(read(root).type).toBeUndefined();
+      expect(o.length).toBe(1);
+      expect(o[0]).toContain("commonjs");
+    }, 60_000);
+
+    test("no module form, an extends, an unparsable tsconfig, or any script but test all read OWED", () => {
+      for (const root of [
+        withTsconfig(JSON.stringify({ compilerOptions: { outDir: "dist" } })),
+        withTsconfig(JSON.stringify({ extends: "./base.json", compilerOptions: { module: "esnext" } })),
+        withTsconfig('{ // comment\n "compilerOptions": { "module": "esnext" } }'),
+        withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }), { scripts: { build: "tsc" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext", noEmit: true } }), { scripts: { build: "bun build src/a.ts --format cjs --outdir dist" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }), { scripts: { build: "tsc -p tsconfig.build.json" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }), { scripts: { compile: "tsc" } }),
+        withTsconfig(JSON.stringify({ compilerOptions: { module: "NodeNext" } })),
+      ]) {
+        expect(owed(run(root)).length).toBe(1);
+        expect(read(root).type).toBeUndefined();
+      }
+    }, 240_000);
+
+    test("a second tsconfig (tsconfig.cjs.json beside an ES-module root) reads OWED", () => {
+      const root = withTsconfig(JSON.stringify({ compilerOptions: { module: "esnext" } }));
+      writeFileSync(join(root, "tsconfig.cjs.json"), JSON.stringify({ compilerOptions: { module: "commonjs" } }));
+      const o = owed(run(root));
+      expect(o.length).toBe(1);
+      expect(o[0]).toContain("tsconfig.cjs.json");
+      expect(read(root).type).toBeUndefined();
+    }, 60_000);
+
+    test("an ES-module form with only a test script, or noEmit, is written; so is the scaffold's own tsconfig", () => {
+      const es = withTsconfig(JSON.stringify({ compilerOptions: { module: "ES2022", outDir: "dist" } }), { scripts: { test: "bun test" } });
+      run(es);
+      expect(read(es).type).toBe("module");
+      const noEmit = withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }));
+      run(noEmit);
+      expect(read(noEmit).type).toBe("module");
+      const own = repoWith(JSON.stringify({ name: "own", version: "1.0.0" }));
+      git(own, "init", "-q");
+      mkdirSync(join(own, "src"), { recursive: true });
+      writeFileSync(join(own, "src", "a.ts"), "export const a = 1;\n");
+      run(own);
+      expect(existsSync(join(own, "tsconfig.json"))).toBe(true);
+      expect(read(own).type).toBe("module");
+    }, 180_000);
   });
 });

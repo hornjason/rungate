@@ -48,26 +48,27 @@ function consumer(name: string, moves: readonly PinMove[] | null, over: Partial<
 }
 
 function input(over: Partial<ReachInput> = {}): ReachInput {
-  return { since: SINCE, until: UNTIL, releases: REL, consumers: [], ...over };
+  // The lane's login is a fixture here: the library has none built in (#5151).
+  return { since: SINCE, until: UNTIL, releases: REL, consumers: [], laneLogin: "lane-bot", ...over };
 }
 
 /** Today's shape, from #4157's measurement: every pin move a lane pull request with no label. */
 const TODAY: ReachInput = input({
   consumers: [
-    consumer(FG, [mv(232, "0.8.61-rc.0", "rungate-bot", [], [204]), mv(267, "0.8.61", "rungate-bot")]),
+    consumer(FG, [mv(232, "0.8.61-rc.0", "lane-bot", [], [204]), mv(267, "0.8.61", "lane-bot")]),
     consumer(ASA, [
-      mv(2788, "0.8.57", "rungate-bot", [], [2787]),
-      mv(2801, "0.8.58", "rungate-bot"),
-      mv(2807, "0.8.59", "rungate-bot"),
-      mv(2844, "0.8.61", "rungate-bot"),
+      mv(2788, "0.8.57", "lane-bot", [], [2787]),
+      mv(2801, "0.8.58", "lane-bot"),
+      mv(2807, "0.8.59", "lane-bot"),
+      mv(2844, "0.8.61", "lane-bot"),
     ]),
   ],
 });
 
 const UPGRADED: ReachInput = input({
   consumers: [
-    consumer(FG, [mv(300, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(301, "0.8.61", "rungate-bot", ["rungate-upgrade"])]),
-    consumer(ASA, [mv(900, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(901, "0.8.61", "rungate-bot", ["rungate-upgrade"])]),
+    consumer(FG, [mv(300, "0.8.60", "lane-bot", ["rungate-upgrade"]), mv(301, "0.8.61", "lane-bot", ["rungate-upgrade"])]),
+    consumer(ASA, [mv(900, "0.8.60", "lane-bot", ["rungate-upgrade"]), mv(901, "0.8.61", "lane-bot", ["rungate-upgrade"])]),
   ],
 });
 
@@ -95,7 +96,7 @@ describe("the reading over planted pages", () => {
   test("an issue named by a HAND pin-moving pull request is SHORT even when every owed row is UPGRADE", () => {
     const withIssue = input({
       consumers: [
-        consumer(FG, [mv(299, "0.8.59", "someone", [], [555]), mv(300, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(301, "0.8.61", "rungate-bot", ["rungate-upgrade"])]),
+        consumer(FG, [mv(299, "0.8.59", "someone", [], [555]), mv(300, "0.8.60", "lane-bot", ["rungate-upgrade"]), mv(301, "0.8.61", "lane-bot", ["rungate-upgrade"])]),
         UPGRADED.consumers[1]!,
       ],
     });
@@ -107,7 +108,7 @@ describe("the reading over planted pages", () => {
   test("an issue quoted by an UPGRADE or RENOVATE pull request is not a bump filed by hand", () => {
     const quoted = input({
       consumers: [
-        consumer(FG, [mv(300, "0.8.60", "renovate[bot]", [], [3791]), mv(301, "0.8.61", "rungate-bot", ["rungate-upgrade"], [4001])]),
+        consumer(FG, [mv(300, "0.8.60", "renovate[bot]", [], [3791]), mv(301, "0.8.61", "lane-bot", ["rungate-upgrade"], [4001])]),
       ],
     });
     const r = readUpgradeReach(quoted);
@@ -122,7 +123,7 @@ describe("the reading over planted pages", () => {
       { version: "0.8.60", publishedAt: "2026-12-05T10:00:00Z" },
       { version: "0.8.61", publishedAt: "2026-12-08T10:00:00Z" },
     ];
-    const moves = [mv(300, "0.8.59", "someone"), mv(301, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(302, "0.8.61", "rungate-bot", ["rungate-upgrade"])];
+    const moves = [mv(300, "0.8.59", "someone"), mv(301, "0.8.60", "lane-bot", ["rungate-upgrade"]), mv(302, "0.8.61", "lane-bot", ["rungate-upgrade"])];
     const r = readUpgradeReach(input({ releases: rel, consumers: [consumer(FG, moves)] }));
     expect(r.rows.map((x) => [x.version, x.owed])).toEqual([["0.8.59", true], ["0.8.60", true], ["0.8.61", false]]);
     expect(r.reading).toBe("SHORT");
@@ -136,16 +137,16 @@ describe("the reading over planted pages", () => {
 
   test("RENOVATE is reported apart and does not count as through the upgrade command", () => {
     const r = readUpgradeReach(
-      input({ consumers: [consumer(FG, [mv(1, "0.8.60", "renovate[bot]"), mv(2, "0.8.61", "rungate-bot", ["rungate-upgrade"])])] }),
+      input({ consumers: [consumer(FG, [mv(1, "0.8.60", "renovate[bot]"), mv(2, "0.8.61", "lane-bot", ["rungate-upgrade"])])] }),
     );
     expect(r.rows.map((x) => x.value)).toEqual(["RENOVATE", "UPGRADE"]);
     expect(r.reading).toBe("SHORT");
   });
 
   test("two pull requests to one version read the earliest, whatever order they arrive in", () => {
-    const early = { ...mv(10, "0.8.61", "rungate-bot", ["rungate-upgrade"]), mergedAt: "2026-12-08T10:00:00Z" };
+    const early = { ...mv(10, "0.8.61", "lane-bot", ["rungate-upgrade"]), mergedAt: "2026-12-08T10:00:00Z" };
     const late = { ...mv(11, "0.8.61", "someone"), mergedAt: "2026-12-09T10:00:00Z" };
-    const prior = mv(9, "0.8.60", "rungate-bot", ["rungate-upgrade"]);
+    const prior = mv(9, "0.8.60", "lane-bot", ["rungate-upgrade"]);
     for (const moves of [[prior, early, late], [late, early, prior]]) {
       const r = readUpgradeReach(input({ consumers: [consumer(FG, moves)] }));
       expect(r.rows.find((x) => x.version === "0.8.61")).toMatchObject({ value: "UPGRADE", pr: 10 });
@@ -153,13 +154,13 @@ describe("the reading over planted pages", () => {
   });
 
   test("a pin still below a release reads NOT_REACHED, never UPGRADE", () => {
-    const r = readUpgradeReach(input({ consumers: [consumer(FG, [mv(1, "0.8.60", "rungate-bot", ["rungate-upgrade"])])] }));
+    const r = readUpgradeReach(input({ consumers: [consumer(FG, [mv(1, "0.8.60", "lane-bot", ["rungate-upgrade"])])] }));
     expect(r.rows.map((x) => x.value)).toEqual(["UPGRADE", "NOT_REACHED"]);
     expect(r.reading).toBe("SHORT");
   });
 
   test("a consumer on next reads the candidate too, and the verdict reads its first two", () => {
-    const moves = [mv(1, "0.8.60", "rungate-bot", ["rungate-upgrade"]), mv(2, "0.8.61-rc.0", "rungate-bot", ["rungate-upgrade"])];
+    const moves = [mv(1, "0.8.60", "lane-bot", ["rungate-upgrade"]), mv(2, "0.8.61-rc.0", "lane-bot", ["rungate-upgrade"])];
     const r = readUpgradeReach(input({ consumers: [consumer(FG, moves, { channel: "next" })] }));
     expect(r.rows.map((x) => [x.version, x.owed])).toEqual([["0.8.60", true], ["0.8.61-rc.0", true], ["0.8.61", false]]);
     expect(r.reading).toBe("MET");
@@ -204,6 +205,20 @@ describe("UNMEASURED is never MET", () => {
 
   test("no consumer named", () => {
     expect(readUpgradeReach(input()).reading).toBe("UNMEASURED");
+  });
+
+  test("#5151: no lane login is UNMEASURED naming board.pipelineAccount, never a built-in account", () => {
+    // The same pull requests read MET with the lane set, so only the missing login moves the reading.
+    expect(readUpgradeReach(UPGRADED).reading).toBe("MET");
+    for (const laneLogin of [undefined, "", "   "]) {
+      const r = readUpgradeReach({ ...UPGRADED, laneLogin });
+      expect(r.reading).toBe("UNMEASURED");
+      expect(r.reason).toContain("board.pipelineAccount");
+    }
+  });
+
+  test("#5151: a lane login that is not the one that opened the pull requests reads none of them as the lane's", () => {
+    expect(readUpgradeReach({ ...UPGRADED, laneLogin: "someone-else" }).reading).not.toBe("MET");
   });
 });
 
@@ -311,8 +326,8 @@ describe("recording", () => {
   });
 
   test("the recorded command carries the flags a re-run reads differently under", () => {
-    const text = reachProofText(readUpgradeReach(UPGRADED), "2026-12-21", [FG], ["--limit 900", "--lane-login rungate-bot"]);
-    expect(text).toContain(`--consumer ${FG} --limit 900 --lane-login rungate-bot`);
+    const text = reachProofText(readUpgradeReach(UPGRADED), "2026-12-21", [FG], ["--limit 900", "--lane-login lane-bot"]);
+    expect(text).toContain(`--consumer ${FG} --limit 900 --lane-login lane-bot`);
   });
 
   test("a SHORT reading writes nothing", () => {

@@ -753,7 +753,8 @@ const EMITTER_PARAMETERS: { buildAuthDetectStep: string[]; buildReviewRunStep: s
   // `opts` is the intake workflow's `continueOnError` (#3550): one
   // `continue-on-error: true` line, no consumer config, and the review job never passes it.
   buildAuthDetectStep: ["vertex", "indent", "opts"],
-  buildReviewRunStep: ["vertex", "refs", "version", "indent", "depth"],
+  // `pipelineAccount` is `board.pipelineAccount` (#5151): one login in the disarm step's env, never a `ci` key.
+  buildReviewRunStep: ["vertex", "refs", "version", "indent", "depth", "pipelineAccount"],
 };
 
 /** `true` when A and B are the same type. */
@@ -769,7 +770,7 @@ type EmitterInputsAreTheAxes = Holds<
     Same<Parameters<typeof buildAuthDetectStep>, [VertexCiDecision, string?, { continueOnError?: boolean }?]>,
     Same<
       Parameters<typeof buildReviewRunStep>,
-      [VertexCiDecision, AiReviewActionRefs, string, string?, ReviewDepthDecision?]
+      [VertexCiDecision, AiReviewActionRefs, string, string?, ReviewDepthDecision?, unknown?]
     >,
   ]
 >;

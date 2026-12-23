@@ -38,9 +38,6 @@ export const UPGRADE_LABEL_NAME = "rungate-upgrade";
 export const REACH_CRITERION = "SC-2859";
 export const REACH_SPEC = "SPEC-TO-BOARD-PIPELINE-SPEC.md";
 
-/** The login a lane opens its pull requests as. */
-export const DEFAULT_LANE_LOGIN = "rungate-bot";
-
 /** Releases a window must hold before it can read MET or SHORT. */
 export const RELEASES_OWED = 2;
 
@@ -220,7 +217,9 @@ function unmeasured(input: ReachInput, reason: string, rows: readonly ReachRow[]
 }
 
 export function readUpgradeReach(input: ReachInput): ReachReading {
-  const lane = input.laneLogin ?? DEFAULT_LANE_LOGIN;
+  const lane = input.laneLogin?.trim() ?? "";
+  // The login a lane opens its pull requests as is `board.pipelineAccount` (or `--lane-login`); none is built in (#5151).
+  if (lane === "") return unmeasured(input, "board.pipelineAccount is not set and no --lane-login was given, so no account is known to be the lane's");
   if (input.releases === null) return unmeasured(input, "the registry could not be read");
   if (input.consumers.length === 0) return unmeasured(input, "no consumer was named");
   const garbled = input.releases.find((r) => parseVersion(r.version) === null || Number.isNaN(Date.parse(r.publishedAt)));

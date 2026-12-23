@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/5192-nuc-w527",
+      "paths": [
+        "scripts/status-view.ts",
+        "lib/bucket-line.ts",
+        "lib/scaffold/board-ready-workflow.ts",
+        "lib/scaffold/board-flow-workflow.ts",
+        ".github/workflows/board-ready.yml",
+        ".github/workflows/board-flow.yml",
+        "test/bucket-line.test.ts",
+        "test/status-view.test.ts"
+      ],
+      "issue": 5192
+    }
+  ]
+}

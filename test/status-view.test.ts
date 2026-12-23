@@ -19,6 +19,7 @@ import {
   STATUS_MARKER,
   type StatusView,
   gather,
+  gatherMeasured,
   otherFamilyLines,
   phaseBlurb,
   phaseLines,
@@ -885,5 +886,42 @@ describe("#2951: the board checks line counts no report-only reading", () => {
     ];
     expect(countedHealth(rows).map(r => r.name)).toEqual(["milestones"]);
     expect(countedHealth(rows.map(r => ({ ...r, reportOnly: undefined }))).map(r => r.name)).toEqual(["milestones", "files-drift"]);
+  });
+});
+
+describe("#5192: the status render prints the bucket line around its board reads", () => {
+  const dir = () => mkdtempSync(join(tmpdir(), "status-view-bucket-"));
+  const limit = (used: number) => JSON.stringify({ resources: { graphql: { used, remaining: 5000 - used } } });
+
+  test("a fake gh's rate_limit answers are printed as the line, and the view is still returned", () => {
+    const d = dir();
+    try {
+      const answers = [limit(100), limit(126)];
+      const gh = (args: string[]) =>
+        args[0] === "api" && args[1] === "rate_limit"
+          ? { ok: true as const, out: answers.shift() as string }
+          : { ok: false as const, why: "gh exited 1: not in this case" };
+      const lines: string[] = [];
+      const v = gatherMeasured(d, "o/r", gh, l => lines.push(l));
+      expect(lines).toEqual([
+        "BUCKET-LINE workflow=status-issue step=render-view graphql_used_before=100 graphql_remaining_before=4900 graphql_used_after=126 graphql_remaining_after=4874 graphql_spent=26",
+      ]);
+      expect(v.ready.kind).toBe("UNMEASURED");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed rate_limit read prints unmeasured, never a spend of 0", () => {
+    const d = dir();
+    try {
+      const lines: string[] = [];
+      gatherMeasured(d, "o/r", () => ({ ok: false as const, why: "gh exited 1: HTTP 401" }), l => lines.push(l));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("graphql_spent=unmeasured");
+      expect(lines[0]).not.toContain("graphql_spent=0");
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
   });
 });

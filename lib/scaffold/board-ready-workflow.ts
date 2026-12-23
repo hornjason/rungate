@@ -56,6 +56,7 @@
  * - **`assigned` names the moving issue (BR-51, #1905); a close runs both
  *   sources (#1917).**
  */
+import { buildBucketLineShell } from "../bucket-line";
 
 /** The file this module generates, under `.github/workflows/`. */
 export const BOARD_READY_WORKFLOW_FILE = "board-ready.yml";
@@ -161,7 +162,10 @@ echo "mode=$MODE, args=\${args[*]}"
 # (.claude/rules/config-access.md). Only that refusal is: every other exit stands.
 err="$RUNNER_TEMP/board-ready.stderr"
 code=0
+${buildBucketLineShell()}
+bucket_before=$(bucket_read)
 bunx rungate@${version} ${BOARD_READY_COMMAND} "\${args[@]}" 2>"$err" || code=$?
+bucket_line board-ready fill-ready "$bucket_before" "$(bucket_read)"
 cat "$err" >&2
 if [ "$code" -eq 2 ] && grep -q '^${NO_BOARD_REFUSAL}' "$err"; then
   echo "::warning::UNMEASURED — no board.id in the rungate config, so there is no board to read. Set board.id and this runs."

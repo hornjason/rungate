@@ -41,6 +41,7 @@ import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs
 import { tmpdir } from "os";
 import { join } from "path";
 import { STATUS_VIEW_LABEL } from "../lib/board-ready-rule";
+import { withBucketLine } from "../lib/bucket-line";
 import { boardGhEnv } from "../lib/live-issues";
 import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-readers";
 import { nextCursor } from "../lib/graphql-cursor";
@@ -1015,6 +1016,15 @@ export function resolveRepo(argv: string[], env: Record<string, string | undefin
   return origin.status === 0 ? repoFromRemote(origin.stdout) : null;
 }
 
+/**
+ * #5192: the board reads are the pool's spend, so the run prints one bucket line
+ * (stderr: stdout is the redirected document) naming how many GraphQL points the
+ * board token used while the view was read.
+ */
+export function gatherMeasured(root: string, repo: string, gh: Gh = liveGh, emit?: (line: string) => void): StatusView {
+  return withBucketLine("status-issue", "render-view", boardOf(gh), () => gather(root, repo, gh), emit);
+}
+
 export function main(argv: string[], root = process.cwd()): number {
   const repo = resolveRepo(argv, process.env, root);
   if (repo === null || !/^[^/\s]+\/[^/\s]+$/.test(repo)) {
@@ -1033,7 +1043,7 @@ export function main(argv: string[], root = process.cwd()): number {
     console.log(`status-view: ${r.message}`);
     return r.ok ? 0 : REFUSAL_EXIT;
   }
-  const view = gather(root, repo);
+  const view = gatherMeasured(root, repo);
   // Printed, never written to a path from argv: the caller redirects it.
   // A write to an argv path is a site the spec-write sweep cannot follow
   // (#1584), and a redirect in the workflow says where it goes in plain sight.
