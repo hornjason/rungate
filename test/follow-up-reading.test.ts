@@ -423,3 +423,36 @@ describe("9: the rules hash", () => {
     expect(rulesVersion()).toBe("48dedd03");
   });
 });
+
+// ───────────────────────────── 10. the three fleet-text patterns stay, each with its reason (#5153) ─────────────────────────────
+
+describe("10: the three patterns that match the fleet's own text carry a reason beside each (#5153)", () => {
+  const src = readFileSync(join(import.meta.dir, "..", "lib", "follow-up-reading.ts"), "utf8").split("\n");
+  /** The comment line directly above the line that starts with `anchor`, or null with none. */
+  const above = (anchor: string | RegExp): string | null => {
+    const at = src.findIndex(l => (typeof anchor === "string" ? l.startsWith(anchor) : anchor.test(l)));
+    return at < 1 ? null : src[at - 1]!.trim();
+  };
+  const SITES: [string, string | RegExp][] = [
+    ["FLEET_MARK", "const FLEET_MARK = "],
+    ["TWIN", "const TWIN = "],
+    ["the friction lead", /id: "inferred", lead: /],
+  ];
+
+  for (const [name, anchor] of SITES) {
+    test(`${name} has a \`// Kept (#5153):\` reason on the line above it`, () => {
+      expect(above(anchor)).toMatch(/^\/\/ Kept \(#5153\): \S.{30,}/);
+    });
+  }
+
+  test("the reading finds a site with no reason (it can fail)", () => {
+    expect(above("const NO_SUCH_CONSTANT = ")).toBeNull();
+  });
+
+  test("the patterns still place the fleet's own text: a plugin twin and a worker-friction card", () => {
+    const base = { user: "x", labels: [], created_at: "2026-12-01T00:00:00Z", closed_at: null, number: 1 };
+    expect(classify({ ...base, title: "Port the fix to the plugin twin", body: "" }, []).bucket).toBe("Kit twin / plugin twin");
+    expect(classify({ ...base, title: "Slow suite", body: "Every worker re-ran the suite by hand." }, []).bucket).toBe("Worker friction / HAND-FIX");
+    expect(classify({ ...base, title: "Retro", body: "Created by `rungate plan-issues`\nx" }, ["Jason"]).bucket).not.toBe("Owner asked");
+  });
+});
