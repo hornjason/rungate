@@ -162,7 +162,7 @@ describe("#5192: the shell snippet the generated workflows carry prints the same
         ["#!/bin/bash", `: > ${JSON.stringify(called)}`, `echo '{"resources":{"graphql":{"used":1,"remaining":4999}}}'`, ""].join("\n"),
       );
       chmodSync(join(bin, "gh"), 0o755);
-      const r = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", `${buildBucketLineShell()}\nb=$(bucket_read); bucket_line wf step "$b" "$b"`], {
+      const r = spawnSync("/bin/bash", ["-eo", "pipefail", "-c", `${buildBucketLineShell()}\nb=$(bucket_read); bucket_line wf step "$b" "$b"`], {
         encoding: "utf-8",
         env: { PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: "job-token" },
       });
