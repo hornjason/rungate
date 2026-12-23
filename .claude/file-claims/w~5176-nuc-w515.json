@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5176-nuc-w515",
+      "paths": [
+        "gates/orchestrator.test.ts",
+        "gates/rook-state.test.ts",
+        "gates/schema-parity.test.ts"
+      ],
+      "issue": 5176
+    }
+  ]
+}
