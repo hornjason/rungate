@@ -13,8 +13,8 @@ function minimalState(overrides: Record<string, any> = {}): Record<string, any> 
   return {
     schemaVersion: 2,
     issue: 129,
-    repo: "hornjason/pai-harness",
-    issueRepo: "hornjason/pai-harness",
+    repo: "example-org/app",
+    issueRepo: "example-org/app",
     projectRoot: "/tmp/test-project",
     slug: TEST_SLUG,
     phase: "VERIFY",

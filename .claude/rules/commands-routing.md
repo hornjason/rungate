@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: 45b292fedc768084
+generated-sha: ff73580720a08081
 ---
 
 ## Command Routing
@@ -38,6 +38,7 @@ Generated from the CLI's command registry. Run one as
 | `board` | Each phase's open issues and blockers |
 | `work-status` | What is being worked, what is Ready next, and the plan, read live |
 | `fleet-view` | Every live session, its helpers, and each one's issue, lane, PR and CI |
+| `run-recorder` | Run a needs-run criterion's declared reading command and record proved-by: run on exit 0 |
 | `verify-merge-ref` | Print the head to pin a merge to, or confirm after a merge that the work is on main |
 | `pr-wait` | Wait on a PR and print one terminal state: merged, red, closed, blocked or held-by-review |
 | `upgrade` | Set the rungate pin in package.json, bun.lock and a tracked package-lock.json, run that version's scaffold --fix, open one rungate-upgrade pull request and arm squash auto-merge on it |

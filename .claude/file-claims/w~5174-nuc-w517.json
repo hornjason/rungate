@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5174-nuc-w517",
+      "paths": [
+        "lib/run-recorder.ts",
+        "test/run-recorder.test.ts"
+      ],
+      "issue": 5174
+    }
+  ]
+}
