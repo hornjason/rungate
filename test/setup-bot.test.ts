@@ -8,7 +8,7 @@
  * recording writer: a write that is not recorded did not happen.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -18,7 +18,6 @@ import { writeBoardConfig } from "../lib/config-loader";
 import {
   applyBot,
   botReport,
-  DEFAULT_BOT,
   botBoardState,
   botRepoState,
   liveBotWriter,
@@ -76,10 +75,9 @@ describe("SC-2843: the flag and its default", () => {
     expect(parseBotFlag([".", "--bot=ci-bot"], false)).toMatchObject({ login: "ci-bot", valueAt: -1 });
   });
 
-  test("--setup defaults the login to rungate-bot, and an explicit login wins", () => {
-    expect(DEFAULT_BOT).toBe("rungate-bot");
-    expect(parseBotFlag([".", "--setup"], false).login).toBe("rungate-bot");
-    expect(parseBotFlag([".", "--setup", "--bot", "other"], false).login).toBe("other");
+  test("--setup names no login of its own (it reads board.pipelineAccount, #5150), and an explicit login wins", () => {
+    expect(parseBotFlag([".", "--setup"], false)).toMatchObject({ login: null, fromConfig: true });
+    expect(parseBotFlag([".", "--setup", "--bot", "other"], false)).toMatchObject({ login: "other", fromConfig: false });
   });
 
   test("with neither flag there is no login, so nothing is asked", () => {
@@ -87,7 +85,7 @@ describe("SC-2843: the flag and its default", () => {
   });
 
   test("a bare --setup in an audit is a read, as for the other setup flags; a named --bot is still the ask", () => {
-    expect(parseBotFlag([".", "--setup"], true).login).toBeNull();
+    expect(parseBotFlag([".", "--setup"], true)).toMatchObject({ login: null, fromConfig: false });
     expect(parseBotFlag([".", "--setup", "--bot", "x"], true).login).toBe("x");
   });
 
@@ -383,9 +381,17 @@ describe("SC-2843: the CLI", () => {
     const audit = spawnSync("bun", [script, "--setup", root], { encoding: "utf-8", timeout: 60_000 });
     expect(audit.stdout).toContain("Setup:");
     expect(audit.stdout).not.toContain("--bot:");
-    // --setup with --fix is the ask: the default bot is tried, and with no repository both halves say UNMEASURED.
+    // --setup with --fix is the ask, but the login comes from board.pipelineAccount (#5150): unset, it is UNMEASURED naming the key and no login is tried.
     const fixed = spawnSync("bun", [script, "--setup", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
-    expect(fixed.stdout).toContain("--bot: repository — UNMEASURED");
+    expect(fixed.stdout).toContain("--bot: UNMEASURED");
+    expect(fixed.stdout).toContain("board.pipelineAccount");
+    expect(fixed.stdout).not.toContain("--bot: repository");
+    // Set, the same ask tries that login: with no repository both halves say UNMEASURED.
+    const cfgPath = join(root, ".claude", "rungate", "config.json");
+    const cfg = JSON.parse(readFileSync(cfgPath, "utf-8"));
+    writeFileSync(cfgPath, JSON.stringify({ ...cfg, board: { ...(cfg.board ?? {}), pipelineAccount: "lane-pipeline-bot" } }));
+    const named = spawnSync("bun", [script, "--setup", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
+    expect(named.stdout).toContain("--bot: repository — UNMEASURED");
     // A malformed login is refused, named, and exits 1; it is never taken for the project path.
     const bad = spawnSync("bun", [script, "--bot", "bad_login", "--fix", root], { encoding: "utf-8", timeout: 60_000 });
     expect(bad.stdout).toContain("--bot: --bot \"bad_login\" is not a GitHub login");
@@ -411,7 +417,8 @@ describe("SC-2843: the live writer asks for the token that fits each write", () 
 });
 
 describe("#5129: --setup --fix grants the lane account after the board step makes the board", () => {
-  const sequence = async (boardWrites: boolean, access = read("write"), extra: Record<string, unknown> = {}) => {
+  const LANE = "lane-pipeline-bot"; // not the fleet's login: the grant must follow the config, never a literal
+  const sequence = async (boardWrites: boolean, access = read("write"), extra: Record<string, unknown> = { board: { pipelineAccount: LANE } }) => {
     const d = mkdtempSync(join(tmpdir(), "rg-setup-bot-5129-"));
     mkdirSync(join(d, ".claude", "rungate"), { recursive: true });
     writeFileSync(join(d, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", ...extra }));
@@ -447,7 +454,7 @@ describe("#5129: --setup --fix grants the lane account after the board step make
   test("a fresh consumer with no board.id: the board step runs first, then one grant for the new board id, read back", async () => {
     const { out, calls, order } = await sequence(true);
     expect(order).toEqual(["board", "grant"]);
-    expect(calls).toEqual([{ op: "board", project: "PVT_new", login: "rungate-bot" }]);
+    expect(calls).toEqual([{ op: "board", project: "PVT_new", login: LANE }]);
     expect(out.boardExit).toBe(0);
     expect(out.bot.board).toEqual(read(true));
   });
@@ -459,10 +466,18 @@ describe("#5129: --setup --fix grants the lane account after the board step make
     expect(out.unmeasured).toBeGreaterThan((await sequence(true)).out.unmeasured);
   });
 
-  test("a corrupt board.pipelineAccount is not read as missing: no grant to the rungate-bot default, and why is named", async () => {
+  test("a corrupt board.pipelineAccount is not read as missing: no grant to any default, and why is named", async () => {
     const { out, calls } = await sequence(true, read("write"), { board: { pipelineAccount: 42 } });
     expect(calls).toEqual([]);
-    expect(out.bot.login).toBe(DEFAULT_BOT);
+    expect(out.bot.login).toBe("(no login)");
     expect(out.bot.problem).toContain("board.pipelineAccount");
+  });
+
+  test("#5150: board.pipelineAccount unset: UNMEASURED naming the key, no grant, and no fleet login substituted", async () => {
+    const { out, calls } = await sequence(true, read("write"), {});
+    expect(calls).toEqual([]);
+    expect(out.bot.login).not.toBe("rungate-bot");
+    expect(out.bot.problem).toContain("board.pipelineAccount");
+    expect(out.unmeasured).toBeGreaterThan((await sequence(true)).out.unmeasured);
   });
 });
