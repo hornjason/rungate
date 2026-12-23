@@ -1360,7 +1360,12 @@ export function mergedAuthor(pipelineAccount: string | null | undefined): string
   if (pipelineAccount === undefined || pipelineAccount === null || pipelineAccount.trim() === "") {
     throw new Error("board.pipelineAccount is not set, so no account is known whose merges this row judges");
   }
-  return pipelineAccount.trim();
+  const login = pipelineAccount.trim();
+  // The login goes into a search query as `author:<login>`: a value with a space or a qualifier would add terms.
+  if (!/^[A-Za-z0-9](?:[A-Za-z0-9-]*[A-Za-z0-9])?(?:\[bot\])?$/.test(login)) {
+    throw new Error(`board.pipelineAccount is ${JSON.stringify(pipelineAccount)}, which must be a GitHub login`);
+  }
+  return login;
 }
 
 /** The window of that row (#4426). */

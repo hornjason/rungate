@@ -18,6 +18,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
+import { resolveRepoSlug } from "../lib/branch-cleanup";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -29,7 +30,6 @@ import {
   incidentCandidates,
   parseIncidentCases,
   readConfirmationRecord,
-  confirmationRepo,
   readConfirmationRecords,
   readIncidentCases,
   revertOf,
@@ -330,7 +330,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     };
 
     test("a project whose origin is acme/widgets reads acme/widgets' commits", () => {
-      const repo = confirmationRepo(originOf("git@github.com:acme/widgets.git"));
+      const repo = resolveRepoSlug({ projectRoot: originOf("git@github.com:acme/widgets.git") }).slug;
       expect(repo).toBe("acme/widgets");
       const calls: string[][] = [];
       readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return "{}"; }, repo);
@@ -338,7 +338,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     });
 
     test("a project with no readable origin reads nothing, and asks no one else's repository", () => {
-      const repo = confirmationRepo(originOf(null));
+      const repo = resolveRepoSlug({ projectRoot: originOf(null) }).slug;
       expect(repo).toBeNull();
       const calls: string[][] = [];
       const r = readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return "{}"; }, repo);
@@ -347,7 +347,7 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
     });
 
     test("a repository that is not owner/name is refused before it reaches a path", () => {
-      for (const bad of ["", "widgets", "a/b/c", "acme/../x"]) {
+      for (const bad of ["", "widgets", "a/b/c", "acme/../x", "../..", "./x", "x/.."]) {
         const calls: string[][] = [];
         expect(readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return "{}"; }, bad)).toBeNull();
         expect(calls).toEqual([]);

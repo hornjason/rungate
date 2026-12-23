@@ -31,7 +31,6 @@
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { join } from "path";
-import { resolveRepoSlug } from "./branch-cleanup.ts";
 
 /** Where the set lives, relative to a project root. */
 export const INCIDENT_CASES_PATH = "evals/incident-cases/cases.json";
@@ -174,18 +173,11 @@ export const isAgentLogin = (login: string): boolean => /\[bot\]$|-bot$/i.test(l
 export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLogin: .committer.login, verified: .commit.verification.verified, reason: .commit.verification.reason}";
 
 /**
- * The `owner/name` the confirmation records are read from: the project's own `origin`
- * remote, never a literal (#5151). `null` when it cannot be read, and a caller treats that
- * as no record.
- */
-export function confirmationRepo(root: string): string | null {
-  return resolveRepoSlug({ projectRoot: root }).slug;
-}
-
-/**
  * Read one commit's record through `run`, which returns `gh api`'s stdout or throws.
- * `repo` is `owner/name`; a blank one reads nothing and returns `null`, since a guessed
- * repository would confirm a case against another project's commit.
+ * `repo` is `owner/name`, taken from the caller as the root is (#5151): the project's own
+ * `origin` remote, never a literal here. One that is blank, or has a `.` or `..` segment,
+ * reads nothing and returns `null`, since a guessed repository would confirm a case against
+ * another project's commit.
  */
 export function readConfirmationRecord(
   causedBy: number,
@@ -195,7 +187,7 @@ export function readConfirmationRecord(
   run: (args: string[]) => string,
   repo: string | null,
 ): Omit<ConfirmationRecord, (typeof CONFIRMED_CONTENT)[number]> | null {
-  if (repo === null || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)) return null;
+  if (repo === null || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) || repo.split("/").some(p => p === "." || p === "..")) return null;
   let raw: unknown;
   try {
     raw = JSON.parse(run(["api", `repos/${repo}/commits/${sha}`, "--jq", COMMIT_JQ]));

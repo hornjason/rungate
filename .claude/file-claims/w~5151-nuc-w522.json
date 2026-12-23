@@ -11,7 +11,15 @@
         "test/work-status-merged-excuse.test.ts",
         "test/upgrade-reach-reading.test.ts",
         "test/incident-cases.test.ts",
-        "test/rungate-upgrade-check.test.ts"
+        "test/rungate-upgrade-check.test.ts",
+        "lib/scaffold/steps.ts",
+        "scripts/work-status.ts",
+        "scripts/upgrade-reach-reading.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-waiver-disarm.test.ts",
+        "test/ai-review-workflow-size.test.ts",
+        "test/published-comments-no-fleet.test.ts",
+        "test/rungate-upgrade.test.ts"
       ],
       "issue": 5151
     }

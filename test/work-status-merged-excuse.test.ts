@@ -70,6 +70,13 @@ describe("the account whose merges the row judges is board.pipelineAccount (#515
     expect(mergedAuthor("  ops-fixture ")).toBe("ops-fixture");
   });
 
+  test("a value that is not one GitHub login is refused, so it cannot add search qualifiers", () => {
+    for (const bad of ["x repo:other/y", "a b", "-lead", "trail-", "x;y"]) {
+      expect(() => mergedAuthor(bad), bad).toThrow(/board\.pipelineAccount is .*must be a GitHub login/);
+    }
+    expect(mergedAuthor("ops-fixture[bot]")).toBe("ops-fixture[bot]");
+  });
+
   test("an unset or blank account refuses, naming the key, and builds in no login", () => {
     for (const unset of [null, undefined, "", "  "]) {
       expect(() => mergedAuthor(unset), String(unset)).toThrow(/board\.pipelineAccount is not set/);
