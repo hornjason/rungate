@@ -2412,7 +2412,7 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(passed.code, passed.err).toBe(0);
   });
 
-  // #5189: CRC-A1's command is the BASE branch's, so a pull request cannot rewrite the command its body must show.
+  // #5189: the test-output rule's command is the BASE branch's, so a pull request cannot rewrite the command its body must show.
   const testCmdConfig = (cmd: string) => JSON.stringify({ dev: { testCmd: cmd } });
   /** A checkout (the pull request's merge commit) whose own config sets `dev.testCmd`. */
   const headWithCmd = (cmd: string): string => {
@@ -2460,7 +2460,7 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(crcA1(r.out)[0]).toContain("`bun test`");
   });
 
-  test("#5189: a base package.json that does not parse is a CRC-A1 UNMEASURED warning, not the default `bun test`", () => {
+  test("#5189: a base package.json that does not parse is an UNMEASURED test-output warning, not the default `bun test`", () => {
     const r = withBase(shows("bun test"), treeWith(null, "{ not json"), headWithCmd("true"));
     expect(r.code, r.err).toBe(0);
     expect(crcA1(r.out), r.out).toHaveLength(1);
@@ -2468,7 +2468,7 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(crcA1(r.out)[0]).toContain("package.json");
   });
 
-  test("#5189: a base config that does not parse is a CRC-A1 UNMEASURED warning naming it; the checkout's command is not read", () => {
+  test("#5189: a base config that does not parse is an UNMEASURED test-output warning naming it; the checkout's command is not read", () => {
     const r = withBase(shows("true"), treeWith("{ not json"), headWithCmd("true"));
     expect(r.code, r.err).toBe(0);
     const a1 = crcA1(r.out);
