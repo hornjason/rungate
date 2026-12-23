@@ -174,7 +174,7 @@ describe('#5105: a fresh --type workflow repository passes its own conformity su
     expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBe('commonjs');
   }, 60_000);
 
-  test('a code repository is not given "type": "module" by the workflow step', () => {
+  test('a code repository git cannot list is not given "type": "module" (#5188: see scaffold-fresh-repo.test.ts)', () => {
     execSync(`bun ${scaffoldScript} ${tempDir} --type code --fix`, { cwd: ROOT, encoding: 'utf-8', stdio: 'pipe', timeout: 45_000 });
     expect(JSON.parse(readFileSync(join(tempDir, 'package.json'), 'utf-8')).type).toBeUndefined();
   }, 60_000);
