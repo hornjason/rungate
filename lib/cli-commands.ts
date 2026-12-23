@@ -355,6 +355,14 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Every live session, its helpers, and each one's issue, lane, PR and CI",
     usage: "rungate fleet-view [--json]   (at most 40 lines; reads claude agents --json, ~/.claude/teams and GitHub over REST)",
   },
+  // ADR-046 Amendment A1 (#5167): prove a `needs: run` criterion by the one
+  // `reading:` command its own spec block declares. It runs from main's tip in
+  // the working directory (or --project) and takes no command or exit code.
+  "run-recorder": {
+    script: "scripts/run-recorder.ts",
+    summary: "Run a needs-run criterion's declared reading command and record proved-by: run on exit 0",
+    usage: "rungate run-recorder --spec <specs/FILE.md> --criterion <ID> [--project <dir>]   (takes no command and no exit code: it reads the `reading:` line from main and runs it itself)",
+  },
   // ADR-023 (#2483): the pinned merge and its after-merge check, as the
   // work loop runs them. The working directory's origin is the remote it
   // compares against, so no projectRootFlag.

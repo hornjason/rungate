@@ -954,6 +954,8 @@ export function proofsFor(
 }
 
 const PROOF_OR_WAIVER = /^\s{2,}(?:proved-by|waived-reason|waived-by|waived-until):/;
+/** `proved-by:` and nothing after it: the blank every new criterion is born with (lib/spec-template.ts). */
+const BLANK_PROOF = /^\s{2,}proved-by:\s*$/;
 /**
  * Review of #2512: a block can hold a `fingerprint:` with no proof, after a
  * hand revert that removed only the `proved-by:` line. The tick then writes
@@ -985,11 +987,18 @@ export function withProofLine(
   let indent = "      ";
   let sawAnnotation = false;
   let hasFingerprint = false;
+  // A `proved-by:` with nothing after it is the template's blank, not a proof (#5167): the proof
+  // is written into it, never beside it, so the block does not end up with two.
+  let blankProof = -1;
   // An unindented `<!-- REVIEW: … -->` marker from `audit-specs --fix` sits
   // inside the block, as parseCriteria reads it; stopping there would miss a
   // proof or waiver below it and write a second one (review of #2492).
   while (end < lines.length && (/^\s{2,}\S/.test(lines[end]) || /^\s*<!--/.test(lines[end]))) {
-    if (PROOF_OR_WAIVER.test(lines[end])) return { content, wrote: false, wroteFingerprint: false };
+    if (BLANK_PROOF.test(lines[end]) && blankProof === -1) {
+      blankProof = end;
+    } else if (PROOF_OR_WAIVER.test(lines[end])) {
+      return { content, wrote: false, wroteFingerprint: false };
+    }
     if (FINGERPRINT_LINE.test(lines[end])) hasFingerprint = true;
     const kv = lines[end].match(/^(\s{2,})[a-z-]+:/);
     if (kv && !sawAnnotation) {
@@ -999,6 +1008,12 @@ export function withProofLine(
     end++;
   }
   const wroteFingerprint = fingerprint !== undefined && !hasFingerprint;
+  if (blankProof !== -1) {
+    const at = blankProof;
+    lines[at] = `${lines[at].match(/^\s*/)![0]}proved-by: ${proof}`;
+    if (wroteFingerprint) lines.splice(at + 1, 0, `${lines[at].match(/^\s*/)![0]}fingerprint: ${fingerprint}`);
+    return { content: lines.join("\n"), wrote: true, wroteFingerprint };
+  }
   lines.splice(end, 0, `${indent}proved-by: ${proof}`, ...(wroteFingerprint ? [`${indent}fingerprint: ${fingerprint}`] : []));
   return { content: lines.join("\n"), wrote: true, wroteFingerprint };
 }
