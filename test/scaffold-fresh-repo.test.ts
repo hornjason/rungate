@@ -15,7 +15,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { dirname, join } from "path";
 import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
 
 const roots: string[] = [];
@@ -322,7 +322,7 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     const git = (...args: string[]) =>
       spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, encoding: "utf-8" });
     git("init", "-q");
-    for (const [name, text] of Object.entries(files)) writeFileSync(join(root, name), text);
+    for (const [name, text] of Object.entries(files)) { mkdirSync(dirname(join(root, name)), { recursive: true }); writeFileSync(join(root, name), text); }
     if (track.length) git("add", ...track);
     return root;
   }
@@ -370,14 +370,18 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     expect(owed[0]).toContain("legacy.js");
   }, 60_000);
 
-  test("an untracked .js file counts too, and an ignored one does not", () => {
+  test("an untracked .js file counts too, and so does an ignored one, but not one under node_modules", () => {
     const untracked = fresh({}, { "a.js": "1;\n" });
     expect(owedPkg2(scaffold(untracked)).join("\n")).toContain("a.js");
     expect(read(untracked).type).toBeUndefined();
 
-    const ignored = fresh({}, { ".gitignore": "gen.js\n", "gen.js": "1;\n" }, [".gitignore"]);
-    scaffold(ignored);
-    expect(read(ignored).type).toBe("module");
+    const ignored = fresh({}, { ".gitignore": "dist/\n", "dist/cli.js": "module.exports = 1;\n" }, [".gitignore"]);
+    expect(owedPkg2(scaffold(ignored)).join("\n")).toContain("dist/cli.js");
+    expect(read(ignored).type).toBeUndefined();
+
+    const deps = fresh({}, { ".gitignore": "node_modules/\n", "node_modules/x/i.js": "module.exports = 1;\n" }, [".gitignore"]);
+    scaffold(deps);
+    expect(read(deps).type).toBe("module");
   }, 120_000);
 
   test("git cannot list the tree: nothing is written and the OWED line says why", () => {

@@ -6494,7 +6494,7 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
 }
 
 /**
- * What git lists as a `.js` file in the tree (tracked or untracked, ignored files left out):
+ * What git lists as a `.js` file in the tree (tracked, untracked or ignored; dependencies under node_modules are left out: they follow their own package.json):
  * `{ files }` on a read, `{ unreadable }` with the reason when git could not list it.
  */
 function listJsFiles(projectPath: string): { files: string[] } | { unreadable: string } {
@@ -6503,7 +6503,7 @@ function listJsFiles(projectPath: string): { files: string[] } | { unreadable: s
   for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
   let r: ReturnType<typeof Bun.spawnSync>;
   try {
-    r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.js"], { timeout: 10_000, env });
+    r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "-z", "--", "*.js", ":(exclude,glob)**/node_modules/**"], { timeout: 10_000, env });
   } catch (e) {
     return { unreadable: (e as Error).message };
   }
