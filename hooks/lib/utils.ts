@@ -2031,16 +2031,21 @@ function catHeredocOpener(line: string): { head: string; dash: boolean; delimite
 }
 
 /**
- * #5182: whether a `cat` heredoc writes a file that no other line of the command names, so nothing in the command can run
- * what it wrote. A `cat` with no file prints the body, and one writing a file the other lines never name (by its path or its
- * last path word) only stores it. A target this cannot name (an expansion, a tilde, a glob) is never read as one.
+ * #5182: whether a `cat` heredoc writes a file that nothing else in the command can run. A `cat` with no file prints the body
+ * and is read as before (the text around it runs nothing, `runsNothingFrom`). A file target is read only when it is spelled out
+ * (no expansion, tilde, glob or `/dev`, `/proc` path), no other line names it (by its last path word, with or without its quotes
+ * and backslashes), and every other stage is an inert command or a literal-argument run of `bun`, `node`, `deno` or `tsx`
+ * (`runsNothingFrom`, `literalRunners`): a glob, a variable, a quoted split, a `cd`, a shell, `make` or `git` can all run it.
  */
 function writesOnlyAFileNoOtherLineNames(m: { target: string | null }, outside: string): boolean {
-  if (m.target === "") return true;
-  if (m.target === null) return false;
+  if (m.target === "") return runsNothingFrom(outside, true);
+  if (m.target === null || /^\/(?:dev|proc)\//.test(m.target)) return false;
   const base = m.target.split("/").pop() ?? "";
   if (base === "" || base === "." || base === "..") return false;
-  return !outside.includes(base);
+  // A file a runner reads on its own (a manifest, a config, an env file, a hook, a dotfile, a makefile) is run without being named.
+  if (/^\.|^(?:package\.json|bunfig\.toml|tsconfig\.json|Makefile|makefile|GNUmakefile|Dockerfile|Justfile)$|rc$/.test(base) || /(?:^|\/)\.(?:git|husky)\//.test(m.target)) return false;
+  if (outside.includes(base) || outside.replace(/["'\\]/g, "").includes(base)) return false;
+  return runsNothingFrom(outside, true);
 }
 
 /**
@@ -2086,11 +2091,13 @@ const INERT_HEADS = /^(?:echo|printf|ls|cat|true|false|test|date|mkdir|cp|mv|rm|
  * backslash-newline, an encoded string piped to a shell) is then never run by the text beside it. Anything else keeps the
  * body whole, as before. A stage is read after quotes and backslashes are gone, so a split spelling of a head does not pass.
  */
-function runsNothingFrom(outside: string): boolean {
+function runsNothingFrom(outside: string, literalRunners = false): boolean {
   if (/\$\(|`|<\(|>\(/.test(outside)) return false;
   for (const stage of outside.split(/[\n;&|]+/)) {
     const words = stage.replace(/["'\\]/g, "").trim().split(/\s+/).filter(w => w !== "" && !/^[A-Za-z_]\w*=\S*$/.test(w));
     if (words.length === 0) continue;
+    // #5182: a script run by name, every argument a plain word (no flag, glob, expansion or shell word, each ending in a file extension), is no shell and runs no file the words do not spell.
+    if (literalRunners && /^(?:bun|node|deno|tsx)$/.test(words[0]) && words.length > 1 && words.slice(1).every(w => /^[\w.\/@+:=,]*\.\w+$/.test(w) && !TEXT_RUNNER.test(` ${w} `))) continue;
     if (!INERT_HEADS.test(words[0]) || words.some(w => TEXT_RUNNER.test(` ${w} `))) return false;
   }
   return true;

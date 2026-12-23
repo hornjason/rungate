@@ -197,6 +197,22 @@ describe("#5182: a cat heredoc body that holds printf words", () => {
     "cat <<EOF | sh\n\\$(printf pyt)hon3\nEOF",
     // The file the body is written to is run by a later line.
     "cat >> /tmp/x/x.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbash /tmp/x/x.sh",
+    // The file is run by a line that does not spell its name, or by a tool that reads it unnamed (review round 1).
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf 'g%s is%s cl%s 5' h sue ose)\nEOF\nbash /tmp/d/r*",
+    'cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbash /tmp/d/ru""n.sh',
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nf=ru; bash /tmp/d/${f}n.sh",
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\n. /tmp/d/r*",
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\ncat /tmp/d/r* | sh",
+    "cat > /tmp/d/Makefile <<EOF\nall:\n\t\\$(printf pyt)hon3\nEOF\nmake -C /tmp/d",
+    "cat > .git/hooks/post-commit <<EOF\n\\$(printf pyt)hon3\nEOF\nchmod +x .git/hooks/p*; git commit --allow-empty -m x",
+    "cat > package.json <<EOF\n\\$(printf pyt)hon3\nEOF\nbun run build",
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbun .",
+    // A plain `cat` inside a group, a substitution or a process substitution that a shell reads.
+    "{\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n} | sh",
+    "(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n) | sh",
+    "bash <(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n)",
+    'sh -c "$(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n)"',
+    "{\ncat > /dev/stdout <<EOF\n\\$(printf pyt)hon3\nEOF\n} | bash",
     // A target the guard cannot name is never read as a file no one runs.
     'cat >> "$F" <<EOF\n\\$(printf pyt)hon3\nEOF\nbash "$F"',
     // The heredoc expands a substitution of its own.
