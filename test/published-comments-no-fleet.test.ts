@@ -35,6 +35,12 @@ const COMMENT_ONLY_FILES = [
   "lib/live-issues.ts",
   "lib/report-provenance.ts",
   "lib/scaffold/board-keys.ts",
+  // #5148 (step 1d): five emitter and script files whose comments named one.
+  "lib/scaffold/board-flow-workflow.ts",
+  "lib/scaffold/board-ready-workflow.ts",
+  "lib/scaffold/defaults.ts",
+  "scripts/board-flow.ts",
+  "scripts/board-ready.ts",
 ];
 const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01|fleetglass|agentgrit|pai-harness|coord-ddb|\bDDB\b/;
 

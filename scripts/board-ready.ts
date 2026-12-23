@@ -34,7 +34,7 @@
  * would make the board's contents depend on which issues happened to close.
  *
  * **It leaves the run marker `board-hold.yml` leaves (#4867).** Each lane write
- * is signed by the board credential, `rungate-bot`, and the hand-edit reading
+ * is signed by the board credential, the pipeline login, and the hand-edit reading
  * counts such a write as a hand edit unless a marker from the workflow's own
  * `GITHUB_TOKEN` accounts for it. A run with `RUN_ID` posts one after each
  * accepted write; a run without it (a hand run) posts none, because its writes
