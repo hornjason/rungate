@@ -447,12 +447,17 @@ describe("10: the three patterns that match the fleet's own text carry a reason 
 
   test("the reading finds a site with no reason (it can fail)", () => {
     expect(above("const NO_SUCH_CONSTANT = ")).toBeNull();
+    // A declaration whose line above is no `Kept` comment does not match the reason pattern.
+    expect(above("const CRIT_ID = ")).not.toMatch(/^\/\/ Kept \(#5153\): \S.{30,}/);
   });
 
   test("the patterns still place the fleet's own text: a plugin twin and a worker-friction card", () => {
     const base = { user: "x", labels: [], created_at: "2026-12-01T00:00:00Z", closed_at: null, number: 1 };
     expect(classify({ ...base, title: "Port the fix to the plugin twin", body: "" }, []).bucket).toBe("Kit twin / plugin twin");
     expect(classify({ ...base, title: "Slow suite", body: "Every worker re-ran the suite by hand." }, []).bucket).toBe("Worker friction / HAND-FIX");
-    expect(classify({ ...base, title: "Retro", body: "Created by `rungate plan-issues`\nx" }, ["Jason"]).bucket).not.toBe("Owner asked");
+    // FLEET_MARK is read only by the `author` rule, which needs the owner's login: so the login is the one that proves it.
+    const owner = { ...base, user: "hornjason", title: "Plain card" };
+    expect(classify({ ...owner, body: "A card the owner typed." }, []).rule).toBe("Owner:author");
+    expect(classify({ ...owner, body: "Filed by `rungate plan-issues`." }, []).rule).not.toBe("Owner:author");
   });
 });
