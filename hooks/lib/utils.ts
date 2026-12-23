@@ -2032,7 +2032,7 @@ function catHeredocOpener(line: string): { head: string; dash: boolean; delimite
 
 /**
  * #5182: whether a `cat` heredoc writes a file that nothing else in the command can run. A `cat` with no file prints the body
- * and is read as before (the text around it runs nothing, `runsNothingFrom`). A file target is read only when it is spelled out
+ * is read under the same rule on the other stages (a group or substitution around it is no inert stage). A file target is read only when it is spelled out
  * (no expansion, tilde, glob or `/dev`, `/proc` path), no other line names it (by its last path word, with or without its quotes
  * and backslashes), and every other stage is an inert command or a literal-argument run of `bun`, `node`, `deno` or `tsx`
  * (`runsNothingFrom`, `literalRunners`): a glob, a variable, a quoted split, a `cd`, a shell, `make` or `git` can all run it.
