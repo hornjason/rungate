@@ -128,6 +128,25 @@ jobs:
           # authorises this identity too (SC-2692).
           PR_AUTHOR: ${{ github.event.pull_request.user.login }}
         run: |
+          # The bucket line (#5192): the board token's GraphQL used and remaining, read
+          # before and after the step. `GET /rate_limit` costs nothing. The difference is an
+          # upper bound: every session acting as the same token shares the bucket.
+          bucket_read() {
+            local out
+            out=$(GH_TOKEN="$BOARD_PROJECT_TOKEN" gh api rate_limit --jq '.resources.graphql | "\(.used) \(.remaining)"' 2>/dev/null) || out=""
+            case "$out" in
+              [0-9]*" "[0-9]*) echo "$out" ;;
+              *) echo "unmeasured" ;;
+            esac
+          }
+          bucket_line() {
+            local ub rb ua ra spent
+            if [ "$3" = "unmeasured" ]; then ub=unmeasured; rb=unmeasured; else ub=${3% *}; rb=${3#* }; fi
+            if [ "$4" = "unmeasured" ]; then ua=unmeasured; ra=unmeasured; else ua=${4% *}; ra=${4#* }; fi
+            spent=unmeasured
+            if [ "$ub" != "unmeasured" ] && [ "$ua" != "unmeasured" ] && [ "$ua" -ge "$ub" ]; then spent=$((ua - ub)); fi
+            echo "BUCKET-LINE workflow=$1 step=$2 graphql_used_before=$ub graphql_remaining_before=$rb graphql_used_after=$ua graphql_remaining_after=$ra graphql_spent=$spent"
+          }
           err="$RUNNER_TEMP/board-flow.stderr"
           code=0
           # One array, never empty, every expansion quoted, so no input becomes a flag.
@@ -142,7 +161,9 @@ jobs:
             args+=(--state-reason "$STATE_REASON")
           fi
           args+=(--write)
+          bucket_before=$(bucket_read)
           bunx rungate@0.8.74 board-flow "${args[@]}" 2>"$err" || code=$?
+          bucket_line board-flow write-lane "$bucket_before" "$(bucket_read)"
           cat "$err" >&2
           # A tree with no board.id is UNMEASURED, an annotation and not a red run.
           # Only that refusal is: every other exit stands.

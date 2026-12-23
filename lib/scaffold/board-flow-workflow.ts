@@ -43,6 +43,7 @@
  *   for it. The marker is signed by the workflow's own token (`issues: write`).
  * - **No `continue-on-error`, no schedule.**
  */
+import { buildBucketLineShell } from "../bucket-line";
 import { buildBoardReadyGateScript, NO_BOARD_REFUSAL } from "./board-ready-workflow";
 
 /** The file this module generates, under `.github/workflows/`. */
@@ -88,7 +89,8 @@ echo "kind=\${kind}" >> "$GITHUB_OUTPUT"
  * No \`--project\`: the board is \`board.id\` in the config the checkout brought.
  */
 export function buildBoardFlowScript(version: string): string {
-  return `err="$RUNNER_TEMP/board-flow.stderr"
+  return `${buildBucketLineShell()}
+err="$RUNNER_TEMP/board-flow.stderr"
 code=0
 # One array, never empty, every expansion quoted, so no input becomes a flag.
 args=(--repo "$GITHUB_REPOSITORY" --actor "$ACTOR" --event "$KIND")
@@ -102,7 +104,9 @@ if [ -n "$STATE_REASON" ]; then
   args+=(--state-reason "$STATE_REASON")
 fi
 args+=(--write)
+bucket_before=$(bucket_read)
 bunx rungate@${version} ${BOARD_FLOW_COMMAND} "\${args[@]}" 2>"$err" || code=$?
+bucket_line board-flow write-lane "$bucket_before" "$(bucket_read)"
 cat "$err" >&2
 # A tree with no board.id is UNMEASURED, an annotation and not a red run.
 # Only that refusal is: every other exit stands.

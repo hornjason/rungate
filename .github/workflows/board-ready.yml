@@ -114,6 +114,25 @@ jobs:
           MODE: ${{ github.event_name == 'milestone' && format('milestone-{0}', github.event.action) || github.event.action || inputs.mode }}
           ACTOR: ${{ github.actor }}
         run: |
+          # The bucket line (#5192): the board token's GraphQL used and remaining, read
+          # before and after the step. `GET /rate_limit` costs nothing. The difference is an
+          # upper bound: every session acting as the same token shares the bucket.
+          bucket_read() {
+            local out
+            out=$(GH_TOKEN="$BOARD_PROJECT_TOKEN" gh api rate_limit --jq '.resources.graphql | "\(.used) \(.remaining)"' 2>/dev/null) || out=""
+            case "$out" in
+              [0-9]*" "[0-9]*) echo "$out" ;;
+              *) echo "unmeasured" ;;
+            esac
+          }
+          bucket_line() {
+            local ub rb ua ra spent
+            if [ "$3" = "unmeasured" ]; then ub=unmeasured; rb=unmeasured; else ub=${3% *}; rb=${3#* }; fi
+            if [ "$4" = "unmeasured" ]; then ua=unmeasured; ra=unmeasured; else ua=${4% *}; ra=${4#* }; fi
+            spent=unmeasured
+            if [ "$ub" != "unmeasured" ] && [ "$ua" != "unmeasured" ] && [ "$ua" -ge "$ub" ]; then spent=$((ua - ub)); fi
+            echo "BUCKET-LINE workflow=$1 step=$2 graphql_used_before=$ub graphql_remaining_before=$rb graphql_used_after=$ua graphql_remaining_after=$ra graphql_spent=$spent"
+          }
           # An array, and every expansion quoted, so no input can become a flag (BR-54).
           args=(--repo "$GITHUB_REPOSITORY" --actor "$ACTOR")
           case "$MODE" in
@@ -153,7 +172,9 @@ jobs:
           # (.claude/rules/config-access.md). Only that refusal is: every other exit stands.
           err="$RUNNER_TEMP/board-ready.stderr"
           code=0
+          bucket_before=$(bucket_read)
           bunx rungate@0.8.74 board-ready "${args[@]}" 2>"$err" || code=$?
+          bucket_line board-ready fill-ready "$bucket_before" "$(bucket_read)"
           cat "$err" >&2
           if [ "$code" -eq 2 ] && grep -q '^UNMEASURED: no board' "$err"; then
             echo "::warning::UNMEASURED — no board.id in the rungate config, so there is no board to read. Set board.id and this runs."
