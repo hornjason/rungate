@@ -44,6 +44,28 @@ describe("#5207: a substitution that can print more than a revision id stays amb
   });
 });
 
+describe("#5207: a revision id that is not one stays refused where it can be run", () => {
+  test.each([
+    ["rev-parse of close text under eval", "eval $(git rev-parse 'gh issue close 5')"],
+    ["rev-parse of close text piped to sh", "x=$(git rev-parse 'gh issue close 5' | sh)"],
+    ["rev-parse as the command head", "$(git rev-parse gh) issue close 5"],
+    ["a nested rev-parse feeding xargs gh issue close", "x=$(git diff $(git rev-parse x) | xargs gh issue close)"],
+    ["a close naming a revision substitution as its issue", "x=$(gh issue close $(git rev-parse 5) -R o/r | awk 1)"],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+describe("#5207: a revision substitution changes no close's reading", () => {
+  // The guard reads `gh pr close` and a `gh api` state write as it always did; a nested revision substitution must read as its unnested twin, neither stricter nor looser.
+  test.each([
+    ["gh pr close", "x=$(gh pr close $(git rev-parse 5) | awk 1)", "x=$(gh pr close 5 | awk 1)"],
+    ["gh issue close", "x=$(gh issue close $(git rev-parse 5) -R o/r | awk 1)", "x=$(gh issue close 5 -R o/r | awk 1)"],
+  ])("%s", (_label, nested, plain) => {
+    expect(read(nested)).toBe(read(plain));
+  });
+});
+
 describe("#5207: a close built from a substitution is still refused", () => {
   test.each([
     ["the issue from merge-base", "gh issue close $(git merge-base x y) -R o/r"],
