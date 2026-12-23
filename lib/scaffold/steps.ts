@@ -6511,8 +6511,39 @@ function listJsFiles(projectPath: string): { files: string[] } | { unreadable: s
     const why = (r.stderr?.toString() ?? "").trim().split("\n")[0] || (r.exitCode === null ? "git did not finish in 10 s" : `git exited ${r.exitCode}`);
     return { unreadable: why };
   }
-  // --cached also lists an index entry whose file was deleted: that file is not in the tree.
-  return { files: (r.stdout?.toString() ?? "").split("\0").filter(f => f && existsSync(join(projectPath, f))) };
+  // A file the index lists counts whether or not it is on disk: sparse-checkout and skip-worktree leave a tracked file off the disk, and it loads as CommonJS once it is back.
+  return { files: (r.stdout?.toString() ?? "").split("\0").filter(Boolean) };
+}
+
+const ES_MODULE_FORMS = new Set(["es6", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022", "es2023", "es2024", "esnext", "node16", "node18", "node20", "nodenext", "preserve"]);
+
+/**
+ * #5188: a code repository with no `.js` file yet may still emit some at its first build.
+ * `undefined` when the tree says it emits no CommonJS (no tsconfig.json and no `build` script,
+ * or a tsconfig that parses as JSON, has no `extends`, and either sets `compilerOptions.module`
+ * to an ES-module form or sets `noEmit: true` with no `build` script); otherwise the reason it is unknown.
+ */
+function emitsCommonJs(projectPath: string, pkg: Record<string, unknown>): string | undefined {
+  const scripts = pkg.scripts;
+  const hasBuild = typeof scripts === "object" && scripts !== null && !Array.isArray(scripts) && (scripts as Record<string, unknown>).build !== undefined;
+  const tsconfigPath = join(projectPath, "tsconfig.json");
+  let present = true;
+  try { lstatSync(tsconfigPath); } catch { present = false; }
+  if (!present) return hasBuild ? 'package.json has a "build" script and no tsconfig.json says what it emits' : undefined;
+  let config: unknown;
+  try {
+    config = JSON.parse(readFileSync(tsconfigPath, "utf-8"));
+  } catch (e) {
+    return `tsconfig.json could not be read as JSON (${(e as Error).message})`;
+  }
+  if (config === null || typeof config !== "object" || Array.isArray(config)) return "tsconfig.json is not a JSON object";
+  const c = config as Record<string, unknown>;
+  if (c.extends !== undefined) return 'tsconfig.json has "extends", so its module form is not read here';
+  const options = typeof c.compilerOptions === "object" && c.compilerOptions !== null ? (c.compilerOptions as Record<string, unknown>) : {};
+  const form = typeof options.module === "string" ? options.module.toLowerCase() : undefined;
+  if (form !== undefined && ES_MODULE_FORMS.has(form)) return undefined;
+  if (options.noEmit === true && !hasBuild) return undefined;
+  return form === undefined ? 'tsconfig.json sets no "module" form' : `tsconfig.json sets "module": "${options.module}"`;
 }
 
 /**
@@ -6528,8 +6559,10 @@ function listJsFiles(projectPath: string): { files: string[] } | { unreadable: s
  */
 export function ensureModuleType(projectPath: string, actions: string[], opts: { guardJs?: boolean } = {}): void {
   const pkgPath = join(projectPath, "package.json");
-  if (!existsSync(pkgPath)) return;
-  if (lstatSync(pkgPath).isSymbolicLink()) {
+  // lstat, not existsSync: a dangling symbolic link must reach the refusal below.
+  let pkgStat: ReturnType<typeof lstatSync>;
+  try { pkgStat = lstatSync(pkgPath); } catch { return; }
+  if (pkgStat.isSymbolicLink()) {
     actions.push('REFUSED: package.json "type" (a symbolic link; the scaffold does not write through one)');
     return;
   }
@@ -6553,6 +6586,11 @@ export function ensureModuleType(projectPath: string, actions: string[], opts: {
     if (listed.files.length > 0) {
       const shown = listed.files.slice(0, 3).join(", ") + (listed.files.length > 3 ? `, and ${listed.files.length - 3} more` : "");
       actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
+      return;
+    }
+    const emits = emitsCommonJs(projectPath, pkg);
+    if (emits) {
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${emits}, so a build could emit CommonJS .js files that "type": "module" would break and nothing was written; add "type": "module" by hand once the build emits modules`);
       return;
     }
   }

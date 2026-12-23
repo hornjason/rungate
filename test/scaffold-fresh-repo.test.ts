@@ -431,13 +431,70 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
     expect(owed[0]).not.toContain("could not list");
   }, 60_000);
 
-  test("a .js file removed from the tree but still in the index does not block the field", () => {
+  test("a .js file the index lists but the tree lacks (staged then deleted, skip-worktree) still blocks the field", () => {
     const root = repoWith(JSON.stringify({ name: "gone", version: "1.0.0" }));
     git(root, "init", "-q");
     writeFileSync(join(root, "old.js"), "1;\n");
     git(root, "add", "old.js");
     rmSync(join(root, "old.js"));
-    run(root);
-    expect(read(root).type).toBe("module");
+    const out = run(root);
+    expect(read(root).type).toBeUndefined();
+    expect(out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l)).join("\n")).toContain("old.js");
   }, 60_000);
+
+  test("a dangling package.json symbolic link reaches the refusal and is reported", () => {
+    const root = repoWith(JSON.stringify({ name: "dangling", version: "1.0.0" }));
+    git(root, "init", "-q");
+    rmSync(join(root, "package.json"));
+    symlinkSync(join(root, "no-such-target.json"), join(root, "package.json"));
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
+    expect(`${r.stdout}\n${r.stderr}`).toContain('REFUSED: package.json "type"');
+  }, 60_000);
+
+  describe("a build that may emit CommonJS keeps the field unwritten", () => {
+    const owed = (out: string) => out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+    const withTsconfig = (config: string, pkg: Record<string, unknown> = {}) => {
+      const root = repoWith(JSON.stringify({ name: "ts-repo", version: "1.0.0", ...pkg }));
+      git(root, "init", "-q");
+      writeFileSync(join(root, "tsconfig.json"), config);
+      return root;
+    };
+
+    test("module commonjs with an outDir and no .js file yet reads OWED and leaves package.json alone", () => {
+      const root = withTsconfig(JSON.stringify({ compilerOptions: { module: "commonjs", outDir: "dist" } }));
+      const before = readFileSync(join(root, "package.json"), "utf-8");
+      const o = owed(run(root));
+      expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(before);
+      expect(o.length).toBe(1);
+      expect(o[0]).toContain("commonjs");
+    }, 60_000);
+
+    test("no module form, an extends, an unparsable tsconfig, or a build script with no ES-module form all read OWED", () => {
+      for (const root of [
+        withTsconfig(JSON.stringify({ compilerOptions: { outDir: "dist" } })),
+        withTsconfig(JSON.stringify({ extends: "./base.json", compilerOptions: { module: "esnext" } })),
+        withTsconfig('{ // comment\n "compilerOptions": { "module": "esnext" } }'),
+        withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }), { scripts: { build: "tsc" } }),
+      ]) {
+        expect(owed(run(root)).length).toBe(1);
+        expect(read(root).type).toBeUndefined();
+      }
+    }, 240_000);
+
+    test("an ES-module form, or noEmit with no build script, is written; so is the scaffold's own tsconfig", () => {
+      const es = withTsconfig(JSON.stringify({ compilerOptions: { module: "NodeNext", outDir: "dist" } }), { scripts: { build: "tsc" } });
+      run(es);
+      expect(read(es).type).toBe("module");
+      const noEmit = withTsconfig(JSON.stringify({ compilerOptions: { noEmit: true } }));
+      run(noEmit);
+      expect(read(noEmit).type).toBe("module");
+      const own = repoWith(JSON.stringify({ name: "own", version: "1.0.0" }));
+      git(own, "init", "-q");
+      mkdirSync(join(own, "src"), { recursive: true });
+      writeFileSync(join(own, "src", "a.ts"), "export const a = 1;\n");
+      run(own);
+      expect(existsSync(join(own, "tsconfig.json"))).toBe(true);
+      expect(read(own).type).toBe("module");
+    }, 180_000);
+  });
 });
