@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5153-nuc-w521",
+      "paths": [
+        "lib/follow-up-reading.ts",
+        "test/follow-up-reading.test.ts"
+      ],
+      "issue": 5153
+    }
+  ]
+}
