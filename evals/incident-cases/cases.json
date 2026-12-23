@@ -9,6 +9,30 @@
       "fixedBy": 3255,
       "fixKind": "fix-forward",
       "confirmedBy": "hornjason"
+    },
+    {
+      "causedBy": 512,
+      "incident": "the decline list labelled every dot-FILE a dot-directory, so a consumer's .DS_Store was reported as \".DS_Store/\"",
+      "where": [
+        "lib/conformity.ts"
+      ],
+      "fixedBy": 521,
+      "fixKind": "fix-forward",
+      "issue": 518,
+      "confirmedBy": null
+    },
+    {
+      "causedBy": 847,
+      "incident": "tier 2's -i widening made every camelCase `apiKey:` property reference a credential, and the gate exited 1",
+      "where": [
+        "lib/secret-patterns.ts",
+        "lib/scaffold/steps.ts",
+        ".github/workflows/gates.yml"
+      ],
+      "fixedBy": 868,
+      "fixKind": "fix-forward",
+      "issue": 863,
+      "confirmedBy": null
     }
   ]
 }
