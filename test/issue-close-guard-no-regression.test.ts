@@ -171,3 +171,60 @@ describe("#5181: a nested idle substitution in an assignment", () => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
 });
+
+/**
+ * #5182: a heredoc body fed to `cat` is text, whatever printf or echo words it holds, whether or not more commands follow.
+ * A body written to a file another line names (a later `bash f`), a heredoc fed to a shell, and a body that expands a
+ * substitution of its own stay refused.
+ */
+describe("#5182: a cat heredoc body that holds printf words", () => {
+  const NONE = [
+    "cat >> /tmp/x/x.md <<EOF\n\\$(printf pyt)hon3\nEOF\nbun /tmp/x/x.ts",
+    "cat >> /tmp/x/x.md <<EOF\n\\$(printf pyt)hon3\nEOF",
+    'cat >> /tmp/x/x.md <<EOF\nan eval "\\$(/usr/libexec/path_helper -s)" line\nEOF\nbun /tmp/x/x.ts',
+    "cat >> /tmp/x/x.md <<EOF\nthe review found \\`printf pyt\\` spelled out\nEOF\nbun /tmp/x/x.ts",
+    "cat >> /tmp/x/x.md <<EOF\nrun printf hello then echo hi\nEOF\nbun /tmp/x/x.ts",
+    "cat <<EOF\n\\$(printf pyt)hon3\nEOF\nbun /tmp/x/x.ts",
+  ];
+  test.each(NONE.map(c => [c]))("%s reads none", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("none");
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  const REFUSED = [
+    `bash <<EOF\n${CLOSE} $(printf '%s' 12)\nEOF`,
+    "bash <<EOF\n\\$(printf pyt)hon3\nEOF",
+    "cat <<EOF | sh\n\\$(printf pyt)hon3\nEOF",
+    // The file the body is written to is run by a later line.
+    "cat >> /tmp/x/x.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbash /tmp/x/x.sh",
+    // The file is run by a line that does not spell its name, or by a tool that reads it unnamed (review round 1).
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf 'g%s is%s cl%s 5' h sue ose)\nEOF\nbash /tmp/d/r*",
+    'cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbash /tmp/d/ru""n.sh',
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nf=ru; bash /tmp/d/${f}n.sh",
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\n. /tmp/d/r*",
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\ncat /tmp/d/r* | sh",
+    "cat > /tmp/d/Makefile <<EOF\nall:\n\t\\$(printf pyt)hon3\nEOF\nmake -C /tmp/d",
+    "cat > .git/hooks/post-commit <<EOF\n\\$(printf pyt)hon3\nEOF\nchmod +x .git/hooks/p*; git commit --allow-empty -m x",
+    "cat > package.json <<EOF\n\\$(printf pyt)hon3\nEOF\nbun run build",
+    "cat > /tmp/d/run.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbun .",
+    // Round 2: the file is renamed by a glob, or loaded by an assignment or an extensionless path.
+    "cat > /tmp/d/zz9 <<EOF\n\\$(printf pyt)hon3\nEOF\nmv /tmp/d/z* /tmp/d/r.sh\nbun /tmp/d/r.sh",
+    "cat > /tmp/d/zz9 <<EOF\n\\$(printf pyt)hon3\nEOF\ncd /tmp/d && mv z* r.sh && bun r.sh",
+    "cat > /tmp/d/run.js <<EOF\n\\$(printf pyt)hon3\nEOF\nNODE_OPTIONS=--require=/tmp/d/run node /tmp/y.js",
+    "cat > /tmp/d/run.js <<EOF\n\\$(printf pyt)hon3\nEOF\nNODE_OPTIONS=--require=other.js node /tmp/y.js",
+    // A plain `cat` inside a group, a substitution or a process substitution that a shell reads.
+    "{\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n} | sh",
+    "(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n) | sh",
+    "bash <(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n)",
+    'sh -c "$(\ncat <<EOF\n\\$(printf pyt)hon3\nEOF\n)"',
+    "{\ncat > /dev/stdout <<EOF\n\\$(printf pyt)hon3\nEOF\n} | bash",
+    // A target the guard cannot name is never read as a file no one runs.
+    'cat >> "$F" <<EOF\n\\$(printf pyt)hon3\nEOF\nbash "$F"',
+    // The heredoc expands a substitution of its own.
+    `cat >> /tmp/x/x.md <<EOF\n$(printf pyt)hon3 ${CLOSE} 5 -R a/b\nEOF\nbun /tmp/x/x.ts`,
+    `cat >> /tmp/x/x.md <<EOF\n$(${CLOSE} 5 -R a/b)\nEOF\nbun /tmp/x/x.ts`,
+  ];
+  test.each(REFUSED.map(c => [c]))("%s is refused", command => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+});
