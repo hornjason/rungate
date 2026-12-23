@@ -2045,9 +2045,6 @@ function writesOnlyAFileNoOtherLineNames(m: { target: string | null }, outside: 
   // A file a runner reads on its own (a manifest, a config, an env file, a hook, a dotfile, a makefile) is run without being named.
   if (/^\.|^(?:package\.json|bunfig\.toml|tsconfig\.json|Makefile|makefile|GNUmakefile|Dockerfile|Justfile)$|rc$/.test(base) || /(?:^|\/)\.(?:git|husky)\//.test(m.target)) return false;
   if (outside.includes(base) || outside.replace(/["'\\]/g, "").includes(base)) return false;
-  // A module loader resolves a path without its extension (`--require=/d/run` finds `run.js`): that spelling names the file too.
-  const stem = base.replace(/\.(?:[cm]?[jt]sx?|json|node)$/, "");
-  if (stem !== base && outside.replace(/["'\\]/g, "").split(/[\s=:,]+/).some(w => (w.split("/").pop() ?? "") === stem)) return false;
   return runsNothingFrom(outside, true);
 }
 
