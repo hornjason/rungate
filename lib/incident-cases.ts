@@ -172,17 +172,25 @@ export const isAgentLogin = (login: string): boolean => /\[bot\]$|-bot$/i.test(l
 /** `gh api` for one commit, as the fields the record keeps. */
 export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLogin: .committer.login, verified: .commit.verification.verified, reason: .commit.verification.reason}";
 
-/** Read one commit's record through `run`, which returns `gh api`'s stdout or throws. */
+/**
+ * Read one commit's record through `run`, which returns `gh api`'s stdout or throws.
+ * `repo` is `owner/name`, taken from the caller as the root is (#5151): the project's own
+ * `origin` remote, never a literal here. One that is blank, or has a `.` or `..` segment,
+ * reads nothing and returns `null`, since a guessed repository would confirm a case against
+ * another project's commit.
+ */
 export function readConfirmationRecord(
   causedBy: number,
   fixedBy: number,
   confirmedBy: string,
   sha: string,
   run: (args: string[]) => string,
+  repo: string | null,
 ): Omit<ConfirmationRecord, (typeof CONFIRMED_CONTENT)[number]> | null {
+  if (repo === null || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo) || repo.split("/").some(p => p === "." || p === "..")) return null;
   let raw: unknown;
   try {
-    raw = JSON.parse(run(["api", `repos/hornjason/rungate/commits/${sha}`, "--jq", COMMIT_JQ]));
+    raw = JSON.parse(run(["api", `repos/${repo}/commits/${sha}`, "--jq", COMMIT_JQ]));
   } catch {
     return null;
   }
@@ -208,7 +216,7 @@ export function readConfirmationRecord(
 // commit that wrote the row as it stands now is that one: a later commit can
 // rewrite the row, and the record still names the value. So the scorer reads
 // the row's last writer too and binds the two. Jason's rule (2026-12-15,
-// https://github.com/hornjason/rungate/issues/4688#issuecomment-7742418938):
+// the project's issue 4688, comment 7742418938):
 // the record's own commit, or a later writer of the same value whose diff
 // touches only that row. No author is read here: the record carries it.
 

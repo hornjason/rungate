@@ -18,6 +18,7 @@
  */
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
+import { resolveRepoSlug } from "../lib/branch-cleanup";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -313,11 +314,45 @@ describe("#4087: a person, not an agent, wrote confirmedBy", () => {
   test("the record is read from GitHub's reply through an injected runner, and a failed read is null", () => {
     const calls: string[][] = [];
     const reply = JSON.stringify({ commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
-    const r = readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return reply; });
+    const r = readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return reply; }, "acme/widgets");
     expect(r).toEqual({ causedBy: 140, fixedBy: 150, confirmedBy: "hornjason", commit: "abc", authorLogin: "hornjason", committerLogin: "web-flow", verified: true, reason: "valid" });
-    expect(calls[0]?.[1]).toBe("repos/hornjason/rungate/commits/abc");
-    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => { throw new Error("no network"); })).toBeNull();
-    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => "not json")).toBeNull();
+    expect(calls[0]?.[1]).toBe("repos/acme/widgets/commits/abc");
+    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => { throw new Error("no network"); }, "acme/widgets")).toBeNull();
+    expect(readConfirmationRecord(140, 150, "hornjason", "abc", () => "not json", "acme/widgets")).toBeNull();
+  });
+
+  describe("#5151: the repository comes from the project's origin remote, never a literal", () => {
+    const originOf = (url: string | null): string => {
+      const d = tempDir();
+      spawnSync("git", ["-C", d, "init", "-q", "-b", "main"]);
+      if (url !== null) spawnSync("git", ["-C", d, "remote", "add", "origin", url]);
+      return d;
+    };
+
+    test("a project whose origin is acme/widgets reads acme/widgets' commits", () => {
+      const repo = resolveRepoSlug({ projectRoot: originOf("git@github.com:acme/widgets.git") }).slug;
+      expect(repo).toBe("acme/widgets");
+      const calls: string[][] = [];
+      readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return "{}"; }, repo);
+      expect(calls[0]?.[1]).toBe("repos/acme/widgets/commits/abc");
+    });
+
+    test("a project with no readable origin reads nothing, and asks no one else's repository", () => {
+      const repo = resolveRepoSlug({ projectRoot: originOf(null) }).slug;
+      expect(repo).toBeNull();
+      const calls: string[][] = [];
+      const r = readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return "{}"; }, repo);
+      expect(r).toBeNull();
+      expect(calls).toEqual([]);
+    });
+
+    test("a repository that is not owner/name is refused before it reaches a path", () => {
+      for (const bad of ["", "widgets", "a/b/c", "acme/../x", "../..", "./x", "x/.."]) {
+        const calls: string[][] = [];
+        expect(readConfirmationRecord(140, 150, "hornjason", "abc", args => { calls.push(args); return "{}"; }, bad)).toBeNull();
+        expect(calls).toEqual([]);
+      }
+    });
   });
 });
 
