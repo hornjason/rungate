@@ -28,7 +28,7 @@ import { buildBoardReadyScript } from "../lib/scaffold/board-ready-workflow";
 setDefaultTimeout(30_000);
 
 const ROOT = join(import.meta.dir, "..");
-/** The board-ready workflow's pinned version: a plain `0.8.74` or a candidate's `0.8.75-rc.0`. */
+/** The board-ready workflow's pinned version: a plain `7.7.72` or a candidate's `7.7.73-rc.0`. */
 const BOARD_READY_PIN = /bunx rungate@(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]+)?) board-ready/;
 
 const rateLimit = (used: number, remaining: number) =>
@@ -210,12 +210,12 @@ describe("#5192: every board-token workflow step prints the line around its comm
     expect(flow).toContain(indent(buildBoardFlowScript(v as string)));
   });
 
-  // #5211: a release candidate's branch pins `0.8.75-rc.0`, and the capture once matched no pin at all there (the prerelease suffix broke the match).
+  // #5211: a release candidate's branch pins `7.7.73-rc.0`, and the capture once matched no pin at all there (the prerelease suffix broke the match).
   test("the pin capture reads a plain version and a prerelease one, whole", () => {
     const pinOf = (v: string) => BOARD_READY_PIN.exec(`run: bunx rungate@${v} board-ready`)?.[1];
-    expect(pinOf("0.8.75")).toBe("0.8.75");
-    expect(pinOf("0.8.75-rc.0")).toBe("0.8.75-rc.0");
+    expect(pinOf("7.7.73")).toBe("7.7.73");
+    expect(pinOf("7.7.73-rc.0")).toBe("7.7.73-rc.0");
     // The generator's own script for an rc carries that pin, so the capture and the generator agree on it.
-    expect(BOARD_READY_PIN.exec(buildBoardReadyScript("0.8.75-rc.0"))?.[1]).toBe("0.8.75-rc.0");
+    expect(BOARD_READY_PIN.exec(buildBoardReadyScript("7.7.73-rc.0"))?.[1]).toBe("7.7.73-rc.0");
   });
 });
