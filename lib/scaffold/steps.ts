@@ -6501,12 +6501,18 @@ function listJsFiles(projectPath: string): { files: string[] } | { unreadable: s
   // Under a git hook GIT_DIR and friends are set and would point git at the wrong repository.
   const env: Record<string, string | undefined> = { ...process.env };
   for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
-  const r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.js"], { timeout: 10_000, env });
+  let r: ReturnType<typeof Bun.spawnSync>;
+  try {
+    r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.js"], { timeout: 10_000, env });
+  } catch (e) {
+    return { unreadable: (e as Error).message };
+  }
   if (r.exitCode !== 0) {
-    const why = r.stderr.toString().trim().split("\n")[0] || `git exited ${r.exitCode}`;
+    const why = r.stderr.toString().trim().split("\n")[0] || (r.exitCode === null ? "git did not finish in 10 s" : `git exited ${r.exitCode}`);
     return { unreadable: why };
   }
-  return { files: r.stdout.toString().split("\0").filter(Boolean) };
+  // --cached also lists an index entry whose file was deleted: that file is not in the tree.
+  return { files: r.stdout.toString().split("\0").filter(f => f && existsSync(join(projectPath, f))) };
 }
 
 /**

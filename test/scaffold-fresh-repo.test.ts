@@ -326,8 +326,8 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     if (track.length) git("add", ...track);
     return root;
   }
-  const scaffold = (root: string) => {
-    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
+  const scaffold = (root: string, extraEnv: Record<string, string> = {}) => {
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env: { ...env, ...extraEnv } });
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
     return `${r.stdout}\n${r.stderr}`;
   };
@@ -382,8 +382,7 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
 
   test("git cannot list the tree: nothing is written and the OWED line says why", () => {
     const root = repoWith(JSON.stringify({ name: "no-git", version: "1.0.0" }));
-    // An unreadable git directory: `git init` is not run, and a GIT_DIR pointing nowhere is dropped by the step, so the
-    // tree is simply not a repository (the temp dir has no parent repository).
+    // `git init` is not run, so the tree is not a repository (this holds while tmpdir() is outside any repository).
     const out = scaffold(root);
     expect(read(root).type).toBeUndefined();
     const owed = owedPkg2(out);
@@ -396,5 +395,42 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     const out = scaffold(root);
     expect(read(root).type).toBe("commonjs");
     expect(owedPkg2(out)).toEqual([]);
+  }, 60_000);
+});
+
+describe("the .js listing of a fresh code repository reads the tree, not the caller's git environment (#5188)", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const scaffoldScript = join(ROOT, "scripts/scaffold-project.ts");
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  const git = (cwd: string, ...args: string[]) =>
+    spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, env, encoding: "utf-8" });
+  const run = (root: string, extra: Record<string, string> = {}) => {
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env: { ...env, ...extra } });
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    return `${r.stdout}\n${r.stderr}`;
+  };
+
+  test("a GIT_DIR in the caller's environment (a git hook) does not stand in for the tree's own repository", () => {
+    const root = repoWith(JSON.stringify({ name: "hooked", version: "1.0.0" }));
+    git(root, "init", "-q");
+    writeFileSync(join(root, "a.js"), "1;\n");
+    // Left in, GIT_DIR pointing nowhere makes git fail; the step must drop it and still name a.js, not "could not list".
+    const out = run(root, { GIT_DIR: join(root, "no-such-git-dir") });
+    expect(read(root).type).toBeUndefined();
+    const owed = out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("a.js");
+    expect(owed[0]).not.toContain("could not list");
+  }, 60_000);
+
+  test("a .js file removed from the tree but still in the index does not block the field", () => {
+    const root = repoWith(JSON.stringify({ name: "gone", version: "1.0.0" }));
+    git(root, "init", "-q");
+    writeFileSync(join(root, "old.js"), "1;\n");
+    git(root, "add", "old.js");
+    rmSync(join(root, "old.js"));
+    run(root);
+    expect(read(root).type).toBe("module");
   }, 60_000);
 });
