@@ -8,7 +8,8 @@
  * - Three-tier: hot (<100 lines), specialist (scoped rules), cold (on-demand)
  */
 import { existsSync, readFileSync } from "fs";
-import { join } from "path";
+import { dirname, join } from "path";
+import { fileURLToPath } from "url";
 import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
@@ -25,6 +26,30 @@ import { NON_GOALS_SECTION } from "../claude-md-contract";
 import { renderNewSCRules } from "../new-sc-rules";
 
 /**
+ * `owner/repo` of rungate's own public issue tracker, read from a package.json
+ * object: `bugs.url`, then `repository.url` (#5152). Throws when neither names
+ * a GitHub repository: a rule that tells a consumer where to file must not
+ * fall back to a literal.
+ */
+export function upstreamRepository(pkg: unknown): string {
+  const p = (pkg ?? {}) as { bugs?: unknown; repository?: unknown };
+  const urlOf = (field: unknown): string | undefined =>
+    typeof field === "string" ? field : (field as { url?: unknown } | null | undefined)?.url as string | undefined;
+  for (const raw of [urlOf(p.bugs), urlOf(p.repository)]) {
+    if (typeof raw !== "string") continue;
+    const m =
+      raw.match(/github\.com[/:]([^/\s]+)\/([^/#?\s]+?)(?:\.git)?(?:[/#?]|$)/) ?? raw.match(/^github:([^/\s]+)\/([^/#?\s]+)$/);
+    if (m) return `${m[1]}/${m[2]}`;
+  }
+  throw new Error("package.json names no GitHub repository in bugs.url or repository.url, so the upstream filing repository is unknown");
+}
+
+// The harness's own public issue tracker, from package.json bugs.url, so it follows the package if it moves.
+const UPSTREAM_REPOSITORY = upstreamRepository(
+  JSON.parse(readFileSync(join(dirname(fileURLToPath(import.meta.url)), "..", "..", "package.json"), "utf-8")),
+);
+
+/**
  * The command a consumer files a rungate report with (#3062). The
  * reporting-upstream rule prints it, and every `rungate prompt-audit` draft
  * opens with it, so the two cannot drift.
@@ -36,7 +61,7 @@ import { renderNewSCRules } from "../new-sc-rules";
  * not read graces nobody, so the rule says "only", never "gives". A report needs no criterion line, and it must not say it serves
  * none, because #1940 makes a decline the router's outcome, never the filer's.
  */
-export const UPSTREAM_FILING_COMMAND = `gh issue create --repo hornjason/rungate \\
+export const UPSTREAM_FILING_COMMAND = `gh issue create --repo ${UPSTREAM_REPOSITORY} \\
   --label ${CONSUMER_LABEL} \\
   --title "<the symptom, not the fix>" \\
   --body-file <a file you wrote FIRST, in a separate command>`;
@@ -893,7 +918,7 @@ paths:
 
 ## You found something in rungate, not in this project
 
-File it on **hornjason/rungate**, not here, and not as a code comment that
+File it on **${UPSTREAM_REPOSITORY}**, not here, and not as a code comment that
 nobody upstream reads.
 
 \`\`\`bash
@@ -902,7 +927,7 @@ ${UPSTREAM_FILING_COMMAND}
 
 ## Show the body to your user before you send it
 
-**hornjason/rungate is somebody else's repository, and its issues are
+**${UPSTREAM_REPOSITORY} is somebody else's repository, and its issues are
 public.** Filing there publishes whatever you wrote, permanently — a
 deletion later does not un-cache or un-index it. So the body is not yours to
 send on your own judgement: write the file, show it to your user, and send
