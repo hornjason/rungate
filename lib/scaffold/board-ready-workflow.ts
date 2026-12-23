@@ -45,7 +45,7 @@
  *   loses nothing. A report-only dispatch keys its own group, so it cannot drop a
  *   pending write (`BOARD_READY_CONCURRENCY_GROUP`).
  * - **It leaves the run marker `board-hold.yml` leaves (#4867).** Its writes are
- *   signed by the board credential, `rungate-bot`, and the hand-edit reading
+ *   signed by the board credential, the pipeline login, and the hand-edit reading
  *   counts such a write as a hand edit unless a marker from this run accounts
  *   for it. The marker is signed by the workflow's own token (`issues: write`).
  * - **No `continue-on-error` (BR-20).** It swallowed every failure into a
