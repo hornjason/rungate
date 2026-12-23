@@ -35,12 +35,12 @@ function gitOut(cwd: string, args: readonly string[]): string | null {
  */
 export const RECORDER_IGNORED_ALLOWLIST: readonly string[] = ["node_modules/"];
 
-/** `git status --ignored` names a wholly ignored directory as `dir/`, a lone ignored file as its path. */
+/** `git status --ignored --untracked-files=all` names every ignored file by its own path. */
 function ignoredPathAllowed(path: string): boolean {
   return RECORDER_IGNORED_ALLOWLIST.some((allowed) => path === allowed || path.startsWith(allowed) || path.includes(`/${allowed}`));
 }
 
-const CRITERION_LINE =/^- \[( |x|X)\] (\S+?):/;
+const CRITERION_LINE = /^- \[( |x|X)\] (\S+?):/;
 const NEEDS_LINE = /^\s{2,}needs:(.*)$/; // the value is trimmed by the caller: a lazy group between two \s* repeats backtracks
 const READING_LINE = /^\s{2,}reading:(.*)$/;
 // A blank `proved-by:` is the template's blank (the recorder fills it); a waiver line refuses even blank, because withProofLine writes nothing beside one.
@@ -192,8 +192,8 @@ export function recordReading(input: RecordInput): Recorded | Refusal {
   }
   const onMain = gitOut(root, ["show", `HEAD:${spec}`]);
   if (onMain === null) return { refusal: `${spec} is not in main's tip` };
-  // -z: one NUL-separated record per entry, so a path with a space or a quote is read as it is.
-  const status = gitOut(root, ["status", "--porcelain", "-z", "--ignored"]);
+  // -z: one NUL-separated record per entry, so a path with a space or a quote is read as it is; -uall: one record per file, since git folds a directory holding only ignored files into its parent (`!! packages/`) and the allowlist could not see the `node_modules/` inside.
+  const status = gitOut(root, ["status", "--porcelain", "-z", "--ignored", "--untracked-files=all"]);
   if (status === null) return { refusal: "UNMEASURED: `git status` could not be read, so the checkout cannot be shown to be main's tip alone" };
   const entries = status.split("\0").filter((e) => e !== "");
   const dirty = entries.find((e) => !e.startsWith("!! "));

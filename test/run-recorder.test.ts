@@ -327,12 +327,12 @@ describe("recording", () => {
     mkdirSync(join(fx.work, "build"), { recursive: true });
     writeFileSync(join(fx.work, "build", "x.js"), "out");
     const dir = recordReading(input(fx.work));
-    expect("refusal" in dir && dir.refusal).toContain("ignored file build/");
+    expect("refusal" in dir && dir.refusal).toContain("ignored file build/x.js");
     rmSync(join(fx.work, "build"), { recursive: true });
     mkdirSync(join(fx.work, "node_modules_old"), { recursive: true });
     writeFileSync(join(fx.work, "node_modules_old", "x.js"), "out");
     const look = recordReading(input(fx.work));
-    expect("refusal" in look && look.refusal).toContain("ignored file node_modules_old/");
+    expect("refusal" in look && look.refusal).toContain("ignored file node_modules_old/x.js");
     expect(existsSync(join(fx.work, "ran.marker"))).toBe(false);
   });
 
@@ -343,6 +343,14 @@ describe("recording", () => {
     const done = recordReading(input(fx.work));
     expect("refusal" in done).toBe(false);
     expect(existsSync(join(fx.work, "ran.marker"))).toBe(true);
+  });
+
+  test("a node_modules/ nested in a workspace package is on the allowlist too", () => {
+    const fx = ignoring(specWith(["reading: touch ran.marker"]), "node_modules/\n");
+    mkdirSync(join(fx.work, "packages", "a", "node_modules"), { recursive: true });
+    writeFileSync(join(fx.work, "packages", "a", "node_modules", "x.js"), "dep");
+    const done = recordReading(input(fx.work));
+    expect("refusal" in done).toBe(false);
   });
 
   test("an allowlisted entry beside one that is not still refuses, and the allowlist is a declared list", () => {
