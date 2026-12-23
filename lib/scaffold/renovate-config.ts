@@ -74,8 +74,9 @@ export const BUN_GROUP_PACKAGES: readonly string[] = ["bun", "oven/bun", "docker
  * `lockFileMaintenance` both take `prConcurrentLimit`), not at the top level,
  * so the rungate pin, majors and non-merging updates are not themselves held
  * back from opening. The limit gates opening a branch, never updating one
- * already open. `rebaseWhen` stays unset: `never` or `conflicted` strands an
- * automerge branch behind a strict base forever.
+ * already open. (#5093 left `rebaseWhen` unset because a top-level `never` or
+ * `conflicted` strands an automerge branch behind a strict base forever;
+ * #5205 sets it per rule, below.)
  *
  * Two costs, read from Renovate's source (lib/workers/global/limits.ts,
  * lib/workers/repository/process/limits.ts) on 2026-12-21: the count a
@@ -86,6 +87,27 @@ export const BUN_GROUP_PACKAGES: readonly string[] = ["bun", "oven/bun", "docker
  * the Monday window opens the following Monday.
  */
 export const AUTOMERGE_PR_CONCURRENT_LIMIT = 1;
+
+/**
+ * When Renovate rebases an open branch (#5205). `auto` read as
+ * `behind-base-branch` here (automerge on, strict branch protection), so every
+ * open pull request took a fresh CI run on every base move, schedule or not:
+ * 23 test jobs and 733 runner-minutes in 24 h on asaCommandCenter, for 8
+ * merges. The default is now `conflicted`: the rungate pin (completed by
+ * `rungate-upgrade.yml`, merged by a person), every major and every
+ * non-merging update are rebased only when they conflict.
+ *
+ * An automerging rule must NOT inherit it: a non-conflicted branch behind a
+ * strict base could never merge (#5093). Each keeps `behind-base-branch`, and
+ * the top-level `updateNotScheduled: false` confines that rebase to the rule's
+ * schedule (Monday, before 06:00 UTC). Path to merged: opened in the window,
+ * CI passes and the platform merges it; if the base moved first it is rebased
+ * in the same window; if the window closes first it waits, behind, and is
+ * rebased in the next one, so a week at most, and one rebase per base move
+ * only inside the window.
+ */
+export const DEFAULT_REBASE_WHEN = "conflicted";
+export const AUTOMERGE_REBASE_WHEN = "behind-base-branch";
 
 export const BUN_GROUP_NAME = "bun";
 export const WEEKLY_GROUP_NAME = "weekly patch and minor updates";
@@ -125,6 +147,7 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
       groupName: WEEKLY_GROUP_NAME,
       automerge: true,
       prConcurrentLimit: AUTOMERGE_PR_CONCURRENT_LIMIT,
+      rebaseWhen: AUTOMERGE_REBASE_WHEN,
     },
     {
       description: "Bun, in one pull request: .bun-version, engines.bun, the oven/bun image and Bun's type packages",
@@ -137,6 +160,7 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
       matchUpdateTypes: ["minor", "patch"],
       automerge: true,
       prConcurrentLimit: AUTOMERGE_PR_CONCURRENT_LIMIT,
+      rebaseWhen: AUTOMERGE_REBASE_WHEN,
     },
     {
       description: "A release is not taken until it has stood for three days (the rungate pin's soak is its channel's age gate, ADR-050)",
@@ -172,6 +196,8 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
     dependencyDashboard: true,
     dependencyDashboardFooter: DASHBOARD_FOOTER,
     osvVulnerabilityAlerts: true,
+    rebaseWhen: DEFAULT_REBASE_WHEN,
+    updateNotScheduled: false,
     platformAutomerge: true,
     automergeType: "pr",
     major: { dependencyDashboardApproval: true },
@@ -180,6 +206,7 @@ export function buildRenovateConfig(channel: UpgradeChannel = "latest"): Renovat
       schedule: RENOVATE_WEEKLY_SCHEDULE,
       automerge: true,
       prConcurrentLimit: AUTOMERGE_PR_CONCURRENT_LIMIT,
+      rebaseWhen: AUTOMERGE_REBASE_WHEN,
     },
     gitIgnoredAuthors: [RUNGATE_UPGRADE_AUTHOR_EMAIL],
     packageRules,
