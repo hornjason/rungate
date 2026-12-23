@@ -992,7 +992,7 @@ async function applyBotFlag(
     const asked = args.find(a => a.startsWith("--bot="))?.slice("--bot=".length) ?? args[args.indexOf("--bot") + 1] ?? "";
     return { lines: ["", `--bot: ${flag.problem}`], unmeasured: 1, bot: { login: asked || "(no login)", problem: `the --bot value was refused, so no login was read (${flag.problem})` } };
   }
-  if (defaulted && configProblem !== undefined) return { lines: [], unmeasured: 0, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
+  if (defaulted && configProblem !== undefined) return { lines: ["", `--bot: UNMEASURED — ${configProblem}; name one with --bot <login>`], unmeasured: 1, bot: { login, problem: `the default login comes from board.pipelineAccount, and ${configProblem}` } };
   if (defaulted && resolved === null) return { lines: ["", `--bot: UNMEASURED — ${NO_PIPELINE_ACCOUNT}; name one with --bot <login>`], unmeasured: 1, bot: { login, problem: NO_PIPELINE_ACCOUNT } };
   if (resolved === null) return { lines: [], unmeasured: 0, bot: { login, ...(configProblem !== undefined ? { problem: `board.pipelineAccount: ${configProblem}` } : configured === null ? { problem: NO_PIPELINE_ACCOUNT } : {}) } };
   // #4066: an audit never writes, even to a direct caller; the CLI refuses first, this keeps the writer itself from applying.

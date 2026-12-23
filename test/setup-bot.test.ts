@@ -471,6 +471,8 @@ describe("#5129: --setup --fix grants the lane account after the board step make
     expect(calls).toEqual([]);
     expect(out.bot.login).toBe("(no login)");
     expect(out.bot.problem).toContain("board.pipelineAccount");
+    // #5150 review: a corrupt key counts as UNMEASURED exactly as the unset key does, so the scaffold cannot exit 0 over a table that says UNMEASURED.
+    expect(out.unmeasured).toBeGreaterThan((await sequence(true)).out.unmeasured);
   });
 
   test("#5150: board.pipelineAccount unset: UNMEASURED naming the key, no grant, and no fleet login substituted", async () => {

@@ -683,12 +683,22 @@ function breakerFloor(
     }
     lib = `${scratch}/lib/approval-floor.ts`;
   }
+  // #5150: the account is read here with the INSTALLED config reader and handed over, because the base's extracted tree has no node_modules for the loader's zod. A corrupt value, or a reader that cannot run, is a reading nobody took.
+  const readersLib = Bun.fileURLToPath(new URL("../lib/config-readers.ts", import.meta.url));
+  const acct = run(
+    ["bun", "-e", "const cr = await import(process.argv[1]); try { console.log(JSON.stringify({ account: cr.readPipelineAccountStrict(process.argv[2]) })); } catch (e) { console.log(JSON.stringify({ unreadable: true })); }", readersLib, top?.out ?? process.cwd()],
+    Math.max(timeoutMs, 120_000), undefined, process.env.TMPDIR || "/tmp",
+  );
+  if (!acct.ok) return null;
+  let account = "";
+  try { const a = JSON.parse(acct.out) as { account?: unknown ; unreadable?: unknown }; if (a.unreadable === true) return null; account = typeof a.account === "string" ? a.account : ""; } catch { return null; }
   // #5111 round 3: the breaker child runs in a neutral directory (the scratch copy, or the temp dir), never the branch checkout: Bun reads a cwd bunfig.toml preload, so a branch could run its own code inside the process that judges it. The checkout is named by --root.
   const r = run([
     "bun", lib, "--author", author, "--head", head, "--reviews-json", JSON.stringify(reviews),
     ...(baseRef !== undefined ? ["--ref", baseRef] : []),
     ...(guardrailFile !== undefined ? ["--guardrail-file", guardrailFile.startsWith("/") ? guardrailFile : `${process.cwd()}/${guardrailFile}`] : []),
     "--root", top?.out ?? process.cwd(),
+    "--pipeline-account", account,
   ], Math.max(timeoutMs, 120_000), undefined, scratch ?? (process.env.TMPDIR || "/tmp"));
   if (scratch !== undefined) run(["rm", "-rf", scratch], timeoutMs);
   if (!r.ok) return null;

@@ -26,7 +26,6 @@
 import { readFileSync } from "fs";
 import { join, resolve } from "path";
 import type { GuardrailReading } from "./guardrail-rates";
-import { readPipelineAccountStrict } from "./config-readers";
 import { readBreaker, type BreakerReading, type BreakerState } from "./review-circuit-breaker";
 
 /** The most people the guard ever asks for: the one that exists (ADR-049 Decision 2). */
@@ -193,7 +192,9 @@ export function main(argv: readonly string[]): number {
     // A corrupt board.pipelineAccount throws (never reads as unset); it is reported as a config problem, not a breaker one.
     let pipelineAccount: string | null;
     try {
-      pipelineAccount = readPipelineAccountStrict(root);
+      // `--pipeline-account` is the caller's own reading (verify-merge-ref hands it over, since a base's extracted tree has no node_modules for the config loader's zod); empty means unset.
+      const given = flag(argv, "pipeline-account");
+      pipelineAccount = given !== undefined ? (given.trim() === "" ? null : given) : (require("./config-readers") as typeof import("./config-readers")).readPipelineAccountStrict(root);
     } catch (e) {
       console.error(`UNMEASURED: the rungate config's board.pipelineAccount could not be read: ${(e as Error).message}`);
       return 1;
