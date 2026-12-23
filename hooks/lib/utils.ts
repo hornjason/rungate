@@ -2515,6 +2515,8 @@ function printsFeedOnlyReaders(raw: string): boolean {
   if (q || depth !== 0 || tick) return false;
   split("");
   const heads = stages.map(s => (s.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
+  // A stage that sources a file, evals text, or defines a function runs what it is handed: that line keeps the old reading, as every test of it expects.
+  if (stages.some((s, k) => /^(?:\.|source|eval|exec)$/.test(heads[k].replace(/["'\\]/g, "")) || /^\s*(?:function\s|[A-Za-z_][\w.:-]*\s*\(\s*\))/.test(s.text))) return false;
   const printAt = heads.map(h => /^(?:echo|printf|print)$/.test(h));
   const printCount = printAt.filter(Boolean).length;
   if (printCount === 0 || printCount !== (raw.match(/\b(?:echo|printf|print)\b/g) ?? []).length) return false;
