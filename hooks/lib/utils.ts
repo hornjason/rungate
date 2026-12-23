@@ -2519,12 +2519,18 @@ function printsFeedOnlyReaders(raw: string): boolean {
   const heads = stages.map(s => (s.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
   // A stage that sources a file, evals text, or defines a function runs what it is handed: that line keeps the old reading, as every test of it expects.
   if (stages.some((s, k) => /^(?:\.|source|eval|exec)$/.test(heads[k].replace(/["'\\]/g, "")) || /^\s*(?:function\s|[A-Za-z_][\w.:-]*\s*\(\s*\))/.test(s.text))) return false;
-  const printAt = heads.map(h => /^(?:echo|printf|print)$/.test(h));
+  // A head that expands (`$X`, `$(which gh)`, a backtick) runs text this function cannot read: the line keeps the old reading.
+  if (heads.some(h => /[$`]/.test(h))) return false;
+  // The shell removes quotes and backslashes first: `p\rintf` and `"echo"` are prints.
+  const bare = (h: string) => h.replace(/["'\\]/g, "");
+  const printAt = heads.map(h => /^(?:echo|printf|print)$/.test(bare(h)));
   const printCount = printAt.filter(Boolean).length;
-  if (printCount === 0 || printCount !== (raw.match(/\b(?:echo|printf|print)\b/g) ?? []).length) return false;
+  if (printCount === 0 || printCount !== (raw.replace(/["'\\]/g, "").match(/\b(?:echo|printf|print)\b/g) ?? []).length) return false;
   return stages.every((s, k) => {
     if (!printAt[k]) return true;
     if (s.sep === "|" || /[<>]/.test(s.text)) return false;
+    // `printf -v VAR` stores its text in a variable a later command can run.
+    if (s.text.trim().split(/\s+/).slice(1).some(w => /^-v/.test(w))) return false;
     let end = k + 1;
     while (end < stages.length && stages[end].sep === "|") end++;
     if (end === k + 1) return false;

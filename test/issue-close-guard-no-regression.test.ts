@@ -170,6 +170,12 @@ describe("#5191: an echo whose output reaches no shell", () => {
     `printf 'g%s issue clo%s 5\\n' h se | uniq - f; bash f`,
     `cp /bin/bash ./cat; printf 'g%s issue clo%s 5\\n' h se | ./cat`,
     `printf 'g%s issue clo%s 5 #\\' h se | bash #' | wc`,
+    // Second review: an expanded head, a quote-split print head and `printf -v` each keep the old reading.
+    `echo x | wc -l; $(which gh) issue clo$'se' 5`,
+    `echo x | wc -l; $X`,
+    `echo ok | wc -l; p\\rintf 'g%s issue clo%s 5\\n' h se | bash`,
+    `echo ok | wc -l; "printf" 'g%s issue clo%s 5\\n' h se | bash`,
+    `printf -v X 'g%s issue clo%s 5' h se | wc; $X`,
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
   test.each(REFUSED.map(c => [c]))("%s is refused or reads the close", command => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");
