@@ -138,7 +138,7 @@ async function closingIssues(
 /**
  * The run marker `board-hold.yml` leaves (#3794), left here after a lane write
  * the read-back confirmed (#4848). The write is signed by the board credential,
- * which is `rungate-bot`, and the hand-edit reading counts a `rungate-bot` write
+ * which is the pipeline login, and the hand-edit reading counts a pipeline-login write
  * as a person's unless a marker from the workflow's own `GITHUB_TOKEN` accounts
  * for it. Never signed with the board credential: that is the account a marker
  * exists to tell from the pipeline's.

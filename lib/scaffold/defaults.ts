@@ -249,7 +249,7 @@ export function buildDefaultHooks(): HookRegistration[] {
       // `cleanupStaleBranches({maxAgeDays: 7})`, which issues
       // `git push origin --delete` per stale branch, gated by an open-PR
       // check that `lib/branch-cleanup.ts` USED to default to the slug
-      // `hornjason/pai-harness` — so on a consumer the guard asked about THIS
+      // `<owner>/<repo>` of the pipeline's own repository — so on a consumer the guard asked about THIS
       // repository and could never say stop. A classification made by reading
       // a hook's header is not a classification; follow the dynamic imports.
       //
