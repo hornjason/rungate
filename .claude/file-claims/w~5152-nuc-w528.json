@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5152-nuc-w528",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "test/gen-agents-md.test.ts"
+      ],
+      "issue": 5152
+    }
+  ]
+}
