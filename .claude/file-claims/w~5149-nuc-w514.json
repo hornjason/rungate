@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5149-nuc-w514",
+      "paths": [
+        "gates/SCHEMA-GUIDE.md",
+        "test/schema-guide-no-home-path.test.ts"
+      ],
+      "issue": 5149
+    }
+  ]
+}
