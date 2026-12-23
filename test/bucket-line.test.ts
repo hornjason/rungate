@@ -9,7 +9,7 @@
  */
 import { describe, expect, test, setDefaultTimeout } from "bun:test";
 import { spawnSync } from "child_process";
-import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -151,12 +151,27 @@ describe("#5192: the shell snippet the generated workflows carry prints the same
   });
 
   test("no board token: unmeasured, and gh is never called (it would answer from another identity)", () => {
-    const r = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", `${buildBucketLineShell()}\nb=$(bucket_read); bucket_line wf step "$b" "$b"`], {
-      encoding: "utf-8",
-      env: { PATH: "/nonexistent-so-gh-cannot-run" },
-    });
-    expect(r.status, r.stderr).toBe(0);
-    expect(r.stdout.trim()).toBe(formatBucketLine("wf", "step", FAILED, FAILED));
+    // A fake gh that would answer is on PATH and BOARD_PROJECT_TOKEN is unset: only the guard keeps it from being called.
+    const dir = mkdtempSync(join(tmpdir(), "bucket-line-notoken-"));
+    try {
+      const bin = join(dir, "bin");
+      spawnSync("mkdir", ["-p", bin]);
+      const called = join(dir, "gh-was-called");
+      writeFileSync(
+        join(bin, "gh"),
+        ["#!/bin/bash", `: > ${JSON.stringify(called)}`, `echo '{"resources":{"graphql":{"used":1,"remaining":4999}}}'`, ""].join("\n"),
+      );
+      chmodSync(join(bin, "gh"), 0o755);
+      const r = spawnSync("/bin/bash", ["-euo", "pipefail", "-c", `${buildBucketLineShell()}\nb=$(bucket_read); bucket_line wf step "$b" "$b"`], {
+        encoding: "utf-8",
+        env: { PATH: `${bin}:/usr/bin:/bin`, GH_TOKEN: "job-token" },
+      });
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout.trim()).toBe(formatBucketLine("wf", "step", FAILED, FAILED));
+      expect(existsSync(called), "gh must not be called without the board token").toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 
   test("an answer that is not two numbers is unmeasured, not a spend", () => {
