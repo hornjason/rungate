@@ -10418,6 +10418,102 @@ describe("#5154: a gh issue create inside a shell loop is refused before it runs
       expect(r.refusal, cmd).toBe(LOOP_FILING_REFUSAL);
     }
   });
+
+  // #5172: a generated row per shape. Each LOOPED shape is a create that a shell in a loop runs;
+  // each ADMITTED shape has the same loop and a body that only MENTIONS the create.
+  const CREATE_5172 = "gh issue create --title t --body-file a.md";
+  const loopOf = (body: string) => `for f in a b; do ${body}\ndone`;
+  const heredoc = (head: string, text = CREATE_5172) => `${head} <<'EOF'\n${text}\nEOF`;
+
+  test("#5172: a heredoc that reaches a shell through a pipeline or a group reads as looped", () => {
+    for (const cmd of [
+      loopOf(`cat <<'EOF' | sed s/x/x/ | bash\n${CREATE_5172}\nEOF\n`),
+      loopOf(`{ cat; } <<'EOF' | bash\n${CREATE_5172}\nEOF\n`),
+      loopOf(`{ cat | bash; } <<'EOF'\n${CREATE_5172}\nEOF\n`),
+      loopOf(`cat <<'EOF' | { bash; }\n${CREATE_5172}\nEOF\n`),
+      loopOf(`cat <<'EOF' | cat | cat | bash -s "$f"\n${CREATE_5172}\nEOF\n`),
+      loopOf(`( cat | bash ) <<< '${CREATE_5172}'`),
+      `for f in a b; do cat <<< '${CREATE_5172}' | bash; done`,
+      `while read f; do { cat | bash; } <<'EOF'\n${CREATE_5172}\nEOF\ndone < list`,
+      loopOf(`{ cat <<'EOF'\n${CREATE_5172}\nEOF\n} | bash`),
+      loopOf(`( cat <<'EOF'\n${CREATE_5172}\nEOF\n) | bash`),
+      `for f in a; do for g in c; do cat <<'EOF'; done | bash\n${CREATE_5172}\nEOF\ndone`,
+      `for f in a b; do cat <<'EOF' | bash\n${CREATE_5172}\nEOF\ndone`,
+    ]) expect(loopedCreate(cmd), cmd).toBe(true);
+  });
+
+  test("#5172 CONTROL: a pipeline or group the loop does not run, or whose shell reads another stdin, is not looped", () => {
+    for (const cmd of [
+      `cat <<'EOF' | sed s/x/x/ | bash\n${CREATE_5172}\nEOF`,
+      `{ cat | bash; } <<'EOF'\n${CREATE_5172}\nEOF`,
+      loopOf(`cat <<'EOF' | sed s/x/x/ | bash < "$f"\n${CREATE_5172}\nEOF\n`),
+      loopOf(`cat <<'EOF' | sed s/x/x/ | bash -c true\n${CREATE_5172}\nEOF\n`),
+      loopOf(`cat <<'EOF' | sed s/x/x/ | grep x\n${CREATE_5172}\nEOF\n`),
+      loopOf(`{ cat; } <<'EOF' | grep x\n${CREATE_5172}\nEOF\n`),
+      loopOf(`{ cat; } <<'EOF'\n${CREATE_5172}\nEOF\n`),
+      loopOf(`{ bash < "$f"; } <<'EOF'\n${CREATE_5172}\nEOF\n`),
+      `for f in a b; do echo "$f"; done | bash <<'EOF'\n${CREATE_5172}\nEOF`,
+    ]) expect(loopedCreate(cmd), cmd).toBe(false);
+  });
+
+  test("#5172: the shell a wrapper with a value flag runs reads its stdin, and any shell spelling counts", () => {
+    for (const head of [
+      `sudo -u "$u" bash`,
+      `timeout "$t" bash`,
+      `sudo -u bob bash`,
+      `sudo -ubob bash`,
+      `sudo --user bob bash`,
+      `env -u X bash`,
+      `env -u X -i A=1 bash -s`,
+      `timeout -s KILL 5 bash -s`,
+      `timeout --signal=KILL 5 bash`,
+      `nice -n 5 sudo -g wheel -u root bash`,
+      `"$SHELL"`,
+      `\${SHELL}`,
+      `ksh93`,
+      `rbash`,
+      `/usr/bin/mksh`,
+      `sudo -u grep bash`,
+      `env -u head bash`,
+    ]) expect(loopedCreate(loopOf(heredoc(head))), head).toBe(true);
+  });
+
+  test("#5172: a wrapper's value spelled as a counter's name does not hide the -c it belongs to", () => {
+    for (const head of [`sudo -u grep bash -c`, `env -u head bash -c`, `timeout -s KILL 5 bash -c`, `sudo -u "$u" sg g -c`, `sudo -u cut bash -ec`]) {
+      expect(loopedCreate(loopOf(`${head} '${CREATE_5172}'`)), head).toBe(true);
+    }
+    for (const head of [`sudo -u bash grep -c`, `env -u bash wc -c`, `timeout -s KILL 5 grep -c`]) {
+      expect(loopedCreate(loopOf(`${head} 'gh issue create' "$f"`)), head).toBe(false);
+    }
+  });
+
+  test("#5172 CONTROL: a command that only takes the text on stdin is not a shell, whatever it is wrapped in", () => {
+    for (const head of [
+      `cat "$f"`,
+      `grep -q "$f"`,
+      `tee "$f"`,
+      `sudo -u bob cat "$f"`,
+      `sudo -u bash tee "$f"`,
+      `env -u X cat "$f"`,
+      `timeout "$t" tee "$f"`,
+      `timeout -s KILL 5 cat`,
+      `rsh host`,
+      `bash scripts/check.sh "$f"`,
+      `sudo -u bob bash scripts/check.sh "$f"`,
+      `env -u X bash -c true`,
+    ]) expect(loopedCreate(loopOf(heredoc(head))), head).toBe(false);
+    expect(loopedCreate(loopOf(`sudo -u bob bash <<'EOF' < "$f"\n${CREATE_5172}\nEOF\n`))).toBe(false);
+  });
+
+  test("#5172: the refusal reaches the gate for a pipeline, a group and a wrapper", async () => {
+    for (const cmd of [
+      loopOf(`cat <<'EOF' | sed s/x/x/ | bash\n${CREATE_5172}\nEOF\n`),
+      loopOf(heredoc(`sudo -u "$u" bash`)),
+    ]) {
+      const r = await filingGate(cmd, { projectRoot: tmpdir() });
+      expect(r.refusal, cmd).toBe(LOOP_FILING_REFUSAL);
+    }
+  });
   test("CONTROL: -c of a non-shell (grep -c) naming the create text in a loop is a count, not a filing", () => {
     expect(loopedCreate(`for f in a b; do grep -c 'gh issue create' "$f"; done`)).toBe(false);
     expect(loopedCreate(`for f in a b; do eval 'gh issue create --title t --body-file a.md'; done`)).toBe(true);
