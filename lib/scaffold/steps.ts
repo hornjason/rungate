@@ -6494,13 +6494,33 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
 }
 
 /**
+ * What git lists as a `.js` file in the tree (tracked or untracked, ignored files left out):
+ * `{ files }` on a read, `{ unreadable }` with the reason when git could not list it.
+ */
+function listJsFiles(projectPath: string): { files: string[] } | { unreadable: string } {
+  // Under a git hook GIT_DIR and friends are set and would point git at the wrong repository.
+  const env: Record<string, string | undefined> = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  const r = Bun.spawnSync(["git", "-C", projectPath, "ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "*.js"], { timeout: 10_000, env });
+  if (r.exitCode !== 0) {
+    const why = r.stderr.toString().trim().split("\n")[0] || `git exited ${r.exitCode}`;
+    return { unreadable: why };
+  }
+  return { files: r.stdout.toString().split("\0").filter(Boolean) };
+}
+
+/**
  * #5105: the generated suite's PKG-2 needs `"type": "module"`. A workflow repository is
  * fresh (nothing in it is CommonJS yet), so the scaffold adds the field when `package.json`
- * has none, and never changes one that is there. It is not done for a code repository: adding
- * it there would turn an existing CommonJS project's `.js` files into modules.
+ * has none, and never changes one that is there.
+ * #5188: a code repository gets the same field only when nothing in the tree would change
+ * meaning, which is when git lists no `.js` file (`guardJs`): the field decides how a `.js`
+ * file loads and no other (`.mjs`, `.cjs` and `.ts` load as they did). With a `.js` file there,
+ * or when git cannot list the tree, nothing is written and an OWED line names PKG-2, the field
+ * and the reason, so the hand step is read at scaffold time and not found at the first push.
  * A symbolic link, an unreadable file or a non-object is reported and left alone.
  */
-export function ensureModuleType(projectPath: string, actions: string[]): void {
+export function ensureModuleType(projectPath: string, actions: string[], opts: { guardJs?: boolean } = {}): void {
   const pkgPath = join(projectPath, "package.json");
   if (!existsSync(pkgPath)) return;
   if (lstatSync(pkgPath).isSymbolicLink()) {
@@ -6518,6 +6538,18 @@ export function ensureModuleType(projectPath: string, actions: string[]): void {
     return;
   }
   if (pkg.type !== undefined) return;
+  if (opts.guardJs) {
+    const listed = listJsFiles(projectPath);
+    if ("unreadable" in listed) {
+      actions.push(`OWED: PKG-2 package.json "type" — git could not list the tree (${listed.unreadable}), so whether a .js file would change meaning is unknown and nothing was written; add "type": "module" by hand if the tree has no CommonJS .js file`);
+      return;
+    }
+    if (listed.files.length > 0) {
+      const shown = listed.files.slice(0, 3).join(", ") + (listed.files.length > 3 ? `, and ${listed.files.length - 3} more` : "");
+      actions.push(`OWED: PKG-2 package.json "type" — ${shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
+      return;
+    }
+  }
   pkg.type = "module";
   const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
   const body = JSON.stringify(pkg, null, indent) + "\n";

@@ -277,7 +277,8 @@ What does this workflow produce?
   seedSuccessDoc(projectPath, actions);
   runAuditSpecsFix(projectPath, actions);
   addPaiHarnessDevDep(projectPath, actions);
-  if (projectType === "workflow") ensureModuleType(projectPath, actions);
+  // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
+  ensureModuleType(projectPath, actions, { guardJs: projectType !== "workflow" });
   createClaudeMdBridge(projectPath, actions);
   // See STEPS_NOT_MINIMAL.
   if (isStepIncluded("createCiWorkflows", profile)) {
