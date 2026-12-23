@@ -31,6 +31,7 @@
 import { spawnSync } from "child_process";
 import { readFileSync } from "fs";
 import { join } from "path";
+import { resolveRepoSlug } from "./branch-cleanup.ts";
 
 /** Where the set lives, relative to a project root. */
 export const INCIDENT_CASES_PATH = "evals/incident-cases/cases.json";
@@ -172,17 +173,32 @@ export const isAgentLogin = (login: string): boolean => /\[bot\]$|-bot$/i.test(l
 /** `gh api` for one commit, as the fields the record keeps. */
 export const COMMIT_JQ = "{commit: .sha, authorLogin: .author.login, committerLogin: .committer.login, verified: .commit.verification.verified, reason: .commit.verification.reason}";
 
-/** Read one commit's record through `run`, which returns `gh api`'s stdout or throws. */
+/**
+ * The `owner/name` the confirmation records are read from: the project's own `origin`
+ * remote, never a literal (#5151). `null` when it cannot be read, and a caller treats that
+ * as no record.
+ */
+export function confirmationRepo(root: string): string | null {
+  return resolveRepoSlug({ projectRoot: root }).slug;
+}
+
+/**
+ * Read one commit's record through `run`, which returns `gh api`'s stdout or throws.
+ * `repo` is `owner/name`; a blank one reads nothing and returns `null`, since a guessed
+ * repository would confirm a case against another project's commit.
+ */
 export function readConfirmationRecord(
   causedBy: number,
   fixedBy: number,
   confirmedBy: string,
   sha: string,
   run: (args: string[]) => string,
+  repo: string | null,
 ): Omit<ConfirmationRecord, (typeof CONFIRMED_CONTENT)[number]> | null {
+  if (repo === null || !/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(repo)) return null;
   let raw: unknown;
   try {
-    raw = JSON.parse(run(["api", `repos/hornjason/rungate/commits/${sha}`, "--jq", COMMIT_JQ]));
+    raw = JSON.parse(run(["api", `repos/${repo}/commits/${sha}`, "--jq", COMMIT_JQ]));
   } catch {
     return null;
   }
@@ -208,7 +224,7 @@ export function readConfirmationRecord(
 // commit that wrote the row as it stands now is that one: a later commit can
 // rewrite the row, and the record still names the value. So the scorer reads
 // the row's last writer too and binds the two. Jason's rule (2026-12-15,
-// https://github.com/hornjason/rungate/issues/4688#issuecomment-7742418938):
+// the project's issue 4688, comment 7742418938):
 // the record's own commit, or a later writer of the same value whose diff
 // touches only that row. No author is read here: the record carries it.
 
