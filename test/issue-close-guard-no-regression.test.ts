@@ -161,6 +161,15 @@ describe("#5191: an echo whose output reaches no shell", () => {
     `echo "@CLOSE@ 5" | wc -w; bash -c "bun test a"`,
     `echo "@CLOSE@ 5" | tee x | bash`,
     `echo "@CLOSE@ 5" > f; bash -c "bun test a"; bash f`,
+    // A close built with no close word on the line: only the reading of where the print goes can refuse these (#5191 review).
+    `printf 'g%s issue clo%s 5\\n' h se | bash`,
+    `printf 'g%s issue clo%s 5\\n' h se | wc $(bash)`,
+    "printf 'g%s issue clo%s 5\\n' h se | cat `bash`",
+    `printf 'g%s issue clo%s 5\\n' h se | head -n1 $(sh)`,
+    `echo -e 'g\\x68 issue clo\\x73e 5' | wc $(bash)`,
+    `printf 'g%s issue clo%s 5\\n' h se | uniq - f; bash f`,
+    `cp /bin/bash ./cat; printf 'g%s issue clo%s 5\\n' h se | ./cat`,
+    `printf 'g%s issue clo%s 5 #\\' h se | bash #' | wc`,
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
   test.each(REFUSED.map(c => [c]))("%s is refused or reads the close", command => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");

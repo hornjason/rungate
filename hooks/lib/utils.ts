@@ -2476,7 +2476,7 @@ function holdsRunner(raw: string, flat: string): boolean {
 }
 
 /** Programs that only read what a pipe hands them: they run none of it, and their own output goes to the terminal. */
-const PIPE_READERS = /^(?:wc|grep|egrep|fgrep|uniq|cat|head|tail|cut)$/;
+const PIPE_READERS = /^(?:wc|grep|egrep|fgrep|cat|head|tail|cut)$/;
 
 /**
  * #5191: every print (`echo`, `printf`, `print`) on the line heads a pipeline whose other stages are all pipe readers
@@ -2495,6 +2495,8 @@ function printsFeedOnlyReaders(raw: string): boolean {
   const split = (next: string) => { stages.push({ text: cur, sep }); cur = ""; sep = next; };
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
+    // A backslash is literal inside single quotes: `'a\'` ends at the second quote.
+    if (q === "'") { cur += c; if (c === "'") q = ""; continue; }
     if (c === "\\") { cur += c + (raw[++i] ?? ""); continue; }
     if (q) { cur += c; if (c === q) q = ""; continue; }
     if (c === '"' || c === "'") { q = c; cur += c; continue; }
@@ -2526,7 +2528,8 @@ function printsFeedOnlyReaders(raw: string): boolean {
     let end = k + 1;
     while (end < stages.length && stages[end].sep === "|") end++;
     if (end === k + 1) return false;
-    return stages.slice(k + 1, end).every((r, j) => PIPE_READERS.test(heads[k + 1 + j].split("/").pop() ?? "") && !/[<>]/.test(r.text));
+    // A reader is a bare name (`./cat` is any program), and its words hold no redirect and no expansion: `wc $(bash)` hands the pipe to bash.
+    return stages.slice(k + 1, end).every((r, j) => PIPE_READERS.test(heads[k + 1 + j]) && r.text.trim().startsWith(heads[k + 1 + j]) && !/[<>$`]/.test(r.text));
   });
 }
 
