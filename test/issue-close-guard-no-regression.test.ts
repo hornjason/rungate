@@ -178,6 +178,8 @@ describe("#5191: an echo whose output reaches no shell", () => {
     `printf -v X 'g%s issue clo%s 5' h se | wc; $X`,
     `echo x | wc -l; { . ./f; }`,
     `echo x | wc -l; builtin source ./e.sh`,
+    `echo "$(bash /tmp/x.sh)" | wc -l`,
+    "echo \"`bash /tmp/x.sh`\" | wc -l",
   ].map(c => c.replaceAll("@CLOSE@", CLOSE));
   test.each(REFUSED.map(c => [c]))("%s is refused or reads the close", command => {
     expect(parseCloseTarget(command, env, true).kind).not.toBe("none");

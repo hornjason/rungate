@@ -2529,6 +2529,8 @@ function printsFeedOnlyReaders(raw: string): boolean {
   return stages.every((s, k) => {
     if (!printAt[k]) return true;
     if (s.sep === "|" || /[<>]/.test(s.text)) return false;
+    // A substitution in the print's own text runs inside it: `echo "$(bash x)" | wc` runs bash.
+    if (/\$\(|`/.test(s.text)) return false;
     // `printf -v VAR` stores its text in a variable a later command can run.
     if (s.text.trim().split(/\s+/).slice(1).some(w => /^-v/.test(w))) return false;
     let end = k + 1;
