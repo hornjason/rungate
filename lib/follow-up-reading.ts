@@ -104,10 +104,10 @@ export type Bucket = typeof BUCKETS[number];
 /** One search item, slimmed to what the rules read. Every query carries is:issue, so no pull request is counted (:1181 (ii)). */
 export interface Issue { number: number; title: string; body: string; user: string; labels: string[]; created_at: string; closed_at: string | null }
 
-// Kept (#5153): only the `author` rule reads this, and it runs on every repo the board reads, for each issue the owner files: a filing mark here keeps a fleet-filed card out of "Owner asked"; the fleet-named marks match nothing in a repo that never writes them, and the pattern stays a verbatim port so a reading on either copy agrees.
+// Kept (#5153): only the `author` rule reads this, and it runs on every repo the board reads, for each issue the owner files: a filing mark here keeps a fleet-filed card out of "Owner asked"; some marks (`helm`, `coord-…`) are ordinary words that can match any repo's text, and the pattern stays a verbatim port so a reading on either copy agrees.
 const FLEET_MARK = /🤖|Automated daily retro|Created by `rungate|Filed by `rungate|^\s*\*{0,2}Claim \d|Cannot be a comment|drafted by|coord-[a-z]+-\d+|\bhelm\b|rungate-bot/im; // regex-backtracking-ok: verbatim port of fleetglass open-close.ts at d896989c; the input is one issue title and body, as fleetglass reads it
 /** A twin of the kit/plugin pair, not any duplicate ("twin rows" in a contact store do not count). */
-// Kept (#5153): this matches any text that says "kit twin", "plugin twin" or a twin of the builder or agent-workbench, in any repo, not only the fleet's; it stays a verbatim port of the classifier this copies so a reading on either copy agrees, and the fleet-named alternatives match nothing in a repo that never writes them.
+// Kept (#5153): this matches any text that says "kit twin", "plugin twin" or a twin of the builder or agent-workbench, in any repo, not only the fleet's; it stays a verbatim port of the classifier this copies so a reading on either copy agrees; some alternatives are the fleet's own wording and others are ordinary words, and none is claimed to match nothing elsewhere.
 const TWIN = /\b(kit|plugin)\b[^.\n]{0,30}\btwins?\b|(~\/\.claude|agent-workbench)`? twin|\btwins?\b[^.\n]{0,60}(\b(kit|plugin|builder)\b|agent-workbench|~\/\.claude)/i;
 const CRIT_ID = String.raw`(?:SC-\d+|CRC-[A-Z]\d+|G\d+-\d+|AC-\d+)`;
 
@@ -162,7 +162,7 @@ export const RULES: Rule[] = [
   { b: "Goal criterion", id: "title-id", t: new RegExp(String.raw`\b${CRIT_ID}\b`) },
   { b: "Goal criterion", id: "proof", body: new RegExp(String.raw`criteria [A-Za-z ]{0,20}approved|get their proof|restores ${CRIT_ID}`, "i") },
   // Inferred worker friction: no marker, but the lead names a cost a worker, shepherd or lane paid. After Goal criterion (§5 rule 7).
-  // Kept (#5153): most of this lead is plain English that any repo's worker-cost sentence can match; only two possessives in its first group are the fleet's own, and they match nothing elsewhere, so the one pattern stays whole to remain a verbatim port.
+  // Kept (#5153): most of this lead is plain English that any repo's worker-cost sentence can match; only two possessives in its first group are the fleet's own wording (`laptop's` can still appear in any repo's text), so the one pattern stays whole to remain a verbatim port.
   { b: "Worker friction / HAND-FIX", id: "inferred", lead: /\b(a|every|each|the|its|nuc01's|laptop's) (worker|shepherd|coordinator|lane|session)s?('s?)? [^.]{0,90}\b(waits?|re-?ran|re-?runs?|times? out|timed out|reads? (a )?red|by hand|hand step|costs?|spends?|loses?|is refused|stops|explain(s)? away|cannot|can't)\b|\bfalse (red|refusal|alarm|failure|FAIL|ORPHAN|UNMEASURED)|on a (busy|loaded) (runner|machine)|one more review round|goes red (with no|on a)|refuses? (safe|ordinary) commands|refused [^.]{0,40}though|a red that is not its own|wasted run/i },
 ];
 
