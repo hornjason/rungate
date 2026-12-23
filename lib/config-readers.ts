@@ -362,7 +362,10 @@ export function readPipelineAccount(projectRoot: string): string | null {
  */
 export function readPipelineAccountStrict(projectRoot: string): string | null {
   const board = (tryLoadRungateConfig(projectRoot) as { board?: unknown } | null | undefined)?.board;
-  const raw = board !== null && typeof board === "object" ? (board as Record<string, unknown>).pipelineAccount : undefined;
+  if (board !== undefined && (board === null || typeof board !== "object" || Array.isArray(board))) {
+    throw new Error(`board is ${JSON.stringify(board)}, which must be an object when present`);
+  }
+  const raw = board === undefined ? undefined : (board as Record<string, unknown>).pipelineAccount;
   if (raw !== undefined && (typeof raw !== "string" || raw.trim() === "")) {
     throw new Error(`board.pipelineAccount is ${JSON.stringify(raw)}, which must be a non-blank string`);
   }

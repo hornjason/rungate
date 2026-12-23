@@ -167,7 +167,14 @@ describe("ADR-049: the command a pin spawns", () => {
     rmSync(corrupt, { recursive: true, force: true });
     expect(bent.code, "a corrupt board.pipelineAccount was read as unset").toBe(1);
     expect(bent.out).toBe("");
-    const bad = quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", join(dir, "nope.json")]));
+    // A board that is not an object is corrupt too, never an unset account (#5150 review).
+    const bentBoard = mkdtempSync(join(tmpdir(), "rg-approval-floor-corrupt-board-"));
+    mkdirSync(join(bentBoard, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(bentBoard, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", board: "nope" }));
+    const bentB = quiet(() => main(["--root", bentBoard, "--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
+    rmSync(bentBoard, { recursive: true, force: true });
+    expect(bentB.code, "a non-object board was read as an unset account").toBe(1);
+    const bad =quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", join(dir, "nope.json")]));
     expect(bad.code, "a guardrail nobody could read exited zero").toBe(1);
     expect(quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "{}", "--guardrail-file", file])).code).toBe(1);
     const onHead = join(dir, "on-head.json");
