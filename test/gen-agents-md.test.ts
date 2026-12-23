@@ -3,7 +3,7 @@
  * AC-4: Tests generators with mock ProjectScan data
  */
 import { afterAll, test, expect, describe } from "bun:test";
-import { generateAgentsMd, generateScopedRules, UPSTREAM_FILING_COMMAND } from "../lib/generators/agents-md";
+import { generateAgentsMd, generateScopedRules, UPSTREAM_FILING_COMMAND, upstreamRepository } from "../lib/generators/agents-md";
 import { criterionAnswer, NAMES_NONE } from "../lib/board-mirror";
 import { mockProjectScan, type ProjectScan } from "../lib/generators/types";
 import { isRuleIncluded } from "../lib/scaffold/profiles";
@@ -18,7 +18,7 @@ import {
   namedClaim,
 } from "../lib/issue-filing-gate";
 import { join } from "path";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { preserveSections } from "../lib/agents-md-sections";
 
@@ -571,5 +571,49 @@ describe("#3408: the Commands table says how to tick a criterion", () => {
     const row = md.split("\n").find(l => l.startsWith("| Tick a criterion |")) ?? "";
     expect(row).toContain("sync-sc-status --dry-run");
     expect(row).toContain("sync-sc-status --only SC-<N>");
+  });
+});
+
+/**
+ * #5152: the upstream filing repository is read from rungate's own
+ * package.json (`bugs.url`, then `repository.url`), never written as a
+ * literal in the generator. The generated text is unchanged for a consumer.
+ */
+describe("#5152: the upstream filing repository comes from rungate's package.json", () => {
+  const own = JSON.parse(readFileSync(join(import.meta.dir, "..", "package.json"), "utf-8"));
+  const rule = () =>
+    generateScopedRules(mockProjectScan({ name: "consumer" })).find(r => r.filename === "reporting-upstream.md")!.content;
+
+  test("#5152: bugs.url names the repository, and repository.url is the fallback", () => {
+    expect(upstreamRepository({ bugs: { url: "https://github.com/acme/widgets/issues" } })).toBe("acme/widgets");
+    expect(upstreamRepository({ bugs: "https://github.com/acme/widgets/issues" })).toBe("acme/widgets");
+    expect(upstreamRepository({ repository: { url: "git+https://github.com/acme/gadgets.git" } })).toBe("acme/gadgets");
+    expect(upstreamRepository({ repository: "github:acme/gizmos" })).toBe("acme/gizmos");
+    expect(
+      upstreamRepository({
+        bugs: { url: "https://github.com/acme/widgets/issues" },
+        repository: { url: "git+https://github.com/acme/other.git" },
+      }),
+      "bugs.url wins over repository.url",
+    ).toBe("acme/widgets");
+  });
+
+  test("#5152: a package.json with neither field fails loudly, not with a literal", () => {
+    expect(() => upstreamRepository({ name: "rungate" })).toThrow(/bugs\.url|repository/);
+    expect(() => upstreamRepository({ bugs: { url: "https://example.com/not-github" } })).toThrow(/bugs\.url|repository/);
+  });
+
+  test("#5152: the filing command and the rule's two mentions read the package's value", () => {
+    const repo = upstreamRepository(own);
+    expect(UPSTREAM_FILING_COMMAND).toContain(`--repo ${repo} \\\n`);
+    const prose = rule();
+    expect(prose).toContain(`File it on **${repo}**, not here`);
+    expect(prose).toContain(`**${repo} is somebody else's repository`);
+    expect(repo, "the shipped package.json no longer names its own issue tracker").toBe("hornjason/rungate");
+  });
+
+  test("#5152: no hornjason/rungate literal remains in agents-md.ts", () => {
+    const source = readFileSync(join(import.meta.dir, "..", "lib", "generators", "agents-md.ts"), "utf-8");
+    expect(source.match(/hornjason\/rungate/g) ?? []).toEqual([]);
   });
 });
