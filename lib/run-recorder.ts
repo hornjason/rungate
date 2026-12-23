@@ -32,7 +32,8 @@ function gitOut(cwd: string, args: readonly string[]): string | null {
 const CRITERION_LINE = /^- \[( |x|X)\] (\S+?):/;
 const NEEDS_LINE = /^\s{2,}needs:(.*)$/; // the value is trimmed by the caller: a lazy group between two \s* repeats backtracks
 const READING_LINE = /^\s{2,}reading:(.*)$/;
-const PROOF_OR_WAIVER_LINE = /^\s{2,}(proved-by|waived-reason|waived-by|waived-until):\s*\S/;
+// A blank `proved-by:` is the template's blank (the recorder fills it); a waiver line refuses even blank, because withProofLine writes nothing beside one.
+const PROOF_OR_WAIVER_LINE = /^\s{2,}(?:proved-by:\s*\S|waived-(?:reason|by|until):)/;
 
 /** The lines of criterion `id`'s block: the indented lines (and review markers) under its bullet. */
 function blockOf(text: string, id: string): { ticked: boolean; lines: string[]; rawLines: string[] } | null {

@@ -148,6 +148,14 @@ describe("the spec-line parser", () => {
     const proved = parseReadingLine(specWith(["reading: true", "proved-by: run 2026-12-01 true"]), "RR-1");
     expect("refusal" in proved && proved.refusal).toContain("already carries");
   });
+
+  test("a blank waiver line refuses, because withProofLine writes nothing beside one; a blank proved-by does not", () => {
+    for (const key of ["waived-reason", "waived-by", "waived-until"]) {
+      const r = parseReadingLine(specWith(["reading: true", `${key}:`]), "RR-1");
+      expect("refusal" in r && r.refusal, key).toContain("already carries");
+    }
+    expect("refusal" in parseReadingLine(specWith(["reading: true", "proved-by:"]), "RR-1")).toBe(false);
+  });
 });
 
 describe("the window start, read from git", () => {
