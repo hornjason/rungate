@@ -2315,16 +2315,20 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(code.err).toContain("CRC-A2");
   });
 
-  test("a config the checkout cannot read is an UNMEASURED warning, not a crash, and the review is still read and still refused", () => {
+  test("a config the checkout cannot read is not read at all (#5189): no warning, no crash, and the review is still read and still refused; a base one it cannot read is an UNMEASURED warning", () => {
     const root = checkout({});
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
     const bare = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON, root);
     expect(bare.code, bare.err).toBe(REFUSE_EXIT);
     expect(bare.err).toContain("CRC-A2");
-    expect(warnings(bare.out), bare.out).toHaveLength(1);
-    expect(warnings(bare.out)[0]).toContain("UNMEASURED");
-    const reviewed = run(SCRIPT, pr(`Fixes #9\n${REVIEWED}`), THIS_REPO, ON, root);
+    expect(warnings(bare.out).filter(w => w.includes("UNMEASURED")), bare.out).toHaveLength(0);
+    const badBase = ["--base-tree", treeWith("{ not json")];
+    const unreadable = run(SCRIPT, pr("Fixes #9\n"), THIS_REPO, ON, root, badBase);
+    expect(unreadable.code, unreadable.err).toBe(REFUSE_EXIT);
+    expect(unreadable.err).toContain("CRC-A2");
+    expect(warnings(unreadable.out).filter(w => w.includes("UNMEASURED")), unreadable.out).toHaveLength(2);
+    const reviewed = run(SCRIPT, pr(`Fixes #9\n${REVIEWED}`), THIS_REPO, ON, root, badBase);
     expect(reviewed.code, reviewed.err).toBe(0);
     expect(warnings(reviewed.out), reviewed.out).toHaveLength(1);
     expect(warnings(reviewed.out)[0]).toContain("UNMEASURED");

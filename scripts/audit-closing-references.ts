@@ -747,12 +747,12 @@ async function main(): Promise<void> {
   const committed = committedTestCommandDecision(baseFiles(commandProblems));
   if (committed.status === "unreadable") {
     evidenceWarning(
-      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be read from the base branch's ` +
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be read from the base branch's ` +
         `committed config (${committed.why}), so whether this body shows its output was never read.`,
     );
   } else if (commandProblems.length > 0) {
     evidenceWarning(
-      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the test command could not be fetched from the base branch ` +
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be fetched from the base branch ` +
         `(${commandProblems.join("; ")}), so whether this body shows its output was never read.`,
     );
   } else {
