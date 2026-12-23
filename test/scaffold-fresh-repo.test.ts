@@ -11,12 +11,15 @@
  * `pkg.scripts?.test`. The scaffold now writes `scripts.test` itself, on every
  * path, when it is missing — and never overwrites one that is there.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
+
+// Each test spawns the scaffold (spawnSync timeout 45 s); the test budget must outlive it (#550, #4901).
+setDefaultTimeout(120_000);
 
 const roots: string[] = [];
 afterEach(() => {
