@@ -1063,9 +1063,13 @@ describe("#5129: a write that created the project names the lane account's grant
     expect(last).toContain("GitHub offers no read of a board's writers");
   });
 
-  test("with no board.pipelineAccount the lane account is rungate-bot", async () => {
+  test("#5150: with no board.pipelineAccount no lane account is named: UNMEASURED naming the key, never a fleet login", async () => {
     const out = await runMain({}, []);
-    expect(out[out.length - 1]).toContain("scaffold . --bot rungate-bot --fix");
+    const last = out[out.length - 1]!;
+    expect(last).toContain("UNMEASURED");
+    expect(last).toContain("board.pipelineAccount is not set");
+    expect(last).not.toContain("rungate-bot");
+    expect(last).not.toContain("is the lane account");
   });
 
   test("a corrupt board.pipelineAccount is not read as missing: no account is named", async () => {

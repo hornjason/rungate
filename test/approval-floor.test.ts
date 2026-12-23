@@ -6,7 +6,7 @@
  * reading measures it (`needs: measurement`, ADR-034).
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import {
@@ -22,6 +22,8 @@ import type { GuardrailReading } from "../lib/guardrail-rates";
 
 const HEAD = "a".repeat(40);
 const OLD = "b".repeat(40);
+// Not the fleet's login: no account is built in, the floor takes it from board.pipelineAccount (#5150).
+const ACCOUNT = "lane-pipeline-bot";
 const WINDOW = { since: "2026-11-01T00:00:00.000Z", until: "2026-12-01T00:00:00.000Z" };
 
 function breakerOf(revert: string, incident: string): BreakerReading {
@@ -32,41 +34,54 @@ function breakerOf(revert: string, incident: string): BreakerReading {
   } as unknown as GuardrailReading);
 }
 
+/** A project root whose rungate config names (or, with null, leaves unset) board.pipelineAccount. */
+function withAccount(root: string, account: string | null): string {
+  mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+  writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", board: account === null ? {} : { pipelineAccount: account } }));
+  return root;
+}
+
 const review = (login: string, state: string, oid = HEAD, authorAssociation = "OWNER"): PrReview => ({
   author: { login }, authorAssociation, state, commit: { oid },
 });
 
 describe("ADR-049: who is the person the floor asks for", () => {
   test("a human who is not the author", () => {
-    expect(isHuman("jason", "rungate-bot", "OWNER")).toBe(true);
-    expect(isHuman("reviewer", "rungate-bot", "COLLABORATOR")).toBe(true);
+    expect(isHuman("jason", ACCOUNT, "OWNER", ACCOUNT)).toBe(true);
+    expect(isHuman("reviewer", ACCOUNT, "COLLABORATOR", ACCOUNT)).toBe(true);
   });
-  test("not the author, not rungate-bot, not a [bot] login, not nobody", () => {
-    expect(isHuman("jason", "jason", "OWNER")).toBe(false);
-    expect(isHuman("rungate-bot", "jason", "COLLABORATOR")).toBe(false);
-    expect(isHuman("github-actions[bot]", "jason", "OWNER")).toBe(false);
-    expect(isHuman("", "jason", "OWNER")).toBe(false);
+  test("#5150: no login is built in: the fleet's own bot reads as a person unless board.pipelineAccount names it", () => {
+    expect(isHuman("rungate-bot", "jason", "COLLABORATOR", ACCOUNT)).toBe(true);
+    expect(isHuman("rungate-bot", "jason", "COLLABORATOR", "rungate-bot")).toBe(false);
+    expect(humanApprovers([review("rungate-bot", "APPROVED")], "jason", HEAD, ACCOUNT)).toEqual(["rungate-bot"]);
+  });
+  test("not the author, not the pipeline account, not a [bot] login, not nobody", () => {
+    expect(isHuman("jason", "jason", "OWNER", ACCOUNT)).toBe(false);
+    expect(isHuman(ACCOUNT, "jason", "COLLABORATOR", ACCOUNT)).toBe(false);
+    expect(isHuman(ACCOUNT.toUpperCase(), "jason", "COLLABORATOR", ACCOUNT), "logins compare case-insensitively").toBe(false);
+    expect(isHuman("github-actions[bot]", "jason", "OWNER", ACCOUNT)).toBe(false);
+    expect(isHuman("", "jason", "OWNER", ACCOUNT)).toBe(false);
   });
   test("a bot as gh writes it — no [bot] suffix — is not a person: its association is NONE, or it is app/<name>", () => {
-    expect(isHuman("github-actions", "rungate-bot", "NONE")).toBe(false);
-    expect(isHuman("some-review-app", "rungate-bot", "NONE")).toBe(false);
-    expect(isHuman("app/some-review-app", "rungate-bot", "OWNER")).toBe(false);
-    expect(isHuman("jason", "rungate-bot")).toBe(false); // no association read: not counted
-    expect(humanApprovers([review("github-actions", "APPROVED", HEAD, "NONE")], "rungate-bot", HEAD)).toEqual([]);
+    expect(isHuman("github-actions", ACCOUNT, "NONE", ACCOUNT)).toBe(false);
+    expect(isHuman("some-review-app", ACCOUNT, "NONE", ACCOUNT)).toBe(false);
+    expect(isHuman("app/some-review-app", ACCOUNT, "OWNER", ACCOUNT)).toBe(false);
+    expect(isHuman("jason", ACCOUNT, undefined, ACCOUNT)).toBe(false); // no association read: not counted
+    expect(humanApprovers([review("github-actions", "APPROVED", HEAD, "NONE")], ACCOUNT, HEAD, ACCOUNT)).toEqual([]);
   });
 });
 
 describe("ADR-049: which approvals stand", () => {
   test("an approval of the pinned head stands", () => {
-    expect(humanApprovers([review("jason", "APPROVED")], "rungate-bot", HEAD)).toEqual(["jason"]);
+    expect(humanApprovers([review("jason", "APPROVED")], ACCOUNT, HEAD, ACCOUNT)).toEqual(["jason"]);
   });
   test("an approval of another head does not", () => {
-    expect(humanApprovers([review("jason", "APPROVED", OLD)], "rungate-bot", HEAD)).toEqual([]);
+    expect(humanApprovers([review("jason", "APPROVED", OLD)], ACCOUNT, HEAD, ACCOUNT)).toEqual([]);
   });
   test("a later request for changes or a dismissal replaces it; a comment does not", () => {
-    expect(humanApprovers([review("jason", "APPROVED"), review("jason", "CHANGES_REQUESTED")], "rungate-bot", HEAD)).toEqual([]);
-    expect(humanApprovers([review("jason", "APPROVED"), review("jason", "DISMISSED")], "rungate-bot", HEAD)).toEqual([]);
-    expect(humanApprovers([review("jason", "APPROVED"), review("jason", "COMMENTED")], "rungate-bot", HEAD)).toEqual(["jason"]);
+    expect(humanApprovers([review("jason", "APPROVED"), review("jason", "CHANGES_REQUESTED")], ACCOUNT, HEAD, ACCOUNT)).toEqual([]);
+    expect(humanApprovers([review("jason", "APPROVED"), review("jason", "DISMISSED")], ACCOUNT, HEAD, ACCOUNT)).toEqual([]);
+    expect(humanApprovers([review("jason", "APPROVED"), review("jason", "COMMENTED")], ACCOUNT, HEAD, ACCOUNT)).toEqual(["jason"]);
   });
   test("a review with no commit or no author never counts", () => {
     expect(humanApprovers([{ author: { login: "jason" }, state: "APPROVED" }, { state: "APPROVED", commit: { oid: HEAD } }], "x", HEAD)).toEqual([]);
@@ -75,7 +90,7 @@ describe("ADR-049: which approvals stand", () => {
 
 describe("ADR-049: the floor the pin asks across the whole breaker reading", () => {
   const ask = (breaker: BreakerReading, reviews: PrReview[]) =>
-    approvalFloorReading({ breaker, reviews, prAuthor: "rungate-bot", head: HEAD });
+    approvalFloorReading({ breaker, reviews, prAuthor: ACCOUNT, head: HEAD, pipelineAccount: ACCOUNT });
 
   test("OPEN with no approval refuses, and names the rate and the way out", () => {
     const r = ask(breakerOf("ROSE", "HELD"), []);
@@ -96,6 +111,19 @@ describe("ADR-049: the floor the pin asks across the whole breaker reading", () 
     expect(r.capped).toBe(true);
     expect(r.refuse, "a floor of two was enforced with one human approver").toBe(false);
   });
+  test("#5150: OPEN with board.pipelineAccount unset is UNMEASURED naming the key, and shut: no login is guessed", () => {
+    for (const unset of [undefined, null, "", "  "]) {
+      const r = approvalFloorReading({ breaker: breakerOf("ROSE", "HELD"), reviews: [review("jason", "APPROVED")], prAuthor: "x", head: HEAD, pipelineAccount: unset });
+      expect(r.refuse, JSON.stringify(unset)).toBe(true);
+      expect(r.detail).toContain("UNMEASURED");
+      expect(r.detail).toContain("board.pipelineAccount");
+    }
+  });
+  test("#5150: the pipeline account's own approval never satisfies the floor", () => {
+    const r = ask(breakerOf("ROSE", "HELD"), [review(ACCOUNT, "APPROVED")]);
+    expect(r.refuse).toBe(true);
+    expect(r.approvers).toEqual([]);
+  });
   test("CLOSED and UNMEASURED ask nothing", () => {
     for (const b of [breakerOf("HELD", "HELD"), breakerOf("HELD", "UNMEASURED"), breakerOf("UNMEASURED", "UNMEASURED")]) {
       const r = ask(b, []);
@@ -107,6 +135,7 @@ describe("ADR-049: the floor the pin asks across the whole breaker reading", () 
 
 describe("ADR-049: the command a pin spawns", () => {
   const dir = mkdtempSync(join(tmpdir(), "rg-approval-floor-"));
+  withAccount(dir, ACCOUNT);
   const quiet = (fn: () => number) => {
     const log = console.log, err = console.error;
     const out: string[] = [];
@@ -121,10 +150,31 @@ describe("ADR-049: the command a pin spawns", () => {
       verdict: "TRIPPED", unmeasuredReasons: [], commands: [], ref: "main", sha: HEAD, previous: WINDOW, current: WINDOW,
       revert: { trend: "ROSE" }, incident: { trend: "HELD" },
     }));
-    const ok = quiet(() => main(["--author", "rungate-bot", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
+    const ok = quiet(() => main(["--root", dir, "--author", ACCOUNT, "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
     expect(ok.code).toBe(0);
     expect(JSON.parse(ok.out).refuse).toBe(true);
-    const bad = quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", join(dir, "nope.json")]));
+    // #5150: the same OPEN reading with the key unset is refused as UNMEASURED naming it, never read against a built-in login.
+    const bare = withAccount(mkdtempSync(join(tmpdir(), "rg-approval-floor-bare-")), null);
+    const unset = quiet(() => main(["--root", bare, "--author", "x", "--head", HEAD, "--reviews-json", JSON.stringify([review("jason", "APPROVED")]), "--guardrail-file", file]));
+    rmSync(bare, { recursive: true, force: true });
+    expect(unset.code).toBe(0);
+    expect(JSON.parse(unset.out)).toMatchObject({ refuse: true, detail: expect.stringContaining("board.pipelineAccount") });
+    // A corrupt key is not an unset one: it exits 1 with no reading, where the unset case above exits 0 with a refusal.
+    const corrupt = mkdtempSync(join(tmpdir(), "rg-approval-floor-corrupt-"));
+    mkdirSync(join(corrupt, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(corrupt, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", board: { pipelineAccount: 42 } }));
+    const bent = quiet(() => main(["--root", corrupt, "--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
+    rmSync(corrupt, { recursive: true, force: true });
+    expect(bent.code, "a corrupt board.pipelineAccount was read as unset").toBe(1);
+    expect(bent.out).toBe("");
+    // A board that is not an object is corrupt too, never an unset account (#5150 review).
+    const bentBoard = mkdtempSync(join(tmpdir(), "rg-approval-floor-corrupt-board-"));
+    mkdirSync(join(bentBoard, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(bentBoard, ".claude", "rungate", "config.json"), JSON.stringify({ project: "w", board: "nope" }));
+    const bentB = quiet(() => main(["--root", bentBoard, "--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", file]));
+    rmSync(bentBoard, { recursive: true, force: true });
+    expect(bentB.code, "a non-object board was read as an unset account").toBe(1);
+    const bad =quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "[]", "--guardrail-file", join(dir, "nope.json")]));
     expect(bad.code, "a guardrail nobody could read exited zero").toBe(1);
     expect(quiet(() => main(["--author", "x", "--head", HEAD, "--reviews-json", "{}", "--guardrail-file", file])).code).toBe(1);
     const onHead = join(dir, "on-head.json");
@@ -175,6 +225,7 @@ describe("#4278: the breaker's revert window is the base, not the branch HEAD", 
     commit(dir, 'Revert "The pull request\'s change (#5)"', 7);
     commit(dir, "The pull request's other change (#7)", 6);
     commit(dir, 'Revert "The pull request\'s other change (#7)"', 5);
+    withAccount(dir, ACCOUNT);
     return dir;
   }
   const ask = (dir: string, ...more: string[]) => {
@@ -183,7 +234,7 @@ describe("#4278: the breaker's revert window is the base, not the branch HEAD", 
     console.log = (s: string) => void out.push(String(s));
     console.error = () => {};
     try {
-      const code = main(["--root", dir, "--author", "rungate-bot", "--head", HEAD, "--reviews-json", "[]", ...more]);
+      const code = main(["--root", dir, "--author", ACCOUNT, "--head", HEAD, "--reviews-json", "[]", ...more]);
       return { code, reading: code === 0 ? JSON.parse(out.join("\n")) : null };
     } finally { console.log = log; console.error = err; }
   };
