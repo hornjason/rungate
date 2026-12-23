@@ -171,3 +171,39 @@ describe("#5181: a nested idle substitution in an assignment", () => {
     expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
   });
 });
+
+/**
+ * #5182: a heredoc body fed to `cat` is text, whatever printf or echo words it holds, whether or not more commands follow.
+ * A body written to a file another line names (a later `bash f`), a heredoc fed to a shell, and a body that expands a
+ * substitution of its own stay refused.
+ */
+describe("#5182: a cat heredoc body that holds printf words", () => {
+  const NONE = [
+    "cat >> /tmp/x/x.md <<EOF\n\\$(printf pyt)hon3\nEOF\nbun /tmp/x/x.ts",
+    "cat >> /tmp/x/x.md <<EOF\n\\$(printf pyt)hon3\nEOF",
+    'cat >> /tmp/x/x.md <<EOF\nan eval "\\$(/usr/libexec/path_helper -s)" line\nEOF\nbun /tmp/x/x.ts',
+    "cat >> /tmp/x/x.md <<EOF\nthe review found `printf pyt` spelled out\nEOF\nbun /tmp/x/x.ts".replace(/`/g, "\\`"),
+    "cat >> /tmp/x/x.md <<EOF\nrun printf hello then echo hi\nEOF\nbun /tmp/x/x.ts",
+    "cat <<EOF\n\\$(printf pyt)hon3\nEOF\nbun /tmp/x/x.ts",
+  ];
+  test.each(NONE.map(c => [c]))("%s reads none", command => {
+    expect(parseCloseTarget(command, env, true).kind).toBe("none");
+    expect(parseCloseTarget(command, env).kind).toBe("none");
+  });
+
+  const REFUSED = [
+    `bash <<EOF\n${CLOSE} $(printf '%s' 12)\nEOF`,
+    "bash <<EOF\n\\$(printf pyt)hon3\nEOF",
+    "cat <<EOF | sh\n\\$(printf pyt)hon3\nEOF",
+    // The file the body is written to is run by a later line.
+    "cat >> /tmp/x/x.sh <<EOF\n\\$(printf pyt)hon3\nEOF\nbash /tmp/x/x.sh",
+    // A target the guard cannot name is never read as a file no one runs.
+    'cat >> "$F" <<EOF\n\\$(printf pyt)hon3\nEOF\nbash "$F"',
+    // The heredoc expands a substitution of its own.
+    `cat >> /tmp/x/x.md <<EOF\n$(printf pyt)hon3 ${CLOSE} 5 -R a/b\nEOF\nbun /tmp/x/x.ts`,
+    `cat >> /tmp/x/x.md <<EOF\n$(${CLOSE} 5 -R a/b)\nEOF\nbun /tmp/x/x.ts`,
+  ];
+  test.each(REFUSED.map(c => [c]))("%s is refused", command => {
+    expect(parseCloseTarget(command, env).kind).toBe("ambiguous");
+  });
+});

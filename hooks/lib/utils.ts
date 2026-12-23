@@ -1991,6 +1991,15 @@ function withoutDataHeredocs(raw: string): string {
     let end = -1;
     for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m.delimiter) { end = k; break; }
     const body = end < 0 ? [] : lines.slice(n + 1, end);
+    // #5182: a body written to a file no other line names (or only printed) is text whatever words it holds; only a substitution the heredoc itself expands (an unescaped `$(` or backtick, in an unquoted one) keeps it.
+    const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
+    const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
+    if (end >= 0 && writesOnlyAFileNoOtherLineNames(m, outside)) {
+      if (body.some(l => /\$\(|`/.test(m.quoted ? "" : l.replace(/\\[\s\S]/g, "")))) { out.push(line); continue; }
+      out.push(m.head);
+      n = end;
+      continue;
+    }
     // A body a later `bash f` may run is read as before: it builds no text (no print, no runner word), holds no substitution, and no line opens with an expansion or a glob (only a `#` line does here).
     if (end < 0 || body.some(l => /\$\(|`/.test(l) || PRINT_STAGE.test(l.replace(/["'\\]/g, "")) || TEXT_RUNNER.test(l.replace(/["'\\]/g, "")) || /^\s*[^\s#]*[$*?[{()~]/.test(l))) { out.push(line); continue; }
     out.push(m.head);
@@ -2004,7 +2013,7 @@ function withoutDataHeredocs(raw: string): string {
  * backtracking): the stage after the last `;`, `&` or `|`, then `<<`, an optional `-`, a delimiter, and the line's end.
  * `x=$(cat <<EOF`, `{ cat <<EOF`, a second `<<` and a delimiter followed by anything are not read here.
  */
-function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string; quoted: boolean } | null {
+function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string; quoted: boolean; target: string | null } | null {
   const at = line.lastIndexOf("<<");
   if (at < 0) return null;
   const head = line.slice(0, at);
@@ -2013,8 +2022,25 @@ function catHeredocOpener(line: string): { head: string; dash: boolean; delimite
   if (!tail) return null;
   const sep = Math.max(head.lastIndexOf(";"), head.lastIndexOf("&"), head.lastIndexOf("|"));
   const stage = head.slice(sep + 1).trim();
-  if (stage !== "cat" && !/^cat[ \t]+>>?[ \t]*(?:"[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.test(stage)) return null;
-  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3], quoted: tail[2] !== "" };
+  const redirect = /^cat[ \t]+>>?[ \t]*("[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.exec(stage);
+  if (stage !== "cat" && !redirect) return null;
+  // The file the body is written to when it is spelled out (no expansion, no tilde), "" for a `cat` with no file, null for one this cannot name.
+  const named = redirect ? redirect[1].replace(/^["']|["']$/g, "") : "";
+  const target = named === "" ? "" : !/[$`~\\*?[{]/.test(named) ? named : null;
+  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3], quoted: tail[2] !== "", target };
+}
+
+/**
+ * #5182: whether a `cat` heredoc writes a file that no other line of the command names, so nothing in the command can run
+ * what it wrote. A `cat` with no file prints the body, and one writing a file the other lines never name (by its path or its
+ * last path word) only stores it. A target this cannot name (an expansion, a tilde, a glob) is never read as one.
+ */
+function writesOnlyAFileNoOtherLineNames(m: { target: string | null }, outside: string): boolean {
+  if (m.target === "") return true;
+  if (m.target === null) return false;
+  const base = m.target.split("/").pop() ?? "";
+  if (base === "" || base === "." || base === "..") return false;
+  return !outside.includes(base);
 }
 
 /**
@@ -2039,7 +2065,10 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     const body = end < 0 ? [] : lines.slice(n + 1, end);
     const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
     const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
-    const spans = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l)) && runsNothingFrom(outside) ? heredocSubstitutions(body.join("\n")) : null;
+    const readable = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l));
+    const spans = readable && (runsNothingFrom(outside) || writesOnlyAFileNoOtherLineNames(m, outside)) ? heredocSubstitutions(body.join("\n")) : null;
+    // #5182: a body whose every `$(` or backtick is escaped runs nothing and spells no close: written to a file no other line names, it is dropped, so the line after the heredoc is read on its own.
+    if (spans && spans.length === 0 && writesOnlyAFileNoOtherLineNames(m, outside)) { out.push(lines[n], lines[end]); n = end; continue; }
     if (!spans || spans.length === 0) { out.push(lines[n]); continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
