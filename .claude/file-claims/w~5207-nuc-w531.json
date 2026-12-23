@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5207-nuc-w531",
+      "paths": [
+        "hooks/IssueCloseGuard.hook.ts",
+        "test/issue-close-guard-substitution-no-close.test.ts"
+      ],
+      "issue": 5207
+    }
+  ]
+}
