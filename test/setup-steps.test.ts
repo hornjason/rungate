@@ -439,7 +439,7 @@ describe("#3899 ask: the publishing row — OIDC or token, and an unused publish
 });
 
 describe("SC-2842: readSetup takes every reading and the table turns them into one report", () => {
-  test("SC-2843: the default bot is the account the pipeline signs as (board.pipelineAccount); --bot overrides it; rungate-bot only when none is configured", async () => {
+  test("SC-2843: the default bot is the account the pipeline signs as (board.pipelineAccount); --bot overrides it; none configured is UNMEASURED naming the key, never a fleet login (#5150)", async () => {
     const noop = { addCollaborator: async () => {}, grantBoardWriter: async () => ({ logins: [], total: 0 }) };
     const withConfig = (account: string | null) => {
       const root = tmp();
@@ -451,7 +451,9 @@ describe("SC-2842: readSetup takes every reading and the table turns them into o
     expect(await login(withConfig("acme-bot"), ["--setup"])).toBe("acme-bot");
     expect(await login(withConfig("acme-bot"), ["--setup", "--bot", "other-bot"])).toBe("other-bot");
     expect(await login(withConfig("acme-bot"), ["--setup"], true)).toBe("acme-bot"); // the read-only table names it too
-    expect(await login(withConfig(null), ["--setup"])).toBe("rungate-bot");
+    const unset = (await applySetupFlags(withConfig(null), ["--setup"], false, undefined, noop)).bot;
+    expect(unset.login).not.toBe("rungate-bot");
+    expect(unset.problem).toContain("board.pipelineAccount");
     // A refused value names what was asked, never a default.
     const bad = await applySetupFlags(withConfig("acme-bot"), ["--setup", "--bot", "bad login"], false, undefined, noop);
     expect(bad.bot.login).toBe("bad login");
