@@ -1991,6 +1991,15 @@ function withoutDataHeredocs(raw: string): string {
     let end = -1;
     for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m.delimiter) { end = k; break; }
     const body = end < 0 ? [] : lines.slice(n + 1, end);
+    // #5182: a body written to a file no other line names (or only printed) is text whatever words it holds; only a substitution the heredoc itself expands (an unescaped `$(` or backtick, in an unquoted one) keeps it.
+    const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
+    const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
+    if (end >= 0 && writesOnlyAFileNoOtherLineNames(m, outside)) {
+      if (body.some(l => /\$\(|`/.test(m.quoted ? "" : l.replace(/\\[\s\S]/g, "")))) { out.push(line); continue; }
+      out.push(m.head);
+      n = end;
+      continue;
+    }
     // A body a later `bash f` may run is read as before: it builds no text (no print, no runner word), holds no substitution, and no line opens with an expansion or a glob (only a `#` line does here).
     if (end < 0 || body.some(l => /\$\(|`/.test(l) || PRINT_STAGE.test(l.replace(/["'\\]/g, "")) || TEXT_RUNNER.test(l.replace(/["'\\]/g, "")) || /^\s*[^\s#]*[$*?[{()~]/.test(l))) { out.push(line); continue; }
     out.push(m.head);
@@ -2004,7 +2013,7 @@ function withoutDataHeredocs(raw: string): string {
  * backtracking): the stage after the last `;`, `&` or `|`, then `<<`, an optional `-`, a delimiter, and the line's end.
  * `x=$(cat <<EOF`, `{ cat <<EOF`, a second `<<` and a delimiter followed by anything are not read here.
  */
-function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string; quoted: boolean } | null {
+function catHeredocOpener(line: string): { head: string; dash: boolean; delimiter: string; quoted: boolean; target: string | null } | null {
   const at = line.lastIndexOf("<<");
   if (at < 0) return null;
   const head = line.slice(0, at);
@@ -2013,8 +2022,30 @@ function catHeredocOpener(line: string): { head: string; dash: boolean; delimite
   if (!tail) return null;
   const sep = Math.max(head.lastIndexOf(";"), head.lastIndexOf("&"), head.lastIndexOf("|"));
   const stage = head.slice(sep + 1).trim();
-  if (stage !== "cat" && !/^cat[ \t]+>>?[ \t]*(?:"[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.test(stage)) return null;
-  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3], quoted: tail[2] !== "" };
+  const redirect = /^cat[ \t]+>>?[ \t]*("[^"]*"|'[^']*'|[^\s<>|&;()'"]+)$/.exec(stage);
+  if (stage !== "cat" && !redirect) return null;
+  // The file the body is written to when it is spelled out (no expansion, no tilde), "" for a `cat` with no file, null for one this cannot name.
+  const named = redirect ? redirect[1].replace(/^["']|["']$/g, "") : "";
+  const target = named === "" ? "" : !/[$`~\\*?[{]/.test(named) ? named : null;
+  return { head: head.trimEnd(), dash: tail[1] === "-", delimiter: tail[3], quoted: tail[2] !== "", target };
+}
+
+/**
+ * #5182: whether a `cat` heredoc writes a file that nothing else in the command can run. A `cat` with no file prints the body
+ * is read under the same rule on the other stages (a group or substitution around it is no inert stage). A file target is read only when it is spelled out
+ * (no expansion, tilde, glob or `/dev`, `/proc` path), no other line names it (by its last path word, with or without its quotes
+ * and backslashes), and every other stage is an inert command or a literal-argument run of `bun`, `node`, `deno` or `tsx`
+ * (`runsNothingFrom`, `literalRunners`): a glob, a variable, a quoted split, a `cd`, a shell, `make` or `git` can all run it.
+ */
+function writesOnlyAFileNoOtherLineNames(m: { target: string | null }, outside: string): boolean {
+  if (m.target === "") return runsNothingFrom(outside, true);
+  if (m.target === null || /^\/(?:dev|proc)\//.test(m.target)) return false;
+  const base = m.target.split("/").pop() ?? "";
+  if (base === "" || base === "." || base === "..") return false;
+  // A file a runner reads on its own (a manifest, a config, an env file, a hook, a dotfile, a makefile) is run without being named.
+  if (/^\.|^(?:package\.json|bunfig\.toml|tsconfig\.json|Makefile|makefile|GNUmakefile|Dockerfile|Justfile)$|rc$/.test(base) || /(?:^|\/)\.(?:git|husky)\//.test(m.target)) return false;
+  if (outside.includes(base) || outside.replace(/["'\\]/g, "").includes(base)) return false;
+  return runsNothingFrom(outside, true);
 }
 
 /**
@@ -2039,7 +2070,10 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     const body = end < 0 ? [] : lines.slice(n + 1, end);
     const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
     const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
-    const spans = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l)) && runsNothingFrom(outside) ? heredocSubstitutions(body.join("\n")) : null;
+    const readable = end >= 0 && !m.quoted && body.some(l => /\$\(|`/.test(l));
+    const spans = readable && (runsNothingFrom(outside) || writesOnlyAFileNoOtherLineNames(m, outside)) ? heredocSubstitutions(body.join("\n")) : null;
+    // #5182: a body whose every `$(` or backtick is escaped runs nothing and spells no close: written to a file no other line names, it is dropped, so the line after the heredoc is read on its own.
+    if (spans && spans.length === 0 && writesOnlyAFileNoOtherLineNames(m, outside)) { out.push(lines[n], lines[end]); n = end; continue; }
     if (!spans || spans.length === 0) { out.push(lines[n]); continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
@@ -2057,11 +2091,15 @@ const INERT_HEADS = /^(?:echo|printf|ls|cat|true|false|test|date|mkdir|cp|mv|rm|
  * backslash-newline, an encoded string piped to a shell) is then never run by the text beside it. Anything else keeps the
  * body whole, as before. A stage is read after quotes and backslashes are gone, so a split spelling of a head does not pass.
  */
-function runsNothingFrom(outside: string): boolean {
+function runsNothingFrom(outside: string, literalRunners = false): boolean {
   if (/\$\(|`|<\(|>\(/.test(outside)) return false;
   for (const stage of outside.split(/[\n;&|]+/)) {
     const words = stage.replace(/["'\\]/g, "").trim().split(/\s+/).filter(w => w !== "" && !/^[A-Za-z_]\w*=\S*$/.test(w));
+    // #5182: in the file-target reading, a glob or tilde anywhere (a `mv z* r.sh` that renames the file, a `cat z* > r.js`) or an assignment before a runner (`NODE_OPTIONS=--require=f node a.js`) can reach the written file without naming it.
+    if (literalRunners && (/[*?[{~]/.test(stage) || (/^\s*[A-Za-z_]\w*=/.test(stage) && words.length > 0 && /^(?:bun|node|deno|tsx)$/.test(words[0])))) return false;
     if (words.length === 0) continue;
+    // #5182: a script run by name, every argument a plain word (no flag, glob, expansion or shell word, each ending in a file extension), is no shell and runs no file the words do not spell.
+    if (literalRunners && /^(?:bun|node|deno|tsx)$/.test(words[0]) && words.length > 1 && words.slice(1).every(w => /^[\w.\/@+:=,]*\.\w+$/.test(w) && !TEXT_RUNNER.test(` ${w} `))) continue;
     if (!INERT_HEADS.test(words[0]) || words.some(w => TEXT_RUNNER.test(` ${w} `))) return false;
   }
   return true;
