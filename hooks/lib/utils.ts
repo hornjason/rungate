@@ -3413,17 +3413,36 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 /** A program that decodes, rewrites or interprets text: text built on a line that holds one can turn into anything at run time. */
 const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox|paste|cut|base32|basenc|dd|fold|head|tail|nl|column|expand|unexpand|fmt|join)\b/;
 
-/** #5224: a word that runs, or hands its arguments to, another program or shell: a variable after one of these in a command can be a command line. */
-const EXEC_WRAPPERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "eval", "exec", "source", "ssh", "env", "xargs", "nohup", "sudo", "doas", "su", "time", "timeout", "nice", "ionice", "setsid", "stdbuf", "command", "builtin", "watch", "flock", "script", "strace", "chroot", "parallel", "runuser", "busybox", "at", "batch", "echo", "printf", "print", "-c"]);
+/**
+ * #5224: the commands whose arguments are only read as data, never run, joined into a command line or handed to a shell. A
+ * `$name` is read as plain only after one of these (an allow-list: a list of the commands that run their arguments never ends).
+ */
+const DATA_COMMANDS = new Set([":", "case", "for", "cat", "ls", "wc", "grep", "cd", "test", "[", "[[", "rm", "mkdir", "touch", "cp", "mv", "stat", "diff"]);
 const STAGE_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "{", "!"]);
 
-/** #5224: a `$name` at `i` that is an argument of a plain command: not its head, and no word before it in the command runs or prints its arguments. */
-function plainVariableArgument(flat: string, i: number): boolean {
+/**
+ * #5224: a `$name` at `i` that is read as plain: the argument of a data command (`DATA_COMMANDS`), or the value of an
+ * assignment-only stage whose `$name` is followed by no space (`d=$DIR/tmp`, never `GIT_PAGER=$x git …`).
+ */
+function plainVariableArgument(flat: string, i: number, next: string): boolean {
   const before = flat.slice(0, i);
   const stage = before.slice(Math.max(before.lastIndexOf(";"), before.lastIndexOf("&"), before.lastIndexOf("|"), before.lastIndexOf("\n"), before.lastIndexOf("(")) + 1);
   const words = stage.trim().split(/\s+/).filter(Boolean);
   while (words.length && STAGE_KEYWORDS.has(words[0])) words.shift();
-  return words.length > 0 && !words.some(w => EXEC_WRAPPERS.has(w));
+  if (words.length === 1 && /^[A-Za-z_]\w*=$/.test(stage.trim()) && next !== "" && !/\s/.test(next)) return true;
+  return words.length > 0 && DATA_COMMANDS.has(words[0]);
+}
+
+/** #5224: the line builds a variable out of pieces (`a+=`, a letter-only literal such as `a=g`) or writes a path and reads it back as input: a variable can then spell what a later stage runs. */
+function buildsRunnableVariable(s: string): boolean {
+  if (/(^|[\s;&|(])[A-Za-z_]\w*\+=/.test(s)) return true;
+  for (const m of s.matchAll(/(^|[\s;&|(])[A-Za-z_]\w*=([^\s;&|)]*)/g)) {
+    const value = m[2];
+    if (/[A-Za-z]/.test(value) && !value.includes("/") && !value.includes("$")) return true;
+  }
+  if (/<<</.test(s) && /\$[A-Za-z_]/.test(s)) return true;
+  const written = new Set([...s.matchAll(/(?:^|[^<>])>{1,2}\s*(\S+)/g)].map(m => m[1]));
+  return [...s.matchAll(/(?:^|[^<>])<\s*(\S+)/g)].some(m => written.has(m[1]));
 }
 
 /**
@@ -3443,6 +3462,7 @@ function withoutBenignText(flat: string): string | null {
     .replace(/\b(?:head|tail)\s+-(?:n\s*)?\d+\s+(?=\$?[\w.\/-]+(?:\s|;|$))/g, ": ")
     .replace(/\bprintf\s+%s\\n(?=\s)/g, "printf")
     .replace(/(^|[\s;])\*\)/g, "$1 )");
+  if (buildsRunnableVariable(s)) return null;
   for (let m = /\b([A-Za-z_]\w*)=\$\(/.exec(s); m; m = /\b([A-Za-z_]\w*)=\$\(/.exec(s)) {
     const open = m.index + m[0].length - 1;
     const end = closingParen(s, open);
@@ -3452,8 +3472,8 @@ function withoutBenignText(flat: string): string | null {
   const writesToVariable = /(^|[^<>])>{1,2}\s*\$[A-Za-z_]/.test(s);
   if (writesToVariable && s.split(/[;&|\n(]/).some(st => /^(?:(?:do|then|else)\s+)?[./~]/.test(st.trim()))) return null;
   s = s.replace(/(^|[^<>])([<>]{1,2})\s*\$[A-Za-z_]\w*[\w.\/-]*/g, "$1$2 f");
-  return s.replace(/(^|[\s;(=])\$([A-Za-z_]\w*)(?=[\s;)\/]|$)/g, (whole, lead: string, _name: string, offset: number) =>
-    plainVariableArgument(s, offset + lead.length) ? `${lead}v` : whole);
+  return s.replace(/(^|[\s;(=])\$([A-Za-z_]\w*)(?=[\s;)\/]|$)/g, (whole: string, lead: string, _name: string, offset: number) =>
+    plainVariableArgument(s, offset + lead.length, s[offset + whole.length] ?? "") ? `${lead}v` : whole);
 }
 
 /**

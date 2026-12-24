@@ -80,3 +80,18 @@ describe("#5224: a line that builds a close and runs it stays refused (#4716)", 
     expect(read(line)).not.toBe("none");
   });
 });
+
+// The round-1 review's bypasses: variables spelled out of pieces, then run by a wrapper the deny-list did not name.
+const PIECES = `a=g; a+=h; d=clo; d+=se;`;
+describe("#5224: a close spelled in variables and run by any program stays refused", () => {
+  test.each([
+    [`${PIECES} echo ok; cat <<< "$a issue $d 5" | bash`],
+    [`${PIECES} cat <<< "$a issue $d 5" > $f; echo ok | bash; sh < $f`],
+    [`${PIECES} echo ok | /bin/bash -lc "$a issue $d 5"`],
+    [`${PIECES} echo ok; /usr/bin/sudo $a issue $d 5`],
+    [`x=$(cat plan.txt); echo ok; cat <<< $x | bash`],
+    [`a=gh; d=close; echo ok; env $a issue $d 5`],
+  ])("%s", line => {
+    expect(read(line)).not.toBe("none");
+  });
+});
