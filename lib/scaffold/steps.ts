@@ -104,6 +104,8 @@ import { actionRef } from "../workflow-actions";
 import {
   CI_JUNIT_SHARD_LEG,
   CI_JUNIT_SINGLE_LEG,
+  CI_PULL_REQUEST_BAIL_EXPRESSION,
+  CI_PULL_REQUEST_BAIL_FLAG,
   ciJunitOutfile,
   junitReporterFlags,
   mayInstrumentJunit,
@@ -3193,8 +3195,7 @@ export const CI_TEST_JOB_TIMEOUT_MINUTES = 25;
  * expression that gives it only there. Bun 1.3.14 ignores a bunfig `bail`, so
  * it is the CLI flag.
  */
-export const CI_PULL_REQUEST_BAIL_FLAG = "--bail=1";
-export const CI_PULL_REQUEST_BAIL_EXPRESSION = `\${{ github.event_name == 'pull_request' && '${CI_PULL_REQUEST_BAIL_FLAG}' || '' }}`;
+export { CI_PULL_REQUEST_BAIL_EXPRESSION, CI_PULL_REQUEST_BAIL_FLAG };
 
 /**
  * Does a pull-request test run stop at its first failure? `ci.bailOnPullRequest`
@@ -3210,9 +3211,8 @@ export function bailOnPullRequest(ci: unknown): boolean {
 /**
  * The text a test step appends after its reporter flags, or `""`. Only a
  * command that was given the JUnit reporter flags carries it: the workflow's
- * test-command extractor reads from the first `--reporter=junit` to the end of
- * the line as flags, so the expression sits where it is never read as part of
- * the command (`lib/test-command-positions.ts`). A command that declares its
+ * test-command extractor strips the expression (`CI_PULL_REQUEST_BAIL_SELECTOR`
+ * in `lib/test-command-positions.ts`) so the command it reads is still `bun test`. A command that declares its
  * own `--bail` is left alone.
  */
 export function pullRequestBailText(command: string, ci: unknown): string {
@@ -4533,8 +4533,10 @@ jobs:
     runs-on: ${runsOn}
     timeout-minutes: ${CI_TEST_JOB_TIMEOUT_MINUTES}${trackerPermissions}
     strategy:
-      # One red shard must not cancel the others: the whole point is to see
-      # every failure in one run rather than re-running to find the next.
+      # One red shard must not cancel the others: on push the whole point is to
+      # see every failure in one run rather than re-running to find the next.
+      # A pull_request run trades that for --bail=1 (#5221): each shard stops
+      # at its own first failure, and a bailed shard's JUnit report is partial.
       fail-fast: false
       matrix:
         shard: [${Array.from({ length: shards }, (_, i) => i + 1).join(", ")}]

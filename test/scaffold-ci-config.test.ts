@@ -12,6 +12,8 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+import { AI_REVIEW_EARLIER_ROUND_WAITS, AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS } from "../lib/scaffold/ai-review-step";
+import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { MINIMAL_TS_PROJECT, scaffoldMinimalProject } from "./helpers/scaffold-fixture";
 
 const ROOT = join(import.meta.dir, "..");
@@ -271,8 +273,20 @@ describe("#5221: job timeouts and --bail=1 on pull_request", () => {
     expect(job(sharded, "test-shard")["timeout-minutes"]).toBe(25);
   });
 
-  test("the ai-review job has timeout-minutes 20", () => {
-    expect(job(aiReview, "ai-review")["timeout-minutes"]).toBe(20);
+  test("the ai-review job has timeout-minutes 30, above the earlier-round wait budget plus a review", () => {
+    const timeout = job(aiReview, "ai-review")["timeout-minutes"];
+    expect(timeout).toBe(30);
+    const waitMinutes = (AI_REVIEW_EARLIER_ROUND_WAITS * AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS) / 60;
+    expect(waitMinutes).toBe(20);
+    expect(timeout).toBeGreaterThanOrEqual(waitMinutes + 7);
+  });
+
+  test("the test-command extractor still reads `bun test` through the bail expression, in both bodies", () => {
+    for (const yml of [single, sharded]) {
+      const named = testCommandsNamedByCiWorkflow(yml);
+      expect(named.length).toBeGreaterThan(0);
+      for (const n of named) expect(n.command).toBe("bun test");
+    }
   });
 
   test("the test step passes --bail=1 on pull_request only, in both bodies", () => {

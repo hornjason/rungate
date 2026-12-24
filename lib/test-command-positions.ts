@@ -193,6 +193,20 @@ const NOT_THE_TEST_STEP = new Set(["bun install", "bun run typecheck"]);
 const SHARD_SELECTOR = /\s+--shard=.+?\/\d+\s*$/;
 
 /**
+ * #5221: the flag a pull-request test run adds, and the expression that gives
+ * it only there (Bun 1.3.14 ignores a bunfig `bail`, so it is the CLI flag).
+ * A CI-only selector like the shard and the reporter pair, so it is stripped
+ * before the command is compared: `bun test --bail=1` on one pull request is
+ * the same suite as `bun test`. Declared here, beside the selector that strips
+ * it, and re-exported by `lib/scaffold/steps.ts`.
+ */
+export const CI_PULL_REQUEST_BAIL_FLAG = "--bail=1";
+export const CI_PULL_REQUEST_BAIL_EXPRESSION = `\${{ github.event_name == 'pull_request' && '${CI_PULL_REQUEST_BAIL_FLAG}' || '' }}`;
+const CI_PULL_REQUEST_BAIL_SELECTOR = new RegExp(
+  `\\s+${CI_PULL_REQUEST_BAIL_EXPRESSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
+);
+
+/**
  * Where a generated run writes its JUnit report (#1173).
  *
  * `runner.temp`, not the checkout: several suites in `test/` spawn `bun test`
@@ -351,7 +365,12 @@ export function testCommandsNamedByCiWorkflow(text: string): NamedTestCommand[] 
     // `run: |` opens a block scalar; the body is not a command on this line.
     .filter(cmd => cmd !== "|" && !cmd.startsWith("|"))
     .filter(cmd => !NOT_THE_TEST_STEP.has(cmd))
-    .map(cmd => cmd.replace(CI_REPORTER_SELECTOR, "").replace(SHARD_SELECTOR, ""));
+    .map(cmd =>
+      cmd
+        .replace(CI_PULL_REQUEST_BAIL_SELECTOR, "")
+        .replace(CI_REPORTER_SELECTOR, "")
+        .replace(SHARD_SELECTOR, ""),
+    );
 
   if (runs.length === 0) {
     refuse(CI_YML, "its `test:` job runs nothing but setup and the type check");

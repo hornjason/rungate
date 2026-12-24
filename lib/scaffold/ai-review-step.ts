@@ -350,11 +350,16 @@ export const AI_REVIEW_JOB = "ai-review";
 /**
  * #5221, claim 5 (CI plan row 2, R1): the job's `timeout-minutes`. With none, a
  * hung model call can hold a runner for the 360-minute default, while the
- * longest job after 0.8.75 took 7.0 minutes. A job cut by the timeout reports
+ * longest job after 0.8.75 took 7.0 minutes. It is 30, not the 20 the plan row
+ * first named: the decide step waits up to 20 minutes for an earlier round
+ * (`AI_REVIEW_EARLIER_ROUND_WAITS` x `AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS`)
+ * before any model call, so a cap at the wait budget would kill the round that
+ * waited out a hung earlier one before it could review. Kept above that budget
+ * plus a review by a test. A job cut by the timeout reports
  * a failed check and runs no later step, so the spare run's early-failure
  * reading never sees it (see the spare run's docblock).
  */
-export const AI_REVIEW_JOB_TIMEOUT_MINUTES = 20;
+export const AI_REVIEW_JOB_TIMEOUT_MINUTES = 30;
 
 /**
  * The repository's own review conventions, at the root of the checkout
