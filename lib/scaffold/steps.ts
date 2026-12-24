@@ -3189,6 +3189,17 @@ export function suiteReadsTracker(ci: unknown): boolean {
 export const CI_TEST_JOB_TIMEOUT_MINUTES = 25;
 
 /**
+ * The suite job's `timeout-minutes` for this consumer: `ci.testTimeoutMinutes`
+ * when it is a positive integer, else the default above. A consumer whose
+ * passing suite runs longer than 25 minutes raises it here instead of seeing
+ * a cancelled required check.
+ */
+export function testJobTimeoutMinutes(ci: unknown): number {
+  const v = (ci as { testTimeoutMinutes?: unknown } | null | undefined)?.testTimeoutMinutes;
+  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : CI_TEST_JOB_TIMEOUT_MINUTES;
+}
+
+/**
  * #5221, claim 5 (R3): the flag a pull-request test run adds, and the
  * expression that gives it only there. Bun 1.3.14 ignores a bunfig `bail`, so
  * it is the CLI flag.
@@ -4530,7 +4541,7 @@ permissions:
 jobs:
   test-shard:
     runs-on: ${runsOn}
-    timeout-minutes: ${CI_TEST_JOB_TIMEOUT_MINUTES}${trackerPermissions}
+    timeout-minutes: ${testJobTimeoutMinutes(harness?.ci)}${trackerPermissions}
     strategy:
       # One red shard must not cancel the others: on push the whole point is to
       # see every failure in one run rather than re-running to find the next.
@@ -4647,7 +4658,7 @@ permissions:
 jobs:
   test:
     runs-on: ${runsOn}
-    timeout-minutes: ${CI_TEST_JOB_TIMEOUT_MINUTES}${trackerPermissions}
+    timeout-minutes: ${testJobTimeoutMinutes(harness?.ci)}${trackerPermissions}
     steps:
 ${checkoutStep}
 ${baseRefStep}

@@ -305,6 +305,17 @@ describe("#5221: job timeouts and --bail=1 on pull_request", () => {
     }
   });
 
+  test("ci.testTimeoutMinutes raises the suite cap; a non-positive or non-integer value keeps 25", () => {
+    const [raised] = build({ testTimeoutMinutes: 60 }).split("\n---FILE---\n") as [string];
+    expect(job(raised, "test")["timeout-minutes"]).toBe(60);
+    const [raisedShards] = build({ shards: 2, testTimeoutMinutes: 45 }).split("\n---FILE---\n") as [string];
+    expect(job(raisedShards, "test-shard")["timeout-minutes"]).toBe(45);
+    for (const bad of [0, -5, 1.5, "60"]) {
+      const [kept] = build({ testTimeoutMinutes: bad }).split("\n---FILE---\n") as [string];
+      expect(job(kept, "test")["timeout-minutes"]).toBe(25);
+    }
+  });
+
   test("ci.bailOnPullRequest: false leaves the test step without the flag", () => {
     expect(optedOut).not.toContain("--bail");
     expect(job(optedOut, "test")["timeout-minutes"]).toBe(25);
