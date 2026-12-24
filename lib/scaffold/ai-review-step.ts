@@ -4929,7 +4929,7 @@ case "@{skipped}" in ""|*[!0-9]*) skipped=""; finish "the ledger's count of repe
 # the label is the waiver, which changes what the check decides and so is read in full.
 case "@{@EVENTACTION@:-}" in
   synchronize) ;;
-  labeled|unlabeled) if [ "@{@EVENTLABEL@:-}" = '@OVERRIDELABEL@' ]; then finish ""; fi ;;
+  labeled|unlabeled) if [ "$(printf %s "@{@EVENTLABEL@:-}" | tr A-Z a-z)" = '@OVERRIDELABEL@' ]; then finish ""; fi ;;
   *) finish "" ;;
 esac
 if [ -z "@{last_run}" ]; then finish ""; fi
@@ -4950,7 +4950,7 @@ case "@{prior}" in success|failure) ;; *) finish "@{round_of} has no readable co
 # a waived round's green is the waiver's, which the ledger does not record. A pull request the
 # waiver was ever applied to is read in full, and so is a history that cannot be read whole.
 if [ "@{@EVENTACTION@:-}" != synchronize ] && [ "@{prior}" = success ]; then
-  if ! waived_ever=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/events?per_page=100" | jq -r --arg l '@OVERRIDELABEL@' 'if type == "array" and length < 100 then (if any(.[]; (.label.name? // "") == $l) then "yes" else "no" end) else error("unmeasured") end' 2>/dev/null); then finish "the pull request's label history could not be read, so this round runs in full."; fi
+  if ! waived_ever=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/events?per_page=100" | jq -r --arg l '@OVERRIDELABEL@' 'if type == "array" and length < 100 then (if any(.[]; ((.label.name? // "") | ascii_downcase) == ($l | ascii_downcase)) then "yes" else "no" end) else error("unmeasured") end' 2>/dev/null); then finish "the pull request's label history could not be read, so this round runs in full."; fi
   if [ "@{waived_ever}" != no ]; then finish "the waiver was applied to this pull request, so this label event runs in full."; fi
 fi
 # A red is repeated only when the round itself blocked. A run that went red for a

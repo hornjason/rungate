@@ -414,6 +414,7 @@ describe("UD: the decide step", () => {
         ["unlabeled, a triage label", { AI_REVIEW_EVENT_ACTION: "unlabeled", AI_REVIEW_EVENT_LABEL: "engine" }, "yes"],
         ["labeled with the waiver", { AI_REVIEW_EVENT_ACTION: "labeled", AI_REVIEW_EVENT_LABEL: AI_REVIEW_OVERRIDE_LABEL }, "no"],
         ["unlabeled with the waiver", { AI_REVIEW_EVENT_ACTION: "unlabeled", AI_REVIEW_EVENT_LABEL: AI_REVIEW_OVERRIDE_LABEL }, "no"],
+        ["labeled with the waiver, upper-cased", { AI_REVIEW_EVENT_ACTION: "labeled", AI_REVIEW_EVENT_LABEL: AI_REVIEW_OVERRIDE_LABEL.toUpperCase() }, "no"],
         ["an action that is neither a push nor a label", { AI_REVIEW_EVENT_ACTION: "edited", AI_REVIEW_EVENT_LABEL: "engine" }, "no"],
       ];
       for (const [name, over, unchanged] of readings) {
@@ -439,6 +440,7 @@ describe("UD: the decide step", () => {
       const readings: Array<[string, string | null, "yes" | "no"]> = [
         ["never waived", JSON.stringify([label("engine")]), "yes"],
         ["waived once, since removed", JSON.stringify([label("engine"), label(AI_REVIEW_OVERRIDE_LABEL)]), "no"],
+        ["waived once under another casing, since removed", JSON.stringify([label(AI_REVIEW_OVERRIDE_LABEL.toUpperCase())]), "no"],
         ["history unreadable", null, "no"],
         ["history of 100 events is not whole", JSON.stringify(Array.from({ length: 100 }, () => label("engine"))), "no"],
       ];

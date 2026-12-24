@@ -3219,7 +3219,11 @@ export const CI_PULL_REQUEST_BAIL_EXPRESSION = `\${{ github.event_name == 'pull_
  * still reads every failure.
  */
 export function bailOnPullRequest(ci: unknown): boolean {
-  return (ci as { bailOnPullRequest?: unknown } | null | undefined)?.bailOnPullRequest !== false;
+  const v = (ci as { bailOnPullRequest?: unknown } | null | undefined)?.bailOnPullRequest;
+  if (v === undefined || v === null || typeof v === "boolean") return v !== false;
+  // A present non-boolean ("false", 0) is refused, never read as on: the
+  // consumer meant to opt out (same rule as testJobTimeoutMinutes).
+  throw new Error(`ci.bailOnPullRequest must be true or false, got ${JSON.stringify(v)}`);
 }
 
 /**

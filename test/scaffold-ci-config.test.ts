@@ -315,6 +315,12 @@ describe("#5221: job timeouts and --bail=1 on pull_request", () => {
     }
   });
 
+  test("a present non-boolean ci.bailOnPullRequest is refused, not read as on", () => {
+    for (const bad of ["false", 0, "no"]) {
+      expect(() => build({ bailOnPullRequest: bad })).toThrow(/ci\.bailOnPullRequest must be true or false/);
+    }
+  });
+
   test("ci.bailOnPullRequest: false leaves the test step without the flag", () => {
     expect(optedOut).not.toContain("--bail");
     expect(job(optedOut, "test")["timeout-minutes"]).toBe(25);
