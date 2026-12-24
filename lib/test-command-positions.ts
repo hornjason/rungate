@@ -201,7 +201,7 @@ const SHARD_SELECTOR = /\s+--shard=.+?\/\d+\s*$/;
  * `lib/scaffold/steps.ts` imports this file. A test reads the generated
  * workflow back through the extractor, so a drift in either spelling fails it.
  */
-const CI_PULL_REQUEST_BAIL_SELECTOR = /\s+\$\{\{ github\.event_name == 'pull_request' && '--bail=1' \|\| '' \}\}/;
+const CI_PULL_REQUEST_BAIL_TEXT = " ${{ github.event_name == 'pull_request' && '--bail=1' || '' }}";
 
 /**
  * Where a generated run writes its JUnit report (#1173).
@@ -364,7 +364,7 @@ export function testCommandsNamedByCiWorkflow(text: string): NamedTestCommand[] 
     .filter(cmd => !NOT_THE_TEST_STEP.has(cmd))
     .map(cmd =>
       cmd
-        .replace(CI_PULL_REQUEST_BAIL_SELECTOR, "")
+        .replaceAll(CI_PULL_REQUEST_BAIL_TEXT, "")
         .replace(CI_REPORTER_SELECTOR, "")
         .replace(SHARD_SELECTOR, ""),
     );
