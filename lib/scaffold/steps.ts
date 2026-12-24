@@ -41,6 +41,7 @@ import { PRE_PUSH_MANAGED_MARKER, prePushHookScript } from "./pre-push-hook";
 import {
   AI_REVIEW_AUTH_STEP_ID,
   AI_REVIEW_JOB,
+  AI_REVIEW_JOB_TIMEOUT_MINUTES,
   AI_REVIEW_PULL_REQUEST_TYPES,
   aiReviewScaffoldAction,
   buildAuthDetectStep,
@@ -3180,6 +3181,47 @@ export function suiteReadsTracker(ci: unknown): boolean {
 }
 
 /**
+ * #5221, claim 5 (CI plan row 2, R2): the generated suite job's `timeout-minutes`.
+ * With none, GitHub's 360-minute default applies, and failed attempts were
+ * measured at up to 119 minutes while the longest full job since the stop is
+ * 13.3 minutes. 25 leaves the slowest observed job nearly twice its time.
+ */
+export const CI_TEST_JOB_TIMEOUT_MINUTES = 25;
+
+/**
+ * #5221, claim 5 (R3): the flag a pull-request test run adds, and the
+ * expression that gives it only there. Bun 1.3.14 ignores a bunfig `bail`, so
+ * it is the CLI flag.
+ */
+export const CI_PULL_REQUEST_BAIL_FLAG = "--bail=1";
+export const CI_PULL_REQUEST_BAIL_EXPRESSION = `\${{ github.event_name == 'pull_request' && '${CI_PULL_REQUEST_BAIL_FLAG}' || '' }}`;
+
+/**
+ * Does a pull-request test run stop at its first failure? `ci.bailOnPullRequest`
+ * (#5221). **On unless the config says the exact boolean `false`**: the first
+ * failure lands at 26-91% of the step, so a red run stops early and a green run
+ * is unchanged. `push` and `merge_group` runs never bail, so main's own run
+ * still reads every failure.
+ */
+export function bailOnPullRequest(ci: unknown): boolean {
+  return (ci as { bailOnPullRequest?: unknown } | null | undefined)?.bailOnPullRequest !== false;
+}
+
+/**
+ * The text a test step appends after its reporter flags, or `""`. Only a
+ * command that was given the JUnit reporter flags carries it: the workflow's
+ * test-command extractor reads from the first `--reporter=junit` to the end of
+ * the line as flags, so the expression sits where it is never read as part of
+ * the command (`lib/test-command-positions.ts`). A command that declares its
+ * own `--bail` is left alone.
+ */
+export function pullRequestBailText(command: string, ci: unknown): string {
+  if (!bailOnPullRequest(ci)) return "";
+  if (!mayInstrumentJunit(command) || /(^|\s)--bail(=|\s|$)/.test(command)) return "";
+  return ` ${CI_PULL_REQUEST_BAIL_EXPRESSION}`;
+}
+
+/**
  * Does this project emit the `test-no-network` job? `ci.noNetworkJob`
  * (ADR-048 row 2, #3942, SC-2851).
  *
@@ -4488,7 +4530,8 @@ permissions:
 
 jobs:
   test-shard:
-    runs-on: ${runsOn}${trackerPermissions}
+    runs-on: ${runsOn}
+    timeout-minutes: ${CI_TEST_JOB_TIMEOUT_MINUTES}${trackerPermissions}
     strategy:
       # One red shard must not cancel the others: the whole point is to see
       # every failure in one run rather than re-running to find the next.
@@ -4503,7 +4546,7 @@ ${baseRefStep}
 ${bunStep}
 ${setupBunEnv("        ")}
       - run: bun install${globalTools.step}${ciSetupStep()}${persist.restore}
-      - run: ${test.command} --shard=\${{ matrix.shard }}/${shards}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SHARD_LEG))}${trackerTokenEnv}${typecheckStep}${persist.save}
+      - run: ${test.command} --shard=\${{ matrix.shard }}/${shards}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SHARD_LEG))}${pullRequestBailText(test.command, harness?.ci)}${trackerTokenEnv}${typecheckStep}${persist.save}
 ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildJunitFailuresStep("      ", test.command, CI_JUNIT_SHARD_LEG, harnessVersion())}${buildShardMarkerSteps("      ")}
 
   # The aggregate. Named "test" because that is the context branch protection
@@ -4602,7 +4645,8 @@ permissions:
 
 jobs:
   test:
-    runs-on: ${runsOn}${trackerPermissions}
+    runs-on: ${runsOn}
+    timeout-minutes: ${CI_TEST_JOB_TIMEOUT_MINUTES}${trackerPermissions}
     steps:
 ${checkoutStep}
 ${baseRefStep}
@@ -4611,7 +4655,7 @@ ${baseRefStep}
 ${bunStep}
 ${setupBunEnv("        ")}
       - run: bun install${globalTools.step}${ciSetupStep()}${persist.restore}
-      - run: ${test.command}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SINGLE_LEG))}${trackerTokenEnv}${typecheckStep}${persist.save}
+      - run: ${test.command}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SINGLE_LEG))}${pullRequestBailText(test.command, harness?.ci)}${trackerTokenEnv}${typecheckStep}${persist.save}
 ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SINGLE_LEG)}${buildJunitFailuresStep("      ", test.command, CI_JUNIT_SINGLE_LEG, harnessVersion())}`;
 
   const gatesYml = `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
@@ -4910,6 +4954,7 @@ ${aiReviewPermissions}
 jobs:
   ${AI_REVIEW_JOB}:
     runs-on: ${runsOn}
+    timeout-minutes: ${AI_REVIEW_JOB_TIMEOUT_MINUTES}
     steps:
 ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
     vertex,

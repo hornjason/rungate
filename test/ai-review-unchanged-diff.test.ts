@@ -31,6 +31,7 @@ import {
   AI_REVIEW_EARLIER_ROUND_WAITS,
   AI_REVIEW_JOB,
   AI_REVIEW_LEDGER_MARKER,
+  AI_REVIEW_OVERRIDE_LABEL,
   AI_REVIEW_PROMPT_PATH_EXPRESSIONS,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_ROUNDS_STEP_ID,
@@ -396,6 +397,32 @@ describe("UD: the decide step", () => {
       git(rig.repo, "checkout", "-q", rig.merge1);
       const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { AI_REVIEW_EVENT_ACTION: "reopened" }));
       expect(r.outputs).toMatchObject({ unchanged: "no", digest: d0, skipped: "2" });
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  // #5221 (claim 5, R1): a label event on an unchanged head reuses the verdict, unless the label is the waiver.
+  test("UD-10: a label event reuses the verdict for any label but the waiver, which is read in full", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      const readings: Array<[string, Record<string, string>, "yes" | "no"]> = [
+        ["labeled, a triage label", { AI_REVIEW_EVENT_ACTION: "labeled", AI_REVIEW_EVENT_LABEL: "engine" }, "yes"],
+        ["unlabeled, a triage label", { AI_REVIEW_EVENT_ACTION: "unlabeled", AI_REVIEW_EVENT_LABEL: "engine" }, "yes"],
+        ["labeled with the waiver", { AI_REVIEW_EVENT_ACTION: "labeled", AI_REVIEW_EVENT_LABEL: AI_REVIEW_OVERRIDE_LABEL }, "no"],
+        ["unlabeled with the waiver", { AI_REVIEW_EVENT_ACTION: "unlabeled", AI_REVIEW_EVENT_LABEL: AI_REVIEW_OVERRIDE_LABEL }, "no"],
+        ["an action that is neither a push nor a label", { AI_REVIEW_EVENT_ACTION: "edited", AI_REVIEW_EVENT_LABEL: "engine" }, "no"],
+      ];
+      for (const [name, over, unchanged] of readings) {
+        rmSync(join(rig.dir, "patch.json"), { force: true });
+        ledger(rig.dir, [entry(d0)]);
+        writeFileSync(join(rig.dir, "conclusion.txt"), "failure");
+        const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, over));
+        expect({ name, code: r.code, unchanged: r.outputs.unchanged }).toEqual({ name, code: 0, unchanged });
+        if (unchanged === "yes") expect({ name, conclusion: r.outputs.conclusion }).toEqual({ name, conclusion: "failure" });
+      }
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });
     }
