@@ -100,7 +100,7 @@ import {
   vertexCiConfig,
 } from "../lib/scaffold/ai-review-step";
 import { loadRungateConfig } from "../lib/config-loader";
-import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
+import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_INSTALLS } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { actionRef } from "../lib/workflow-actions";
@@ -154,6 +154,8 @@ function REFS(root: string) {
     uploadArtifact: actionRef("actions/upload-artifact"),
     setupBunWith: setupBunWith(declaredBunVersion(root), "    "),
     setupBunEnv: setupBunEnv("  "),
+    // #5216: the scaffold always passes the version, so the generated job installs Claude Code once.
+    claudeCodeVersion: CLAUDE_CODE_ACTION_INSTALLS.version,
   };
 }
 

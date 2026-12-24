@@ -16,15 +16,18 @@
  * - every case runs with a temp HOME, where the fake installer writes its
  *   `claude`, and an env built from nothing (no `process.env` spread, so no
  *   token or proxy setting reaches it);
- * - PATH is a fake bin directory, then `/usr/bin:/bin`. The fake curl answers
- *   only the installer's URL and refuses every other request; fakes for wget,
- *   ssh, scp, sftp, rsync and nc refuse and log, so a refusal is visible;
+ * - PATH is default-deny: a fake bin directory, then a directory of symlinks to
+ *   exactly the utilities the script and the fakes use (`ALLOWED_TOOLS`), and
+ *   nothing else, so a program nobody listed (git, gh, openssl, dig, open) is
+ *   not found rather than reached. The fake curl answers only the installer's
+ *   URL and refuses every other request; fakes for wget, ssh, scp, sftp, rsync
+ *   and nc refuse and log, so a refusal is visible;
  * - at load, before any case, the script is read as text against an allow-list:
  *   one network command, `curl -fsSL https://claude.ai/install.sh`, named bare
  *   so PATH resolves it to the fake, and no absolute path to any program.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -48,6 +51,14 @@ setDefaultTimeout(30_000);
 const REPO_ROOT = join(import.meta.dir, "..");
 const INSTALLER_URL = "https://claude.ai/install.sh";
 const REFUSED_TOOLS = ["wget", "ssh", "scp", "sftp", "rsync", "nc"] as const;
+/**
+ * The real programs a case can run, found by running the script and the fakes
+ * with PATH set to the fake bin directory alone and adding what failed: bash
+ * for the installer pipe, mkdir and chmod for the fake installer, cat, wc and
+ * tr for the fake curl. Everything else is not on PATH. The fakes' `#!/bin/sh`
+ * lines are absolute, as a kernel reads them.
+ */
+const ALLOWED_TOOLS = ["bash", "mkdir", "chmod", "cat", "wc", "tr"] as const;
 
 /** The script exactly as the generated job carries it. */
 function generatedScript(): string {
@@ -130,6 +141,8 @@ interface Ran {
   sleeps: string[];
   refused: string[];
   home: string;
+  /** The PATH the case ran with. */
+  path: string;
 }
 
 function run(rig: Rig = {}): Ran {
@@ -139,6 +152,13 @@ function run(rig: Rig = {}): Ran {
   const home = join(root, "home");
   const log = join(root, "log");
   mkdirSync(bin);
+  const allow = join(root, "allow");
+  mkdirSync(allow);
+  for (const tool of ALLOWED_TOOLS) {
+    const real = Bun.which(tool, { PATH: "/usr/bin:/bin" });
+    if (!real) throw new Error(`sandbox: ${tool} is not in /usr/bin or /bin`);
+    symlinkSync(real, join(allow, tool));
+  }
   mkdirSync(home);
   mkdirSync(log);
   const output = join(root, "github-output");
@@ -172,7 +192,7 @@ function run(rig: Rig = {}): Ran {
   }
 
   const env: Record<string, string> = {
-    PATH: `${bin}:/usr/bin:/bin`,
+    PATH: `${bin}:${allow}`,
     HOME: home,
     GITHUB_OUTPUT: output,
     FAKE_LOG: log,
@@ -199,6 +219,7 @@ function run(rig: Rig = {}): Ran {
     sleeps: lines("sleeps"),
     refused: lines("refused"),
     home,
+    path: env.PATH,
   };
 }
 
@@ -209,6 +230,17 @@ describe("#5216: the sandbox this file runs the install script in", () => {
     expect(() => assertSandboxable(SCRIPT + "/usr/bin/true\n")).toThrow(/absolute path/);
     expect(() => assertSandboxable(SCRIPT.replace(INSTALLER_URL, "https://example.invalid/i.sh"))).toThrow(/curl lines/);
     expect(() => assertSandboxable(SCRIPT + "curl -fsSL https://example.invalid\n")).toThrow(/curl lines/);
+  });
+});
+
+describe("#5216: PATH in the sandbox is default-deny", () => {
+  test("a program nobody listed is not found", () => {
+    const r = run({ given: "true" });
+    const probe = Bun.spawnSync(["/bin/bash", "-c", "command -v git gh openssl dig open osascript || true"], {
+      env: { PATH: r.path },
+      stdout: "pipe",
+    });
+    expect(probe.stdout.toString()).toBe("");
   });
 });
 
