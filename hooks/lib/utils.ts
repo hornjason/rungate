@@ -3414,14 +3414,116 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox|paste|cut|base32|basenc|dd|fold|head|tail|nl|column|expand|unexpand|fmt|join)\b/;
 
 /**
+ * #5224: the commands whose arguments are only read as data, never run, joined into a command line or handed to a shell. A
+ * `$name` is read as plain only after one of these (an allow-list: a list of the commands that run their arguments never ends).
+ */
+const DATA_COMMANDS = new Set([":", "case", "for", "cat", "ls", "wc", "grep", "cd", "test", "[", "[[", "rm", "mkdir", "touch", "cp", "mv", "stat", "diff"]);
+const STAGE_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "{", "!"]);
+
+/**
+ * #5224: a `$name` at `i` that is read as plain: the argument of a data command (`DATA_COMMANDS`), or the value of an
+ * assignment-only stage whose `$name` is followed by no space (`d=$DIR/tmp`, never `GIT_PAGER=$x git …`).
+ */
+function plainVariableArgument(flat: string, i: number, next: string): boolean {
+  const before = flat.slice(0, i);
+  const stage = before.slice(Math.max(before.lastIndexOf(";"), before.lastIndexOf("&"), before.lastIndexOf("|"), before.lastIndexOf("\n"), before.lastIndexOf("(")) + 1);
+  const words = stage.trim().split(/\s+/).filter(Boolean);
+  while (words.length && STAGE_KEYWORDS.has(words[0])) words.shift();
+  if (words.length === 1 && /^[A-Za-z_]\w*=$/.test(stage.trim()) && next !== "" && !/\s/.test(next)) return true;
+  return words.length > 0 && DATA_COMMANDS.has(words[0]);
+}
+
+/** #5224: the line builds a variable out of pieces (`a+=`, a letter-only literal such as `a=g`) or writes a path and reads it back as input: a variable can then spell what a later stage runs. */
+function buildsRunnableVariable(s: string): boolean {
+  // Only an assignment at a command's start counts (`a=g`, `a+=h`, `export a=g`); `-o BatchMode=yes` is an option of ssh.
+  for (const stage of s.split(/[;&|\n(]/)) {
+    const words = stage.trim().split(/\s+/);
+    while (words.length && (STAGE_KEYWORDS.has(words[0]) || /^(?:export|declare|local|readonly|typeset)$/.test(words[0]))) words.shift();
+    for (const w of words) {
+      const m = /^[A-Za-z_]\w*(\+?)=(.*)$/.exec(w);
+      if (!m) break;
+      if (m[1] || (/[A-Za-z]/.test(m[2]) && !m[2].includes("/") && !m[2].includes("$"))) return true;
+    }
+  }
+  if (/<<</.test(s) && /\$[A-Za-z_]/.test(s)) return true;
+  const written = new Set([...s.matchAll(/(?:^|[^<>])>{1,2}\s*(\S+)/g)].map(m => m[1]));
+  return [...s.matchAll(/(?:^|[^<>])<\s*(\S+)/g)].some(m => written.has(m[1]));
+}
+
+/**
+ * #5224: the line (quotes already removed) with the parts that run no text-building program and read no variable as code
+ * replaced by `:`, or null when a part cannot be read. Each is one reading of a refused line of 2026-12-24:
+ * the perl timeout wrapper, `bun test` and `bun <script file>`, an in-place `perl -pi -e s///`, `tr '\n' ' '`, `printf '%s\n'`
+ * (a newline ends every argument, so no two join), a case default `*)`, `NAME=$( … )` (its commands stay on the line and are
+ * read there), and a `$name` that is a redirect target or the argument of a plain command.
+ */
+/**
+ * #5224: the line writes a file (`>`, `>>`, a here-document target) and names it again as the argument of anything but a plain
+ * read (`tail`, `head`, `grep`, `cat`, `wc`, `ls`, `rm`) that no pipe follows: `bash f.sh`, `bun x.ts`, `perl -pi … f`, `bun test --preload ./p.ts`
+ * can run or rewrite what the line built (round-3 review). Read on the line before any program is masked.
+ */
+function runsWrittenFile(flat: string): boolean {
+  const norm = (w: string) => w.replace(/^\.\//, "");
+  const written = new Set([...flat.matchAll(/(?:^|[^<>])>{1,2}\s*([^\s<>&|;()]+)/g)].map(m => norm(m[1])).filter(w => !w.startsWith("/dev/")));
+  if (!written.size) return false;
+  const parts = flat.split(/(\|\||&&|[;&|\n])/);
+  for (let k = 0; k < parts.length; k += 2) {
+    const stage = parts[k];
+    const piped = parts[k + 1] === "|";
+    const stripped = stage.replace(/\d*>{1,2}\s*[^\s<>&|;()]+/g, " ");
+    const words = stripped.trim().split(/\s+/);
+    while (words.length && (STAGE_KEYWORDS.has(words[0]) || /^[A-Za-z_]\w*=/.test(words[0]))) words.shift();
+    if (!words.slice(1).some(w => written.has(norm(w)) || [...written].some(t => w.endsWith("=" + t) || w.endsWith(":" + t)))) continue;
+    if (piped || !/^(?:tail|head|grep|cat|wc|ls|rm)$/.test(words[0] ?? "")) return true;
+  }
+  return false;
+}
+
+function withoutBenignText(flat: string): string | null {
+  if (runsWrittenFile(flat)) return null;
+  let s = flat
+    .replace(/\bperl\s+-e\s+alarm shift;\s*exec @ARGV\s+\d+\s+(?=bun\s+test\b)/g, "")
+    .replace(/\bperl\s+-e\s+alarm shift;\s*exec @ARGV(?=\s|$)/g, "timeout")
+    .replace(/\bxargs\s+bun\s+test\b|\bbun\s+test\b|\bbun\s+(?!-)[\w.\/-]+\.(?:ts|js|mjs)\b/g, ":")
+    // One `-e` and a file operand: with no file `perl -pi` filters stdin, and a second `-e` runs any code (round-3 review).
+    .replace(/\bperl\s+-pi(?:\.\w+)?\s+-e\s+(?=s\/[^\s\/]*\/[\w .,:\/-]*\/[gimsu]*\s+[\w.\/][\w.\/-]*\s*(?:[;&)\n]|&&|$))/g, ": ")
+    .replace(/\btr\s+\\n\s*(?=[)|;&]|$)/g, ": ")
+    .replace(/\b(?:head|tail)\s+-(?:n\s*)?\d+\s+(?=\$?[\w.\/-]+(?:\s|;|$))/g, ": ")
+    .replace(/\bprintf\s+%s\\n(?=\s)/g, "printf")
+    .replace(/(^|[\s;])\*\)/g, "$1 )");
+  if (buildsRunnableVariable(s)) return null;
+  const substituted = [...s.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=\$\(/g)].map(m => m[1]);
+  const looped = [...s.matchAll(/(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s/g)].map(m => m[1]);
+  for (let m = /\b([A-Za-z_]\w*)=\$\(/.exec(s); m; m = /\b([A-Za-z_]\w*)=\$\(/.exec(s)) {
+    const open = m.index + m[0].length - 1;
+    const end = closingParen(s, open);
+    if (end < 0 || s[open + 1] === "(") return null;
+    s = s.slice(0, m.index) + m[1] + "=x; " + s.slice(open + 1, end) + s.slice(end + 1);
+  }
+  // Only a variable that is a path on this line (assigned a value holding `/`) or a well-known environment one is masked: any other
+  // `$f` can hold a script or a command line, which `cat $f | bash` or `bash < $f` runs (round-2 review).
+  const known = new Set(["PATH", "HOME", "PWD", "OLDPWD", "TMPDIR", "CLAUDE_JOB_DIR", "USER"]);
+  for (const m of s.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=(\S*\/\S*)/g)) known.add(m[1]);
+  // A variable filled by a command's output or a loop is data too, unless a pipe on the line hands text to a shell (`cat $x | bash`).
+  if (!/\|\s*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|ash|xargs|eval|source|env|ssh|sudo)(?=\s|$)/.test(s)) for (const n of [...substituted, ...looped]) known.add(n);
+  s = s.replace(/(^|[^<>])([<>]{1,2})\s*\$([A-Za-z_]\w*)[\w.\/-]*/g, (whole: string, lead: string, op: string, name: string) => known.has(name) ? `${lead}${op} f` : whole);
+  return s.replace(/(^|[\s;(=])\$([A-Za-z_]\w*)(?=[\s;)\/]|$)/g, (whole: string, lead: string, name: string, offset: number) =>
+    known.has(name) && plainVariableArgument(s, offset + lead.length, s[offset + whole.length] ?? "") ? `${lead}v` : whole);
+}
+
+/**
  * #5162: text built on this line is inert, so it closes nothing whether or not a shell runs it. The text is one literal print
  * (no second print to join fragments, no `%` format, no escape but `\n` and `\t`), it spells no gh and no close word with its
  * quotes removed, no expansion or glob stands in for a letter (bar `$?`), and no program that decodes or rewrites text is on
  * the line. Anything else keeps the refusal (#4716): a missing literal says nothing about what a decoder or a join will run.
+ * #5224: `withoutBenignText` reads the parts of a line that run no text-building program (a timeout wrapper, `bun test`, a
+ * plain `$name` argument …) as `:`.
  */
 function inertBuiltText(command: string): boolean {
   // #5191: an escaped `\$?` inside a double-quoted `bash -c` string is the inner shell's `$?`, inert as a bare one is.
-  const flat = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
+  const quoted = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
+  const flat = withoutBenignText(quoted);
+  if (flat === null) return false;
   if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat) || /(^|[\s;&|(])\.\s/.test(flat)) return false;
   if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
