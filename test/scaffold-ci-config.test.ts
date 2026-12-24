@@ -11,7 +11,9 @@ import { test, expect, describe, beforeAll, afterAll } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { createCiWorkflows } from "../lib/scaffold/steps";
+import { CI_PULL_REQUEST_BAIL_EXPRESSION, createCiWorkflows, pullRequestBailText } from "../lib/scaffold/steps";
+import { AI_REVIEW_EARLIER_ROUND_WAITS, AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS } from "../lib/scaffold/ai-review-step";
+import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { MINIMAL_TS_PROJECT, scaffoldMinimalProject } from "./helpers/scaffold-fixture";
 
 const ROOT = join(import.meta.dir, "..");
@@ -226,5 +228,101 @@ describe("AC-5: full scaffold of a project with no tsconfig emits the CI type ch
     // A consumer gets rungate's lib/, not its scripts/, so it falls back to
     // plain tsc rather than the ratchet script.
     expect(ci).toContain("- run: bunx tsc --noEmit");
+  });
+});
+
+/**
+ * #5221 (claim 5, CI plan row 2): the generated jobs carry a timeout, and a
+ * pull-request test run stops at its first failure.
+ *
+ * The suite job's `timeout-minutes` is 25 (R2: failed attempts ran to 119 min),
+ * the AI review job's is 30, not the issue's 20 (R1: a hung call held a runner for the 360-min
+ * default), and `--bail=1` is added to a `bun test` run on `pull_request` only
+ * (R3), because Bun 1.3.14 ignores a bunfig `bail`.
+ */
+describe("#5221: job timeouts and --bail=1 on pull_request", () => {
+  const build = (ci: Record<string, unknown>): string => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-ci-bail-"));
+    try {
+      mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+      writeFileSync(
+        join(dir, ".claude", "rungate", "config.json"),
+        JSON.stringify({ project: "bail-fixture", ci: { runner: RUNNER, bunVersion: BUN_VERSION, ...ci } }) + "\n",
+      );
+      createCiWorkflows(dir, []);
+      return [
+        readFileSync(join(dir, ".github", "workflows", "ci.yml"), "utf-8"),
+        readFileSync(join(dir, ".github", "workflows", "ai-review.yml"), "utf-8"),
+      ].join("\n---FILE---\n");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  const BAIL = "${{ github.event_name == 'pull_request' && '--bail=1' || '' }}";
+  const [single, aiReview] = build({}).split("\n---FILE---\n") as [string, string];
+  const [sharded] = build({ shards: 2 }).split("\n---FILE---\n") as [string];
+  const [optedOut] = build({ bailOnPullRequest: false }).split("\n---FILE---\n") as [string];
+
+  const job = (yml: string, name: string) => (Bun.YAML.parse(yml) as any).jobs[name];
+
+  test("the single suite job has timeout-minutes 25", () => {
+    expect(job(single, "test")["timeout-minutes"]).toBe(25);
+  });
+
+  test("the sharded suite job has timeout-minutes 25", () => {
+    expect(job(sharded, "test-shard")["timeout-minutes"]).toBe(25);
+  });
+
+  test("the ai-review job has timeout-minutes 30, above the earlier-round wait budget plus a review", () => {
+    const timeout = job(aiReview, "ai-review")["timeout-minutes"];
+    expect(timeout).toBe(30);
+    const waitMinutes = (AI_REVIEW_EARLIER_ROUND_WAITS * AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS) / 60;
+    expect(waitMinutes).toBe(20);
+    expect(timeout).toBeGreaterThanOrEqual(waitMinutes + 7);
+  });
+
+  test("the test-command extractor still reads `bun test` through the bail expression, in both bodies", () => {
+    for (const yml of [single, sharded]) {
+      const named = testCommandsNamedByCiWorkflow(yml);
+      expect(named.length).toBeGreaterThan(0);
+      for (const n of named) expect(n.command).toBe("bun test");
+    }
+  });
+
+  test("pullRequestBailText gives the expression, and nothing when the command bails itself or ci opts out", () => {
+    expect(pullRequestBailText("bun test", undefined)).toBe(` ${CI_PULL_REQUEST_BAIL_EXPRESSION}`);
+    expect(CI_PULL_REQUEST_BAIL_EXPRESSION).toBe(BAIL);
+    expect(pullRequestBailText("bun test --bail", undefined)).toBe("");
+    expect(pullRequestBailText("bun test", { bailOnPullRequest: false })).toBe("");
+    expect(pullRequestBailText("npm test", undefined)).toBe("");
+  });
+
+  test("the test step passes --bail=1 on pull_request only, in both bodies", () => {
+    for (const [yml, name] of [[single, "test"], [sharded, "test-shard"]] as const) {
+      const runs = job(yml, name).steps.map((s: any) => s.run).filter((r: unknown) => typeof r === "string" && r.startsWith("bun test"));
+      expect(runs).toHaveLength(1);
+      expect(runs[0].endsWith(` ${BAIL}`)).toBe(true);
+    }
+  });
+
+  test("ci.testTimeoutMinutes raises the suite cap; a present non-positive or non-integer value is refused", () => {
+    const [raised] = build({ testTimeoutMinutes: 60 }).split("\n---FILE---\n") as [string];
+    expect(job(raised, "test")["timeout-minutes"]).toBe(60);
+    const [raisedShards] = build({ shards: 2, testTimeoutMinutes: 45 }).split("\n---FILE---\n") as [string];
+    expect(job(raisedShards, "test-shard")["timeout-minutes"]).toBe(45);
+    for (const bad of [0, -5, 1.5, "60"]) {
+      expect(() => build({ testTimeoutMinutes: bad })).toThrow(/ci\.testTimeoutMinutes must be a positive integer/);
+    }
+  });
+
+  test("a present non-boolean ci.bailOnPullRequest is refused, not read as on", () => {
+    for (const bad of ["false", 0, "no"]) {
+      expect(() => build({ bailOnPullRequest: bad })).toThrow(/ci\.bailOnPullRequest must be true or false/);
+    }
+  });
+
+  test("ci.bailOnPullRequest: false leaves the test step without the flag", () => {
+    expect(optedOut).not.toContain("--bail");
+    expect(job(optedOut, "test")["timeout-minutes"]).toBe(25);
   });
 });

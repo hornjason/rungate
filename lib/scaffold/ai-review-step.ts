@@ -348,6 +348,20 @@ export const AI_REVIEW_WORKFLOW_FILE = "ai-review.yml";
 export const AI_REVIEW_JOB = "ai-review";
 
 /**
+ * #5221, claim 5 (CI plan row 2, R1): the job's `timeout-minutes`. With none, a
+ * hung model call can hold a runner for the 360-minute default, while the
+ * longest job after 0.8.75 took 7.0 minutes. It is 30, not the 20 the plan row
+ * first named: the decide step waits up to 20 minutes for an earlier round
+ * (`AI_REVIEW_EARLIER_ROUND_WAITS` x `AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS`)
+ * before any model call, so a cap at the wait budget would kill the round that
+ * waited out a hung earlier one before it could review. Kept above that budget
+ * plus a review by a test. A job cut by the timeout reports
+ * a failed check and runs no later step, so the spare run's early-failure
+ * reading never sees it (see the spare run's docblock).
+ */
+export const AI_REVIEW_JOB_TIMEOUT_MINUTES = 30;
+
+/**
  * The repository's own review conventions, at the root of the checkout
  * (#1167).
  *
@@ -1526,9 +1540,10 @@ export function aiReviewRunDigestVar(k: number, what: "DRAFT" | "EXECUTION"): st
  * Jason's reading of "failed before its first model call", 2026-11-29: the
  * run's step outcome is `failure`, it set no `execution_file`, it wrote no
  * draft, and the mode is not `none`. The pinned action writes its execution
- * file on every way out once its CLI phase has started, and the job has no
- * `timeout-minutes`, so a run killed by a timeout leaves no later step to see
- * it. One residual misread: a failed file write after the model was reached.
+ * file on every way out once its CLI phase has started, and the job's
+ * `timeout-minutes` (`AI_REVIEW_JOB_TIMEOUT_MINUTES`, #5221) ends the whole job,
+ * so a run killed by a timeout leaves no later step to see it. One residual
+ * misread: a failed file write after the model was reached.
  *
  * Nothing here may carry an `if:` (a skipped step reads as satisfied), so the
  * spare is always present and decides by its prompt: the decide step outputs
@@ -4724,6 +4739,8 @@ export const AI_REVIEW_UNCHANGED_CONCLUSION_VAR = "AI_REVIEW_UNCHANGED_CONCLUSIO
 export const AI_REVIEW_DIFF_DIGEST_VAR = "AI_REVIEW_DIFF_DIGEST";
 export const AI_REVIEW_UNCHANGED_SKIPPED_VAR = "AI_REVIEW_UNCHANGED_SKIPPED";
 export const AI_REVIEW_EVENT_ACTION_VAR = "AI_REVIEW_EVENT_ACTION";
+/** #5221: the label a `labeled`/`unlabeled` event carries, so a label other than the waiver can reuse the verdict. */
+export const AI_REVIEW_EVENT_LABEL_VAR = "AI_REVIEW_EVENT_LABEL";
 /** #3693: how long the decide step waits for an earlier run on the same pull request: 60 waits of 20 s, 20 minutes. */
 export const AI_REVIEW_EARLIER_ROUND_WAITS = 60;
 export const AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS = 20;
@@ -4908,7 +4925,14 @@ if [ "@{last_round}" = - ]; then last_round=""; fi
 if [ "@{last_run}" = - ]; then last_run=""; fi
 case "@{skipped}" in ""|*[!0-9]*) skipped=""; finish "the ledger's count of repeated pushes could not be read, so this round runs in full." ;; esac
 
-if [ "@{@EVENTACTION@:-}" != synchronize ] || [ -z "@{last_run}" ]; then finish ""; fi
+# #5221: a label event on an unchanged head reuses the verdict as a push does, unless
+# the label is the waiver, which changes what the check decides and so is read in full.
+case "@{@EVENTACTION@:-}" in
+  synchronize) ;;
+  labeled|unlabeled) if [ "$(printf %s "@{@EVENTLABEL@:-}" | tr A-Z a-z)" = '@OVERRIDELABEL@' ]; then finish ""; fi ;;
+  *) finish "" ;;
+esac
+if [ -z "@{last_run}" ]; then finish ""; fi
 case "@{last_run}@{last_round}" in *[!0-9]*|"") finish "the earlier round could not be placed, so this round runs in full." ;; esac
 # #4312: a full re-run of a blocked run is this run again, so the ledger's last
 # round names the run now in progress, and that run has no conclusion yet. The
@@ -4922,6 +4946,13 @@ if [ "@{last_run}" = "@{GITHUB_RUN_ID:-}" ]; then
 fi
 if ! prior=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/@{conclusion_path}" | jq -r '.conclusion // ""'); then finish "@{round_of}'s conclusion could not be read, so this round runs in full."; fi
 case "@{prior}" in success|failure) ;; *) finish "@{round_of} has no readable conclusion (@{prior:-none}), so this round runs in full." ;; esac
+# #5221: a label event is not a push, so the waiver may have been removed since that round, and
+# a waived round's green is the waiver's, which the ledger does not record. A pull request the
+# waiver was ever applied to is read in full, and so is a history that cannot be read whole.
+if [ "@{@EVENTACTION@:-}" != synchronize ] && [ "@{prior}" = success ]; then
+  if ! waived_ever=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/events?per_page=100" | jq -r --arg l '@OVERRIDELABEL@' 'if type == "array" and length < 100 then (if any(.[]; ((.label.name? // "") | ascii_downcase) == ($l | ascii_downcase)) then "yes" else "no" end) else error("unmeasured") end' 2>/dev/null); then finish "the pull request's label history could not be read, so this round runs in full."; fi
+  if [ "@{waived_ever}" != no ]; then finish "the waiver was applied to this pull request, so this label event runs in full."; fi
+fi
 # A red is repeated only when the round itself blocked. A run that went red for a
 # reason that is not a finding (a failed API call after the ledger was written)
 # says nothing about the diff, and the diff is reviewed.
@@ -5098,6 +5129,8 @@ finish "@{replay_note}"
     .replaceAll("@FINDINGSKEY@", AI_REVIEW_FINDINGS_KEY)
     .replaceAll("@SEVERITIES@", JSON.stringify(AI_REVIEW_BLOCKING_SEVERITIES))
     .replaceAll("@EVENTACTION@", AI_REVIEW_EVENT_ACTION_VAR)
+    .replaceAll("@EVENTLABEL@", AI_REVIEW_EVENT_LABEL_VAR)
+    .replaceAll("@OVERRIDELABEL@", AI_REVIEW_OVERRIDE_LABEL)
     .replaceAll("@EVENT@", AI_REVIEW_EVENT_VAR)
     .replaceAll("@PR@", AI_REVIEW_LEDGER_PR_VAR)
     .replaceAll("@TOKEN@", AI_REVIEW_LEDGER_TOKEN_VAR)
@@ -16238,6 +16271,7 @@ export function buildReviewRunStep(
     `  env:`,
     `    ${AI_REVIEW_EVENT_VAR}: \${{ github.event_name }}`,
     `    ${AI_REVIEW_EVENT_ACTION_VAR}: \${{ github.event.action }}`,
+    `    ${AI_REVIEW_EVENT_LABEL_VAR}: \${{ github.event.label.name }}`,
     `    ${AI_REVIEW_LEDGER_PR_VAR}: \${{ github.event.pull_request.number }}`,
     `    ${AI_REVIEW_LEDGER_TOKEN_VAR}: \${{ secrets.GITHUB_TOKEN }}`,
     `    ${AI_REVIEW_LEDGER_REPO_VAR}: \${{ github.repository }}`,

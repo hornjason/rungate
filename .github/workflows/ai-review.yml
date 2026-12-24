@@ -1,4 +1,4 @@
-# generated-sha: 434540f2486b1ac2
+# generated-sha: b2822f606a8745d7
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -104,6 +104,7 @@ permissions:
 jobs:
   ai-review:
     runs-on: "ubuntu-24.04"
+    timeout-minutes: 30
     steps:
       - name: Detect AI review credentials
         id: ai-review-auth
@@ -492,6 +493,7 @@ jobs:
         env:
           AI_REVIEW_EVENT: ${{ github.event_name }}
           AI_REVIEW_EVENT_ACTION: ${{ github.event.action }}
+          AI_REVIEW_EVENT_LABEL: ${{ github.event.label.name }}
           AI_REVIEW_LEDGER_PR: ${{ github.event.pull_request.number }}
           AI_REVIEW_LEDGER_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           AI_REVIEW_LEDGER_REPO: ${{ github.repository }}
@@ -616,7 +618,12 @@ jobs:
           if [ "${last_run}" = - ]; then last_run=""; fi
           case "${skipped}" in ""|*[!0-9]*) skipped=""; finish "the ledger's count of repeated pushes could not be read, so this round runs in full." ;; esac
 
-          if [ "${AI_REVIEW_EVENT_ACTION:-}" != synchronize ] || [ -z "${last_run}" ]; then finish ""; fi
+          case "${AI_REVIEW_EVENT_ACTION:-}" in
+            synchronize) ;;
+            labeled|unlabeled) if [ "$(printf %s "${AI_REVIEW_EVENT_LABEL:-}" | tr A-Z a-z)" = 'ai-review-override' ]; then finish ""; fi ;;
+            *) finish "" ;;
+          esac
+          if [ -z "${last_run}" ]; then finish ""; fi
           case "${last_run}${last_round}" in *[!0-9]*|"") finish "the earlier round could not be placed, so this round runs in full." ;; esac
           conclusion_path="actions/runs/${last_run}"; round_of="round ${last_round}"
           if [ "${last_run}" = "${GITHUB_RUN_ID:-}" ]; then
@@ -627,6 +634,10 @@ jobs:
           fi
           if ! prior=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/${conclusion_path}" | jq -r '.conclusion // ""'); then finish "${round_of}'s conclusion could not be read, so this round runs in full."; fi
           case "${prior}" in success|failure) ;; *) finish "${round_of} has no readable conclusion (${prior:-none}), so this round runs in full." ;; esac
+          if [ "${AI_REVIEW_EVENT_ACTION:-}" != synchronize ] && [ "${prior}" = success ]; then
+            if ! waived_ever=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/events?per_page=100" | jq -r --arg l 'ai-review-override' 'if type == "array" and length < 100 then (if any(.[]; ((.label.name? // "") | ascii_downcase) == ($l | ascii_downcase)) then "yes" else "no" end) else error("unmeasured") end' 2>/dev/null); then finish "the pull request's label history could not be read, so this round runs in full."; fi
+            if [ "${waived_ever}" != no ]; then finish "the waiver was applied to this pull request, so this label event runs in full."; fi
+          fi
           if [ "${prior}" = failure ] && [ "${blocking}" != yes ]; then finish "round ${last_round} failed without a blocking verdict, so this round runs in full."; fi
 
           if [ "${blocking}" = yes ]; then

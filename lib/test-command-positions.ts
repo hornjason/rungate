@@ -193,6 +193,17 @@ const NOT_THE_TEST_STEP = new Set(["bun install", "bun run typecheck"]);
 const SHARD_SELECTOR = /\s+--shard=.+?\/\d+\s*$/;
 
 /**
+ * #5221: the expression a generated test step appends so a pull-request run
+ * bails at its first failure (Bun 1.3.14 ignores a bunfig `bail`, so it is the
+ * CLI flag). A CI-only selector like the shard and the reporter pair, so it is
+ * stripped before the command is compared: `bun test --bail=1` on one pull
+ * request is the same suite as `bun test`. Spelled again here, not imported:
+ * `lib/scaffold/steps.ts` imports this file. A test reads the generated
+ * workflow back through the extractor, so a drift in either spelling fails it.
+ */
+const CI_PULL_REQUEST_BAIL_TEXT = " ${{ github.event_name == 'pull_request' && '--bail=1' || '' }}";
+
+/**
  * Where a generated run writes its JUnit report (#1173).
  *
  * `runner.temp`, not the checkout: several suites in `test/` spawn `bun test`
@@ -351,7 +362,12 @@ export function testCommandsNamedByCiWorkflow(text: string): NamedTestCommand[] 
     // `run: |` opens a block scalar; the body is not a command on this line.
     .filter(cmd => cmd !== "|" && !cmd.startsWith("|"))
     .filter(cmd => !NOT_THE_TEST_STEP.has(cmd))
-    .map(cmd => cmd.replace(CI_REPORTER_SELECTOR, "").replace(SHARD_SELECTOR, ""));
+    .map(cmd =>
+      cmd
+        .replaceAll(CI_PULL_REQUEST_BAIL_TEXT, "")
+        .replace(CI_REPORTER_SELECTOR, "")
+        .replace(SHARD_SELECTOR, ""),
+    );
 
   if (runs.length === 0) {
     refuse(CI_YML, "its `test:` job runs nothing but setup and the type check");

@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5221-nuc-w534",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/closing-references-workflow.ts"
+      ],
+      "issue": 5221
+    }
+  ]
+}
