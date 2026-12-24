@@ -11,7 +11,7 @@ import { test, expect, describe, beforeAll, afterAll } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
-import { createCiWorkflows } from "../lib/scaffold/steps";
+import { CI_PULL_REQUEST_BAIL_EXPRESSION, createCiWorkflows, pullRequestBailText } from "../lib/scaffold/steps";
 import { AI_REVIEW_EARLIER_ROUND_WAITS, AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS } from "../lib/scaffold/ai-review-step";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { MINIMAL_TS_PROJECT, scaffoldMinimalProject } from "./helpers/scaffold-fixture";
@@ -287,6 +287,14 @@ describe("#5221: job timeouts and --bail=1 on pull_request", () => {
       expect(named.length).toBeGreaterThan(0);
       for (const n of named) expect(n.command).toBe("bun test");
     }
+  });
+
+  test("pullRequestBailText gives the expression, and nothing when the command bails itself or ci opts out", () => {
+    expect(pullRequestBailText("bun test", undefined)).toBe(` ${CI_PULL_REQUEST_BAIL_EXPRESSION}`);
+    expect(CI_PULL_REQUEST_BAIL_EXPRESSION).toBe(BAIL);
+    expect(pullRequestBailText("bun test --bail", undefined)).toBe("");
+    expect(pullRequestBailText("bun test", { bailOnPullRequest: false })).toBe("");
+    expect(pullRequestBailText("npm test", undefined)).toBe("");
   });
 
   test("the test step passes --bail=1 on pull_request only, in both bodies", () => {

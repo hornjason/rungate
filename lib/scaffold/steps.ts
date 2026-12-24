@@ -104,8 +104,6 @@ import { actionRef } from "../workflow-actions";
 import {
   CI_JUNIT_SHARD_LEG,
   CI_JUNIT_SINGLE_LEG,
-  CI_PULL_REQUEST_BAIL_EXPRESSION,
-  CI_PULL_REQUEST_BAIL_FLAG,
   ciJunitOutfile,
   junitReporterFlags,
   mayInstrumentJunit,
@@ -3195,7 +3193,8 @@ export const CI_TEST_JOB_TIMEOUT_MINUTES = 25;
  * expression that gives it only there. Bun 1.3.14 ignores a bunfig `bail`, so
  * it is the CLI flag.
  */
-export { CI_PULL_REQUEST_BAIL_EXPRESSION, CI_PULL_REQUEST_BAIL_FLAG };
+export const CI_PULL_REQUEST_BAIL_FLAG = "--bail=1";
+export const CI_PULL_REQUEST_BAIL_EXPRESSION = `\${{ github.event_name == 'pull_request' && '${CI_PULL_REQUEST_BAIL_FLAG}' || '' }}`;
 
 /**
  * Does a pull-request test run stop at its first failure? `ci.bailOnPullRequest`

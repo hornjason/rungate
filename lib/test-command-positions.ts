@@ -193,18 +193,15 @@ const NOT_THE_TEST_STEP = new Set(["bun install", "bun run typecheck"]);
 const SHARD_SELECTOR = /\s+--shard=.+?\/\d+\s*$/;
 
 /**
- * #5221: the flag a pull-request test run adds, and the expression that gives
- * it only there (Bun 1.3.14 ignores a bunfig `bail`, so it is the CLI flag).
- * A CI-only selector like the shard and the reporter pair, so it is stripped
- * before the command is compared: `bun test --bail=1` on one pull request is
- * the same suite as `bun test`. Declared here, beside the selector that strips
- * it, and re-exported by `lib/scaffold/steps.ts`.
+ * #5221: the expression a generated test step appends so a pull-request run
+ * bails at its first failure (Bun 1.3.14 ignores a bunfig `bail`, so it is the
+ * CLI flag). A CI-only selector like the shard and the reporter pair, so it is
+ * stripped before the command is compared: `bun test --bail=1` on one pull
+ * request is the same suite as `bun test`. Spelled again here, not imported:
+ * `lib/scaffold/steps.ts` imports this file. A test reads the generated
+ * workflow back through the extractor, so a drift in either spelling fails it.
  */
-export const CI_PULL_REQUEST_BAIL_FLAG = "--bail=1";
-export const CI_PULL_REQUEST_BAIL_EXPRESSION = `\${{ github.event_name == 'pull_request' && '${CI_PULL_REQUEST_BAIL_FLAG}' || '' }}`;
-const CI_PULL_REQUEST_BAIL_SELECTOR = new RegExp(
-  `\\s+${CI_PULL_REQUEST_BAIL_EXPRESSION.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}`,
-);
+const CI_PULL_REQUEST_BAIL_SELECTOR = /\s+\$\{\{ github\.event_name == 'pull_request' && '--bail=1' \|\| '' \}\}/;
 
 /**
  * Where a generated run writes its JUnit report (#1173).
