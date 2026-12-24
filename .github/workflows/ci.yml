@@ -1,4 +1,4 @@
-# generated-sha: c5118ddd5211bbb6
+# generated-sha: a9b9e47a8810de18
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 name: CI
 
@@ -77,7 +77,7 @@ permissions:
 jobs:
   test-shard:
     runs-on: "ubuntu-24.04"
-    timeout-minutes: 25
+    timeout-minutes: 25 # ci.testTimeoutMinutes (default 25)
     # ci.suiteReadsTracker. The step below reads milestones, issues and pull
     # requests (the closing-reference read, #4085); without this the token it
     # is handed has no scope for them.
@@ -160,6 +160,7 @@ jobs:
           key: rungate-persist-${{ github.run_id }}
           restore-keys: |
             rungate-persist-
+      # --bail=1 on a pull_request run only (#5221); ci.bailOnPullRequest: false turns it off.
       - run: bun test --shard=${{ matrix.shard }}/4 --reporter=junit --reporter-outfile=${{ runner.temp }}/rungate-junit-${{ matrix.shard }}.xml ${{ github.event_name == 'pull_request' && '--bail=1' || '' }}
         env:
           # ci.suiteReadsTracker, with ci.trackerTokenSecret naming the secret.

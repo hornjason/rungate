@@ -1,4 +1,4 @@
-# generated-sha: b2822f606a8745d7
+# generated-sha: 0645617bc1ac649b
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -6410,14 +6410,14 @@ jobs:
           if [ "${AI_REVIEW_UNCHANGED:-}" = yes ]; then
             unchanged_round="${AI_REVIEW_UNCHANGED_OF:-?}"
             if [ "${AI_REVIEW_UNCHANGED_CONCLUSION:-}" = success ]; then
-              echo "::notice title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
+              echo "::notice title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push or label event left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
               exit 0
             fi
             if [ "${AI_REVIEW_OVERRIDE:-}" = "true" ] && try_waive_blocked ""; then
               record_waiver
               exit 0
             fi
-            echo "::error title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
+            echo "::error title=diff unchanged since round $(escape_annotation "${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push or label event left the pull request's diff against its merge base as round ${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
             exit 1
           fi
 

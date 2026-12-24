@@ -10099,7 +10099,7 @@ ${roundTranscriptsShell("reading_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
 if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
   unchanged_round="\${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}"
   if [ "\${${AI_REVIEW_UNCHANGED_CONCLUSION_VAR}:-}" = success ]; then
-    echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
+    echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push or label event left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
     exit 0
   fi
   # #4187. The repeat of a BLOCKED round reaches the label too, or a re-run
@@ -10109,7 +10109,7 @@ if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
     record_waiver
     exit 0
   fi
-  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
+  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push or label event left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
 fi
 
