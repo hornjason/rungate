@@ -1,0 +1,79 @@
+/**
+ * #5224: a line whose built text names no gh and no close verb reads none, even when a shell, `nohup`, `bash -c` or `ssh` runs it.
+ *
+ * IssueCloseGuard refused seven correct lines on 2026-12-24 in fleetglass's builder and Bridge lanes ("text built by printf or
+ * echo is run by this line … so what it closes cannot be read"). The built text and every here-document body of those lines
+ * name no `gh` and no close word, so they cannot close anything. A line that builds a close and runs it stays refused (#4716).
+ *
+ * Serves no criterion: a guard's false refusal of agents' own commands (P-134 outcome: critical-path refusals drop to 0).
+ */
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { parseCloseTarget } from "../hooks/lib/utils";
+
+setDefaultTimeout(30_000);
+
+const read = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, true).kind;
+
+const TIMEOUT = `perl -e 'alarm shift; exec @ARGV'`;
+
+const FIXTURES: Array<[string, string]> = [
+  [
+    "1: ssh into a login shell reading a script, then an echo of the exit status",
+    `d=$CLAUDE_JOB_DIR/tmp; ssh nuc01 "sudo -n -iu agent bash -lc 'bash -s'" < $d/install.sh > $d/install.out 2>&1; echo "ssh rc=$?" >> $d/install.out; tail -60 $d/install.out`,
+  ],
+  [
+    "2: a perl -pi edit, then printf of test files into a bun test run",
+    `perl -pi -e 's/foo/bar/' lib/x.ts && bash -c "printf '%s\\n' test/a.test.ts test/b.test.ts | xargs bun test"`,
+  ],
+  [
+    "3: nohup bash -c of a battery under a perl timeout wrapper",
+    `nohup bash -c 'cd /wt && perl -e '"'"'alarm shift; exec @ARGV'"'"' 1800 bash plugins/fleetglass/src/coordinator/mutation-battery.sh --changed; echo "rc=$?"' > battery.out 2>&1`,
+  ],
+  [
+    "4: a here-document writing a relay script that runs the relay with the text",
+    ["cat > relay.sh <<EOF", `printf '%s\\n' "the lane has no work left" | ~/relay.sh coord:nuc01-rungate`, `EOF`, `bash relay.sh`].join("\n"),
+  ],
+  [
+    "5: a file list from grep, then bun test under a timeout wrapper",
+    `files="$(grep -rlE 'IssueCloseGuard' test | tr '\\n' ' ')"; bash -c "echo going"; ${TIMEOUT} 600 bun test $files`,
+  ],
+  [
+    "6: an ssh whose remote shell reads a here-document that sets lane workers and prints its status",
+    [`ssh nuc01 bash -s <<'EOF'`, `bun lane.ts set nuc01-rungate --workers 1; echo "exit=$?"`, `EOF`].join("\n"),
+  ],
+  [
+    "7: a for loop running that ssh in a command substitution, with a case on its output",
+    [
+      `for lane in nuc01-rungate nuc01-fleetglass; do`,
+      `  out="$(ssh nuc01 bash -s <<'EOF'`,
+      `bun lane.ts set $lane --workers 1`,
+      `echo "rc=$?"`,
+      `EOF`,
+      `)"`,
+      `  case "$out" in`,
+      `    rc=0) echo set;;`,
+      `    *) echo refused;;`,
+      `  esac`,
+      `done`,
+    ].join("\n"),
+  ],
+];
+
+describe("#5224: built text that names no gh and no close, run by a shell, nohup, bash -c or ssh, reads none", () => {
+  test.each(FIXTURES)("%s", (_name, line) => {
+    expect(read(line)).toBe("none");
+  });
+});
+
+describe("#5224: a line that builds a close and runs it stays refused (#4716)", () => {
+  test.each([
+    [`printf 'gh issue close 5' | bash`],
+    [`bash -c "$(echo gh issue close 5)"`],
+    [`ssh nuc01 bash -s <<'EOF'\nprintf 'gh issue close 5' | bash\nEOF`],
+    [`nohup bash -c 'printf "gh issue close 5" | sh' > out 2>&1`],
+    [`cat > relay.sh <<EOF\necho gh issue close 5 | bash\nEOF\nbash relay.sh`],
+    [`cmd="$(printf 'gh issue %s 5' clo; printf se)"; eval "$cmd"`],
+  ])("%s", line => {
+    expect(read(line)).not.toBe("none");
+  });
+});

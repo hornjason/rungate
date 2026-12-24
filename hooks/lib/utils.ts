@@ -3411,19 +3411,64 @@ export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = proce
 }
 
 /** A program that decodes, rewrites or interprets text: text built on a line that holds one can turn into anything at run time. */
-const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox|paste|cut|base32|basenc|dd|fold|head|tail|nl|column|expand|unexpand|fmt|join)\b/;
+const TEXT_REWRITERS = /\b(base64|b64|rev|tr|sed|awk|gawk|mawk|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|tclsh|jq|xxd|od|hexdump|openssl|iconv|uudecode|gunzip|gzip|zcat|bzcat|xzcat|unxz|dc|bc|ed|ex|vi|vim|eval|source|exec|env|xargs|busybox|paste|cut|base32|basenc|dd|fold|nl|column|expand|unexpand|fmt|join)\b/;
+
+/** #5224: a word that runs, or hands its arguments to, another program or shell: a variable after one of these in a command can be a command line. */
+const EXEC_WRAPPERS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "eval", "exec", "source", "ssh", "env", "xargs", "nohup", "sudo", "doas", "su", "time", "timeout", "nice", "ionice", "setsid", "stdbuf", "command", "builtin", "watch", "flock", "script", "strace", "chroot", "parallel", "runuser", "busybox", "at", "batch", "echo", "printf", "print", "-c"]);
+const STAGE_KEYWORDS = new Set(["do", "then", "else", "elif", "if", "while", "until", "{", "!"]);
+
+/** #5224: a `$name` at `i` that is an argument of a plain command: not its head, and no word before it in the command runs or prints its arguments. */
+function plainVariableArgument(flat: string, i: number): boolean {
+  const before = flat.slice(0, i);
+  const stage = before.slice(Math.max(before.lastIndexOf(";"), before.lastIndexOf("&"), before.lastIndexOf("|"), before.lastIndexOf("\n"), before.lastIndexOf("(")) + 1);
+  const words = stage.trim().split(/\s+/).filter(Boolean);
+  while (words.length && STAGE_KEYWORDS.has(words[0])) words.shift();
+  return words.length > 0 && !words.some(w => EXEC_WRAPPERS.has(w));
+}
+
+/**
+ * #5224: the line (quotes already removed) with the parts that run no text-building program and read no variable as code
+ * replaced by `:`, or null when a part cannot be read. Each is one reading of a refused line of 2026-12-24:
+ * the perl timeout wrapper, `bun test` and `bun <script file>`, an in-place `perl -pi -e s///`, `tr '\n' ' '`, `printf '%s\n'`
+ * (a newline ends every argument, so no two join), a case default `*)`, `NAME=$( … )` (its commands stay on the line and are
+ * read there), and a `$name` that is a redirect target or the argument of a plain command.
+ */
+function withoutBenignText(flat: string): string | null {
+  let s = flat
+    .replace(/\bperl\s+-e\s+alarm shift;\s*exec @ARGV\s+\d+\s+(?=bun\s+test\b)/g, "")
+    .replace(/\bperl\s+-e\s+alarm shift;\s*exec @ARGV(?=\s|$)/g, "timeout")
+    .replace(/\bxargs\s+bun\s+test\b|\bbun\s+test\b|\bbun\s+(?!-)[\w.\/-]+\.(?:ts|js|mjs)\b/g, ":")
+    .replace(/\bperl\s+-pi(?:\.\w+)?\s+-e\s+(?=s\/[^\s\/]*\/[\w .,:\/-]*\/[gimsu]*(?:\s|$))/g, ": ")
+    .replace(/\btr\s+\\n\s*(?=[)|;&]|$)/g, ": ")
+    .replace(/\bprintf\s+%s\\n(?=\s)/g, "printf")
+    .replace(/(^|[\s;])\*\)/g, "$1 )");
+  for (let m = /\b([A-Za-z_]\w*)=\$\(/.exec(s); m; m = /\b([A-Za-z_]\w*)=\$\(/.exec(s)) {
+    const open = m.index + m[0].length - 1;
+    const end = closingParen(s, open);
+    if (end < 0 || s[open + 1] === "(") return null;
+    s = s.slice(0, m.index) + m[1] + "=x; " + s.slice(open + 1, end) + s.slice(end + 1);
+  }
+  s = s.replace(/(^|[^<>])([<>]{1,2})\s*\$[A-Za-z_]\w*[\w.\/-]*/g, "$1$2 f");
+  return s.replace(/(^|[\s;(=])\$([A-Za-z_]\w*)(?=[\s;)\/]|$)/g, (whole, lead: string, _name: string, offset: number) =>
+    plainVariableArgument(s, offset + lead.length) ? `${lead}v` : whole);
+}
 
 /**
  * #5162: text built on this line is inert, so it closes nothing whether or not a shell runs it. The text is one literal print
  * (no second print to join fragments, no `%` format, no escape but `\n` and `\t`), it spells no gh and no close word with its
  * quotes removed, no expansion or glob stands in for a letter (bar `$?`), and no program that decodes or rewrites text is on
  * the line. Anything else keeps the refusal (#4716): a missing literal says nothing about what a decoder or a join will run.
+ * #5224: `withoutBenignText` reads the parts of a line that run no text-building program (a timeout wrapper, `bun test`, a
+ * plain `$name` argument …) as `:`, and several `echo` prints (each ends in a newline, so none joins another) are no fragments.
  */
 function inertBuiltText(command: string): boolean {
   // #5191: an escaped `\$?` inside a double-quoted `bash -c` string is the inner shell's `$?`, inert as a bare one is.
-  const flat = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
+  const quoted = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
+  const flat = withoutBenignText(quoted);
+  if (flat === null) return false;
   if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat) || /(^|[\s;&|(])\.\s/.test(flat)) return false;
-  if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
+  const prints = flat.match(/\b(echo|printf)\b(\s+-\w+)?/g) ?? [];
+  if (prints.length > 1 && !prints.every(p => /^echo$/.test(p))) return false;
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
 }
 
