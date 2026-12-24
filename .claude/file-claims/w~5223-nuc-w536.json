@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/5223-nuc-w536",
+      "paths": [
+        "docs/adr/ADR-054-one-job-small-checks.md",
+        "lib/scaffold/closing-references-workflow.ts",
+        "lib/scaffold/steps.ts",
+        "test/closing-references-workflow.test.ts",
+        "test/scaffold-ci-config.test.ts"
+      ],
+      "issue": 5223
+    }
+  ]
+}
