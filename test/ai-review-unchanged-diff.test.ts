@@ -130,6 +130,7 @@ case "$*" in
   *"/actions/workflows/"*"/runs?"*) all="$*"; st="\${all##*status=}"; st="\${st%%&*}"; [ -f "$dir/runs-$st.json" ] || exit 22; cat "$dir/runs-$st.json" ;;
   *"/actions/runs/"*"/attempts/"*) all="$*"; n="\${all##*/attempts/}"; n="\${n%% *}"; [ -f "$dir/attempt-$n-conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/attempt-$n-conclusion.txt")" ;;
   *"/actions/runs/"*) [ -f "$dir/conclusion.txt" ] || exit 22; printf '{"conclusion":"%s"}' "$(cat "$dir/conclusion.txt")" ;;
+  *"/issues/"*"/events"*) [ -f "$dir/events.json" ] || exit 22; cat "$dir/events.json" ;;
   *"/compare/"*) [ -f "$dir/compare.json" ] || exit 22; cat "$dir/compare.json" ;;
   *"/comments"*) [ -f "$dir/comments.json" ] || exit 22; cat "$dir/comments.json" ;;
   *"/graphql"*) [ -f "$dir/graphql.json" ] || exit 22; cat "$dir/graphql.json" ;;
@@ -422,6 +423,33 @@ describe("UD: the decide step", () => {
         const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, over));
         expect({ name, code: r.code, unchanged: r.outputs.unchanged }).toEqual({ name, code: 0, unchanged });
         if (unchanged === "yes") expect({ name, conclusion: r.outputs.conclusion }).toEqual({ name, conclusion: "failure" });
+      }
+    } finally {
+      rmSync(join(rig.dir, "patch.json"), { force: true });
+    }
+  });
+
+  // #5221 review: a waived round's green is the waiver's; a label event must not carry it after the waiver left.
+  test("UD-10b: a label event repeats a green only when the waiver was never applied and the history reads whole", () => {
+    const rig = makeRig();
+    try {
+      const d0 = digestAt(rig, rig.merge0, rig.base0);
+      git(rig.repo, "checkout", "-q", rig.merge1);
+      const label = (name: string) => ({ event: "labeled", label: { name } });
+      const readings: Array<[string, string | null, "yes" | "no"]> = [
+        ["never waived", JSON.stringify([label("engine")]), "yes"],
+        ["waived once, since removed", JSON.stringify([label("engine"), label(AI_REVIEW_OVERRIDE_LABEL)]), "no"],
+        ["history unreadable", null, "no"],
+        ["history of 100 events is not whole", JSON.stringify(Array.from({ length: 100 }, () => label("engine"))), "no"],
+      ];
+      for (const [name, events, unchanged] of readings) {
+        rmSync(join(rig.dir, "patch.json"), { force: true });
+        rmSync(join(rig.dir, "events.json"), { force: true });
+        if (events !== null) writeFileSync(join(rig.dir, "events.json"), events);
+        ledger(rig.dir, [entry(d0)]);
+        writeFileSync(join(rig.dir, "conclusion.txt"), "success");
+        const r = run(buildUnchangedScript(PINNED), rig, decideEnv(rig, rig.base1, { AI_REVIEW_EVENT_ACTION: "unlabeled", AI_REVIEW_EVENT_LABEL: "engine" }));
+        expect({ name, code: r.code, unchanged: r.outputs.unchanged }).toEqual({ name, code: 0, unchanged });
       }
     } finally {
       rmSync(join(rig.dir, "patch.json"), { force: true });

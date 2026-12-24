@@ -1,4 +1,4 @@
-# generated-sha: d6a59cfd01345f2d
+# generated-sha: 511f3d887d65d14e
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -634,6 +634,10 @@ jobs:
           fi
           if ! prior=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/${conclusion_path}" | jq -r '.conclusion // ""'); then finish "${round_of}'s conclusion could not be read, so this round runs in full."; fi
           case "${prior}" in success|failure) ;; *) finish "${round_of} has no readable conclusion (${prior:-none}), so this round runs in full." ;; esac
+          if [ "${AI_REVIEW_EVENT_ACTION:-}" != synchronize ] && [ "${prior}" = success ]; then
+            if ! waived_ever=$(curl -sS -f -H "Authorization: Bearer ${AI_REVIEW_LEDGER_TOKEN}" -H "Accept: application/vnd.github+json" "${api}/repos/${AI_REVIEW_LEDGER_REPO}/issues/${AI_REVIEW_LEDGER_PR}/events?per_page=100" | jq -r --arg l 'ai-review-override' 'if type == "array" and length < 100 then (if any(.[]; (.label.name? // "") == $l) then "yes" else "no" end) else error("unmeasured") end' 2>/dev/null); then finish "the pull request's label history could not be read, so this round runs in full."; fi
+            if [ "${waived_ever}" != no ]; then finish "the waiver was applied to this pull request, so this label event runs in full."; fi
+          fi
           if [ "${prior}" = failure ] && [ "${blocking}" != yes ]; then finish "round ${last_round} failed without a blocking verdict, so this round runs in full."; fi
 
           if [ "${blocking}" = yes ]; then

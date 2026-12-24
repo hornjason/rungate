@@ -3210,7 +3210,7 @@ export function bailOnPullRequest(ci: unknown): boolean {
 /**
  * The text a test step appends after its reporter flags, or `""`. Only a
  * command that was given the JUnit reporter flags carries it: the workflow's
- * test-command extractor strips the expression (`CI_PULL_REQUEST_BAIL_SELECTOR`
+ * test-command extractor strips the expression (`CI_PULL_REQUEST_BAIL_TEXT`
  * in `lib/test-command-positions.ts`) so the command it reads is still `bun test`. A command that declares its
  * own `--bail` is left alone.
  */

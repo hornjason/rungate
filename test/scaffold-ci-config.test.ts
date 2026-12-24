@@ -236,7 +236,7 @@ describe("AC-5: full scaffold of a project with no tsconfig emits the CI type ch
  * pull-request test run stops at its first failure.
  *
  * The suite job's `timeout-minutes` is 25 (R2: failed attempts ran to 119 min),
- * the AI review job's is 20 (R1: a hung call held a runner for the 360-min
+ * the AI review job's is 30, not the issue's 20 (R1: a hung call held a runner for the 360-min
  * default), and `--bail=1` is added to a `bun test` run on `pull_request` only
  * (R3), because Bun 1.3.14 ignores a bunfig `bail`.
  */

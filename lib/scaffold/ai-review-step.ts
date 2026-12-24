@@ -4946,6 +4946,13 @@ if [ "@{last_run}" = "@{GITHUB_RUN_ID:-}" ]; then
 fi
 if ! prior=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/@{conclusion_path}" | jq -r '.conclusion // ""'); then finish "@{round_of}'s conclusion could not be read, so this round runs in full."; fi
 case "@{prior}" in success|failure) ;; *) finish "@{round_of} has no readable conclusion (@{prior:-none}), so this round runs in full." ;; esac
+# #5221: a label event is not a push, so the waiver may have been removed since that round, and
+# a waived round's green is the waiver's, which the ledger does not record. A pull request the
+# waiver was ever applied to is read in full, and so is a history that cannot be read whole.
+if [ "@{@EVENTACTION@:-}" != synchronize ] && [ "@{prior}" = success ]; then
+  if ! waived_ever=$(curl -sS -f -H "Authorization: Bearer @{@TOKEN@}" -H "Accept: application/vnd.github+json" "@{api}/repos/@{@REPO@}/issues/@{@PR@}/events?per_page=100" | jq -r --arg l '@OVERRIDELABEL@' 'if type == "array" and length < 100 then (if any(.[]; (.label.name? // "") == $l) then "yes" else "no" end) else error("unmeasured") end' 2>/dev/null); then finish "the pull request's label history could not be read, so this round runs in full."; fi
+  if [ "@{waived_ever}" != no ]; then finish "the waiver was applied to this pull request, so this label event runs in full."; fi
+fi
 # A red is repeated only when the round itself blocked. A run that went red for a
 # reason that is not a finding (a failed API call after the ledger was written)
 # says nothing about the diff, and the diff is reviewed.
