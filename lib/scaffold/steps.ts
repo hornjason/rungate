@@ -3196,7 +3196,11 @@ export const CI_TEST_JOB_TIMEOUT_MINUTES = 25;
  */
 export function testJobTimeoutMinutes(ci: unknown): number {
   const v = (ci as { testTimeoutMinutes?: unknown } | null | undefined)?.testTimeoutMinutes;
-  return typeof v === "number" && Number.isInteger(v) && v > 0 ? v : CI_TEST_JOB_TIMEOUT_MINUTES;
+  if (v === undefined || v === null) return CI_TEST_JOB_TIMEOUT_MINUTES;
+  if (typeof v === "number" && Number.isInteger(v) && v > 0) return v;
+  // A present value that is not usable is refused, never replaced by the
+  // default: a silent substitution would cancel the consumer's long suite.
+  throw new Error(`ci.testTimeoutMinutes must be a positive integer, got ${JSON.stringify(v)}`);
 }
 
 /**
