@@ -35,7 +35,7 @@ const FIXTURES: Array<[string, string]> = [
   ],
   [
     "5: a file list from grep, then bun test under a timeout wrapper",
-    `files="$(grep -rlE 'IssueCloseGuard' test | tr '\\n' ' ')"; bash -c "echo going"; ${TIMEOUT} 600 bun test $files`,
+    `files="$(grep -rlE 'mutation-battery' test | tr '\\n' ' ')"; bash -c "echo going; ${TIMEOUT} 600 bun test $files"`,
   ],
   [
     "6: an ssh whose remote shell reads a here-document that sets lane workers and prints its status",
