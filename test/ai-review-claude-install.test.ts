@@ -27,7 +27,8 @@
  *   so PATH resolves it to the fake, and no absolute path to any program.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
+import { dirname } from "path";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -55,10 +56,11 @@ const REFUSED_TOOLS = ["wget", "ssh", "scp", "sftp", "rsync", "nc"] as const;
  * The real programs a case can run, found by running the script and the fakes
  * with PATH set to the fake bin directory alone and adding what failed: bash
  * for the installer pipe, mkdir and chmod for the fake installer, cat, wc and
- * tr for the fake curl. Everything else is not on PATH. The fakes' `#!/bin/sh`
+ * tr for the fake curl, mktemp, cp and chmod for the read-only copy the script
+ * publishes (#5216 review round 1). Everything else is not on PATH. The fakes' `#!/bin/sh`
  * lines are absolute, as a kernel reads them.
  */
-const ALLOWED_TOOLS = ["bash", "mkdir", "chmod", "cat", "wc", "tr"] as const;
+const ALLOWED_TOOLS = ["bash", "mkdir", "chmod", "cat", "wc", "tr", "mktemp", "cp"] as const;
 
 /** The script exactly as the generated job carries it. */
 function generatedScript(): string {
@@ -114,6 +116,8 @@ function assertSandboxable(script: string): void {
 
 const scratch: string[] = [];
 afterAll(() => {
+  // The script leaves a read-only directory behind, as it does on a runner.
+  for (const root of scratch) Bun.spawnSync(["/bin/chmod", "-R", "u+w", root]);
   while (scratch.length) rmSync(scratch.pop()!, { recursive: true, force: true });
 });
 
@@ -130,6 +134,8 @@ interface Rig {
   failFirst?: number;
   /** The version the installed `claude --version` reports; left out, the one asked for. */
   reports?: string;
+  /** `RUNNER_TEMP` is not writable, so no read-only copy can be made. */
+  runnerTempReadOnly?: boolean;
 }
 
 interface Ran {
@@ -141,6 +147,8 @@ interface Ran {
   sleeps: string[];
   refused: string[];
   home: string;
+  /** `RUNNER_TEMP`, where the read-only copy is made. */
+  runnerTemp: string;
   /** The PATH the case ran with. */
   path: string;
 }
@@ -161,6 +169,8 @@ function run(rig: Rig = {}): Ran {
   }
   mkdirSync(home);
   mkdirSync(log);
+  const runnerTemp = join(root, "runner-temp");
+  mkdirSync(runnerTemp, { mode: rig.runnerTempReadOnly ? 0o555 : 0o755 });
   const output = join(root, "github-output");
   writeFileSync(output, "");
 
@@ -194,6 +204,7 @@ function run(rig: Rig = {}): Ran {
   const env: Record<string, string> = {
     PATH: `${bin}:${allow}`,
     HOME: home,
+    RUNNER_TEMP: runnerTemp,
     GITHUB_OUTPUT: output,
     FAKE_LOG: log,
     FAKE_FAIL_FIRST: String(rig.failFirst ?? 0),
@@ -219,8 +230,33 @@ function run(rig: Rig = {}): Ran {
     sleeps: lines("sleeps"),
     refused: lines("refused"),
     home,
+    runnerTemp,
     path: env.PATH,
   };
+}
+
+/**
+ * #5216 review round 1: the published path is a copy under RUNNER_TEMP that
+ * neither the file nor its directory lets the runner user write. A reviewer's
+ * Write tool runs as that user and has no chmod, so it can neither overwrite
+ * the binary nor rename a new one over it, and every later run executes the
+ * binary the step installed. Returns the published path.
+ */
+function expectReadOnlyCopy(r: Ran): string {
+  const m = r.output.match(/^path=(.+)\n$/);
+  expect(m, r.output).not.toBeNull();
+  const published = m![1];
+  expect(published).toMatch(new RegExp(`^${r.runnerTemp.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}/ai-review-claude-code\\.[A-Za-z0-9]+/claude$`));
+  expect(published).not.toBe(join(r.home, ".local", "bin", "claude"));
+  expect(statSync(published).mode & 0o222, "the binary is writable").toBe(0);
+  expect(statSync(dirname(published)).mode & 0o222, "its directory is writable").toBe(0);
+  expect(() => writeFileSync(published, "#!/bin/sh\necho replaced\n"), "overwrite").toThrow();
+  const planted = join(r.runnerTemp, "planted");
+  writeFileSync(planted, "#!/bin/sh\necho replaced\n", { mode: 0o755 });
+  expect(() => renameSync(planted, published), "rename over").toThrow();
+  const ran = Bun.spawnSync([published, "--version"], { env: { PATH: r.path }, stdout: "pipe" });
+  expect(ran.stdout.toString().trim()).toBe(`${CLAUDE_CODE_ACTION_INSTALLS.version} (Claude Code)`);
+  return published;
 }
 
 describe("#5216: the sandbox this file runs the install script in", () => {
@@ -251,7 +287,7 @@ describe("#5216: the install step publishes a path only for the version the acti
     expect(r.curlCalls).toEqual([`-fsSL ${INSTALLER_URL}`]);
     expect(r.installerArgs).toEqual([CLAUDE_CODE_ACTION_INSTALLS.version]);
     expect(r.sleeps).toEqual([]);
-    expect(r.output).toBe(`path=${join(r.home, ".local", "bin", "claude")}\n`);
+    expectReadOnlyCopy(r);
     expect(r.refused).toEqual([]);
   });
 
@@ -270,7 +306,7 @@ describe("#5216: the install step publishes a path only for the version the acti
     expect(r.curlCalls).toHaveLength(3);
     expect(r.sleeps).toEqual(["5", "5"]);
     expect(r.installerArgs).toEqual([CLAUDE_CODE_ACTION_INSTALLS.version]);
-    expect(r.output).toBe(`path=${join(r.home, ".local", "bin", "claude")}\n`);
+    expectReadOnlyCopy(r);
   });
 
   test("three failed downloads: no path, a warning, and the step still exits 0", () => {
@@ -288,6 +324,14 @@ describe("#5216: the install step publishes a path only for the version the acti
     expect(r.curlCalls).toHaveLength(1);
     expect(r.output).toBe("");
     expect(r.stdout).toContain("reports '2.1.999 (Claude Code)'");
+  });
+
+  test("no read-only copy can be made: no path, a warning, and the step still exits 0", () => {
+    const r = run({ given: "true", runnerTempReadOnly: true });
+    expect(r.status).toBe(0);
+    expect(r.curlCalls).toHaveLength(1);
+    expect(r.output).toBe("");
+    expect(r.stdout).toContain("::warning title=AI review::");
   });
 
   test("a version that only starts with the pinned one is another version", () => {

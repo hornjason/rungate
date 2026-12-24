@@ -137,8 +137,8 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * printed twice in the generated file, 1_054 bytes over main's 449_385 (615 spare under 450_000).
  *
  * Moved from 452_000 to 456_000 by #5216: the step that installs Claude Code once per job and the
- * `path_to_claude_code_executable` line on each of the seven action steps, 2_570 bytes over #5215's
- * 451_718 (454_288 with both). The script is the part that cannot shrink: it is the action's own
+ * `path_to_claude_code_executable` line on each of the seven action steps, 2_836 bytes over #5215's
+ * 451_718 (454_554 with both). The script is the part that cannot shrink: it is the action's own
  * install with the action's three tries, and test/ai-review-claude-install.test.ts runs it.
  */
 const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 456_000;

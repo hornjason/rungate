@@ -1386,16 +1386,25 @@ export const AI_REVIEW_PROMPT_INPUT = `\${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.ou
  * from `CLAUDE_CODE_ACTION_INSTALLS` in `lib/claude-code-action.ts`, with the
  * action's own command and the action's own three tries. It installs only when
  * the reviewer has a prompt: an empty prompt starts no session (#3585, #5215),
- * so an unchanged diff pays for no install. It publishes the path only when
- * the binary there reports that version. Any other outcome publishes nothing,
- * every action step then reads an empty input, and each installs Claude Code
- * itself as before this step existed: a failed install costs time, never the
- * review.
+ * so an unchanged diff pays for no install. It publishes a read-only copy's
+ * path, and only when that copy reports the version. Any other outcome
+ * publishes nothing, every action step then reads an empty input, and each
+ * installs Claude Code itself as before this step existed: a failed install
+ * costs time, never the review.
  *
- * What a run can reach outside the checkout is unchanged in kind. Before, each
- * later run's install resolved `curl` and `bash` through a PATH a reviewer can
- * prepend to (`AI_REVIEW_DISARM_CLI_OUTPUT`, #1428). Now the later runs execute
- * the binary at this path. The drift steps measure the workspace either way.
+ * Why a read-only copy and not the installer's `~/.local/bin/claude` (review
+ * round 1 on #5216): every review run and verifier holds the Write tool, and
+ * `AI_REVIEW_WORKSPACE_WRITE_DENY` denies only the checkout. A run that wrote
+ * over the installer's binary would have every later run execute that file
+ * with the review credential in its env. Before this step, each run's own
+ * install overwrote the file first. The copy sits in a fresh directory under
+ * `RUNNER_TEMP`, and `chmod 0555` takes the write bit off both the file and
+ * the directory. The runs act as the same user but have no tool that can
+ * chmod (`AI_REVIEW_DISALLOWED_TOOLS` names Bash), so they can neither
+ * overwrite the binary nor rename another one over it. The runner still
+ * empties `RUNNER_TEMP`: its cleanup clears the read-only flag before it
+ * deletes, and it ignores a content delete error
+ * (actions/runner `IOUtil.DeleteDirectory`, `TempDirectoryManager`).
  */
 export const AI_REVIEW_CLAUDE_INSTALL_STEP_ID = "ai-review-claude-install";
 export const AI_REVIEW_CLAUDE_INSTALL_STEP_NAME = "Install Claude Code once for every review action run";
@@ -1432,16 +1441,19 @@ export function buildClaudeInstallScript(): string {
     `claude="\${HOME}/.local/bin/claude"`,
     `for attempt in 1 2 3; do`,
     `  if curl -fsSL https://claude.ai/install.sh | bash -s -- "\${version}"; then`,
-    `    reported=$("\${claude}" --version 2>/dev/null || true)`,
+    `    reported=""`,
+    `    if dir="$(mktemp -d "\${RUNNER_TEMP:-/tmp}/ai-review-claude-code.XXXXXX")" && cp -L "\${claude}" "\${dir}/claude" && chmod 0555 "\${dir}/claude" "\${dir}"; then`,
+    `      reported=$("\${dir}/claude" --version 2>/dev/null || true)`,
+    `    fi`,
     `    reported="\${reported%%$'\\n'*}"`,
     `    case "\${reported}" in`,
     `      "\${version}" | "\${version} "*)`,
-    `        printf 'path=%s\\n' "\${claude}" >> "\${GITHUB_OUTPUT}"`,
-    `        echo "Claude Code \${version} is installed once at \${claude}; every review action run is handed that path (#5216)"`,
+    `        printf 'path=%s\\n' "\${dir}/claude" >> "\${GITHUB_OUTPUT}"`,
+    `        echo "Claude Code \${version} is installed once, read-only at \${dir}/claude; every review action run is handed that path (#5216)"`,
     `        exit 0`,
     `        ;;`,
     `    esac`,
-    `    echo "::warning title=AI review::the installer exited 0 but \${claude} reports '\${reported}', not \${version} (#5216)"`,
+    `    echo "::warning title=AI review::the installer exited 0 but no read-only copy of \${claude} reports \${version}: it reports '\${reported}' (#5216)"`,
     `    break`,
     `  fi`,
     `  if [ "\${attempt}" -lt 3 ]; then sleep 5; fi`,
