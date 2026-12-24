@@ -4642,9 +4642,10 @@ export const aiReviewUnchangedTitle = (round: string): string => `diff unchanged
  * `{n}` argument, and every other `{`, `}` and `'` is doubled the way
  * `format()` and a string literal read them. `unchanged` is the whole
  * `${{ steps.<decide>.outputs.unchanged }}` expression; what comes back is the
- * prompt's lines, for the caller to indent.
+ * prompt's lines, for the caller to indent. `also` (#5215) holds further bare
+ * conditions, each of which must hold for the prompt to be given.
  */
-export function aiReviewGatedPrompt(text: string, unchanged: string): string[] {
+export function aiReviewGatedPrompt(text: string, unchanged: string, also: readonly string[] = []): string[] {
   const exprs: string[] = [];
   const marked = text.replace(/\$\{\{\s*(.+?)\s*\}\}/g, (_m, e: string) => {
     exprs.push(e);
@@ -4657,7 +4658,8 @@ export function aiReviewGatedPrompt(text: string, unchanged: string): string[] {
     .replace(/\u0000(\d+)\u0000/g, "{$1}");
   const gate = unchanged.replace(/^\$\{\{\s*/, "").replace(/\s*\}\}$/, "");
   const args = exprs.map(e => `, ${e}`).join("");
-  return `\${{ ${gate} != 'yes' && format('${body}'${args}) || '' }}`.split("\n");
+  const conditions = [`${gate} != 'yes'`, ...also].join(" && ");
+  return `\${{ ${conditions} && format('${body}'${args}) || '' }}`.split("\n");
 }
 
 /**
@@ -6150,6 +6152,27 @@ export const AI_REVIEW_BALLOT_DIR_OUTPUT = "ballot_dir";
 export const AI_REVIEW_EVIDENCE_FINDINGS_BASENAME = "findings.json";
 
 /**
+ * #5215: the evidence step's answer to "is there anything to vote on":
+ * `skip` when it counted 0 blocking findings, `run` when it counted more, and
+ * nothing at all when it could not count. Each verifier's prompt is empty on
+ * `skip` (`AI_REVIEW_VERIFIERS_GATE`), so the pinned action returns before its
+ * Claude Code install and before any model call
+ * (`src/entrypoints/run.ts:212-221` at `CLAUDE_CODE_ACTION_SHA`): no `if:`,
+ * which `aiReviewAuthScript` in `lib/conformity.ts` refuses on any step here.
+ *
+ * A word and not the count, because GitHub compares loosely: an unset output
+ * is `null`, and `null` and `'0'` both coerce to the number 0, so a `!= '0'`
+ * gate would skip the verifiers whenever the evidence step failed before it
+ * published. Against a word, `null` is 0 and the word is NaN, never equal.
+ */
+export const AI_REVIEW_VERIFIERS_OUTPUT = "verifiers";
+export const AI_REVIEW_VERIFIERS_SKIP = "skip";
+export const AI_REVIEW_VERIFIERS_RUN = "run";
+
+/** #5215: the condition each verifier's prompt is gated on, beside the unchanged-diff one. */
+export const AI_REVIEW_VERIFIERS_GATE = `steps.${AI_REVIEW_EVIDENCE_STEP_ID}.outputs.${AI_REVIEW_VERIFIERS_OUTPUT} != '${AI_REVIEW_VERIFIERS_SKIP}'`;
+
+/**
  * #4196 (slice 2 of #4106): the same-finding vote rides the verifiers already
  * convened. The evidence step writes the questions (one per blocking finding that
  * sits on a thread with an open `split to #N` reply) into the evidence directory;
@@ -6291,6 +6314,16 @@ if ! jq --argjson block '${blocking}' '[(.${AI_REVIEW_FINDINGS_KEY} // [])[] | s
   ${unmeasured(`the findings payload could not be read: $(escape_annotation "$(cat "\${root}/jq.err")")`)}
   exit 0
 fi
+
+# #5215: with 0 blocking findings there is nothing to vote on, and each verifier's
+# prompt is empty on this output, so no verifier session starts. A count that
+# could not be read publishes nothing, and the verifiers run as before.
+count=$(jq length "\${evidence}/${AI_REVIEW_EVIDENCE_FINDINGS_BASENAME}" 2>/dev/null) || count=""
+case "\${count}" in
+  0) echo "${AI_REVIEW_VERIFIERS_OUTPUT}=${AI_REVIEW_VERIFIERS_SKIP}" >> "\${GITHUB_OUTPUT}" || true ;;
+  ""|*[!0-9]*) ;;
+  *) echo "${AI_REVIEW_VERIFIERS_OUTPUT}=${AI_REVIEW_VERIFIERS_RUN}" >> "\${GITHUB_OUTPUT}" || true ;;
+esac
 
 # #4196: the same-finding questions. Always a valid list: an empty one when the
 # thread list or the pin is missing or the command fails, which asks nothing and
@@ -16365,7 +16398,9 @@ export function buildReviewRunStep(
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
     `    claude_args: ${verifierClaudeArgs(vertex, k, depth)}`,
     `    prompt: |`,
-    ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT)).map(l => (l ? `      ${l}` : "")),
+    // #5215: empty on an unchanged diff, and empty when the evidence step
+    // counted 0 blocking findings, so no verifier session starts.
+    ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT), [AI_REVIEW_VERIFIERS_GATE]).map(l => (l ? `      ${l}` : "")),
   ];
 
   // BEFORE the baseline, and that order is the whole of #836. The reviewing

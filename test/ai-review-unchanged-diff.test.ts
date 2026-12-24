@@ -735,11 +735,12 @@ describe("UD: what the rest of the job does with the answer", () => {
     }
     expect(reads("ai-review-persist", "AI_REVIEW_DIFF_DIGEST")).toBe(out("digest"));
     expect(reads("ai-review-run", "AI_REVIEW_UNCHANGED_CONCLUSION")).toBe(out("conclusion"));
-    // The verifiers make no model call either: their prompt is empty on an unchanged diff and is
-    // otherwise exactly the text the generator writes, read back through format() and the quoting.
+    // The verifiers make no model call either: their prompt is empty on an unchanged diff (and, #5215,
+    // when the evidence step counted 0 blocking findings) and is otherwise exactly the text the
+    // generator writes, read back through format() and the quoting.
     for (let k = 1; k <= 3; k++) {
       const prompt: string = steps[at(`ai-review-verifier-${k}`)]?.with?.prompt;
-      const m = /^\$\{\{ steps\.ai-review-unchanged\.outputs\.unchanged != 'yes' && format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}\s*$/.exec(prompt ?? "");
+      const m = /^\$\{\{ steps\.ai-review-unchanged\.outputs\.unchanged != 'yes' && steps\.ai-review-verifier-evidence\.outputs\.verifiers != 'skip' && format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}\s*$/.exec(prompt ?? "");
       expect({ k, gated: m !== null }).toEqual({ k, gated: true });
       const args = (m![2] ?? "").split(", ").filter(Boolean);
       const text = m![1]!
