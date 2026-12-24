@@ -198,9 +198,14 @@ const stepsOf = (yaml: string): any[] => (Bun.YAML.parse(yaml) as any).jobs[AI_R
 const UNCHANGED_PATH = `steps.${AI_REVIEW_UNCHANGED_STEP_ID}.outputs.unchanged`;
 const VERIFIERS_PATH = `steps.${AI_REVIEW_EVIDENCE_STEP_ID}.outputs.${OUTPUT}`;
 
-/** A gated prompt, taken apart: its conditions, the format() text decoded, and its arguments. */
+/**
+ * A gated prompt, taken apart: its conditions, the format() text decoded, and its arguments.
+ * Anchored at the closing braces with nothing after them: text outside the expression
+ * reaches the action as it stands, and a `prompt: |` block's kept newline made a gated-off
+ * prompt "\n", which the action reads as a trigger (Ops 276 on c2360166, job 159295358416).
+ */
 function parseGated(prompt: string): { conditions: string[]; text: string } | null {
-  const m = /^\$\{\{ ((?:[\w.-]+ != '[^']*' && )+)format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}\s*$/.exec(prompt);
+  const m = /^\$\{\{ ((?:[\w.-]+ != '[^']*' && )+)format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}$/.exec(prompt);
   if (m === null) return null;
   const conditions = m[1]!.split(" && ").filter(Boolean);
   const args = (m[3] ?? "").split(", ").filter(Boolean);
@@ -255,6 +260,17 @@ describe("VS-2 (#5215): every verifier's prompt is gated on the count, and the j
           conditions: [`${UNCHANGED_PATH} != 'yes'`, `${VERIFIERS_PATH} != '${SKIP}'`],
         });
         expect(parsed!.text).toBe(buildVerifierPrompt(k).trimEnd());
+      }
+    }
+  });
+
+  test("nothing but the expression is in a verifier's prompt, so a gated-off prompt reaches the action empty", () => {
+    // claude-code-action@5eb090f3 run.ts:214 triggers on `!!context.inputs?.prompt`, untrimmed
+    // (context.ts:148): a newline after the closing braces starts the session the gate stops.
+    for (const [label, yaml] of DOCUMENTS) {
+      for (let k = 1; k <= AI_REVIEW_VERIFIER_GROUP_SIZE; k++) {
+        const prompt = String(stepsOf(yaml).find(s => s?.id === AI_REVIEW_VERIFIER_STEP_IDS[k - 1])?.with?.prompt ?? "");
+        expect({ label, k, opens: prompt.startsWith("${{ "), closes: prompt.endsWith(" }}") }).toEqual({ label, k, opens: true, closes: true });
       }
     }
   });

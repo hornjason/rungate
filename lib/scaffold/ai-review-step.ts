@@ -16397,7 +16397,11 @@ export function buildReviewRunStep(
     `    anthropic_api_key: ${credential("api-key", "ANTHROPIC_API_KEY")}`,
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
     `    claude_args: ${verifierClaudeArgs(vertex, k, depth)}`,
-    `    prompt: |`,
+    // `|-`, strip chomping: a `|` block keeps one newline after the closing
+    // braces, so a gated-off prompt reached the action as "\n", which its
+    // trigger (`!!context.inputs?.prompt`, run.ts:214, untrimmed) reads as a
+    // prompt, and every verifier started (Ops 276 on c2360166, job 159295358416).
+    `    prompt: |-`,
     // #5215: empty on an unchanged diff, and empty when the evidence step
     // counted 0 blocking findings, so no verifier session starts.
     ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT), [AI_REVIEW_VERIFIERS_GATE]).map(l => (l ? `      ${l}` : "")),
