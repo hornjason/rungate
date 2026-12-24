@@ -1,4 +1,4 @@
-# generated-sha: 154811b514be8c77
+# generated-sha: 932a21e5bf0dc9f0
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -2477,6 +2477,49 @@ jobs:
           prompt="${prompt%$'\n'}"
           { printf 'prompt<<AI_REVIEW_PROMPT_OUTPUT\n'; printf '%s\n' "$prompt"; printf 'AI_REVIEW_PROMPT_OUTPUT\n'; } >> "${GITHUB_OUTPUT}"
           exit 0
+      - name: Install Claude Code once for every review action run
+        id: ai-review-claude-install
+        continue-on-error: true
+        env:
+          AI_REVIEW_PROMPT_GIVEN: ${{ steps.ai-review-prompt.outputs.prompt != '' }}
+          AI_REVIEW_CLAUDE_CODE_VERSION: "2.1.303"
+        run: |
+          set -uo pipefail
+
+          if [ "${AI_REVIEW_PROMPT_GIVEN:-}" != true ]; then
+            echo "Claude Code is not installed: the reviewer has no prompt, so no review action starts a session (#5216)"
+            exit 0
+          fi
+
+          version="${AI_REVIEW_CLAUDE_CODE_VERSION:-}"
+          case "${version}" in
+            "" | *[!0-9.]*)
+              echo "::warning title=AI review::AI_REVIEW_CLAUDE_CODE_VERSION names no exact Claude Code version, so each review action run installs it itself (#5216)"
+              exit 0
+              ;;
+          esac
+          claude="${HOME}/.local/bin/claude"
+          for attempt in 1 2 3; do
+            if curl -fsSL https://claude.ai/install.sh | bash -s -- "${version}"; then
+              reported=""
+              if dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/ai-review-claude-code.XXXXXX")" && cp -L "${claude}" "${dir}/claude" && chmod 0555 "${dir}/claude" "${dir}"; then
+                reported=$("${dir}/claude" --version 2>/dev/null || true)
+              fi
+              reported="${reported%%$'\n'*}"
+              case "${reported}" in
+                "${version}" | "${version} "*)
+                  printf 'path=%s\n' "${dir}/claude" >> "${GITHUB_OUTPUT}"
+                  echo "Claude Code ${version} is installed once, read-only at ${dir}/claude; every review action run is handed that path (#5216)"
+                  exit 0
+                  ;;
+              esac
+              echo "::warning title=AI review::the installer exited 0 but no read-only copy of ${claude} reports ${version}: it reports '${reported}' (#5216)"
+              break
+            fi
+            if [ "${attempt}" -lt 3 ]; then sleep 5; fi
+          done
+          echo "::warning title=AI review::Claude Code ${version} was not installed once for the job, so each review action run installs it itself (#5216)"
+          exit 0
       - name: Read the tree before the reviewer runs
         id: ai-review-baseline
         run: |
@@ -2632,6 +2675,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           allowed_bots: "renovate[bot]"
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-prompt.outputs.prompt }}
@@ -3034,6 +3078,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           allowed_bots: "renovate[bot]"
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-prompt.outputs.prompt }}
@@ -3436,6 +3481,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           allowed_bots: "renovate[bot]"
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-prompt.outputs.prompt }}
@@ -4364,6 +4410,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           allowed_bots: "renovate[bot]"
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: ${{ steps.ai-review-retry-decide.outputs.prompt }}
@@ -4652,6 +4699,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |-
             ${{ steps.ai-review-unchanged.outputs.unchanged != 'yes' && steps.ai-review-verifier-evidence.outputs.verifiers != 'skip' && format('You are verifier 1 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers'' votes.
@@ -4687,6 +4735,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |-
             ${{ steps.ai-review-unchanged.outputs.unchanged != 'yes' && steps.ai-review-verifier-evidence.outputs.verifiers != 'skip' && format('You are verifier 2 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers'' votes.
@@ -4722,6 +4771,7 @@ jobs:
           claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
           anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
+          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
           claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
           prompt: |-
             ${{ steps.ai-review-unchanged.outputs.unchanged != 'yes' && steps.ai-review-verifier-evidence.outputs.verifiers != 'skip' && format('You are verifier 3 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers'' votes.

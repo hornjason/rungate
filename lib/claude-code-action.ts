@@ -77,6 +77,24 @@ export const CLAUDE_CODE_ACTION_VERSION = "v1";
 export const CLAUDE_CODE_ACTION_RESOLVED_ON = "2026-10-19";
 
 /**
+ * The Claude Code version the action installs at `sha` (#5216), read from its
+ * source: `src/entrypoints/run.ts:80` at 5eb090f3 reads
+ * `const claudeCodeVersion = "2.1.303";`, which `installClaudeCode` passes to
+ * `curl -fsSL https://claude.ai/install.sh | bash -s -- <version>` (`:53`)
+ * whenever no `path_to_claude_code_executable` is given (`:59-77`).
+ *
+ * The AI Review job installs this version once and hands every action run its
+ * path, so the action installs nothing itself. `sha` is the commit the reading
+ * was taken at: `test/action-pin-parity.test.ts` fails when it is not
+ * `CLAUDE_CODE_ACTION_SHA`, so a bump re-reads the version rather than handing
+ * the new action an older Claude Code than it installs itself.
+ */
+export const CLAUDE_CODE_ACTION_INSTALLS = {
+  sha: "5eb090f3c3afd701a0672cd32981197ca27688f6",
+  version: "2.1.303",
+} as const;
+
+/**
  * The exact text a workflow's `uses:` value must carry — pin and comment in
  * one rendering, so there is one thing to mutate and no way to update half.
  */

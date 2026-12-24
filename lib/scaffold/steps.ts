@@ -80,7 +80,7 @@ import {
   buildChangedJobScript,
   changedJobResultsValue,
 } from "../changed-job-reading";
-import { CLAUDE_CODE_ACTION } from "../claude-code-action";
+import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_INSTALLS } from "../claude-code-action";
 import { UPDATE_BOT_LOGIN } from "../github";
 import { GOOGLE_AUTH_ACTION } from "../google-auth-action";
 import { RUNGATE_CONFIG_RELATIVE_PATH, configuredSurfaceBudget, loadComplianceConfig, tryLoadRungateConfig } from "../config-loader";
@@ -4927,6 +4927,8 @@ ${buildAuthDetectStep(vertex)}${buildReviewRunStep(
       setupBunWith: setupBunWith(declaredBunVersion(root), "    "),
       // #2039, at the indent of the step's own keys.
       setupBunEnv: setupBunEnv("  "),
+      // #5216: the Claude Code version the pinned action installs, installed once per job.
+      claudeCodeVersion: CLAUDE_CODE_ACTION_INSTALLS.version,
     },
     // #1665. The version ci.reviewPin declares; with no key, the generating one.
     // A pin may differ from the devDependencies floor below on purpose, and a

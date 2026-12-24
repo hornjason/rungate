@@ -71,9 +71,14 @@ import {
   AI_REVIEW_ACTION_INVOCATIONS,
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
+  AI_REVIEW_BASELINE_STEP_ID,
+  AI_REVIEW_CLAUDE_INSTALL_STEP_ID,
+  AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT,
+  AI_REVIEW_CLAUDE_CODE_VERSION_VAR,
+  AI_REVIEW_PROMPT_GIVEN_VAR,
 } from "../lib/scaffold/ai-review-step";
 import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
-import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
+import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_INSTALLS, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION, GOOGLE_AUTH_ACTION_SHA } from "../lib/google-auth-action";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { actionRef } from "../lib/workflow-actions";
@@ -119,6 +124,7 @@ function REFS(root: string) {
     uploadArtifact: actionRef("actions/upload-artifact"),
     setupBunWith: setupBunWith(declaredBunVersion(root), "    "),
     setupBunEnv: setupBunEnv("  "),
+    claudeCodeVersion: CLAUDE_CODE_ACTION_INSTALLS.version,
   };
 }
 
@@ -609,5 +615,65 @@ describe("CRC-B12: the review action is handed the job's own token, so no Claude
     expect(perms, "the workflow declares no permissions, so the token would get the repository default").toBeDefined();
     // `issues: read` is #3228: the plan-evidence dry run lists the tracker, read-only.
     expect(perms).toEqual({ contents: "read", "id-token": "write", actions: "read", "pull-requests": "write", issues: "read" });
+  });
+});
+
+// ── #5216: one Claude Code install per job ───────────────────────────────
+
+/**
+ * #5216. At the pinned SHA the action installs Claude Code on every run unless
+ * `path_to_claude_code_executable` names one (`action.yml:144-145`,
+ * `src/entrypoints/run.ts:59-77`), so the job's seven action runs paid for
+ * seven installs. One step installs it, and every action step is handed the
+ * path it published. The step's script is run in
+ * `test/ai-review-claude-install.test.ts`; these cases read the job.
+ */
+describe("#5216: Claude Code is installed once per job, and every action run is handed its path", () => {
+  const isAction = (s: any) => typeof s?.uses === "string" && s.uses.startsWith(`${CLAUDE_CODE_ACTION}@`);
+  const installs = (s: any) => typeof s?.run === "string" && s.run.includes("claude.ai/install.sh");
+
+  test("one install step, unconditional, that cannot red the job", () => {
+    const install = step(AI_REVIEW_CLAUDE_INSTALL_STEP_ID);
+    expect(Object.keys(install), "the install step carries a condition").not.toContain("if");
+    expect(install["continue-on-error"], "a failed install would end the review").toBe(true);
+    expect(steps().filter(installs).map(s => s.id)).toEqual([AI_REVIEW_CLAUDE_INSTALL_STEP_ID]);
+  });
+
+  test("it installs the version the pinned action installs, and only when the reviewer has a prompt", () => {
+    const install = step(AI_REVIEW_CLAUDE_INSTALL_STEP_ID);
+    expect(String(install.env?.[AI_REVIEW_CLAUDE_CODE_VERSION_VAR])).toBe(CLAUDE_CODE_ACTION_INSTALLS.version);
+    expect(install.env?.[AI_REVIEW_PROMPT_GIVEN_VAR]).toBe(`\${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt != '' }}`);
+  });
+
+  test("after the prompt step, before the baseline and before the first action step", () => {
+    const order = steps().map(s => s?.id);
+    const at = order.indexOf(AI_REVIEW_CLAUDE_INSTALL_STEP_ID);
+    const prompt = order.indexOf(AI_REVIEW_PROMPT_STEP_ID);
+    const baseline = order.indexOf(AI_REVIEW_BASELINE_STEP_ID);
+    const firstAction = steps().findIndex(isAction);
+    expect([prompt, baseline, firstAction].every(i => i >= 0), "a step the order is read against is gone").toBe(true);
+    expect(at).toBeGreaterThan(prompt);
+    expect(at).toBeLessThan(baseline);
+    expect(at).toBeLessThan(firstAction);
+  });
+
+  test("every action step (the three runs, the retry slot and the three verifiers) carries the same path", () => {
+    const list = steps().filter(isAction);
+    expect(list).toHaveLength(AI_REVIEW_ACTION_INVOCATIONS);
+    expect(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT).toBe(`\${{ steps.${AI_REVIEW_CLAUDE_INSTALL_STEP_ID}.outputs.path }}`);
+    for (const s of list) {
+      expect(s.with?.path_to_claude_code_executable, `${s.id} installs Claude Code again`).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
+    }
+  });
+
+  test("this repository's committed job carries the install step and the path too", () => {
+    const doc = Bun.YAML.parse(
+      readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf-8"),
+    ) as any;
+    const list: any[] = doc.jobs?.[AI_REVIEW_JOB]?.steps ?? [];
+    expect(list.filter(installs).map(s => s.id)).toEqual([AI_REVIEW_CLAUDE_INSTALL_STEP_ID]);
+    const actions = list.filter(isAction);
+    expect(actions).toHaveLength(AI_REVIEW_ACTION_INVOCATIONS);
+    for (const s of actions) expect(s.with?.path_to_claude_code_executable).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
   });
 });

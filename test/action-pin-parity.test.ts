@@ -83,6 +83,7 @@ import {
 import { AI_REVIEW_ACTION_INVOCATIONS } from "../lib/scaffold/ai-review-step";
 import {
   CLAUDE_CODE_ACTION as CLAUDE_CODE_ACTION_NAME,
+  CLAUDE_CODE_ACTION_INSTALLS,
   CLAUDE_CODE_ACTION_SHA,
   CLAUDE_CODE_ACTION_VERSION,
   claudeCodeActionRef,
@@ -554,5 +555,28 @@ describe("#631: the auth action is a second subject, measured on its own", () =>
     expect(GOOGLE_AUTH_ACTION_SHA, "a pin that is not a full commit SHA is repointable").toMatch(
       /^[0-9a-f]{40}$/,
     );
+  });
+});
+
+/**
+ * #5216 criterion 3. The AI Review job installs Claude Code once, at the
+ * version the pinned action installs, and hands every action run that binary.
+ * The version is read out of the action's own source at the SHA, which no test
+ * can fetch offline. So the reading records the SHA it was taken at, and a
+ * moved `CLAUDE_CODE_ACTION_SHA` fails here until somebody re-reads the version
+ * at the new SHA and records both. Stricter than the criterion on purpose: it
+ * fails on a bump that leaves the version alone too, because telling the two
+ * apart is the network read this check cannot make.
+ */
+describe("#5216: the Claude Code version the AI Review job installs moves with the action's SHA", () => {
+  test("the version was read at the SHA this tree pins", () => {
+    expect(
+      CLAUDE_CODE_ACTION_INSTALLS.sha,
+      "CLAUDE_CODE_ACTION_SHA moved: re-read claudeCodeVersion in the action's src/entrypoints/run.ts at the new SHA and record both in CLAUDE_CODE_ACTION_INSTALLS",
+    ).toBe(CLAUDE_CODE_ACTION_SHA);
+  });
+
+  test("the version is an exact release, which the install step can pass to the installer as it stands", () => {
+    expect(CLAUDE_CODE_ACTION_INSTALLS.version).toMatch(/^\d+\.\d+\.\d+$/);
   });
 });

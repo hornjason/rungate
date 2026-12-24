@@ -1373,6 +1373,97 @@ export const AI_REVIEW_PROMPT_STEP_NAME = "Write the reviewer's prompt";
 export const AI_REVIEW_PROMPT_INPUT = `\${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt }}`;
 
 /**
+ * #5216: the step that installs Claude Code once for the whole job.
+ *
+ * At the pinned SHA the review action installs Claude Code on every run unless
+ * its `path_to_claude_code_executable` input names one (`action.yml:144-145`,
+ * `src/entrypoints/run.ts:59-77`), and its log reads "Native installation
+ * exists" before it installs anyway. This job starts the action up to seven
+ * times (`AI_REVIEW_ACTION_INVOCATIONS`), so it paid for up to seven installs,
+ * 5-9 s each on an idle runner and up to 2 min under load.
+ *
+ * It installs the version the action itself installs, which the caller reads
+ * from `CLAUDE_CODE_ACTION_INSTALLS` in `lib/claude-code-action.ts`, with the
+ * action's own command and the action's own three tries. It installs only when
+ * the reviewer has a prompt: an empty prompt starts no session (#3585, #5215),
+ * so an unchanged diff pays for no install. It publishes a read-only copy's
+ * path, and only when that copy reports the version. Any other outcome
+ * publishes nothing, every action step then reads an empty input, and each
+ * installs Claude Code itself as before this step existed: a failed install
+ * costs time, never the review.
+ *
+ * Why a read-only copy and not the installer's `~/.local/bin/claude` (review
+ * round 1 on #5216): every review run and verifier holds the Write tool, and
+ * `AI_REVIEW_WORKSPACE_WRITE_DENY` denies only the checkout. A run that wrote
+ * over the installer's binary would have every later run execute that file
+ * with the review credential in its env. Before this step, each run's own
+ * install overwrote the file first. The copy sits in a fresh directory under
+ * `RUNNER_TEMP`, and `chmod 0555` takes the write bit off both the file and
+ * the directory. The runs act as the same user but have no tool that can
+ * chmod (`AI_REVIEW_DISALLOWED_TOOLS` names Bash), so they can neither
+ * overwrite the binary nor rename another one over it. The runner still
+ * empties `RUNNER_TEMP`: its cleanup clears the read-only flag before it
+ * deletes, and it ignores a content delete error
+ * (actions/runner `IOUtil.DeleteDirectory`, `TempDirectoryManager`).
+ */
+export const AI_REVIEW_CLAUDE_INSTALL_STEP_ID = "ai-review-claude-install";
+export const AI_REVIEW_CLAUDE_INSTALL_STEP_NAME = "Install Claude Code once for every review action run";
+/** `true` when the prompt step wrote a prompt, `false` when it wrote none. */
+export const AI_REVIEW_PROMPT_GIVEN_VAR = "AI_REVIEW_PROMPT_GIVEN";
+/** The version to install: `CLAUDE_CODE_ACTION_INSTALLS.version`, as the caller passes it. */
+export const AI_REVIEW_CLAUDE_CODE_VERSION_VAR = "AI_REVIEW_CLAUDE_CODE_VERSION";
+/** What every action step's `path_to_claude_code_executable` reads: empty unless the install succeeded. */
+export const AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT = `\${{ steps.${AI_REVIEW_CLAUDE_INSTALL_STEP_ID}.outputs.path }}`;
+
+/**
+ * The install step's script (#5216). The installer and the three tries are the
+ * action's own (`src/entrypoints/run.ts:53` and `:83-115` at the pinned SHA),
+ * so the binary every run is handed is the one the action would have built.
+ * `pipefail` because the default `run:` shell is `bash -e` without it, and a
+ * curl that fails would otherwise hand bash an empty script that exits 0.
+ */
+export function buildClaudeInstallScript(): string {
+  return [
+    `set -uo pipefail`,
+    ``,
+    `if [ "\${${AI_REVIEW_PROMPT_GIVEN_VAR}:-}" != true ]; then`,
+    `  echo "Claude Code is not installed: the reviewer has no prompt, so no review action starts a session (#5216)"`,
+    `  exit 0`,
+    `fi`,
+    ``,
+    `version="\${${AI_REVIEW_CLAUDE_CODE_VERSION_VAR}:-}"`,
+    `case "\${version}" in`,
+    `  "" | *[!0-9.]*)`,
+    `    echo "::warning title=AI review::${AI_REVIEW_CLAUDE_CODE_VERSION_VAR} names no exact Claude Code version, so each review action run installs it itself (#5216)"`,
+    `    exit 0`,
+    `    ;;`,
+    `esac`,
+    `claude="\${HOME}/.local/bin/claude"`,
+    `for attempt in 1 2 3; do`,
+    `  if curl -fsSL https://claude.ai/install.sh | bash -s -- "\${version}"; then`,
+    `    reported=""`,
+    `    if dir="$(mktemp -d "\${RUNNER_TEMP:-/tmp}/ai-review-claude-code.XXXXXX")" && cp -L "\${claude}" "\${dir}/claude" && chmod 0555 "\${dir}/claude" "\${dir}"; then`,
+    `      reported=$("\${dir}/claude" --version 2>/dev/null || true)`,
+    `    fi`,
+    `    reported="\${reported%%$'\\n'*}"`,
+    `    case "\${reported}" in`,
+    `      "\${version}" | "\${version} "*)`,
+    `        printf 'path=%s\\n' "\${dir}/claude" >> "\${GITHUB_OUTPUT}"`,
+    `        echo "Claude Code \${version} is installed once, read-only at \${dir}/claude; every review action run is handed that path (#5216)"`,
+    `        exit 0`,
+    `        ;;`,
+    `    esac`,
+    `    echo "::warning title=AI review::the installer exited 0 but no read-only copy of \${claude} reports \${version}: it reports '\${reported}' (#5216)"`,
+    `    break`,
+    `  fi`,
+    `  if [ "\${attempt}" -lt 3 ]; then sleep 5; fi`,
+    `done`,
+    `echo "::warning title=AI review::Claude Code \${version} was not installed once for the job, so each review action run installs it itself (#5216)"`,
+    `exit 0`,
+  ].join("\n") + "\n";
+}
+
+/**
  * CRC-B11 (#2648, ADR-025 decision 2): one round is this many separate
  * reviewer invocations, merged into their union by `ai-review-merge-drafts`.
  * Two Sonnet runs at the same commits agreed on 2 of the 6 defects they found
@@ -1574,6 +1665,17 @@ export interface AiReviewActionRefs {
    * passes it, and `test/ai-review-update-bot.test.ts` reads the result.
    */
   updateBot?: string;
+  /**
+   * `CLAUDE_CODE_ACTION_INSTALLS.version` from `lib/claude-code-action.ts`:
+   * the Claude Code version the pinned action installs (#5216). A string, for
+   * the no-relative-imports property above. Given, the job installs it once
+   * (`AI_REVIEW_CLAUDE_INSTALL_STEP_ID`) and hands every action step its path.
+   * Left out, the job has no install step and each action run installs Claude
+   * Code itself, which is how it behaved before #5216; the caller in
+   * `lib/scaffold/steps.ts` always passes it, and
+   * `test/ai-review-credentialed-job.test.ts` reads the result.
+   */
+  claudeCodeVersion?: string;
   /**
    * `actionRef("actions/upload-artifact")` from `lib/workflow-actions.ts`.
    *
@@ -16004,6 +16106,19 @@ export function disarmPipelineAccount(raw: unknown): string {
   return raw.trim();
 }
 
+/**
+ * #5216: the version the install step passes to the installer, or null when the
+ * caller passed none. Emitted into `env:` and from there into a shell command,
+ * so anything but an exact release is refused at scaffold time.
+ */
+function claudeInstallVersion(raw: unknown): string | null {
+  if (raw === undefined || raw === null) return null;
+  if (typeof raw !== "string" || !/^\d+\.\d+\.\d+$/.test(raw)) {
+    throw new Error(`the Claude Code version to install is ${JSON.stringify(raw)}, which must be an exact release such as 2.1.303`);
+  }
+  return raw;
+}
+
 export function buildReviewRunStep(
   vertex: VertexCiDecision,
   refs: AiReviewActionRefs,
@@ -16013,6 +16128,9 @@ export function buildReviewRunStep(
   pipelineAccount: unknown = undefined,
 ): string {
   const account = disarmPipelineAccount(pipelineAccount);
+  const claudeVersion = claudeInstallVersion(refs.claudeCodeVersion);
+  // #5216: the one path every action step is handed, or nothing when no install step is emitted.
+  const claudePath = claudeVersion === null ? [] : [`    path_to_claude_code_executable: ${AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT}`];
   const modeIs = (mode: string) =>
     `steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == '${mode}'`;
   const credential = (mode: string, secret: string) =>
@@ -16275,6 +16393,25 @@ export function buildReviewRunStep(
     ...runBody(buildPromptStepScript()),
   ];
 
+  // #5216: after the prompt step, whose output says whether any session
+  // starts, and before the baseline, for #836's reason: it writes under
+  // `$HOME`, not into the checkout, and taking it early makes whatever it does
+  // write cancel. `continue-on-error`, like the action steps it serves: a
+  // failed install publishes no path and the runs install for themselves.
+  const claudeInstall =
+    claudeVersion === null
+      ? []
+      : [
+          `- name: ${AI_REVIEW_CLAUDE_INSTALL_STEP_NAME}`,
+          `  id: ${AI_REVIEW_CLAUDE_INSTALL_STEP_ID}`,
+          `  continue-on-error: true`,
+          `  env:`,
+          `    ${AI_REVIEW_PROMPT_GIVEN_VAR}: \${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt != '' }}`,
+          `    ${AI_REVIEW_CLAUDE_CODE_VERSION_VAR}: ${JSON.stringify(claudeVersion)}`,
+          `  run: |`,
+          ...runBody(buildClaudeInstallScript()),
+        ];
+
   const merge = [
     `- name: ${AI_REVIEW_MERGE_STEP_NAME}`,
     `  id: ${AI_REVIEW_MERGE_STEP_ID}`,
@@ -16336,6 +16473,9 @@ export function buildReviewRunStep(
     // job's `permissions:`. The reviewer posts nothing itself; the threads
     // step already posts with GITHUB_TOKEN.
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
+    // #5216: the job's one install. Before `prompt:`, so the retry slot,
+    // which is this step cut at its prompt, carries it too.
+    ...claudePath,
     // CRC-B17 (#3111, ADR-031 decision 3). At the pinned commit the action's
     // `checkHumanActor` refuses an actor whose account type is not `User`
     // unless this input names it, and the input defaults to empty, so every
@@ -16396,6 +16536,7 @@ export function buildReviewRunStep(
     `    claude_code_oauth_token: ${credential("oauth", "CLAUDE_CODE_OAUTH_TOKEN")}`,
     `    anthropic_api_key: ${credential("api-key", "ANTHROPIC_API_KEY")}`,
     `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
+    ...claudePath,
     `    claude_args: ${verifierClaudeArgs(vertex, k, depth)}`,
     // `|-`, strip chomping: a `|` block keeps one newline after the closing
     // braces, so a gated-off prompt reached the action as "\n", which its
@@ -16935,6 +17076,7 @@ export function buildReviewRunStep(
     // #3273: before the baseline, though it writes nothing to the workspace:
     // the prompt is the reviewer's input and belongs with the other inputs.
     indented(writePrompt, indent) +
+    (claudeInstall.length === 0 ? "" : indented(claudeInstall, indent)) +
     indented(baseline, indent) +
     indented(sealInputs, indent) +
     // CRC-B11 (#2648): run, keep its execution file, three times; then the

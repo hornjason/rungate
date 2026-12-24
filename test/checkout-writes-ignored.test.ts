@@ -59,6 +59,7 @@ const UNRESOLVED_ALLOWED: Record<string, number> = {
   "test/adr-accepted-workflow.test.ts": 12,
   "test/ai-review-ambient-adc.test.ts": 1,
   "test/ai-review-baseline-seal.test.ts": 1,
+  "test/ai-review-claude-install.test.ts": 2,
   "test/ai-review-creds-relocate.test.ts": 2,
   "test/ai-review-ledger-headroom.test.ts": 3,
   "test/ai-review-outcomes-header.test.ts": 3,

@@ -63,6 +63,7 @@ import {
   buildDisarmScript,
   buildDriftScript,
   buildPromptStepScript,
+  buildClaudeInstallScript,
   buildRetryDecideScript,
   AI_REVIEW_RETRY_SLOT,
   buildExecutionStageScript,
@@ -134,8 +135,13 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  *
  * Moved from 450_000 to 452_000 by #4930: the review prompt gains a short completeness section,
  * printed twice in the generated file, 1_054 bytes over main's 449_385 (615 spare under 450_000).
+ *
+ * Moved from 452_000 to 456_000 by #5216: the step that installs Claude Code once per job and the
+ * `path_to_claude_code_executable` line on each of the seven action steps, 2_836 bytes over #5215's
+ * 451_718 (454_554 with both). The script is the part that cannot shrink: it is the action's own
+ * install with the action's three tries, and test/ai-review-claude-install.test.ts runs it.
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 452_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 456_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
@@ -399,6 +405,8 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildCarryScript", script: buildCarryScript() },
     { name: "buildConfineScript", script: buildConfineScript() },
     { name: "buildPromptStepScript", script: buildPromptStepScript() },
+    // #5216: the scaffold always passes the version, so every config's job installs once.
+    { name: "buildClaudeInstallScript", script: buildClaudeInstallScript() },
     { name: "buildBaselineScript", script: buildBaselineScript() },
     { name: "buildSealInputsScript", script: buildSealInputsScript() },
     // CRC-B14: the spare is a fourth slot, with its own keep step and a
@@ -467,6 +475,7 @@ describe("#3036: bash reads every emitted script the same with or without its co
       uploadArtifact: "actions/upload-artifact@fixture",
       setupBunWith: "    bun-version: 1.3.14",
       setupBunEnv: "  env:\n    FIXTURE: 1",
+      claudeCodeVersion: "2.1.303",
     };
     const yaml = buildAuthDetectStep(VERTEX) + buildReviewRunStep(VERTEX, refs, VERSION, "      ", DEPTH);
     const steps = (Bun.YAML.parse(`steps:\n${yaml}`) as any).steps as { run?: string }[];
