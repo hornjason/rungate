@@ -3435,10 +3435,15 @@ function plainVariableArgument(flat: string, i: number, next: string): boolean {
 
 /** #5224: the line builds a variable out of pieces (`a+=`, a letter-only literal such as `a=g`) or writes a path and reads it back as input: a variable can then spell what a later stage runs. */
 function buildsRunnableVariable(s: string): boolean {
-  if (/(^|[\s;&|(])[A-Za-z_]\w*\+=/.test(s)) return true;
-  for (const m of s.matchAll(/(^|[\s;&|(])[A-Za-z_]\w*=([^\s;&|)]*)/g)) {
-    const value = m[2];
-    if (/[A-Za-z]/.test(value) && !value.includes("/") && !value.includes("$")) return true;
+  // Only an assignment at a command's start counts (`a=g`, `a+=h`, `export a=g`); `-o BatchMode=yes` is an option of ssh.
+  for (const stage of s.split(/[;&|\n(]/)) {
+    const words = stage.trim().split(/\s+/);
+    while (words.length && (STAGE_KEYWORDS.has(words[0]) || /^(?:export|declare|local|readonly|typeset)$/.test(words[0]))) words.shift();
+    for (const w of words) {
+      const m = /^[A-Za-z_]\w*(\+?)=(.*)$/.exec(w);
+      if (!m) break;
+      if (m[1] || (/[A-Za-z]/.test(m[2]) && !m[2].includes("/") && !m[2].includes("$"))) return true;
+    }
   }
   if (/<<</.test(s) && /\$[A-Za-z_]/.test(s)) return true;
   const written = new Set([...s.matchAll(/(?:^|[^<>])>{1,2}\s*(\S+)/g)].map(m => m[1]));
@@ -3463,17 +3468,23 @@ function withoutBenignText(flat: string): string | null {
     .replace(/\bprintf\s+%s\\n(?=\s)/g, "printf")
     .replace(/(^|[\s;])\*\)/g, "$1 )");
   if (buildsRunnableVariable(s)) return null;
+  const substituted = [...s.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=\$\(/g)].map(m => m[1]);
+  const looped = [...s.matchAll(/(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s/g)].map(m => m[1]);
   for (let m = /\b([A-Za-z_]\w*)=\$\(/.exec(s); m; m = /\b([A-Za-z_]\w*)=\$\(/.exec(s)) {
     const open = m.index + m[0].length - 1;
     const end = closingParen(s, open);
     if (end < 0 || s[open + 1] === "(") return null;
     s = s.slice(0, m.index) + m[1] + "=x; " + s.slice(open + 1, end) + s.slice(end + 1);
   }
-  const writesToVariable = /(^|[^<>])>{1,2}\s*\$[A-Za-z_]/.test(s);
-  if (writesToVariable && s.split(/[;&|\n(]/).some(st => /^(?:(?:do|then|else)\s+)?[./~]/.test(st.trim()))) return null;
-  s = s.replace(/(^|[^<>])([<>]{1,2})\s*\$[A-Za-z_]\w*[\w.\/-]*/g, "$1$2 f");
-  return s.replace(/(^|[\s;(=])\$([A-Za-z_]\w*)(?=[\s;)\/]|$)/g, (whole: string, lead: string, _name: string, offset: number) =>
-    plainVariableArgument(s, offset + lead.length, s[offset + whole.length] ?? "") ? `${lead}v` : whole);
+  // Only a variable that is a path on this line (assigned a value holding `/`) or a well-known environment one is masked: any other
+  // `$f` can hold a script or a command line, which `cat $f | bash` or `bash < $f` runs (round-2 review).
+  const known = new Set(["PATH", "HOME", "PWD", "OLDPWD", "TMPDIR", "CLAUDE_JOB_DIR", "USER"]);
+  for (const m of s.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=(\S*\/\S*)/g)) known.add(m[1]);
+  // A variable filled by a command's output or a loop is data too, unless a pipe on the line hands text to a shell (`cat $x | bash`).
+  if (!/\|\s*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|ash|xargs|eval|source|env|ssh|sudo)(?=\s|$)/.test(s)) for (const n of [...substituted, ...looped]) known.add(n);
+  s = s.replace(/(^|[^<>])([<>]{1,2})\s*\$([A-Za-z_]\w*)[\w.\/-]*/g, (whole: string, lead: string, op: string, name: string) => known.has(name) ? `${lead}${op} f` : whole);
+  return s.replace(/(^|[\s;(=])\$([A-Za-z_]\w*)(?=[\s;)\/]|$)/g, (whole: string, lead: string, name: string, offset: number) =>
+    known.has(name) && plainVariableArgument(s, offset + lead.length, s[offset + whole.length] ?? "") ? `${lead}v` : whole);
 }
 
 /**

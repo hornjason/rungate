@@ -91,6 +91,14 @@ describe("#5224: a close spelled in variables and run by any program stays refus
     [`${PIECES} echo ok; /usr/bin/sudo $a issue $d 5`],
     [`x=$(cat plan.txt); echo ok; cat <<< $x | bash`],
     [`a=gh; d=close; echo ok; env $a issue $d 5`],
+    // Round-2 review: a variable that can hold a script is never masked as data when a shell reads it.
+    [`echo x | bash; cat $f | bash`],
+    [`echo x | bash; bash < $f`],
+    [`echo x | bash; d=$x; cat $d | bash`],
+    [`bash -c "echo going; perl -e 'alarm shift; exec @ARGV' 600 bun test a.test.ts"; cat $f | bash`],
+    [`printf '%s\\n' "msg" | ~/relay.sh coord:x; cat $out | bash`],
+    [`nohup bash -c 'echo go; bash plugins/x.sh' > o 2>&1; sh < $f`],
+    [`echo x | bash; grep zz $f | bash`],
   ])("%s", line => {
     expect(read(line)).not.toBe("none");
   });
