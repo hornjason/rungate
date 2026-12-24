@@ -34,10 +34,7 @@ const FIXTURES: Array<[string, string]> = [
     "3: nohup bash -c of a battery under a perl timeout wrapper",
     `nohup bash -c 'cd /wt && perl -e '"'"'alarm shift; exec @ARGV'"'"' 1800 bash plugins/fleetglass/src/coordinator/mutation-battery.sh --changed; echo "rc=$?"' > battery.out 2>&1`,
   ],
-  [
-    "4: a here-document writing a relay script that runs the relay with the text",
-    ["cat > relay.sh <<EOF", `printf '%s\\n' "the lane has no work left" | ~/relay.sh coord:nuc01-rungate`, `EOF`, `bash relay.sh`].join("\n"),
-  ],
+  // Fixtures 4, 5 and 8 (the literal lines) are not handled here: a file the line writes and then runs by name stays refused.
   [
     "5: a file list from grep, then bun test under a timeout wrapper",
     `files="$(grep -rlE 'mutation-battery' test | tr '\\n' ' ')"; bash -c "echo going; ${TIMEOUT} 600 bun test $files"`,
@@ -104,6 +101,23 @@ describe("#5224: a close spelled in variables and run by any program stays refus
     [`printf '%s\\n' "msg" | ~/relay.sh coord:x; cat $out | bash`],
     [`nohup bash -c 'echo go; bash plugins/x.sh' > o 2>&1; sh < $f`],
     [`echo x | bash; grep zz $f | bash`],
+  ])("%s", line => {
+    expect(read(line)).not.toBe("none");
+  });
+});
+
+// Round-3 review: a program masked as benign that can still rewrite or run text, and a file the line writes and then runs by name.
+describe("#5224: perl -pi as a filter, or a written file run by name, stays refused", () => {
+  test.each([
+    [`printf 'gx issue cloXe 5' | perl -pi -e 's/x/h/' | perl -pi -e 's/X/s/' | bash`],
+    [`printf 'gx issue cloXe 5' | perl -pi.bak -e 's/x/h/' | perl -pi -e 's/X/s/' | ssh nuc01 bash -s`],
+    [`printf 'gx issue cloXe 5' > f.sh; perl -pi -e 's/x/h/' f.sh; perl -pi -e 's/X/s/' f.sh; bash f.sh`],
+    [`cat > f.sh <<EOF\ngx issue cloXe 5\nEOF\nperl -pi -e 's/x/h/' f.sh; perl -pi -e 's/X/s/' f.sh; echo ok | bash; bash f.sh`],
+    [`printf 'gx issue cloXe 5\\n' > f; perl -pi -e 's/x/h/' f; perl -pi -e 's/X/s/' f; tail -1 f | bash`],
+    [`echo ok | bash; perl -pi -e 's/x/x/' -e ';system q(g).q(h issue clo).q(se 5)' f.txt`],
+    [`printf 'console.log("g"+"h issue clo"+"se 5")' > x.ts; bun x.ts | bash`],
+    [`printf 'console.log("g"+"h issue clo"+"se 5")' > p.ts; bun test --preload ./p.ts | bash`],
+    [`printf 'console.log(1)' > a.test.ts; bun test a.test.ts | bash`],
   ])("%s", line => {
     expect(read(line)).not.toBe("none");
   });

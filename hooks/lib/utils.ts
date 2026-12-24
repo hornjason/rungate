@@ -3457,12 +3457,36 @@ function buildsRunnableVariable(s: string): boolean {
  * (a newline ends every argument, so no two join), a case default `*)`, `NAME=$( … )` (its commands stay on the line and are
  * read there), and a `$name` that is a redirect target or the argument of a plain command.
  */
+/**
+ * #5224: the line writes a file (`>`, `>>`, a here-document target) and names it again as the argument of anything but a plain
+ * read (`tail`, `head`, `grep`, `cat`, `wc`, `ls`, `rm`) that no pipe follows: `bash f.sh`, `bun x.ts`, `perl -pi … f`, `bun test --preload ./p.ts`
+ * can run or rewrite what the line built (round-3 review). Read on the line before any program is masked.
+ */
+function runsWrittenFile(flat: string): boolean {
+  const norm = (w: string) => w.replace(/^\.\//, "");
+  const written = new Set([...flat.matchAll(/(?:^|[^<>])>{1,2}\s*([^\s<>&|;()]+)/g)].map(m => norm(m[1])).filter(w => !w.startsWith("/dev/")));
+  if (!written.size) return false;
+  const parts = flat.split(/(\|\||&&|[;&|\n])/);
+  for (let k = 0; k < parts.length; k += 2) {
+    const stage = parts[k];
+    const piped = parts[k + 1] === "|";
+    const stripped = stage.replace(/\d*>{1,2}\s*[^\s<>&|;()]+/g, " ");
+    const words = stripped.trim().split(/\s+/);
+    while (words.length && (STAGE_KEYWORDS.has(words[0]) || /^[A-Za-z_]\w*=/.test(words[0]))) words.shift();
+    if (!words.slice(1).some(w => written.has(norm(w)) || [...written].some(t => w.endsWith("=" + t) || w.endsWith(":" + t)))) continue;
+    if (piped || !/^(?:tail|head|grep|cat|wc|ls|rm)$/.test(words[0] ?? "")) return true;
+  }
+  return false;
+}
+
 function withoutBenignText(flat: string): string | null {
+  if (runsWrittenFile(flat)) return null;
   let s = flat
     .replace(/\bperl\s+-e\s+alarm shift;\s*exec @ARGV\s+\d+\s+(?=bun\s+test\b)/g, "")
     .replace(/\bperl\s+-e\s+alarm shift;\s*exec @ARGV(?=\s|$)/g, "timeout")
     .replace(/\bxargs\s+bun\s+test\b|\bbun\s+test\b|\bbun\s+(?!-)[\w.\/-]+\.(?:ts|js|mjs)\b/g, ":")
-    .replace(/\bperl\s+-pi(?:\.\w+)?\s+-e\s+(?=s\/[^\s\/]*\/[\w .,:\/-]*\/[gimsu]*(?:\s|$))/g, ": ")
+    // One `-e` and a file operand: with no file `perl -pi` filters stdin, and a second `-e` runs any code (round-3 review).
+    .replace(/\bperl\s+-pi(?:\.\w+)?\s+-e\s+(?=s\/[^\s\/]*\/[\w .,:\/-]*\/[gimsu]*\s+[\w.\/][\w.\/-]*\s*(?:[;&)\n]|&&|$))/g, ": ")
     .replace(/\btr\s+\\n\s*(?=[)|;&]|$)/g, ": ")
     .replace(/\b(?:head|tail)\s+-(?:n\s*)?\d+\s+(?=\$?[\w.\/-]+(?:\s|;|$))/g, ": ")
     .replace(/\bprintf\s+%s\\n(?=\s)/g, "printf")
