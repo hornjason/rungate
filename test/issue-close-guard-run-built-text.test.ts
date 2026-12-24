@@ -8,6 +8,7 @@
  * Serves no criterion: a guard's false refusal of agents' own commands (P-134 outcome: critical-path refusals drop to 0).
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { readFileSync } from "node:fs";
 import { parseCloseTarget } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
@@ -18,7 +19,11 @@ const TIMEOUT = `perl -e 'alarm shift; exec @ARGV'`;
 
 const FIXTURES: Array<[string, string]> = [
   [
-    "1: ssh into a login shell reading a script, then an echo of the exit status",
+    "1: ssh into a login shell reading a script, then an echo of the exit status (the literal refused line, byte for byte)",
+    readFileSync(new URL("./fixtures/issue-close-guard-5224/line-1.sh", import.meta.url), "utf8").replace(/\n$/, ""),
+  ],
+  [
+    "1b: the same, with variables for the paths",
     `d=$CLAUDE_JOB_DIR/tmp; ssh nuc01 "sudo -n -iu agent bash -lc 'bash -s'" < $d/install.sh > $d/install.out 2>&1; echo "ssh rc=$?" >> $d/install.out; tail -60 $d/install.out`,
   ],
   [
