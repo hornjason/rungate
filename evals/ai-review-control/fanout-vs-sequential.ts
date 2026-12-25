@@ -95,8 +95,14 @@ const round1 = (n: number): number => Math.round(n * 10) / 10;
 
 /** Fan-out wall time over the slowest single sequential run, or null when there is no measured time to divide by. */
 export function wallRatio(m: Measurement): number | null {
+  const r = exactWallRatio(m);
+  return r === null ? null : round1(r);
+}
+
+/** The ratio the limit is compared against: unrounded, so 1.54x never reads as 1.5x. */
+function exactWallRatio(m: Measurement): number | null {
   const slowest = m.sequential.slowestRunSeconds;
-  return slowest > 0 ? round1(m.fanout.wallSeconds / slowest) : null;
+  return slowest > 0 ? m.fanout.wallSeconds / slowest : null;
 }
 
 /** The reading's verdict: pure, so the test can hand it any measurements. */
@@ -116,6 +122,11 @@ export function verdict(ms: readonly Measurement[]): Verdict {
   for (const m of ms) {
     for (const arm of ["sequential", "fanout"] as const) {
       for (const why of m[arm].notHeard) reasons.push(`UNMEASURED: round ${m.round} ${m.subject} ${arm}: ${why}`);
+      // Every run was heard but the drafts did not merge or score (a draft that
+      // is not valid JSON, say): the arm is still UNMEASURED, and the reading fails.
+      if (m[arm].outcome === "UNMEASURED" && m[arm].notHeard.length === 0) {
+        reasons.push(`UNMEASURED: round ${m.round} ${m.subject} ${arm}: ${m[arm].heard} of ${m[arm].planned} runs were heard but their drafts did not merge into a scorable payload`);
+      }
     }
   }
 
@@ -124,10 +135,10 @@ export function verdict(ms: readonly Measurement[]): Verdict {
   const slowRounds: string[] = [];
   for (const r of rounds) {
     const inRound = ms.filter(m => m.round === r);
-    const ratios = inRound.map(m => ({ m, ratio: wallRatio(m) }));
+    const ratios = inRound.map(m => ({ m, ratio: exactWallRatio(m) }));
     const unread = ratios.filter(x => x.ratio === null).map(x => x.m.subject);
     if (unread.length > 0) reasons.push(`wall time: round ${r} has no measured single-run time for ${unread.join(", ")}`);
-    for (const x of ratios) if (x.ratio !== null && x.ratio > WALL_RATIO_LIMIT) slowRounds.push(`round ${r} ${x.m.subject} ${x.ratio}x`);
+    for (const x of ratios) if (x.ratio !== null && x.ratio > WALL_RATIO_LIMIT) slowRounds.push(`round ${r} ${x.m.subject} ${round1(x.ratio)}x`);
   }
   if (slowRounds.length > 0) reasons.push(`wall time: over ${WALL_RATIO_LIMIT}x the slowest single run: ${slowRounds.join("; ")}`);
 
@@ -195,7 +206,7 @@ export function sandboxViolations(o: {
   if (o.reviewer === null || o.reviewer.trim() === "") out.push("--reviewer is required: a reading that cannot say what it watched is a number about nothing");
   if (!Number.isInteger(o.rounds) || o.rounds < 1) out.push(`--rounds must be a positive integer, got ${o.rounds}`);
   if (!Number.isInteger(o.runs) || o.runs < 1) out.push(`--runs must be a positive integer, got ${o.runs}`);
-  const tmp = tmpdir();
+  const tmp = realpathSync(tmpdir());
   const work = resolve(o.workDir);
   if (work !== tmp && !work.startsWith(tmp + sep)) out.push(`the work dir ${work} is outside ${tmp}: staging and scratch stay in a temp directory`);
   const real = o.realHome ?? homedir();
@@ -288,8 +299,19 @@ export async function runEval(o: EvalOptions, deps: EvalDeps = defaultDeps): Pro
     for (const subject of o.subjects) {
       const slug = subject.id.replace(/\//g, "-");
       // One fresh staged repository per arm: neither arm can see the other's tree.
-      const sequential = await runArm(o, deps, subject, "sequential", join(o.workDir, `round-${round}`, slug, "sequential"));
-      const fanout = await runArm(o, deps, subject, "fanout", join(o.workDir, `round-${round}`, slug, "fanout"));
+      // The arm order alternates by round, so a cold first session (prompt cache,
+      // auth warm-up) does not always land on the same arm.
+      const seqDir = join(o.workDir, `round-${round}`, slug, "sequential");
+      const fanDir = join(o.workDir, `round-${round}`, slug, "fanout");
+      let sequential: ArmReading;
+      let fanout: ArmReading;
+      if (round % 2 === 1) {
+        sequential = await runArm(o, deps, subject, "sequential", seqDir);
+        fanout = await runArm(o, deps, subject, "fanout", fanDir);
+      } else {
+        fanout = await runArm(o, deps, subject, "fanout", fanDir);
+        sequential = await runArm(o, deps, subject, "sequential", seqDir);
+      }
       out.push({ round, subject: subject.id, kind: subject.kind, sequential, fanout });
     }
   }

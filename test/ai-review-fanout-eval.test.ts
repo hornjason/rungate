@@ -82,6 +82,19 @@ describe("verdict: the gate", () => {
     expect(over.reasons).toEqual([`wall time: over ${WALL_RATIO_LIMIT}x the slowest single run: round 3 suite-lock-redirect/planted 1.6x`]);
   });
 
+  test("a ratio of 1.53x is over the limit even though it prints as 1.5x", () => {
+    const v = verdict(rounds(r => (r === 3 ? { fanout: arm({ wallSeconds: 92 }) } : {}))); // 92 / 60 = 1.533
+    expect(v.pass).toBe(false);
+    expect(v.reasons).toEqual([`wall time: over ${WALL_RATIO_LIMIT}x the slowest single run: round 3 suite-lock-redirect/planted 1.5x`]);
+  });
+
+  test("an arm whose runs were all heard but whose drafts did not score is UNMEASURED, named, and fails", () => {
+    const unscored = arm({ outcome: "UNMEASURED", heard: 3, notHeard: [] });
+    const v = verdict(rounds(r => (r === 2 ? { fanout: unscored } : {})));
+    expect(v.pass).toBe(false);
+    expect(v.reasons).toEqual(["UNMEASURED: round 2 suite-lock-redirect/planted fanout: 3 of 3 runs were heard but their drafts did not merge into a scorable payload"]);
+  });
+
   test("fewer than three rounds cannot pass, even with every line green", () => {
     const v = verdict(rounds().slice(0, 2));
     expect(v.pass).toBe(false);
@@ -169,7 +182,8 @@ describe("runEval with an injected fan-out", () => {
         },
       },
     );
-    expect(calls.map(c => c.runs)).toEqual([1, 1, 1, 3, 1, 1, 1, 3]);
+    // the arm order alternates by round: sequential first in round 1, fan-out first in round 2
+    expect(calls.map(c => c.runs)).toEqual([1, 1, 1, 3, 3, 1, 1, 1]);
     expect(new Set(staged).size).toBe(4);
     expect(ms).toHaveLength(2);
     const first = ms[0] as Measurement;
@@ -265,6 +279,15 @@ esac
     // the fan-out ran its three sessions at once: its wall time is far under the sequential arm's three in a row
     const rows = r.out.split("\n").filter(l => l.includes("suite-lock-redirect/planted") && l.includes("sequential"));
     expect(rows).toHaveLength(3);
+    // wall s is the column after the heard count: each sequential row's wall (three 1 s sessions in a row)
+    // is longer than the same round's fan-out row (the same three at once)
+    const wall = (arm: string): number[] =>
+      r.out.split("\n").filter(l => l.includes("suite-lock-redirect/planted") && l.includes(` ${arm} `)).map(l => Number(l.trim().split(/\s+/)[5]));
+    const seq = wall("sequential");
+    const fan = wall("fanout");
+    expect(seq).toHaveLength(3);
+    expect(fan).toHaveLength(3);
+    seq.forEach((s, i) => expect(s).toBeGreaterThan(fan[i] as number));
   });
 
   test("a hung fan-out run is killed at the limit, named UNMEASURED, and the reading fails", async () => {
