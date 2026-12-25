@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5231-nuc-w540",
+      "paths": [
+        "evals/ai-review-control/fanout-vs-sequential.ts",
+        "evals/ai-review-control/README.md",
+        "test/ai-review-fanout-eval.test.ts",
+        "test/ai-review-fanout.test.ts",
+        "CODE-MAP.md",
+        "test/review-negative-control.test.ts"
+      ],
+      "issue": 5231
+    }
+  ]
+}

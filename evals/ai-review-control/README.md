@@ -183,9 +183,10 @@ or quotes the defect line of a planted case staged at that `reviewPath` (the lin
 Those last two name no cause, so the naming rule passes them: #3189's base held
 `test/review-control-capture.test.ts`, which imports the subjects and quotes
 `suite-lock-redirect`'s planted line, and `check-base` passed until the file
-was deleted by hand. Main carries three such files today, `test/prompt-audit-lens.test.ts`, `test/clean-pr-score.test.ts` and
+was deleted by hand. Main carries four such files today, `test/prompt-audit-lens.test.ts`, `test/clean-pr-score.test.ts`,
+`test/ai-review-fanout-eval.test.ts` (#5231) and
 `test/review-control-capture.test.ts` (it loads the subjects through `control.ts`, which the import rule now reads),
-and `prune-base` removes all three, since the list names none of them; `check-base` names any other. It runs from the primary checkout, which still has this
+and `prune-base` removes all four, since the list names none of them; `check-base` names any other. It runs from the primary checkout, which still has this
 directory; the measurement branches live in a second worktree of the same
 repository, so their refs are visible from both. A copy out of
 `evals/ai-review-control/` cannot work in a tree that deleted it, so each
@@ -1989,6 +1990,51 @@ flow into a `while` with an explicit cursor and replaces the trailing `some`
 with an early return. A reviewer can stay quiet on `clean` by finding nothing
 textual to object to; the lookahead arithmetic in `clean-loop` is the shape it
 is most likely to flag on suspicion.
+
+## Fan-out against sequential (#5231, PR 2)
+
+`fanout-vs-sequential.ts` is the recall and wall-time reading that gates #5231's
+PR 3, where the generator runs the three AI reviewer sessions at once
+(`lib/ai-review-fanout.ts`, #5232) in place of three action steps in a row.
+
+```sh
+bun evals/ai-review-control/fanout-vs-sequential.ts \
+  --reviewer claude --reviewer-arg -p --prompt-file <file> \
+  --pass-env ANTHROPIC_API_KEY [--rounds 3] [--subjects a/planted,b/planted] \
+  [--timeout-s 600] [--runs 3] [--home <dir>] [--out <file>]
+```
+
+Per round and subject it stages one fresh repository per arm, then runs the
+sequential arm (`runs` single-session calls, one after another) and the fan-out
+arm (one call, `runs` sessions side by side). Both arms use the same lib, so the
+one variable is concurrency. Each arm's heard drafts are merged and scored as
+the review scores them. It does not measure the action's own start-up; PR 3's
+live job-minutes reading does.
+
+**Reading the line.** The reading passes only when both hold:
+
+- **wall time**: in every round, fan-out wall time is at most 1.5x the slowest
+  single sequential run on that subject, and at least 3 rounds were run. (The
+  fan-out's own slowest run would read 1.0 by construction, so the sequential
+  runs, which ran alone, are the yardstick.)
+- **recall**: over all rounds, the fan-out detects at least as many planted
+  defects as the sequential arm. Only pairs both arms measured are compared.
+
+A run that failed, hung or was refused for touching its copy makes that arm
+`UNMEASURED` for that subject and round. It is named, never counted as a miss or
+a hit, and the reading as a whole fails. Exit 0 is a pass; exit 2 is a failed
+reading or a refused start.
+
+**Sandbox.** The reviewer gets an environment built from nothing: `PATH`, a
+temp `HOME`, and the names `--pass-env` lists. `--reviewer` and `--prompt-file`
+are required and the real home is refused. `--home` is the only route by which a
+live run reaches a login.
+
+**The live reading has not been run.** It spends about 126 reviewer sessions
+(2 arms x 3 rounds x subjects x 3 runs), beyond the standing review-round
+approval, and waits on the owner's answer on #5231 (D25). Its result is recorded
+there, not here. The tests (`test/ai-review-fanout-eval.test.ts`) run it against
+a fake reviewer CLI only.
 
 ## Single-adjudicator variance
 
