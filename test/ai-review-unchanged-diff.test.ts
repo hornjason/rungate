@@ -794,7 +794,7 @@ describe("UD: what the rest of the job does with the answer", () => {
     const reads = (id: string, name: string) => steps[at(id)]?.env?.[name];
     const out = (o: string) => `\${{ steps.${AI_REVIEW_UNCHANGED_STEP_ID}.outputs.${o} }}`;
     expect(reads(AI_REVIEW_ROUNDS_STEP_ID, "AI_REVIEW_UNCHANGED_SKIPPED")).toBe(out("skipped"));
-    for (const id of ["ai-review-prompt", "ai-review-retry-decide", "ai-review-merge", "ai-review-verifier-evidence", "ai-review-threads", "ai-review-persist", "ai-review-run"]) {
+    for (const id of ["ai-review-prompt", "ai-review-fanout", "ai-review-fanout-inputs", "ai-review-merge", "ai-review-verifier-evidence", "ai-review-threads", "ai-review-persist", "ai-review-run"]) {
       expect({ id, v: reads(id, "AI_REVIEW_UNCHANGED") }).toEqual({ id, v: out("unchanged") });
     }
     expect(reads("ai-review-persist", "AI_REVIEW_DIFF_DIGEST")).toBe(out("digest"));

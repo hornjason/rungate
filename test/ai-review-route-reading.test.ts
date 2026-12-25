@@ -132,7 +132,7 @@ import { actionRef } from "../lib/workflow-actions";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-version";
 import type { VertexCiDecision } from "../lib/scaffold/ai-review-step";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_EXECUTION_FILE_VAR,
   AI_REVIEW_MERGE_STEP_ID,
   AI_REVIEW_FINDINGS_PATH_VAR,
@@ -392,11 +392,11 @@ describe("AC-A (#826): the report step is handed the findings path", () => {
     );
   });
 
-  test("AC-A3: the action step still has it too — this adds a binding, it does not move one", () => {
+  test("AC-A3: the fan-out step still has it too — this adds a binding, it does not move one", () => {
     // The cheapest wrong fix for a failing AC-A1 is to move the line rather
-    // than add one, and the action is the step that must write the payload.
-    const env = committedStep(AI_REVIEW_ACTION_STEP_ID).env ?? {};
-    expect(env[AI_REVIEW_FINDINGS_PATH_VAR], "the action lost the path it writes to").toBe(
+    // than add one, and the fan-out is the step whose sessions must write the payload.
+    const env = committedStep(AI_REVIEW_FANOUT_STEP_ID).env ?? {};
+    expect(env[AI_REVIEW_FINDINGS_PATH_VAR], "the fan-out lost the path its sessions write to").toBe(
       `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.path }}`,
     );
   });

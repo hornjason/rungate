@@ -50,7 +50,8 @@ import { join } from "path";
 import { describe, expect, test } from "bun:test";
 
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_PROMPT_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_PROMPT_INPUT,
   AI_REVIEW_PROMPT_STEP_ID,
   promptTextOfScript,
@@ -83,8 +84,9 @@ function promptAsReceived(workflowText: string): string | null {
   const steps = doc?.jobs?.["ai-review"]?.steps;
   if (!Array.isArray(steps)) return null;
   // #3273: the text is the prompt step's script; the action reads it by one expression.
-  const action = steps.find((s: any) => s?.id === AI_REVIEW_ACTION_STEP_ID);
-  if (action?.with?.prompt !== AI_REVIEW_PROMPT_INPUT) return null;
+  // #5231 PR 3: the fan-out step reads it from its env, where the action read it from `with:`.
+  const action = steps.find((s: any) => s?.id === AI_REVIEW_FANOUT_STEP_ID);
+  if (action?.env?.[AI_REVIEW_FANOUT_PROMPT_VAR] !== AI_REVIEW_PROMPT_INPUT) return null;
   const writer = steps.find((s: any) => s?.id === AI_REVIEW_PROMPT_STEP_ID);
   const prompt = typeof writer?.run === "string" ? promptTextOfScript(writer.run) : null;
   return typeof prompt === "string" && prompt.length > 0 ? prompt : null;
@@ -136,7 +138,7 @@ describe("AC-RP1 (#1449): the reviewer is told which paths it holds the base cop
     const paths = restoredPathsInWorkflow(workflow);
     expect(paths, "the restore loop was not found in the emitted workflow").not.toBeNull();
     expect(paths!.length).toBeGreaterThan(1);
-    expect(promptAsReceived(workflow), "the prompt was not found in the action step").not.toBeNull();
+    expect(promptAsReceived(workflow), "the prompt was not found in the fan-out step").not.toBeNull();
     // And that the parser bound the loop it MEANT to. `restoredPathsInWorkflow`
     // locates by first occurrence, so a second `for path in ` emitted earlier
     // would silently retarget every case in this file onto the wrong loop and

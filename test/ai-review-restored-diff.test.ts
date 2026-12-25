@@ -11,7 +11,7 @@ import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-versio
 import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_BUILT_ON_VAR,
   AI_REVIEW_CHANGED_FILES_STEP_ID,
   AI_REVIEW_FINDINGS_DIR_OUTPUT,
@@ -159,7 +159,7 @@ describe("#2934 / RD: the reviewer is handed the diff of the paths it cannot rea
       };
       const mine = at(AI_REVIEW_RESTORED_DIFF_STEP_ID);
       expect(mine, `${label}: runs before the restore`).toBeGreaterThan(at(AI_REVIEW_RESTORE_STEP_ID));
-      expect(mine, `${label}: runs after the reviewer, which holds Write`).toBeLessThan(at(AI_REVIEW_ACTION_STEP_ID));
+      expect(mine, `${label}: runs after the fan-out start, whose reviewers hold Write`).toBeLessThan(at(AI_REVIEW_FANOUT_STEP_ID));
       expect(mine, `${label}: runs after the seal, so the file is not sealed as an input`).toBeLessThan(
         at(AI_REVIEW_SEAL_INPUTS_STEP_ID),
       );
