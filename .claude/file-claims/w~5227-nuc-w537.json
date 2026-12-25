@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5227-nuc-w537",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/ai-review-step.ts",
+        "test/scaffold-ci-config.test.ts",
+        "test/ai-review-unchanged-diff.test.ts",
+        ".github/workflows/ci.yml",
+        ".github/workflows/ai-review.yml"
+      ],
+      "issue": 5227
+    }
+  ]
+}

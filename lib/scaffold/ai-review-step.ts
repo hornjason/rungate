@@ -4451,7 +4451,7 @@ export function buildThreadsScript(version: string): string {
     `fi`,
     ``,
     `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then`,
-    `  echo "${AI_REVIEW_THREADS_COMMAND}: no review ran on this push (the diff is unchanged), so no threads were posted"`,
+    `  echo "${AI_REVIEW_THREADS_COMMAND}: no review ran on this push or label event (the diff is unchanged), so no threads were posted"`,
     `  exit 0`,
     `fi`,
     ``,
@@ -5232,7 +5232,7 @@ export function buildMergeDraftsScript(version: string): string {
     `# Only the merge writes the round's payload; anything already there is not it.`,
     `rm -f "$payload"`,
     // #3585: no run started, so there is no draft to merge and no failure to report.
-    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "AI review drafts: no reviewer run started on this push (the diff is unchanged), so there is nothing to merge"; exit 0; fi`,
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "AI review drafts: no reviewer run started on this push or label event (the diff is unchanged), so there is nothing to merge"; exit 0; fi`,
     `# A kept file is read only if it is exactly what its run's keep step recorded.`,
     `# Sets REPLY to the path, or to "" — naming any file that changed after its run.`,
     `check() {`,
@@ -10099,7 +10099,7 @@ ${roundTranscriptsShell("reading_files", "  ", AI_REVIEW_EVERY_RUN_LIST_VAR)}
 if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
   unchanged_round="\${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}"
   if [ "\${${AI_REVIEW_UNCHANGED_CONCLUSION_VAR}:-}" = success ]; then
-    echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
+    echo "::notice title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push or label event left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round passed, and this check repeats it. A change on the base can still break an unchanged diff; the test job runs on every push for that.")"
     exit 0
   fi
   # #4187. The repeat of a BLOCKED round reaches the label too, or a re-run
@@ -10109,7 +10109,7 @@ if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
     record_waiver
     exit 0
   fi
-  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
+  echo "::error title=diff unchanged since round $(escape_annotation "\${unchanged_round}")%3A not reviewed again::$(escape_annotation "This push or label event left the pull request's diff against its merge base as round \${unchanged_round} reviewed it, so no review ran. That round blocked, and this check repeats it until the diff changes.")" >&2
   exit ${AI_REVIEW_REQUIRED_EXIT}
 fi
 
@@ -15071,7 +15071,7 @@ fi
 # so it has no round to record: the decide step already wrote the run's id onto
 # the round it repeats, which is how the round counter leaves it out.
 if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
-  echo "AI review ledger: the diff is unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}, so this push is not a round and nothing is recorded"
+  echo "AI review ledger: the diff is unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}, so this push or label event is not a round and nothing is recorded"
   exit 0
 fi
 

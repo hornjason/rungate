@@ -770,6 +770,13 @@ describe("UD: what the rest of the job does with the answer", () => {
       expect(red.code).toBe(AI_REVIEW_REQUIRED_EXIT);
       expect(red.stderr).toContain(`::error title=${title}::`);
       expect(red.stderr).toContain("until the diff changes");
+      // #5227: the run that reaches this text is a push or a label event (a
+      // `labeled`/`unlabeled` run reuses the verdict too), so neither line
+      // says "This push" alone: both name the label event.
+      for (const text of [green.stdout, red.stderr]) {
+        expect(text).not.toContain("This push left");
+        expect(text).toContain("This push or label event left the pull request's diff");
+      }
       // Without the answer the report step does what it did: a pull request with no payload is not green here.
       const not = run(buildReviewRunScript("0.0.0"), rig, { ...base, AI_REVIEW_UNCHANGED: "no", AI_REVIEW_UNCHANGED_CONCLUSION: "success" });
       expect(not.stdout + not.stderr).not.toContain("diff unchanged");

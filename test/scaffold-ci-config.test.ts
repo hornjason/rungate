@@ -325,4 +325,33 @@ describe("#5221: job timeouts and --bail=1 on pull_request", () => {
     expect(optedOut).not.toContain("--bail");
     expect(job(optedOut, "test")["timeout-minutes"]).toBe(25);
   });
+
+  // #5227: the generated text says what the job does, and names the setting.
+  const [shardedOptedOut] = build({ shards: 2, bailOnPullRequest: false }).split("\n---FILE---\n") as [string];
+
+  test("#5227: a sharded opt-out has no comment about --bail anywhere", () => {
+    expect(shardedOptedOut).not.toContain("--bail");
+    expect(shardedOptedOut).not.toContain("#5221");
+    expect(job(shardedOptedOut, "test-shard").strategy["fail-fast"]).toBe(false);
+  });
+
+  test("#5227: a sharded run with the flag on still explains the --bail=1 trade", () => {
+    expect(sharded).toContain("A pull_request run trades that for --bail=1 (#5221)");
+  });
+
+  test("#5227: each suite job names ci.testTimeoutMinutes beside timeout-minutes, and ci.bailOnPullRequest beside the flag", () => {
+    for (const yml of [single, sharded]) {
+      const lines = yml.split("\n");
+      const at = lines.findIndex(l => /^\s*timeout-minutes: 25\b/.test(l));
+      expect(at).toBeGreaterThan(-1);
+      expect(lines[at]).toContain("ci.testTimeoutMinutes");
+      const bailAt = lines.findIndex(l => l.includes(BAIL));
+      expect(bailAt).toBeGreaterThan(-1);
+      // The comment sits on the line above the step's `run:`, or on it.
+      expect(lines.slice(Math.max(0, bailAt - 4), bailAt + 1).join("\n")).toContain("ci.bailOnPullRequest");
+    }
+    // A raised cap names the setting too, and the number it carries stays what the config said.
+    const [raised] = build({ testTimeoutMinutes: 60 }).split("\n---FILE---\n") as [string];
+    expect(raised.split("\n").find(l => /^\s*timeout-minutes: 60\b/.test(l))).toContain("ci.testTimeoutMinutes");
+  });
 });

@@ -3240,6 +3240,38 @@ export function pullRequestBailText(command: string, ci: unknown): string {
 }
 
 /**
+ * #5227: the trailing comment on a suite job's `timeout-minutes` line. A
+ * consumer reads its generated ci.yml and no page lists the `ci.*` keys, so
+ * the line names the one that sets it.
+ */
+export const TIMEOUT_SETTING_COMMENT = `# ci.testTimeoutMinutes (default ${CI_TEST_JOB_TIMEOUT_MINUTES})`;
+
+/**
+ * #5227: the comment above a test step that carries `--bail=1`, naming the
+ * setting that turns it off. `""` when the step has no flag (the same
+ * condition as `pullRequestBailText`), so no comment describes a flag that
+ * is not there. Six spaces: a step's `- run:` indent.
+ */
+export function pullRequestBailComment(command: string, ci: unknown): string {
+  if (pullRequestBailText(command, ci) === "") return "";
+  return `      # --bail=1 on a pull_request run only (#5221); ci.bailOnPullRequest: false turns it off.\n`;
+}
+
+/**
+ * #5227: the sharded job's two comment lines on `fail-fast: false` about
+ * `--bail=1`, only while the flag is on. With `ci.bailOnPullRequest: false` a
+ * pull_request run does not bail, so the comment would say what the job does
+ * not do.
+ */
+export function shardBailCommentText(command: string, ci: unknown): string {
+  if (pullRequestBailText(command, ci) === "") return "";
+  return (
+    "      # A pull_request run trades that for --bail=1 (#5221): each shard stops\n" +
+    "      # at its own first failure, and a bailed shard's JUnit report is partial.\n"
+  );
+}
+
+/**
  * Does this project emit the `test-no-network` job? `ci.noNetworkJob`
  * (ADR-048 row 2, #3942, SC-2851).
  *
@@ -4390,6 +4422,7 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // agree today are one decider too many, and only a mutation of a shared
   // binding can show the agreement is load-bearing.
   const test = testCommandDecision(root);
+  const shardBailComment = shardBailCommentText(test.command, harness?.ci);
 
   // #597. The Layer 1 compliance checks shell out to agnix and
   // @reporails/cli; CI installed neither, so what the registry served at that
@@ -4549,13 +4582,11 @@ permissions:
 jobs:
   test-shard:
     runs-on: ${runsOn}
-    timeout-minutes: ${testJobTimeoutMinutes(harness?.ci)}${trackerPermissions}
+    timeout-minutes: ${testJobTimeoutMinutes(harness?.ci)} ${TIMEOUT_SETTING_COMMENT}${trackerPermissions}
     strategy:
       # One red shard must not cancel the others: on push the whole point is to
       # see every failure in one run rather than re-running to find the next.
-      # A pull_request run trades that for --bail=1 (#5221): each shard stops
-      # at its own first failure, and a bailed shard's JUnit report is partial.
-      fail-fast: false
+${shardBailComment}      fail-fast: false
       matrix:
         shard: [${Array.from({ length: shards }, (_, i) => i + 1).join(", ")}]
     steps:
@@ -4566,7 +4597,7 @@ ${baseRefStep}
 ${bunStep}
 ${setupBunEnv("        ")}
       - run: bun install${globalTools.step}${ciSetupStep()}${persist.restore}
-      - run: ${test.command} --shard=\${{ matrix.shard }}/${shards}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SHARD_LEG))}${pullRequestBailText(test.command, harness?.ci)}${trackerTokenEnv}${typecheckStep}${persist.save}
+${pullRequestBailComment(test.command, harness?.ci)}      - run: ${test.command} --shard=\${{ matrix.shard }}/${shards}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SHARD_LEG))}${pullRequestBailText(test.command, harness?.ci)}${trackerTokenEnv}${typecheckStep}${persist.save}
 ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SHARD_LEG)}${buildJunitFailuresStep("      ", test.command, CI_JUNIT_SHARD_LEG, harnessVersion())}${buildShardMarkerSteps("      ")}
 
   # The aggregate. Named "test" because that is the context branch protection
@@ -4666,7 +4697,7 @@ permissions:
 jobs:
   test:
     runs-on: ${runsOn}
-    timeout-minutes: ${testJobTimeoutMinutes(harness?.ci)}${trackerPermissions}
+    timeout-minutes: ${testJobTimeoutMinutes(harness?.ci)} ${TIMEOUT_SETTING_COMMENT}${trackerPermissions}
     steps:
 ${checkoutStep}
 ${baseRefStep}
@@ -4675,7 +4706,7 @@ ${baseRefStep}
 ${bunStep}
 ${setupBunEnv("        ")}
       - run: bun install${globalTools.step}${ciSetupStep()}${persist.restore}
-      - run: ${test.command}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SINGLE_LEG))}${pullRequestBailText(test.command, harness?.ci)}${trackerTokenEnv}${typecheckStep}${persist.save}
+${pullRequestBailComment(test.command, harness?.ci)}      - run: ${test.command}${junitReporterFlags(test.command, ciJunitOutfile(CI_JUNIT_SINGLE_LEG))}${pullRequestBailText(test.command, harness?.ci)}${trackerTokenEnv}${typecheckStep}${persist.save}
 ${buildJunitArtifactStep("      ", test.command, CI_JUNIT_SINGLE_LEG)}${buildJunitFailuresStep("      ", test.command, CI_JUNIT_SINGLE_LEG, harnessVersion())}`;
 
   const gatesYml = `# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
