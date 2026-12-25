@@ -77,8 +77,25 @@ const FIXTURES: Fixture[] = [
   },
 ];
 
-const committed = flat(readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8"));
+const raw = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
+const committed = flat(raw);
 const section = flat(AI_REVIEW_ROOT_CAUSE_SECTION);
+
+/**
+ * #5231 PR 3: the review runs are one fan-out step that reads the prompt step's
+ * output, and the spare (the second copy) is gone. So a clause is in the file
+ * exactly once, and that once is inside the prompt step: a second copy is a
+ * second prompt that can drift, and none means the reviewer is never told.
+ */
+const promptStepStart = raw.indexOf("id: ai-review-prompt");
+const promptStep = flat(raw.slice(promptStepStart, raw.indexOf("\n      - name:", promptStepStart)));
+
+function expectInTheOneCopy(clause: keyof typeof CLAUSES): void {
+  const n = committed.match(new RegExp(CLAUSES[clause].source, "gi"))?.length ?? 0;
+  expect(n, `clause ${clause} must be in the committed workflow's one prompt copy, once`).toBe(1);
+  expect(promptStepStart, "the prompt step is not in the committed workflow").toBeGreaterThan(-1);
+  expect(promptStep, `clause ${clause}'s one copy is not inside the prompt step`).toMatch(CLAUSES[clause]);
+}
 
 describe("the severity rule ranks a guard over an untouched producer by the path it names (lane goal 2)", () => {
   for (const f of FIXTURES) {
@@ -91,15 +108,14 @@ describe("the severity rule ranks a guard over an untouched producer by the path
         return;
       }
       expect(section, `clause ${f.clause} is not in the generator's section`).toMatch(CLAUSES[f.clause]);
-      // Both generated copies carry the same clause, not only the constant.
-      const n = committed.match(new RegExp(CLAUSES[f.clause].source, "gi"))?.length ?? 0;
-      expect(n, `clause ${f.clause} must be in both committed copies (first and second pass)`).toBe(2);
+      // The generated prompt carries the same clause, not only the constant.
+      expectInTheOneCopy(f.clause);
     });
   }
 
-  test("clause 4: a `medium` one is not anchored inside the diff to keep it blocking, in both copies", () => {
+  test("clause 4: a `medium` one is not anchored inside the diff to keep it blocking, in the one prompt copy", () => {
     expect(section).toMatch(CLAUSES[4]);
-    expect(committed.match(new RegExp(CLAUSES[4].source, "gi"))?.length ?? 0).toBe(2);
+    expectInTheOneCopy(4);
   });
 
   test("clause 3 says why it differs from clause 1: a kept rule, not a wrong result", () => {
