@@ -12,7 +12,7 @@
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { mergeDrafts, type DraftInput } from "../lib/ai-review-drafts";
 import { fanoutReport, FANOUT_FINDINGS_PATH_PLACEHOLDER, runFanout, type FanoutSummary } from "../lib/ai-review-fanout";
 import { aiReviewDraftBasename, aiReviewExecutionCopyBasename } from "../lib/scaffold/ai-review-step";
@@ -129,6 +129,23 @@ describe("ai-review-fanout", () => {
     }
     // the sealed tree itself was never run in
     expect(readFileSync(join(c.tree, "README.md"), "utf-8")).toBe("hello\n");
+  });
+
+  test("relative tree, out dir and scratch dir mean the caller's cwd, not each run's copy", async () => {
+    const c = fresh();
+    const rel = (p: string): string => relative(process.cwd(), p);
+    const s = await runFanout({
+      tree: rel(c.tree),
+      prompt: `review it, write your draft to ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`,
+      runs: 3,
+      reviewer: { command: "claude", args: ["-p"] },
+      outDir: rel(c.out),
+      timeoutMs: 20_000,
+      scratchDir: rel(join(c.dir, "scratch")),
+      env: { PATH: `${join(root, "bin")}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log, FAKE_SLEEP: "0" },
+    });
+    expect(s.heard).toBe(3);
+    for (const k of [1, 2, 3]) expect(existsSync(draftPath(c, k))).toBe(true);
   });
 
   test("the runs overlap: every run starts before any run ends", async () => {

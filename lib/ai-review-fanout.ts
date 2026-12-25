@@ -45,7 +45,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { delimiter, join } from "node:path";
+import { delimiter, join, resolve } from "node:path";
 import { AI_REVIEW_FINDINGS_PATH_VAR, aiReviewDraftBasename, aiReviewExecutionCopyBasename } from "./scaffold/ai-review-step";
 
 /** The prompt text each run gets this placeholder replaced by that run's own draft path. */
@@ -250,7 +250,15 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
 }
 
 /** Run `runs` reviewer sessions at once, each in its own copy of the tree. */
-export async function runFanout(o: FanoutOptions): Promise<FanoutSummary> {
+export async function runFanout(given: FanoutOptions): Promise<FanoutSummary> {
+  // Each run starts with cwd set to its tree copy, so a relative path or a slash-bearing command would be read there: pin all to the caller's cwd first.
+  const o: FanoutOptions = {
+    ...given,
+    tree: resolve(given.tree),
+    outDir: resolve(given.outDir),
+    scratchDir: resolve(given.scratchDir),
+    reviewer: { ...given.reviewer, command: given.reviewer.command.includes("/") ? resolve(given.reviewer.command) : given.reviewer.command },
+  };
   if (!Number.isInteger(o.runs) || o.runs < 1) throw new Error(`runs must be a positive integer, got ${o.runs}`);
   mkdirSync(o.outDir, { recursive: true });
   const prepared: Prepared[] = [];

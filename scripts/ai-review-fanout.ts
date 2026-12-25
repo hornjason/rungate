@@ -47,7 +47,7 @@ export async function main(argv: readonly string[], env: Record<string, string |
   const runs = Number(values.runs);
   const seconds = Number(values["timeout-seconds"]);
   const missing = ["tree", "prompt-file", "out-dir", "scratch"].filter(k => (values[k] ?? "") === "");
-  if (missing.length > 0 || positionals.length === 0 || !Number.isInteger(runs) || runs < 1 || !(seconds > 0)) {
+  if (missing.length > 0 || positionals.length === 0 || !Number.isInteger(runs) || runs < 1 || !(seconds > 0 && seconds * 1000 <= 2147483647)) {
     console.error(`ai-review-fanout: ${USAGE}${missing.length > 0 ? ` (missing: ${missing.join(", ")})` : ""}`);
     return FANOUT_REFUSED_EXIT;
   }
