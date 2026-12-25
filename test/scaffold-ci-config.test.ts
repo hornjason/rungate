@@ -12,7 +12,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, readFileSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 import { CI_PULL_REQUEST_BAIL_EXPRESSION, createCiWorkflows, pullRequestBailText } from "../lib/scaffold/steps";
-import { AI_REVIEW_EARLIER_ROUND_WAITS, AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_EARLIER_ROUND_WAITS, AI_REVIEW_JOB, AI_REVIEW_EARLIER_ROUND_WAIT_SECONDS } from "../lib/scaffold/ai-review-step";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { MINIMAL_TS_PROJECT, scaffoldMinimalProject } from "./helpers/scaffold-fixture";
 
@@ -353,5 +353,57 @@ describe("#5221: job timeouts and --bail=1 on pull_request", () => {
     // A raised cap names the setting too, and the number it carries stays what the config said.
     const [raised] = build({ testTimeoutMinutes: 60 }).split("\n---FILE---\n") as [string];
     expect(raised.split("\n").find(l => /^\s*timeout-minutes: 60\b/.test(l))).toContain("ci.testTimeoutMinutes");
+  });
+});
+
+/**
+ * #5231 (CI plan row 7) — `ci.reviewRunner` places the `ai-review` job alone on
+ * its own runner, so three model calls waiting on an API do not hold a test-pool
+ * runner. Unset, the job keeps `ci.runner` and the file is byte-identical.
+ */
+describe("#5231: ci.reviewRunner places only the ai-review job", () => {
+  const REVIEW_RUNNER = "review-hosted";
+  const CI_RUNNER = "mini-linux";
+  const dirs: string[] = [];
+
+  function emit(ci: Record<string, unknown>): string {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-review-runner-"));
+    dirs.push(dir);
+    mkdirSync(join(dir, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(dir, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "review-runner-fixture", ci: { bunVersion: BUN_VERSION, ...ci } }, null, 2) + "\n"
+    );
+    createCiWorkflows(dir, []);
+    return dir;
+  }
+  const read = (dir: string, name: string) => readFileSync(join(dir, ".github", "workflows", name), "utf-8");
+  const reviewJobRunsOn = (dir: string) =>
+    (Bun.YAML.parse(read(dir, "ai-review.yml")) as any).jobs[AI_REVIEW_JOB]["runs-on"];
+
+  afterAll(() => {
+    for (const d of dirs) rmSync(d, { recursive: true, force: true });
+  });
+
+  test("the ai-review job takes ci.reviewRunner; ci.yml, gates.yml and the board files keep their own", () => {
+    const dir = emit({ runner: CI_RUNNER, reviewRunner: REVIEW_RUNNER });
+    expect(reviewJobRunsOn(dir)).toBe(REVIEW_RUNNER);
+    for (const other of ["ci.yml", "gates.yml"]) {
+      expect(read(dir, other)).toContain(`runs-on: "${CI_RUNNER}"`);
+      expect(read(dir, other)).not.toContain(REVIEW_RUNNER);
+    }
+    expect(read(dir, "board-flow.yml")).not.toContain(REVIEW_RUNNER);
+  });
+
+  test("ci.reviewRunner unset: the ai-review job carries ci.runner", () => {
+    expect(reviewJobRunsOn(emit({ runner: CI_RUNNER }))).toBe(CI_RUNNER);
+  });
+
+  test("ci.reviewRunner changes only the runs-on line of ai-review.yml", () => {
+    const keyed = read(emit({ runner: CI_RUNNER, reviewRunner: REVIEW_RUNNER }), "ai-review.yml");
+    const plain = read(emit({ runner: CI_RUNNER }), "ai-review.yml");
+    expect(keyed).not.toBe(plain);
+    const stamp = (s: string) => s.replace(/^# generated-sha: .*\n/, "");
+    expect(stamp(keyed.replaceAll(`runs-on: "${REVIEW_RUNNER}"`, `runs-on: "${CI_RUNNER}"`))).toBe(stamp(plain));
   });
 });

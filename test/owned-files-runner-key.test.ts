@@ -24,6 +24,7 @@ setDefaultTimeout(30_000);
 
 const RUNNER = "mini-linux";
 const BOARD_RUNNER = "fg-board";
+const REVIEW_RUNNER = "fg-review";
 
 const root = mkdtempSync(join(tmpdir(), "rungate-4672-"));
 mkdirSync(join(root, ".github", "workflows"), { recursive: true });
@@ -31,7 +32,7 @@ mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
 writeFileSync(
   join(root, ".claude", "rungate", "config.json"),
   JSON.stringify(
-    { project: "runner-key-fixture", ci: { runner: RUNNER, boardRunner: BOARD_RUNNER } },
+    { project: "runner-key-fixture", ci: { runner: RUNNER, boardRunner: BOARD_RUNNER, reviewRunner: REVIEW_RUNNER } },
     null,
     2,
   ) + "\n",
@@ -89,5 +90,14 @@ describe("#4672 owned-files rows name the runner key that places the workflow", 
         `${r.path} runs on ${runsOn(r.path).join(",")}: "${r.customize}"`,
       ).toBe(true);
     }
+  });
+});
+
+describe("#5231 the ai-review row names ci.reviewRunner, the key that places its job", () => {
+  test("the row names ci.reviewRunner and the review job runs on it", () => {
+    const row = OWNED_FILES.find((r) => r.path === ".github/workflows/ai-review.yml");
+    expect(row?.customize).toContain("`ci.reviewRunner`");
+    const parsed = Bun.YAML.parse(readFileSync(join(root, ".github/workflows/ai-review.yml"), "utf-8")) as any;
+    expect(parsed.jobs["ai-review"]["runs-on"]).toBe(REVIEW_RUNNER);
   });
 });

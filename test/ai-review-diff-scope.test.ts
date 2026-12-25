@@ -144,7 +144,8 @@ import {
   reviewScopeForRound,
 } from "../lib/ai-review-rounds.ts";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_PROMPT_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_PROMPT_INPUT,
   AI_REVIEW_PROMPT_STEP_ID,
   promptTextOfScript,
@@ -924,9 +925,10 @@ describe("AC-N2-6: the committed workflow carries it", () => {
     expect(Object.keys(carry.env ?? {})).toContain(AI_REVIEW_CHANGED_FILES_PATH_VAR);
     expect(String(carry.env[AI_REVIEW_SNAPSHOT_ROUND_VAR])).toContain(AI_REVIEW_ROUNDS_STEP_ID);
 
-    const reviewer = steps.find(s => s?.id === AI_REVIEW_ACTION_STEP_ID);
-    expect(reviewer, "no step hands the action a prompt").toBeTruthy();
-    expect(reviewer.with.prompt, "the action does not read the prompt step").toBe(AI_REVIEW_PROMPT_INPUT);
+    // #5231 PR 3: the reviewer is the one fan-out step, handed the prompt in its env.
+    const reviewer = steps.find(s => s?.id === AI_REVIEW_FANOUT_STEP_ID);
+    expect(reviewer, "no step hands the reviewer a prompt").toBeTruthy();
+    expect(reviewer.env?.[AI_REVIEW_FANOUT_PROMPT_VAR], "the fan-out does not read the prompt step").toBe(AI_REVIEW_PROMPT_INPUT);
     const promptText = promptTextOfScript(String(steps.find(s => s?.id === AI_REVIEW_PROMPT_STEP_ID)?.run ?? "")) ?? "";
     expect(
       Object.keys(reviewer.env ?? {}),

@@ -51,6 +51,7 @@ import {
   AI_REVIEW_FINDINGS_PATH_VAR,
   AI_REVIEW_JOB,
   AI_REVIEW_OUTCOME_LINE,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_ROUNDS_STEP_ID,
   AI_REVIEW_ROUNDS_TITLE,
   AI_REVIEW_REQUIRED_EXIT,
@@ -459,9 +460,9 @@ describe("AC-S4: the step is in the committed workflow", () => {
     expect(yml).toContain("actions: read");
   });
 
-  test("AC-S4: it runs BEFORE the review action, or its outputs are unreadable", () => {
+  test("AC-S4: it runs BEFORE the fan-out step, or its outputs are unreadable", () => {
     const rounds = yml.indexOf(`id: ${AI_REVIEW_ROUNDS_STEP_ID}`);
-    const review = yml.indexOf("id: ai-review-action");
+    const review = yml.indexOf(`id: ${AI_REVIEW_FANOUT_STEP_ID}`);
     expect(rounds).toBeGreaterThan(-1);
     expect(review).toBeGreaterThan(-1);
     expect(rounds).toBeLessThan(review);

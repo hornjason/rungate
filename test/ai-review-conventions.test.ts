@@ -1217,9 +1217,19 @@ describe("#4930: the prompt asks for the whole class in the round that first see
     expect(s).not.toMatch(/\b(high|medium|low)\b/i);
   });
 
-  test("C-5: the COMMITTED workflow carries the whole section in both prompt copies", () => {
+  test("C-5: the COMMITTED workflow carries the whole section in its one prompt copy, the prompt step's", () => {
+    // #5231 PR 3: the review runs are one fan-out step that reads the prompt
+    // step's output, and the spare (the second copy) is gone. So there is one
+    // prompt text in the file, and it is the prompt step's: a second copy would
+    // be a second prompt that can drift from it, and none would mean the
+    // reviewer is never asked for the class.
     const committed = readFileSync(join(import.meta.dir, "..", ".github", "workflows", "ai-review.yml"), "utf8");
-    const copies = flat(committed).split(flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION)).length - 1;
-    expect(copies, "the committed workflow does not carry the completeness section in both prompt copies").toBe(2);
+    const section = flat(AI_REVIEW_COMPLETE_THE_CLASS_SECTION);
+    const copies = flat(committed).split(section).length - 1;
+    expect(copies, "the committed workflow must carry the completeness section in its one prompt copy").toBe(1);
+    const start = committed.indexOf("id: ai-review-prompt");
+    expect(start, "the prompt step is not in the committed workflow").toBeGreaterThan(-1);
+    const block = committed.slice(start, committed.indexOf("\n      - name:", start));
+    expect(flat(block).includes(section), "the one copy is not inside the prompt step").toBe(true);
   });
 });

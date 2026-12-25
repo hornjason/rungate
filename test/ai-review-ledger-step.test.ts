@@ -42,6 +42,7 @@ import { dirname, join } from "node:path";
 
 import {
   AI_REVIEW_DRIFT_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_EXECUTION_FILE_VAR,
   AI_REVIEW_FINDINGS_PATH_VAR,
   AI_REVIEW_GIT_ISOLATED,
@@ -1941,7 +1942,7 @@ describe("AC-L5 (#1168): the committed workflow carries the step, in position", 
       expect(i, `${needle} is not in the committed workflow`).toBeGreaterThan(-1);
       return i;
     };
-    expect(at("id: ai-review-action")).toBeLessThan(at(`id: ${AI_REVIEW_PERSIST_STEP_ID}`));
+    expect(at(`id: ${AI_REVIEW_FANOUT_STEP_ID}`)).toBeLessThan(at(`id: ${AI_REVIEW_PERSIST_STEP_ID}`));
     expect(at(`id: ${AI_REVIEW_PERSIST_STEP_ID}`)).toBeLessThan(at("id: ai-review-run"));
   });
 
@@ -2059,7 +2060,7 @@ describe("AC-L31 (#1395): the drift refusal runs before the ledger step", () => 
       return i;
     };
     expect(at("id: ai-review-baseline")).toBeLessThan(at(`id: ${AI_REVIEW_DRIFT_STEP_ID}`));
-    expect(at("id: ai-review-action")).toBeLessThan(at(`id: ${AI_REVIEW_DRIFT_STEP_ID}`));
+    expect(at(`id: ${AI_REVIEW_FANOUT_STEP_ID}`)).toBeLessThan(at(`id: ${AI_REVIEW_DRIFT_STEP_ID}`));
   });
 
   test("AC-L31: the drift step still carries no `if:`", () => {

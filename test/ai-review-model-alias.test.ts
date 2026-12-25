@@ -58,10 +58,17 @@ import {
   modelAliasViolations,
   vertexCiConfig,
   AI_REVIEW_RUNS,
-  AI_REVIEW_ACTION_INVOCATIONS,
+  AI_REVIEW_VERIFIER_GROUP_SIZE,
   reviewModelPinNote,
 } from "../lib/scaffold/ai-review-step";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+
+/**
+ * Where the model is named: the fan-out step's `AI_REVIEW_CLAUDE_ARGS` (one
+ * position for all three sessions, #5231 PR 3) and each verifier's
+ * `claude_args` (#1481). Before the fan-out each run was its own action step.
+ */
+const MODEL_POSITIONS = 1 + AI_REVIEW_VERIFIER_GROUP_SIZE;
 
 /**
  * A fixture version for the adjudicator's `bunx` pin (#1013), never the
@@ -267,9 +274,9 @@ describe("#685 AC-5: the model a CONFIGURED project hands the review action", ()
       expect(text, "no --model reaches claude_args").toContain(`--model ${AI_REVIEW_MODEL}`);
       // Once per run, not merely present: a second position is a second
       // thing to forget, and no behavioural case could say which one the job
-      // used. Each run (#2667) and each verifier (#1481) is handed the model,
-      // and nothing else is.
-      expect(text.split(AI_REVIEW_MODEL).length - 1, "the pin has a position other than one per action invocation").toBe(AI_REVIEW_ACTION_INVOCATIONS);
+      // used. The fan-out step (all three runs) and each verifier (#1481) is
+      // handed the model, and nothing else is.
+      expect(text.split(AI_REVIEW_MODEL).length - 1, "the pin has a position other than the fan-out step and one per verifier").toBe(MODEL_POSITIONS);
     } finally { cleanup(); bare.cleanup(); }
   });
 
@@ -495,11 +502,11 @@ describe("CRC-B16: a review model pin that differs from the default is named, an
     const seen = rows.map(([label, ci]) => {
       const { text, cleanup } = generatedReviewWorkflow(ci);
       try {
-        // One `--model` per action invocation (the runs and, since #1481, the
-        // verifiers), all naming one model.
+        // One `--model` for the fan-out step (the runs) and one per verifier
+        // (#1481), all naming one model.
         const models = [...new Set(modelIn(text))];
-        expect(modelIn(text), `${label}: one --model per action invocation`).toHaveLength(AI_REVIEW_ACTION_INVOCATIONS);
-        expect(models, `${label}: every run and verifier uses the same model`).toHaveLength(1);
+        expect(modelIn(text), `${label}: one --model for the fan-out step and one per verifier`).toHaveLength(MODEL_POSITIONS);
+        expect(models, `${label}: the sessions and every verifier use the same model`).toHaveLength(1);
         const note = reviewModelPinNote(ci);
         if (models[0] === AI_REVIEW_MODEL) expect(note, `${label}: no pin is in effect`).toBeNull();
         else expect(note, `${label}: the note names the model the job keeps`).toContain(models[0]!);

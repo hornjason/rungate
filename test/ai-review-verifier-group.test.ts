@@ -23,7 +23,6 @@ import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import { VERIFIER_GROUP_SIZE } from "../lib/finding-jury";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
   AI_REVIEW_BALLOT_BASENAME,
   AI_REVIEW_BALLOT_DIR_ENV,
   AI_REVIEW_BALLOT_DIR_OUTPUT,
@@ -119,12 +118,15 @@ describe("#1481: independence is a property of the workflow", () => {
     expect(AI_REVIEW_VERIFIER_GROUP_SIZE).toBe(VERIFIER_GROUP_SIZE);
     expect(AI_REVIEW_VERIFIER_GROUP_SIZE, "a group of one is a reviewer, and a suite green at size 1 tests nothing").toBeGreaterThanOrEqual(2);
     expect(new Set(AI_REVIEW_VERIFIER_STEP_IDS).size).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
+    // #5231 PR 3: the review runs are one fan-out run step, not action steps,
+    // so the action invocations in the job are the verifier group and only it.
+    const isAction = (s: any) => String(s?.uses ?? "").startsWith(`${CLAUDE_CODE_ACTION}@`);
     for (const [label, yaml] of DOCUMENTS) {
-      const review = stepIn(yaml, AI_REVIEW_ACTION_STEP_ID);
       const verifiers = AI_REVIEW_VERIFIER_STEP_IDS.map(id => stepIn(yaml, id));
       expect(verifiers.filter(Boolean).length, `${label}: a verifier step is missing`).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
+      expect(stepsOf(yaml).filter(isAction).map(s => s.id), `${label}: the action invocations are not the verifier group`).toEqual([...AI_REVIEW_VERIFIER_STEP_IDS]);
       for (const v of verifiers) {
-        expect(v.uses, `${label}: ${v.id} is not the review action`).toBe(review.uses);
+        expect(isAction(v), `${label}: ${v.id} is not the review action`).toBe(true);
         expect(v["continue-on-error"], `${label}: a failed verifier would fail the job`).toBe(true);
         expect(v.if, `${label}: this job forbids if:`).toBeUndefined();
       }

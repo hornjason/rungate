@@ -112,7 +112,7 @@ import { join } from "path";
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import { aiReviewAuthScript, aiReviewUnmeasuredViolations } from "../lib/conformity";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_AUTH_PRECEDENCE,
   AI_REVIEW_AUTH_STEP_ID,
   AI_REVIEW_BASELINE_STEP_ID,
@@ -460,7 +460,7 @@ describe("the generated job reads the tree BEFORE the reviewer touches it", () =
     const ids = idsOf(CONFIGURED);
     const at = (id: string) => ids.indexOf(id);
 
-    for (const id of [AI_REVIEW_VERTEX_AUTH_STEP_ID, AI_REVIEW_BASELINE_STEP_ID, AI_REVIEW_ACTION_STEP_ID, AI_REVIEW_DRIFT_STEP_ID]) {
+    for (const id of [AI_REVIEW_VERTEX_AUTH_STEP_ID, AI_REVIEW_BASELINE_STEP_ID, AI_REVIEW_FANOUT_STEP_ID, AI_REVIEW_DRIFT_STEP_ID]) {
       expect(at(id), `the configured job has no \`${id}\` step, so the order below reads nothing`).toBeGreaterThanOrEqual(0);
     }
     expect(
@@ -468,10 +468,10 @@ describe("the generated job reads the tree BEFORE the reviewer touches it", () =
       "the baseline is read before the credentials file is written, so the gate refuses it as drift",
     ).toBe(true);
     expect(
-      at(AI_REVIEW_BASELINE_STEP_ID) < at(AI_REVIEW_ACTION_STEP_ID),
+      at(AI_REVIEW_BASELINE_STEP_ID) < at(AI_REVIEW_FANOUT_STEP_ID),
       "the baseline is read after the reviewer ran, so it contains whatever the reviewer wrote",
     ).toBe(true);
-    expect(at(AI_REVIEW_ACTION_STEP_ID) < at(AI_REVIEW_DRIFT_STEP_ID)).toBe(true);
+    expect(at(AI_REVIEW_FANOUT_STEP_ID) < at(AI_REVIEW_DRIFT_STEP_ID)).toBe(true);
   });
 
   test("the drift step is handed the baseline step's own output", () => {

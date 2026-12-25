@@ -101,6 +101,7 @@ The scaffold writes the **directory** layout — `config.json`, `roles.json`, `h
 | codeCommittedPaths | User-configured | Manual | Gates (code-committed check) |
 | specs | Convention (specs/) | Auto-detect | Gate discovery |
 | ci.runner | User-configured | Manual | CI workflow (GitHub Actions runner) |
+| ci.reviewRunner | User-configured | Manual | `ai-review` job's runner (falls back to `ci.runner`) |
 | ci.bunVersion | Detected from the bun that scaffolded (#622) | Hybrid | CI workflow (Bun version), when the project has no `.bun-version` |
 | `.bun-version` | User-configured, at the project root | Manual | CI workflow — `setup-bun` reads it directly, and it beats `ci.bunVersion` |
 | ci.branches | User-configured | Manual | CI workflow (push trigger branches) |
@@ -195,6 +196,7 @@ The harness provides two workflow files that enforce gates in the CI pipeline. L
 | Field | Default | What it controls |
 |-------|---------|-----------------|
 | `ci.runner` | `"ubuntu-latest"` | GitHub Actions runner (e.g., `"self-hosted"`, `"ubuntu-24.04"`) |
+| `ci.reviewRunner` | `ci.runner` | Runner for the `ai-review` job alone (#5231): the job waits on model calls, so a light host of its own keeps it out of the test pool |
 | `ci.bunVersion` | the bun that ran the scaffold | Bun version in CI, for a project with no `.bun-version`. Detected rather than defaulted (#622): `"latest"` wrote an UNPINNED runtime into every new project's CI, so re-running a red job was also a Bun upgrade |
 | `ci.branches` | `["main"]` | Which branches trigger push CI |
 | `ci.workflowOverrides` | `[]` | Top-level workflow keys this project takes back from the generator, e.g. `["on"]` for a project whose CI runs on self-hosted runners it triggers itself. A named key is left exactly as you wrote it and the file says so. `"jobs"` is refused: job ownership already has a mechanism, and freezing `test` would leave you with a required check nothing regenerates |

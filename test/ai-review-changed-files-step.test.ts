@@ -8,7 +8,7 @@ import { declaredBunVersion, setupBunEnv, setupBunWith } from "../lib/bun-versio
 import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import { GOOGLE_AUTH_ACTION } from "../lib/google-auth-action";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_BUILT_ON_OUTPUT,
   AI_REVIEW_BUILT_ON_VAR,
   AI_REVIEW_JOB,
@@ -31,7 +31,6 @@ import {
   buildReviewRunStep,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
-  AI_REVIEW_RETRY_SLOT,
 } from "../lib/scaffold/ai-review-step";
 import { closureText } from "./helpers/ai-review-scaffold-modules";
 import { gitFixtureTestTimeout } from "./helpers/git-fixture-budget";
@@ -260,7 +259,7 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
         changed,
         `${label}: the list is taken AFTER the reviewer, which holds Write on the ` +
           `checkout — so the subject of the review chooses the diff it is scoped by`,
-      ).toBeLessThan(at(AI_REVIEW_ACTION_STEP_ID));
+      ).toBeLessThan(at(AI_REVIEW_FANOUT_STEP_ID));
     }
   });
 
@@ -432,11 +431,11 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
     const bindings = JOB.split(`${AI_REVIEW_CHANGED_FILES_PATH_VAR}: `).length - 1;
     expect(
       bindings,
-      "the env bindings for the list no longer number six plus one per run, one for the spare (CRC-B14), one for its decide step and one for the prompt step (#3273). " +
+      "the env bindings for the list no longer number six, plus one for the fan-out step, one for the prompt step (#3273) and one for the confine step. " +
         "The consumers are `ai-review-changed-files` (writes it), " +
-        "`ai-review-carry` (decides `review_scope` from it, #1600), each " +
-        "run of `ai-review-action` (the reviewer is handed the path in its " +
-        "prompt, #1600; one per run, #2667), `ai-review-run` (reports on it) " +
+        "`ai-review-carry` (decides `review_scope` from it, #1600), " +
+        "`ai-review-fanout` (the three sessions at once, #5231; the reviewer is handed the path in its " +
+        "prompt, #1600), `ai-review-run` (reports on it) " +
         "`ai-review-threads` (holds back a finding it cannot anchor, " +
         "#1612), `ai-review-plan-evidence` (finds the changed ADRs, " +
         "#2924) and `ai-review-persist` (the scope reading's changed files, " +
@@ -444,21 +443,20 @@ describe("#1356 / CF: the generated job supplies the changed-file list", () => {
         "CRC-N2, #3642). If you added or removed a consumer, update this number and " +
         "name it in the comment above; if you did not, a binding has gone " +
         "missing and a step is about to read a path nothing set.",
-    ).toBe(6 + AI_REVIEW_RETRY_SLOT + 3);
+    ).toBe(6 + 1 + 2);
     // And the prompt's own mention, asserted separately rather than folded
     // into the count above: the reviewer cannot read an environment variable
     // (`--allowedTools Read,Grep,Glob,Write`), so the path has to be in the
     // text. See `test/ai-review-prompt-paths.test.ts`.
     // One prompt for every run (#3273): the prompt step writes it, with the
-    // path as a placeholder its `env:` fills, and the spare's decide script
-    // carries its own copy of the text. Each copy names the placeholder twice:
-    // once in the text and once in the line that substitutes it. Before #3273
-    // each run carried the text.
+    // path as a placeholder its `env:` fills. The placeholder is named twice:
+    // once in the text and once in the line that substitutes it. The spare's
+    // decide script, which carried a second copy, is gone (#5231 PR 3).
     expect(
       JOB.split(`@@${AI_REVIEW_CHANGED_FILES_PATH_VAR}@@`).length - 1,
       "the reviewer's prompt no longer carries the changed-file list's path, " +
         "so a narrowed round has no list it can actually open",
-    ).toBe(2 * 2);
+    ).toBe(2);
     expect(AI_REVIEW_CHANGED_FILES_STEP_NAME.length).toBeGreaterThan(0);
   });
 

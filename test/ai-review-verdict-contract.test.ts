@@ -105,7 +105,8 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import {
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_PROMPT_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_ADJUDICATED_TITLE,
   AI_REVIEW_BLOCK_VERDICT,
   AI_REVIEW_FINDINGS_COMMAND,
@@ -170,11 +171,11 @@ export function shippedPrompt(workflowText: string): string | null {
   }
   const steps = doc?.jobs?.[AI_REVIEW_JOB]?.steps;
   if (!Array.isArray(steps)) return null;
-  // #3273: the prompt text is the prompt step's script, and the action's own
-  // `prompt:` input is one expression reading it. Refuse a workflow where the
-  // action reads some other step, or the text would be measured but not shipped.
-  const action = steps.find((s: any) => s?.id === AI_REVIEW_ACTION_STEP_ID);
-  if (action?.with?.prompt !== AI_REVIEW_PROMPT_INPUT) return null;
+  // #3273: the prompt text is the prompt step's script, and the fan-out step's own
+  // `AI_REVIEW_PROMPT` env is one expression reading it (#5231 PR 3). Refuse a workflow where the
+  // fan-out reads some other step, or the text would be measured but not shipped.
+  const action = steps.find((s: any) => s?.id === AI_REVIEW_FANOUT_STEP_ID);
+  if (action?.env?.[AI_REVIEW_FANOUT_PROMPT_VAR] !== AI_REVIEW_PROMPT_INPUT) return null;
   const writer = steps.find((s: any) => s?.id === AI_REVIEW_PROMPT_STEP_ID);
   const prompt = typeof writer?.run === "string" ? promptTextOfScript(writer.run) : null;
   return typeof prompt === "string" && prompt.length > 0 ? prompt : null;
@@ -353,7 +354,7 @@ describe("AC-5 (#675): the contract the SHIPPED workflow states, against the dec
     const prompt = shippedPrompt(committedText());
     expect(
       prompt,
-      `no prompt on step ${AI_REVIEW_ACTION_STEP_ID} of the committed workflow — the reviewer ` +
+      `no prompt on step ${AI_REVIEW_FANOUT_STEP_ID} of the committed workflow — the reviewer ` +
         `is given no contract and nothing below is measuring anything`,
     ).not.toBeNull();
     expect(prompt!.length, "the shipped prompt is a stub").toBeGreaterThan(500);

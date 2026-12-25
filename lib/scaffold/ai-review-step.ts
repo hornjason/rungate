@@ -1555,6 +1555,23 @@ export const AI_REVIEW_RETRY_DECIDE_STEP_ID = "ai-review-retry-decide";
 export const AI_REVIEW_RETRY_DECIDE_STEP_NAME = "Decide whether a run that failed before the reviewer started is run once more";
 export const AI_REVIEW_RETRY_STEP_ID = `${AI_REVIEW_ACTION_STEP_ID}-retry`;
 export const AI_REVIEW_RETRY_KEEP_STEP_ID = `ai-review-keep-execution-${AI_REVIEW_RETRY_SLOT}`;
+/**
+ * #5231 (CI plan row 7): the one step that runs the round's reviewer sessions at
+ * once, each in its own copy of the tree (`rungate ai-review-fanout`), in place
+ * of the three sequential action steps, their keep steps and the spare. Its
+ * outputs (`heard`, `failed_first`, `run_K_outcome`, `run_K_draft_sha`,
+ * `run_K_execution_sha`) are `fanoutStepOutputs`'s in lib/ai-review-fanout.ts.
+ */
+export const AI_REVIEW_FANOUT_STEP_ID = "ai-review-fanout";
+export const AI_REVIEW_FANOUT_STEP_NAME = "Run the AI review (three sessions at once)";
+export const AI_REVIEW_FANOUT_CHECK_STEP_ID = "ai-review-fanout-inputs";
+export const AI_REVIEW_FANOUT_CHECK_STEP_NAME = "Check the fan-out left the round's inputs as sealed";
+/** Per-run time limit, under the job's own (`AI_REVIEW_JOB_TIMEOUT_MINUTES`): a hung session is killed and the round reads partial. */
+export const AI_REVIEW_FANOUT_TIMEOUT_SECONDS = 1200;
+/** The step env names the fan-out script reads. */
+export const AI_REVIEW_FANOUT_PROMPT_VAR = "AI_REVIEW_PROMPT";
+export const AI_REVIEW_FANOUT_ARGS_VAR = "AI_REVIEW_CLAUDE_ARGS";
+export const AI_REVIEW_FANOUT_CLAUDE_VAR = "AI_REVIEW_CLAUDE_EXECUTABLE";
 /** The merge step's env name for the position of the run the spare repeats, or empty. */
 export const AI_REVIEW_RETRY_FOR_VAR = "AI_REVIEW_RETRY_FOR";
 
@@ -1569,6 +1586,14 @@ export const AI_REVIEW_MERGE_STEP_NAME = "Merge the review runs' drafts into thi
 
 /** The command the merge step runs, published in 0.8.43 and given its run outputs in 0.8.44 (#2661). */
 export const AI_REVIEW_MERGE_COMMAND = "ai-review-merge-drafts";
+/** #5231: the CLI command the fan-out step runs (lib/cli-commands.ts). */
+export const AI_REVIEW_FANOUT_COMMAND = "ai-review-fanout";
+/** The prompt text each run gets this placeholder replaced by that run's own draft path (lib/ai-review-fanout.ts replaces it). */
+export const FANOUT_FINDINGS_PATH_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_PATH@@";
+/** In a reviewer argument: replaced by that run's own findings directory, so no two runs share a write path. */
+export const FANOUT_FINDINGS_DIR_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_DIR@@";
+/** In a reviewer argument: replaced by the path of that run's own tree copy, where the sessions' working directory is, so a top-level `Read(//<tree>/file)` refusal names the tree the session reads (#5231 review). */
+export const FANOUT_TREE_PLACEHOLDER = "@@AI_REVIEW_TREE@@";
 
 /**
  * The report step's env name for the round's list of transcripts, one per
@@ -1964,13 +1989,6 @@ export function vertexCiConfig(ci: unknown): VertexCiDecision {
  * action sees it; `env:` is the channel every other value in this file uses.
  */
 export const AI_REVIEW_FINDINGS_PATH_VAR = "AI_REVIEW_FINDINGS_PATH";
-
-/** #5231: in the fan-out prompt, replaced by that run's own draft path (lib/ai-review-fanout.ts replaces it). */
-export const FANOUT_FINDINGS_PATH_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_PATH@@";
-/** In a reviewer argument: replaced by that run's own findings directory, so no two runs share a write path. */
-export const FANOUT_FINDINGS_DIR_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_DIR@@";
-/** In a reviewer argument: replaced by the path of that run's own tree copy (#5231 review). */
-export const FANOUT_TREE_PLACEHOLDER = "@@AI_REVIEW_TREE@@";
 
 /**
  * The action's own execution-file output, as the report step receives it.
@@ -4653,6 +4671,141 @@ export function buildKeepExecutionScript(k: number): string {
     `if [ -n "$src" ]; then rm -f "$src"; fi`,
     `rm -f "$payload"`,
     `printf 'draft_sha=%s\\nexecution_sha=%s\\n' "$draft_sha" "$execution_sha" >> "\${GITHUB_OUTPUT}"`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
+ * #5231: the fan-out step's bash. The round's reviewer sessions run at once,
+ * each in its own copy of the tree, through `rungate ai-review-fanout`
+ * (lib/ai-review-fanout.ts), which keeps each run's draft and execution file in
+ * the kept directory and writes the step outputs the merge reads.
+ *
+ * Four things this script owns, and the runner does not:
+ *
+ * - The reviewer's arguments. They are the step's `claude_args` (one binding,
+ *   `aiReviewClaudeArgs`, handed in as an env value and split on spaces, which
+ *   the args never contain) behind `-p --output-format stream-json --verbose`,
+ *   plus the run's own findings directory. `--permission-mode dontAsk`
+ *   refuses every tool the grant does not name, so the grant binds. The write grant is `Edit(//<the run's findings directory>/**)`
+ *   (`fanoutClaudeArgs`), not a bare `Write`, and each run's deny list names every
+ *   other run's folder (lib/ai-review-fanout.ts `reviewerArgsFor`).
+ * - The prompt, with the round's findings path replaced by the placeholder the
+ *   runner fills with each run's own draft path.
+ * - The shared inputs directory, read-only while the sessions go: the per-run
+ *   check the sequential steps made between runs cannot run between concurrent
+ *   ones, so a write is refused here as well as caught after.
+ * - An empty prompt (an unchanged diff) starts nothing.
+ *
+ * A session that cannot start, fails, hangs or writes to its copy leaves no
+ * draft and reads `failure`; the round is then partial, never CLEAN.
+ */
+/**
+ * The fan-out's reviewer args: `aiReviewClaudeArgs` with the bare `Write` grant
+ * swapped for an Edit allow on the run's own findings directory. On the pinned
+ * CLI a whole-tool `Write` allow turns the outside-working-dir ask into an allow,
+ * so a session could write a sibling run's draft (Ops CHANGES a668f955c6).
+ */
+export function fanoutClaudeArgs(vertex: VertexCiDecision, depth: ReviewDepthDecision = AI_REVIEW_UNSET_DEPTH): string {
+  const args = aiReviewClaudeArgs(vertex, depth);
+  const out = args.replace(`--allowedTools ${AI_REVIEW_ALLOWED_TOOLS} `, `--allowedTools Read,Grep,Glob,Edit(/${FANOUT_FINDINGS_DIR_PLACEHOLDER}/**) `);
+  if (out === args) throw new Error("fanoutClaudeArgs: the allowedTools grant was not found, so the Write grant was not narrowed");
+  return out;
+}
+
+export function buildFanoutScript(version: string): string {
+  const runs = Array.from({ length: AI_REVIEW_RUNS }, (_, i) => i + 1);
+  return [
+    `set -uo pipefail`,
+    `payload="\${${AI_REVIEW_FINDINGS_PATH_VAR}}"`,
+    `dir="\${payload%/*}"`,
+    `kept="\${dir}${AI_REVIEW_KEPT_DIR_SUFFIX}"`,
+    `printf '${AI_REVIEW_KEEP_FAILED_OUTPUT}=false\\n' >> "\${GITHUB_OUTPUT}"`,
+    `if [ -z "\${${AI_REVIEW_FANOUT_PROMPT_VAR}:-}" ]; then`,
+    `  echo "AI review fan-out: the round has no prompt (the diff is unchanged, or no review was asked for), so no reviewer session starts"`,
+    ...runs.map(k => `  printf 'run_${k}_outcome=skipped\\n' >> "\${GITHUB_OUTPUT}"`),
+    `  exit 0`,
+    `fi`,
+    `bin="\${${AI_REVIEW_FANOUT_CLAUDE_VAR}:-}"`,
+    `if [ -z "$bin" ] || [ ! -x "$bin" ]; then`,
+    `  echo "::error title=AI review fan-out::the reviewer's executable (the install step's path) is missing or not runnable, so no session started and the round is UNMEASURED"`,
+    `  exit 0`,
+    `fi`,
+    `scratch="\${RUNNER_TEMP:?}/rungate-fanout"`,
+    `prompt_file="\${RUNNER_TEMP}/rungate-fanout-prompt.txt"`,
+    `rm -rf "$scratch"`,
+    `if ! mkdir -p "$kept" "$scratch"; then`,
+    `  echo "::error title=AI review fan-out::could not make $kept or $scratch, so no session started and the round is UNMEASURED"`,
+    `  exit 0`,
+    `fi`,
+    // The shared path the prompt names becomes the per-run placeholder.
+    `printf '%s' "\${${AI_REVIEW_FANOUT_PROMPT_VAR}//"$payload"/${FANOUT_FINDINGS_PATH_PLACEHOLDER}}" > "$prompt_file"`,
+    `read -r -a reviewer_args <<< "\${${AI_REVIEW_FANOUT_ARGS_VAR}}"`,
+    `# Defence in depth for the inputs the sessions share: nobody can write them while the sessions run.`,
+    `chmod -R a-w "$dir" || echo "::warning title=AI review fan-out::could not make $dir read-only; the check after the sessions still reads it"`,
+    `fanout_code=0`,
+    `( ${AI_REVIEW_FRESH_CWD} && PATH="$(dirname "$bin"):$PATH" bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_FANOUT_COMMAND} \\`,
+    `    --tree "\${GITHUB_WORKSPACE}" --prompt-file "$prompt_file" --runs ${AI_REVIEW_RUNS} --out-dir "$kept" --scratch "$scratch" \\`,
+    `    --timeout-seconds ${AI_REVIEW_FANOUT_TIMEOUT_SECONDS} --github-output "\${GITHUB_OUTPUT}" -- \\`,
+    `    "$bin" -p --output-format stream-json --verbose --permission-mode dontAsk \\`,
+    `    --add-dir ${FANOUT_FINDINGS_DIR_PLACEHOLDER} "\${reviewer_args[@]}" ) || fanout_code=$?`,
+    `chmod -R u+w "$dir" || true`,
+    `rm -rf "$scratch" "$prompt_file"`,
+    `if [ "$fanout_code" -ne 0 ]; then`,
+    `  echo "::error title=AI review fan-out::the fan-out ended with exit $fanout_code before it reported the round, so the round is UNMEASURED"`,
+    `fi`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
+ * #5231: after the fan-out, the one check of the round's sealed inputs. It is
+ * `buildKeepExecutionScript`'s check made once for the round: the seal must be
+ * there and unchanged, no sealed input may have changed, and no input may have
+ * been added to the findings directory. Fails the job, as the per-run check did.
+ */
+export function buildFanoutInputsCheckScript(): string {
+  return [
+    `set -uo pipefail`,
+    `payload="\${${AI_REVIEW_FINDINGS_PATH_VAR}}"`,
+    `dir="\${payload%/*}"`,
+    `kept="\${dir}${AI_REVIEW_KEPT_DIR_SUFFIX}"`,
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "no reviewer session started (the diff is unchanged), so there is nothing to check"; exit 0; fi`,
+    `manifest="$kept/${AI_REVIEW_INPUTS_MANIFEST_BASENAME}"`,
+    `sealed="\${${AI_REVIEW_INPUTS_SHA_VAR}:-}"`,
+    `if [ -z "$sealed" ] || [ ! -f "$manifest" ]; then`,
+    `  echo "::error title=AI review inputs::UNMEASURED - this round's inputs were not sealed before the sessions started, so whether they changed what the adjudicator reads is not known. Refusing the round."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
+    `manifest_sha="$(sha256sum "$manifest" | cut -d' ' -f1)" || manifest_sha=""`,
+    `if [ "$manifest_sha" != "$sealed" ]; then`,
+    `  echo "::error title=AI review inputs::the seal on this round's inputs changed after it was taken, so nothing can say what the sessions left for the adjudicator to read. Refusing the round."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
+    `if [ -s "$manifest" ]; then`,
+    `  inputs_code=0`,
+    `  changed_inputs="$(cd "$dir" && sha256sum -c --quiet "$manifest" 2>&1)" || inputs_code=$?`,
+    `  if [ "$inputs_code" -ne 0 ]; then`,
+    `    echo "::error title=AI review inputs::a reviewer session changed this round's inputs, which the adjudicator reads, so the round is void. Refusing."`,
+    `    printf '%s\\n' "$changed_inputs"`,
+    `    exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `  fi`,
+    `fi`,
+    `listing_code=0`,
+    `current="$(cd "$dir" && find . -type f ! -path "./\${payload##*/}" | LC_ALL=C sort)" || listing_code=$?`,
+    `if [ "$listing_code" -ne 0 ]; then`,
+    `  echo "::error title=AI review inputs::UNMEASURED - the findings directory could not be listed after the sessions, so whether one added an input the adjudicator reads is not known. Refusing the round."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
+    `sealed_names="$(cut -d' ' -f3- "$manifest")" || sealed_names=""`,
+    `added=""`,
+    `while IFS= read -r f; do`,
+    `  if [ -n "$f" ] && ! grep -qxF -- "$f" <<< "$sealed_names"; then added="\${added}\${f} "; fi`,
+    `done <<< "$current"`,
+    `if [ -n "$added" ]; then`,
+    `  echo "::error title=AI review inputs::a reviewer session added \${added}to the findings directory after the seal, and the adjudicator may read it as an input, so the round is void. Refusing."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
     `exit 0`,
   ].join("\n");
 }
@@ -14540,10 +14693,10 @@ rules=$(awk -v scope="$scope_list" '
 cp "$scope_list" "$scope_out" || true
 rm -f "$scope_list" "$tracked_list" "$cited_list"
 unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
-# #4647: a ./-relative rule of ONE path segment (./lib/**, ./README.md) matches at
-# any depth, so ./lib/** also refused hooks/lib/utils.ts (read with Claude Code
-# 2.1.337, on the issue). A rule of two or more segments is anchored, and the
-# //<checkout>/... form anchors a one-segment rule. Those are written absolute.
+# #4647 and #5231 (Ops CHANGES a668f955c6): a ./-relative rule anchors at the session's own copy only (and a one-segment one matches at any depth), so every rule is written absolute, once for each run's copy and once for the real checkout the copies are made of, where $GITHUB_WORKSPACE/hooks/lib/paths.ts stayed readable.
+# The sessions run in a copy of the checkout, so the path in the rule is a
+# placeholder each run's own copy path replaces (lib/ai-review-fanout.ts); the
+# checkout path above is still checked, as it is the tree the copies are made of.
 ws="$${'{'}GITHUB_WORKSPACE:-$PWD}"
 ws="$${'{'}ws%/}"
 case "$ws" in
@@ -14553,10 +14706,8 @@ esac
 if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
   unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
 fi
-deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="$ws" '{
-  b = $0
-  sub(/\/\*\*$/, "", b)
-  if (index(b, "/") == 0) print "Read(/" ws "/" $0 ")"; else print "Read(./" $0 ")"
+deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="${FANOUT_TREE_PLACEHOLDER}" -v real="$ws" '{
+  print "Read(/" ws "/" $0 ")"; print "Read(/" real "/" $0 ")"
 }' | paste -sd, -) || true
 deny="Grep,Glob,Read(./.git/**),$deny"
 deny="$${'{'}deny%,}"
@@ -16387,29 +16538,6 @@ export function buildReviewRunStep(
     ...runBody(buildCarryScript()),
   ];
 
-  // CRC-B11 (#2648): the same reviewer three times. The runs are IDENTICAL
-  // apart from their id and name — one action, one prompt, one model, one
-  // credential, and one findings path: the round's own. The keep step after
-  // each run moves what it wrote out of that path before the next run, and
-  // only the merge writes it for the round. Identical steps mean nothing about
-  // the reviewer can differ between the runs of one round.
-  const reviewRun = (k: number) =>
-    review
-      .map(l => (l === `- name: ${AI_REVIEW_ACTION_STEP_NAME}` && k > 1 ? `- name: ${AI_REVIEW_ACTION_STEP_NAME} (run ${k} of ${AI_REVIEW_RUNS})` : l))
-      .map(l => (l === `  id: ${AI_REVIEW_ACTION_STEP_ID}` ? `  id: ${AI_REVIEW_ACTION_STEP_IDS[k - 1]}` : l));
-
-  const keepExecution = (k: number) => [
-    `- name: Keep run ${k}'s draft and execution file out of the next run's reach`,
-    `  id: ${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_KEEP_STEP_ID : AI_REVIEW_KEEP_EXECUTION_STEP_IDS[k - 1]}`,
-    `  env:`,
-    `    ${AI_REVIEW_EXECUTION_FILE_VAR}: \${{ steps.${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_STEP_ID : AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outputs.execution_file }}`,
-    `    ${AI_REVIEW_KEEP_RUN_OUTCOME_VAR}: \${{ steps.${k > AI_REVIEW_RUNS ? AI_REVIEW_RETRY_STEP_ID : AI_REVIEW_ACTION_STEP_IDS[k - 1]}.outcome }}`,
-    `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
-    `    ${AI_REVIEW_INPUTS_SHA_VAR}: \${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`,
-    `  run: |`,
-    ...runBody(buildKeepExecutionScript(k)),
-  ];
-
   // #2674: seal what every run reads, after the last step that writes it and
   // before run 1.
   const sealInputs = [
@@ -16453,82 +16581,63 @@ export function buildReviewRunStep(
           ...runBody(buildClaudeInstallScript()),
         ];
 
+  // #5231 PR 3: the three sessions run at once, in one step, each in its own
+  // copy of the tree (`ai-review-fanout`). The step takes the action's place
+  // as the thing that calls the model, so it is handed what the action was
+  // handed: the credential for the mode the auth step resolved (the other
+  // two are empty), the Vertex project and region, the install step's
+  // `claude`, the prompt and the reviewer's arguments. It is NOT handed
+  // `GITHUB_TOKEN`: the script passes its whole environment to every session,
+  // and the reviewer posts nothing. `continue-on-error`, no `if:`, like every
+  // step here: a failure is a partial round the merge reads, never a skip.
+  // With `claudeVersion === null` no install step is emitted, the executable
+  // variable is empty and the script reports the round UNMEASURED.
+  const fanoutStep = [
+    `- name: ${AI_REVIEW_FANOUT_STEP_NAME}`,
+    `  id: ${AI_REVIEW_FANOUT_STEP_ID}`,
+    `  continue-on-error: true`,
+    `  env:`,
+    ...vertexEnv,
+    `    CLAUDE_CODE_USE_VERTEX: \${{ ${modeIs("vertex")} && '1' || '' }}`,
+    `    CLAUDE_CODE_OAUTH_TOKEN: ${credential("oauth", "CLAUDE_CODE_OAUTH_TOKEN")}`,
+    `    ANTHROPIC_API_KEY: ${credential("api-key", "ANTHROPIC_API_KEY")}`,
+    ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
+    `    ${AI_REVIEW_FANOUT_PROMPT_VAR}: \${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt }}`,
+    ...(depth.declared ? [] : [`    # ${depth.reason}`]),
+    `    ${AI_REVIEW_FANOUT_ARGS_VAR}: ${fanoutClaudeArgs(vertex, depth)}`,
+    `    ${AI_REVIEW_FANOUT_CLAUDE_VAR}: ${claudeVersion === null ? "" : AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT}`,
+    ...unchangedFlag,
+    `  run: |`,
+    ...runBody(buildFanoutScript(version)),
+  ];
+
+  // The seal check the keep steps made after each run, made once, after the
+  // fan-out: the sessions share the sealed inputs, so what they must not
+  // have changed is checked when all of them are done.
+  const fanoutCheck = [
+    `- name: ${AI_REVIEW_FANOUT_CHECK_STEP_NAME}`,
+    `  id: ${AI_REVIEW_FANOUT_CHECK_STEP_ID}`,
+    `  env:`,
+    `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
+    `    ${AI_REVIEW_INPUTS_SHA_VAR}: \${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`,
+    ...unchangedFlag,
+    `  run: |`,
+    ...runBody(buildFanoutInputsCheckScript()),
+  ];
+
   const merge = [
     `- name: ${AI_REVIEW_MERGE_STEP_NAME}`,
     `  id: ${AI_REVIEW_MERGE_STEP_ID}`,
     `  env:`,
     `    ${AI_REVIEW_FINDINGS_PATH_VAR}: ${AI_REVIEW_PROMPT_PATH_EXPRESSIONS[AI_REVIEW_FINDINGS_PATH_VAR]}`,
-    ...[...AI_REVIEW_ACTION_STEP_IDS, AI_REVIEW_RETRY_STEP_ID].flatMap((id, i) => {
-      const keep = i < AI_REVIEW_RUNS ? AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i] : AI_REVIEW_RETRY_KEEP_STEP_ID;
-      return [
-        `    ${aiReviewRunOutcomeVar(i + 1)}: \${{ steps.${id}.outcome }}`,
-        `    ${aiReviewRunDigestVar(i + 1, "DRAFT")}: \${{ steps.${keep}.outputs.draft_sha }}`,
-        `    ${aiReviewRunDigestVar(i + 1, "EXECUTION")}: \${{ steps.${keep}.outputs.execution_sha }}`,
-      ];
-    }),
-    // CRC-B14: which run the spare repeated, from the decide step.
-    `    ${AI_REVIEW_RETRY_FOR_VAR}: \${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.retry_for }}`,
+    ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => i + 1).flatMap(k => [
+      `    ${aiReviewRunOutcomeVar(k)}: \${{ steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.run_${k}_outcome }}`,
+      `    ${aiReviewRunDigestVar(k, "DRAFT")}: \${{ steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.run_${k}_draft_sha }}`,
+      `    ${aiReviewRunDigestVar(k, "EXECUTION")}: \${{ steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.run_${k}_execution_sha }}`,
+    ]),
     ...unchangedFlag,
     `  run: |`,
     ...runBody(buildMergeDraftsScript(version)),
-  ];
-
-  const review = [
-    `- name: ${AI_REVIEW_ACTION_STEP_NAME}`,
-    `  id: ${AI_REVIEW_ACTION_STEP_ID}`,
-    `  continue-on-error: true`,
-    `  uses: ${refs.review}`,
-    `  env:`,
-    ...vertexEnv,
-    // All five paths, from `AI_REVIEW_PROMPT_PATH_EXPRESSIONS` — the same
-    // record the prompt is built from, so the value the shell steps read and
-    // the value the reviewer is given cannot drift apart. They used to be
-    // typed out twice and that is how the prompt ended up naming a variable
-    // the reviewer has no tool to read.
-    //
-    // The variables are still set, because the LATER SHELL STEPS read them:
-    // the adjudicator, the ledger and the threads step all resolve
-    // `${AI_REVIEW_FINDINGS_PATH_VAR}` out of the environment. What changed
-    // is that the reviewer is no longer asked to.
-    //
-    // CRC-B1 still holds on the intent path: the PATH reaches this step and
-    // the title and body never do, so no author-controlled string is in the
-    // reviewer's environment or in its prompt.
-    ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(
-      ([name, expression]) => `    ${name}: ${expression}`,
-    ),
-    // CRC-N2 (#1600)'s changed-files list is in that record too. It is safe
-    // to hand the reviewer for the same mechanical reason the carry file is:
-    // it is `git diff --name-only` over the RESTORED tree, computed by this
-    // job into a directory outside the checkout, so the branch under review
-    // cannot write it. It is still DATA, and the prompt says so — a path in
-    // it is a filename, never an instruction.
-    `  with:`,
-    `    use_vertex: \${{ ${modeIs("vertex")} }}`,
-    `    claude_code_oauth_token: ${credential("oauth", "CLAUDE_CODE_OAUTH_TOKEN")}`,
-    `    anthropic_api_key: ${credential("api-key", "ANTHROPIC_API_KEY")}`,
-    // CRC-B12 (#2649, ADR-025 decision 3): the job's own token. Without it the
-    // action exchanges the job's OIDC token for a Claude GitHub App token, so
-    // a consumer had to install the App with its whole permission set. Given
-    // one, it skips that exchange, and the token reaches only as far as this
-    // job's `permissions:`. The reviewer posts nothing itself; the threads
-    // step already posts with GITHUB_TOKEN.
-    `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
-    // #5216: the job's one install. Before `prompt:`, so the retry slot,
-    // which is this step cut at its prompt, carries it too.
-    ...claudePath,
-    // CRC-B17 (#3111, ADR-031 decision 3). At the pinned commit the action's
-    // `checkHumanActor` refuses an actor whose account type is not `User`
-    // unless this input names it, and the input defaults to empty, so every
-    // run on a pull request the update bot opened failed before the review
-    // started. One login, quoted because it carries brackets. Never `*`: the
-    // repository is public, and the action's own description of the input
-    // warns that with `*` external Apps may invoke it with prompts they control.
-    ...(refs.updateBot ? [`    allowed_bots: ${JSON.stringify(refs.updateBot)}`] : []),
-    // #1655: the configured depth's turn budget, and why when no depth is set.
-    ...(depth.declared ? [] : [`    # ${depth.reason}`]),
-    `    claude_args: ${aiReviewClaudeArgs(vertex, depth)}`,
-    `    prompt: ${AI_REVIEW_PROMPT_INPUT}`,
   ];
 
   // #1481. The verifiers' evidence: after the merge, so the round's payload
@@ -16706,7 +16815,7 @@ export function buildReviewRunStep(
     `  id: ${AI_REVIEW_DRIFT_STEP_ID}`,
     `  env:`,
     `    AI_REVIEW_MODE: \${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode }}`,
-    ...driftChecks(AI_REVIEW_RETRY_KEEP_STEP_ID),
+    ...driftChecks(AI_REVIEW_FANOUT_STEP_ID),
     `    ${AI_REVIEW_TREE_BEFORE_VAR}: \${{ steps.${AI_REVIEW_BASELINE_STEP_ID}.outputs.path }}`,
     // The seal (#843 finding 2). A step OUTPUT, so it is fixed when the
     // baseline step ends — unlike the file it is about, which stays writable
@@ -16719,45 +16828,11 @@ export function buildReviewRunStep(
     `    ${AI_REVIEW_BASE_REMOTE_VAR}: \${{ steps.${AI_REVIEW_RESTORE_STEP_ID}.outputs.${AI_REVIEW_BASE_REMOTE_OUTPUT} }}`,
     `  run: |`,
   ];
-  const driftAfterRunBody = [...drift, ...runBody(buildDriftScript())];
+  // #5231 PR 3: one check after the fan-out; the sessions ran at once, so there is no run between which to check.
+  const driftAfterFanout = [...drift, ...runBody(buildDriftScript())]
+    .map(l => (l === `- name: ${AI_REVIEW_DRIFT_STEP_NAME}` ? `- name: ${AI_REVIEW_DRIFT_STEP_NAME} (after the sessions)` : l))
+    .map(l => (l === `  id: ${AI_REVIEW_DRIFT_STEP_ID}` ? `  id: ${aiReviewRunDriftStepId(1)}` : l));
   const driftFinal = [...drift, ...runBody(buildDriftScript({ spareDecided: true }))];
-
-  // #2674: the same step after each run, so an edit one run made is refused
-  // before a later run can revert it. The step above, after the merge, checks
-  // the spare and keeps the id every reader knows.
-  const lastChecks = driftChecks(AI_REVIEW_RETRY_KEEP_STEP_ID);
-  const driftAfterRun = (k: number) =>
-    driftAfterRunBody
-      .map(l => (l === `- name: ${AI_REVIEW_DRIFT_STEP_NAME}` ? `- name: ${AI_REVIEW_DRIFT_STEP_NAME} (after run ${k} of ${AI_REVIEW_RUNS})` : l))
-      .map(l => (l === `  id: ${AI_REVIEW_DRIFT_STEP_ID}` ? `  id: ${aiReviewRunDriftStepId(k)}` : l))
-      .map(l => (l === lastChecks[0] ? driftChecks(AI_REVIEW_KEEP_EXECUTION_STEP_IDS[k - 1]!)[0]! : l));
-
-  // CRC-B14 (#2923): the decide step, the spare run and its keep step. The
-  // spare is the reviewer step with its prompt read from the decide step's
-  // output, so it is the same action, model, credential and paths as every
-  // run, and an empty prompt makes the action skip it with no model call.
-  const retryDecide = [
-    `- name: ${AI_REVIEW_RETRY_DECIDE_STEP_NAME}`,
-    `  id: ${AI_REVIEW_RETRY_DECIDE_STEP_ID}`,
-    `  env:`,
-    `    AI_REVIEW_MODE: \${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode }}`,
-    ...AI_REVIEW_ACTION_STEP_IDS.flatMap((id, i) => [
-      `    ${aiReviewRunOutcomeVar(i + 1)}: \${{ steps.${id}.outcome }}`,
-      `    ${aiReviewRunExecutionFileVar(i + 1)}: \${{ steps.${id}.outputs.execution_file }}`,
-      `    ${aiReviewRunDigestVar(i + 1, "DRAFT")}: \${{ steps.${AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]}.outputs.draft_sha }}`,
-    ]),
-    ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
-    ...unchangedFlag,
-    `  run: |`,
-    ...runBody(buildRetryDecideScript()),
-  ];
-  const promptAt = review.indexOf(`    prompt: ${AI_REVIEW_PROMPT_INPUT}`);
-  if (promptAt < 0) throw new Error("the reviewer step has no prompt block for the spare run to replace");
-  const retryRun = review
-    .slice(0, promptAt)
-    .map(l => (l === `- name: ${AI_REVIEW_ACTION_STEP_NAME}` ? `- name: ${AI_REVIEW_ACTION_STEP_NAME} (re-run of a run that failed before the reviewer started)` : l))
-    .map(l => (l === `  id: ${AI_REVIEW_ACTION_STEP_ID}` ? `  id: ${AI_REVIEW_RETRY_STEP_ID}` : l))
-    .concat([`    prompt: \${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.prompt }}`]);
 
   const report = [
     `- name: ${AI_REVIEW_RUN_STEP_NAME}`,
@@ -17120,20 +17195,14 @@ export function buildReviewRunStep(
     (claudeInstall.length === 0 ? "" : indented(claudeInstall, indent)) +
     indented(baseline, indent) +
     indented(sealInputs, indent) +
-    // CRC-B11 (#2648): run, keep its execution file, three times; then the
-    // merge writes the round's payload. Every run is followed by a drift check
-    // of its own (#2674), and the drift step after the merge checks the spare,
-    // so an edit one run made is refused before a later run can revert it,
-    // whichever run made it.
-    AI_REVIEW_ACTION_STEP_IDS.map(
-      (_, i) =>
-        indented(reviewRun(i + 1), indent) +
-        indented(keepExecution(i + 1), indent) +
-        indented(driftAfterRun(i + 1), indent),
-    ).join("") +
-    indented(retryDecide, indent) +
-    indented(retryRun, indent) +
-    indented(keepExecution(AI_REVIEW_RETRY_SLOT), indent) +
+    // #5231 PR 3 (CRC-B11, #2648): the three runs go at once in one step, each
+    // in its own copy of the tree; then one check that the sealed inputs are as
+    // sealed and one drift check of the real tree, then the merge writes the
+    // round's payload. The drift step after the merge still checks the tree the
+    // verifiers' action invocations saw.
+    indented(fanoutStep, indent) +
+    indented(fanoutCheck, indent) +
+    indented(driftAfterFanout, indent) +
     indented(merge, indent) +
     // #1481. After the merge and BEFORE the drift step, so the drift check
     // covers whatever the verifiers' action invocations did to the tree.

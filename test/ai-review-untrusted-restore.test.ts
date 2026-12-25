@@ -123,17 +123,12 @@ import {
   AI_REVIEW_EVENT_VAR,
   AI_REVIEW_PULL_REQUEST_EVENT,
   AI_REVIEW_CHANGED_FILES_TITLE,
-  AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_DRIFT_FAILED_FIRST_VAR,
-  AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_KEEP_FAILED_OUTPUT,
-  AI_REVIEW_KEEP_RUN_OUTCOME_VAR,
   AI_REVIEW_REQUIRE_VAR,
-  AI_REVIEW_RETRY_KEEP_STEP_ID,
   AI_REVIEW_DRIFT_STEP_ID,
   AI_REVIEW_JOB,
-  AI_REVIEW_RUNS,
-  AI_REVIEW_RETRY_SLOT,
   AI_REVIEW_RETRY_STEP_ID,
   aiReviewRunDriftStepId,
   AI_REVIEW_RESTORE_STEP_ID,
@@ -804,13 +799,12 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     expect(drift.stderr).toContain("it would review a tree nobody sealed");
   });
 
-  test("#3448: only the checks before the spare's decision say the spare is not run; the one after the spare does not", () => {
+  test("#3448: only the check before the spare's decision says the spare is not run; the one after the spare does not", () => {
     for (const [label, yaml] of [["generated", generatedJob()], ["committed", COMMITTED]] as const) {
       const steps = (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps as any[];
       const body = (id: string) => String(steps.find(s => s?.id === id)?.run ?? "");
-      for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
-        expect(body(aiReviewRunDriftStepId(k)), `${label} after run ${k}`).toContain("so the spare run (CRC-B14) is not run");
-      }
+      // #5231 PR 3: the sessions run at once, so one check follows the fan-out (it keeps run 1's id).
+      expect(body(aiReviewRunDriftStepId(1)), `${label} after the sessions`).toContain("so the spare run (CRC-B14) is not run");
       const last = body(AI_REVIEW_DRIFT_STEP_ID);
       expect(last, `${label}: the step that checks the spare`).toContain("the check after the spare run");
       expect(last, `${label}: the step that checks the spare claims the spare was skipped`).not.toContain("is not run");
@@ -857,24 +851,20 @@ describe("#2950: a run that failed and left no execution file is UNMEASURED, nev
     expect(drift.code, drift.stderr).toBe(0);
   });
 
-  test("each drift step is told the verdict of its run's keep step, and never the run's own outcome", () => {
+  test("each drift step is told the verdict of the fan-out step's failed_first output, and never the step's own outcome", () => {
     for (const [label, yaml] of [["generated", generatedJob()], ["committed", COMMITTED]] as const) {
       const steps = (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps as any[];
-      const checks = [
-        ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => [aiReviewRunDriftStepId(i + 1), AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i]!, AI_REVIEW_ACTION_STEP_IDS[i]!] as const),
-        // CRC-B14: the step after the merge checks the spare.
-        [AI_REVIEW_DRIFT_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, AI_REVIEW_RETRY_STEP_ID] as const,
-      ];
-      expect(checks.length, `${label}: one drift step per run`).toBe(AI_REVIEW_RETRY_SLOT);
-      for (const [drift, keep, run] of checks) {
+      // #5231 PR 3: no keep steps and no per-run action steps; the fan-out step is the one reader of the sessions' outcomes.
+      const checks = [aiReviewRunDriftStepId(1), AI_REVIEW_DRIFT_STEP_ID];
+      expect(new Set(checks).size, `${label}: two distinct drift steps`).toBe(2);
+      for (const drift of checks) {
         const env = steps.find(s => s?.id === drift)?.env ?? {};
-        expect(env[AI_REVIEW_DRIFT_FAILED_FIRST_VAR], `${label} ${drift}`).toBe(`\${{ steps.${keep}.outputs.${AI_REVIEW_KEEP_FAILED_OUTPUT} }}`);
+        expect(env[AI_REVIEW_DRIFT_FAILED_FIRST_VAR], `${label} ${drift}`).toBe(`\${{ steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.${AI_REVIEW_KEEP_FAILED_OUTPUT} }}`);
         expect(env[AI_REVIEW_REQUIRE_VAR], `${label} ${drift}: the switch no longer reaches the drift step`).toBeUndefined();
-        expect(JSON.stringify(env), `${label} ${drift} reads ${run} directly`).not.toContain(`steps.${run}.`);
-        // The keep step is the one reader of the run's outcome.
-        const keepEnv = steps.find(s => s?.id === keep)?.env ?? {};
-        expect(keepEnv[AI_REVIEW_KEEP_RUN_OUTCOME_VAR], `${label} ${keep}`).toBe(`\${{ steps.${run}.outcome }}`);
+        expect(JSON.stringify(env), `${label} ${drift} reads the fan-out step's outcome directly`).not.toContain(`steps.${AI_REVIEW_FANOUT_STEP_ID}.outcome`);
       }
+      expect(steps.filter(s => s?.id === AI_REVIEW_FANOUT_STEP_ID), `${label}: one fan-out step`).toHaveLength(1);
+      expect(steps.filter(s => s?.id === AI_REVIEW_RETRY_STEP_ID), `${label}: the spare step is gone`).toHaveLength(0);
     }
   });
 });

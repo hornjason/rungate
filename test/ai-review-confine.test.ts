@@ -21,12 +21,15 @@ import {
   AI_REVIEW_SCOPE_FILES_BASENAME,
   AI_REVIEW_CONFINE_DENY_OUTPUT,
   AI_REVIEW_CONFINE_STEP_ID,
+  AI_REVIEW_FANOUT_ARGS_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_INTENT_BASENAME,
   AI_REVIEW_INTENT_PATH_VAR,
   AI_REVIEW_INTENT_UNMEASURED,
   aiReviewClaudeArgs,
   buildConfineScript,
   confineLines,
+  FANOUT_TREE_PLACEHOLDER,
 } from "../lib/scaffold/ai-review-step";
 
 const NO_VERTEX = { config: null } as never;
@@ -40,6 +43,8 @@ interface Run {
   deny: string;
   /** The list as written: a top-level rule is `Read(//<checkout>/…)`, never `Read(./…)` (#4647). `deny` reads it back as `./` so the rows below stay about WHICH paths are refused. */
   rawDeny: string;
+  /** The list exactly as the step prints it, with the tree placeholder unreplaced. */
+  written: string;
   repo: string;
   stderr: string;
   stdout: string;
@@ -100,10 +105,13 @@ function runConfine(opts: {
     const r = Bun.spawnSync(["bash", "-e", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
     const o = readFileSync(out, "utf8");
     const m = o.match(new RegExp(`^${AI_REVIEW_CONFINE_DENY_OUTPUT}=(.*)$`, "m"));
-    const rawDeny = m ? m[1] : "<<no output>>";
+    const written = m ? m[1] : "<<no output>>";
+    // The fan-out replaces the placeholder with each run's own copy of the tree; here the copy is the repo itself.
+    const rawDeny = written.split(FANOUT_TREE_PLACEHOLDER).join(repo);
     return {
       deny: rawDeny.split(`Read(//${repo.slice(1)}/`).join("Read(./"),
       rawDeny,
+      written,
       repo,
       stderr: r.stderr.toString(),
       stdout: r.stdout.toString(),
@@ -319,7 +327,14 @@ describe("CRC-N2 confine step: wiring", () => {
     expect(at, "the committed workflow has no confine step").toBeGreaterThan(-1);
     expect(at).toBeGreaterThan(ids.indexOf("ai-review-carry"));
     expect(at).toBeGreaterThan(ids.indexOf("ai-review-changed-files"));
-    expect(at).toBeLessThan(ids.indexOf("ai-review-action"));
+    const fanout = ids.indexOf(AI_REVIEW_FANOUT_STEP_ID);
+    expect(fanout, "the committed workflow has no fan-out step").toBeGreaterThan(-1);
+    expect(at).toBeLessThan(fanout);
+    // The deny list reaches the sessions through the fan-out step's own args, not an action input.
+    const step = (doc.jobs["ai-review"].steps as any[])[fanout];
+    expect(String(step.env[AI_REVIEW_FANOUT_ARGS_VAR])).toContain(
+      `steps.${AI_REVIEW_CONFINE_STEP_ID}.outputs.${AI_REVIEW_CONFINE_DENY_OUTPUT}`,
+    );
   });
 
   test("the step reads the carry file and the changed-file list, and runs through bash with the script body", () => {
@@ -392,17 +407,24 @@ describe("#4647: a scope file is never refused by a rule that matches at any dep
     }
   });
 
-  test("a rule of one path segment is written as an absolute path and none is `./`-relative", () => {
+  test("every rule is written as an absolute path and none is `./`-relative", () => {
     const r = runConfine({ scope: "diff", changed, files });
     const d = rules(r.rawDeny);
     const abs = `Read(/${r.repo}`;
     expect(d).toContain(`${abs}/lib/**)`);
     expect(d).toContain(`${abs}/README.md)`);
     expect(d).toContain("Read(./other/**)".replace("./", `/${r.repo}/`));
-    expect(d).toContain("Read(./hooks/lib/paths.ts)");
+    expect(d, "a two-segment rule is absolute for the checkout too (Ops CHANGES a668f955c6)").toContain(`${abs}/hooks/lib/paths.ts)`);
+    expect(d.filter(x => x.startsWith("Read(./"))).toEqual(["Read(./.git/**)"]);
     const oneSegment = d.filter(x => x.startsWith("Read(./") && !x.slice(7, -1).replace(/\/\*\*$/, "").includes("/"));
     // `.git/**` is the one `./` one-segment rule: no tracked file sits under a nested .git
     expect(oneSegment).toEqual(["Read(./.git/**)"]);
+  });
+
+  test("the step writes the tree as a placeholder the fan-out replaces per run, and ALSO the checkout path, so the real tree an absolute Read reaches is refused too", () => {
+    const r = runConfine({ scope: "diff", changed, files });
+    expect(r.written).toContain(`Read(/${FANOUT_TREE_PLACEHOLDER}/lib/**)`);
+    expect(r.written, "an absolute Read of the real checkout is refused as well as the copy").toContain(`Read(/${r.repo}/lib/**)`);
   });
 
   test("a checkout path a rule cannot spell leaves the round unconfined, said aloud", () => {
