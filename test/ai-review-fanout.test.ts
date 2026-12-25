@@ -215,6 +215,36 @@ describe("ai-review-fanout", () => {
     expect(existsSync(draftPath(c, 2))).toBe(false);
   });
 
+  test("a draft or tree file an earlier call left in the scratch dir never stands in for this run's", async () => {
+    const c = fresh();
+    const stale = join(c.dir, "scratch", "run-2", "findings");
+    mkdirSync(stale, { recursive: true });
+    writeFileSync(join(stale, "ai-review-findings.json"), '{"verdict":"PASS","findings":[],"review_summary":"stale"}');
+    mkdirSync(join(c.dir, "scratch", "run-2", "tree"), { recursive: true });
+    writeFileSync(join(c.dir, "scratch", "run-2", "tree", "leftover.txt"), "x");
+    const s = await run(c, { FAKE_RUN_2: "nodraft" });
+    expect(s.runs[1].outcome).toBe("no-draft");
+    expect(existsSync(draftPath(c, 2))).toBe(false);
+    expect(existsSync(join(c.dir, "scratch", "run-2", "tree", "leftover.txt"))).toBe(false);
+  });
+
+  test("a reviewer that cannot start is a failed run, not a thrown call; the others are still heard", async () => {
+    const c = fresh();
+    const s = await runFanout({
+      tree: c.tree,
+      prompt: "p",
+      runs: 3,
+      reviewer: { command: join(c.dir, "no-such-reviewer"), args: [] },
+      outDir: c.out,
+      timeoutMs: 5_000,
+      scratchDir: join(c.dir, "scratch"),
+      env: { PATH: join(root, "tools") },
+    });
+    expect(s.heard).toBe(0);
+    expect(s.runs.map(r => r.outcome)).toEqual(["failed", "failed", "failed"]);
+    expect(existsSync(draftPath(c, 1))).toBe(false);
+  });
+
   test("the script refuses a call it cannot read with the one exit constant, and runs a good call", async () => {
     expect(FANOUT_REFUSED_EXIT).toBe(2);
     const quiet = console.log;

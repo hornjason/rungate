@@ -30,7 +30,7 @@
  * (the Edit deny, the confine suffix): `reviewer.args` is taken as given.
  */
 
-import { spawn } from "node:child_process";
+import { type ChildProcess, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
   closeSync,
@@ -187,12 +187,25 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
       }
       resolve(r);
     };
-    const child = spawn(resolveCommand(o.reviewer.command, env), [...o.reviewer.args], {
-      cwd: p.tree,
-      env,
-      detached: true, // its own process group, so a kill takes the reviewer's children too
-      stdio: ["pipe", out, out],
-    });
+    let child: ChildProcess;
+    try {
+      child = spawn(resolveCommand(o.reviewer.command, env), [...o.reviewer.args], {
+        cwd: p.tree,
+        env,
+        detached: true, // its own process group, so a kill takes the reviewer's children too
+        stdio: ["pipe", out, out],
+      });
+    } catch (e) {
+      finish({ ...base, outcome: "failed", seconds: seconds(), exitCode: null, why: `could not start: ${(e as Error).message}` });
+      return;
+    }
+    const killGroup = (): void => {
+      try {
+        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
+      } catch {
+        // the group is already gone
+      }
+    };
     child.on("error", e => finish({ ...base, outcome: "failed", seconds: seconds(), exitCode: null, why: `could not start: ${e.message}` }));
     child.stdin?.on("error", () => {
       // a reviewer that never reads stdin is judged by its exit, not by the pipe
@@ -200,14 +213,12 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
     child.stdin?.end(prompt);
     timer = setTimeout(() => {
       killed = true;
-      try {
-        if (child.pid !== undefined) process.kill(-child.pid, "SIGKILL");
-      } catch {
-        child.kill("SIGKILL");
-      }
+      killGroup();
+      child.kill("SIGKILL");
     }, o.timeoutMs);
     child.on("close", code => {
       const elapsed = seconds();
+      killGroup(); // a background grandchild must not outlive the run and rewrite the copy or the draft after the checks
       if (killed) return finish({ ...base, outcome: "timeout", seconds: elapsed, exitCode: null, why: `killed at the ${o.timeoutMs} ms limit` });
       if (code !== 0) return finish({ ...base, outcome: "failed", seconds: elapsed, exitCode: code, why: `exited ${code}` });
       let modified: string[];
@@ -220,15 +231,20 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
         return finish({ ...base, outcome: "modified", seconds: elapsed, exitCode: code, modified, why: `modified its copy: ${modified.join(", ")}` });
       }
       let draftSha: string;
+      let executionSha: string;
       try {
         if (statSync(p.scratchDraft).size === 0) throw new Error("empty");
         copyFileSync(p.scratchDraft, p.draftPath);
         draftSha = sha256(p.draftPath);
         copyFileSync(p.stdoutPath, p.executionPath);
+        executionSha = sha256(p.executionPath);
       } catch {
+        // a run publishes both paths or neither: a half-published run would read as heard
+        rmSync(p.draftPath, { force: true });
+        rmSync(p.executionPath, { force: true });
         return finish({ ...base, outcome: "no-draft", seconds: elapsed, exitCode: code, why: "exited 0 and wrote no draft" });
       }
-      finish({ ...base, outcome: "heard", seconds: elapsed, exitCode: code, draftSha, executionSha: sha256(p.executionPath) });
+      finish({ ...base, outcome: "heard", seconds: elapsed, exitCode: code, draftSha, executionSha });
     });
   });
 }
@@ -242,6 +258,8 @@ export async function runFanout(o: FanoutOptions): Promise<FanoutSummary> {
     const dir = join(o.scratchDir, `run-${k}`);
     const tree = join(dir, "tree");
     const findingsDir = join(dir, "findings");
+    // Nothing a earlier call left may stand in for this run: a stale draft would read as heard, a stale tree file as untouched.
+    rmSync(dir, { recursive: true, force: true });
     mkdirSync(findingsDir, { recursive: true });
     // A file left by an earlier call would read as this run's draft: a run publishes or leaves its paths absent.
     rmSync(join(o.outDir, aiReviewDraftBasename(k)), { force: true });
