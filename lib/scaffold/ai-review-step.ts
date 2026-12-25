@@ -15071,7 +15071,7 @@ fi
 # so it has no round to record: the decide step already wrote the run's id onto
 # the round it repeats, which is how the round counter leaves it out.
 if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then
-  echo "AI review ledger: the diff is unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}, so this push is not a round and nothing is recorded"
+  echo "AI review ledger: the diff is unchanged since round \${${AI_REVIEW_UNCHANGED_OF_VAR}:-?}, so this push or label event is not a round and nothing is recorded"
   exit 0
 fi
 

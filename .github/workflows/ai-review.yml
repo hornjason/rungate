@@ -1,4 +1,4 @@
-# generated-sha: c850d59fbe9ccb36
+# generated-sha: a70c16de9d849acd
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -5237,7 +5237,7 @@ jobs:
           fi
 
           if [ "${AI_REVIEW_UNCHANGED:-}" = yes ]; then
-            echo "AI review ledger: the diff is unchanged since round ${AI_REVIEW_UNCHANGED_OF:-?}, so this push is not a round and nothing is recorded"
+            echo "AI review ledger: the diff is unchanged since round ${AI_REVIEW_UNCHANGED_OF:-?}, so this push or label event is not a round and nothing is recorded"
             exit 0
           fi
 
