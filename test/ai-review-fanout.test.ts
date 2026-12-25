@@ -35,6 +35,7 @@ case "$beh" in
   fail) exit 3 ;;
   modify) echo "planted" >> README.md; draft ;;
   hang) sleep 60 & echo $! > "$FAKE_LOG/sleeper-$n.pid"; wait ;;
+  drafthang) draft; sleep 60 & wait ;;
   nodraft) ;;
   *) sleep "\${FAKE_SLEEP:-0}"; draft ;;
 esac
@@ -218,12 +219,18 @@ describe("ai-review-fanout", () => {
     expect(existsSync(draftPath(c, 1))).toBe(false);
     const sleeper = Number(readFileSync(join(c.log, "sleeper-1.pid"), "utf-8"));
     // the group was killed, not just the shell: the sleeper is gone, or a zombie nobody reaped yet
-    // (a killed process is still tearing down for a moment, so read its state until it settles)
+    // (a killed process is still tearing down for a moment, so read its state until it settles).
+    // `process.kill(pid, 0)` asks whether the pid exists on any OS; /proc, where there is one, tells a zombie from a live process.
     const stateOf = (): string => {
+      try {
+        process.kill(sleeper, 0);
+      } catch {
+        return "gone"; // no such process
+      }
       try {
         return readFileSync(`/proc/${sleeper}/stat`, "utf-8").replace(/^.*\) /, "")[0];
       } catch {
-        return "gone"; // no such process
+        return "alive"; // it exists and this OS has no /proc to say more
       }
     };
     let state = stateOf();
@@ -232,6 +239,17 @@ describe("ai-review-fanout", () => {
       state = stateOf();
     }
     expect(["gone", "Z"]).toContain(state);
+  });
+
+  test("a run that wrote its draft and then hung is timeout: its draft and execution file are never published", async () => {
+    const c = fresh();
+    const s = await run(c, { FAKE_RUN_1: "drafthang" }, { timeoutMs: 1500 });
+    expect(s.runs[0].outcome).toBe("timeout");
+    expect(existsSync(join(c.dir, "scratch", "run-1", "findings", "ai-review-findings.json"))).toBe(true); // the draft was written
+    expect(existsSync(draftPath(c, 1))).toBe(false);
+    expect(existsSync(execPath(c, 1))).toBe(false);
+    expect(s.heard).toBe(2);
+    expect(mergeOf(c).drafts[0].status).toBe("absent");
   });
 
   test("exit 0 with no draft is named no-draft and publishes nothing", async () => {
