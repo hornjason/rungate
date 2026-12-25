@@ -18,7 +18,7 @@
 
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { specCriteriaIn } from "../lib/board-mirror";
@@ -2478,5 +2478,167 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     // Neither the checkout's command nor the default was taken as the answer: the body showing `true` is not "shown".
     expect(a1[0]).not.toContain("`true`");
     expect(a1[0]).not.toContain("`bun test`");
+  });
+});
+
+// #5201: `--body-file` checks a body file on its own, before `gh pr create`, with the reading CI uses.
+describe("#5201: --body-file reads the pull request body before the pull request opens", () => {
+  const FENCE = "```";
+  const REVIEWED = "\n## Pre-PR review\n\nA fresh-context subagent found nothing to fix.\n";
+  const BOTH = `Fixes #9\n\n${FENCE}\n$ bun test\n 3 pass\n${FENCE}\n${REVIEWED}`;
+  const NEITHER = "Fixes #9\n\nWhat this does.\n";
+  const A2 = `${PRE_PR_EVIDENCE_PREFIX} CRC-A2 not shown:`;
+  const A1 = `${PRE_PR_EVIDENCE_PREFIX} CRC-A1 not shown:`;
+
+  /** A `gh` that records every call and fails: a body-file run that reaches it has read the network. */
+  const stubGh = (): { dir: string; log: string } => {
+    const dir = mkdtempSync(join(scratch, "bf-gh-"));
+    const log = join(dir, "gh.log");
+    writeFileSync(join(dir, "gh"), `#!/bin/sh\necho "$@" >> ${JSON.stringify(log)}\nexit 1\n`, { mode: 0o755 });
+    return { dir, log };
+  };
+  const tree = (): string => {
+    const root = mkdtempSync(join(scratch, "bf-tree-"));
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ dev: { testCmd: "bun test" } }));
+    return root;
+  };
+  const bodyFile = (body: string): string => {
+    const file = join(mkdtempSync(join(scratch, "bf-body-")), "body.md");
+    writeFileSync(file, body);
+    return file;
+  };
+  const check = (script: string, body: string, extra: string[] = [], env: Record<string, string> = {}) => {
+    const gh = stubGh();
+    const base: Record<string, string | undefined> = { ...process.env, PATH: `${gh.dir}:${process.env.PATH}`, ...env };
+    delete base.GITHUB_TOKEN;
+    delete base.GH_TOKEN;
+    const r = spawnSync(process.execPath, [script, "--body-file", bodyFile(body), "--repo", THIS_REPO, "--base-tree", tree(), ...extra], {
+      encoding: "utf-8",
+      env: base,
+      cwd: join(import.meta.dir, ".."),
+    });
+    return { code: r.status ?? -1, out: String(r.stdout ?? ""), err: String(r.stderr ?? ""), calls: existsSync(gh.log) ? readFileSync(gh.log, "utf-8") : "" };
+  };
+
+  test("a body with neither the review section nor the test block fails with CI's two lines, and the mutant does not", () => {
+    const real = check(SCRIPT, NEITHER);
+    expect(real.code, real.err + real.out).toBe(REFUSE_EXIT);
+    expect(real.err).toContain(A2);
+    expect(real.out + real.err).toContain(A1);
+    expect(real.err).toContain("Pre-PR review");
+    const mutant = check(buildMutant(), NEITHER);
+    expect(mutant.code, "the mutant must not fail").toBe(0);
+    expect(mutant.err, "the mutant reaches the refusal").toContain(A2);
+  });
+
+  test("a body with both parts passes, and says what it did not read", () => {
+    const r = check(SCRIPT, BOTH);
+    expect(r.code, r.err + r.out).toBe(0);
+    expect(r.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+    expect(r.out).toContain("body file OK");
+    expect(r.out).toContain("Not run");
+    expect(r.out).toContain("closingIssuesReferences");
+  });
+
+  test("a body with the review section and no test block fails on the test-output reading alone", () => {
+    const r = check(SCRIPT, `Fixes #9\n${REVIEWED}`);
+    expect(r.code, r.err + r.out).toBe(REFUSE_EXIT);
+    expect(r.err + r.out).toContain(A1);
+    expect(r.err + r.out).not.toContain(A2);
+    const mutant = check(buildMutant(), `Fixes #9\n${REVIEWED}`);
+    expect(mutant.code, "the mutant must not fail").toBe(0);
+    expect(mutant.err + mutant.out, "the mutant reaches the failure").toContain(A1);
+  });
+
+  test("a block that shows another command than the base branch's fails the test-output reading, so the test reads the base config", () => {
+    const r = check(SCRIPT, `Fixes #9\n\n${FENCE}\n$ npm test\n 3 pass\n${FENCE}\n${REVIEWED}`);
+    expect(r.code, r.err + r.out).toBe(REFUSE_EXIT);
+    expect(r.err + r.out).toContain("`bun test`");
+  });
+
+  test("no network call is made and no token is needed: the stub gh is never run", () => {
+    for (const body of [NEITHER, BOTH]) {
+      const r = check(SCRIPT, body, [], { GITHUB_TOKEN: "", GH_TOKEN: "" });
+      expect(r.err, "the body file was read, not an empty payload").not.toContain("payload is empty");
+      expect(r.code, r.err + r.out).toBe(body === BOTH ? 0 : REFUSE_EXIT);
+      expect(r.calls, "gh was called").toBe("");
+    }
+  });
+
+  test("with no --base-tree the command is read from the local origin/main, still with no gh call", () => {
+    const repo = mkdtempSync(join(scratch, "bf-git-"));
+    const git = (...a: string[]) => spawnSync("git", ["-C", repo, ...a], { encoding: "utf-8" });
+    git("init", "-q");
+    mkdirSync(join(repo, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(repo, ".claude", "rungate", "config.json"), JSON.stringify({ dev: { testCmd: "make check" } }));
+    git("add", ".");
+    git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "x");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    const gh = stubGh();
+    const run1 = (body: string) =>
+      spawnSync(process.execPath, [SCRIPT, "--body-file", bodyFile(body), "--repo", THIS_REPO], {
+        encoding: "utf-8",
+        env: { ...process.env, PATH: `${gh.dir}:${process.env.PATH}` },
+        cwd: repo,
+      });
+    const bad = run1(BOTH);
+    expect(bad.status, String(bad.stderr) + String(bad.stdout)).toBe(REFUSE_EXIT);
+    expect(String(bad.stderr) + String(bad.stdout)).toContain("`make check`");
+    const good = run1(`Fixes #9\n\n${FENCE}\n$ make check\n ok\n${FENCE}\n${REVIEWED}`);
+    expect(good.status, String(good.stderr) + String(good.stdout)).toBe(0);
+    expect(existsSync(gh.log)).toBe(false);
+  });
+
+  test("an unreadable body file is UNMEASURED and fails, never a clean read", () => {
+    const r = spawnSync(process.execPath, [SCRIPT, "--body-file", join(scratch, "no-such-body.md"), "--base-tree", tree()], { encoding: "utf-8" });
+    expect(r.status).toBe(REFUSE_EXIT);
+    expect(String(r.stderr)).toContain("UNMEASURED");
+    const m = spawnSync(process.execPath, [buildMutant(), "--body-file", join(scratch, "no-such-body.md"), "--base-tree", tree()], { encoding: "utf-8" });
+    expect(m.status, "the mutant must not fail").toBe(0);
+    expect(String(m.stderr)).toContain("UNMEASURED");
+  });
+
+  test("a checkout with no origin/main cannot read the base command: it fails as UNMEASURED, never OK", () => {
+    const repo = mkdtempSync(join(scratch, "bf-nobase-"));
+    spawnSync("git", ["-C", repo, "init", "-q"]);
+    const args = [SCRIPT, "--body-file", bodyFile(NEITHER.replace("What this does.", `\n${FENCE}\n\$ bun test\n${FENCE}`) + REVIEWED)];
+    const r = spawnSync(process.execPath, args, { encoding: "utf-8", cwd: repo });
+    expect(r.status, String(r.stderr) + String(r.stdout)).toBe(REFUSE_EXIT);
+    expect(String(r.stderr)).toContain("UNMEASURED");
+    expect(String(r.stdout)).not.toContain("body file OK");
+    const m = spawnSync(process.execPath, [buildMutant(), ...args.slice(1)], { encoding: "utf-8", cwd: repo });
+    expect(m.status, "the mutant must not fail").toBe(0);
+    expect(String(m.stderr)).toContain("UNMEASURED");
+  });
+
+  test("--body-file with no value is refused, not read as a payload on stdin", () => {
+    const r = spawnSync(process.execPath, [SCRIPT, "--body-file"], { encoding: "utf-8", input: "" });
+    expect(r.status).toBe(REFUSE_EXIT);
+    expect(String(r.stderr)).toContain("names no file");
+  });
+
+  // A base that names nothing must be refused, never read as "every file absent" (CRC-A1 would fall back to `bun test`).
+  const withBaseFlags = (script: string, flags: string[]) =>
+    spawnSync(process.execPath, [script, "--body-file", bodyFile(BOTH), "--repo", THIS_REPO, ...flags], {
+      encoding: "utf-8",
+      cwd: join(import.meta.dir, ".."),
+    });
+
+  test("a --base-tree naming a missing, empty, or valueless directory is refused, and the mutant is not", () => {
+    const missing = join(scratch, "bf-no-such-tree");
+    const empty = mkdtempSync(join(scratch, "bf-empty-"));
+    for (const flags of [["--base-tree", missing], ["--base-tree", empty], ["--base-tree", ""], [`--base-tree=${missing}`], ["--base-tree="], ["--base-tree"]]) {
+      const real = withBaseFlags(SCRIPT, flags);
+      expect(real.status, `${flags.join(" ")}: ${real.stderr}${real.stdout}`).toBe(REFUSE_EXIT);
+      expect(String(real.stderr)).toMatch(/--base-tree|could not be read/);
+    }
+    const mutant = withBaseFlags(buildMutant(), ["--base-tree", missing]);
+    expect(mutant.status).toBe(0);
+  });
+
+  test("--base-tree=<dir> names the directory the same as the spaced form", () => {
+    const r = withBaseFlags(SCRIPT, [`--base-tree=${tree()}`]);
+    expect(r.status, r.stderr + r.stdout).toBe(0);
   });
 });

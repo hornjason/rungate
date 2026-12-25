@@ -70,6 +70,7 @@
     "scripts/ai-review-findings.ts",
     "scripts/ai-review-threads.ts",
     "scripts/ai-review-merge-drafts.ts",
+    "scripts/ai-review-fanout.ts",
     "scripts/ai-review-answered.ts",
     "scripts/ai-review-reply.ts",
     "scripts/ai-review-waiver.ts",

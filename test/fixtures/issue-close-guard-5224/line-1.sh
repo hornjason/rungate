@@ -1,0 +1,1 @@
+cd ~/.rungate/coord/bridge-state/b124 && ssh -o BatchMode=yes -o ConnectTimeout=10 -o ServerAliveInterval=30 nuc01 "sudo -n -iu agent bash -lc 'bash -s'" < nuc-plugin-install-047.sh > nuc-plugin-install-047.out 2>&1; echo "ssh rc=$?" >> nuc-plugin-install-047.out; tail -60 nuc-plugin-install-047.out

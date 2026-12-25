@@ -3061,7 +3061,7 @@ const LEAK_READINGS_PATH = join(REPO_ROOT, "evals", "ai-review-control", "baseli
 const DD_CRITERION = "CRC-N6";
 
 /** #3272. The one file besides the answer-key paths that main carries and imports a subject: the README's route deletes it too. */
-const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts test/review-control-capture.test.ts test/clean-pr-score.test.ts";
+const ROUTE_ALSO_CUTS = "test/prompt-audit-lens.test.ts test/review-control-capture.test.ts test/clean-pr-score.test.ts test/ai-review-fanout-eval.test.ts";
 const ROUTE_CUT_PATHS = ROUTE_ALSO_CUTS.split(" ");
 /** An allowlist for the throwaway repos below: the directories `leakRepo` fixtures put files in. The real one is `base-keeps.txt`, exercised on its own further down (#3472). */
 const FIXTURE_KEEPS = ["lib/", "docs/", "test/"];
@@ -3595,7 +3595,7 @@ describe("#3089: a measurement base holds no answer key, and a reading that coul
       // #3207: a subject measured against a doc line is read with the doc as the route leaves it, the line appended.
       const staleDoc = s.staleLine === null ? {} : { staleDoc: readFileSync(join(REPO_ROOT, s.staleLine.path), "utf-8").replace(/\n*$/, "\n") + s.staleLine.line + "\n" };
       // unlisted is [] on purpose: the live allowlist applied to the live tree fails on every merge that adds a file to main (10 paths on 2026-12-03), reddening unrelated PRs. The allowlist is exercised against fixed trees by the check-base tests above (#3472).
-      const cut = { unlisted: [], paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
+      const cut = { unlisted: [], paths: [...tree.paths.filter(p => !isAnswerKeyPath(p)), s.file], naming: [...tree.naming.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), s.file], importing: tree.importing!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), quoting: tree.quoting!.filter(p => !isAnswerKeyPath(p) && !ROUTE_CUT_PATHS.includes(p)), staged, ...staleDoc };
       expect(measurementBaseViolations(s, names, cut), `${s.id}: a file outside the cut names its reviewPath or answer`).toEqual([]);
     }
   });

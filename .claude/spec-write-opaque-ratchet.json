@@ -31,6 +31,8 @@
     "hooks/CommitEnforcement.hook.ts::uiSignalPath | SIGNAL_DIR: import (nested)",
     "lib/agent-audit.ts::outPath | projectRoot: parameter (nested)",
     "lib/agent-brief-validation.ts::signalsFile | baseDir: parameter (nested)",
+    "lib/ai-review-fanout.ts::p.draftPath | p: parameter",
+    "lib/ai-review-fanout.ts::p.executionPath | p: parameter",
     "lib/behavioral-cache.ts::path | path: parameter",
     "lib/compliance-report.ts::historyPath | historyPath: parameter",
     "lib/compliance-report.ts::path | briefPath: parameter (nested), opts: parameter (nested)",
