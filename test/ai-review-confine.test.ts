@@ -420,10 +420,10 @@ describe("#4647: a scope file is never refused by a rule that matches at any dep
     expect(oneSegment).toEqual(["Read(./.git/**)"]);
   });
 
-  test("the step writes the tree as a placeholder the fan-out replaces per run, never the checkout path", () => {
+  test("the step writes the tree as a placeholder the fan-out replaces per run, and ALSO the checkout path, so the real tree an absolute Read reaches is refused too", () => {
     const r = runConfine({ scope: "diff", changed, files });
     expect(r.written).toContain(`Read(/${FANOUT_TREE_PLACEHOLDER}/lib/**)`);
-    expect(r.written, "the sessions run in a copy, so a rule naming the checkout matches nothing they read").not.toContain(r.repo);
+    expect(r.written, "an absolute Read of the real checkout is refused as well as the copy").toContain(`Read(/${r.repo}/lib/**)`);
   });
 
   test("a checkout path a rule cannot spell leaves the round unconfined, said aloud", () => {

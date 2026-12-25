@@ -14696,10 +14696,10 @@ esac
 if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
   unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
 fi
-deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="${FANOUT_TREE_PLACEHOLDER}" '{
+deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="${FANOUT_TREE_PLACEHOLDER}" -v real="$ws" '{
   b = $0
   sub(/\/\*\*$/, "", b)
-  if (index(b, "/") == 0) print "Read(/" ws "/" $0 ")"; else print "Read(./" $0 ")"
+  if (index(b, "/") == 0) { print "Read(/" ws "/" $0 ")"; print "Read(/" real "/" $0 ")" } else print "Read(./" $0 ")"
 }' | paste -sd, -) || true
 deny="Grep,Glob,Read(./.git/**),$deny"
 deny="$${'{'}deny%,}"
