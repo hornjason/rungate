@@ -182,11 +182,18 @@ describe("ai-review-fanout", () => {
     expect(existsSync(draftPath(c, 1))).toBe(false);
     const sleeper = Number(readFileSync(join(c.log, "sleeper-1.pid"), "utf-8"));
     // the group was killed, not just the shell: the sleeper is gone, or a zombie nobody reaped yet
-    let state = "gone";
-    try {
-      state = readFileSync(`/proc/${sleeper}/stat`, "utf-8").replace(/^.*\) /, "")[0];
-    } catch {
-      // no such process
+    // (a killed process is still tearing down for a moment, so read its state until it settles)
+    const stateOf = (): string => {
+      try {
+        return readFileSync(`/proc/${sleeper}/stat`, "utf-8").replace(/^.*\) /, "")[0];
+      } catch {
+        return "gone"; // no such process
+      }
+    };
+    let state = stateOf();
+    for (let i = 0; i < 50 && !["gone", "Z"].includes(state); i++) {
+      await Bun.sleep(100);
+      state = stateOf();
     }
     expect(["gone", "Z"]).toContain(state);
   });
