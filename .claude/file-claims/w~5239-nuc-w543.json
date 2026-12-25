@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5239-nuc-w543",
+      "paths": [
+        "package.json",
+        "SUCCESS.md"
+      ],
+      "issue": 5239
+    }
+  ]
+}
