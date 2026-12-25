@@ -5,7 +5,7 @@ paths:
   - "lib/cli-commands.ts"
   - "package.json"
   - "specs/**"
-generated-sha: ff73580720a08081
+generated-sha: aa8b48af61785eb0
 ---
 
 ## Command Routing
@@ -68,6 +68,7 @@ Generated from the CLI's command registry. Run one as
 | `ai-review-findings` | Adjudicate an AI review's findings payload; non-zero on a blocking finding |
 | `ai-review-threads` | Post an AI review's findings onto the PR's diff as review threads |
 | `ai-review-merge-drafts` | Merge an AI review round's drafts into one payload, duplicates removed |
+| `ai-review-fanout` | Run an AI review round's reviewer sessions at once, each in its own copy of the tree |
 | `ai-review-answered` | Set the answered status from finding threads |
 | `ai-review-reply` | List the finding threads that owe a reply, or post one reply to one |
 | `ai-review-waiver` | Decide whether the override label may waive a blocked AI review |
