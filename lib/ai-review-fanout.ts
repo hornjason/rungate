@@ -57,7 +57,7 @@ import {
   aiReviewExecutionCopyBasename,
 } from "./scaffold/ai-review-step";
 
-// The placeholders are declared in scaffold/ai-review-step.ts, the one declaring position. Nothing emits them into generated workflow text yet: the generator change that does comes with the workflow PR (#5231 PR 3b), and until then this module only substitutes them.
+// The placeholders are declared in scaffold/ai-review-step.ts, the one declaring position. The generated ai-review.yml emits them (the fan-out step's args and prompt); this module fills them in per run.
 export { FANOUT_FINDINGS_DIR_PLACEHOLDER, FANOUT_FINDINGS_PATH_PLACEHOLDER, FANOUT_TREE_PLACEHOLDER };
 
 export type RunOutcome = "heard" | "failed" | "modified" | "timeout" | "no-draft";
