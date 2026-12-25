@@ -45,7 +45,7 @@
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, existsSync, realpathSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join, resolve, sep } from "node:path";
+import { basename, dirname, join, resolve, sep } from "node:path";
 import { mergeDrafts, type DraftInput } from "../../lib/ai-review-drafts";
 import { runFanout, type FanoutOptions, type FanoutSummary } from "../../lib/ai-review-fanout";
 import { aiReviewDraftBasename } from "../../lib/scaffold/ai-review-step";
@@ -193,6 +193,19 @@ export const defaultDeps: EvalDeps = {
   },
 };
 
+/** realpath of the path, or of its nearest existing parent with the rest re-appended: a symlinked temp root (macOS /tmp, /var/folders) reads the same from both sides. */
+export function realish(p: string): string {
+  let cur = resolve(p);
+  const rest: string[] = [];
+  while (!existsSync(cur)) {
+    const parent = dirname(cur);
+    if (parent === cur) break;
+    rest.unshift(basename(cur));
+    cur = parent;
+  }
+  return join(realpathSync(cur), ...rest);
+}
+
 /** What the sandbox refuses, before anything is staged or spawned. Empty when the call may run. */
 export function sandboxViolations(o: {
   reviewer: string | null;
@@ -207,10 +220,10 @@ export function sandboxViolations(o: {
   if (!Number.isInteger(o.rounds) || o.rounds < 1) out.push(`--rounds must be a positive integer, got ${o.rounds}`);
   if (!Number.isInteger(o.runs) || o.runs < 1) out.push(`--runs must be a positive integer, got ${o.runs}`);
   const tmp = realpathSync(tmpdir());
-  const work = resolve(o.workDir);
+  const work = realish(o.workDir);
   if (work !== tmp && !work.startsWith(tmp + sep)) out.push(`the work dir ${work} is outside ${tmp}: staging and scratch stay in a temp directory`);
   const real = o.realHome ?? homedir();
-  if (o.home !== null && resolve(o.home) === resolve(real)) {
+  if (o.home !== null && realish(o.home) === realish(real)) {
     out.push(`--home names the real home ${real}: pass a directory that holds only the reviewer's login, never the machine's home`);
   }
   return out;

@@ -141,6 +141,29 @@ describe("sandbox (P-055)", () => {
     expect(sandboxViolations({ ...ok, home: "/srv/login", realHome: "/srv/login" }).join("\n")).toContain("real home");
   });
 
+  test("a temp root behind a symlink (macOS /tmp, /var/folders) is the same directory from both sides", () => {
+    const base = mkdtempSync(join(tmpdir(), "fanout-link-"));
+    const prevTmp = process.env.TMPDIR;
+    try {
+      const real = join(base, "real");
+      mkdirSync(real);
+      const link = join(base, "link");
+      symlinkSync(real, link);
+      process.env.TMPDIR = link;
+      // a work dir named through the link, and one named by its real path, both sit in the temp dir
+      expect(sandboxViolations({ ...ok, workDir: join(link, "w") })).toEqual([]);
+      expect(sandboxViolations({ ...ok, workDir: join(real, "w") })).toEqual([]);
+      // a symlink to the real home is the real home
+      const homeLink = join(base, "home-link");
+      symlinkSync(real, homeLink);
+      expect(sandboxViolations({ ...ok, workDir: join(link, "w"), home: homeLink, realHome: real }).join("\n")).toContain("real home");
+    } finally {
+      if (prevTmp === undefined) delete process.env.TMPDIR;
+      else process.env.TMPDIR = prevTmp;
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   test("the reviewer's env holds PATH, HOME and the names passed, and nothing else", () => {
     const env = reviewerEnv({ PATH: "/bin", HOME: "/real", SECRET: "s", ANTHROPIC_API_KEY: "k", OTHER: "o" }, ["ANTHROPIC_API_KEY", "MISSING"], "/tmp/h");
     expect(env).toEqual({ PATH: "/bin", HOME: "/tmp/h", ANTHROPIC_API_KEY: "k" });
