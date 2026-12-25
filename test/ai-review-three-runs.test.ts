@@ -51,13 +51,17 @@ import {
   AI_REVIEW_VERIFIER_STEP_IDS,
   AI_REVIEW_SAME_FINDING_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
+  AI_REVIEW_FANOUT_CHECK_STEP_ID,
+  AI_REVIEW_FANOUT_PROMPT_VAR,
+  AI_REVIEW_RETRY_FOR_VAR,
+  AI_REVIEW_INPUTS_SHA_VAR,
   AI_REVIEW_EXECUTION_LIST_BASENAME,
   AI_REVIEW_EVERY_RUN_LIST_BASENAME,
   AI_REVIEW_EVERY_RUN_LIST_VAR,
   AI_REVIEW_PERSIST_STEP_ID,
   aiReviewRunDriftStepId,
   AI_REVIEW_SEAL_INPUTS_STEP_ID,
-  AI_REVIEW_PROMPT_INPUT,
   AI_REVIEW_PROMPT_STEP_ID,
   promptTextOfScript,
   AI_REVIEW_INPUTS_MANIFEST_BASENAME,
@@ -132,32 +136,35 @@ const step = (id: string): Record<string, any> => {
 const dirExpr = `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.dir }}`;
 const canonicalExpr = `\${{ steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.path }}`;
 
-/** Each (step, read) where a step's env reads a run's outcome or execution file. */
+/**
+ * Each (step, read) where a step's env reads a run's outcome, digest or execution
+ * file: the fan-out step's per-run outputs (`run_K_outcome`, `run_K_draft_sha`,
+ * `run_K_execution_sha`), or the outcome or execution file of any of the action
+ * steps the three runs and the spare used to be (#5231 PR 3: gone from the job,
+ * so a read of one would be a read of nothing).
+ */
 const outcomeReads = (steps: Record<string, any>[]): string[] =>
   steps.flatMap(s => {
     const env = JSON.stringify(s.env ?? {});
-    return [...AI_REVIEW_ACTION_STEP_IDS, AI_REVIEW_RETRY_STEP_ID].flatMap(run =>
-      [`steps.${run}.outcome`, `steps.${run}.outputs.execution_file`].filter(read => env.includes(read)).map(read => `${s.id}: ${read}`),
+    const fanout = [...env.matchAll(new RegExp(`steps\\.${AI_REVIEW_FANOUT_STEP_ID}\\.outputs\\.(run_\\d+_\\w+)`, "g"))].map(m => `steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.${m[1]}`);
+    const actions = [...AI_REVIEW_ACTION_STEP_IDS, AI_REVIEW_RETRY_STEP_ID].flatMap(run =>
+      [`steps.${run}.outcome`, `steps.${run}.outputs.execution_file`].filter(read => env.includes(read)),
     );
+    return [...fanout, ...actions].map(read => `${s.id}: ${read}`);
   });
 
 describe("CRC-B11: three reviewer invocations, then one merge, in the generated job", () => {
-  test("the round is three runs, each followed by keeping its execution file, then the merge, then the drift check", () => {
+  test("the round is one fan-out of three sessions, the inputs check, one drift check, then the merge, the verifiers and the final drift check", () => {
     expect(AI_REVIEW_RUNS).toBe(3);
     const ids = STEPS.map(s => String(s?.id ?? ""));
-    // #2674 round 1: a drift check after every run, and the drift step after
-    // the merge covers the spare (CRC-B14). Checked only before run 1
-    // and after run 3, an edit one run made and a later run reverted passed.
+    // #5231 PR 3: the sessions run at once in one step, so there is no run
+    // between which to check; the inputs check and the drift check come once,
+    // after the fan-out, and the drift step after the merge still covers the
+    // verifiers' action invocations.
     const want = [
-      ...AI_REVIEW_ACTION_STEP_IDS.flatMap((a, i) => [
-        a,
-        AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i],
-        aiReviewRunDriftStepId(i + 1),
-      ]),
-      // CRC-B14: the spare, after run 3's own checks and before the merge.
-      AI_REVIEW_RETRY_DECIDE_STEP_ID,
-      AI_REVIEW_RETRY_STEP_ID,
-      AI_REVIEW_RETRY_KEEP_STEP_ID,
+      AI_REVIEW_FANOUT_STEP_ID,
+      AI_REVIEW_FANOUT_CHECK_STEP_ID,
+      aiReviewRunDriftStepId(1),
       AI_REVIEW_MERGE_STEP_ID,
       // #1481: the verifiers' evidence, then the verifiers, then the drift
       // check after the merge, which covers what their invocations did too.
@@ -167,69 +174,94 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
       AI_REVIEW_SAME_FINDING_STEP_ID,
       AI_REVIEW_DRIFT_STEP_ID,
     ];
-    const start = ids.indexOf(AI_REVIEW_ACTION_STEP_IDS[0]);
-    // #2674: the inputs are sealed after the baseline and before run 1.
-    expect(ids[start - 1], "the inputs are not sealed right before run 1").toBe(AI_REVIEW_SEAL_INPUTS_STEP_ID);
+    const start = ids.indexOf(AI_REVIEW_FANOUT_STEP_ID);
+    // #2674: the inputs are sealed after the baseline and before the sessions.
+    expect(ids[start - 1], "the inputs are not sealed right before the fan-out").toBe(AI_REVIEW_SEAL_INPUTS_STEP_ID);
     expect(ids[start - 2], "the seal does not follow the baseline").toBe(AI_REVIEW_BASELINE_STEP_ID);
     expect(ids.slice(start, start + want.length)).toEqual(want);
-    expect(new Set(AI_REVIEW_ACTION_STEP_IDS).size).toBe(AI_REVIEW_RUNS);
+    // The fan-out is ONE step: the three action runs, their keep steps, their
+    // per-run drift checks and the spare are gone from the job.
+    expect(ids.filter(id => id === AI_REVIEW_FANOUT_STEP_ID)).toHaveLength(1);
+    for (const gone of [
+      ...AI_REVIEW_ACTION_STEP_IDS,
+      ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
+      AI_REVIEW_RETRY_DECIDE_STEP_ID,
+      AI_REVIEW_RETRY_STEP_ID,
+      AI_REVIEW_RETRY_KEEP_STEP_ID,
+      ...Array.from({ length: AI_REVIEW_RUNS - 1 }, (_, i) => aiReviewRunDriftStepId(i + 2)),
+    ]) {
+      expect(ids, `${gone} is still in the job`).not.toContain(gone);
+    }
   });
 
-  test("every run is the same step apart from its id and name: one action, prompt, model, credential and path", () => {
-    const shape = (st: Record<string, any>) => JSON.stringify({ ...st, id: undefined, name: undefined });
-    expect(new Set(AI_REVIEW_ACTION_STEP_IDS.map(id => shape(step(id)))).size).toBe(1);
-    const first = step(AI_REVIEW_ACTION_STEP_IDS[0]);
-    expect(first["continue-on-error"], "a failed run must not end the round").toBe(true);
-    expect(first.env?.AI_REVIEW_FINDINGS_PATH).toBe(canonicalExpr);
-    expect(first.with?.prompt, "the run reads the prompt step's output").toBe(AI_REVIEW_PROMPT_INPUT);
+  test("the fan-out is one step that runs every session: no action, one prompt, the round's path, the credential, three runs", () => {
+    const f = step(AI_REVIEW_FANOUT_STEP_ID);
+    expect(f["continue-on-error"], "a failed fan-out must not end the round").toBe(true);
+    expect(f.uses, "the fan-out is a script, not the action").toBeUndefined();
+    expect(f.env?.AI_REVIEW_FINDINGS_PATH).toBe(canonicalExpr);
+    expect(f.env?.[AI_REVIEW_FANOUT_PROMPT_VAR], "the fan-out reads the prompt step's output").toBe(`\${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt }}`);
+    expect(String(f.run), "the fan-out does not ask for the round's number of sessions").toContain(`--runs ${AI_REVIEW_RUNS}`);
     expect(
       promptTextOfScript(String(step(AI_REVIEW_PROMPT_STEP_ID).run)) ?? "",
       "the prompt names the round's payload path",
     ).toContain(canonicalExpr);
+    // One credential for the mode the auth step resolved; the other two are empty.
+    expect(f.env?.CLAUDE_CODE_OAUTH_TOKEN).toContain("secrets.CLAUDE_CODE_OAUTH_TOKEN");
+    expect(f.env?.ANTHROPIC_API_KEY).toContain("secrets.ANTHROPIC_API_KEY");
+    // The script passes its whole environment to every session, and the reviewer posts nothing.
+    expect(JSON.stringify(f.env), "the sessions would inherit the job's token").not.toContain("GITHUB_TOKEN");
     expect(new Set(STEPS.map(st => st?.name)).size, "two steps share a name").toBe(STEPS.length);
   });
 
-  test("after each run, a step keeps that run's draft and execution file, reading the run's own output", () => {
-    AI_REVIEW_KEEP_EXECUTION_STEP_IDS.forEach((id, i) => {
-      const s = step(id);
-      expect(s.env?.AI_REVIEW_EXECUTION_FILE).toBe(`\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[i]}.outputs.execution_file }}`);
-      expect(s.env?.AI_REVIEW_FINDINGS_PATH).toBe(canonicalExpr);
-      expect(String(s.run), `${id} keeps a different run`).toContain(aiReviewDraftBasename(i + 1));
-      expect(s.env?.AI_REVIEW_INPUTS_SHA, `${id} does not check the sealed inputs`).toBe(`\${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`);
-    });
+  test("after the fan-out, one step checks the sealed inputs, reading the round's path and the seal", () => {
+    const s = step(AI_REVIEW_FANOUT_CHECK_STEP_ID);
+    expect(s.env?.AI_REVIEW_FINDINGS_PATH).toBe(canonicalExpr);
+    expect(s.env?.[AI_REVIEW_INPUTS_SHA_VAR], "the check does not read the seal").toBe(`\${{ steps.${AI_REVIEW_SEAL_INPUTS_STEP_ID}.outputs.inputs_sha }}`);
+    // It carries no `continue-on-error`: a refused round fails the job, as the per-run keep check did.
+    expect(s["continue-on-error"]).toBeUndefined();
   });
 
-  test("the merge is handed every run's outcome, in order, and the round's payload path", () => {
+  test("the merge is handed every run's outcome and digests from the fan-out, in order, and the round's payload path", () => {
     const s = step(AI_REVIEW_MERGE_STEP_ID);
     expect(s.env?.AI_REVIEW_FINDINGS_PATH).toBe(canonicalExpr);
-    AI_REVIEW_ACTION_STEP_IDS.forEach((id, i) => {
-      expect(s.env?.[`AI_REVIEW_RUN_${i + 1}_OUTCOME`]).toBe(`\${{ steps.${id}.outcome }}`);
-      const keep = AI_REVIEW_KEEP_EXECUTION_STEP_IDS[i];
-      expect(s.env?.[`AI_REVIEW_RUN_${i + 1}_DRAFT_SHA`]).toBe(`\${{ steps.${keep}.outputs.draft_sha }}`);
-      expect(s.env?.[`AI_REVIEW_RUN_${i + 1}_EXECUTION_SHA`]).toBe(`\${{ steps.${keep}.outputs.execution_sha }}`);
-    });
+    const out = (name: string) => `\${{ steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.${name} }}`;
+    for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
+      expect(s.env?.[`AI_REVIEW_RUN_${k}_OUTCOME`]).toBe(out(`run_${k}_outcome`));
+      expect(s.env?.[`AI_REVIEW_RUN_${k}_DRAFT_SHA`]).toBe(out(`run_${k}_draft_sha`));
+      expect(s.env?.[`AI_REVIEW_RUN_${k}_EXECUTION_SHA`]).toBe(out(`run_${k}_execution_sha`));
+    }
   });
 
   test("after the merge, nothing reads a run's outcome or execution file — only the merge's", () => {
     const merge = `steps.${AI_REVIEW_MERGE_STEP_ID}.outputs`;
-    // CRC-B14: the decide step reads every run's outcome and execution file,
-    // because deciding on them is its whole job; it describes no round.
-    const owners = new Set([AI_REVIEW_MERGE_STEP_ID, AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID, ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS]);
+    // #5231 PR 3: the merge is the one reader of the fan-out's per-run
+    // outputs. The drift steps read `failed_first`, which is not a run's.
+    const owners = new Set([AI_REVIEW_MERGE_STEP_ID]);
     const readers = STEPS.filter(s => !owners.has(String(s?.id)));
-    expect(outcomeReads(readers), "a step that is not an owner reads a run's outcome or execution file").toEqual([]);
-    // The invariant can fail (#2994): a drift step handed a run's outcome, or
-    // the spare's, is named, and so is one handed an execution file.
-    for (const read of [`\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[0]}.outcome }}`, `\${{ steps.${AI_REVIEW_RETRY_STEP_ID}.outcome }}`, `\${{ steps.${AI_REVIEW_ACTION_STEP_IDS[1]}.outputs.execution_file }}`]) {
+    expect(outcomeReads(readers), "a step that is not the merge reads a run's outcome, digest or execution file").toEqual([]);
+    expect(outcomeReads([step(AI_REVIEW_MERGE_STEP_ID)]).length, "the reader finds nothing, so the check above holds vacuously").toBe(AI_REVIEW_RUNS * 3);
+    // The invariant can fail (#2994): a drift step handed a run's outcome or
+    // digest from the fan-out, or an outcome or execution file of an action
+    // run that used to be there, is named.
+    for (const read of [
+      `steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.run_1_outcome`,
+      `steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.run_2_draft_sha`,
+      `steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.run_3_execution_sha`,
+      `steps.${AI_REVIEW_ACTION_STEP_IDS[0]}.outcome`,
+      `steps.${AI_REVIEW_RETRY_STEP_ID}.outcome`,
+      `steps.${AI_REVIEW_ACTION_STEP_IDS[1]}.outputs.execution_file`,
+    ]) {
       const drift = step(aiReviewRunDriftStepId(1));
-      const mutant = { ...drift, env: { ...drift.env, X: read } };
-      expect(outcomeReads([mutant]), read).toEqual([`${drift.id}: ${read.slice(3, -3).trim()}`]);
+      const mutant = { ...drift, env: { ...drift.env, X: `\${{ ${read} }}` } };
+      expect(outcomeReads([mutant]), read).toEqual([`${drift.id}: ${read}`]);
     }
+    expect(outcomeReads([step(aiReviewRunDriftStepId(1))]), "the drift step's own read of failed_first is not a run's").toEqual([]);
     const readsMerge = readers.filter(s => JSON.stringify(s.env ?? {}).includes(`${merge}.execution_file`));
     expect(readsMerge.length, "no step reads the round's execution file").toBeGreaterThan(0);
     expect(JSON.stringify(step("ai-review-run").env), "the report reads the round's outcome").toContain(`${merge}.outcome`);
   });
 
-  test("#2674: the drift check after a run is the drift step itself, against the same baseline", () => {
+  test("#2674: the drift check after the sessions is the drift step itself, against the same baseline", () => {
     // Same script, same seal, same base ref: only the id, the name and the run
     // each checks differ (#2994; test/ai-review-untrusted-restore.test.ts asserts that run), so there is
     // one drift rule and no second copy of it to fall behind.
@@ -242,18 +274,23 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     const shape = (st: Record<string, any>) =>
       JSON.stringify({ ...st, run: spareSentence(String(st.run)), id: undefined, name: undefined, env: { ...st.env, [AI_REVIEW_DRIFT_FAILED_FIRST_VAR]: undefined } });
     const last = step(AI_REVIEW_DRIFT_STEP_ID);
-    for (let k = 1; k <= AI_REVIEW_RUNS; k++) {
-      expect(shape(step(aiReviewRunDriftStepId(k))), `the drift check after run ${k} is not the drift step`).toBe(shape(last));
+    const after = step(aiReviewRunDriftStepId(1));
+    expect(shape(after), "the drift check after the sessions is not the drift step").toBe(shape(last));
+    expect(after.name, "the drift check after the sessions is not named for what it follows").toContain("(after the sessions)");
+    // Both read whether the fan-out failed before the reviewer started, from the fan-out.
+    for (const d of [after, last]) {
+      expect(d.env?.[AI_REVIEW_DRIFT_FAILED_FIRST_VAR]).toBe(`\${{ steps.${AI_REVIEW_FANOUT_STEP_ID}.outputs.${AI_REVIEW_KEEP_FAILED_OUTPUT} }}`);
     }
     expect(last.env?.AI_REVIEW_TREE_BEFORE, "the drift step lost its baseline").toBeDefined();
+    expect(after.env?.AI_REVIEW_TREE_BEFORE, "the drift check after the sessions has no baseline").toBe(last.env?.AI_REVIEW_TREE_BEFORE);
   });
 
   test("no step this adds carries an if:, so none can report skipped", () => {
     for (const id of [
       AI_REVIEW_SEAL_INPUTS_STEP_ID,
-      ...AI_REVIEW_ACTION_STEP_IDS,
-      ...AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
-      ...Array.from({ length: AI_REVIEW_RUNS }, (_, i) => aiReviewRunDriftStepId(i + 1)),
+      AI_REVIEW_FANOUT_STEP_ID,
+      AI_REVIEW_FANOUT_CHECK_STEP_ID,
+      aiReviewRunDriftStepId(1),
       AI_REVIEW_MERGE_STEP_ID,
     ]) {
       expect(step(id).if, id).toBeUndefined();
@@ -718,51 +755,34 @@ describe("CRC-B14: a reviewer run that failed before its first model call is run
     expect(prompt).toBe(buildReviewPrompt(d.paths).trimEnd());
   });
 
-  test("the generated job re-runs after run 3's own checks and before the merge, with no if:", () => {
+  // #5231 PR 3: the generated job has no spare. A session that cannot start
+  // reads `failure` from the fan-out, and the merge reads a failed run as a
+  // partial round, never CLEAN (test/ai-review-drafts-merge.test.ts), so the
+  // round is measured from the sessions it has rather than from a re-run.
+  test("the generated job has no spare: no decide step, no re-run, no keep step, and the merge is told of no spare", () => {
     const ids = STEPS.map(s => String(s?.id ?? ""));
-    const from = ids.indexOf(aiReviewRunDriftStepId(AI_REVIEW_RUNS));
-    expect(from, "no drift check after run 3 before the spare").toBeGreaterThan(-1);
-    const spareOrder = [
-      aiReviewRunDriftStepId(AI_REVIEW_RUNS),
-      AI_REVIEW_RETRY_DECIDE_STEP_ID,
-      AI_REVIEW_RETRY_STEP_ID,
-      AI_REVIEW_RETRY_KEEP_STEP_ID,
-      AI_REVIEW_MERGE_STEP_ID,
-    ];
-    expect(spareOrder.map(id => ids.indexOf(id) - from)).toEqual([0, 1, 2, 3, 4]);
     for (const id of [AI_REVIEW_RETRY_DECIDE_STEP_ID, AI_REVIEW_RETRY_STEP_ID, AI_REVIEW_RETRY_KEEP_STEP_ID]) {
-      expect(step(id).if, id).toBeUndefined();
+      expect(ids, `${id} is still in the job`).not.toContain(id);
     }
-  });
-
-  test("the spare is a run like the others: same action, model, credential and paths, and only its prompt differs", () => {
-    const shape = (st: Record<string, any>) =>
-      JSON.stringify({ ...st, id: undefined, name: undefined, with: { ...st.with, prompt: undefined } });
-    expect(shape(step(AI_REVIEW_RETRY_STEP_ID))).toBe(shape(step(AI_REVIEW_ACTION_STEP_IDS[0]!)));
-    expect(step(AI_REVIEW_RETRY_STEP_ID).with?.prompt).toBe(`\${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.prompt }}`);
-  });
-
-  test("an empty prompt can only be skipped, never read as a tag-mode invocation: no comment or issue trigger, no track_progress", () => {
-    // At the pinned action an empty prompt on a pull_request or merge_group
-    // event is agent mode with no trigger, so no model call. Tag mode is chosen
-    // only for comment, review and issue events, or when `track_progress` is
-    // set, so the spare's skip depends on this job having neither.
-    const doc = Bun.YAML.parse(readFileSync(join(REPO_ROOT, ".github/workflows/ai-review.yml"), "utf-8")) as Record<string, any>;
-    const triggers = Object.keys(doc.on ?? doc[true as unknown as string] ?? {});
-    expect(triggers.length, "the committed workflow's triggers were not read").toBeGreaterThan(0);
-    for (const t of ["issue_comment", "issues", "pull_request_review", "pull_request_review_comment"]) {
-      expect(triggers, `a ${t} trigger would let an empty prompt run in tag mode`).not.toContain(t);
-    }
-    expect(Object.keys(step(AI_REVIEW_RETRY_STEP_ID).with ?? {})).not.toContain("track_progress");
-    expect(Object.keys(step(AI_REVIEW_RETRY_STEP_ID).with ?? {})).not.toContain("trigger_phrase");
-  });
-
-  test("the merge reads the spare in place of the run it replaces, and the round is still planned runs long", () => {
     const m = step(AI_REVIEW_MERGE_STEP_ID);
-    expect(m.env?.AI_REVIEW_RETRY_FOR).toBe(`\${{ steps.${AI_REVIEW_RETRY_DECIDE_STEP_ID}.outputs.retry_for }}`);
-    expect(m.env?.[aiReviewRunOutcomeVar(AI_REVIEW_RETRY_SLOT)]).toBe(`\${{ steps.${AI_REVIEW_RETRY_STEP_ID}.outcome }}`);
-    expect(m.env?.[aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "DRAFT")]).toBe(`\${{ steps.${AI_REVIEW_RETRY_KEEP_STEP_ID}.outputs.draft_sha }}`);
-    expect(m.env?.[aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "EXECUTION")]).toBe(`\${{ steps.${AI_REVIEW_RETRY_KEEP_STEP_ID}.outputs.execution_sha }}`);
+    expect(m.env?.[AI_REVIEW_RETRY_FOR_VAR], "the merge is still told which run a spare repeated").toBeUndefined();
+    for (const name of [aiReviewRunOutcomeVar(AI_REVIEW_RETRY_SLOT), aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "DRAFT"), aiReviewRunDigestVar(AI_REVIEW_RETRY_SLOT, "EXECUTION")]) {
+      expect(m.env?.[name], `the merge still reads the spare's slot (${name})`).toBeUndefined();
+    }
+    // The planned runs are all there, and only those.
+    expect(Object.keys(m.env ?? {}).filter(n => /^AI_REVIEW_RUN_\d+_OUTCOME$/.test(n))).toEqual(
+      Array.from({ length: AI_REVIEW_RUNS }, (_, i) => aiReviewRunOutcomeVar(i + 1)),
+    );
+  });
+
+  test("a fan-out that cannot start a session leaves the round partial: the script reports an outcome the merge reads as a failure, never a pass", () => {
+    // The fan-out step carries `continue-on-error`, so a failure never skips the
+    // merge; and the merge reads a run with no outcome as a failure (the test
+    // "a run with no outcome is passed as a failure" below). Together a
+    // fan-out that died before reporting leaves every run a failure.
+    expect(step(AI_REVIEW_FANOUT_STEP_ID)["continue-on-error"]).toBe(true);
+    expect(step(AI_REVIEW_MERGE_STEP_ID).if, "the merge can be skipped").toBeUndefined();
+    expect(String(step(AI_REVIEW_FANOUT_STEP_ID).run)).toContain("UNMEASURED");
   });
 
   describe("the merge, with a spare", () => {

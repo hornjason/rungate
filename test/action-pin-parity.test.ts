@@ -80,7 +80,7 @@ import {
   GOOGLE_AUTH_ACTION_VERSION,
   googleAuthActionRef,
 } from "../lib/google-auth-action";
-import { AI_REVIEW_ACTION_INVOCATIONS } from "../lib/scaffold/ai-review-step";
+import { AI_REVIEW_VERIFIER_GROUP_SIZE } from "../lib/scaffold/ai-review-step";
 import {
   CLAUDE_CODE_ACTION as CLAUDE_CODE_ACTION_NAME,
   CLAUDE_CODE_ACTION_INSTALLS,
@@ -410,8 +410,9 @@ describe("#689 AC-4: finding nothing is not agreement, and matching by hand is n
   test("AC-4: the per-file extractor reads the line, the comment and the position", () => {
     // The instrument. Every case above is a claim about what this returned.
     const found = actionPinsNamedByWorkflow(readFileSync(join(REPO_ROOT, ACTION_PIN_WORKFLOW), "utf-8"), ACTION_PIN_WORKFLOW);
-    // One position per review run (#2667) and per verifier (#1481), each read in full.
-    expect(found.length).toBe(AI_REVIEW_ACTION_INVOCATIONS);
+    // One position per verifier (#1481), each read in full. The review runs are
+    // not action invocations any more: they are one direct claude step (#5231 PR 3).
+    expect(found.length).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
     for (const f of found) {
       expect(f.sha).toBe(CLAUDE_CODE_ACTION_SHA);
       expect(f.comment).toBe(CLAUDE_CODE_ACTION_VERSION);

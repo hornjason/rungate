@@ -10,12 +10,18 @@
  * `lib/github.ts`, the declaration every generated flow that meets that bot
  * reads.
  *
+ * #5231 PR 3: the round's three runs are now one `ai-review-fanout` step that
+ * runs `claude` directly. It has no actor check, so there is nothing to allow
+ * and no `allowed_bots` input; the property is that it stays a direct run
+ * (an action in its place would refuse the bot again).
+ *
  * Three things must hold, and each case below breaks one:
  *
- * - every one of the round's reviewer runs is told (a round is three runs
- *   merged, and one run that was refused fails the round);
- * - the list is that one login, never `*` (rungate is a public repository,
- *   and the action's own description warns about `*` there) and never a list;
+ * - the round's reviewer cannot refuse the bot (the fan-out is not an action
+ *   without the allowance);
+ * - an allowance, wherever one is passed, is that one login, never `*`
+ *   (rungate is a public repository, and the action's own description warns
+ *   about `*` there) and never a list;
  * - nothing in the job skips a run by who started it, so the round counter and
  *   the adjudicator measure this pull request as they measure any other.
  */
@@ -26,10 +32,12 @@ import { join } from "path";
 
 import { UPDATE_BOT_LOGIN } from "../lib/github";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+import { CLAUDE_CODE_ACTION, CLAUDE_CODE_ACTION_SHA } from "../lib/claude-code-action";
 import {
   AI_REVIEW_ACTION_STEP_IDS,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_JOB,
-  AI_REVIEW_RUNS,
+  AI_REVIEW_VERIFIER_STEP_IDS,
   AI_REVIEW_WORKFLOW_FILE,
 } from "../lib/scaffold/ai-review-step";
 
@@ -69,44 +77,83 @@ const COMMITTED = readFileSync(
 /** What a condition keyed to who started the run would contain. */
 const ACTOR_CONDITION = /github\.actor|github\.triggering_actor|sender|user\.type|pull_request\.user|\[bot\]/;
 
-/** The parsed review job's reviewer action steps, one per run, presence established first. */
-function reviewerSteps(text: string): any[] {
+/** The parsed review job's steps, presence established first. */
+function jobSteps(text: string): any[] {
   const doc = Bun.YAML.parse(text) as any;
   const steps: any[] = doc.jobs?.[AI_REVIEW_JOB]?.steps ?? [];
   expect(steps.length, "the ai-review job has no steps").toBeGreaterThan(0);
-  const found = AI_REVIEW_ACTION_STEP_IDS.map(id => steps.find(s => s?.id === id));
-  expect(AI_REVIEW_ACTION_STEP_IDS.length, "the round plans no runs").toBe(AI_REVIEW_RUNS);
-  found.forEach((s, i) => expect(s, `no reviewer step for run ${i + 1}`).toBeDefined());
+  return steps;
+}
+
+/** The one step that calls the reviewer model for the round (#5231 PR 3): all three sessions run inside it. */
+function fanoutStep(text: string): any {
+  const found = jobSteps(text).find(s => s?.id === AI_REVIEW_FANOUT_STEP_ID);
+  expect(found, `no ${AI_REVIEW_FANOUT_STEP_ID} step in the ai-review job`).toBeDefined();
   return found;
 }
 
-describe("CRC-B17: the review action is told the update bot is allowed, and no other bot", () => {
-  test("CRC-B17: every reviewer run in the generated job passes allowed_bots naming the update bot", () => {
-    for (const [i, run] of reviewerSteps(GENERATED).entries()) {
-      expect(run.with?.allowed_bots, `run ${i + 1} passes no allowed_bots, so the action refuses ${UPDATE_BOT_LOGIN}`).toBe(
-        UPDATE_BOT_LOGIN,
-      );
+/**
+ * What would make the reviewer refuse the update bot's pull request: the review
+ * is the action (which carries the actor check, `checkHumanActor`) and no
+ * `allowed_bots` names the bot. A direct `claude` run has no actor check, so
+ * there is nothing to allow and nothing that refuses.
+ */
+function refusesUpdateBot(step: any): boolean {
+  const isAction = typeof step?.uses === "string" && step.uses.startsWith(`${CLAUDE_CODE_ACTION}@`);
+  return isAction && step.with?.allowed_bots !== UPDATE_BOT_LOGIN;
+}
+
+/** Every `allowed_bots` value any step in the job passes. */
+function allowedBots(steps: any[]): string[] {
+  return steps
+    .filter(s => s?.with && "allowed_bots" in s.with)
+    .map(s => String(s.with.allowed_bots));
+}
+
+describe("CRC-B17: the reviewer does not refuse the update bot, and no other bot is allowed", () => {
+  test("CRC-B17: the round's reviewer is a direct claude run: no action, so no actor check to refuse the update bot", () => {
+    for (const text of [GENERATED, COMMITTED]) {
+      const fanout = fanoutStep(text);
+      expect(fanout.uses, "the fan-out step is an action again, and the action refuses bots it is not told about").toBeUndefined();
+      expect(typeof fanout.run, "the fan-out step runs no script").toBe("string");
+      expect(refusesUpdateBot(fanout)).toBe(false);
+      // Nothing is left to allow: an `allowed_bots` here would be an input nothing reads.
+      expect(fanout.with?.allowed_bots).toBeUndefined();
+      // And no step of the old per-run shape survives to refuse it.
+      for (const id of AI_REVIEW_ACTION_STEP_IDS) {
+        expect(jobSteps(text).find(s => s?.id === id), `${id} is back in the job`).toBeUndefined();
+      }
     }
   });
 
-  test("CRC-B17: this repository's committed job passes it in every run too", () => {
-    for (const [i, run] of reviewerSteps(COMMITTED).entries()) {
-      expect(run.with?.allowed_bots, `committed run ${i + 1}`).toBe(UPDATE_BOT_LOGIN);
-    }
-  });
-
-  test("CRC-B17: the allowance is that one login: not a wildcard, not a list", () => {
+  test("CRC-B17: the allowance, wherever one is still passed, is that one login: not a wildcard, not a list", () => {
     // The spelling under test is the declaration's, so a change of bot moves
     // both. Pinning the literal here as well keeps the declaration itself
     // from being widened without this case going red.
     expect(UPDATE_BOT_LOGIN).toBe("renovate[bot]");
     for (const text of [GENERATED, COMMITTED]) {
-      for (const run of reviewerSteps(text)) {
-        const value = String(run.with?.allowed_bots ?? "");
+      for (const value of allowedBots(jobSteps(text))) {
+        expect(value).toBe(UPDATE_BOT_LOGIN);
         expect(value).not.toContain("*");
         expect(value).not.toContain(",");
-        expect(value.length).toBeGreaterThan(0);
       }
+    }
+  });
+
+  test("CRC-B17 CONTROL: a planted wildcard or list is read as an allowance that is not the one login", () => {
+    // The case above is vacuous while no step passes the input, so plant one.
+    const planted = (value: string) => {
+      const steps = structuredClone(jobSteps(GENERATED));
+      const verifier = steps.find(s => s?.id === AI_REVIEW_VERIFIER_STEP_IDS[0]);
+      expect(verifier, "no verifier step to plant the input on").toBeDefined();
+      verifier.with = { ...verifier.with, allowed_bots: value };
+      return allowedBots(steps);
+    };
+    expect(allowedBots(jobSteps(GENERATED))).not.toContain("*");
+    expect(planted("*")).toEqual(["*"]);
+    expect(planted(`${UPDATE_BOT_LOGIN},other[bot]`)).toEqual([`${UPDATE_BOT_LOGIN},other[bot]`]);
+    for (const value of [...planted("*"), ...planted(`${UPDATE_BOT_LOGIN},other[bot]`)]) {
+      expect(value).not.toBe(UPDATE_BOT_LOGIN);
     }
   });
 
@@ -129,15 +176,14 @@ describe("CRC-B17: the review action is told the update bot is allowed, and no o
     expect("github.event_name == 'pull_request'").not.toMatch(ACTOR_CONDITION);
   });
 
-  test("CRC-B17 CONTROL: a job whose reviewer steps lose the input reads as refused", () => {
-    // The assertion above is only worth having if it can fail: strip the line
-    // from the generated text and the same reader must report the input gone.
-    const stripped = GENERATED.split("\n")
-      .filter(l => !/^\s+allowed_bots:/.test(l))
-      .join("\n");
-    expect(stripped.length).toBeLessThan(GENERATED.length);
-    for (const run of reviewerSteps(stripped)) {
-      expect(run.with?.allowed_bots).toBeUndefined();
-    }
+  test("CRC-B17 CONTROL: a fan-out step turned back into the action, with no allowed_bots, reads as refusing the bot", () => {
+    // The first case is only worth having if it can fail: make the fan-out the
+    // action again, and the same reader must report the bot refused; give it
+    // the allowance and it must not.
+    const fanout = structuredClone(fanoutStep(GENERATED));
+    expect(refusesUpdateBot(fanout)).toBe(false);
+    const asAction = { ...fanout, uses: `${CLAUDE_CODE_ACTION}@${CLAUDE_CODE_ACTION_SHA}`, with: {} };
+    expect(refusesUpdateBot(asAction)).toBe(true);
+    expect(refusesUpdateBot({ ...asAction, with: { allowed_bots: UPDATE_BOT_LOGIN } })).toBe(false);
   });
 });

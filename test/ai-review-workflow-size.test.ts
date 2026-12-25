@@ -12,6 +12,7 @@
  *
  * ## The budget
  *
+ * 366,000 bytes today (see `AI_REVIEW_WORKFLOW_BUDGET_BYTES` for its history); it was
  * 408,000 bytes (406,000 until #3693, which makes the unchanged-diff step wait for an earlier round of the same
  * pull request before it reads the ledger, about 1.6 KB; 400,000 until #4196, which adds the same-finding vote: the evidence
  * questions, three prompt paragraphs and a collect step, about 5.5 KB; 405,000 until #4312, which adds
@@ -64,10 +65,9 @@ import {
   buildDriftScript,
   buildPromptStepScript,
   buildClaudeInstallScript,
-  buildRetryDecideScript,
-  AI_REVIEW_RETRY_SLOT,
+  buildFanoutScript,
+  buildFanoutInputsCheckScript,
   buildExecutionStageScript,
-  buildKeepExecutionScript,
   buildMergeDraftsScript,
   buildPersistScript,
   buildPlanEvidenceScript,
@@ -140,8 +140,12 @@ const GITHUB_WORKFLOW_LIMIT_BYTES = 512_000;
  * `path_to_claude_code_executable` line on each of the seven action steps, 2_836 bytes over #5215's
  * 451_718 (454_554 with both). The script is the part that cannot shrink: it is the action's own
  * install with the action's three tries, and test/ai-review-claude-install.test.ts runs it.
+ *
+ * Moved from 456_000 to 366_000 by #5231 PR 3: one fan-out step, one inputs check and one drift
+ * check replace the three action runs, their keep and drift steps and the spare, and the generated
+ * file measured 362_714 bytes (`wc -c .github/workflows/ai-review.yml`), 3_286 bytes of headroom.
  */
-const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 456_000;
+const AI_REVIEW_WORKFLOW_BUDGET_BYTES = 366_000;
 
 const REPO = join(import.meta.dir, "..");
 const CONFIG_PATH = join(REPO, ".claude", "rungate", "config.json");
@@ -387,9 +391,8 @@ type NamedScript = { name: string; script: string };
 
 /**
  * Every script the two step emitters write into a `run:` body, by builder,
- * for one reading of the config. `buildKeepExecutionScript` is emitted once
- * per run and `buildDriftScript` after every run, so both appear
- * `AI_REVIEW_RUNS` times (the keep step once more, for the spare).
+ * for one reading of the config. `buildDriftScript` is emitted twice, once
+ * right after the fan-out and once at the end (#5231 PR 3).
  */
 function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, version: string): NamedScript[] {
   return [
@@ -409,19 +412,15 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildClaudeInstallScript", script: buildClaudeInstallScript() },
     { name: "buildBaselineScript", script: buildBaselineScript() },
     { name: "buildSealInputsScript", script: buildSealInputsScript() },
-    // CRC-B14: the spare is a fourth slot, with its own keep step and a
-    // decide step before it. A drift check follows every run, spare excluded:
-    // the one after the merge checks the spare.
-    ...Array.from({ length: AI_REVIEW_RETRY_SLOT }, (_, i) => ({
-      name: `buildKeepExecutionScript(${i + 1})`,
-      script: buildKeepExecutionScript(i + 1),
-    })),
-    { name: "buildRetryDecideScript", script: buildRetryDecideScript() },
-    ...Array.from({ length: AI_REVIEW_RETRY_SLOT }, (_, i) => ({
-      name: `buildDriftScript (after run ${i + 1})`,
-      // #3448: the check after the spare (the last slot) says another thing.
-      script: buildDriftScript({ spareDecided: i + 1 === AI_REVIEW_RETRY_SLOT }),
-    })),
+    // #5231 PR 3: one fan-out step, one check of the sealed inputs after it,
+    // and two drift steps: one right after the sessions and the last one,
+    // after the merge and the verifiers (#3448: it says another thing about
+    // the spare). The three action runs, their keep steps, the per-run drift
+    // checks and the spare's decide step are no longer emitted.
+    { name: "buildFanoutScript", script: buildFanoutScript(version) },
+    { name: "buildFanoutInputsCheckScript", script: buildFanoutInputsCheckScript() },
+    { name: "buildDriftScript (after the sessions)", script: buildDriftScript() },
+    { name: "buildDriftScript (final)", script: buildDriftScript({ spareDecided: true }) },
     { name: "buildMergeDraftsScript", script: buildMergeDraftsScript(version) },
     { name: "buildVerifierEvidenceScript", script: buildVerifierEvidenceScript() },
     { name: "buildSameFindingCollectScript", script: buildSameFindingCollectScript() },

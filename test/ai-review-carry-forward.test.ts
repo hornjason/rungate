@@ -48,6 +48,7 @@ import {
   AI_REVIEW_CARRY_READ,
   AI_REVIEW_CARRY_STATE_KEY,
   AI_REVIEW_CARRY_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_CARRY_UNMEASURED,
   AI_REVIEW_EVENT_VAR,
   AI_REVIEW_FINDINGS_DIR_OUTPUT,
@@ -1200,7 +1201,8 @@ describe("AC-C5 (#1381): the reviewer is told the truth about the carry", () => 
   test("AC-C5: the committed workflow carries the step, before the reviewer", () => {
     const yml = readFileSync(WORKFLOW, "utf8");
     const carry = yml.indexOf(`id: ${AI_REVIEW_CARRY_STEP_ID}`);
-    const review = yml.indexOf("id: ai-review-action");
+    const review = yml.indexOf(`id: ${AI_REVIEW_FANOUT_STEP_ID}`);
+    expect(review, "the fan-out step is not in the committed workflow").toBeGreaterThan(-1);
     expect(carry, "the walker is not in the committed workflow").toBeGreaterThan(-1);
     expect(carry, "the walker runs after the reviewer it is supposed to inform")
       .toBeLessThan(review);
@@ -1217,7 +1219,7 @@ describe("AC-C5 (#1381): the reviewer is told the truth about the carry", () => 
       AI_REVIEW_CARRY_BASENAME;
     expect(binding(AI_REVIEW_CARRY_STEP_ID)).toBe(expected);
     expect(
-      binding("ai-review-action"),
+      binding(AI_REVIEW_FANOUT_STEP_ID),
       "the reviewer reads a different path from the one the walker writes, so the file is " +
         "always absent and the carry is always UNMEASURED",
     ).toBe(expected);

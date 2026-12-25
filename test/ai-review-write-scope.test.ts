@@ -49,7 +49,6 @@ import { join } from "path";
 
 import { createCiWorkflows } from "../lib/scaffold/steps";
 import {
-  AI_REVIEW_ACTION_STEP_ID,
   AI_REVIEW_DRIFT_STEP_ID,
   AI_REVIEW_FINDINGS_BASENAME,
   AI_REVIEW_FINDINGS_DIR_OUTPUT,
@@ -66,9 +65,22 @@ import {
   vertexCiConfig,
   type VertexCiDecision,
   AI_REVIEW_RUNS,
-  AI_REVIEW_ACTION_INVOCATIONS,
+  AI_REVIEW_FANOUT_ARGS_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
+  AI_REVIEW_VERIFIER_GROUP_SIZE,
 } from "../lib/scaffold/ai-review-step";
 import { closureText, writeMutantClosure } from "./helpers/ai-review-scaffold-modules";
+
+/**
+ * Where the reviewer's arguments are handed over (#5231 PR 3): the fan-out
+ * step's `AI_REVIEW_CLAUDE_ARGS` env (one position for all three sessions)
+ * and each verifier's `claude_args` action input (#1481). Before the fan-out
+ * each run was an action step of its own.
+ */
+const ARGS_POSITIONS = 1 + AI_REVIEW_VERIFIER_GROUP_SIZE;
+/** The reviewer arguments a step hands over, from either position. */
+const claudeArgsOf = (s: any): string =>
+  String(s?.with?.claude_args ?? "") + String(s?.env?.[AI_REVIEW_FANOUT_ARGS_VAR] ?? "");
 
 /**
  * Run the real prepare script with a chosen `RUNNER_TEMP`, and read back
@@ -234,11 +246,11 @@ describe("AC-2: the rule survives generation", () => {
     const doc = Bun.YAML.parse(generated()) as any;
     expect(Object.keys(doc.jobs ?? {}), "the ai-review job is gone").toContain(AI_REVIEW_JOB);
     const args = (doc.jobs[AI_REVIEW_JOB].steps as any[])
-      .map(s => String(s?.with?.claude_args ?? ""))
+      .map(claudeArgsOf)
       .filter(a => a.includes("--disallowedTools"));
-    // One per action invocation, each run (#2667) and each verifier (#1481),
-    // and every one carries the rule.
-    expect(args.length, "the steps handing the action a denial list are not one per action invocation").toBe(AI_REVIEW_ACTION_INVOCATIONS);
+    // One for the fan-out step (all three sessions) and one per verifier
+    // (#1481), and every one carries the rule.
+    expect(args.length, "the steps handing over a denial list are not the fan-out step and one per verifier").toBe(ARGS_POSITIONS);
     for (const a of args) expect(a).toContain(AI_REVIEW_WORKSPACE_WRITE_DENY);
   });
 
@@ -506,14 +518,14 @@ describe("#824 AC-1: the reviewer is granted its findings directory, and nothing
     const ids = steps.map(s => s?.id);
 
     const prepareAt = ids.indexOf(AI_REVIEW_PREPARE_STEP_ID);
-    const reviewAt = ids.indexOf(AI_REVIEW_ACTION_STEP_ID);
+    const reviewAt = ids.indexOf(AI_REVIEW_FANOUT_STEP_ID);
     expect(prepareAt, `no step has id ${AI_REVIEW_PREPARE_STEP_ID}`).toBeGreaterThan(-1);
-    expect(reviewAt, `no step has id ${AI_REVIEW_ACTION_STEP_ID}`).toBeGreaterThan(-1);
+    expect(reviewAt, `no step has id ${AI_REVIEW_FANOUT_STEP_ID}`).toBeGreaterThan(-1);
     expect(prepareAt, "the findings directory is chosen AFTER the reviewer runs").toBeLessThan(
       reviewAt,
     );
 
-    const args = String(steps[reviewAt]?.with?.claude_args ?? "");
+    const args = claudeArgsOf(steps[reviewAt]);
     const named = /--add-dir\s+\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}/.exec(
       args,
     );
@@ -806,11 +818,11 @@ describe("#824 AC-2: the reviewer's settings come from the runner, not from the 
     expect(
       [..."--setting-sources user --x --setting-sources local".matchAll(/--setting-sources/g)].length,
     ).toBe(2);
-    // Per action invocation in the file, each run (#2667) and each verifier
-    // (#1481); the args above are one run's, so once.
+    // Once in the file for the fan-out step (all three sessions) and once per
+    // verifier (#1481); the args above are one position's, so once.
     expect(
       [...generated().matchAll(/--setting-sources/g)].length,
-      "the generated workflow carries a setting-source declaration other than one per action invocation",
-    ).toBe(AI_REVIEW_ACTION_INVOCATIONS);
+      "the generated workflow carries a setting-source declaration other than the fan-out step's and one per verifier",
+    ).toBe(ARGS_POSITIONS);
   });
 });

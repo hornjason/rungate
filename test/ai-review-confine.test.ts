@@ -21,6 +21,8 @@ import {
   AI_REVIEW_SCOPE_FILES_BASENAME,
   AI_REVIEW_CONFINE_DENY_OUTPUT,
   AI_REVIEW_CONFINE_STEP_ID,
+  AI_REVIEW_FANOUT_ARGS_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_INTENT_BASENAME,
   AI_REVIEW_INTENT_PATH_VAR,
   AI_REVIEW_INTENT_UNMEASURED,
@@ -319,7 +321,14 @@ describe("CRC-N2 confine step: wiring", () => {
     expect(at, "the committed workflow has no confine step").toBeGreaterThan(-1);
     expect(at).toBeGreaterThan(ids.indexOf("ai-review-carry"));
     expect(at).toBeGreaterThan(ids.indexOf("ai-review-changed-files"));
-    expect(at).toBeLessThan(ids.indexOf("ai-review-action"));
+    const fanout = ids.indexOf(AI_REVIEW_FANOUT_STEP_ID);
+    expect(fanout, "the committed workflow has no fan-out step").toBeGreaterThan(-1);
+    expect(at).toBeLessThan(fanout);
+    // The deny list reaches the sessions through the fan-out step's own args, not an action input.
+    const step = (doc.jobs["ai-review"].steps as any[])[fanout];
+    expect(String(step.env[AI_REVIEW_FANOUT_ARGS_VAR])).toContain(
+      `steps.${AI_REVIEW_CONFINE_STEP_ID}.outputs.${AI_REVIEW_CONFINE_DENY_OUTPUT}`,
+    );
   });
 
   test("the step reads the carry file and the changed-file list, and runs through bash with the script body", () => {
