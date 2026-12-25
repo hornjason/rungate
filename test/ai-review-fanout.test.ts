@@ -148,6 +148,25 @@ describe("ai-review-fanout", () => {
     for (const k of [1, 2, 3]) expect(existsSync(draftPath(c, k))).toBe(true);
   });
 
+  test("a scratch dir inside the tree is refused before anything is written", async () => {
+    const c = fresh();
+    const inside = join(c.tree, "scratch");
+    await expect(
+      runFanout({
+        tree: c.tree,
+        prompt: "x",
+        runs: 1,
+        reviewer: { command: "claude", args: [] },
+        outDir: c.out,
+        timeoutMs: 1000,
+        scratchDir: inside,
+        env: { PATH: `${join(root, "bin")}:${join(root, "tools")}` },
+      }),
+    ).rejects.toThrow(/sits inside the tree/);
+    expect(existsSync(inside)).toBe(false);
+    expect(existsSync(c.out)).toBe(false);
+  });
+
   test("the runs overlap: every run starts before any run ends", async () => {
     const c = fresh();
     const s = await run(c, {}, { sleep: "1" });

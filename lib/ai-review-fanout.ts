@@ -45,7 +45,7 @@ import {
   rmSync,
   statSync,
 } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { delimiter, join, resolve, sep } from "node:path";
 import { AI_REVIEW_FINDINGS_PATH_VAR, aiReviewDraftBasename, aiReviewExecutionCopyBasename } from "./scaffold/ai-review-step";
 
 /** The prompt text each run gets this placeholder replaced by that run's own draft path. */
@@ -260,6 +260,7 @@ export async function runFanout(given: FanoutOptions): Promise<FanoutSummary> {
     reviewer: { ...given.reviewer, command: given.reviewer.command.includes("/") ? resolve(given.reviewer.command) : given.reviewer.command },
   };
   if (!Number.isInteger(o.runs) || o.runs < 1) throw new Error(`runs must be a positive integer, got ${o.runs}`);
+  if (o.scratchDir === o.tree || o.scratchDir.startsWith(o.tree + sep)) throw new Error(`the scratch dir ${o.scratchDir} sits inside the tree ${o.tree}; refused before any write`);
   mkdirSync(o.outDir, { recursive: true });
   const prepared: Prepared[] = [];
   for (let k = 1; k <= o.runs; k++) {
