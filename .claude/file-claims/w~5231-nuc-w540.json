@@ -6,7 +6,8 @@
         "evals/ai-review-control/fanout-vs-sequential.ts",
         "evals/ai-review-control/README.md",
         "test/ai-review-fanout-eval.test.ts",
-        "test/ai-review-fanout.test.ts"
+        "test/ai-review-fanout.test.ts",
+        "CODE-MAP.md"
       ],
       "issue": 5231
     }
