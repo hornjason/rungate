@@ -29,6 +29,7 @@ import {
   aiReviewClaudeArgs,
   buildConfineScript,
   confineLines,
+  FANOUT_TREE_PLACEHOLDER,
 } from "../lib/scaffold/ai-review-step";
 
 const NO_VERTEX = { config: null } as never;
@@ -42,6 +43,8 @@ interface Run {
   deny: string;
   /** The list as written: a top-level rule is `Read(//<checkout>/…)`, never `Read(./…)` (#4647). `deny` reads it back as `./` so the rows below stay about WHICH paths are refused. */
   rawDeny: string;
+  /** The list exactly as the step prints it, with the tree placeholder unreplaced. */
+  written: string;
   repo: string;
   stderr: string;
   stdout: string;
@@ -102,10 +105,13 @@ function runConfine(opts: {
     const r = Bun.spawnSync(["bash", "-e", "-c", opts.script ?? buildConfineScript()], { cwd: repo, env });
     const o = readFileSync(out, "utf8");
     const m = o.match(new RegExp(`^${AI_REVIEW_CONFINE_DENY_OUTPUT}=(.*)$`, "m"));
-    const rawDeny = m ? m[1] : "<<no output>>";
+    const written = m ? m[1] : "<<no output>>";
+    // The fan-out replaces the placeholder with each run's own copy of the tree; here the copy is the repo itself.
+    const rawDeny = written.split(FANOUT_TREE_PLACEHOLDER).join(repo);
     return {
       deny: rawDeny.split(`Read(//${repo.slice(1)}/`).join("Read(./"),
       rawDeny,
+      written,
       repo,
       stderr: r.stderr.toString(),
       stdout: r.stdout.toString(),
@@ -412,6 +418,12 @@ describe("#4647: a scope file is never refused by a rule that matches at any dep
     const oneSegment = d.filter(x => x.startsWith("Read(./") && !x.slice(7, -1).replace(/\/\*\*$/, "").includes("/"));
     // `.git/**` is the one `./` one-segment rule: no tracked file sits under a nested .git
     expect(oneSegment).toEqual(["Read(./.git/**)"]);
+  });
+
+  test("the step writes the tree as a placeholder the fan-out replaces per run, never the checkout path", () => {
+    const r = runConfine({ scope: "diff", changed, files });
+    expect(r.written).toContain(`Read(/${FANOUT_TREE_PLACEHOLDER}/lib/**)`);
+    expect(r.written, "the sessions run in a copy, so a rule naming the checkout matches nothing they read").not.toContain(r.repo);
   });
 
   test("a checkout path a rule cannot spell leaves the round unconfined, said aloud", () => {

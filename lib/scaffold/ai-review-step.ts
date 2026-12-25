@@ -1592,6 +1592,8 @@ export const AI_REVIEW_FANOUT_COMMAND = "ai-review-fanout";
 export const FANOUT_FINDINGS_PATH_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_PATH@@";
 /** In a reviewer argument: replaced by that run's own findings directory, so no two runs share a write path. */
 export const FANOUT_FINDINGS_DIR_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_DIR@@";
+/** In a reviewer argument: replaced by the path of that run's own tree copy, where the sessions' working directory is, so a top-level `Read(//<tree>/file)` refusal names the tree the session reads (#5231 review). */
+export const FANOUT_TREE_PLACEHOLDER = "@@AI_REVIEW_TREE@@";
 
 /**
  * The report step's env name for the round's list of transcripts, one per
@@ -14689,6 +14691,9 @@ unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
 # any depth, so ./lib/** also refused hooks/lib/utils.ts (read with Claude Code
 # 2.1.337, on the issue). A rule of two or more segments is anchored, and the
 # //<checkout>/... form anchors a one-segment rule. Those are written absolute.
+# #5231: the sessions run in a copy of the checkout, so the path in the rule is a
+# placeholder each run's own copy path replaces (lib/ai-review-fanout.ts); the
+# checkout path above is still checked, as it is the tree the copies are made of.
 ws="$${'{'}GITHUB_WORKSPACE:-$PWD}"
 ws="$${'{'}ws%/}"
 case "$ws" in
@@ -14698,7 +14703,7 @@ esac
 if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
   unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
 fi
-deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="$ws" '{
+deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="${FANOUT_TREE_PLACEHOLDER}" '{
   b = $0
   sub(/\/\*\*$/, "", b)
   if (index(b, "/") == 0) print "Read(/" ws "/" $0 ")"; else print "Read(./" $0 ")"
