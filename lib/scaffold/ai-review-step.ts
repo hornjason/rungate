@@ -1990,13 +1990,6 @@ export function vertexCiConfig(ci: unknown): VertexCiDecision {
  */
 export const AI_REVIEW_FINDINGS_PATH_VAR = "AI_REVIEW_FINDINGS_PATH";
 
-/** #5231: in the fan-out prompt, replaced by that run's own draft path (lib/ai-review-fanout.ts replaces it). */
-export const FANOUT_FINDINGS_PATH_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_PATH@@";
-/** In a reviewer argument: replaced by that run's own findings directory, so no two runs share a write path. */
-export const FANOUT_FINDINGS_DIR_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_DIR@@";
-/** In a reviewer argument: replaced by the path of that run's own tree copy (#5231 review). */
-export const FANOUT_TREE_PLACEHOLDER = "@@AI_REVIEW_TREE@@";
-
 /**
  * The action's own execution-file output, as the report step receives it.
  *
