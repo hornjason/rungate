@@ -373,8 +373,18 @@ function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
  * does not hold `origin/main` is unreadable, and CRC-A1 then says UNMEASURED as it does in CI.
  */
 function localBaseFiles(problems: string[]): CommittedFiles {
-  const baseTree = arg("base-tree");
-  if (baseTree !== null) return baseCommittedFiles("", null, true, baseTree, problems);
+  // `--base-tree <dir>` and `--base-tree=<dir>` both name it; a flag with no value, an empty one, or a directory that
+  // is missing or empty is unreadable, never a base whose every file is absent (that read CRC-A1 as the default `bun test`).
+  const given = process.argv.filter(a => a === "--base-tree" || a.startsWith("--base-tree="));
+  if (given.length > 0) {
+    const flag = given[0]!;
+    const baseTree = flag === "--base-tree" ? (arg("base-tree") ?? "") : flag.slice("--base-tree=".length);
+    const why = baseTree === "" || baseTree.startsWith("--")
+      ? "--base-tree names no directory"
+      : !existsSync(baseTree) || readdirSync(baseTree).length === 0 ? `--base-tree ${baseTree} is missing or empty` : null;
+    if (why !== null) return { ref: "--base-tree", readable: false, show: () => null, unreadableWhy: why };
+    return baseCommittedFiles("", null, true, baseTree, problems);
+  }
   const ref = "origin/main";
   const held = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { encoding: "utf-8", timeout: 30_000 });
   if (held.status !== 0) {

@@ -533,7 +533,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     script: "scripts/audit-closing-references.ts",
     summary: "Refuse a PR whose closing reference GitHub ignores, or that closes no issue",
     usage: "<payload> | rungate audit-closing-references --repo <owner/name>  |  " +
-      "rungate audit-closing-references --fixture <file.json> --repo <owner/name>",
+      "rungate audit-closing-references --fixture <file.json> --repo <owner/name>  |  " +
+      "rungate audit-closing-references --body-file <file> [--base-tree <dir>]",
   },
   // ADR-022 (#2496): a merge made by automation runs no closing keywords, so
   // the issues its pull request declares are closed here. Writes only with

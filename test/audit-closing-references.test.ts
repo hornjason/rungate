@@ -2617,4 +2617,28 @@ describe("#5201: --body-file reads the pull request body before the pull request
     expect(r.status).toBe(REFUSE_EXIT);
     expect(String(r.stderr)).toContain("names no file");
   });
+
+  // A base that names nothing must be refused, never read as "every file absent" (CRC-A1 would fall back to `bun test`).
+  const withBaseFlags = (script: string, flags: string[]) =>
+    spawnSync(process.execPath, [script, "--body-file", bodyFile(BOTH), "--repo", THIS_REPO, ...flags], {
+      encoding: "utf-8",
+      cwd: join(import.meta.dir, ".."),
+    });
+
+  test("a --base-tree naming a missing, empty, or valueless directory is refused, and the mutant is not", () => {
+    const missing = join(scratch, "bf-no-such-tree");
+    const empty = mkdtempSync(join(scratch, "bf-empty-"));
+    for (const flags of [["--base-tree", missing], ["--base-tree", empty], ["--base-tree", ""], [`--base-tree=${missing}`], ["--base-tree="], ["--base-tree"]]) {
+      const real = withBaseFlags(SCRIPT, flags);
+      expect(real.status, `${flags.join(" ")}: ${real.stderr}${real.stdout}`).toBe(REFUSE_EXIT);
+      expect(String(real.stderr)).toMatch(/--base-tree|could not be read/);
+    }
+    const mutant = withBaseFlags(buildMutant(), ["--base-tree", missing]);
+    expect(mutant.status).toBe(0);
+  });
+
+  test("--base-tree=<dir> names the directory the same as the spaced form", () => {
+    const r = withBaseFlags(SCRIPT, [`--base-tree=${tree()}`]);
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+  });
 });
