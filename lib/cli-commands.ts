@@ -667,7 +667,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
     summary: "Run an AI review round's reviewer sessions at once, each in its own copy of the tree",
     usage:
       "rungate ai-review-fanout --tree <dir> --prompt-file <file> --runs <n> --out-dir <dir> " +
-      "--scratch <dir> --timeout-seconds <s> -- <reviewer> [args...]",
+      "--scratch <dir> --timeout-seconds <s> [--github-output <file>] -- <reviewer> [args...]",
   },
   // ADR-045 row 1 (#3574): the generated `ai-review-answered.yml` runs in a
   // consumer's repository, which holds no copy of rungate's sources at any

@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mergeDrafts, type DraftInput } from "../lib/ai-review-drafts";
-import { fanoutReport, FANOUT_FINDINGS_PATH_PLACEHOLDER, runFanout, type FanoutSummary } from "../lib/ai-review-fanout";
+import { executionAsArray, fanoutReport, fanoutStepOutputs, FANOUT_FINDINGS_DIR_PLACEHOLDER, FANOUT_FINDINGS_PATH_PLACEHOLDER, FANOUT_TREE_PLACEHOLDER, runFanout, type FanoutSummary } from "../lib/ai-review-fanout";
 import { aiReviewDraftBasename, aiReviewExecutionCopyBasename } from "../lib/scaffold/ai-review-step";
 import { FANOUT_REFUSED_EXIT, main } from "../scripts/ai-review-fanout";
 
@@ -28,6 +28,8 @@ n=\${PWD%/tree}; n=\${n##*/run-}
 var="FAKE_RUN_$n"; beh=\${!var:-ok}
 echo "$(date +%s%N) start" > "$FAKE_LOG/run-$n.times"
 cat > "$FAKE_LOG/prompt-$n.txt"
+echo "$* " > "$FAKE_LOG/argv-$n.txt"
+echo "{\\"type\\":\\"assistant\\",\\"cwd\\":\\"$PWD\\"}"
 echo "{\\"type\\":\\"result\\",\\"run\\":$n}"
 echo "$AI_REVIEW_FINDINGS_PATH" > "$FAKE_LOG/path-$n.txt"
 draft() { echo '{"verdict":"PASS","findings":[],"review_summary":"run '$n' found nothing"}' > "$AI_REVIEW_FINDINGS_PATH"; }
@@ -318,6 +320,144 @@ describe("ai-review-fanout", () => {
     } finally {
       console.log = quiet;
       console.error = err;
+    }
+  });
+
+  test("the tree placeholder in an argument is each run's own copy, and the kept transcript names the checkout, not the copy", async () => {
+    const c = fresh();
+    const s = await runFanout({
+      tree: c.tree,
+      prompt: `go ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`,
+      runs: 3,
+      reviewer: { command: "claude", args: ["-p", `--disallowedTools=Read(/${FANOUT_TREE_PLACEHOLDER}/README.md)`] },
+      outDir: c.out,
+      timeoutMs: 20_000,
+      scratchDir: join(c.dir, "scratch"),
+      env: { PATH: `${join(root, "bin")}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log },
+    });
+    expect(s.heard).toBe(3);
+    for (const k of [1, 2, 3]) {
+      const argv = readFileSync(join(c.log, `argv-${k}.txt`), "utf-8").trim();
+      expect(argv, "the placeholder reached the session unreplaced").not.toContain(FANOUT_TREE_PLACEHOLDER);
+      const copy = argv.slice(argv.indexOf("Read(/") + 5, argv.indexOf("/README.md"));
+      expect(copy.startsWith("/")).toBe(true);
+      expect(copy, `run ${k}'s rule names a tree that is not its own copy`).toContain(`run-${k}`);
+      expect(copy.endsWith("/tree")).toBe(true);
+      const exec = readFileSync(execPath(c, k), "utf-8");
+      expect(exec, "the transcript still names the run's copy, so the readers' --checkout-root cannot match it").not.toContain(`run-${k}`);
+      expect(exec).toContain(`"cwd":"${c.tree}"`);
+    }
+  });
+
+  test("a relative PATH entry is read against the caller's cwd, not the run's tree copy", async () => {
+    const c = fresh();
+    const relbin = join(c.dir, "relbin");
+    mkdirSync(relbin);
+    writeFileSync(join(relbin, "claude"), FAKE);
+    chmodSync(join(relbin, "claude"), 0o755);
+    const s = await runFanout({
+      tree: c.tree,
+      prompt: `x ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`,
+      runs: 1,
+      reviewer: { command: "claude", args: ["-p"] },
+      outDir: c.out,
+      timeoutMs: 20_000,
+      scratchDir: join(c.dir, "scratch"),
+      env: { PATH: `${relative(process.cwd(), relbin)}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log },
+    });
+    expect(s.runs[0].why).toBeUndefined();
+    expect(s.heard).toBe(1);
+  });
+
+  test("a tree inside the scratch dir is refused before anything is written, as the scratch dir inside the tree is", async () => {
+    const c = fresh();
+    const scratch = join(c.dir, "scratch");
+    const nested = join(scratch, "run-1", "tree");
+    mkdirSync(nested, { recursive: true });
+    writeFileSync(join(nested, "keep.txt"), "mine\n");
+    await expect(
+      runFanout({
+        tree: nested,
+        prompt: "x",
+        runs: 1,
+        reviewer: { command: "claude", args: [] },
+        outDir: c.out,
+        timeoutMs: 1000,
+        scratchDir: scratch,
+        env: { PATH: `${join(root, "bin")}:${join(root, "tools")}` },
+      }),
+    ).rejects.toThrow(/sits inside the scratch dir/);
+    expect(readFileSync(join(nested, "keep.txt"), "utf-8")).toBe("mine\n");
+    expect(existsSync(c.out)).toBe(false);
+  });
+
+  test("the findings-dir placeholder in a reviewer argument becomes that run's own findings dir", async () => {
+    const c = fresh();
+    await runFanout({
+      tree: c.tree,
+      prompt: "x",
+      runs: 3,
+      reviewer: { command: "claude", args: ["--add-dir", FANOUT_FINDINGS_DIR_PLACEHOLDER] },
+      outDir: c.out,
+      timeoutMs: 20_000,
+      scratchDir: join(c.dir, "scratch"),
+      env: { PATH: `${join(root, "bin")}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log },
+    });
+    for (const k of [1, 2, 3]) {
+      // the fake reports the dir it was given as its draft path's parent: each run's own, distinct from the others
+      expect(readFileSync(join(c.log, `path-${k}.txt`), "utf-8").trim()).toBe(join(c.dir, "scratch", `run-${k}`, "findings", "ai-review-findings.json"));
+    }
+  });
+
+  test("the execution file is a JSON array of the CLI's messages, whether it printed one JSON value or one per line", () => {
+    expect(JSON.parse(executionAsArray('{"type":"system"}\n{"type":"result"}\n'))).toEqual([{ type: "system" }, { type: "result" }]);
+    expect(executionAsArray('[{"type":"result"}]\n')).toBe('[{"type":"result"}]\n');
+    // a text with a line that does not parse is kept as written: the readers then read it as unmeasured, never as a pass
+    expect(executionAsArray('{"type":"system"}\nnot json\n')).toBe('{"type":"system"}\nnot json\n');
+    expect(executionAsArray("")).toBe("");
+  });
+
+  test("a heard run's published execution file parses as an array", async () => {
+    const c = fresh();
+    const s = await run(c, {});
+    expect(s.heard).toBe(3);
+    expect(JSON.parse(readFileSync(execPath(c, 1), "utf-8"))).toEqual([{ type: "assistant", cwd: c.tree }, { type: "result", run: 1 }]);
+  });
+
+  test("step outputs: heard runs read success with their digests, any other run reads failure with none, failed_first is false", async () => {
+    const c = fresh();
+    const s = await run(c, { FAKE_RUN_2: "fail", FAKE_RUN_3: "modify" });
+    const lines = fanoutStepOutputs(s);
+    expect(lines).toContain("heard=1");
+    expect(lines).toContain("failed_first=false");
+    expect(lines).toContain("run_1_outcome=success");
+    expect(lines.find(l => l.startsWith("run_1_draft_sha="))).toMatch(/^run_1_draft_sha=[0-9a-f]{64}$/);
+    expect(lines.find(l => l.startsWith("run_1_execution_sha="))).toMatch(/^run_1_execution_sha=[0-9a-f]{64}$/);
+    for (const k of [2, 3]) {
+      expect(lines).toContain(`run_${k}_outcome=failure`);
+      expect(lines).toContain(`run_${k}_draft_sha=`);
+      expect(lines).toContain(`run_${k}_execution_sha=`);
+    }
+  });
+
+  test("--github-output appends those outputs", async () => {
+    const quiet = console.log;
+    console.log = () => {};
+    try {
+      const c = fresh();
+      const promptFile = join(c.dir, "prompt.txt");
+      writeFileSync(promptFile, `go ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`);
+      const outputs = join(c.dir, "github-output");
+      writeFileSync(outputs, "earlier=1\n");
+      const env = { PATH: `${join(root, "bin")}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log };
+      const argv = ["--tree", c.tree, "--prompt-file", promptFile, "--runs", "3", "--out-dir", c.out, "--scratch", join(c.dir, "scratch"), "--timeout-seconds", "20", "--github-output", outputs];
+      expect(await main([...argv, "--", "claude", "-p"], env)).toBe(0);
+      const text = readFileSync(outputs, "utf-8");
+      expect(text.startsWith("earlier=1\n")).toBe(true);
+      expect(text).toContain("heard=3\n");
+      expect(text).toContain("run_3_outcome=success\n");
+    } finally {
+      console.log = quiet;
     }
   });
 });
