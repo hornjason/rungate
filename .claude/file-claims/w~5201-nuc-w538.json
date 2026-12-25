@@ -5,6 +5,7 @@
       "paths": [
         "scripts/audit-closing-references.ts",
         ".claude/commands/work-loop.md",
+        "templates/process/work-loop.md",
         "test/audit-closing-references.test.ts"
       ],
       "issue": 5201
