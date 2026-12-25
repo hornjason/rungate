@@ -4323,6 +4323,11 @@ export function createCiWorkflows(root: string, actions: string[], opts: { force
   // #4620: ai-review-answered.yml sets one commit status in seconds and is
   // placed the same way.
   const boardRunsOn = JSON.stringify(String(harness?.ci?.boardRunner || runner));
+  // #5231 (CI plan row 7): the `ai-review` job spends 79-90% of its time
+  // waiting on model calls, so on the shared test pool it holds a runner that
+  // does no work. `ci.reviewRunner` places that one job on a light host of its
+  // own; unset, it keeps `ci.runner` and emits byte-identically.
+  const reviewRunsOn = JSON.stringify(String(harness?.ci?.reviewRunner || runner));
 
   // DRIFT-3 (#302) refuses a conformity exemption added in the same change as
   // the violation it exempts, by comparing the allowlist against the default
@@ -5004,7 +5009,7 @@ ${aiReviewPermissions}
 
 jobs:
   ${AI_REVIEW_JOB}:
-    runs-on: ${runsOn}
+    runs-on: ${reviewRunsOn}
     timeout-minutes: ${AI_REVIEW_JOB_TIMEOUT_MINUTES}
     steps:
 ${buildAuthDetectStep(vertex)}${buildReviewRunStep(

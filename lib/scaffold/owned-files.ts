@@ -153,7 +153,7 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".github/workflows/ai-review.yml",
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
-    customize: "Set `ci.vertex` for Vertex auth; add jobs beside `ai-review`",
+    customize: "Set `ci.vertex` for Vertex auth and `ci.reviewRunner` for the review job's runner; add jobs beside `ai-review`",
     avoid: "Don't edit `ai-review` or `on.pull_request` types (#2292)",
   },
   {
