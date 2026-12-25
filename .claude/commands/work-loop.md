@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: a850b9b59b2e9d18
+generated-sha: f864ca6328f7468e
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -54,7 +54,7 @@ remote.
    run the same tests again as `bun scripts/agent-test.ts --base <the commit your last green run measured>` (it routes the text-dependents of only what changed since that run, and keeps the branch's own census rows, read at the merge base, so a sweep an earlier commit turned red is run again; run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, write the body to a file, run
-   `bunx rungate audit-closing-references --body-file <file>` on it, and fix the body until it exits 0
+   `bun bin/rungate.ts audit-closing-references --body-file <file>` on it, and fix the body until it exits 0
    (it needs no network and no token: it reads the file, and the test command from your local `origin/main`;
    it fails on a missing pre-PR review section and on a missing fenced test block, the two readings that
    turned PRs #5185, #5186, #5193, #5197, #5225 and #5229 red first). Only then

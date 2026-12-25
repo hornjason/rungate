@@ -53,7 +53,7 @@ remote.
    run the same tests again{{REVIEW_RERUN}}.
    Keep its findings for the body's `## Pre-PR review` section.
 6. **Pull request:** push the branch, write the body to a file, run
-   `bunx rungate audit-closing-references --body-file <file>` on it, and fix the body until it exits 0
+   `{{CLI}} audit-closing-references --body-file <file>` on it, and fix the body until it exits 0
    (it needs no network and no token: it reads the file, and the test command from your local `origin/main`;
    it fails on a missing pre-PR review section and on a missing fenced test block, the two readings that
    turned PRs #5185, #5186, #5193, #5197, #5225 and #5229 red first). Only then
