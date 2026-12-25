@@ -56,7 +56,7 @@ import {
   aiReviewExecutionCopyBasename,
 } from "./scaffold/ai-review-step";
 
-// The placeholders are declared in scaffold/ai-review-step.ts, which writes them into the generated step; one declaring position.
+// The placeholders are declared in scaffold/ai-review-step.ts, the one declaring position. Nothing emits them into generated workflow text yet: the generator change that does comes with the workflow PR (#5231 PR 3b), and until then this module only substitutes them.
 export { FANOUT_FINDINGS_DIR_PLACEHOLDER, FANOUT_FINDINGS_PATH_PLACEHOLDER, FANOUT_TREE_PLACEHOLDER };
 
 export type RunOutcome = "heard" | "failed" | "modified" | "timeout" | "no-draft";
@@ -342,9 +342,11 @@ export function fanoutReport(s: FanoutSummary): string[] {
  * line each. A run's outcome is `success` only when it was heard and `failure`
  * otherwise (the two words the merge and the report already key on); its digests
  * are empty unless it was heard, so the merge reads a run nothing vouches for as
- * not written. `failed_first` is always `false`: every run works in its own copy,
- * so no run, failed or not, can have left the checkout changed before the drift
- * step reads it.
+ * not written. `failed_first` is the constant `false` and is NOT measured here:
+ * each run's cwd is its own copy, but the reviewer's env still carries the real
+ * checkout's path, so a run that writes there is not seen by this module. The
+ * drift step that reads the checkout itself is what detects such a change; this
+ * output must not be read as proof that the checkout is untouched.
  */
 export function fanoutStepOutputs(s: FanoutSummary): string[] {
   return [
