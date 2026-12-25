@@ -1555,6 +1555,23 @@ export const AI_REVIEW_RETRY_DECIDE_STEP_ID = "ai-review-retry-decide";
 export const AI_REVIEW_RETRY_DECIDE_STEP_NAME = "Decide whether a run that failed before the reviewer started is run once more";
 export const AI_REVIEW_RETRY_STEP_ID = `${AI_REVIEW_ACTION_STEP_ID}-retry`;
 export const AI_REVIEW_RETRY_KEEP_STEP_ID = `ai-review-keep-execution-${AI_REVIEW_RETRY_SLOT}`;
+/**
+ * #5231 (CI plan row 7): the one step that runs the round's reviewer sessions at
+ * once, each in its own copy of the tree (`rungate ai-review-fanout`), in place
+ * of the three sequential action steps, their keep steps and the spare. Its
+ * outputs (`heard`, `failed_first`, `run_K_outcome`, `run_K_draft_sha`,
+ * `run_K_execution_sha`) are `fanoutStepOutputs`'s in lib/ai-review-fanout.ts.
+ */
+export const AI_REVIEW_FANOUT_STEP_ID = "ai-review-fanout";
+export const AI_REVIEW_FANOUT_STEP_NAME = "Run the AI review (three sessions at once)";
+export const AI_REVIEW_FANOUT_CHECK_STEP_ID = "ai-review-fanout-inputs";
+export const AI_REVIEW_FANOUT_CHECK_STEP_NAME = "Check the fan-out left the round's inputs as sealed";
+/** Per-run time limit, under the job's own (`AI_REVIEW_JOB_TIMEOUT_MINUTES`): a hung session is killed and the round reads partial. */
+export const AI_REVIEW_FANOUT_TIMEOUT_SECONDS = 1200;
+/** The step env names the fan-out script reads. */
+export const AI_REVIEW_FANOUT_PROMPT_VAR = "AI_REVIEW_PROMPT";
+export const AI_REVIEW_FANOUT_ARGS_VAR = "AI_REVIEW_CLAUDE_ARGS";
+export const AI_REVIEW_FANOUT_CLAUDE_VAR = "AI_REVIEW_CLAUDE_EXECUTABLE";
 /** The merge step's env name for the position of the run the spare repeats, or empty. */
 export const AI_REVIEW_RETRY_FOR_VAR = "AI_REVIEW_RETRY_FOR";
 
@@ -1569,6 +1586,12 @@ export const AI_REVIEW_MERGE_STEP_NAME = "Merge the review runs' drafts into thi
 
 /** The command the merge step runs, published in 0.8.43 and given its run outputs in 0.8.44 (#2661). */
 export const AI_REVIEW_MERGE_COMMAND = "ai-review-merge-drafts";
+/** #5231: the CLI command the fan-out step runs (lib/cli-commands.ts). */
+export const AI_REVIEW_FANOUT_COMMAND = "ai-review-fanout";
+/** The prompt text each run gets this placeholder replaced by that run's own draft path (lib/ai-review-fanout.ts replaces it). */
+export const FANOUT_FINDINGS_PATH_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_PATH@@";
+/** In a reviewer argument: replaced by that run's own findings directory, so no two runs share a write path. */
+export const FANOUT_FINDINGS_DIR_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_DIR@@";
 
 /**
  * The report step's env name for the round's list of transcripts, one per
@@ -4653,6 +4676,128 @@ export function buildKeepExecutionScript(k: number): string {
     `if [ -n "$src" ]; then rm -f "$src"; fi`,
     `rm -f "$payload"`,
     `printf 'draft_sha=%s\\nexecution_sha=%s\\n' "$draft_sha" "$execution_sha" >> "\${GITHUB_OUTPUT}"`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
+ * #5231: the fan-out step's bash. The round's reviewer sessions run at once,
+ * each in its own copy of the tree, through `rungate ai-review-fanout`
+ * (lib/ai-review-fanout.ts), which keeps each run's draft and execution file in
+ * the kept directory and writes the step outputs the merge reads.
+ *
+ * Four things this script owns, and the runner does not:
+ *
+ * - The reviewer's arguments. They are the step's `claude_args` (one binding,
+ *   `aiReviewClaudeArgs`, handed in as an env value and split on spaces, which
+ *   the args never contain) behind `-p --output-format stream-json --verbose`,
+ *   plus the run's own findings directory. `--permission-mode bypassPermissions`
+ *   is what lets a headless session write that directory, which is outside its
+ *   copy; the tool grant and the workspace-write deny in the same args still
+ *   bound it, as they did under the action.
+ * - The prompt, with the round's findings path replaced by the placeholder the
+ *   runner fills with each run's own draft path.
+ * - The shared inputs directory, read-only while the sessions go: the per-run
+ *   check the sequential steps made between runs cannot run between concurrent
+ *   ones, so a write is refused here as well as caught after.
+ * - An empty prompt (an unchanged diff) starts nothing.
+ *
+ * A session that cannot start, fails, hangs or writes to its copy leaves no
+ * draft and reads `failure`; the round is then partial, never CLEAN.
+ */
+export function buildFanoutScript(version: string): string {
+  const runs = Array.from({ length: AI_REVIEW_RUNS }, (_, i) => i + 1);
+  return [
+    `set -uo pipefail`,
+    `payload="\${${AI_REVIEW_FINDINGS_PATH_VAR}}"`,
+    `dir="\${payload%/*}"`,
+    `kept="\${dir}${AI_REVIEW_KEPT_DIR_SUFFIX}"`,
+    `printf '${AI_REVIEW_KEEP_FAILED_OUTPUT}=false\\n' >> "\${GITHUB_OUTPUT}"`,
+    `if [ -z "\${${AI_REVIEW_FANOUT_PROMPT_VAR}:-}" ]; then`,
+    `  echo "AI review fan-out: the round has no prompt (the diff is unchanged, or no review was asked for), so no reviewer session starts"`,
+    ...runs.map(k => `  printf 'run_${k}_outcome=skipped\\n' >> "\${GITHUB_OUTPUT}"`),
+    `  exit 0`,
+    `fi`,
+    `bin="\${${AI_REVIEW_FANOUT_CLAUDE_VAR}:-}"`,
+    `if [ -z "$bin" ] || [ ! -x "$bin" ]; then`,
+    `  echo "::error title=AI review fan-out::the reviewer's executable (the install step's path) is missing or not runnable, so no session started and the round is UNMEASURED"`,
+    `  exit 0`,
+    `fi`,
+    `scratch="\${RUNNER_TEMP:?}/rungate-fanout"`,
+    `prompt_file="\${RUNNER_TEMP}/rungate-fanout-prompt.txt"`,
+    `rm -rf "$scratch"`,
+    `if ! mkdir -p "$kept" "$scratch"; then`,
+    `  echo "::error title=AI review fan-out::could not make $kept or $scratch, so no session started and the round is UNMEASURED"`,
+    `  exit 0`,
+    `fi`,
+    // The shared path the prompt names becomes the per-run placeholder.
+    `printf '%s' "\${${AI_REVIEW_FANOUT_PROMPT_VAR}//"$payload"/${FANOUT_FINDINGS_PATH_PLACEHOLDER}}" > "$prompt_file"`,
+    `read -r -a reviewer_args <<< "\${${AI_REVIEW_FANOUT_ARGS_VAR}}"`,
+    `# Defence in depth for the inputs the sessions share: nobody can write them while the sessions run.`,
+    `chmod -R a-w "$dir" || echo "::warning title=AI review fan-out::could not make $dir read-only; the check after the sessions still reads it"`,
+    `fanout_code=0`,
+    `( ${AI_REVIEW_FRESH_CWD} && PATH="$(dirname "$bin"):$PATH" bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_FANOUT_COMMAND} \\`,
+    `    --tree "\${GITHUB_WORKSPACE}" --prompt-file "$prompt_file" --runs ${AI_REVIEW_RUNS} --out-dir "$kept" --scratch "$scratch" \\`,
+    `    --timeout-seconds ${AI_REVIEW_FANOUT_TIMEOUT_SECONDS} --github-output "\${GITHUB_OUTPUT}" -- \\`,
+    `    "$bin" -p --output-format stream-json --verbose --permission-mode bypassPermissions \\`,
+    `    --add-dir ${FANOUT_FINDINGS_DIR_PLACEHOLDER} "\${reviewer_args[@]}" ) || fanout_code=$?`,
+    `chmod -R u+w "$dir" || true`,
+    `rm -rf "$scratch" "$prompt_file"`,
+    `if [ "$fanout_code" -ne 0 ]; then`,
+    `  echo "::error title=AI review fan-out::the fan-out ended with exit $fanout_code before it reported the round, so the round is UNMEASURED"`,
+    `fi`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
+ * #5231: after the fan-out, the one check of the round's sealed inputs. It is
+ * `buildKeepExecutionScript`'s check made once for the round: the seal must be
+ * there and unchanged, no sealed input may have changed, and no input may have
+ * been added to the findings directory. Fails the job, as the per-run check did.
+ */
+export function buildFanoutInputsCheckScript(): string {
+  return [
+    `set -uo pipefail`,
+    `payload="\${${AI_REVIEW_FINDINGS_PATH_VAR}}"`,
+    `dir="\${payload%/*}"`,
+    `kept="\${dir}${AI_REVIEW_KEPT_DIR_SUFFIX}"`,
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "no reviewer session started (the diff is unchanged), so there is nothing to check"; exit 0; fi`,
+    `manifest="$kept/${AI_REVIEW_INPUTS_MANIFEST_BASENAME}"`,
+    `sealed="\${${AI_REVIEW_INPUTS_SHA_VAR}:-}"`,
+    `if [ -z "$sealed" ] || [ ! -f "$manifest" ]; then`,
+    `  echo "::error title=AI review inputs::UNMEASURED - this round's inputs were not sealed before the sessions started, so whether they changed what the adjudicator reads is not known. Refusing the round."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
+    `manifest_sha="$(sha256sum "$manifest" | cut -d' ' -f1)" || manifest_sha=""`,
+    `if [ "$manifest_sha" != "$sealed" ]; then`,
+    `  echo "::error title=AI review inputs::the seal on this round's inputs changed after it was taken, so nothing can say what the sessions left for the adjudicator to read. Refusing the round."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
+    `if [ -s "$manifest" ]; then`,
+    `  inputs_code=0`,
+    `  changed_inputs="$(cd "$dir" && sha256sum -c --quiet "$manifest" 2>&1)" || inputs_code=$?`,
+    `  if [ "$inputs_code" -ne 0 ]; then`,
+    `    echo "::error title=AI review inputs::a reviewer session changed this round's inputs, which the adjudicator reads, so the round is void. Refusing."`,
+    `    printf '%s\\n' "$changed_inputs"`,
+    `    exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `  fi`,
+    `fi`,
+    `listing_code=0`,
+    `current="$(cd "$dir" && find . -type f ! -path "./\${payload##*/}" | LC_ALL=C sort)" || listing_code=$?`,
+    `if [ "$listing_code" -ne 0 ]; then`,
+    `  echo "::error title=AI review inputs::UNMEASURED - the findings directory could not be listed after the sessions, so whether one added an input the adjudicator reads is not known. Refusing the round."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
+    `sealed_names="$(cut -d' ' -f3- "$manifest")" || sealed_names=""`,
+    `added=""`,
+    `while IFS= read -r f; do`,
+    `  if [ -n "$f" ] && ! grep -qxF -- "$f" <<< "$sealed_names"; then added="\${added}\${f} "; fi`,
+    `done <<< "$current"`,
+    `if [ -n "$added" ]; then`,
+    `  echo "::error title=AI review inputs::a reviewer session added \${added}to the findings directory after the seal, and the adjudicator may read it as an input, so the round is void. Refusing."`,
+    `  exit ${AI_REVIEW_REQUIRED_EXIT}`,
+    `fi`,
     `exit 0`,
   ].join("\n");
 }
