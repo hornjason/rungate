@@ -3244,7 +3244,7 @@ export function pullRequestBailText(command: string, ci: unknown): string {
  * consumer reads its generated ci.yml and no page lists the `ci.*` keys, so
  * the line names the one that sets it.
  */
-export const TIMEOUT_SETTING_COMMENT = "# ci.testTimeoutMinutes (default 25)";
+export const TIMEOUT_SETTING_COMMENT = `# ci.testTimeoutMinutes (default ${CI_TEST_JOB_TIMEOUT_MINUTES})`;
 
 /**
  * #5227: the comment above a test step that carries `--bail=1`, naming the

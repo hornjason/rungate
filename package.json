@@ -1,6 +1,6 @@
 {
   "name": "rungate",
-  "version": "0.8.75-rc.1",
+  "version": "0.8.75",
   "type": "module",
   "description": "Ship harness — conformity tests, scaffold, and agent briefs for AI-first development",
   "repository": {
@@ -70,6 +70,7 @@
     "scripts/ai-review-findings.ts",
     "scripts/ai-review-threads.ts",
     "scripts/ai-review-merge-drafts.ts",
+    "scripts/ai-review-fanout.ts",
     "scripts/ai-review-answered.ts",
     "scripts/ai-review-reply.ts",
     "scripts/ai-review-waiver.ts",

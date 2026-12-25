@@ -4451,7 +4451,7 @@ export function buildThreadsScript(version: string): string {
     `fi`,
     ``,
     `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then`,
-    `  echo "${AI_REVIEW_THREADS_COMMAND}: no review ran on this push (the diff is unchanged), so no threads were posted"`,
+    `  echo "${AI_REVIEW_THREADS_COMMAND}: no review ran on this push or label event (the diff is unchanged), so no threads were posted"`,
     `  exit 0`,
     `fi`,
     ``,
@@ -5232,7 +5232,7 @@ export function buildMergeDraftsScript(version: string): string {
     `# Only the merge writes the round's payload; anything already there is not it.`,
     `rm -f "$payload"`,
     // #3585: no run started, so there is no draft to merge and no failure to report.
-    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "AI review drafts: no reviewer run started on this push (the diff is unchanged), so there is nothing to merge"; exit 0; fi`,
+    `if [ "\${${AI_REVIEW_UNCHANGED_VAR}:-}" = yes ]; then echo "AI review drafts: no reviewer run started on this push or label event (the diff is unchanged), so there is nothing to merge"; exit 0; fi`,
     `# A kept file is read only if it is exactly what its run's keep step recorded.`,
     `# Sets REPLY to the path, or to "" — naming any file that changed after its run.`,
     `check() {`,
