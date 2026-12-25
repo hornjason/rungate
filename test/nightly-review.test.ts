@@ -154,8 +154,10 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     const steps = (Bun.YAML.parse(prReview()) as any).jobs["ai-review"].steps as any[];
     const fanout = steps.find((s: any) => s?.id === AI_REVIEW_FANOUT_STEP_ID);
     expect(fanout?.env?.[AI_REVIEW_FANOUT_ARGS_VAR], `no ${AI_REVIEW_FANOUT_ARGS_VAR} on step ${AI_REVIEW_FANOUT_STEP_ID}`).toBeString();
+    // The fan-out narrows the bare Write grant to an Edit allow on each run's own findings dir (Ops CHANGES a668f955c6); nothing else differs, so undo that one swap before comparing.
+    const widened = (a: string): string => a.replace("--allowedTools Read,Grep,Glob,Edit(/@@AI_REVIEW_FINDINGS_DIR@@/**) ", "--allowedTools Read,Grep,Glob,Write ");
     const theirs = new Set([
-      fanout.env[AI_REVIEW_FANOUT_ARGS_VAR],
+      widened(fanout.env[AI_REVIEW_FANOUT_ARGS_VAR]),
       ...steps
         .filter((s: any) => String(s.uses ?? "").startsWith(`${CLAUDE_CODE_ACTION}@`))
         .map((s: any) => s.with.claude_args)
