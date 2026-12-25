@@ -6,6 +6,7 @@
  * builds it from one GraphQL query):
  *   <payload> | bun scripts/audit-closing-references.ts --repo owner/name
  *   bun scripts/audit-closing-references.ts --fixture <file.json> --repo owner/name   # offline
+ *   bun scripts/audit-closing-references.ts --body-file <body.md> [--base-tree <dir>]   # before `gh pr create`: CRC-A1 and CRC-A2 on the file alone, no network (#5201)
  *
  * ## Why this reads a payload instead of calling the API
  *
@@ -137,7 +138,7 @@ import { adrPlanAgreementViolations } from "../lib/adr-plan-agreement";
 import { criterionMentionsOutsideForms, outOfFormLine, specFilesIn } from "../lib/board-mirror";
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
-import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_SETTING, prePrEvidenceRefusals, prePrEvidenceViolations, prePrReviewOff } from "../lib/pre-pr-evidence";
+import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_SETTING, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations, prePrReviewOff } from "../lib/pre-pr-evidence";
 import { committedTestCommandDecision } from "../lib/test-command";
 import { type CommittedFiles, readCommittedConfig } from "../lib/config-loader";
 
@@ -295,7 +296,159 @@ async function readPayload(): Promise<string> {
   return await new Response(process.stdin as unknown as ReadableStream).text();
 }
 
+/** What `readPrePrEvidence` reads: one body and what the readings around it came to (#5201). */
+interface PrePrEvidenceSource {
+  readonly body: string;
+  readonly changedPaths: readonly string[];
+  readonly author: PullRequestAuthor | null;
+  readonly filesTotal: number | null;
+  readonly closedIssues: readonly { readonly number: number; readonly body: string | null }[];
+  /** The BASE branch's committed files; the problems it met go on the list it is given. */
+  readonly baseFiles: (problems: string[]) => CommittedFiles;
+  readonly evidenceWarning: (message: string) => void;
+}
+
+/**
+ * The one place CRC-A1's command and CRC-A2's switch are read from the base branch, for the pull request
+ * check and for `--body-file` (#5201): two readers of one rule would be two deciders.
+ */
+function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
+  const { body, changedPaths, author, filesTotal, closedIssues, baseFiles, evidenceWarning } = source;
+  let testCommand: string | null = null;
+  const commandProblems: string[] = [];
+  const committed = committedTestCommandDecision(baseFiles(commandProblems));
+  if (committed.status === "unreadable") {
+    evidenceWarning(
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be read from the base branch's ` +
+        `committed config (${committed.why}), so whether this body shows its output was never read.`,
+    );
+  } else if (commandProblems.length > 0) {
+    evidenceWarning(
+      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be fetched from the base branch ` +
+        `(${commandProblems.join("; ")}), so whether this body shows its output was never read.`,
+    );
+  } else {
+    testCommand = committed.decision.command;
+  }
+  // #5031: whether CRC-A2 refuses is the consumer's setting in the BASE branch's committed config. Read
+  // once, and only if the body is missing its review section (the rule asks), so a clean body costs no read.
+  let prePrReviewRefuses: boolean | null = null;
+  const readPrePrReviewRefuses = (): boolean => {
+    if (prePrReviewRefuses !== null) return prePrReviewRefuses;
+    const problems: string[] = [];
+    const files = baseFiles(problems);
+    const reading = readCommittedConfig(files);
+    let refuses = true;
+    if (reading.status === "unreadable") {
+      evidenceWarning(
+        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the base branch's rungate config could not be read (${reading.why}), ` +
+          `so \`${PRE_PR_REVIEW_SETTING}\` was not read and CRC-A2 stays a refusal.`,
+      );
+    } else if (problems.length > 0) {
+      evidenceWarning(
+        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the base branch's rungate config could not be fetched ` +
+          `(${problems.join("; ")}), so \`${PRE_PR_REVIEW_SETTING}\` was not read and CRC-A2 stays a refusal.`,
+      );
+    } else if (reading.status === "resolved") {
+      refuses = !prePrReviewOff(reading.config);
+    }
+    prePrReviewRefuses = refuses;
+    return refuses;
+  };
+  const evidence = {
+    body,
+    changedPaths,
+    author,
+    testCommand,
+    filesTotal,
+    closedIssues,
+    prePrReviewRefuses: readPrePrReviewRefuses,
+  };
+  return evidence;
+}
+
+/**
+ * The base branch's committed files for `--body-file` (#5201), read with no network: `--base-tree <dir>`,
+ * or `origin/main` as this checkout holds it (`git show`, never `ls-remote` or `gh`). A checkout that
+ * does not hold `origin/main` is unreadable, and CRC-A1 then says UNMEASURED as it does in CI.
+ */
+function localBaseFiles(problems: string[]): CommittedFiles {
+  // `--base-tree <dir>` and `--base-tree=<dir>` both name it; a flag with no value, an empty one, or a directory that
+  // is missing or empty is unreadable, never a base whose every file is absent (that read CRC-A1 as the default `bun test`).
+  const given = process.argv.filter(a => a === "--base-tree" || a.startsWith("--base-tree="));
+  if (given.length > 0) {
+    const flag = given[0]!;
+    const baseTree = flag === "--base-tree" ? (arg("base-tree") ?? "") : flag.slice("--base-tree=".length);
+    const why = baseTree === "" || baseTree.startsWith("--")
+      ? "--base-tree names no directory"
+      : !existsSync(baseTree) || readdirSync(baseTree).length === 0 ? `--base-tree ${baseTree} is missing or empty` : null;
+    if (why !== null) return { ref: "--base-tree", readable: false, show: () => null, unreadableWhy: why };
+    return baseCommittedFiles("", null, true, baseTree, problems);
+  }
+  const ref = "origin/main";
+  const held = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { encoding: "utf-8", timeout: 30_000 });
+  if (held.status !== 0) {
+    return { ref, readable: false, show: () => null, unreadableWhy: `this checkout holds no ${ref}; run \`git fetch origin\`` };
+  }
+  const show = (rel: string): string | null => {
+    const r = spawnSync("git", ["show", `${ref}:${rel}`], { encoding: "utf-8", timeout: 30_000 });
+    if (r.status === 0) return String(r.stdout);
+    // A path the revision lacks is absent; any other failure (a timeout, a broken repo) is a problem, never an absent file.
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    if (r.status !== null && /does not exist|exists on disk, but not in/.test(said)) return null;
+    problems.push(`${rel}: ${said || `exit ${r.status}`}`);
+    return null;
+  };
+  return { ref, readable: true, show };
+}
+
+/**
+ * `--body-file <file>` (#5201): the pre-PR readings, on a body file alone, before `gh pr create`. It runs
+ * `prePrEvidenceRefusals` and `prePrEvidenceViolations`, the functions CI runs, over the file, with the
+ * base branch's command read locally. It fails on every annotation too (CI refuses only CRC-A2's), so a
+ * worker fixes CRC-A1 here and not after the pull request is red. It has no changed-file list, so it
+ * assumes the pull request changes code, the case where both parts are owed (an ADR-only body CI exempts fails here). The
+ * base is the local `origin/main`, which may be stale: fetch it first. An unreadable base fails, where CI annotates.
+ */
+function checkBodyFile(file: string): never {
+  let body: string;
+  try {
+    body = readFileSync(file, "utf-8");
+  } catch (e) {
+    return refuse(`the body file ${file} could not be read (${(e as Error).message}). UNMEASURED, not clean.`);
+  }
+  const unmeasured: string[] = [];
+  const evidence = readPrePrEvidence({
+    body,
+    changedPaths: ["<changed files not read>"],
+    author: null,
+    filesTotal: 1,
+    closedIssues: [],
+    baseFiles: problems => localBaseFiles(problems),
+    evidenceWarning: message => unmeasured.push(message),
+  });
+  const refusals = prePrEvidenceRefusals(evidence);
+  const violations = prePrEvidenceViolations(evidence);
+  // Unlike CI, where an unread base is an annotation, an unread base here fails: the file passed no reading it could not take.
+  if (unmeasured.length > 0) {
+    for (const m of unmeasured) console.error(m);
+    return refuse(`body file ${file}: the base branch's test command could not be read, so CRC-A1 was never checked. UNMEASURED, not clean. Run \`git fetch origin\`, or pass --base-tree <dir>.`);
+  }
+  if (violations.length > 0) {
+    for (const v of violations) console.error(`${refusals.includes(v) ? "REFUSED in CI" : "annotated in CI"}: ${v}`);
+    refuse(`body file ${file}: ${violations.length} pre-PR reading(s) failed, above. Fix the body and run this again before \`gh pr create\`.`);
+  }
+  console.log(
+    `closing references body file OK: ${file} shows CRC-A1 and CRC-A2. Not run: the checks that need GitHub's ` +
+      `closingIssuesReferences (the closing keyword, criterion ticks, strays) and GOAL-PREDICTED; the changed files were assumed to be code.`,
+  );
+  process.exit(0);
+}
+
 async function main(): Promise<void> {
+  const bodyFile = arg("body-file");
+  if (process.argv.includes("--body-file") && bodyFile === null) refuse("--body-file names no file. UNMEASURED, not clean.");
+  if (bodyFile !== null) checkBodyFile(bodyFile);
   const raw = (await readPayload()).trim();
   if (!raw) refuse("the payload is empty, so no reading was taken. This is UNMEASURED, not a clean pull request.");
 
@@ -742,59 +895,18 @@ async function main(): Promise<void> {
       arg("base-tree"),
       problems,
     );
-  let testCommand: string | null = null;
-  const commandProblems: string[] = [];
-  const committed = committedTestCommandDecision(baseFiles(commandProblems));
-  if (committed.status === "unreadable") {
-    evidenceWarning(
-      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be read from the base branch's ` +
-        `committed config (${committed.why}), so whether this body shows its output was never read.`,
-    );
-  } else if (commandProblems.length > 0) {
-    evidenceWarning(
-      `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be fetched from the base branch ` +
-        `(${commandProblems.join("; ")}), so whether this body shows its output was never read.`,
-    );
-  } else {
-    testCommand = committed.decision.command;
-  }
   const filesCounted = typeof filesTotal === "number" ? filesTotal : null;
   // #4940: the bodies of the issues closed here, so a `Source: goal` card's PR must carry a `Predicted:` line.
   const closedIssues = [...issues].map(([number, issue]) => ({ number, body: issue.body }));
-  // #5031: whether CRC-A2 refuses is the consumer's setting in the BASE branch's committed config. Read
-  // once, and only if the body is missing its review section (the rule asks), so a clean body costs no read.
-  let prePrReviewRefuses: boolean | null = null;
-  const readPrePrReviewRefuses = (): boolean => {
-    if (prePrReviewRefuses !== null) return prePrReviewRefuses;
-    const problems: string[] = [];
-    const files = baseFiles(problems);
-    const reading = readCommittedConfig(files);
-    let refuses = true;
-    if (reading.status === "unreadable") {
-      evidenceWarning(
-        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the base branch's rungate config could not be read (${reading.why}), ` +
-          `so \`${PRE_PR_REVIEW_SETTING}\` was not read and CRC-A2 stays a refusal.`,
-      );
-    } else if (problems.length > 0) {
-      evidenceWarning(
-        `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: the base branch's rungate config could not be fetched ` +
-          `(${problems.join("; ")}), so \`${PRE_PR_REVIEW_SETTING}\` was not read and CRC-A2 stays a refusal.`,
-      );
-    } else if (reading.status === "resolved") {
-      refuses = !prePrReviewOff(reading.config);
-    }
-    prePrReviewRefuses = refuses;
-    return refuses;
-  };
-  const evidence = {
+  const evidence = readPrePrEvidence({
     body: pr.body,
     changedPaths,
     author,
-    testCommand,
     filesTotal: filesCounted,
     closedIssues,
-    prePrReviewRefuses: readPrePrReviewRefuses,
-  };
+    baseFiles,
+    evidenceWarning,
+  });
   // ADR-053: a missing review section is refused, whatever RUNGATE_REQUIRE_CLOSING_REF says (it comes before refusals 4 and 5, so an author may meet the next refusal after fixing it); every other violation except GOAL-PREDICTED (#4940)
   // stays an annotation, and a refused one is not also printed as "not enforced".
   const refusals = prePrEvidenceRefusals(evidence);
