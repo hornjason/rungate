@@ -105,6 +105,7 @@
     "lib/worktree-collect.ts::entry.dest | entry: no-initialiser",
     "lib/worktree-collect.ts::slot | reassignable, no readable hole",
     "scripts/agent-test.ts::mine | lock: parameter (nested)",
+    "scripts/ai-review-fanout.ts::stepOutputFile | values: destructured (nested)",
     "scripts/ai-review-merge-drafts.ts::out | out: destructured",
     "scripts/ai-review-merge-drafts.ts::report.githubOutput | report: destructured",
     "scripts/ai-review-reply.ts::file | root: parameter (nested)",
