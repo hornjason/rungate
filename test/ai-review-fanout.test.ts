@@ -349,6 +349,28 @@ describe("ai-review-fanout", () => {
     }
   });
 
+  test("a tree and scratch dir reached through a symlink: the kept transcript still names the checkout, not the run's copy", async () => {
+    const c = fresh();
+    const link = join(root, `link-${++counter}`);
+    symlinkSync(c.dir, link);
+    const s = await runFanout({
+      tree: join(link, "tree"),
+      prompt: `go ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`,
+      runs: 3,
+      reviewer: { command: "claude", args: ["-p"] },
+      outDir: c.out,
+      timeoutMs: 20_000,
+      scratchDir: join(link, "scratch"),
+      env: { PATH: `${join(root, "bin")}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log },
+    });
+    expect(s.heard).toBe(3);
+    for (const k of [1, 2, 3]) {
+      const exec = readFileSync(execPath(c, k), "utf-8");
+      expect(exec, "the session's real-path copy was not rewritten").not.toContain(`run-${k}`);
+      expect(exec).toContain(`"cwd":"${join(link, "tree")}"`);
+    }
+  });
+
   test("a relative PATH entry is read against the caller's cwd, not the run's tree copy", async () => {
     const c = fresh();
     const relbin = join(c.dir, "relbin");

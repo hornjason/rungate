@@ -42,6 +42,7 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
   writeFileSync,
@@ -267,7 +268,8 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
         copyFileSync(p.scratchDraft, p.draftPath);
         draftSha = sha256(p.draftPath);
         // The session read its own copy; the readers (`--checkout-root`) know the checkout, so its paths are the checkout's.
-        const transcript = readFileSync(p.stdoutPath, "utf-8").split(p.tree).join(o.tree);
+        // A session reports its cwd by the real path, so a tree under a symlink (macOS /tmp is /private/tmp) is rewritten by both spellings.
+        const transcript = readFileSync(p.stdoutPath, "utf-8").split(realpathSync(p.tree)).join(o.tree).split(p.tree).join(o.tree);
         writeFileSync(p.executionPath, executionAsArray(transcript), { mode: 0o600 });
         executionSha = sha256(p.executionPath);
       } catch {
