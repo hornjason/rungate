@@ -2546,6 +2546,9 @@ describe("#5201: --body-file reads the pull request body before the pull request
     expect(r.code, r.err + r.out).toBe(REFUSE_EXIT);
     expect(r.err + r.out).toContain(A1);
     expect(r.err + r.out).not.toContain(A2);
+    const mutant = check(buildMutant(), `Fixes #9\n${REVIEWED}`);
+    expect(mutant.code, "the mutant must not fail").toBe(0);
+    expect(mutant.err + mutant.out, "the mutant reaches the failure").toContain(A1);
   });
 
   test("a block that shows another command than the base branch's fails the test-output reading, so the test reads the base config", () => {
@@ -2557,6 +2560,8 @@ describe("#5201: --body-file reads the pull request body before the pull request
   test("no network call is made and no token is needed: the stub gh is never run", () => {
     for (const body of [NEITHER, BOTH]) {
       const r = check(SCRIPT, body, [], { GITHUB_TOKEN: "", GH_TOKEN: "" });
+      expect(r.err, "the body file was read, not an empty payload").not.toContain("payload is empty");
+      expect(r.code, r.err + r.out).toBe(body === BOTH ? 0 : REFUSE_EXIT);
       expect(r.calls, "gh was called").toBe("");
     }
   });
@@ -2589,5 +2594,27 @@ describe("#5201: --body-file reads the pull request body before the pull request
     const r = spawnSync(process.execPath, [SCRIPT, "--body-file", join(scratch, "no-such-body.md"), "--base-tree", tree()], { encoding: "utf-8" });
     expect(r.status).toBe(REFUSE_EXIT);
     expect(String(r.stderr)).toContain("UNMEASURED");
+    const m = spawnSync(process.execPath, [buildMutant(), "--body-file", join(scratch, "no-such-body.md"), "--base-tree", tree()], { encoding: "utf-8" });
+    expect(m.status, "the mutant must not fail").toBe(0);
+    expect(String(m.stderr)).toContain("UNMEASURED");
+  });
+
+  test("a checkout with no origin/main cannot read the base command: it fails as UNMEASURED, never OK", () => {
+    const repo = mkdtempSync(join(scratch, "bf-nobase-"));
+    spawnSync("git", ["-C", repo, "init", "-q"]);
+    const args = [SCRIPT, "--body-file", bodyFile(NEITHER.replace("What this does.", `\n${FENCE}\n\$ bun test\n${FENCE}`) + REVIEWED)];
+    const r = spawnSync(process.execPath, args, { encoding: "utf-8", cwd: repo });
+    expect(r.status, String(r.stderr) + String(r.stdout)).toBe(REFUSE_EXIT);
+    expect(String(r.stderr)).toContain("UNMEASURED");
+    expect(String(r.stdout)).not.toContain("body file OK");
+    const m = spawnSync(process.execPath, [buildMutant(), ...args.slice(1)], { encoding: "utf-8", cwd: repo });
+    expect(m.status, "the mutant must not fail").toBe(0);
+    expect(String(m.stderr)).toContain("UNMEASURED");
+  });
+
+  test("--body-file with no value is refused, not read as a payload on stdin", () => {
+    const r = spawnSync(process.execPath, [SCRIPT, "--body-file"], { encoding: "utf-8", input: "" });
+    expect(r.status).toBe(REFUSE_EXIT);
+    expect(String(r.stderr)).toContain("names no file");
   });
 });

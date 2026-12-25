@@ -372,9 +372,9 @@ function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
  * or `origin/main` as this checkout holds it (`git show`, never `ls-remote` or `gh`). A checkout that
  * does not hold `origin/main` is unreadable, and CRC-A1 then says UNMEASURED as it does in CI.
  */
-function localBaseFiles(): CommittedFiles {
+function localBaseFiles(problems: string[]): CommittedFiles {
   const baseTree = arg("base-tree");
-  if (baseTree !== null) return baseCommittedFiles("", null, true, baseTree, []);
+  if (baseTree !== null) return baseCommittedFiles("", null, true, baseTree, problems);
   const ref = "origin/main";
   const held = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { encoding: "utf-8", timeout: 30_000 });
   if (held.status !== 0) {
@@ -382,7 +382,12 @@ function localBaseFiles(): CommittedFiles {
   }
   const show = (rel: string): string | null => {
     const r = spawnSync("git", ["show", `${ref}:${rel}`], { encoding: "utf-8", timeout: 30_000 });
-    return r.status === 0 ? String(r.stdout) : null;
+    if (r.status === 0) return String(r.stdout);
+    // A path the revision lacks is absent; any other failure (a timeout, a broken repo) is a problem, never an absent file.
+    const said = `${r.stderr ?? ""}${r.error ? String(r.error) : ""}`.trim();
+    if (r.status !== null && /does not exist|exists on disk, but not in/.test(said)) return null;
+    problems.push(`${rel}: ${said || `exit ${r.status}`}`);
+    return null;
   };
   return { ref, readable: true, show };
 }
@@ -392,7 +397,8 @@ function localBaseFiles(): CommittedFiles {
  * `prePrEvidenceRefusals` and `prePrEvidenceViolations`, the functions CI runs, over the file, with the
  * base branch's command read locally. It fails on every annotation too (CI refuses only CRC-A2's), so a
  * worker fixes CRC-A1 here and not after the pull request is red. It has no changed-file list, so it
- * assumes the pull request changes code, the case where both parts are owed.
+ * assumes the pull request changes code, the case where both parts are owed (an ADR-only body CI exempts fails here). The
+ * base is the local `origin/main`, which may be stale: fetch it first. An unreadable base fails, where CI annotates.
  */
 function checkBodyFile(file: string): never {
   let body: string;
@@ -408,12 +414,16 @@ function checkBodyFile(file: string): never {
     author: null,
     filesTotal: 1,
     closedIssues: [],
-    baseFiles: () => localBaseFiles(),
+    baseFiles: problems => localBaseFiles(problems),
     evidenceWarning: message => unmeasured.push(message),
   });
   const refusals = prePrEvidenceRefusals(evidence);
   const violations = prePrEvidenceViolations(evidence);
-  for (const m of unmeasured) console.log(m);
+  // Unlike CI, where an unread base is an annotation, an unread base here fails: the file passed no reading it could not take.
+  if (unmeasured.length > 0) {
+    for (const m of unmeasured) console.error(m);
+    return refuse(`body file ${file}: the base branch's test command could not be read, so CRC-A1 was never checked. UNMEASURED, not clean. Run \`git fetch origin\`, or pass --base-tree <dir>.`);
+  }
   if (violations.length > 0) {
     for (const v of violations) console.error(`${refusals.includes(v) ? "REFUSED in CI" : "annotated in CI"}: ${v}`);
     refuse(`body file ${file}: ${violations.length} pre-PR reading(s) failed, above. Fix the body and run this again before \`gh pr create\`.`);
@@ -427,6 +437,7 @@ function checkBodyFile(file: string): never {
 
 async function main(): Promise<void> {
   const bodyFile = arg("body-file");
+  if (process.argv.includes("--body-file") && bodyFile === null) refuse("--body-file names no file. UNMEASURED, not clean.");
   if (bodyFile !== null) checkBodyFile(bodyFile);
   const raw = (await readPayload()).trim();
   if (!raw) refuse("the payload is empty, so no reading was taken. This is UNMEASURED, not a clean pull request.");
