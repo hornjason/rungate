@@ -134,7 +134,7 @@ import {
   AI_REVIEW_CREDS_TITLE,
   AI_REVIEW_FINDINGS_DIR_SUFFIX,
   AI_REVIEW_JOB,
-  AI_REVIEW_ACTION_STEP_ID,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_REQUIRED_EXIT,
   AI_REVIEW_VERTEX_AUTH_STEP_ID,
   AI_REVIEW_WORKFLOW_FILE,
@@ -779,13 +779,13 @@ describe("#893: the cloud credential gets its own directory, and a rule the revi
     const steps = doc.jobs[AI_REVIEW_JOB].steps as any[];
     const ids = steps.map(s => s?.id);
     const relocateAt = ids.indexOf(AI_REVIEW_CREDS_RELOCATE_STEP_ID);
-    const reviewAt = ids.indexOf(AI_REVIEW_ACTION_STEP_ID);
+    const reviewAt = ids.indexOf(AI_REVIEW_FANOUT_STEP_ID);
     expect(relocateAt, `no step has id ${AI_REVIEW_CREDS_RELOCATE_STEP_ID}`).toBeGreaterThan(-1);
     expect(relocateAt, "the credential is relocated AFTER the reviewer runs").toBeLessThan(reviewAt);
 
     // The LAST expression in the flag: AC-3d holds the credential's the last thing
     // in the args, and CRC-N2's confine expression (#3642) rides before it.
-    const claudeArgs = String(steps[reviewAt]?.with?.claude_args ?? "");
+    const claudeArgs = String(steps[reviewAt]?.env?.AI_REVIEW_CLAUDE_ARGS ?? "");
     const denyFlag = claudeArgs.slice(claudeArgs.indexOf("--disallowedTools"));
     const named = [
       ...denyFlag.matchAll(/\$\{\{\s*steps\.([A-Za-z0-9_-]+)\.outputs\.([A-Za-z0-9_-]+)\s*\}\}/g),

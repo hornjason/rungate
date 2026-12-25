@@ -64,6 +64,66 @@
       "to": "AC-6b: the module imports only siblings, and none of them imports it back",
       "issue": 3191,
       "why": "The case asserted ai-review-step.ts has no relative import at all, which forbade the extraction #3191 plans (PRs 1-7 move code into sibling modules). The subject is unchanged: the direction of the dependency. It now permits siblings and refuses a cycle back to the entry, so a sibling importing the entry turns it red, and the closure is read through the shared sibling-closure helper."
+    },
+    {
+      "from": "AC-1: the file carries exactly the three vertex markers the AC counts",
+      "to": "AC-1: the file carries exactly the vertex markers the AC counts",
+      "issue": 5231,
+      "why": "The title said three because the file held three action runs, each with its own vertex marker. #5231 PR 3 replaced the runs with one fan-out step, so the count the AC reads is no longer three. The case still counts the markers in the generated file and in the committed one and fails on any other number."
+    },
+    {
+      "from": "AC-1: the review step is a SHA-pinned anthropics/claude-code-action",
+      "to": "AC-1: the verifier steps, the job's only action invocations, are SHA-pinned anthropics/claude-code-action",
+      "issue": 5231,
+      "why": "The review no longer invokes the action: #5231 PR 3 runs the reviewer sessions directly in one fan-out step. The pin guard moved to the steps that still invoke the action, the verifiers, and a sibling case (the fan-out step has no `uses:`) asserts the review step is not an action, so an unpinned action invocation anywhere in the job still turns it red."
+    },
+    {
+      "from": "AC-2: mode oauth supplies claude_code_oauth_token from CLAUDE_CODE_OAUTH_TOKEN",
+      "to": "AC-2: mode oauth supplies CLAUDE_CODE_OAUTH_TOKEN to the fan-out from CLAUDE_CODE_OAUTH_TOKEN",
+      "issue": 5231,
+      "why": "The action took the credential as the input claude_code_oauth_token; the direct claude run takes it as the environment variable CLAUDE_CODE_OAUTH_TOKEN. The subject is unchanged: oauth mode hands the review its credential from that one secret."
+    },
+    {
+      "from": "AC-3: mode apikey supplies anthropic_api_key from ANTHROPIC_API_KEY",
+      "to": "AC-3: mode apikey supplies ANTHROPIC_API_KEY to the fan-out from ANTHROPIC_API_KEY",
+      "issue": 5231,
+      "why": "The action took the credential as the input anthropic_api_key; the direct claude run takes it as the environment variable ANTHROPIC_API_KEY. The subject is unchanged: apikey mode hands the review its credential from that one secret."
+    },
+    {
+      "from": "AC-6: the model reaches the action, and the file names it once",
+      "to": "AC-6: the model reaches the fan-out and the verifiers, and the file names it once each",
+      "issue": 5231,
+      "why": "The model used to reach one action per run; it now reaches the one fan-out step and each verifier. The case still asserts it arrives and that the file names it exactly once per step, so a second spelling turns it red."
+    },
+    {
+      "from": "AC-6b: the prompt the action receives names both",
+      "to": "AC-6b: the prompt the fan-out receives names both",
+      "issue": 5231,
+      "why": "The prompt is no longer handed to an action: the fan-out step reads it from a file and gives it to each session. The case still asserts the prompt names both the key and the prepare step's id."
+    },
+    {
+      "from": "AC-8: an action that cannot authenticate does not red the job by itself",
+      "to": "AC-8: a reviewer that cannot authenticate does not red the job by itself",
+      "issue": 5231,
+      "why": "The reviewer is no longer an action; the subject is the same: a reviewer with no usable credential leaves the job's own exit unmoved."
+    },
+    {
+      "from": "AC-8: exactly one input per secret — no second spelling anywhere in the file",
+      "to": "AC-8: exactly one place per secret per step — no second spelling anywhere in the file",
+      "issue": 5231,
+      "why": "The fan-out step takes its credential from the environment rather than an input, so the unit is the place a step names the secret, not an input. The case still fails on a second spelling of any secret in a step."
+    },
+    {
+      "from": "AC-8: mode exclusivity — a credential input names its own mode and its own secret",
+      "to": "AC-8: mode exclusivity — a credential names its own mode and its own secret, in the fan-out's env and in each verifier's inputs",
+      "issue": 5231,
+      "why": "The credential reaches the review as an environment variable of the fan-out step and the verifiers still take it as an input. The case reads both positions and still fails when a credential is supplied under another mode or from another secret."
+    },
+    {
+      "from": "AC-A3: the action step still has it too — this adds a binding, it does not move one",
+      "to": "AC-A3: the fan-out step still has it too — this adds a binding, it does not move one",
+      "issue": 5231,
+      "why": "The review step this case reads is no longer an action step: #5231 PR 3 made it the one fan-out step. The case still asserts that step carries the binding the earlier step has, so removing it from the fan-out turns the case red."
     }
   ],
   "titles": [
@@ -93,16 +153,16 @@
     "AC-1: no credential resolves none",
     "AC-1: no mode is decided in an `if:` expression",
     "AC-1: precedence is CLAUDE_CODE_OAUTH_TOKEN, then ANTHROPIC_API_KEY",
-    "AC-1: the file carries exactly the three vertex markers the AC counts",
+    "AC-1: the file carries exactly the vertex markers the AC counts",
     "AC-1: the precedence list is the secret credentials, in order, plus none",
-    "AC-1: the review step is a SHA-pinned anthropics/claude-code-action",
+    "AC-1: the verifier steps, the job's only action invocations, are SHA-pinned anthropics/claude-code-action",
     "AC-1: the script in the file is the script the builder produces",
     "AC-1: the vertex auth step is a SHA-pinned google-github-actions/auth",
     "AC-1: the workflow on disk names all three outcomes, and says 3 is not 2",
     "AC-1: use_vertex is enabled for the vertex mode and no other",
     "AC-2, the PAIR: one thing varies \u2014 WHEN the file was written",
     "AC-2: a clean payload exits 0 AND says so, so the refusal is not unconditional",
-    "AC-2: mode oauth supplies claude_code_oauth_token from CLAUDE_CODE_OAUTH_TOKEN",
+    "AC-2: mode oauth supplies CLAUDE_CODE_OAUTH_TOKEN to the fan-out from CLAUDE_CODE_OAUTH_TOKEN",
     "AC-2: no step inside the job carries an `if` either",
     "AC-2: nothing in the file reads a credential inside a `${{ }}` condition",
     "AC-2: the ai-review job is present \u2014 asserted before anything is compared",
@@ -112,7 +172,7 @@
     "AC-3: a payload that is not there is UNMEASURED and refuses, not a quiet pass",
     "AC-3: a project that configures no branches still gets the default on push",
     "AC-3: ai-review.yml restricts pull_request by no base branch",
-    "AC-3: mode apikey supplies anthropic_api_key from ANTHROPIC_API_KEY",
+    "AC-3: mode apikey supplies ANTHROPIC_API_KEY to the fan-out from ANTHROPIC_API_KEY",
     "AC-3: the credential is READABLE at the new path, byte for byte",
     "AC-3: the four glob patterns still reach ci.yml's push list, quoted",
     "AC-3: the header and the run script agree about whether findings are read",
@@ -138,7 +198,7 @@
     "AC-6: the command is registered, and takes no --project-root",
     "AC-6: the header and the action line are deterministic",
     "AC-6: the identifier is assigned exactly once in this module",
-    "AC-6: the model reaches the action, and the file names it once",
+    "AC-6: the model reaches the fan-out and the verifiers, and the file names it once each",
     "AC-6: the pin is an exact version, not a family name",
     "AC-6: the seal goes to GITHUB_OUTPUT and never to a file beside the baseline",
     "AC-6: the string true with no credential exits non-zero",
@@ -154,7 +214,7 @@
     "AC-6b: no refusal inlines a non-zero exit literal",
     "AC-6b: the module imports only siblings, and none of them imports it back",
     "AC-6b: the prompt reaches the generated file through the builder, verbatim",
-    "AC-6b: the prompt the action receives names both",
+    "AC-6b: the prompt the fan-out receives names both",
     "AC-6c: an EXACT pinned identifier is not a violation",
     "AC-6d: a family word is caught wherever it sits, not only after 'model:'",
     "AC-6e: the alias list is non-empty and each entry is load-bearing",
@@ -172,9 +232,9 @@
     "AC-7: the refusal reads the variable exactly, like the auth step does",
     "AC-7: the step is in the generated file, verbatim, and carries no `if`",
     "AC-7: what the depth bound COSTS, asserted rather than described",
-    "AC-8: an action that cannot authenticate does not red the job by itself",
-    "AC-8: exactly one input per secret \u2014 no second spelling anywhere in the file",
-    "AC-8: mode exclusivity \u2014 a credential input names its own mode and its own secret",
+    "AC-8: a reviewer that cannot authenticate does not red the job by itself",
+    "AC-8: exactly one place per secret per step \u2014 no second spelling anywhere in the file",
+    "AC-8: mode exclusivity \u2014 a credential names its own mode and its own secret, in the fan-out's env and in each verifier's inputs",
     "AC-8: no conditional on the job or on any step",
     "AC-8: the three steps this issue adds or keeps are all present and unconditional",
     "AC-8a: a second literal fails this case \u2014 the mutation, performed",
@@ -210,7 +270,7 @@
     "AC-9f: the two completed/not-completed states say different things",
     "AC-A1: the COMMITTED workflow's report step carries the findings path",
     "AC-A2: the GENERATOR emits it, so the fix is not only in the artifact",
-    "AC-A3: the action step still has it too \u2014 this adds a binding, it does not move one",
+    "AC-A3: the fan-out step still has it too \u2014 this adds a binding, it does not move one",
     "AC-A4: with the path wired, a payload reaches the unadjudicated branch",
     "AC-B1: no execution file \u2014 the action declined, and the guard is named",
     "AC-B2: an execution file \u2014 the reviewer ran, and the guard is NOT named",
