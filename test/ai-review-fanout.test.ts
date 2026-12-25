@@ -446,12 +446,12 @@ describe("ai-review-fanout", () => {
     expect(JSON.parse(readFileSync(execPath(c, 1), "utf-8"))).toEqual([{ type: "assistant", cwd: c.tree }, { type: "result", run: 1 }]);
   });
 
-  test("step outputs: heard runs read success with their digests, any other run reads failure with none, failed_first is false", async () => {
+  test("step outputs: heard runs read success with their digests, any other run reads failure with none, failed_first is true", async () => {
     const c = fresh();
     const s = await run(c, { FAKE_RUN_2: "fail", FAKE_RUN_3: "modify" });
     const lines = fanoutStepOutputs(s);
     expect(lines).toContain("heard=1");
-    expect(lines).toContain("failed_first=false");
+    expect(lines).toContain("failed_first=true");
     expect(lines).toContain("run_1_outcome=success");
     expect(lines.find(l => l.startsWith("run_1_draft_sha="))).toMatch(/^run_1_draft_sha=[0-9a-f]{64}$/);
     expect(lines.find(l => l.startsWith("run_1_execution_sha="))).toMatch(/^run_1_execution_sha=[0-9a-f]{64}$/);
@@ -460,6 +460,12 @@ describe("ai-review-fanout", () => {
       expect(lines).toContain(`run_${k}_draft_sha=`);
       expect(lines).toContain(`run_${k}_execution_sha=`);
     }
+  });
+
+  test("failed_first is false when every run was heard", async () => {
+    const c = fresh();
+    const s = await run(c, {});
+    expect(fanoutStepOutputs(s)).toContain("failed_first=false");
   });
 
   test("--github-output appends those outputs", async () => {

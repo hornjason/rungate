@@ -344,16 +344,16 @@ export function fanoutReport(s: FanoutSummary): string[] {
  * line each. A run's outcome is `success` only when it was heard and `failure`
  * otherwise (the two words the merge and the report already key on); its digests
  * are empty unless it was heard, so the merge reads a run nothing vouches for as
- * not written. `failed_first` is the constant `false` and is NOT measured here:
- * each run's cwd is its own copy, but the reviewer's env still carries the real
- * checkout's path, so a run that writes there is not seen by this module. The
- * drift step that reads the checkout itself is what detects such a change; this
- * output must not be read as proof that the checkout is untouched.
+ * not written. `failed_first` is `true` when any run was not heard, because that
+ * run published no execution file (the keep step reads the same pair: a failed
+ * run and no execution file). It says nothing about the checkout: a run that
+ * writes there is not seen by this module, and the drift step that reads the
+ * checkout itself detects that.
  */
 export function fanoutStepOutputs(s: FanoutSummary): string[] {
   return [
     `heard=${s.heard}`,
-    `failed_first=false`,
+    `failed_first=${s.runs.some(r => r.outcome !== "heard")}`,
     ...s.runs.flatMap(r => [
       `run_${r.run}_outcome=${r.outcome === "heard" ? "success" : "failure"}`,
       `run_${r.run}_draft_sha=${r.outcome === "heard" ? (r.draftSha ?? "") : ""}`,
