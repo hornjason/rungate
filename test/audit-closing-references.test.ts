@@ -2510,7 +2510,7 @@ describe("#5201: --body-file reads the pull request body before the pull request
   };
   const check = (script: string, body: string, extra: string[] = [], env: Record<string, string> = {}) => {
     const gh = stubGh();
-    const base = { ...process.env, PATH: `${gh.dir}:${process.env.PATH}`, ...env };
+    const base: Record<string, string | undefined> = { ...process.env, PATH: `${gh.dir}:${process.env.PATH}`, ...env };
     delete base.GITHUB_TOKEN;
     delete base.GH_TOKEN;
     const r = spawnSync(process.execPath, [script, "--body-file", bodyFile(body), "--repo", THIS_REPO, "--base-tree", tree(), ...extra], {
@@ -2541,14 +2541,14 @@ describe("#5201: --body-file reads the pull request body before the pull request
     expect(r.out).toContain("closingIssuesReferences");
   });
 
-  test("a body with the review section and no test block fails on CRC-A1 alone", () => {
+  test("a body with the review section and no test block fails on the test-output reading alone", () => {
     const r = check(SCRIPT, `Fixes #9\n${REVIEWED}`);
     expect(r.code, r.err + r.out).toBe(REFUSE_EXIT);
     expect(r.err + r.out).toContain(A1);
     expect(r.err + r.out).not.toContain(A2);
   });
 
-  test("a block that shows another command than the base branch's fails CRC-A1, so the test reads the base config", () => {
+  test("a block that shows another command than the base branch's fails the test-output reading, so the test reads the base config", () => {
     const r = check(SCRIPT, `Fixes #9\n\n${FENCE}\n$ npm test\n 3 pass\n${FENCE}\n${REVIEWED}`);
     expect(r.code, r.err + r.out).toBe(REFUSE_EXIT);
     expect(r.err + r.out).toContain("`bun test`");
