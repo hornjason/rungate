@@ -662,6 +662,13 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
       "rungate ai-review-merge-drafts --out <payload.json> " +
       "[--outcome <o> --execution <path> ... --github-output <path>] <draft.json> [<draft.json> ...]",
   },
+  "ai-review-fanout": {
+    script: "scripts/ai-review-fanout.ts",
+    summary: "Run an AI review round's reviewer sessions at once, each in its own copy of the tree",
+    usage:
+      "rungate ai-review-fanout --tree <dir> --prompt-file <file> --runs <n> --out-dir <dir> " +
+      "--scratch <dir> --timeout-seconds <s> -- <reviewer> [args...]",
+  },
   // ADR-045 row 1 (#3574): the generated `ai-review-answered.yml` runs in a
   // consumer's repository, which holds no copy of rungate's sources at any
   // path a workflow could name. This registry is that path. No
