@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-24",
+  "updated": "2026-12-25",
   "priorities": [
     "AN ASSIGNMENT IS A DECLARATION; A PUSHED BRANCH OR AN OPEN PR IS EVIDENCE. Jason's call, 2026-11-09, after he asked how we know an assigned, unblocked issue is actually being worked. MEASURED THAT DAY: six issues were assigned to `hornjason` and ZERO had an open pull request — #1717, #1764, #1885, #1921, #1168 had no pushed work at all, and #1931's only work was commit `3bd05a14` sitting unpushed in a local worktree, invisible to every GitHub reading. WHY THE EXISTING MACHINERY COULD NOT SEE IT, and both halves are working as designed: `whyNotReady` in `lib/board-ready-fanout.ts` returns `somebody has claimed it` for an open, unblocked, ASSIGNED issue, so an assignment removes an issue from the Ready pool; and `scripts/board-status-sweep.ts` releases a claim only after `STALE_CLAIM_DAYS = 7` of silence AND no open PR. The sweep ran six times on 2026-11-09, all success, and correctly left all six alone, because every one of them read 0 to 2 days idle. THE CLOCK IS `updatedAt`, WHICH A COMMENT BUMPS. So writing status notes about an issue is indistinguishable from working it, and a session that claims an issue and then discusses it holds that claim forever. ACTIONS TAKEN 2026-11-09: `rg/1931-census-dirs` pushed so #1931 is visible; the other five claims released with `--remove-assignee`. DO NOT RE-CLAIM AN ISSUE YOU ARE NOT ABOUT TO PUSH A BRANCH FOR. The two fixes this implies are NOT yet built: (1) one function returning WORKING / PARKED / INVISIBLE from PR and branch rather than from the assignee field, read by both the lane-health check and the stale sweep so there is ONE decider; (2) stage item D4, which names unpushed local work in every run.",
     "THE BOARD IS REAL WHERE THE PIPELINE RAN, AND ONLY THERE. Correction of my own framing, 2026-11-09, after Jason challenged it. The CLI did fill this board: `plan-spec` wrote the milestones from the spec's Phase placement table, `plan-issues --decompose` created the issues, `plan-deps` wrote the blocked-by edges. Verified on 2026-11-09 by reading the cards: #1717 carries milestone `Pipeline Phase 6` and names SC-2615, SC-2616 and SC-2617; #1722 carries `Pipeline Phase 9` and names SC-2625. Against that, #1934 and #1935 — both filed by hand on 2026-11-09 — carry NO milestone and name NO criterion. THAT IS THE WHOLE OF WHAT IS UNREAL, and it is already measured rather than argued: board-conformance on 2026-11-09 read spec-placement SHORT at 87 of 1815 and criteria-named SHORT at 41 of 70. MAKING IT REAL IS E1 AND E2, not new tooling: for every testable spec, either plan it through the pipeline or declare it UNPLANNED, and give every open issue a criterion or a declaration that it serves none. Do NOT decompose all 1815 criteria into issues — the UNPLANNED declaration is the intended answer for a spec nobody is shipping. Separately and much smaller: `scripts/work-status.ts` prints the Ready lane with no sort, so two cards appear in array order. The ORDER IS REAL where it is decided — the promoter sorts by phase then age — so this is a display gap, not a board gap, and I overstated it before checking.",
@@ -242,6 +242,22 @@
     }
   ],
   "sessions": [
+    {
+      "date": "2026-12-25 session 138 (rungate 0.8.75 reaches latest, carrying IssueCloseGuard's echo-to-pipe fix and CI bundle claims 1-4; IssueCloseGuard's built-text reading, after the candidate; the pre-PR body check; AI Review's fan-out library and its recall and wall-time runner; session 137's record; the first merge of 2026-12-25 is #5236)",
+      "items": [
+        "MERGED: every pull request in prs_merged, the first-parent commits on main after session 137's base (e2df9058), oldest first: #5219 2026-12-24 11:09Z = 2026-12-24 06:09 America/New_York; #5220 2026-12-24 12:47Z = 2026-12-24 07:47 America/New_York; #5222 2026-12-24 21:52Z = 2026-12-24 16:52 America/New_York; #5225 2026-12-24 22:55Z = 2026-12-24 17:55 America/New_York; #5228 2026-12-24 23:36Z = 2026-12-24 18:36 America/New_York; #5230 2026-12-25 01:27Z = 2026-12-24 20:27 America/New_York; #5232 2026-12-25 03:09Z = 2026-12-24 22:09 America/New_York; #5233 2026-12-25 04:38Z = 2026-12-24 23:38 America/New_York; #5236 2026-12-25 06:27Z = 2026-12-25 01:27 America/New_York; 9 PRs.",
+        "FIRST MERGE: the first merge of 2026-12-25 is PR #5236 at 2026-12-25 06:27Z = 2026-12-25 01:27 America/New_York; the last merge of 2026-12-24 is PR #5233 at 2026-12-25 04:38Z = 2026-12-24 23:38 America/New_York.",
+        "PR COUNT: 9 PRs merged: #5219, #5220, #5222, #5225, #5228, #5230, #5232, #5233, #5236.",
+        "MERGE TIMES: America/New_York, from GitHub's mergedAt: #5219 2026-12-24 06:09; #5220 2026-12-24 07:47; #5222 2026-12-24 16:52; #5225 2026-12-24 17:55; #5228 2026-12-24 18:36; #5230 2026-12-24 20:27; #5232 2026-12-24 22:09; #5233 2026-12-24 23:38; #5236 2026-12-25 01:27.",
+        "RELEASES: release.yml runs created since the base commit e2df9058, oldest first: tag v0.8.75-rc.0 run 51579705111 success at 2026-12-24 11:55Z = 2026-12-24 06:55 America/New_York; tag v0.8.75-rc.1 run 51679989579 success at 2026-12-24 22:40Z = 2026-12-24 17:40 America/New_York; tag v0.8.75 run 51732084656 success at 2026-12-25 05:28Z = 2026-12-25 00:28 America/New_York.",
+        "CI FIRST ATTEMPT: #5219 passed first time on its final head commit; #5220 passed first time on its final head commit; #5222 passed first time on its final head commit; #5225 not green on its head commit 48158749: AI Review Answered cancelled; re-run 1 time (Closing references ran 2 times); #5228 passed first time on its final head commit; #5230 not green on its head commit 1fe46b1b: AI Review Answered cancelled; #5232 not green on its head commit 7d55ac59: AI Review Answered cancelled, AI Review Answered cancelled, AI Review Answered cancelled; #5233 passed first time on its final head commit; #5236 passed first time on its final head commit.",
+        "RELEASE 0.8.75: rc.0 (#5220), rc.1 (#5228) and the final (#5236, for #5208) each carry IssueCloseGuard's echo-to-pipe fix (#5197); rc.1 added CI bundle claims 1-4 (#5222). IssueCloseGuard's built-text reading (#5225) merged after rc.1's tag, and the final was cut from that tag, so neither published 0.8.75 build carries it: it ships in the next candidate. The final waited for the soak RELEASING.md asks after a candidate, three merges with no change under .github/workflows/ since v0.8.75-rc.1 (#5230, #5232, #5233), and its step 4b rehearsal read ACCEPTED. release-step.ts step 9 checks the test job before it merges main into a DIRTY release PR, and a final's PR is DIRTY by design, so the fleet builder merged main into it by hand; the tool fix is parked as a follow-up to #5065.",
+        "CI PLAN, ROWS 2 AND 7 (hornjason/fleetglass#1979): row 2 is #5222, claims 1-4 of #5221 (claim 5, one job for the small checks, moved to its own issue); the fleet's Ops kept claims 1, 2 and 4 and left claim 3, label-event verdict reuse, unmeasured until the next labeled review run. Row 7 is #5231: its first PR (#5232) is the fan-out library, and its second (#5233, for #5234) is the runner that gates the third on fan-out wall time at most 1.5x the slowest single reviewer run with recall no lower than the sequential path's. That live reading waits on Jason's spend decision, and the third PR waits on the reading.",
+        "WORKER AND GUARD CHECKS: IssueCloseGuard reads built text that names no gh and no close as none when printf, echo or a here-document runs under a shell, nohup, bash -c or ssh (#5225, for #5224); audit-closing-references --body-file lets a worker check its PR body's Pre-PR review section and test block before the PR is opened (#5230, for #5201).",
+        "SESSION 137: the project's record of 2026-12-24 (#5219), written from a fresh clone by the fleet helm.",
+        "THIS ENTRY: a state-only PR from a fresh clone, written by the fleet helm (coord-steward-194) under PLAYBOOK P-023, at the fleet Ops's CURRENCY flag after #5236, the first merge of 2026-12-25."
+      ]
+    },
     {
       "date": "2026-12-24 session 137 (the bucket-line test accepts a release candidate's prerelease pin; session 136's record; AI Review gives a verifier an empty prompt when the evidence step counts no blocking finding, and installs Claude Code once per job and hands its path to every action run; the first merge of 2026-12-24 is #5217)",
       "items": [
@@ -1827,23 +1843,30 @@
     }
   ],
   "session": {
-    "number": 137,
-    "date": "2026-12-24",
-    "summary": "From session 136's base (fec9015ca) to 10:56Z on 2026-12-24 the lanes merged 4 PRs: the bucket-line test accepting a release candidate's prerelease version in the board-ready pin capture (#5212, for #5211); session 136's record (#5213); and two AI Review cost cuts from the fleet's CI efficiency loop: a verifier's prompt is empty when the evidence step counts 0 blocking findings, so it neither installs Claude Code nor calls a model (#5217, for #5215), and Claude Code is installed once per job, its path handed to every action run (#5218, for #5216). The fleet's lanes are paused under its CI stop, so only these four merged. Release 0.8.75 (#5208), which carries #5197, #5217 and #5218, waits on this record before its candidate.",
-    "suite": "Main's CI read green on its first attempt on all 4 first-parent commits after fec9015ca: #5212 at bd3901e1d (run 51361610278), #5213 at c6bd658f9 (run 51366141999), #5217 at 5b8e07b42 (run 51549053375) and #5218 at e2df9058d (run 51566412771). Since ADR-042 decision 6 (#3695) the currency comparison skips pull requests, merge groups and pushes to main, and runs in the live-board reading, on a release tag push or rehearsal, on a dispatched or scheduled run and on a local run (currencyCaseRuns in test/project-state-currency.test.ts); at e2df9058d, before this entry, it failed in Release 0.8.75's step 4 census because session 136 predates #5217 and #5218 (#5208 issuecomment-8030467082).",
+    "number": 138,
+    "date": "2026-12-25",
+    "summary": "From session 137's base (e2df9058d) to the head of main when `--new-session` ran (5a7cccfd7) the lanes merged 9 PRs: session 137's record (#5219); three release PRs for 0.8.75, rc.0 (#5220), rc.1 (#5228) and the final (#5236, for #5208), each carrying IssueCloseGuard no longer refusing an echo that feeds only pipe readers (#5197); IssueCloseGuard reading built text that names no gh and no close as none under a shell, nohup, bash -c or ssh (#5225, for #5224, merged after rc.1's tag, so in no 0.8.75 build); CI bundle claims 1-4 from the fleet's CI plan row 2: test and review timeouts, label-event verdict reuse and --bail=1 on pull_request tests (#5222, for #5221); audit-closing-references --body-file, which checks a PR body's pre-PR evidence before the PR is opened (#5230, for #5201); and from the CI plan's row 7, the AI Review fan-out library that runs the reviewer sessions at once, each in its own tree copy (#5232, part of #5231), and its fan-out vs sequential recall and wall-time runner (#5233, for #5234, code only). 0.8.75 reached npm latest from tag v0.8.75 (release run 51732084656) after the three soak merges rc.1 needed, #5230, #5232 and #5233. The fleet's lanes stay paused under its CI stop apart from the plan's rows.",
+    "suite": "Main's CI read green on its first attempt on the 8 first-parent commits after e2df9058d whose run had finished when this entry was written: #5219 at 19e5958f7 (run 51572446790), #5220 at 3df386bc6 (51588196352), #5222 at 1eae5680c (51673460819), #5225 at 341cc8188 (51682038754), #5228 at fe4aa6f74 (51687470018), #5230 at 74f1fab78 (51701827814), #5232 at 06e169cad (51714687020) and #5233 at 88ecc197e (51725846787); #5236's run at 5a7cccfd7 (51739564360) was still in progress. Since ADR-042 decision 6 (#3695) the currency comparison skips pull requests, merge groups and pushes to main, and runs in the live-board reading, on a release tag push or rehearsal, on a dispatched or scheduled run and on a local run; the live-board reading's CURRENCY item read SHORT after #5236, because session 137 predates it, which this entry clears.",
     "issues_closed": [
-      5211,
-      5215,
-      5216
+      5221,
+      5224,
+      5201,
+      5234,
+      5208
     ],
     "prs_merged": [
-      5212,
-      5213,
-      5217,
-      5218
+      5219,
+      5220,
+      5222,
+      5225,
+      5228,
+      5230,
+      5232,
+      5233,
+      5236
     ],
-    "base": "e2df9058ddf60bc9106e1d9831752bfc36cd4a15",
-    "written_at": "2026-12-24T10:56:31.627Z"
+    "base": "5a7cccfd7777300753250999a25dbd8b0193fbc6",
+    "written_at": "2026-12-25T06:32:21.383Z"
   },
   "stages": [
     {
