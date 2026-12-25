@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/5231-nuc-w541",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/owned-files.ts",
+        ".github/workflows/ai-review.yml",
+        "lib/ai-review-fanout.ts",
+        "scripts/ai-review-fanout.ts",
+        "test/ai-review-fanout.test.ts",
+        "test/ai-review-three-runs.test.ts"
+      ],
+      "issue": 5231
+    }
+  ]
+}
