@@ -99,7 +99,14 @@ function fresh(): Case {
   const tree = join(dir, "workspace");
   const log = join(dir, "log");
   const temp = join(dir, "runner-temp");
-  for (const d of [shared, join(tree, "src"), join(tree, ".git"), log, temp, join(dir, "home")]) mkdirSync(d, { recursive: true });
+  // One call per directory, not a loop: test/checkout-writes-ignored.test.ts
+  // resolves each destination to tmpdir(), and a loop variable it cannot.
+  mkdirSync(shared, { recursive: true });
+  mkdirSync(join(tree, "src"), { recursive: true });
+  mkdirSync(join(tree, ".git"), { recursive: true });
+  mkdirSync(log, { recursive: true });
+  mkdirSync(temp, { recursive: true });
+  mkdirSync(join(dir, "home"), { recursive: true });
   writeFileSync(join(tree, "README.md"), "hello\n");
   writeFileSync(join(tree, ".git", "HEAD"), "ref: refs/heads/main\n");
   writeFileSync(join(shared, "ai-review-diff.patch"), "diff\n");

@@ -21,6 +21,8 @@ import { loadRungateConfig } from "../lib/config-loader";
 import { CLAUDE_CODE_ACTION } from "../lib/claude-code-action";
 import {
   AI_REVIEW_CREDS_RELOCATE_STEP_ID,
+  AI_REVIEW_FANOUT_ARGS_VAR,
+  AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
   AI_REVIEW_VERTEX_AUTH_STEP_ID,
   AI_REVIEW_WORKFLOW_FILE,
@@ -146,13 +148,20 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     // Against the committed ai-review.yml, not the function both are built
     // from: a nightly job that stopped calling it, or an ai-review.yml that
     // moved on without a re-scaffold, is a reviewer that differs from the PR's.
-    const theirs = new Set(
-      (Bun.YAML.parse(prReview()) as any).jobs["ai-review"].steps
+    // #5231 PR 3: the review runs are one fan-out step that hands claude its
+    // args in its env; any action step left that is not a verifier would be a
+    // second review run, and its args join the set so a split is still caught.
+    const steps = (Bun.YAML.parse(prReview()) as any).jobs["ai-review"].steps as any[];
+    const fanout = steps.find((s: any) => s?.id === AI_REVIEW_FANOUT_STEP_ID);
+    expect(fanout?.env?.[AI_REVIEW_FANOUT_ARGS_VAR], `no ${AI_REVIEW_FANOUT_ARGS_VAR} on step ${AI_REVIEW_FANOUT_STEP_ID}`).toBeString();
+    const theirs = new Set([
+      fanout.env[AI_REVIEW_FANOUT_ARGS_VAR],
+      ...steps
         .filter((s: any) => String(s.uses ?? "").startsWith(`${CLAUDE_CODE_ACTION}@`))
         .map((s: any) => s.with.claude_args)
         // CRC-B4's verifier invocations are a different instrument with their own grant.
         .filter((a: string) => !a.includes("ai-review-verifier-evidence")),
-    );
+    ]);
     expect(theirs.size, "ai-review.yml's review runs disagree among themselves").toBe(1);
     expect(action.with.claude_args).toBe([...theirs][0]);
     expect(action.with.claude_args).toBe(aiReviewClaudeArgs(vertexCiConfig(loadRungateConfig(ROOT).ci)));
