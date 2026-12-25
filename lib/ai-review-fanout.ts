@@ -47,7 +47,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { delimiter, join, resolve, sep } from "node:path";
+import { delimiter, dirname, join, resolve, sep } from "node:path";
 import {
   AI_REVIEW_FINDINGS_PATH_VAR,
   FANOUT_FINDINGS_DIR_PLACEHOLDER,
@@ -176,7 +176,7 @@ function resolveCommand(command: string, env: Record<string, string | undefined>
   return command;
 }
 
-interface Prepared {
+export interface Prepared {
   run: number;
   tree: string;
   findingsDir: string;
@@ -187,7 +187,15 @@ interface Prepared {
   before: Map<string, string>;
 }
 
-function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
+/** The deny rules that keep run `p` off every other run's folder (tree, findings, stdout): `//` anchors a rule at the filesystem root. */
+export function siblingDenyRules(p: Prepared, all: Prepared[]): string {
+  return all
+    .filter(q => q.run !== p.run)
+    .flatMap(q => { const d = dirname(q.tree); return [`Read(/${d}/**)`, `Edit(/${d}/**)`]; })
+    .join(",");
+}
+
+function runOne(o: FanoutOptions, p: Prepared, all: Prepared[] = [p]): Promise<RunResult> {
   const started = performance.now();
   const base = { run: p.run, draftPath: p.draftPath, executionPath: p.executionPath };
   const seconds = (): number => Math.round(((performance.now() - started) / 1000) * 10) / 10;
@@ -220,7 +228,7 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
     };
     let child: ChildProcess;
     try {
-      child = spawn(resolveCommand(o.reviewer.command, env), o.reviewer.args.map(a => a.split(FANOUT_FINDINGS_DIR_PLACEHOLDER).join(p.findingsDir).split(FANOUT_TREE_PLACEHOLDER).join(p.tree)), {
+      child = spawn(resolveCommand(o.reviewer.command, env), reviewerArgsFor(o.reviewer.args, p, all), {
         cwd: p.tree,
         env,
         detached: true, // its own process group, so a kill takes the reviewer's children too
@@ -322,7 +330,7 @@ export async function runFanout(given: FanoutOptions): Promise<FanoutSummary> {
     });
   }
   const started = performance.now();
-  const runs = await Promise.all(prepared.map(p => runOne(o, p)));
+  const runs = await Promise.all(prepared.map(p => runOne(o, p, prepared)));
   return {
     planned: o.runs,
     heard: runs.filter(r => r.outcome === "heard").length,
@@ -360,4 +368,17 @@ export function fanoutStepOutputs(s: FanoutSummary): string[] {
       `run_${r.run}_execution_sha=${r.outcome === "heard" ? (r.executionSha ?? "") : ""}`,
     ]),
   ];
+}
+
+/**
+ * One run's reviewer arguments: the placeholders filled with this run's own
+ * paths, and the value after `--disallowedTools` led by the deny rules that name
+ * every other run's folder (Ops CHANGES a668f955c6: a session could read a
+ * sibling's tree and write a sibling's draft).
+ */
+export function reviewerArgsFor(args: readonly string[], p: Prepared, all: Prepared[]): string[] {
+  const siblings = siblingDenyRules(p, all);
+  const filled = args.map(a => a.split(FANOUT_FINDINGS_DIR_PLACEHOLDER).join(p.findingsDir).split(FANOUT_TREE_PLACEHOLDER).join(p.tree));
+  if (siblings === "") return filled;
+  return filled.map((a, i) => (i > 0 && filled[i - 1] === "--disallowedTools" ? `${siblings},${a}` : a));
 }

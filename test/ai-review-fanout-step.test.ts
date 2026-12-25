@@ -327,3 +327,12 @@ describe("the generated inputs check", () => {
     expect(r.code, r.out).toBe(0);
   });
 });
+
+import { fanoutClaudeArgs } from "../lib/scaffold/ai-review-step";
+describe("the fan-out write grant (Ops CHANGES a668f955c6)", () => {
+  test("the grant is an Edit allow on the run's findings directory, not a bare Write", () => {
+    const args = fanoutClaudeArgs({ config: null } as never);
+    expect(args).toContain("--allowedTools Read,Grep,Glob,Edit(/@@AI_REVIEW_FINDINGS_DIR@@/**) ");
+    expect(args).not.toMatch(/allowedTools [^ ]*\bWrite\b/);
+  });
+});

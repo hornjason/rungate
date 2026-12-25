@@ -1,4 +1,4 @@
-# generated-sha: d3ae0773e986f26a
+# generated-sha: 6c5c4f50e0c5b79f
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -1975,9 +1975,7 @@ jobs:
             unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
           fi
           deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="@@AI_REVIEW_TREE@@" -v real="$ws" '{
-            b = $0
-            sub(/\/\*\*$/, "", b)
-            if (index(b, "/") == 0) { print "Read(/" ws "/" $0 ")"; print "Read(/" real "/" $0 ")" } else print "Read(./" $0 ")"
+            print "Read(/" ws "/" $0 ")"; print "Read(/" real "/" $0 ")"
           }' | paste -sd, -) || true
           deny="Grep,Glob,Read(./.git/**),$deny"
           deny="${deny%,}"
@@ -2684,7 +2682,7 @@ jobs:
           AI_REVIEW_CHANGED_FILES_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-changed-files.txt
           AI_REVIEW_PLAN_EVIDENCE_PATH: ${{ steps.ai-review-prepare.outputs.dir }}/ai-review-plan-evidence.txt
           AI_REVIEW_PROMPT: ${{ steps.ai-review-prompt.outputs.prompt }}
-          AI_REVIEW_CLAUDE_ARGS: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Write --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          AI_REVIEW_CLAUDE_ARGS: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Grep,Glob,Edit(/@@AI_REVIEW_FINDINGS_DIR@@/**) --setting-sources user --add-dir ${{ steps.ai-review-prepare.outputs.dir }} --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Edit(./**)${{ steps.ai-review-confine.outputs.deny }}${{ steps.ai-review-creds-relocate.outputs.denyread }}
           AI_REVIEW_CLAUDE_EXECUTABLE: ${{ steps.ai-review-claude-install.outputs.path }}
           AI_REVIEW_UNCHANGED: ${{ steps.ai-review-unchanged.outputs.unchanged }}
           AI_REVIEW_UNCHANGED_OF: ${{ steps.ai-review-unchanged.outputs.of_round }}

@@ -14,7 +14,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, 
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mergeDrafts, type DraftInput } from "../lib/ai-review-drafts";
-import { executionAsArray, fanoutReport, fanoutStepOutputs, FANOUT_FINDINGS_DIR_PLACEHOLDER, FANOUT_FINDINGS_PATH_PLACEHOLDER, FANOUT_TREE_PLACEHOLDER, runFanout, type FanoutSummary } from "../lib/ai-review-fanout";
+import { executionAsArray, fanoutReport, fanoutStepOutputs, FANOUT_FINDINGS_DIR_PLACEHOLDER, FANOUT_FINDINGS_PATH_PLACEHOLDER, FANOUT_TREE_PLACEHOLDER, reviewerArgsFor, runFanout, type FanoutSummary } from "../lib/ai-review-fanout";
 import { aiReviewDraftBasename, aiReviewExecutionCopyBasename } from "../lib/scaffold/ai-review-step";
 import { FANOUT_REFUSED_EXIT, main } from "../scripts/ai-review-fanout";
 
@@ -487,5 +487,18 @@ describe("ai-review-fanout", () => {
     } finally {
       console.log = quiet;
     }
+  });
+});
+
+describe("ai-review-fanout sibling confinement (Ops CHANGES a668f955c6)", () => {
+  const mk = (k: number) => ({ run: k, tree: `/s/run-${k}/tree`, findingsDir: `/s/run-${k}/findings` }) as never;
+  const all = [mk(1), mk(2), mk(3)];
+  test("run 1's disallow list leads with a Read and an Edit deny for runs 2 and 3, never for itself", () => {
+    const args = reviewerArgsFor(["--disallowedTools", "Grep,Glob"], all[0], all);
+    expect(args[1]).toBe("Read(//s/run-2/**),Edit(//s/run-2/**),Read(//s/run-3/**),Edit(//s/run-3/**),Grep,Glob");
+    expect(args[1]).not.toContain("run-1");
+  });
+  test("an argument not after --disallowedTools is left alone", () => {
+    expect(reviewerArgsFor(["--add-dir", FANOUT_FINDINGS_DIR_PLACEHOLDER], all[1], all)).toEqual(["--add-dir", "/s/run-2/findings"]);
   });
 });

@@ -4687,9 +4687,9 @@ export function buildKeepExecutionScript(k: number): string {
  *   `aiReviewClaudeArgs`, handed in as an env value and split on spaces, which
  *   the args never contain) behind `-p --output-format stream-json --verbose`,
  *   plus the run's own findings directory. `--permission-mode dontAsk`
- *   refuses every tool the grant does not name, so the grant binds. The grant names the run's findings
- *   directory, which is outside its copy, and the workspace-write deny in the
- *   same args still holds.
+ *   refuses every tool the grant does not name, so the grant binds. The write grant is `Edit(//<the run's findings directory>/**)`
+ *   (`fanoutClaudeArgs`), not a bare `Write`, and each run's deny list names every
+ *   other run's folder (lib/ai-review-fanout.ts `reviewerArgsFor`).
  * - The prompt, with the round's findings path replaced by the placeholder the
  *   runner fills with each run's own draft path.
  * - The shared inputs directory, read-only while the sessions go: the per-run
@@ -4700,6 +4700,19 @@ export function buildKeepExecutionScript(k: number): string {
  * A session that cannot start, fails, hangs or writes to its copy leaves no
  * draft and reads `failure`; the round is then partial, never CLEAN.
  */
+/**
+ * The fan-out's reviewer args: `aiReviewClaudeArgs` with the bare `Write` grant
+ * swapped for an Edit allow on the run's own findings directory. On the pinned
+ * CLI a whole-tool `Write` allow turns the outside-working-dir ask into an allow,
+ * so a session could write a sibling run's draft (Ops CHANGES a668f955c6).
+ */
+export function fanoutClaudeArgs(vertex: VertexCiDecision, depth: ReviewDepthDecision = AI_REVIEW_UNSET_DEPTH): string {
+  const args = aiReviewClaudeArgs(vertex, depth);
+  const out = args.replace(`--allowedTools ${AI_REVIEW_ALLOWED_TOOLS} `, `--allowedTools Read,Grep,Glob,Edit(/${FANOUT_FINDINGS_DIR_PLACEHOLDER}/**) `);
+  if (out === args) throw new Error("fanoutClaudeArgs: the allowedTools grant was not found, so the Write grant was not narrowed");
+  return out;
+}
+
 export function buildFanoutScript(version: string): string {
   const runs = Array.from({ length: AI_REVIEW_RUNS }, (_, i) => i + 1);
   return [
@@ -14680,11 +14693,8 @@ rules=$(awk -v scope="$scope_list" '
 cp "$scope_list" "$scope_out" || true
 rm -f "$scope_list" "$tracked_list" "$cited_list"
 unsafe=$(printf '%s\n' "$rules" | grep -c '^!') || true
-# #4647: a ./-relative rule of ONE path segment (./lib/**, ./README.md) matches at
-# any depth, so ./lib/** also refused hooks/lib/utils.ts (read with Claude Code
-# 2.1.337, on the issue). A rule of two or more segments is anchored, and the
-# //<checkout>/... form anchors a one-segment rule. Those are written absolute.
-# #5231: the sessions run in a copy of the checkout, so the path in the rule is a
+# #4647 and #5231 (Ops CHANGES a668f955c6): a ./-relative rule anchors at the session's own copy only (and a one-segment one matches at any depth), so every rule is written absolute, once for each run's copy and once for the real checkout the copies are made of, where $GITHUB_WORKSPACE/hooks/lib/paths.ts stayed readable.
+# The sessions run in a copy of the checkout, so the path in the rule is a
 # placeholder each run's own copy path replaces (lib/ai-review-fanout.ts); the
 # checkout path above is still checked, as it is the tree the copies are made of.
 ws="$${'{'}GITHUB_WORKSPACE:-$PWD}"
@@ -14697,9 +14707,7 @@ if ! printf '%s' "$ws" | grep -Eq '^[A-Za-z0-9._/@=+-]+$'; then
   unconfined "the checkout path has a character a rule cannot spell, so a top-level rule cannot be anchored to it."
 fi
 deny=$(printf '%s\n' "$rules" | grep -v '^!' | grep -v '^$' | awk -v ws="${FANOUT_TREE_PLACEHOLDER}" -v real="$ws" '{
-  b = $0
-  sub(/\/\*\*$/, "", b)
-  if (index(b, "/") == 0) { print "Read(/" ws "/" $0 ")"; print "Read(/" real "/" $0 ")" } else print "Read(./" $0 ")"
+  print "Read(/" ws "/" $0 ")"; print "Read(/" real "/" $0 ")"
 }' | paste -sd, -) || true
 deny="Grep,Glob,Read(./.git/**),$deny"
 deny="$${'{'}deny%,}"
@@ -16596,7 +16604,7 @@ export function buildReviewRunStep(
     ...Object.entries(AI_REVIEW_PROMPT_PATH_EXPRESSIONS).map(([name, expression]) => `    ${name}: ${expression}`),
     `    ${AI_REVIEW_FANOUT_PROMPT_VAR}: \${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt }}`,
     ...(depth.declared ? [] : [`    # ${depth.reason}`]),
-    `    ${AI_REVIEW_FANOUT_ARGS_VAR}: ${aiReviewClaudeArgs(vertex, depth)}`,
+    `    ${AI_REVIEW_FANOUT_ARGS_VAR}: ${fanoutClaudeArgs(vertex, depth)}`,
     `    ${AI_REVIEW_FANOUT_CLAUDE_VAR}: ${claudeVersion === null ? "" : AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT}`,
     ...unchangedFlag,
     `  run: |`,

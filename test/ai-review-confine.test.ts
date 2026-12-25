@@ -407,14 +407,15 @@ describe("#4647: a scope file is never refused by a rule that matches at any dep
     }
   });
 
-  test("a rule of one path segment is written as an absolute path and none is `./`-relative", () => {
+  test("every rule is written as an absolute path and none is `./`-relative", () => {
     const r = runConfine({ scope: "diff", changed, files });
     const d = rules(r.rawDeny);
     const abs = `Read(/${r.repo}`;
     expect(d).toContain(`${abs}/lib/**)`);
     expect(d).toContain(`${abs}/README.md)`);
     expect(d).toContain("Read(./other/**)".replace("./", `/${r.repo}/`));
-    expect(d).toContain("Read(./hooks/lib/paths.ts)");
+    expect(d, "a two-segment rule is absolute for the checkout too (Ops CHANGES a668f955c6)").toContain(`${abs}/hooks/lib/paths.ts)`);
+    expect(d.filter(x => x.startsWith("Read(./"))).toEqual(["Read(./.git/**)"]);
     const oneSegment = d.filter(x => x.startsWith("Read(./") && !x.slice(7, -1).replace(/\/\*\*$/, "").includes("/"));
     // `.git/**` is the one `./` one-segment rule: no tracked file sits under a nested .git
     expect(oneSegment).toEqual(["Read(./.git/**)"]);
