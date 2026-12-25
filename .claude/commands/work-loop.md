@@ -53,7 +53,11 @@ remote.
    `git fetch` it there), never by changing into yours. Fix what it finds that is real, commit, and
    run the same tests again as `bun scripts/agent-test.ts --base <the commit your last green run measured>` (it routes the text-dependents of only what changed since that run, and keeps the branch's own census rows, read at the merge base, so a sweep an earlier commit turned red is run again; run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers.
    Keep its findings for the body's `## Pre-PR review` section.
-6. **Pull request:** push the branch, then
+6. **Pull request:** push the branch, write the body to a file, run
+   `bun scripts/audit-closing-references.ts --body-file <file>` on it, and fix the body until it exits 0
+   (it needs no network and no token: it reads the file, and the test command from your local `origin/main`;
+   it fails on a missing `## Pre-PR review` section and on a missing fenced test block, the two readings that
+   turned PRs #5185, #5186, #5193, #5197, #5225 and #5229 red first). Only then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output (the one fenced block from step 4), and the review's findings under

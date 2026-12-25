@@ -2537,7 +2537,7 @@ describe("#5201: --body-file reads the pull request body before the pull request
     expect(r.code, r.err + r.out).toBe(0);
     expect(r.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
     expect(r.out).toContain("body file OK");
-    expect(r.out).toContain("not run");
+    expect(r.out).toContain("Not run");
     expect(r.out).toContain("closingIssuesReferences");
   });
 

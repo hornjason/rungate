@@ -6,6 +6,7 @@
  * builds it from one GraphQL query):
  *   <payload> | bun scripts/audit-closing-references.ts --repo owner/name
  *   bun scripts/audit-closing-references.ts --fixture <file.json> --repo owner/name   # offline
+ *   bun scripts/audit-closing-references.ts --body-file <body.md> [--base-tree <dir>]   # before `gh pr create`: CRC-A1 and CRC-A2 on the file alone, no network (#5201)
  *
  * ## Why this reads a payload instead of calling the API
  *
@@ -366,7 +367,67 @@ function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
   return evidence;
 }
 
+/**
+ * The base branch's committed files for `--body-file` (#5201), read with no network: `--base-tree <dir>`,
+ * or `origin/main` as this checkout holds it (`git show`, never `ls-remote` or `gh`). A checkout that
+ * does not hold `origin/main` is unreadable, and CRC-A1 then says UNMEASURED as it does in CI.
+ */
+function localBaseFiles(): CommittedFiles {
+  const baseTree = arg("base-tree");
+  if (baseTree !== null) return baseCommittedFiles("", null, true, baseTree, []);
+  const ref = "origin/main";
+  const held = spawnSync("git", ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`], { encoding: "utf-8", timeout: 30_000 });
+  if (held.status !== 0) {
+    return { ref, readable: false, show: () => null, unreadableWhy: `this checkout holds no ${ref}; run \`git fetch origin\`` };
+  }
+  const show = (rel: string): string | null => {
+    const r = spawnSync("git", ["show", `${ref}:${rel}`], { encoding: "utf-8", timeout: 30_000 });
+    return r.status === 0 ? String(r.stdout) : null;
+  };
+  return { ref, readable: true, show };
+}
+
+/**
+ * `--body-file <file>` (#5201): the pre-PR readings, on a body file alone, before `gh pr create`. It runs
+ * `prePrEvidenceRefusals` and `prePrEvidenceViolations`, the functions CI runs, over the file, with the
+ * base branch's command read locally. It fails on every annotation too (CI refuses only CRC-A2's), so a
+ * worker fixes CRC-A1 here and not after the pull request is red. It has no changed-file list, so it
+ * assumes the pull request changes code, the case where both parts are owed.
+ */
+function checkBodyFile(file: string): never {
+  let body: string;
+  try {
+    body = readFileSync(file, "utf-8");
+  } catch (e) {
+    return refuse(`the body file ${file} could not be read (${(e as Error).message}). UNMEASURED, not clean.`);
+  }
+  const unmeasured: string[] = [];
+  const evidence = readPrePrEvidence({
+    body,
+    changedPaths: ["<changed files not read>"],
+    author: null,
+    filesTotal: 1,
+    closedIssues: [],
+    baseFiles: () => localBaseFiles(),
+    evidenceWarning: message => unmeasured.push(message),
+  });
+  const refusals = prePrEvidenceRefusals(evidence);
+  const violations = prePrEvidenceViolations(evidence);
+  for (const m of unmeasured) console.log(m);
+  if (violations.length > 0) {
+    for (const v of violations) console.error(`${refusals.includes(v) ? "REFUSED in CI" : "annotated in CI"}: ${v}`);
+    refuse(`body file ${file}: ${violations.length} pre-PR reading(s) failed, above. Fix the body and run this again before \`gh pr create\`.`);
+  }
+  console.log(
+    `closing references body file OK: ${file} shows CRC-A1 and CRC-A2. Not run: the checks that need GitHub's ` +
+      `closingIssuesReferences (the closing keyword, criterion ticks, strays) and GOAL-PREDICTED; the changed files were assumed to be code.`,
+  );
+  process.exit(0);
+}
+
 async function main(): Promise<void> {
+  const bodyFile = arg("body-file");
+  if (bodyFile !== null) checkBodyFile(bodyFile);
   const raw = (await readPayload()).trim();
   if (!raw) refuse("the payload is empty, so no reading was taken. This is UNMEASURED, not a clean pull request.");
 
