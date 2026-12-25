@@ -42,14 +42,23 @@ import {
   readdirSync,
   readFileSync,
   readlinkSync,
+  realpathSync,
   rmSync,
   statSync,
+  writeFileSync,
 } from "node:fs";
 import { delimiter, join, resolve, sep } from "node:path";
-import { AI_REVIEW_FINDINGS_PATH_VAR, aiReviewDraftBasename, aiReviewExecutionCopyBasename } from "./scaffold/ai-review-step";
+import {
+  AI_REVIEW_FINDINGS_PATH_VAR,
+  FANOUT_FINDINGS_DIR_PLACEHOLDER,
+  FANOUT_FINDINGS_PATH_PLACEHOLDER,
+  FANOUT_TREE_PLACEHOLDER,
+  aiReviewDraftBasename,
+  aiReviewExecutionCopyBasename,
+} from "./scaffold/ai-review-step";
 
-/** The prompt text each run gets this placeholder replaced by that run's own draft path. */
-export const FANOUT_FINDINGS_PATH_PLACEHOLDER = "@@AI_REVIEW_FINDINGS_PATH@@";
+// The placeholders are declared in scaffold/ai-review-step.ts, the one declaring position. Nothing emits them into generated workflow text yet: the generator change that does comes with the workflow PR (#5231 PR 3b), and until then this module only substitutes them.
+export { FANOUT_FINDINGS_DIR_PLACEHOLDER, FANOUT_FINDINGS_PATH_PLACEHOLDER, FANOUT_TREE_PLACEHOLDER };
 
 export type RunOutcome = "heard" | "failed" | "modified" | "timeout" | "no-draft";
 
@@ -125,6 +134,28 @@ export function listingDiff(before: Map<string, string>, after: Map<string, stri
   return [...names].filter(n => before.get(n) !== after.get(n)).sort();
 }
 
+/**
+ * The execution file the readers expect: a JSON array of the CLI's messages
+ * (`lib/review-execution-reading.ts` parses nothing else). `claude -p
+ * --output-format stream-json` prints one message per line, so lines that all
+ * parse are joined into an array;  * that has a line which does not parse, is kept as it was, so the readers see
+ * the bytes the reviewer wrote and read them as unmeasured, never as a pass.
+ */
+export function executionAsArray(text: string): string {
+  try {
+    if (Array.isArray(JSON.parse(text))) return text;
+  } catch {
+    // not one JSON value: try one per line
+  }
+  const lines = text.split("\n").filter(l => l.trim() !== "");
+  if (lines.length === 0) return text;
+  try {
+    return JSON.stringify(lines.map(l => JSON.parse(l) as unknown));
+  } catch {
+    return text;
+  }
+}
+
 const sha256 = (path: string): string => createHash("sha256").update(readFileSync(path)).digest("hex");
 
 /**
@@ -135,7 +166,7 @@ function resolveCommand(command: string, env: Record<string, string | undefined>
   if (command.includes("/")) return command;
   for (const dir of (env.PATH ?? "").split(delimiter)) {
     if (dir === "") continue;
-    const candidate = join(dir, command);
+    const candidate = resolve(dir, command); // against the caller cwd, never the tree copy the run starts in
     try {
       if (statSync(candidate).isFile()) return candidate;
     } catch {
@@ -189,7 +220,7 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
     };
     let child: ChildProcess;
     try {
-      child = spawn(resolveCommand(o.reviewer.command, env), [...o.reviewer.args], {
+      child = spawn(resolveCommand(o.reviewer.command, env), o.reviewer.args.map(a => a.split(FANOUT_FINDINGS_DIR_PLACEHOLDER).join(p.findingsDir).split(FANOUT_TREE_PLACEHOLDER).join(p.tree)), {
         cwd: p.tree,
         env,
         detached: true, // its own process group, so a kill takes the reviewer's children too
@@ -236,7 +267,10 @@ function runOne(o: FanoutOptions, p: Prepared): Promise<RunResult> {
         if (statSync(p.scratchDraft).size === 0) throw new Error("empty");
         copyFileSync(p.scratchDraft, p.draftPath);
         draftSha = sha256(p.draftPath);
-        copyFileSync(p.stdoutPath, p.executionPath);
+        // The session read its own copy; the readers (`--checkout-root`) know the checkout, so its paths are the checkout's.
+        // A session reports its cwd by the real path, so a tree under a symlink (macOS /tmp is /private/tmp) is rewritten by both spellings.
+        const transcript = readFileSync(p.stdoutPath, "utf-8").split(realpathSync(p.tree)).join(o.tree).split(p.tree).join(o.tree);
+        writeFileSync(p.executionPath, executionAsArray(transcript), { mode: 0o600 });
         executionSha = sha256(p.executionPath);
       } catch {
         // a run publishes both paths or neither: a half-published run would read as heard
@@ -261,6 +295,8 @@ export async function runFanout(given: FanoutOptions): Promise<FanoutSummary> {
   };
   if (!Number.isInteger(o.runs) || o.runs < 1) throw new Error(`runs must be a positive integer, got ${o.runs}`);
   if (o.scratchDir === o.tree || o.scratchDir.startsWith(o.tree + sep)) throw new Error(`the scratch dir ${o.scratchDir} sits inside the tree ${o.tree}; refused before any write`);
+  // The other way round: a run's setup removes its own folder under the scratch dir, which would take a tree that lives there with it.
+  if (o.tree.startsWith(o.scratchDir + sep)) throw new Error(`the tree ${o.tree} sits inside the scratch dir ${o.scratchDir}; refused before any write`);
   mkdirSync(o.outDir, { recursive: true });
   const prepared: Prepared[] = [];
   for (let k = 1; k <= o.runs; k++) {
@@ -300,5 +336,28 @@ export function fanoutReport(s: FanoutSummary): string[] {
   return [
     `ai-review-fanout: ${s.heard} of ${s.planned} run(s) heard in ${s.wallSeconds}s`,
     ...s.runs.map(r => `ai-review-fanout: run ${r.run}: ${r.outcome} in ${r.seconds}s${r.why ? ` — ${r.why}` : ""}`),
+  ];
+}
+
+/**
+ * The step outputs the generated job's merge reads (#5231 PR 3), one `name=value`
+ * line each. A run's outcome is `success` only when it was heard and `failure`
+ * otherwise (the two words the merge and the report already key on); its digests
+ * are empty unless it was heard, so the merge reads a run nothing vouches for as
+ * not written. `failed_first` is `true` when any run was not heard, because that
+ * run published no execution file (the keep step reads the same pair: a failed
+ * run and no execution file). It says nothing about the checkout: a run that
+ * writes there is not seen by this module, and the drift step that reads the
+ * checkout itself detects that.
+ */
+export function fanoutStepOutputs(s: FanoutSummary): string[] {
+  return [
+    `heard=${s.heard}`,
+    `failed_first=${s.runs.some(r => r.outcome !== "heard")}`,
+    ...s.runs.flatMap(r => [
+      `run_${r.run}_outcome=${r.outcome === "heard" ? "success" : "failure"}`,
+      `run_${r.run}_draft_sha=${r.outcome === "heard" ? (r.draftSha ?? "") : ""}`,
+      `run_${r.run}_execution_sha=${r.outcome === "heard" ? (r.executionSha ?? "") : ""}`,
+    ]),
   ];
 }

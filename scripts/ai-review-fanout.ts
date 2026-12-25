@@ -3,7 +3,10 @@
  * Run an AI review round's reviewer sessions at once — #5231 (CI plan row 7).
  *
  *   rungate ai-review-fanout --tree <dir> --prompt-file <file> --runs <n> \
- *     --out-dir <dir> --scratch <dir> --timeout-seconds <s> -- <reviewer> [args...]
+ *     --out-dir <dir> --scratch <dir> --timeout-seconds <s> [--github-output <file>] -- <reviewer> [args...]
+ *
+ * `--github-output` appends the step outputs the generated merge reads (`fanoutStepOutputs`).
+ * `@@AI_REVIEW_FINDINGS_DIR@@` in a reviewer argument is replaced by that run's own findings directory.
  *
  * Each run gets its own copy of `--tree`, the prompt on its stdin (with
  * `@@AI_REVIEW_FINDINGS_PATH@@` replaced by that run's own draft path) and
@@ -14,21 +17,22 @@
  * the round partial. The one non-zero exit is a call this script cannot read.
  */
 
-import { readFileSync } from "node:fs";
+import { appendFileSync, readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { fanoutReport, runFanout } from "../lib/ai-review-fanout";
+import { fanoutReport, fanoutStepOutputs, runFanout } from "../lib/ai-review-fanout";
 
 /** The one non-zero exit: a call this script cannot read. */
 export const FANOUT_REFUSED_EXIT = 2;
 
 const USAGE =
-  "usage: --tree <dir> --prompt-file <file> --runs <n> --out-dir <dir> --scratch <dir> --timeout-seconds <s> -- <reviewer> [args...]";
+  "usage: --tree <dir> --prompt-file <file> --runs <n> --out-dir <dir> --scratch <dir> --timeout-seconds <s> [--github-output <file>] -- <reviewer> [args...]";
 
-export async function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): Promise<number> {
-  let values: Record<string, string | undefined>;
-  let positionals: string[];
+type Call = { values: Record<string, string | undefined>; positionals: string[] };
+
+/** The call as parsed, or the parser's refusal: one value, so the bindings `main` reads are all const. */
+function readCall(argv: readonly string[]): Call | Error {
   try {
-    ({ values, positionals } = parseArgs({
+    return parseArgs({
       args: [...argv],
       options: {
         tree: { type: "string" },
@@ -36,14 +40,23 @@ export async function main(argv: readonly string[], env: Record<string, string |
         runs: { type: "string" },
         "out-dir": { type: "string" },
         scratch: { type: "string" },
+        "github-output": { type: "string" },
         "timeout-seconds": { type: "string" },
       },
       allowPositionals: true,
-    }) as { values: Record<string, string | undefined>; positionals: string[] });
+    }) as Call;
   } catch (e) {
-    console.error(`ai-review-fanout: ${(e as Error).message}`);
+    return e as Error;
+  }
+}
+
+export async function main(argv: readonly string[], env: Record<string, string | undefined> = process.env): Promise<number> {
+  const call = readCall(argv);
+  if (call instanceof Error) {
+    console.error(`ai-review-fanout: ${call.message}`);
     return FANOUT_REFUSED_EXIT;
   }
+  const { values, positionals } = call;
   const runs = Number(values.runs);
   const seconds = Number(values["timeout-seconds"]);
   const missing = ["tree", "prompt-file", "out-dir", "scratch"].filter(k => (values[k] ?? "") === "");
@@ -71,6 +84,8 @@ export async function main(argv: readonly string[], env: Record<string, string |
       env,
     });
     for (const line of fanoutReport(summary)) console.log(line);
+    const stepOutputFile = values["github-output"] ?? "";
+    if (stepOutputFile !== "") appendFileSync(stepOutputFile, fanoutStepOutputs(summary).join("\n") + "\n");
     console.log(JSON.stringify(summary));
     return 0;
   } catch (e) {
