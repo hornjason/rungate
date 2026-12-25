@@ -215,6 +215,19 @@ describe("the generated fan-out step", () => {
     expect(existsSync(c.kept)).toBe(false);
   });
 
+  test("mutants: without the empty-prompt guard, or the path substitution, the cases above go red", async () => {
+    const c1 = fresh();
+    const noGuard = fanoutScript(s => s.replace(/if \[ -z "\$\{AI_REVIEW_PROMPT:-\}" \]; then/, 'if false; then'));
+    expect(noGuard).toContain("if false; then");
+    await runScript(noGuard, c1, stepEnv({ AI_REVIEW_PROMPT: "" }));
+    expect(readdirSync(c1.log).length, "with the guard removed an empty prompt still starts sessions, so the empty-prompt case can fail").toBeGreaterThan(0);
+    const c2 = fresh();
+    const noSubst = fanoutScript(s => s.replace(/\$\{AI_REVIEW_PROMPT\/\/"\$payload"\/[^}]*\}/, "${AI_REVIEW_PROMPT}"));
+    expect(noSubst).not.toBe(fanoutScript());
+    await runScript(noSubst, c2, stepEnv({ AI_REVIEW_PROMPT: promptWith(c2) }));
+    expect(readFileSync(join(c2.log, "prompt-1.txt"), "utf-8"), "without the substitution every run is told the shared payload path").toContain(c2.payload);
+  });
+
   test("a missing executable starts nothing and says UNMEASURED, with no run reported as heard", async () => {
     const c = fresh();
     const r = await runScript(fanoutScript(), c, stepEnv({ AI_REVIEW_PROMPT: promptWith(c), AI_REVIEW_CLAUDE_EXECUTABLE: "" }));
