@@ -7,7 +7,8 @@
         "evals/ai-review-control/README.md",
         "test/ai-review-fanout-eval.test.ts",
         "test/ai-review-fanout.test.ts",
-        "CODE-MAP.md"
+        "CODE-MAP.md",
+        "test/review-negative-control.test.ts"
       ],
       "issue": 5231
     }
