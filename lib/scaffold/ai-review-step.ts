@@ -4686,10 +4686,10 @@ export function buildKeepExecutionScript(k: number): string {
  * - The reviewer's arguments. They are the step's `claude_args` (one binding,
  *   `aiReviewClaudeArgs`, handed in as an env value and split on spaces, which
  *   the args never contain) behind `-p --output-format stream-json --verbose`,
- *   plus the run's own findings directory. `--permission-mode bypassPermissions`
- *   is what lets a headless session write that directory, which is outside its
- *   copy; the tool grant and the workspace-write deny in the same args still
- *   bound it, as they did under the action.
+ *   plus the run's own findings directory. `--permission-mode dontAsk`
+ *   refuses every tool the grant does not name, so the grant binds. The grant names the run's findings
+ *   directory, which is outside its copy, and the workspace-write deny in the
+ *   same args still holds.
  * - The prompt, with the round's findings path replaced by the placeholder the
  *   runner fills with each run's own draft path.
  * - The shared inputs directory, read-only while the sessions go: the per-run
@@ -4734,7 +4734,7 @@ export function buildFanoutScript(version: string): string {
     `( ${AI_REVIEW_FRESH_CWD} && PATH="$(dirname "$bin"):$PATH" bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_FANOUT_COMMAND} \\`,
     `    --tree "\${GITHUB_WORKSPACE}" --prompt-file "$prompt_file" --runs ${AI_REVIEW_RUNS} --out-dir "$kept" --scratch "$scratch" \\`,
     `    --timeout-seconds ${AI_REVIEW_FANOUT_TIMEOUT_SECONDS} --github-output "\${GITHUB_OUTPUT}" -- \\`,
-    `    "$bin" -p --output-format stream-json --verbose --permission-mode bypassPermissions \\`,
+    `    "$bin" -p --output-format stream-json --verbose --permission-mode dontAsk \\`,
     `    --add-dir ${FANOUT_FINDINGS_DIR_PLACEHOLDER} "\${reviewer_args[@]}" ) || fanout_code=$?`,
     `chmod -R u+w "$dir" || true`,
     `rm -rf "$scratch" "$prompt_file"`,

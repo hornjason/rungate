@@ -1,4 +1,4 @@
-# generated-sha: 4308868526bba94d
+# generated-sha: 506002a8cddefe66
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -2720,7 +2720,7 @@ jobs:
           ( rungate_bunx_dir="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-bunx.XXXXXX")" && cd "$rungate_bunx_dir" && PATH="$(dirname "$bin"):$PATH" bunx rungate@0.8.76-rc.0 ai-review-fanout \
               --tree "${GITHUB_WORKSPACE}" --prompt-file "$prompt_file" --runs 3 --out-dir "$kept" --scratch "$scratch" \
               --timeout-seconds 1200 --github-output "${GITHUB_OUTPUT}" -- \
-              "$bin" -p --output-format stream-json --verbose --permission-mode bypassPermissions \
+              "$bin" -p --output-format stream-json --verbose --permission-mode dontAsk \
               --add-dir @@AI_REVIEW_FINDINGS_DIR@@ "${reviewer_args[@]}" ) || fanout_code=$?
           chmod -R u+w "$dir" || true
           rm -rf "$scratch" "$prompt_file"

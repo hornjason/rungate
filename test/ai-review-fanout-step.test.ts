@@ -185,7 +185,7 @@ describe("the generated fan-out step", () => {
       expect(prompt, `run ${k} was not given its own draft path`).toContain(`run-${k}`);
       expect(prompt, `run ${k} was given the shared payload path`).not.toContain(c.payload);
       const argv = readFileSync(join(c.log, `argv-${k}.txt`), "utf-8");
-      expect(argv).toContain("--permission-mode bypassPermissions");
+      expect(argv).toContain("--permission-mode dontAsk");
       expect(argv).toContain("--model fake --max-turns 3");
       expect(argv).toContain("--add-dir ");
     }
