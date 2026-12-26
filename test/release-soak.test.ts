@@ -538,7 +538,7 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     const r = newRepo();
     r.commit({ ...FAST_BASE, "docs/note.md": "see v0.8.9\n" }, "base");
     r.git(["tag", "v0.8.9"]);
-    r.commit({ ...base("0.9.0-rc.1"), "docs/note.md": "see v0.8.9\n", ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0-rc.1\nreview: base\n", ...IN_SCOPE }, "release candidate");
+    r.commit({ ...base("0.9.0-rc.1"), "docs/note.md": "see v0.8.9\n", ...IN_SCOPE }, "release candidate");
     r.git(["tag", "v0.9.0-rc.1"]);
     r.commit({ "lib/m0.ts": "export {};\n" }, "merge 0 (#0)");
     expect(await soakKind(r.git, "0.9.0", "main", evidence())).toEqual({ kind: "fast" });
@@ -548,7 +548,7 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     const r = newRepo();
     r.commit({ ...FAST_BASE, "SUCCESS.md": standing("0.8.9") }, "base");
     r.git(["tag", "v0.8.9"]);
-    r.commit({ ...base("0.9.0-rc.1"), ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0-rc.1\nreview: base\n", ...IN_SCOPE, "SUCCESS.md": standing("0.9.0-rc.1").replace(/\(\d{4}-\d\d-\d\d\)/, "(2099-01-01)") }, "release candidate");
+    r.commit({ ...base("0.9.0-rc.1"), ...IN_SCOPE, "SUCCESS.md": standing("0.9.0-rc.1").replace(/\(\d{4}-\d\d-\d\d\)/, "(2099-01-01)") }, "release candidate");
     r.git(["tag", "v0.9.0-rc.1"]);
     r.commit({ "lib/m0.ts": "export {};\n" }, "merge 0 (#0)");
     expect(await soakKind(r.git, "0.9.0", "main", evidence())).toEqual({ kind: "fast" });
