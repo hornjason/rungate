@@ -1,4 +1,4 @@
-# generated-sha: 85818a0fdb05f2cf
+# generated-sha: eebd87b98a43dd9a
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Moves an issue's card to the lane each event means (specs/BOARD-FLOW-SPEC.md):
@@ -164,7 +164,7 @@ jobs:
             echo "BUCKET-LINE workflow=$1 step=$2 graphql_used_before=$ub graphql_remaining_before=$rb graphql_used_after=$ua graphql_remaining_after=$ra graphql_spent=$spent"
           }
           bucket_before=$(bucket_read)
-          bunx rungate@0.8.76-rc.1 board-flow "${args[@]}" 2>"$err" || code=$?
+          bunx rungate@0.8.76 board-flow "${args[@]}" 2>"$err" || code=$?
           bucket_line board-flow write-lane "$bucket_before" "$(bucket_read)"
           cat "$err" >&2
           # A tree with no board.id is UNMEASURED, an annotation and not a red run.
