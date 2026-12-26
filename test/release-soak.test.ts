@@ -583,6 +583,23 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     expect((kind as { why: string }).why).toContain("lib/ai-review-rounds.ts");
   });
 
+  test("a tooling change that reaches main in a merge commit after the candidate is seen (git log -m)", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.git(["checkout", "-q", "-b", "side"]);
+    r.commit({ "lib/side.ts": "export {};\n" }, "a branch commit");
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ "lib/m-other.ts": "export {};\n" }, "something else (#7)");
+    // the tooling change exists only in the merge commit itself (no parent's diff lists it)
+    r.git(["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    writeFileSync(join(r.dir, "lib/ai-review-foo.ts"), "export const f = 2;\n");
+    r.git(["add", "-A"]);
+    r.git(["commit", "-q", "-m", "merge the reviewer fix (#8)"]);
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("review tooling changed after the candidate: lib/ai-review-foo.ts");
+  });
+
   test("a change to REVIEW.md after the candidate moves the conventions the merges were judged under", async () => {
     const r = fastRepo(IN_SCOPE, 1);
     r.git(["checkout", "-q", "main"]);
