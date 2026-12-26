@@ -56,6 +56,8 @@ import {
   AI_REVIEW_CREDS_DENY_OUTPUT,
   AI_REVIEW_VERIFIER_STEP_IDS,
   AI_REVIEW_VERIFIER_GROUP_SIZE,
+  AI_REVIEW_VERIFIERS_STEP_ID,
+  aiReviewVerifierEnvVar,
   AI_REVIEW_AUTH_PRECEDENCE,
   AI_REVIEW_AUTH_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
@@ -187,13 +189,32 @@ function step(id: string): any {
  * (`ai-review-fanout`), so the only action invocations left in the job are the
  * verifiers. The per-invocation counts below are counted against this.
  */
-const ACTION_INVOCATIONS = AI_REVIEW_VERIFIER_GROUP_SIZE;
+const ACTION_INVOCATIONS = 0;
 
-/** The verifier steps, the job's only `anthropics/claude-code-action` invocations. */
-function verifierSteps(list: any[] = steps()): any[] {
-  const found = AI_REVIEW_VERIFIER_STEP_IDS.map(id => list.find(s => s?.id === id));
-  found.forEach((s, i) => expect(s, `no verifier step ${i + 1} in the generated job`).toBeDefined());
+/**
+ * #5255: the verifiers are no longer action invocations either. The group is ONE
+ * direct `claude` step (`ai-review-verifiers`) that starts its sessions at once,
+ * so each verifier is a set of env vars (args, prompt, ballot directory) on that
+ * step. A verifier slot is `{ id, env, args }`, `id` being its ballot slot.
+ */
+function verifiersStep(list: any[] = steps()): any {
+  const found = list.find(s => s?.id === AI_REVIEW_VERIFIERS_STEP_ID);
+  expect(found, `no ${AI_REVIEW_VERIFIERS_STEP_ID} step in the generated job`).toBeDefined();
+  expect(found.env, `${AI_REVIEW_VERIFIERS_STEP_ID} has no env: the sessions would run with no credential`).toBeDefined();
+  expect(found.uses, `${AI_REVIEW_VERIFIERS_STEP_ID} is an action again`).toBeUndefined();
+  expect(typeof found.run, `${AI_REVIEW_VERIFIERS_STEP_ID} runs no script`).toBe("string");
   return found;
+}
+
+/** The verifier slots of the one verifiers step, each with its own args from the step's env. */
+function verifierSteps(list: any[] = steps()): { id: string; env: Record<string, any>; args: string }[] {
+  const env = verifiersStep(list).env as Record<string, any>;
+  expect(AI_REVIEW_VERIFIER_STEP_IDS).toHaveLength(AI_REVIEW_VERIFIER_GROUP_SIZE);
+  return AI_REVIEW_VERIFIER_STEP_IDS.map((id, i) => {
+    const args = env[aiReviewVerifierEnvVar("ARGS", i + 1)];
+    expect(args, `no args reach verifier ${i + 1}`).toBeDefined();
+    return { id, env, args: String(args) };
+  });
 }
 
 /** The fan-out step's env, presence of the step and of an env block established first. */
@@ -266,12 +287,14 @@ describe("AC-1: the job authenticates vertex and runs the review, both SHA-pinne
     expect(auth.uses).not.toMatch(/@v\d/);
   });
 
-  test("AC-1: the verifier steps, the job's only action invocations, are SHA-pinned anthropics/claude-code-action", () => {
+  test("AC-1: the job holds no anthropics/claude-code-action invocation: the fan-out and the verifiers are direct claude runs", () => {
+    // #5255. The pin is still declared (a consumer may keep it), so it is still a
+    // 40-character sha; what the job must not do is invoke the action.
     expect(CLAUDE_CODE_ACTION_SHA, "the pin is not a 40-character commit sha").toMatch(SHA40);
-    for (const run of verifierSteps()) {
-      expect(run.uses).toBe(`${CLAUDE_CODE_ACTION}@${CLAUDE_CODE_ACTION_SHA}`);
-      expect(run.uses).not.toMatch(/@v\d/);
-    }
+    const invoking = steps().filter(s => typeof s?.uses === "string" && s.uses.startsWith(`${CLAUDE_CODE_ACTION}@`));
+    expect(invoking.map(s => s.id), "an action invocation is back in the job").toEqual([]);
+    // Presence: the verifiers step exists, and has no `uses:`.
+    expect(verifiersStep().uses).toBeUndefined();
   });
 
   test("AC-1: the review is a direct claude run, not the action: the fan-out step has no `uses:`", () => {
@@ -284,21 +307,13 @@ describe("AC-1: the job authenticates vertex and runs the review, both SHA-pinne
   });
 
   test("AC-1: use_vertex is enabled for the vertex mode and no other", () => {
-    for (const run of verifierSteps()) {
-      const withBlock = run.with ?? {};
-      expect(Object.keys(withBlock), `${run.id} is handed no inputs at all`).toContain("use_vertex");
-      // The mode the auth step resolved is the single decider. Reading
-      // `secrets.GCP_SA_KEY` here instead would be a second reading of the same
-      // question — two deciders that always agree are behaviourally one.
-      expect(String(withBlock.use_vertex)).toBe(
-        `\${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == 'vertex' }}`,
-      );
-    }
-    // The fan-out has no action to hand `use_vertex` to; the same decider
-    // turns on `CLAUDE_CODE_USE_VERTEX` in its env, and only in vertex mode.
-    expect(String(fanoutEnv().CLAUDE_CODE_USE_VERTEX)).toBe(
-      `\${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == 'vertex' && '1' || '' }}`,
-    );
+    // Neither the fan-out nor the verifiers have an action to hand `use_vertex`
+    // to; the mode the auth step resolved is the single decider (a second
+    // reading of `secrets.GCP_SA_KEY` would be two deciders that always agree),
+    // and it turns on `CLAUDE_CODE_USE_VERTEX` in each step's env, in vertex mode only.
+    const expected = `\${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == 'vertex' && '1' || '' }}`;
+    expect(String(fanoutEnv().CLAUDE_CODE_USE_VERTEX)).toBe(expected);
+    expect(String(verifiersStep().env.CLAUDE_CODE_USE_VERTEX)).toBe(expected);
   });
 
   test("AC-1: the file carries exactly the vertex markers the AC counts", () => {
@@ -307,31 +322,26 @@ describe("AC-1: the job authenticates vertex and runs the review, both SHA-pinne
     const hits = generated()
       .split("\n")
       .filter(l => marker.test(l));
-    // One auth step for the job; each action invocation, which is now each
-    // verifier (#1481) and no longer any review run, carries its own pinned
-    // action line and use_vertex input.
+    // One auth step for the job; no action invocation is left (#5255), so no
+    // pinned action line and no use_vertex input.
     expect(
       hits.length,
       `expected one pinned auth line, and one pinned action line and one use_vertex ` +
         `input for each of ${ACTION_INVOCATIONS} action invocation(s):\n${hits.join("\n")}`,
     ).toBe(1 + 2 * ACTION_INVOCATIONS);
-    // And the fan-out's own switch is named once.
+    // And the switch is named once in the fan-out and once in the verifiers step.
     const switches = generated().split("\n").filter(l => /^\s+CLAUDE_CODE_USE_VERTEX:/.test(l));
-    expect(switches, "the fan-out sets CLAUDE_CODE_USE_VERTEX other than once").toHaveLength(1);
+    expect(switches, "CLAUDE_CODE_USE_VERTEX is set other than once per direct claude step").toHaveLength(2);
   });
 });
 
 // ── AC-2 / AC-3: each mode's own credential, and only its own ────────────
 
-// Where each mode's credential lands: the fan-out step's env (a direct claude
-// run reads these two variables itself) and each verifier's action input.
+// Where each mode's credential lands: the fan-out step's env and the verifiers
+// step's env (a direct claude run reads these two variables itself).
 const CREDENTIAL_ENV: Record<string, string> = {
   oauth: "CLAUDE_CODE_OAUTH_TOKEN",
   "api-key": "ANTHROPIC_API_KEY",
-};
-const CREDENTIAL_INPUT: Record<string, string> = {
-  oauth: "claude_code_oauth_token",
-  "api-key": "anthropic_api_key",
 };
 
 describe("AC-2/AC-3: each resolved mode supplies its own repository secret", () => {
@@ -340,7 +350,7 @@ describe("AC-2/AC-3: each resolved mode supplies its own repository secret", () 
       `\${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == 'oauth' && ` +
       `secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}`;
     expect(fanoutEnv().CLAUDE_CODE_OAUTH_TOKEN).toBe(expected);
-    for (const run of verifierSteps()) expect(run.with?.claude_code_oauth_token).toBe(expected);
+    expect(verifiersStep().env.CLAUDE_CODE_OAUTH_TOKEN).toBe(expected);
   });
 
   test("AC-3: mode apikey supplies ANTHROPIC_API_KEY to the fan-out from ANTHROPIC_API_KEY", () => {
@@ -348,15 +358,13 @@ describe("AC-2/AC-3: each resolved mode supplies its own repository secret", () 
       `\${{ steps.${AI_REVIEW_AUTH_STEP_ID}.outputs.mode == 'api-key' && ` +
       `secrets.ANTHROPIC_API_KEY || '' }}`;
     expect(fanoutEnv().ANTHROPIC_API_KEY).toBe(expected);
-    for (const run of verifierSteps()) expect(run.with?.anthropic_api_key).toBe(expected);
+    expect(verifiersStep().env.ANTHROPIC_API_KEY).toBe(expected);
   });
 
   test("AC-8: mode exclusivity — a credential names its own mode and its own secret, in the fan-out's env and in each verifier's inputs", () => {
     const places: [string, (name: string) => any, Record<string, string>][] = [
       ["the fan-out env", n => fanoutEnv()[n], CREDENTIAL_ENV],
-      ...verifierSteps().map(
-        (run): [string, (name: string) => any, Record<string, string>] => [run.id, n => run.with?.[n], CREDENTIAL_INPUT],
-      ),
+      ["the verifiers' env", n => verifiersStep().env[n], CREDENTIAL_ENV],
     ];
     for (const [where, read, names] of places) {
       for (const { secret, mode } of AI_REVIEW_AUTH_PRECEDENCE) {
@@ -381,14 +389,11 @@ describe("AC-2/AC-3: each resolved mode supplies its own repository secret", () 
       const lines = generated()
         .split("\n")
         .filter(l => l.includes(`secrets.${secret}`));
-      // One in the auth step's env:, one in the fan-out's env: and one in each
-      // verifier's with: (#1481). The review runs no longer carry one each
-      // (#5231 PR 3). Vertex is not in this list — it resolves from
-      // ci.vertex, not from a secret, and the job holds no key at all (#677
-      // AC-15).
-      expect(lines.length, `${secret} is read on ${lines.length} lines:\n${lines.join("\n")}`).toBe(
-        2 + ACTION_INVOCATIONS,
-      );
+      // One in the auth step's env:, one in the fan-out's env: and one in the
+      // verifiers step's env: (#5255; each verifier's with: before it). Vertex is
+      // not in this list — it resolves from ci.vertex, not from a secret, and
+      // the job holds no key at all (#677 AC-15).
+      expect(lines.length, `${secret} is read on ${lines.length} lines:\n${lines.join("\n")}`).toBe(3);
     }
   });
 
@@ -432,7 +437,7 @@ describe("AC-8: no conditional survives — the job can never conclude skipped",
     // UNMEASURED, and only `RUNGATE_REQUIRE_AI_REVIEW=true` makes it fatal.
     // The fan-out is every run of the round (#5231 PR 3, was #2648's three
     // steps), and each verifier is an action that can fail the same way.
-    for (const id of [AI_REVIEW_VERTEX_AUTH_STEP_ID, AI_REVIEW_FANOUT_STEP_ID, ...AI_REVIEW_VERIFIER_STEP_IDS]) {
+    for (const id of [AI_REVIEW_VERTEX_AUTH_STEP_ID, AI_REVIEW_FANOUT_STEP_ID, AI_REVIEW_VERIFIERS_STEP_ID]) {
       expect(step(id)["continue-on-error"], `${id} fails the job unconditionally`).toBe(true);
     }
     const report = step(AI_REVIEW_RUN_STEP_ID);
@@ -455,14 +460,12 @@ describe("AC-6: exactly one pinned model identifier, declared once in the module
       `--model ${AI_REVIEW_MODEL}`,
     );
     for (const run of verifierSteps()) {
-      expect(String(run.with?.claude_args ?? ""), `the model is not handed to ${run.id}`).toContain(
-        `--model ${AI_REVIEW_MODEL}`,
-      );
+      expect(run.args, `the model is not handed to ${run.id}`).toContain(`--model ${AI_REVIEW_MODEL}`);
     }
     // Once for the fan-out, whose three sessions share one args string, and
     // once per verifier (#1481): nothing else is handed the model.
     const hits = generated().split(AI_REVIEW_MODEL).length - 1;
-    expect(hits, `${AI_REVIEW_MODEL} appears ${hits} times in the generated workflow`).toBe(1 + ACTION_INVOCATIONS);
+    expect(hits, `${AI_REVIEW_MODEL} appears ${hits} times in the generated workflow`).toBe(1 + AI_REVIEW_VERIFIER_GROUP_SIZE);
   });
 
   test("AC-6: the fan-out's reviewer args end with the confine deny, then the credential relocation deny, which is last", () => {
@@ -479,7 +482,7 @@ describe("AC-6: exactly one pinned model identifier, declared once in the module
     expect(args.indexOf(confine), "the confine deny comes after the credential deny").toBeLessThan(args.indexOf(creds));
     // The same suffixes, the same order, as the verifiers' own args.
     for (const run of verifierSteps()) {
-      expect(String(run.with?.claude_args ?? "").endsWith(creds), `${run.id}'s args do not end with the credential deny`).toBe(true);
+      expect(run.args.endsWith(creds), `${run.id}'s args do not end with the credential deny`).toBe(true);
     }
     // Control: with the credential deny dropped or something appended, the same check reads as broken.
     expect(args.replace(creds, "").endsWith(creds)).toBe(false);
@@ -689,20 +692,27 @@ describe("AC-6b: the review prompt interpolates the findings path and key", () =
 describe("CRC-B12: the review action is handed the job's own token, so no Claude GitHub App is needed", () => {
   const JOB_TOKEN = "${{ secrets.GITHUB_TOKEN }}";
 
-  test("every generated action step (the verifiers) passes github_token from the job's GITHUB_TOKEN", () => {
-    for (const run of verifierSteps()) {
-      expect(run.with?.github_token, `no github_token reaches ${run.id}, so it falls back to the App exchange`).toBe(JOB_TOKEN);
-    }
+  // #5255: no generated step is an action any more, so there is no App exchange
+  // to avoid and no `github_token` input to hand; what stays true is that no
+  // token is handed to a step that runs a model, since it passes its whole env on.
+  const tokenKeys = (env: Record<string, any>) => Object.keys(env).filter(k => /GITHUB_TOKEN|GH_TOKEN/.test(k));
+
+  test("no generated step invokes the review action, so none needs github_token", () => {
+    const withToken = steps().filter(s => typeof s?.uses === "string" && s.uses.startsWith(`${CLAUDE_CODE_ACTION}@`));
+    expect(withToken.map(s => s.id)).toEqual([]);
+    expect(verifiersStep().with, "the verifiers step takes inputs like an action").toBeUndefined();
   });
 
-  test("this repository's committed job passes it too, and its fan-out holds no token", () => {
+  test("this repository's committed job holds no token in the fan-out or the verifiers step", () => {
     const doc = Bun.YAML.parse(
       readFileSync(join(import.meta.dir, "..", ".github", "workflows", AI_REVIEW_WORKFLOW_FILE), "utf-8"),
     ) as any;
     const list: any[] = doc.jobs?.[AI_REVIEW_JOB]?.steps ?? [];
-    for (const run of verifierSteps(list)) expect(run.with?.github_token).toBe(JOB_TOKEN);
-    // The fan-out is a direct claude run: no App exchange to avoid, and no token to hand it.
-    expect(Object.keys(fanoutEnv(list)).filter(k => /GITHUB_TOKEN|GH_TOKEN/.test(k))).toEqual([]);
+    expect(tokenKeys(fanoutEnv(list))).toEqual([]);
+    expect(tokenKeys(verifiersStep(list).env)).toEqual([]);
+    expect(JSON.stringify(verifiersStep(list).env)).not.toContain(JOB_TOKEN);
+    // Control: the detector reads a planted token as present.
+    expect(tokenKeys({ ...verifiersStep(list).env, GITHUB_TOKEN: JOB_TOKEN })).toEqual(["GITHUB_TOKEN"]);
   });
 
   test("the token reaches no further than the job's own permissions, which this does not widen", () => {
@@ -746,24 +756,23 @@ describe("#5216: Claude Code is installed once per job, and every action run is 
     const at = order.indexOf(AI_REVIEW_CLAUDE_INSTALL_STEP_ID);
     const prompt = order.indexOf(AI_REVIEW_PROMPT_STEP_ID);
     const baseline = order.indexOf(AI_REVIEW_BASELINE_STEP_ID);
-    const firstAction = steps().findIndex(isAction);
+    // The first step that runs a model: the fan-out (#5255: no action is left).
+    const firstAction = order.indexOf(AI_REVIEW_FANOUT_STEP_ID);
     expect([prompt, baseline, firstAction].every(i => i >= 0), "a step the order is read against is gone").toBe(true);
     expect(at).toBeGreaterThan(prompt);
     expect(at).toBeLessThan(baseline);
     expect(at).toBeLessThan(firstAction);
   });
 
-  test("every action step (the three verifiers) and the fan-out carry the same path", () => {
-    const list = steps().filter(isAction);
-    expect(list).toHaveLength(ACTION_INVOCATIONS);
+  test("no action step is left, and the fan-out and the verifiers carry the same path", () => {
+    expect(steps().filter(isAction)).toHaveLength(ACTION_INVOCATIONS);
     expect(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT).toBe(`\${{ steps.${AI_REVIEW_CLAUDE_INSTALL_STEP_ID}.outputs.path }}`);
-    for (const s of list) {
-      expect(s.with?.path_to_claude_code_executable, `${s.id} installs Claude Code again`).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
-    }
-    // The fan-out runs the executable the install step published, not one it fetches itself.
+    // Both run the executable the install step published, not one they fetch themselves.
     expect(fanoutEnv()[AI_REVIEW_FANOUT_CLAUDE_VAR]).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
+    expect(verifiersStep().env[AI_REVIEW_FANOUT_CLAUDE_VAR]).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
     const order = steps().map(s => s?.id);
     expect(order.indexOf(AI_REVIEW_FANOUT_STEP_ID)).toBeGreaterThan(order.indexOf(AI_REVIEW_CLAUDE_INSTALL_STEP_ID));
+    expect(order.indexOf(AI_REVIEW_VERIFIERS_STEP_ID)).toBeGreaterThan(order.indexOf(AI_REVIEW_CLAUDE_INSTALL_STEP_ID));
   });
 
   test("this repository's committed job carries the install step and the path too", () => {
@@ -774,7 +783,7 @@ describe("#5216: Claude Code is installed once per job, and every action run is 
     expect(list.filter(installs).map(s => s.id)).toEqual([AI_REVIEW_CLAUDE_INSTALL_STEP_ID]);
     const actions = list.filter(isAction);
     expect(actions).toHaveLength(ACTION_INVOCATIONS);
-    for (const s of actions) expect(s.with?.path_to_claude_code_executable).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
     expect(fanoutEnv(list)[AI_REVIEW_FANOUT_CLAUDE_VAR]).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
+    expect(verifiersStep(list).env[AI_REVIEW_FANOUT_CLAUDE_VAR]).toBe(AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT);
   });
 });
