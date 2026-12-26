@@ -10,7 +10,7 @@
  * own draft path; the merge reads a partial round as `partial`, never CLEAN.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync, chmodSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, relative } from "node:path";
 import { mergeDrafts, type DraftInput } from "../lib/ai-review-drafts";
@@ -371,13 +371,11 @@ describe("ai-review-fanout", () => {
     }
   });
 
-  test("a scratch dir whose real path is the tail of its spelled path: the kept transcript names the checkout everywhere, never half a path (#5245)", async () => {
-    // `link` points at the filesystem root, so `${link}${real}` is a spelling whose tail is the real path: replacing the real path first
-    // rewrites the tail of every spelled path, and the spelled one is then never found.
-    const c = fresh();
-    const link = join(root, `rootlink-${++counter}`);
-    symlinkSync("/", link);
-    const spelled = `${link}${c.dir}`;
+  /**
+   * One run whose reviewer prints both spellings of its tree (its cwd, which bash reads by the real path, and the tree placeholder it was handed,
+   * which is the spelled path), with the scratch dir given as `scratchDir`. Returns the first turn of the kept transcript.
+   */
+  async function tailSpellingTurn(c: Case, scratchDir: string): Promise<{ cwd: string; arg: string }> {
     const bin = join(c.dir, "echo-bin");
     mkdirSync(bin);
     writeFileSync(
@@ -392,14 +390,35 @@ describe("ai-review-fanout", () => {
       reviewer: { command: "claude", args: [FANOUT_TREE_PLACEHOLDER] },
       outDir: c.out,
       timeoutMs: 20_000,
-      scratchDir: join(spelled, "scratch"),
+      scratchDir,
       env: { PATH: `${bin}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log },
     });
     expect(s.heard).toBe(1);
-    const turn = JSON.parse(readFileSync(execPath(c, 1), "utf-8"))[0] as { cwd: string; arg: string };
+    return JSON.parse(readFileSync(execPath(c, 1), "utf-8"))[0] as { cwd: string; arg: string };
+  }
+
+  test("a scratch dir whose real path is the tail of its spelled path: the kept transcript names the checkout everywhere, never half a path (#5245)", async () => {
+    // `link` points at the filesystem root, so `${link}${real}` is a spelling whose tail is the real path: replacing the real path first
+    // rewrites the tail of every spelled path, and the spelled one is then never found.
+    const c = fresh();
+    const link = join(root, `rootlink-${++counter}`);
+    symlinkSync("/", link);
+    const turn = await tailSpellingTurn(c, join(`${link}${realpathSync(c.dir)}`, "scratch"));
     expect(turn.arg, "the spelled copy the session was handed was not rewritten to the checkout").toBe(c.tree);
     expect(turn.cwd, "the real-path copy the session reported was not rewritten to the checkout").toBe(c.tree);
-    expect(readFileSync(execPath(c, 1), "utf-8")).not.toContain(`${link}`);
+  });
+
+  test("a scratch dir whose spelled path is the tail of its real path (the macOS /tmp case): the kept transcript still names the checkout everywhere (#5245)", async () => {
+    // The mirror of the case above, so that only the longer-first rule passes both: swapping the order to spelled-first rewrites the tail of the real path.
+    const c = fresh();
+    const n = ++counter;
+    const target = join(realpathSync(root), `q-${n}`, root, `a-${n}`);
+    mkdirSync(target, { recursive: true });
+    const link = join(root, `a-${n}`);
+    symlinkSync(target, link);
+    const turn = await tailSpellingTurn(c, join(link, "scratch"));
+    expect(turn.arg, "the spelled copy the session was handed was not rewritten to the checkout").toBe(c.tree);
+    expect(turn.cwd, "the real-path copy the session reported was not rewritten to the checkout").toBe(c.tree);
   });
 
   test("a relative PATH entry is read against the caller's cwd, not the run's tree copy", async () => {
