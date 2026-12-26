@@ -41,6 +41,8 @@ import {
   AI_REVIEW_UNCHANGED_VAR,
   AI_REVIEW_VERIFIER_GROUP_SIZE,
   AI_REVIEW_VERIFIER_STEP_IDS,
+  AI_REVIEW_VERIFIERS_STEP_ID,
+  aiReviewVerifierEnvVar,
   buildReviewRunStep,
   buildVerifierEvidenceScript,
   buildVerifierPrompt,
@@ -246,13 +248,16 @@ function promptGiven(conditions: string[], outputs: Record<string, string>): boo
   });
 }
 
+/** #5255: verifier k's prompt is an env var of the one verifiers step, no longer an action input. */
+const promptOf = (yaml: string, k: number): string =>
+  String(stepsOf(yaml).find(s => s?.id === AI_REVIEW_VERIFIERS_STEP_ID)?.env?.[aiReviewVerifierEnvVar("PROMPT", k)] ?? "");
+
 describe("VS-2 (#5215): every verifier's prompt is gated on the count, and the job gains no if:", () => {
   test("each verifier prompt is empty on an unchanged diff or verifiers=skip, and otherwise the generator's own text", () => {
     for (const [label, yaml] of DOCUMENTS) {
       const steps = stepsOf(yaml);
       for (let k = 1; k <= AI_REVIEW_VERIFIER_GROUP_SIZE; k++) {
-        const step = steps.find(s => s?.id === AI_REVIEW_VERIFIER_STEP_IDS[k - 1]);
-        const parsed = parseGated(String(step?.with?.prompt ?? ""));
+        const parsed = parseGated(promptOf(yaml, k));
         expect({ label, k, gated: parsed !== null }).toEqual({ label, k, gated: true });
         expect({ label, k, conditions: parsed!.conditions }).toEqual({
           label,
@@ -264,12 +269,12 @@ describe("VS-2 (#5215): every verifier's prompt is gated on the count, and the j
     }
   });
 
-  test("nothing but the expression is in a verifier's prompt, so a gated-off prompt reaches the action empty", () => {
+  test("nothing but the expression is in a verifier's prompt, so a gated-off prompt reaches the verifiers step empty", () => {
     // claude-code-action@5eb090f3 run.ts:214 triggers on `!!context.inputs?.prompt`, untrimmed
     // (context.ts:148): a newline after the closing braces starts the session the gate stops.
     for (const [label, yaml] of DOCUMENTS) {
       for (let k = 1; k <= AI_REVIEW_VERIFIER_GROUP_SIZE; k++) {
-        const prompt = String(stepsOf(yaml).find(s => s?.id === AI_REVIEW_VERIFIER_STEP_IDS[k - 1])?.with?.prompt ?? "");
+        const prompt = promptOf(yaml, k);
         expect({ label, k, opens: prompt.startsWith("${{ "), closes: prompt.endsWith(" }}") }).toEqual({ label, k, opens: true, closes: true });
       }
     }
@@ -285,7 +290,7 @@ describe("VS-2 (#5215): every verifier's prompt is gated on the count, and the j
 
 describe("VS-3 (#5215): the gate under GitHub's loose comparison fails open", () => {
   const verifierConditions = (yaml: string): string[][] =>
-    AI_REVIEW_VERIFIER_STEP_IDS.map(id => parseGated(String(stepsOf(yaml).find(s => s?.id === id)?.with?.prompt ?? ""))?.conditions ?? ["unparsed != ''"]);
+    AI_REVIEW_VERIFIER_STEP_IDS.map((_, i) => parseGated(promptOf(yaml, i + 1))?.conditions ?? ["unparsed != ''"]);
 
   test("verifiers=skip empties all three prompts; unset, empty, run or any other word gives all three today's prompt", () => {
     for (const [label, yaml] of DOCUMENTS) {

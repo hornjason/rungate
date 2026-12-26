@@ -37,7 +37,7 @@ import {
   AI_REVIEW_ACTION_STEP_IDS,
   AI_REVIEW_FANOUT_STEP_ID,
   AI_REVIEW_JOB,
-  AI_REVIEW_VERIFIER_STEP_IDS,
+  AI_REVIEW_VERIFIERS_STEP_ID,
   AI_REVIEW_WORKFLOW_FILE,
 } from "../lib/scaffold/ai-review-step";
 
@@ -144,8 +144,8 @@ describe("CRC-B17: the reviewer does not refuse the update bot, and no other bot
     // The case above is vacuous while no step passes the input, so plant one.
     const planted = (value: string) => {
       const steps = structuredClone(jobSteps(GENERATED));
-      const verifier = steps.find(s => s?.id === AI_REVIEW_VERIFIER_STEP_IDS[0]);
-      expect(verifier, "no verifier step to plant the input on").toBeDefined();
+      const verifier = steps.find(s => s?.id === AI_REVIEW_VERIFIERS_STEP_ID);
+      expect(verifier, "no verifiers step to plant the input on").toBeDefined();
       verifier.with = { ...verifier.with, allowed_bots: value };
       return allowedBots(steps);
     };

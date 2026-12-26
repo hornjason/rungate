@@ -48,7 +48,7 @@ import {
   AI_REVIEW_KEEP_EXECUTION_STEP_IDS,
   AI_REVIEW_MERGE_STEP_ID,
   AI_REVIEW_EVIDENCE_STEP_ID,
-  AI_REVIEW_VERIFIER_STEP_IDS,
+  AI_REVIEW_VERIFIERS_STEP_ID,
   AI_REVIEW_SAME_FINDING_STEP_ID,
   AI_REVIEW_PREPARE_STEP_ID,
   AI_REVIEW_FANOUT_STEP_ID,
@@ -160,16 +160,15 @@ describe("CRC-B11: three reviewer invocations, then one merge, in the generated 
     // #5231 PR 3: the sessions run at once in one step, so there is no run
     // between which to check; the inputs check and the drift check come once,
     // after the fan-out, and the drift step after the merge still covers the
-    // verifiers' action invocations.
-    const want = [
+        const want = [
       AI_REVIEW_FANOUT_STEP_ID,
       AI_REVIEW_FANOUT_CHECK_STEP_ID,
       aiReviewRunDriftStepId(1),
       AI_REVIEW_MERGE_STEP_ID,
-      // #1481: the verifiers' evidence, then the verifiers, then the drift
-      // check after the merge, which covers what their invocations did too.
+      // #1481: the verifiers' evidence, then the one step that runs the verifiers
+      // at once (#5255), then the drift check after the merge, which covers what they did too.
       AI_REVIEW_EVIDENCE_STEP_ID,
-      ...AI_REVIEW_VERIFIER_STEP_IDS,
+      AI_REVIEW_VERIFIERS_STEP_ID,
       // #4196: the harness step that gathers their same-finding votes.
       AI_REVIEW_SAME_FINDING_STEP_ID,
       AI_REVIEW_DRIFT_STEP_ID,
