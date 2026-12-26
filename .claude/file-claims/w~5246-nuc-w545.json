@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5246-nuc-w545",
+      "paths": [
+        "test/ai-review-confine-cli.test.ts",
+        "test/fixtures/ai-review-confine-cli/turns.json",
+        "lib/ai-review-fanout.ts"
+      ],
+      "issue": 5246
+    }
+  ]
+}

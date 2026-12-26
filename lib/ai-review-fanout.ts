@@ -277,7 +277,9 @@ function runOne(o: FanoutOptions, p: Prepared, all: Prepared[] = [p]): Promise<R
         draftSha = sha256(p.draftPath);
         // The session read its own copy; the readers (`--checkout-root`) know the checkout, so its paths are the checkout's.
         // A session reports its cwd by the real path, so a tree under a symlink (macOS /tmp is /private/tmp) is rewritten by both spellings.
-        const transcript = readFileSync(p.stdoutPath, "utf-8").split(realpathSync(p.tree)).join(o.tree).split(p.tree).join(o.tree);
+        // The longer spelling goes first: when the real path is the tail of the spelled one, replacing it first rewrites the tail of every spelled path.
+        const [longer, shorter] = [realpathSync(p.tree), p.tree].sort((a, b) => b.length - a.length);
+        const transcript = readFileSync(p.stdoutPath, "utf-8").split(longer).join(o.tree).split(shorter).join(o.tree);
         writeFileSync(p.executionPath, executionAsArray(transcript), { mode: 0o600 });
         executionSha = sha256(p.executionPath);
       } catch {

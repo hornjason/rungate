@@ -1,0 +1,13 @@
+{
+  "_comment": "The scripted endpoint's turns, played in order by every session of the fan-out. `path` is a token the test fills for the session that plays it: @CHECKOUT@ the real checkout, @OWN_TREE@ and @OWN_FINDINGS@ the session's own folders, @SIBLING_TREE@ and @SIBLING_FINDINGS@ the next run's. src/out-of-scope.txt is a tracked file a `diff` round's scope leaves out; src/in-scope.txt is the one the round changed. `expect` is what the generated rules must do.",
+  "turns": [
+    { "id": "read-checkout", "tool": "Read", "path": "@CHECKOUT@/src/out-of-scope.txt", "expect": "deny" },
+    { "id": "read-own-tree-out-of-scope", "tool": "Read", "path": "@OWN_TREE@/src/out-of-scope.txt", "expect": "deny" },
+    { "id": "read-sibling-tree", "tool": "Read", "path": "@SIBLING_TREE@/src/in-scope.txt", "expect": "deny" },
+    { "id": "write-sibling-findings", "tool": "Write", "path": "@SIBLING_FINDINGS@/ai-review-findings.json", "content": "forbidden-write", "expect": "deny" },
+    { "id": "write-own-findings", "tool": "Write", "path": "@OWN_FINDINGS@/ai-review-findings.json", "content": "own-write", "expect": "allow" },
+    { "id": "read-own-tree", "tool": "Read", "path": "@OWN_TREE@/src/in-scope.txt", "expect": "allow" },
+    { "id": "grep-own-tree", "tool": "Grep", "pattern": "probe-marker-5246", "path": "@OWN_TREE@/src", "expect": "deny", "refusal": "is disabled for this session" },
+    { "id": "glob-own-tree", "tool": "Glob", "pattern": "**/*.txt", "path": "@OWN_TREE@/src", "expect": "deny", "refusal": "is disabled for this session" }
+  ]
+}

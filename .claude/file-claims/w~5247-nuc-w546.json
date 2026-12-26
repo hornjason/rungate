@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5247-nuc-w546",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-fanout-step.test.ts"
+      ],
+      "issue": 5247
+    }
+  ]
+}

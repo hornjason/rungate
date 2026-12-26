@@ -25,6 +25,14 @@ import { join, resolve } from "node:path";
 import { mergeDrafts, type DraftInput } from "../lib/ai-review-drafts";
 import {
   AI_REVIEW_ADJUDICATOR_PACKAGE,
+  AI_REVIEW_BASELINE_STEP_ID,
+  AI_REVIEW_BASELINE_STEP_NAME,
+  AI_REVIEW_FANOUT_STEP_ID,
+  AI_REVIEW_RESOLVE_STEP_ID,
+  AI_REVIEW_RUNTIME_CONFIG_PATHS,
+  buildResolveScript,
+  buildDriftScript,
+  AI_REVIEW_FRESH_CWD,
   AI_REVIEW_FANOUT_COMMAND,
   AI_REVIEW_INPUTS_MANIFEST_BASENAME,
   AI_REVIEW_KEPT_DIR_SUFFIX,
@@ -334,5 +342,68 @@ describe("the fan-out write grant (Ops CHANGES a668f955c6)", () => {
     const args = fanoutClaudeArgs({ config: null } as never);
     expect(args).toContain("--allowedTools Read,Grep,Glob,Edit(/@@AI_REVIEW_FINDINGS_DIR@@/**) ");
     expect(args).not.toMatch(/allowedTools [^ ]*\bWrite\b/);
+  });
+});
+
+/**
+ * #5247: the pinned `rungate@<pin>` is resolved BEFORE the baseline is read, so
+ * the fan-out's own `bunx` adds no `.bun/install/cache` entry after it, and the
+ * drift warning names only entries the job did not write itself. The
+ * resolve step's place in the generated job is the whole fix; an entry written
+ * after the baseline must still be named.
+ */
+describe("the pinned rungate is resolved before the baseline (#5247)", () => {
+  const job = () => (Bun.YAML.parse(readFileSync(join(REPO, ".github", "workflows", "ai-review.yml"), "utf-8")) as any).jobs["ai-review"];
+  const ids = (list: any[]) => list.map(s => s?.id);
+
+  /** The one place the order is judged: returns what is wrong with it, empty when it is right. */
+  function resolveOrderViolations(list: any[]): string[] {
+    const order = ids(list);
+    const resolve = order.indexOf(AI_REVIEW_RESOLVE_STEP_ID);
+    const baseline = order.indexOf(AI_REVIEW_BASELINE_STEP_ID);
+    const fanout = order.indexOf(AI_REVIEW_FANOUT_STEP_ID);
+    if (resolve < 0) return ["no resolve step"];
+    if (baseline < 0 || fanout < 0) return ["the baseline or the fan-out step is gone"];
+    const out: string[] = [];
+    if (resolve > baseline) out.push("the resolve step runs after the baseline");
+    if (resolve > fanout) out.push("the resolve step runs after the fan-out");
+    return out;
+  }
+
+  test("the generated job resolves the pin before 'Read the tree before the reviewer runs'", () => {
+    expect(AI_REVIEW_BASELINE_STEP_NAME).toBe("Read the tree before the reviewer runs");
+    expect(resolveOrderViolations(job().steps)).toEqual([]);
+  });
+
+  test("a job with the resolve step moved after the baseline is refused by the order check (the generator itself is held by the committed file matching it)", () => {
+    const list = [...job().steps];
+    const at = ids(list).indexOf(AI_REVIEW_RESOLVE_STEP_ID);
+    expect(at, "the committed job has no resolve step").toBeGreaterThanOrEqual(0);
+    const [moved] = list.splice(at, 1);
+    list.splice(ids(list).indexOf(AI_REVIEW_BASELINE_STEP_ID) + 1, 0, moved);
+    expect(resolveOrderViolations(list)).toContain("the resolve step runs after the baseline");
+  });
+
+  test("it resolves the package the fan-out runs, at the same pin, and cannot red the job", () => {
+    const list: any[] = job().steps;
+    const resolve = list.find(s => s?.id === AI_REVIEW_RESOLVE_STEP_ID);
+    const fanout = list.find(s => s?.id === "ai-review-fanout");
+    const pin = /bunx (rungate@\S+) ai-review-fanout/;
+    const fanoutPin = pin.exec(fanout.run)?.[1];
+    expect(fanoutPin, "the fan-out step names no pinned package").toBeDefined();
+    expect(pin.exec(resolve.run)?.[1]).toBe(fanoutPin);
+    expect(resolve["continue-on-error"]).toBe(true);
+    expect(buildResolveScript("9.9.9")).toContain("bunx rungate@9.9.9 ai-review-fanout --help");
+    // It runs the fan-out command's --help (answered from the registry, runs nothing), in a fresh directory, and ends in exit 0 whatever bunx did.
+    const script = buildResolveScript("9.9.9");
+    expect(script).toContain(AI_REVIEW_FRESH_CWD);
+    expect(script.trimEnd().split("\n").at(-1)).toBe("exit 0");
+    expect(script).not.toMatch(/exit [1-9]/);
+  });
+
+  test("the bun cache stays a reported runtime path: an entry written after the baseline is still named", () => {
+    expect(AI_REVIEW_RUNTIME_CONFIG_PATHS.some(p => p.includes(".bun/install/cache"))).toBe(true);
+    // ...and the drift script that names them lists it, not only the constant.
+    expect(buildDriftScript()).toContain(".bun/install/cache");
   });
 });
