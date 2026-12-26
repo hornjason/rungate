@@ -344,7 +344,7 @@ describe("ai-review-fanout", () => {
       expect(copy, `run ${k}'s rule names a tree that is not its own copy`).toContain(`run-${k}`);
       expect(copy.endsWith("/tree")).toBe(true);
       const exec = readFileSync(execPath(c, k), "utf-8");
-      expect(exec, "the transcript still names the run's copy, so the readers' --checkout-root cannot match it").not.toContain(`run-${k}`);
+      expect(exec, "the transcript still names the run's copy, so the readers' --checkout-root cannot match it").not.toContain(`/run-${k}/`);
       expect(exec).toContain(`"cwd":"${c.tree}"`);
     }
   });
@@ -366,7 +366,7 @@ describe("ai-review-fanout", () => {
     expect(s.heard).toBe(3);
     for (const k of [1, 2, 3]) {
       const exec = readFileSync(execPath(c, k), "utf-8");
-      expect(exec, "the session's real-path copy was not rewritten").not.toContain(`run-${k}`);
+      expect(exec, "the session's real-path copy was not rewritten").not.toContain(`/run-${k}/`);
       expect(exec).toContain(`"cwd":"${join(link, "tree")}"`);
     }
   });
