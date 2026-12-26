@@ -534,6 +534,37 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     expect(ev.calls).toContain(`control ${candidate}`);
   });
 
+  test("an unchanged file naming the previous final's version does not make the release normal", async () => {
+    const r = newRepo();
+    r.commit({ ...FAST_BASE, "docs/note.md": "see v0.8.9\n" }, "base");
+    r.git(["tag", "v0.8.9"]);
+    r.commit({ ...base("0.9.0-rc.1"), "docs/note.md": "see v0.8.9\n", ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0-rc.1\nreview: base\n", ...IN_SCOPE }, "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.commit({ "lib/m0.ts": "export {};\n" }, "merge 0 (#0)");
+    expect(await soakKind(r.git, "0.9.0", "main", evidence())).toEqual({ kind: "fast" });
+  });
+
+  test("a candidate whose standing line changed its date (RELEASING.md step 3) is still in scope", async () => {
+    const r = newRepo();
+    r.commit({ ...FAST_BASE, "SUCCESS.md": standing("0.8.9") }, "base");
+    r.git(["tag", "v0.8.9"]);
+    r.commit({ ...base("0.9.0-rc.1"), ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0-rc.1\nreview: base\n", ...IN_SCOPE, "SUCCESS.md": standing("0.9.0-rc.1").replace(/\(\d{4}-\d\d-\d\d\)/, "(2099-01-01)") }, "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.commit({ "lib/m0.ts": "export {};\n" }, "merge 0 (#0)");
+    expect(await soakKind(r.git, "0.9.0", "main", evidence())).toEqual({ kind: "fast" });
+  });
+
+  test("review tooling changed on main after the candidate: the counted merge ran another reviewer, so normal", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ "lib/ai-review-foo.ts": "export const f = 1;\n" }, "fix the reviewer (#9)");
+    const ev = evidence();
+    const kind = await soakKind(r.git, "0.9.0", "main", ev);
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("review tooling changed after the candidate: lib/ai-review-foo.ts");
+    expect(ev.calls).toEqual([]);
+  });
+
   test("a merge labelled override does not count toward the fast merge, though a later clean one does", async () => {
     const r = fastRepo(IN_SCOPE, 2);
     const merges = soakMergeShas(r.git, "v0.9.0-rc.1", "main");

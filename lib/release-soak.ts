@@ -181,6 +181,9 @@ export function treeDifferences(
   finalRef: string,
   candidateVersion: string,
   finalVersion: string,
+  // soakKind compares two releases, not a candidate with its own final: a file both
+  // trees hold as the same blob is unchanged, whatever version it names.
+  opts: { sameBlobIsSame?: boolean } = {},
 ): string[] {
   const cand = blobs(git, candidateRef);
   const fin = blobs(git, finalRef);
@@ -207,7 +210,7 @@ export function treeDifferences(
       bad.push(path);
       continue;
     }
-    if (c.id === f.id && !holdsVersion.has(path)) continue;
+    if (c.id === f.id && (opts.sameBlobIsSame === true || !holdsVersion.has(path))) continue;
     const want = rewritten(git(["cat-file", "blob", c.id]), candidateVersion, finalVersion);
     const have = git(["cat-file", "blob", f.id]).toString("latin1");
     if (path === STANDING_FILE ? !sameModuloStandingLine(want, have) : !sameFile(path, want, have)) {
@@ -353,7 +356,7 @@ export async function soakKind(
   }
   let outOfScope: string[];
   try {
-    outOfScope = treeDifferences(git, previous, candidateTag, previous.slice(1), candidateTag.slice(1))
+    outOfScope = treeDifferences(git, previous, candidateTag, previous.slice(1), candidateTag.slice(1), { sameBlobIsSame: true })
       .filter((p) => !isReviewToolingPath(p));
   } catch (e) {
     return normal(`diff unreadable: ${(e as Error).message}`);
@@ -363,6 +366,13 @@ export async function soakKind(
   if (evidence === undefined) return normal("no review evidence: no reader was given");
   let why: string | null;
   try {
+    // A counted merge must have run the candidate's reviewer: a review-tooling change
+    // landing on main after the candidate means later merges ran a different one.
+    const moved = git(["diff", "--name-only", "-z", candidateTag, mainRef])
+      .toString("utf-8")
+      .split("\0")
+      .filter((p) => p !== "" && isReviewToolingPath(p));
+    if (moved.length > 0) return normal(`review tooling changed after the candidate: ${moved[0]}`);
     const merges = soakMergeShas(git, candidateTag, mainRef);
     const sha = git(["rev-parse", `${candidateTag}^{commit}`]).toString("utf-8").trim();
     why = await fastPathEvidence(evidence, merges, sha, SOAK_MERGES_FAST);
