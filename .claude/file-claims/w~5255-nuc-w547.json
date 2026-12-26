@@ -20,7 +20,8 @@
         "test/incident-drive.test.ts",
         "test/ai-review-push-trigger.test.ts",
         "test/ai-review-surface-census.test.ts",
-        ".claude/ai-review-surface-ratchet.json"
+        ".claude/ai-review-surface-ratchet.json",
+        "lib/branch-protection.ts"
       ],
       "issue": 5255
     }
