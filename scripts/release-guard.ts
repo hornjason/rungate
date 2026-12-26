@@ -59,7 +59,9 @@ import {
   staleBaseRefusal,
   type PublishReceipt,
 } from "../lib/release-preflight";
-import { soakRefusal, type Git } from "../lib/release-soak";
+import { resolveGitHubToken } from "../lib/github";
+import { githubEvidence, type ReviewEvidence } from "../lib/release-review-evidence";
+import { soakKind, soakLine, soakRefusal, type Git } from "../lib/release-soak";
 
 /** The one exit code every established refusal travels through. */
 export const REFUSE_EXIT = 1;
@@ -144,9 +146,19 @@ async function main(): Promise<void> {
       return r.stdout;
     };
     const mainRef = arg("main-ref") ?? "origin/main";
+    // ADR-036 amendment (#5256): a release changing only review tooling soaks for one
+    // merge, on evidence read from GitHub with the workflow's token. No token or
+    // repository in the environment is no reader, and no reader is a normal release.
+    // `--github-api` exists so test/release-guard.test.ts can point it at a local stub, as
+    // `--registry` does for npm; the workflow passes neither (asserted there).
+    const token = resolveGitHubToken({ ...process.env }) ?? ""; // a copy: never the gh-login fallback, so no token is no reader
+    const repo = process.env.GITHUB_REPOSITORY ?? "";
+    const evidence: ReviewEvidence | undefined = token && repo ? githubEvidence(repo, token, fetch, arg("github-api") ?? undefined) : undefined;
     let soak: string | null;
     try {
-      soak = soakRefusal(git, treeVersion!, "HEAD", mainRef);
+      const kind = await soakKind(git, treeVersion!, mainRef, evidence);
+      soak = soakRefusal(git, treeVersion!, "HEAD", mainRef, kind);
+      if (distTagFor(treeVersion!) !== "next") console.log(soakLine(kind));
     } catch (e) {
       refuse(`could not read the git history to check the soak: ${(e as Error).message}`);
     }

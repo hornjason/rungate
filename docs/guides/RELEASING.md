@@ -54,6 +54,33 @@ Cut a new candidate. The count cannot see two things: a
 merge labelled `ai-review-override` counts though no review ran, and it judges no
 run green or red beyond the required checks every merge already passed.
 
+**The review-tooling fast path (ADR-036, amendment 2026-12-26).** A candidate
+whose tree differs from the previous final's only in review tooling needs one
+soak merge, not three. "Only in review tooling" is a closed list in
+`lib/release-soak.ts` (`REVIEW_TOOLING_PATHS`): the AI Review sources, their
+generated workflows, `evals/ai-review-control/` and their tests. The guard reads
+it from git, candidate against the previous final's tag with the version
+rewritten, so the pins are not changes. Any other changed path, an unreadable
+diff or no previous final makes the release a normal one. The one merge counts
+only when its `ai-review` check run concluded `success`, its pull request has no
+`ai-review-override` label, and an `ai-review-control` check run on the candidate
+commit is `success`. Anything the guard cannot read, or reads as skipped, red or
+missing, gives three. The guard prints which it judged:
+`soak: review-tooling fast path (1 of 1)` or
+`soak: normal (3 of 3; out of scope: <path>)`. The candidate still ships first on
+`next` and the final's tree still equals it, so nothing else about the cut
+changes. A fast release that goes red is a failed soak: cut a new candidate.
+The fast path is dormant until #5258 ships, a release-time job that reports
+`ai-review-control` on the candidate commit; until then every release reads as
+normal. A `success` on `ai-review` is also what a tree with no review
+credential reports (UNMEASURED), so the reader must learn to reject that case
+before the fast path is turned on.
+The fast path also stays dormant until #5258 lands three things, before or in
+the same PR as the job that first publishes `ai-review-control`: the reviewer
+proof (a counted merge's review ran the candidate's reviewer, read from the
+review run's own `head_sha` and workflow ref), the `app.slug` pin
+(`github-actions`), and the refusal of a credential-less `success`.
+
 **The candidate's PR merges with a merge commit, not a squash.** The guard
 counts merges against the candidate's tag, and it refuses a final whose
 candidate tag is not on `main` (`<tag> is not on origin/main`). Step 5 tags a
@@ -73,7 +100,7 @@ the one other difference, which step 3 rewrites.
 `release.yml` refuses any other difference, and a final tagged from `main`
 differs by whatever merged since the candidate. It also refuses a final with
 fewer than the three soak merges
-(`lib/release-soak.ts`, run by `scripts/release-guard.ts --phase preflight`).
+(one on the fast path; `lib/release-soak.ts`, run by `scripts/release-guard.ts --phase preflight`).
 Work merged during the soak is not in the final. It goes into the next
 candidate. The same holds for `release.yml` and the guard themselves: the
 final runs the copies in the candidate's tree.
@@ -93,8 +120,9 @@ PR. Whether npm's trusted publishing accepts
 `npm publish --tag next` has not been read. The first candidate's release run is
 that reading. If it is refused, the run fails at the Publish step after the
 suite and spends that candidate's number, not a final's. There is no expedite
-path: a security fix that cannot wait for three merges has none, and a final with
-no soaked candidate is refused.
+path for a security fix: one that cannot wait for three merges has none, and a
+final with no soaked candidate is refused. The review-tooling fast path above is
+a shorter soak, not an expedite path.
 
 ## The sequence
 

@@ -17,6 +17,7 @@
  */
 
 import { distTagFor } from "./release-preflight";
+import { fastPathEvidence, type ReviewEvidence } from "./release-review-evidence";
 import { lineCommentProvenance } from "./scaffold/owned-files";
 
 /** The one stamp writer the scaffold uses for `.github/workflows/*.yml` (#722): reused, so the guard and the generator cannot disagree. */
@@ -31,6 +32,36 @@ export type Git = (args: string[], okCodes?: number[]) => Buffer;
 
 /** ADR-036 decision 4: "the smallest count that is more than one sampled draw". */
 export const SOAK_MERGES_REQUIRED = 3;
+
+/**
+ * ADR-036 amendment (#5256): the count a release needs when every path it changed is review
+ * tooling and the evidence proves that merge ran the candidate's reviewer. One merge that
+ * exercised the new reviewer, proven, is read as stronger than three that merely landed.
+ */
+export const SOAK_MERGES_FAST = 1;
+
+/**
+ * The closed list of review tooling: the AI Review sources and their tests. Every other
+ * path, `package.json`'s dependencies, `lib/scaffold/steps.ts` and any non-review workflow
+ * included, makes a release a normal one. Anchored, so `lib/not-ai-review-x.ts` is not in it.
+ */
+const REVIEW_TOOLING_PATHS: RegExp[] = [
+  /^lib\/ai-review-[^/]*\.ts$/,
+  /^lib\/scaffold\/ai-review-[^/]*\.ts$/,
+  /^scripts\/ai-review-[^/]*\.ts$/,
+  /^\.github\/workflows\/ai-review[^/]*\.yml$/,
+  /^\.claude\/ai-review-surface-ratchet\.json$/,
+  /^evals\/ai-review-control\/.+$/,
+  /^test\/ai-review-[^/]*\.test\.ts$/,
+  /^test\/fixtures\/ai-review-[^/]*\/.+$/,
+];
+
+/** What the reviewer loads from the base branch: a change after the candidate moves the conventions its merges were judged under. */
+const REVIEW_CONVENTION_FILES = /^(REVIEW|CLAUDE|AGENTS)\.md$/;
+
+export function isReviewToolingPath(path: string): boolean {
+  return REVIEW_TOOLING_PATHS.some((re) => re.test(path));
+}
 
 /** The one path whose tree differs by design: RELEASING.md step 3 rewrites its standing line. */
 const STANDING_FILE = "SUCCESS.md";
@@ -153,6 +184,9 @@ export function treeDifferences(
   finalRef: string,
   candidateVersion: string,
   finalVersion: string,
+  // soakKind compares two releases, not a candidate with its own final: a file both
+  // trees hold as the same blob is unchanged, whatever version it names.
+  opts: { sameBlobIsSame?: boolean } = {},
 ): string[] {
   const cand = blobs(git, candidateRef);
   const fin = blobs(git, finalRef);
@@ -179,7 +213,7 @@ export function treeDifferences(
       bad.push(path);
       continue;
     }
-    if (c.id === f.id && !holdsVersion.has(path)) continue;
+    if (c.id === f.id && (opts.sameBlobIsSame === true || !holdsVersion.has(path))) continue;
     const want = rewritten(git(["cat-file", "blob", c.id]), candidateVersion, finalVersion);
     const have = git(["cat-file", "blob", f.id]).toString("latin1");
     if (path === STANDING_FILE ? !sameModuloStandingLine(want, have) : !sameFile(path, want, have)) {
@@ -195,20 +229,24 @@ export function treeDifferences(
  * the candidate's own workflows (decision 4). A merge after a generator change
  * has regenerated the workflows does not count, whatever its pins say.
  */
-export function soakMerges(git: Git, candidateTag: string, mainRef: string): number {
+export function soakMergeShas(git: Git, candidateTag: string, mainRef: string): string[] {
   const wf = (ref: string) => git(["rev-parse", `${ref}:${WORKFLOWS_DIR}`]).toString("utf-8").trim();
   const want = wf(candidateTag);
   const commits = git(["rev-list", "--first-parent", "--parents", `${candidateTag}..${mainRef}`])
     .toString("utf-8")
     .split("\n")
     .filter(Boolean);
-  let n = 0;
+  const shas: string[] = [];
   for (const line of commits) {
-    const parent = line.split(" ")[1];
+    const [sha, parent] = line.split(" ");
     if (parent === undefined) continue; // a root commit has nothing it merged onto
-    if (wf(parent) === want) n++;
+    if (wf(parent) === want) shas.push(sha);
   }
-  return n;
+  return shas;
+}
+
+export function soakMerges(git: Git, candidateTag: string, mainRef: string): number {
+  return soakMergeShas(git, candidateTag, mainRef).length;
 }
 
 /**
@@ -222,8 +260,10 @@ export function soakRefusal(
   finalVersion: string,
   finalRef: string,
   mainRef: string,
+  kind: SoakKind = { kind: "normal", why: "" },
 ): string | null {
   if (distTagFor(finalVersion) === "next") return null;
+  const required = kind.kind === "fast" ? SOAK_MERGES_FAST : SOAK_MERGES_REQUIRED;
 
   const tags = git(["tag", "--list", "v*-rc.*"]).toString("utf-8").split("\n").filter(Boolean);
   const candidateTag = lastCandidate(finalVersion, tags);
@@ -254,11 +294,100 @@ export function soakRefusal(
     return `${candidateTag} is not on ${mainRef}, so no merge can be counted against it as a soak.`;
   }
   const merges = soakMerges(git, candidateTag, mainRef);
-  if (merges < SOAK_MERGES_REQUIRED) {
+  if (merges < required) {
     return (
-      `${candidateTag} has soaked ${merges} of ${SOAK_MERGES_REQUIRED} pull requests merged into ${mainRef} ` +
+      `${candidateTag} has soaked ${merges} of ${required} pull requests merged into ${mainRef} ` +
       `while ${mainRef}'s workflows were its own (ADR-036 decision 4). Merge more, then promote.`
     );
   }
   return null;
+}
+
+/** The kind of soak a final is held to (ADR-036 amendment, #5256): `normal` carries why it is not fast. */
+export type SoakKind = { kind: "fast" } | { kind: "normal"; why: string };
+
+/** The release a candidate's diff is read against: the highest final tag below the candidate's MAJOR.MINOR.PATCH. */
+export function previousFinalTag(candidateVersion: string, tags: string[]): string | null {
+  const cand = parse(candidateVersion);
+  if (!cand) return null;
+  let best: { tag: string; p: Parsed } | null = null;
+  for (const tag of tags) {
+    if (!tag.startsWith("v")) continue;
+    const p = parse(tag.slice(1));
+    if (!p || p.rc !== null) continue;
+    const below =
+      p.major !== cand.major ? p.major < cand.major :
+      p.minor !== cand.minor ? p.minor < cand.minor :
+      p.patch < cand.patch;
+    if (!below) continue;
+    if (
+      best === null ||
+      p.major > best.p.major ||
+      (p.major === best.p.major && (p.minor > best.p.minor || (p.minor === best.p.minor && p.patch > best.p.patch)))
+    ) {
+      best = { tag, p };
+    }
+  }
+  return best ? best.tag : null;
+}
+
+/**
+ * Which kind of soak `finalVersion` is held to. Fast needs, all of: a previous final to read
+ * the candidate's diff against; every path that differs, once the version is rewritten (the
+ * way `treeDifferences` reads a final), in the review-tooling list; and `evidence` proving
+ * the counted merges ran the candidate's reviewer. Anything git or the evidence reader
+ * cannot answer is `normal`: this function never throws, and never grants fast on a doubt.
+ */
+export async function soakKind(
+  git: Git,
+  finalVersion: string,
+  mainRef: string,
+  evidence?: ReviewEvidence,
+): Promise<SoakKind> {
+  const normal = (why: string): SoakKind => ({ kind: "normal", why });
+  if (distTagFor(finalVersion) === "next") return normal("a prerelease is the candidate");
+  let candidateTag: string | null;
+  let previous: string | null;
+  try {
+    const tags = git(["tag", "--list", "v*"]).toString("utf-8").split("\n").filter(Boolean);
+    candidateTag = lastCandidate(finalVersion, tags.filter((t) => t.includes("-rc.")));
+    if (candidateTag === null) return normal("no candidate tag");
+    previous = previousFinalTag(candidateTag.slice(1).replace(/-rc\.\d+$/, ""), tags);
+    if (previous === null) return normal("no previous final tag to read the diff against");
+  } catch (e) {
+    return normal(`tags unreadable: ${(e as Error).message}`);
+  }
+  let outOfScope: string[];
+  try {
+    outOfScope = treeDifferences(git, previous, candidateTag, previous.slice(1), candidateTag.slice(1), { sameBlobIsSame: true })
+      .filter((p) => !isReviewToolingPath(p));
+  } catch (e) {
+    return normal(`diff unreadable: ${(e as Error).message}`);
+  }
+  if (outOfScope.length > 0) return normal(`out of scope: ${outOfScope[0]}`);
+
+  if (evidence === undefined) return normal("no review evidence: no reader was given");
+  let why: string | null;
+  try {
+    // A counted merge must have run the candidate's reviewer: a review-tooling change
+    // landing on main after the candidate means later merges ran a different one.
+    const moved = git(["log", "--no-renames", "--name-only", "--format=", "-z", `${candidateTag}..${mainRef}`])
+      .toString("utf-8")
+      .split("\0")
+      .filter((p) => p !== "" && (isReviewToolingPath(p) || REVIEW_CONVENTION_FILES.test(p)));
+    if (moved.length > 0) return normal(`review tooling changed after the candidate: ${moved[0]}`);
+    const merges = soakMergeShas(git, candidateTag, mainRef);
+    const sha = git(["rev-parse", `${candidateTag}^{commit}`]).toString("utf-8").trim();
+    why = await fastPathEvidence(evidence, merges, sha, SOAK_MERGES_FAST);
+  } catch (e) {
+    why = `merges unreadable: ${(e as Error).message}`;
+  }
+  return why === null ? { kind: "fast" } : normal(`no review evidence: ${why}`);
+}
+
+/** The line the guard prints for the kind it judged (the amendment's `soak:` line). */
+export function soakLine(kind: SoakKind): string {
+  return kind.kind === "fast"
+    ? `soak: review-tooling fast path (${SOAK_MERGES_FAST} of ${SOAK_MERGES_FAST})`
+    : `soak: normal (${SOAK_MERGES_REQUIRED} of ${SOAK_MERGES_REQUIRED}; ${kind.why})`;
 }
