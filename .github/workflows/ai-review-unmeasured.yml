@@ -1,4 +1,4 @@
-# generated-sha: 69a52b96b98f5e3a
+# generated-sha: 133971c2d3853d0e
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 #
 # WHICH KIND of unmeasured each unmeasured AI review round was (#1488).
@@ -92,7 +92,7 @@ jobs:
           #
           # --write, because a reading taken and not stored is a log fetched one day
           # before it expired and thrown away.
-          bunx rungate@0.8.76-rc.1 record-ai-review-unmeasured \
+          bunx rungate@0.8.76 record-ai-review-unmeasured \
             --repo "${AI_REVIEW_UNMEASURED_REPO}" \
             --head-sha "${AI_REVIEW_UNMEASURED_HEAD_SHA}" \
             --write
