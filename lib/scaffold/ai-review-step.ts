@@ -4783,6 +4783,76 @@ export function buildFanoutScript(version: string): string {
 }
 
 /**
+ * #5255: the verifiers' step bash. The group's sessions start together and the step
+ * waits for all of them, so the verify phase lasts as long as its slowest verifier
+ * (31-35% of a blocked-round job ran them one after another before).
+ *
+ * What stays as the action steps had it (#1481): a verifier gets its own prompt and
+ * its own args (its own ballot directory, the siblings' denied: `verifierClaudeArgs`),
+ * reads only the evidence, and writes one ballot into its own directory. A verifier
+ * that cannot start, fails or outlives `AI_REVIEW_VERIFIER_TIMEOUT_SECONDS` has its
+ * directory emptied, so the jury records the group as short and never counts a
+ * half-written ballot (Claim 4). An empty prompt (#5215: nothing blocking, or the
+ * diff unchanged) starts no session. The script always exits 0.
+ *
+ * The one launch line, `run_verifier "$k" &`, is what a mutant test removes.
+ */
+export function buildVerifiersScript(): string {
+  const ks = Array.from({ length: AI_REVIEW_VERIFIER_GROUP_SIZE }, (_, i) => i + 1);
+  return [
+    `set -uo pipefail`,
+    `if ${ks.map(k => `[ -z "\${${aiReviewVerifierEnvVar("PROMPT", k)}:-}" ]`).join(" && ")}; then`,
+    `  echo "AI review verifiers: nothing blocking to vote on, or the diff is unchanged, so no verifier session starts"`,
+    `  exit 0`,
+    `fi`,
+    `bin="\${${AI_REVIEW_FANOUT_CLAUDE_VAR}:-}"`,
+    `if [ -z "$bin" ] || [ ! -x "$bin" ]; then`,
+    `  echo "::warning title=AI review verifiers::the verifier executable (the install step's path) is missing or not runnable, so no verifier started and the group is short: UNMEASURED"`,
+    `  exit 0`,
+    `fi`,
+    `scratch="$(mktemp -d "\${RUNNER_TEMP:-/tmp}/rungate-verifiers.XXXXXX")" || scratch=""`,
+    `if [ -z "$scratch" ]; then`,
+    `  echo "::warning title=AI review verifiers::no scratch directory could be made, so no verifier started and the group is short: UNMEASURED"`,
+    `  exit 0`,
+    `fi`,
+    `# One verifier: its own prompt file, its own args, its own log and exit-code file. A kill at the limit and a non-zero exit both leave its ballot directory empty.`,
+    `run_verifier() {`,
+    `  local k="$1" prompt_var args_var ballot_var prompt args ballot code pid wd`,
+    `  prompt_var="AI_REVIEW_VERIFIER_PROMPT_$k"; args_var="AI_REVIEW_VERIFIER_ARGS_$k"; ballot_var="AI_REVIEW_VERIFIER_BALLOT_$k"`,
+    `  prompt="\${!prompt_var:-}"; args="\${!args_var:-}"; ballot="\${!ballot_var:-}"`,
+    `  if [ -z "$prompt" ]; then echo skipped > "$scratch/code-$k"; return 0; fi`,
+    `  if [ -z "$ballot" ] || [ ! -d "$ballot" ]; then echo "no ballot directory" > "$scratch/code-$k"; return 0; fi`,
+    `  printf '%s' "$prompt" > "$scratch/prompt-$k"`,
+    `  local -a verifier_args`,
+    `  read -r -a verifier_args <<< "$args"`,
+    `  "$bin" -p --output-format stream-json --verbose --permission-mode dontAsk "\${verifier_args[@]}" < "$scratch/prompt-$k" > "$scratch/log-$k" 2>&1 &`,
+    `  pid=$!`,
+    `  ( sleep ${AI_REVIEW_VERIFIER_TIMEOUT_SECONDS} & sp=$!; trap 'kill "$sp" 2>/dev/null; exit 0' TERM; wait "$sp"; echo timeout > "$scratch/timeout-$k"; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &`,
+    `  wd=$!`,
+    `  wait "$pid"; code=$?`,
+    `  kill "$wd" 2>/dev/null; wait "$wd" 2>/dev/null`,
+    `  if [ "$code" -ne 0 ]; then find "$ballot" -mindepth 1 -delete 2>/dev/null; fi`,
+    `  echo "$code" > "$scratch/code-$k"`,
+    `}`,
+    `for k in ${ks.join(" ")}; do`,
+    `  run_verifier "$k" &`,
+    `done`,
+    `wait`,
+    `for k in ${ks.join(" ")}; do`,
+    `  code="$(cat "$scratch/code-$k" 2>/dev/null || echo "not run")"`,
+    `  case "$code" in`,
+    `    skipped) ;;`,
+    `    0) echo "AI review verifiers: verifier $k ended cleanly" ;;`,
+    `    *) echo "::warning title=AI review verifiers::verifier $k ended with $code, so its ballot directory is empty and the group is short" ;;`,
+    `  esac`,
+    `  if [ -s "$scratch/log-$k" ]; then echo "::group::verifier $k"; tail -n 40 "$scratch/log-$k"; echo "::endgroup::"; fi`,
+    `done`,
+    `rm -rf "$scratch"`,
+    `exit 0`,
+  ].join("\n");
+}
+
+/**
  * #5231: after the fan-out, the one check of the round's sealed inputs. It is
  * `buildKeepExecutionScript`'s check made once for the round: the seal must be
  * there and unchanged, no sealed input may have changed, and no input may have
@@ -6454,6 +6524,20 @@ export const AI_REVIEW_VERIFIER_STEP_IDS: readonly string[] = Object.freeze(
 );
 
 export const AI_REVIEW_VERIFIER_STEP_NAME = "Verify the blocking findings, one independent verifier";
+
+/**
+ * #5255: the verifiers are ONE step that runs the group's sessions at once (a
+ * `uses:` step cannot run beside another), so the verify phase lasts as long as
+ * its slowest verifier. `AI_REVIEW_VERIFIER_STEP_IDS` above stays the one list of
+ * verifier slots (ballot directories, the same-finding copy): each is a session
+ * of this step, no longer a step of its own.
+ */
+export const AI_REVIEW_VERIFIERS_STEP_ID = "ai-review-verifiers";
+export const AI_REVIEW_VERIFIERS_STEP_NAME = "Verify the blocking findings, independent verifiers (all at once)";
+/** Per-verifier step env: the gated prompt, the claude args, and the ballot directory. */
+export const aiReviewVerifierEnvVar = (what: "PROMPT" | "ARGS" | "BALLOT", k: number): string => `AI_REVIEW_VERIFIER_${what}_${k}`;
+/** A verifier that outlives this is killed and its directory emptied: a short group, never a vote. */
+export const AI_REVIEW_VERIFIER_TIMEOUT_SECONDS = 600;
 
 /**
  * #1481: the harness step that writes what the verifiers read. It runs after
@@ -16710,27 +16794,37 @@ export function buildReviewRunStep(
   // ballot into its own directory and reads only the evidence.
   // `continue-on-error`, like every action step here: a verifier that fails
   // leaves its directory empty, and the jury records the group as short.
-  const verifierStep = (k: number) => [
-    `- name: ${AI_REVIEW_VERIFIER_STEP_NAME} (${k} of ${AI_REVIEW_VERIFIER_GROUP_SIZE})`,
-    `  id: ${AI_REVIEW_VERIFIER_STEP_IDS[k - 1]}`,
+  // #5255: ONE step that runs the group's sessions at once (see
+  // `buildVerifiersScript`); it takes the action steps' place as the thing that
+  // calls the model, so it is handed what they were: the credential for the mode
+  // the auth step resolved, the Vertex env, the install step's `claude`, and for
+  // each verifier its prompt, its args and its ballot directory. NOT handed
+  // `GITHUB_TOKEN`: the verifiers post nothing. `|-`, strip chomping, keeps a
+  // gated-off prompt the empty string (a `|` block keeps "\n", which the old
+  // action read as a prompt: Ops 276 on c2360166, job 159295358416).
+  const verifiersStep = [
+    `- name: ${AI_REVIEW_VERIFIERS_STEP_NAME}`,
+    `  id: ${AI_REVIEW_VERIFIERS_STEP_ID}`,
     `  continue-on-error: true`,
-    `  uses: ${refs.review}`,
-    ...(vertexEnv.length === 0 ? [] : [`  env:`, ...vertexEnv]),
-    `  with:`,
-    `    use_vertex: \${{ ${modeIs("vertex")} }}`,
-    `    claude_code_oauth_token: ${credential("oauth", "CLAUDE_CODE_OAUTH_TOKEN")}`,
-    `    anthropic_api_key: ${credential("api-key", "ANTHROPIC_API_KEY")}`,
-    `    github_token: \${{ secrets.GITHUB_TOKEN }}`,
-    ...claudePath,
-    `    claude_args: ${verifierClaudeArgs(vertex, k, depth)}`,
-    // `|-`, strip chomping: a `|` block keeps one newline after the closing
-    // braces, so a gated-off prompt reached the action as "\n", which its
-    // trigger (`!!context.inputs?.prompt`, run.ts:214, untrimmed) reads as a
-    // prompt, and every verifier started (Ops 276 on c2360166, job 159295358416).
-    `    prompt: |-`,
-    // #5215: empty on an unchanged diff, and empty when the evidence step
-    // counted 0 blocking findings, so no verifier session starts.
-    ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT), [AI_REVIEW_VERIFIERS_GATE]).map(l => (l ? `      ${l}` : "")),
+    `  env:`,
+    ...vertexEnv,
+    `    CLAUDE_CODE_USE_VERTEX: \${{ ${modeIs("vertex")} && '1' || '' }}`,
+    `    CLAUDE_CODE_OAUTH_TOKEN: ${credential("oauth", "CLAUDE_CODE_OAUTH_TOKEN")}`,
+    `    ANTHROPIC_API_KEY: ${credential("api-key", "ANTHROPIC_API_KEY")}`,
+    `    ${AI_REVIEW_FANOUT_CLAUDE_VAR}: ${claudeVersion === null ? "" : AI_REVIEW_CLAUDE_INSTALL_PATH_INPUT}`,
+    ...AI_REVIEW_VERIFIER_STEP_IDS.flatMap((_, i) => {
+      const k = i + 1;
+      return [
+        `    ${aiReviewVerifierEnvVar("ARGS", k)}: ${verifierClaudeArgs(vertex, k, depth)}`,
+        `    ${aiReviewVerifierEnvVar("BALLOT", k)}: ${verifierBallotDir(k)}`,
+        // #5215: empty on an unchanged diff, and empty when the evidence step
+        // counted 0 blocking findings, so no verifier session starts.
+        `    ${aiReviewVerifierEnvVar("PROMPT", k)}: |-`,
+        ...aiReviewGatedPrompt(buildVerifierPrompt(k).trimEnd(), unchangedOut(AI_REVIEW_UNCHANGED_OUTPUT), [AI_REVIEW_VERIFIERS_GATE]).map(l => (l ? `      ${l}` : "")),
+      ];
+    }),
+    `  run: |`,
+    ...runBody(buildVerifiersScript()),
   ];
 
   // BEFORE the baseline, and that order is the whole of #836. The reviewing
@@ -17243,7 +17337,7 @@ export function buildReviewRunStep(
     // #1481. After the merge and BEFORE the drift step, so the drift check
     // covers whatever the verifiers' action invocations did to the tree.
     indented(evidence, indent) +
-    AI_REVIEW_VERIFIER_STEP_IDS.map((_, i) => indented(verifierStep(i + 1), indent)).join("") +
+    indented(verifiersStep, indent) +
     // #4196. Right after the verifiers, so the drift step covers it too.
     indented(sameFindingCollect, indent) +
     // #1395. BEFORE the ledger, and that is the whole of this ordering. The
