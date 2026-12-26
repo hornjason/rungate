@@ -371,6 +371,37 @@ describe("ai-review-fanout", () => {
     }
   });
 
+  test("a scratch dir whose real path is the tail of its spelled path: the kept transcript names the checkout everywhere, never half a path (#5245)", async () => {
+    // `link` points at the filesystem root, so `${link}${real}` is a spelling whose tail is the real path: replacing the real path first
+    // rewrites the tail of every spelled path, and the spelled one is then never found.
+    const c = fresh();
+    const link = join(root, `rootlink-${++counter}`);
+    symlinkSync("/", link);
+    const spelled = `${link}${c.dir}`;
+    const bin = join(c.dir, "echo-bin");
+    mkdirSync(bin);
+    writeFileSync(
+      join(bin, "claude"),
+      `#!/bin/bash\necho "{\\"type\\":\\"assistant\\",\\"cwd\\":\\"$PWD\\",\\"arg\\":\\"$1\\"}"\necho '{"verdict":"PASS","findings":[],"review_summary":"x"}' > "$AI_REVIEW_FINDINGS_PATH"\n`,
+    );
+    chmodSync(join(bin, "claude"), 0o755);
+    const s = await runFanout({
+      tree: c.tree,
+      prompt: `go ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`,
+      runs: 1,
+      reviewer: { command: "claude", args: [FANOUT_TREE_PLACEHOLDER] },
+      outDir: c.out,
+      timeoutMs: 20_000,
+      scratchDir: join(spelled, "scratch"),
+      env: { PATH: `${bin}:${join(root, "tools")}`, HOME: join(c.dir, "home"), FAKE_LOG: c.log },
+    });
+    expect(s.heard).toBe(1);
+    const turn = JSON.parse(readFileSync(execPath(c, 1), "utf-8"))[0] as { cwd: string; arg: string };
+    expect(turn.arg, "the spelled copy the session was handed was not rewritten to the checkout").toBe(c.tree);
+    expect(turn.cwd, "the real-path copy the session reported was not rewritten to the checkout").toBe(c.tree);
+    expect(readFileSync(execPath(c, 1), "utf-8")).not.toContain(`${link}`);
+  });
+
   test("a relative PATH entry is read against the caller's cwd, not the run's tree copy", async () => {
     const c = fresh();
     const relbin = join(c.dir, "relbin");
