@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5245-nuc-w544",
+      "paths": [
+        "lib/ai-review-fanout.ts",
+        "test/ai-review-fanout.test.ts"
+      ],
+      "issue": 5245
+    }
+  ]
+}
