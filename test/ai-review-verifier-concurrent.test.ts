@@ -92,8 +92,8 @@ describe("#5255: the verifiers are one step that runs them at once", () => {
         const args: string = step.env[`AI_REVIEW_VERIFIER_ARGS_${k}`];
         expect(prompt, `verifier ${k}'s prompt is gated on the evidence step's word (#5215)`).toContain("steps.ai-review-verifier-evidence.outputs.verifiers != 'skip'");
         expect(prompt).toContain(`verifier ${k} of ${AI_REVIEW_VERIFIER_GROUP_SIZE}`);
-        const own = verifierBallotDir(k).replace(/\$\{\{\s*/g, "${{ ").replace(/\s*\}\}/g, " }}");
-        expect(args.replace(/\$\{\{\s*/g, "${{ ").replace(/\s*\}\}/g, " }}")).toContain(`--add-dir ${own}`);
+        const own = verifierBallotDir(k).replace(/\$\{\{\s*/g, "${{ ").replace(/\s*\}\}/g, " }}"); // regex-backtracking-ok: input is a few-hundred-char workflow expression, not user input
+        expect(args.replace(/\$\{\{\s*/g, "${{ ").replace(/\s*\}\}/g, " }}")).toContain(`--add-dir ${own}`); // regex-backtracking-ok: same short workflow string
         // the other verifiers' directories are denied, so a verifier cannot read another's ballot
         for (let other = 1; other <= AI_REVIEW_VERIFIER_GROUP_SIZE; other++) {
           if (other !== k) expect(args).toContain(`verifier-${other}/**`);
