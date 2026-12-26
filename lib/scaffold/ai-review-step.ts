@@ -1562,6 +1562,13 @@ export const AI_REVIEW_RETRY_KEEP_STEP_ID = `ai-review-keep-execution-${AI_REVIE
  * outputs (`heard`, `failed_first`, `run_K_outcome`, `run_K_draft_sha`,
  * `run_K_execution_sha`) are `fanoutStepOutputs`'s in lib/ai-review-fanout.ts.
  */
+/**
+ * #5247: the resolve-only step just before the baseline. The fan-out's `bunx rungate@<pin>` writes about twenty `.bun/install/cache` entries the first time it
+ * runs; taken after the baseline they all read as drift, among which a plant could not be told apart. Resolving the pin here puts them in the baseline, so the
+ * later warning names only an entry the job did not write itself.
+ */
+export const AI_REVIEW_RESOLVE_STEP_ID = "ai-review-resolve-pin";
+export const AI_REVIEW_RESOLVE_STEP_NAME = "Resolve the pinned rungate before the baseline is read";
 export const AI_REVIEW_FANOUT_STEP_ID = "ai-review-fanout";
 export const AI_REVIEW_FANOUT_STEP_NAME = "Run the AI review (three sessions at once)";
 export const AI_REVIEW_FANOUT_CHECK_STEP_ID = "ai-review-fanout-inputs";
@@ -4711,6 +4718,23 @@ export function fanoutClaudeArgs(vertex: VertexCiDecision, depth: ReviewDepthDec
   const out = args.replace(`--allowedTools ${AI_REVIEW_ALLOWED_TOOLS} `, `--allowedTools Read,Grep,Glob,Edit(/${FANOUT_FINDINGS_DIR_PLACEHOLDER}/**) `);
   if (out === args) throw new Error("fanoutClaudeArgs: the allowedTools grant was not found, so the Write grant was not narrowed");
   return out;
+}
+
+/**
+ * #5247: resolves `rungate@<version>` as the fan-out will, in a fresh directory (`AI_REVIEW_FRESH_CWD`), by asking it for the fan-out command's `--help`, which
+ * the CLI answers from its registry and runs nothing (#2834). Exits 0 whatever happens: a failed resolve leaves the fan-out to resolve for itself, and the drift
+ * warning then names the entries, as it did before.
+ */
+export function buildResolveScript(version: string): string {
+  return [
+    `set -uo pipefail`,
+    `if [ "\${${AI_REVIEW_PROMPT_GIVEN_VAR}:-}" != true ]; then`,
+    `  echo "the pinned rungate is not resolved: the reviewer has no prompt, so the fan-out starts no session"`,
+    `  exit 0`,
+    `fi`,
+    `( ${AI_REVIEW_FRESH_CWD} && bunx ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} ${AI_REVIEW_FANOUT_COMMAND} --help >/dev/null ) || echo "::warning title=AI review resolve::could not resolve ${AI_REVIEW_ADJUDICATOR_PACKAGE}@${version} before the baseline, so the fan-out resolves it itself and its cache entries read as drift"`,
+    `exit 0`,
+  ].join("\n");
 }
 
 export function buildFanoutScript(version: string): string {
@@ -16581,6 +16605,17 @@ export function buildReviewRunStep(
           ...runBody(buildClaudeInstallScript()),
         ];
 
+  // #5247: after the install, before the baseline: see AI_REVIEW_RESOLVE_STEP_ID.
+  const resolvePin = [
+    `- name: ${AI_REVIEW_RESOLVE_STEP_NAME}`,
+    `  id: ${AI_REVIEW_RESOLVE_STEP_ID}`,
+    `  continue-on-error: true`,
+    `  env:`,
+    `    ${AI_REVIEW_PROMPT_GIVEN_VAR}: \${{ steps.${AI_REVIEW_PROMPT_STEP_ID}.outputs.prompt != '' }}`,
+    `  run: |`,
+    ...runBody(buildResolveScript(version)),
+  ];
+
   // #5231 PR 3: the three sessions run at once, in one step, each in its own
   // copy of the tree (`ai-review-fanout`). The step takes the action's place
   // as the thing that calls the model, so it is handed what the action was
@@ -17193,6 +17228,7 @@ export function buildReviewRunStep(
     // the prompt is the reviewer's input and belongs with the other inputs.
     indented(writePrompt, indent) +
     (claudeInstall.length === 0 ? "" : indented(claudeInstall, indent)) +
+    indented(resolvePin, indent) +
     indented(baseline, indent) +
     indented(sealInputs, indent) +
     // #5231 PR 3 (CRC-B11, #2648): the three runs go at once in one step, each
