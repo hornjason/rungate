@@ -59,6 +59,7 @@ import {
   staleBaseRefusal,
   type PublishReceipt,
 } from "../lib/release-preflight";
+import { resolveGitHubToken } from "../lib/github";
 import { githubEvidence, type ReviewEvidence } from "../lib/release-review-evidence";
 import { soakKind, soakLine, soakRefusal, type Git } from "../lib/release-soak";
 
@@ -150,7 +151,7 @@ async function main(): Promise<void> {
     // repository in the environment is no reader, and no reader is a normal release.
     // `--github-api` exists so test/release-guard.test.ts can point it at a local stub, as
     // `--registry` does for npm; the workflow passes neither (asserted there).
-    const token = process.env.GITHUB_TOKEN ?? "";
+    const token = resolveGitHubToken({ ...process.env }) ?? ""; // a copy: never the gh-login fallback, so no token is no reader
     const repo = process.env.GITHUB_REPOSITORY ?? "";
     const evidence: ReviewEvidence | undefined = token && repo ? githubEvidence(repo, token, fetch, arg("github-api") ?? undefined) : undefined;
     let soak: string | null;

@@ -577,7 +577,7 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     const r = fastRepo(IN_SCOPE, 1);
     r.git(["checkout", "-q", "main"]);
     r.git(["mv", "lib/ai-review-rounds.ts", "lib/rounds.ts"]);
-    r.git(["commit", "-q", "-m", "rename the reviewer (#8)"]);
+    r.git([...IDENT, "commit", "-q", "-m", "rename the reviewer (#8)"]);
     const kind = await soakKind(r.git, "0.9.0", "main", evidence());
     expect(kind.kind).toBe("normal");
     expect((kind as { why: string }).why).toContain("lib/ai-review-rounds.ts");
