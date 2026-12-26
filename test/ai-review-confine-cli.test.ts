@@ -245,7 +245,7 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
       env: {
         PATH: process.env.PATH,
         HOME: join(root, "home"),
-        ANTHROPIC_BASE_URL: `http://127.0.0.1:${server.port}`,
+        ANTHROPIC_BASE_URL: `http://127.0.0.1:${server?.port}`,
         ANTHROPIC_API_KEY: "sk-ant-scripted-endpoint-key",
         CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: "1",
         DISABLE_AUTOUPDATER: "1",
