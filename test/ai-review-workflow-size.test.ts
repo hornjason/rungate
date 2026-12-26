@@ -65,6 +65,7 @@ import {
   buildDriftScript,
   buildPromptStepScript,
   buildClaudeInstallScript,
+  buildResolveScript,
   buildFanoutScript,
   buildFanoutInputsCheckScript,
   buildExecutionStageScript,
@@ -410,6 +411,8 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildPromptStepScript", script: buildPromptStepScript() },
     // #5216: the scaffold always passes the version, so every config's job installs once.
     { name: "buildClaudeInstallScript", script: buildClaudeInstallScript() },
+    // #5247: resolves the pinned rungate before the baseline.
+    { name: "buildResolveScript", script: buildResolveScript(version) },
     { name: "buildBaselineScript", script: buildBaselineScript() },
     { name: "buildSealInputsScript", script: buildSealInputsScript() },
     // #5231 PR 3: one fan-out step, one check of the sealed inputs after it,
