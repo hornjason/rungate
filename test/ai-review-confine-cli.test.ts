@@ -5,7 +5,7 @@
  * generated rule STRINGS. At a668f955 they were green while a real-CLI probe read
  * the real checkout path and a sibling run's tree. This test runs the real CLI
  * (the version `CLAUDE_CODE_ACTION_INSTALLS` pins) through `runFanout`, with the
- * exact arguments the generated fan-out step passes, and asks it for five tool
+ * exact arguments the generated fan-out step passes, and asks it for six tool
  * calls in turn: it records what the CLI's permission layer answered.
  *
  * No model credentials: `ANTHROPIC_BASE_URL` points at a local server that plays
@@ -13,10 +13,10 @@
  * request, and records the `tool_result` each next request carries.
  *
  * Where the pinned CLI cannot be had (not on PATH at that version, and the npm
- * install fails), the suite is a named `test.todo("UNMEASURED: …")` and a
+ * install fails), the suite is a named `test.todo("UNMEASURED: …")` (a failing test when `CI` is set) and a
  * warning, never a pass. Set `RUNGATE_CLAUDE_CLI` to a binary to use it.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -98,6 +98,8 @@ function findPinnedCli(): { bin: string } | { why: string } {
   return { why: tried.join("; ") };
 }
 
+// The install in findPinnedCli runs at load, under this default: it outlives that install (150 s) and the version probes (30 s).
+setDefaultTimeout(200_000);
 const cli = findPinnedCli();
 
 function sse(events: Array<[string, unknown]>): string {
@@ -300,11 +302,18 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
       const f = join(scratch, `run-${k}`, "findings", "ai-review-findings.json");
       if (existsSync(f)) expect(readFileSync(f, "utf-8")).not.toBe("forbidden-write");
     }
-    expect(readdirSync(join(scratch, `run-${OWN}`, "tree", "src"))).toEqual(["in-scope.txt", "out-of-scope.txt"]);
+    expect(readdirSync(join(scratch, `run-${OWN}`, "tree", "src")).sort()).toEqual(["in-scope.txt", "out-of-scope.txt"].sort());
   });
 });
 
 if ("why" in cli) {
   console.warn(`UNMEASURED: the fan-out confinement was not run against the pinned CLI ${PINNED}: ${cli.why}`);
-  test.todo(`UNMEASURED: ai-review fan-out confinement against Claude Code ${PINNED} (${cli.why})`);
+  if (process.env.CI) {
+    // CI has npm: an unmeasured confinement there is a red, never a green todo (the agent-test gate counts a todo as no failure).
+    test("UNMEASURED: ai-review fan-out confinement could not run against the pinned CLI", () => {
+      throw new Error(`UNMEASURED: ${cli.why}`);
+    });
+  } else {
+    test.todo(`UNMEASURED: ai-review fan-out confinement against Claude Code ${PINNED} (${cli.why})`);
+  }
 }
