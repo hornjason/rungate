@@ -75,6 +75,11 @@ The fast path is dormant until #5258 ships, a release-time job that reports
 normal. A `success` on `ai-review` is also what a tree with no review
 credential reports (UNMEASURED), so the reader must learn to reject that case
 before the fast path is turned on.
+The fast path also stays dormant until #5258 lands three things, before or in
+the same PR as the job that first publishes `ai-review-control`: the reviewer
+proof (a counted merge's review ran the candidate's reviewer, read from the
+review run's own `head_sha` and workflow ref), the `app.slug` pin
+(`github-actions`), and the refusal of a credential-less `success`.
 
 **The candidate's PR merges with a merge commit, not a squash.** The guard
 counts merges against the candidate's tag, and it refuses a final whose
