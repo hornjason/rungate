@@ -410,10 +410,14 @@ describe("#689 AC-4: finding nothing is not agreement, and matching by hand is n
   test("AC-4: the per-file extractor reads the line, the comment and the position", () => {
     // The instrument. Every case above is a claim about what this returned.
     const found = actionPinsNamedByWorkflow(readFileSync(join(REPO_ROOT, ACTION_PIN_WORKFLOW), "utf-8"), ACTION_PIN_WORKFLOW);
-    // One position per verifier (#1481), each read in full. The review runs are
-    // not action invocations any more: they are one direct claude step (#5231 PR 3).
-    expect(found.length).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
-    for (const f of found) {
+    // #5255: no position is left in the committed file. The review runs are one
+    // direct claude step (#5231 PR 3) and the verifiers are one more (#5255): the
+    // job holds no action invocation. The extractor still reads a position, shown
+    // on a literal, so an empty reading here is the file's, not a blind extractor.
+    expect(found).toEqual([]);
+    const literal = `steps:\n  - uses: ${CLAUDE_CODE_ACTION}@${CLAUDE_CODE_ACTION_SHA} # ${CLAUDE_CODE_ACTION_VERSION}\n`;
+    expect(actionPinsNamedByWorkflow(literal, "literal.yml").length, "the extractor reads a literal position").toBe(1);
+    for (const f of actionPinsNamedByWorkflow(literal, "literal.yml")) {
       expect(f.sha).toBe(CLAUDE_CODE_ACTION_SHA);
       expect(f.comment).toBe(CLAUDE_CODE_ACTION_VERSION);
       expect(f.line).toBeGreaterThan(0);

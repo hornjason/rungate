@@ -138,8 +138,11 @@ describe("#1667: the reviewer is the PR reviewer, pointed at merged files instea
     const theirs = new Set(pin(prReview()));
     const ours = pin(committed());
     expect(ours).toHaveLength(1);
-    expect(theirs.size, "ai-review.yml carries more than one reviewer pin").toBe(1);
-    expect(ours[0]).toBe([...theirs][0]);
+    // #5255: ai-review.yml runs every reviewer and verifier session as a direct
+    // claude step now, so it carries no action pin to be the same as. Either it
+    // carries none, or, if an action step returns, it is this one.
+    expect(theirs.size, "ai-review.yml carries more than one reviewer pin").toBeLessThanOrEqual(1);
+    for (const t of theirs) expect(ours[0]).toBe(t);
   });
 
   test("claude_args is the committed PR reviewer's, byte for byte: model, tool grant, deny list", () => {

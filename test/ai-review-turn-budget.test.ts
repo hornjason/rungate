@@ -74,6 +74,11 @@ const BUDGET_POSITIONS = 1 + AI_REVIEW_VERIFIER_GROUP_SIZE;
 /** The reviewer arguments a step hands over, from either position. */
 const claudeArgsOf = (s: any): string =>
   String(s?.with?.claude_args ?? "") + String(s?.env?.[AI_REVIEW_FANOUT_ARGS_VAR] ?? "");
+/** #5255: every position a step hands over: its own, and one per verifier session of the one verifiers step (`AI_REVIEW_VERIFIER_ARGS_k`). */
+const argsPositionsOf = (s: any): string[] => [
+  claudeArgsOf(s),
+  ...Object.keys(s?.env ?? {}).filter(k => /^AI_REVIEW_VERIFIER_ARGS_\d+$/.test(k)).map(k => String(s.env[k])),
+];
 
 /**
  * A fixture version for the adjudicator's `bunx` pin (#1013), never the
@@ -194,7 +199,7 @@ describe("AC-3: the generated workflow carries the declared budget", () => {
     const doc = Bun.YAML.parse(text) as any;
     expect(Object.keys(doc.jobs ?? {}), "the ai-review job is gone").toContain(AI_REVIEW_JOB);
     const args = (doc.jobs[AI_REVIEW_JOB].steps as any[])
-      .map(claudeArgsOf)
+      .flatMap(argsPositionsOf)
       .filter(a => a.includes("--max-turns"));
     // One for the fan-out step (all three sessions), one per verifier (#1481); every one is the constant's.
     expect(args.length, "the steps handing over a turn budget are not the fan-out step and one per verifier").toBe(BUDGET_POSITIONS);
@@ -392,7 +397,7 @@ describe("CRC-B9: review depth is configurable per repo as Quick, Standard or De
   };
   const turnsIn = (text: string): number[] =>
     ((Bun.YAML.parse(text) as any).jobs[AI_REVIEW_JOB].steps as any[])
-      .map(st => /--max-turns (\d+)/.exec(claudeArgsOf(st))?.[1])
+      .flatMap(argsPositionsOf).map(a => /--max-turns (\d+)/.exec(a)?.[1])
       .filter((t): t is string => t !== undefined)
       .map(Number);
 

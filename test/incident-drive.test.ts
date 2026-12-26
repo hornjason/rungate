@@ -740,17 +740,26 @@ describe("reviewer rescoring: any change to the reviewer's prompts, tools or mod
     const doc = Bun.YAML.parse(text) as any;
     const steps = Object.values(doc.jobs).flatMap((j: any) => j.steps as any[]);
     const ids = new Set(steps.map(s => s.id).filter(Boolean));
-    const actions = steps.filter(s => typeof s.uses === "string" && s.uses.startsWith("anthropics/claude-code-action@"));
-    expect(actions.length).toBeGreaterThan(0);
-    for (const s of actions) {
-      expect(String(s.with.claude_args)).toMatch(/--model \S+/);
-      expect(String(s.with.claude_args)).toMatch(/--allowedTools \S+/);
+    // #5255: the reviewer sessions are script steps, not action steps: the fan-out
+    // step (AI_REVIEW_CLAUDE_ARGS, AI_REVIEW_PROMPT) and the verifiers step (a
+    // pair per verifier, AI_REVIEW_VERIFIER_ARGS_k and AI_REVIEW_VERIFIER_PROMPT_k).
+    const sessions: { args: string; prompt: string }[] = [];
+    for (const s of steps) {
+      const env = (s.env ?? {}) as Record<string, unknown>;
+      if (typeof env.AI_REVIEW_CLAUDE_ARGS === "string") sessions.push({ args: env.AI_REVIEW_CLAUDE_ARGS, prompt: String(env.AI_REVIEW_PROMPT ?? "") });
+      for (const key of Object.keys(env)) {
+        const k = /^AI_REVIEW_VERIFIER_ARGS_(\d+)$/.exec(key)?.[1];
+        if (k) sessions.push({ args: String(env[key]), prompt: String(env[`AI_REVIEW_VERIFIER_PROMPT_${k}`] ?? "") });
+      }
+    }
+    expect(sessions.length).toBeGreaterThan(0);
+    for (const s of sessions) {
+      expect(s.args).toMatch(/--model \S+/);
+      expect(s.args).toMatch(/--allowedTools \S+/);
       // A prompt is a step's output of this same file, or written inline in it.
-      expect(typeof s.with.prompt).toBe("string");
-      const prompt = String(s.with.prompt);
-      const from = prompt.match(/steps\.([\w-]+)\.outputs\.prompt/);
+      expect(s.prompt.trim().length).toBeGreaterThan(0);
+      const from = s.prompt.match(/steps\.([\w-]+)\.outputs\.prompt/);
       if (from) expect(ids.has(from[1]!)).toBe(true);
-      else expect(prompt.trim().length).toBeGreaterThan(0);
     }
     expect(GATE_WORKFLOW_PATH).toBe(".github/workflows/ai-review.yml");
     expect(OVERLAY_PATHS).toContain(GATE_WORKFLOW_PATH);

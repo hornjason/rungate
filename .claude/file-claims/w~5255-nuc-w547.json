@@ -12,7 +12,15 @@
         "test/ai-review-unchanged-diff.test.ts",
         "test/ai-review-update-bot.test.ts",
         "test/ai-review-three-runs.test.ts",
-        "test/ai-review-workflow-size.test.ts"
+        "test/ai-review-workflow-size.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/action-pin-parity.test.ts",
+        "test/nightly-review.test.ts",
+        "test/incident-drive.test.ts",
+        "test/ai-review-push-trigger.test.ts",
+        "test/ai-review-surface-census.test.ts",
+        ".claude/ai-review-surface-ratchet.json"
       ],
       "issue": 5255
     }

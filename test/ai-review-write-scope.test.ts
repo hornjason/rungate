@@ -81,6 +81,11 @@ const ARGS_POSITIONS = 1 + AI_REVIEW_VERIFIER_GROUP_SIZE;
 /** The reviewer arguments a step hands over, from either position. */
 const claudeArgsOf = (s: any): string =>
   String(s?.with?.claude_args ?? "") + String(s?.env?.[AI_REVIEW_FANOUT_ARGS_VAR] ?? "");
+/** #5255: every position a step hands over: its own, and one per verifier session of the one verifiers step (`AI_REVIEW_VERIFIER_ARGS_k`). */
+const argsPositionsOf = (s: any): string[] => [
+  claudeArgsOf(s),
+  ...Object.keys(s?.env ?? {}).filter(k => /^AI_REVIEW_VERIFIER_ARGS_\d+$/.test(k)).map(k => String(s.env[k])),
+];
 
 /**
  * Run the real prepare script with a chosen `RUNNER_TEMP`, and read back
@@ -246,7 +251,7 @@ describe("AC-2: the rule survives generation", () => {
     const doc = Bun.YAML.parse(generated()) as any;
     expect(Object.keys(doc.jobs ?? {}), "the ai-review job is gone").toContain(AI_REVIEW_JOB);
     const args = (doc.jobs[AI_REVIEW_JOB].steps as any[])
-      .map(claudeArgsOf)
+      .flatMap(argsPositionsOf)
       .filter(a => a.includes("--disallowedTools"));
     // One for the fan-out step (all three sessions) and one per verifier
     // (#1481), and every one carries the rule.
