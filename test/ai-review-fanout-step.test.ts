@@ -31,6 +31,8 @@ import {
   AI_REVIEW_RESOLVE_STEP_ID,
   AI_REVIEW_RUNTIME_CONFIG_PATHS,
   buildResolveScript,
+  buildDriftScript,
+  AI_REVIEW_FRESH_CWD,
   AI_REVIEW_FANOUT_COMMAND,
   AI_REVIEW_INPUTS_MANIFEST_BASENAME,
   AI_REVIEW_KEPT_DIR_SUFFIX,
@@ -373,7 +375,7 @@ describe("the pinned rungate is resolved before the baseline (#5247)", () => {
     expect(resolveOrderViolations(job().steps)).toEqual([]);
   });
 
-  test("mutant: the resolve step moved after the baseline is refused", () => {
+  test("a job with the resolve step moved after the baseline is refused by the order check (the generator itself is held by the committed file matching it)", () => {
     const list = [...job().steps];
     const at = ids(list).indexOf(AI_REVIEW_RESOLVE_STEP_ID);
     expect(at, "the committed job has no resolve step").toBeGreaterThanOrEqual(0);
@@ -392,9 +394,16 @@ describe("the pinned rungate is resolved before the baseline (#5247)", () => {
     expect(pin.exec(resolve.run)?.[1]).toBe(fanoutPin);
     expect(resolve["continue-on-error"]).toBe(true);
     expect(buildResolveScript("9.9.9")).toContain("bunx rungate@9.9.9 ai-review-fanout --help");
+    // It runs the fan-out command's --help (answered from the registry, runs nothing), in a fresh directory, and ends in exit 0 whatever bunx did.
+    const script = buildResolveScript("9.9.9");
+    expect(script).toContain(AI_REVIEW_FRESH_CWD);
+    expect(script.trimEnd().split("\n").at(-1)).toBe("exit 0");
+    expect(script).not.toMatch(/exit [1-9]/);
   });
 
   test("the bun cache stays a reported runtime path: an entry written after the baseline is still named", () => {
     expect(AI_REVIEW_RUNTIME_CONFIG_PATHS.some(p => p.includes(".bun/install/cache"))).toBe(true);
+    // ...and the drift script that names them lists it, not only the constant.
+    expect(buildDriftScript()).toContain(".bun/install/cache");
   });
 });
