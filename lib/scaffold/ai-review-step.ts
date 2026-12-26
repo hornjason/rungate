@@ -4839,7 +4839,7 @@ export function buildVerifiersScript(): string {
     `done`,
     `wait`,
     `for k in ${ks.join(" ")}; do`,
-    `  code="$(cat "$scratch/code-$k" 2>/dev/null || echo "not run")"`,
+    `  code="$(cat "$scratch/code-$k" 2>/dev/null)" || code="not run"`,
     `  case "$code" in`,
     `    skipped) ;;`,
     `    0) echo "AI review verifiers: verifier $k ended cleanly" ;;`,

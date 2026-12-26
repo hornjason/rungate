@@ -11,7 +11,8 @@
         "test/ai-review-credentialed-job.test.ts",
         "test/ai-review-unchanged-diff.test.ts",
         "test/ai-review-update-bot.test.ts",
-        "test/ai-review-three-runs.test.ts"
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-workflow-size.test.ts"
       ],
       "issue": 5255
     }
