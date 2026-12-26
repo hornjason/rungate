@@ -803,7 +803,7 @@ describe("UD: what the rest of the job does with the answer", () => {
     // when the evidence step counted 0 blocking findings) and is otherwise exactly the text the
     // generator writes, read back through format() and the quoting.
     for (let k = 1; k <= 3; k++) {
-      const prompt: string = steps[at(`ai-review-verifier-${k}`)]?.with?.prompt;
+      const prompt: string = steps[at("ai-review-verifiers")]?.env?.[`AI_REVIEW_VERIFIER_PROMPT_${k}`];
       const m = /^\$\{\{ steps\.ai-review-unchanged\.outputs\.unchanged != 'yes' && steps\.ai-review-verifier-evidence\.outputs\.verifiers != 'skip' && format\('([\s\S]*)'((?:, [\w.-]+)*)\) \|\| '' \}\}\s*$/.exec(prompt ?? "");
       expect({ k, gated: m !== null }).toEqual({ k, gated: true });
       const args = (m![2] ?? "").split(", ").filter(Boolean);

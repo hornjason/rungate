@@ -73,9 +73,9 @@
     },
     {
       "from": "AC-1: the review step is a SHA-pinned anthropics/claude-code-action",
-      "to": "AC-1: the verifier steps, the job's only action invocations, are SHA-pinned anthropics/claude-code-action",
-      "issue": 5231,
-      "why": "The review no longer invokes the action: #5231 PR 3 runs the reviewer sessions directly in one fan-out step. The pin guard moved to the steps that still invoke the action, the verifiers, and a sibling case (the fan-out step has no `uses:`) asserts the review step is not an action, so an unpinned action invocation anywhere in the job still turns it red."
+      "to": "AC-1: the job holds no anthropics/claude-code-action invocation: the fan-out and the verifiers are direct claude runs",
+      "issue": 5255,
+      "why": "The review stopped invoking the action in #5231 PR 3, and #5255 runs the 3 verifiers at once in one direct step, so the job holds no action invocation at all. The case that pinned the verifiers' action now asserts there is none: an `anthropics/claude-code-action` step added anywhere in the job turns it red, and a sibling case (the fan-out step has no `uses:`) still asserts the review step is not an action."
     },
     {
       "from": "AC-2: mode oauth supplies claude_code_oauth_token from CLAUDE_CODE_OAUTH_TOKEN",
@@ -155,7 +155,7 @@
     "AC-1: precedence is CLAUDE_CODE_OAUTH_TOKEN, then ANTHROPIC_API_KEY",
     "AC-1: the file carries exactly the vertex markers the AC counts",
     "AC-1: the precedence list is the secret credentials, in order, plus none",
-    "AC-1: the verifier steps, the job's only action invocations, are SHA-pinned anthropics/claude-code-action",
+    "AC-1: the job holds no anthropics/claude-code-action invocation: the fan-out and the verifiers are direct claude runs",
     "AC-1: the script in the file is the script the builder produces",
     "AC-1: the vertex auth step is a SHA-pinned google-github-actions/auth",
     "AC-1: the workflow on disk names all three outcomes, and says 3 is not 2",

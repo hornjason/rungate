@@ -81,6 +81,7 @@ import {
   buildUnchangedScript,
   buildSealInputsScript,
   buildVerifierEvidenceScript,
+  buildVerifiersScript,
   buildSameFindingCollectScript,
   buildThreadsScript,
   reviewDepthConfig,
@@ -426,6 +427,8 @@ function scriptsFor(vertex: VertexCiDecision, depth: ReviewDepthDecision, versio
     { name: "buildDriftScript (final)", script: buildDriftScript({ spareDecided: true }) },
     { name: "buildMergeDraftsScript", script: buildMergeDraftsScript(version) },
     { name: "buildVerifierEvidenceScript", script: buildVerifierEvidenceScript() },
+    // #5255: the verifiers are one script step that runs the group's sessions at once.
+    { name: "buildVerifiersScript", script: buildVerifiersScript() },
     { name: "buildSameFindingCollectScript", script: buildSameFindingCollectScript() },
     { name: "buildPersistScript", script: buildPersistScript() },
     { name: "buildThreadsScript", script: buildThreadsScript(version) },

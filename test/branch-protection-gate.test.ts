@@ -597,6 +597,21 @@ describe("#1503: readPushCi counts a context that cannot run on push apart", () 
     expect(r.cannotRunOnPush).toEqual([]);
   });
 
+  test("a job that runs the claude CLI directly (AI_REVIEW_CLAUDE_EXECUTABLE, no action) is restricted too", () => {
+    const direct = UNRESTRICTED_CI.replace(
+      "      - uses: actions/checkout@v4\n",
+      "      - uses: actions/checkout@v4\n      - name: Fan out\n        env:\n          AI_REVIEW_CLAUDE_EXECUTABLE: /usr/bin/claude\n        run: echo review\n",
+    );
+    expect(direct, "the marker was not planted — the case is vacuous").toContain("AI_REVIEW_CLAUDE_EXECUTABLE");
+    const withMarker = readPushCi(project({ ".github/workflows/ai-review.yml": direct }), ["ai-review"], "main");
+    expect(withMarker.cannotRunOnPush).toEqual(["ai-review"]);
+    expect(withMarker.onPush).toEqual([]);
+    // THE CONTROL: the same file without the marker is plain onPush.
+    const without = readPushCi(project({ ".github/workflows/ai-review.yml": UNRESTRICTED_CI }), ["ai-review"], "main");
+    expect(without.onPush).toEqual(["ai-review"]);
+    expect(without.cannotRunOnPush).toEqual([]);
+  });
+
   test("a genuine context beside a restricted one keeps its credit", () => {
     const root = project({
       ".github/workflows/ci.yml": PUSH_CI,

@@ -41,6 +41,8 @@ import {
   AI_REVIEW_VERIFIER_ALLOWED_TOOLS,
   AI_REVIEW_VERIFIER_GROUP_SIZE,
   AI_REVIEW_VERIFIER_STEP_IDS,
+  AI_REVIEW_VERIFIERS_STEP_ID,
+  aiReviewVerifierEnvVar,
   AI_REVIEW_VERIFIER_WORKSPACE_READ_DENY,
   AI_REVIEW_WORKSPACE_WRITE_DENY,
   buildReviewRunStep,
@@ -97,6 +99,8 @@ const DOCUMENTS: ReadonlyArray<readonly [string, string]> = [
 ];
 const stepsOf = (yaml: string): any[] => (Bun.YAML.parse(yaml) as any).jobs[AI_REVIEW_JOB].steps;
 const stepIn = (yaml: string, id: string) => stepsOf(yaml).find(s => s?.id === id);
+/** #5255: verifier k's claude args are an env var of the one verifiers step. */
+const argsOf = (yaml: string, k: number): string => String(stepIn(yaml, AI_REVIEW_VERIFIERS_STEP_ID)?.env?.[aiReviewVerifierEnvVar("ARGS", k)] ?? "");
 /**
  * A workflow expression with its inner spaces removed. The runner replaces
  * `${{ … }}` before the CLI sees claude_args, so at run time it holds no space;
@@ -112,31 +116,33 @@ const evidenceDir = norm(`\${{ steps.${AI_REVIEW_EVIDENCE_STEP_ID}.outputs.${AI_
 const findingsDir = `steps.${AI_REVIEW_PREPARE_STEP_ID}.outputs.${AI_REVIEW_FINDINGS_DIR_OUTPUT}`;
 
 describe("#1481: independence is a property of the workflow", () => {
-  test("discriminator 3: the group is VERIFIER_GROUP_SIZE separate action invocations, and at least two", () => {
+  test("discriminator 3: the group is VERIFIER_GROUP_SIZE separate sessions of the one verifiers step, and at least two", () => {
     // One declaration each side of a module boundary that cannot import the
     // other, so the agreement is asserted rather than claimed.
     expect(AI_REVIEW_VERIFIER_GROUP_SIZE).toBe(VERIFIER_GROUP_SIZE);
     expect(AI_REVIEW_VERIFIER_GROUP_SIZE, "a group of one is a reviewer, and a suite green at size 1 tests nothing").toBeGreaterThanOrEqual(2);
     expect(new Set(AI_REVIEW_VERIFIER_STEP_IDS).size).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
-    // #5231 PR 3: the review runs are one fan-out run step, not action steps,
-    // so the action invocations in the job are the verifier group and only it.
+    // #5231 PR 3 and #5255: the review runs are one fan-out run step and the
+    // verifiers are one step that starts its sessions at once, so the job holds
+    // no action invocation; each verifier is its own args, prompt and ballot env.
     const isAction = (s: any) => String(s?.uses ?? "").startsWith(`${CLAUDE_CODE_ACTION}@`);
     for (const [label, yaml] of DOCUMENTS) {
-      const verifiers = AI_REVIEW_VERIFIER_STEP_IDS.map(id => stepIn(yaml, id));
-      expect(verifiers.filter(Boolean).length, `${label}: a verifier step is missing`).toBe(AI_REVIEW_VERIFIER_GROUP_SIZE);
-      expect(stepsOf(yaml).filter(isAction).map(s => s.id), `${label}: the action invocations are not the verifier group`).toEqual([...AI_REVIEW_VERIFIER_STEP_IDS]);
-      for (const v of verifiers) {
-        expect(isAction(v), `${label}: ${v.id} is not the review action`).toBe(true);
-        expect(v["continue-on-error"], `${label}: a failed verifier would fail the job`).toBe(true);
-        expect(v.if, `${label}: this job forbids if:`).toBeUndefined();
+      const v = stepIn(yaml, AI_REVIEW_VERIFIERS_STEP_ID);
+      expect(v, `${label}: the verifiers step is missing`).toBeDefined();
+      for (let k = 1; k <= AI_REVIEW_VERIFIER_GROUP_SIZE; k++) {
+        expect(argsOf(yaml, k), `${label}: verifier ${k} has no args`).not.toBe("");
       }
+      expect(stepsOf(yaml).filter(isAction).map(s => s.id), `${label}: an action invocation is back`).toEqual([]);
+      expect(isAction(v), `${label}: the verifiers step is an action again`).toBe(false);
+      expect(v["continue-on-error"], `${label}: a failed verifier would fail the job`).toBe(true);
+      expect(v.if, `${label}: this job forbids if:`).toBeUndefined();
     }
   });
 
   test("each verifier writes only its own directory, and the adjudicator reads their parent, never the findings directory", () => {
     for (const [label, yaml] of DOCUMENTS) {
       const own = AI_REVIEW_VERIFIER_STEP_IDS.map((id, i) => {
-        const args = String(stepIn(yaml, id).with.claude_args);
+        const args = argsOf(yaml, i + 1);
         expect(args, `${label}: ${id} can reach the findings directory`).not.toContain(findingsDir);
         const dirs = addDirs(args);
         expect(dirs, `${label}: ${id} does not add its own ballot directory`).toContain(`${ballotParent}/verifier-${i + 1}`);
@@ -152,8 +158,8 @@ describe("#1481: independence is a property of the workflow", () => {
 
   test("a verifier cannot read the checkout, walk it, or write its evidence", () => {
     for (const [label, yaml] of DOCUMENTS) {
-      for (const id of AI_REVIEW_VERIFIER_STEP_IDS) {
-        const args = String(stepIn(yaml, id).with.claude_args);
+      for (const [i, id] of AI_REVIEW_VERIFIER_STEP_IDS.entries()) {
+        const args = argsOf(yaml, i + 1);
         expect(flagValue(args, "--allowedTools"), `${label}: ${id}`).toBe(AI_REVIEW_VERIFIER_ALLOWED_TOOLS);
         // The credential step's deny output is appended with its own leading
         // comma (#893), so a split here leaves it glued to the last rule.

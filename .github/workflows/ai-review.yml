@@ -1,4 +1,4 @@
-# generated-sha: 109ff961cb4a06f6
+# generated-sha: d74a2c824e487f39
 # Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.
 # The trigger types under on.pull_request are the harness's and are rewritten
 # on every scaffold; add your own triggers or jobs alongside (#2292).
@@ -3276,21 +3276,19 @@ jobs:
             echo "::warning title=AI review verifier evidence::cited paths outside the repository were skipped, so their findings have no evidence:$(escape_annotation "${skipped}")" >&2
           fi
           echo "ai-review verifier evidence: $(jq length "${evidence}/findings.json") blocking finding(s), ${files} file(s), from ${base}"
-      - name: Verify the blocking findings, one independent verifier (1 of 3)
-        id: ai-review-verifier-1
+      - name: Verify the blocking findings, independent verifiers (all at once)
+        id: ai-review-verifiers
         continue-on-error: true
-        uses: anthropics/claude-code-action@5eb090f3c3afd701a0672cd32981197ca27688f6 # v1
         env:
           ANTHROPIC_VERTEX_PROJECT_ID: jhorn-pai
           CLOUD_ML_REGION: global
-        with:
-          use_vertex: ${{ steps.ai-review-auth.outputs.mode == 'vertex' }}
-          claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
-          prompt: |-
+          CLAUDE_CODE_USE_VERTEX: ${{ steps.ai-review-auth.outputs.mode == 'vertex' && '1' || '' }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
+          ANTHROPIC_API_KEY: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
+          AI_REVIEW_CLAUDE_EXECUTABLE: ${{ steps.ai-review-claude-install.outputs.path }}
+          AI_REVIEW_VERIFIER_ARGS_1: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          AI_REVIEW_VERIFIER_BALLOT_1: ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1
+          AI_REVIEW_VERIFIER_PROMPT_1: |-
             ${{ steps.ai-review-unchanged.outputs.unchanged != 'yes' && steps.ai-review-verifier-evidence.outputs.verifiers != 'skip' && format('You are verifier 1 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers'' votes.
 
             Read {0}/findings.json. It is a JSON list of findings, each with `file`, `line`, `summary`, `severity` and `failure_scenario`.
@@ -3312,21 +3310,9 @@ jobs:
             {{"pairs": [{{"file": "<the question''s file, exactly>", "summary": "<the question''s summary, exactly>", "threadKey": "<the question''s threadKey, exactly>", "same": true}}]}}
 
             One pair per question. `same` is a JSON boolean.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
-      - name: Verify the blocking findings, one independent verifier (2 of 3)
-        id: ai-review-verifier-2
-        continue-on-error: true
-        uses: anthropics/claude-code-action@5eb090f3c3afd701a0672cd32981197ca27688f6 # v1
-        env:
-          ANTHROPIC_VERTEX_PROJECT_ID: jhorn-pai
-          CLOUD_ML_REGION: global
-        with:
-          use_vertex: ${{ steps.ai-review-auth.outputs.mode == 'vertex' }}
-          claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
-          prompt: |-
+          AI_REVIEW_VERIFIER_ARGS_2: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          AI_REVIEW_VERIFIER_BALLOT_2: ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2
+          AI_REVIEW_VERIFIER_PROMPT_2: |-
             ${{ steps.ai-review-unchanged.outputs.unchanged != 'yes' && steps.ai-review-verifier-evidence.outputs.verifiers != 'skip' && format('You are verifier 2 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers'' votes.
 
             Read {0}/findings.json. It is a JSON list of findings, each with `file`, `line`, `summary`, `severity` and `failure_scenario`.
@@ -3348,21 +3334,9 @@ jobs:
             {{"pairs": [{{"file": "<the question''s file, exactly>", "summary": "<the question''s summary, exactly>", "threadKey": "<the question''s threadKey, exactly>", "same": true}}]}}
 
             One pair per question. `same` is a JSON boolean.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
-      - name: Verify the blocking findings, one independent verifier (3 of 3)
-        id: ai-review-verifier-3
-        continue-on-error: true
-        uses: anthropics/claude-code-action@5eb090f3c3afd701a0672cd32981197ca27688f6 # v1
-        env:
-          ANTHROPIC_VERTEX_PROJECT_ID: jhorn-pai
-          CLOUD_ML_REGION: global
-        with:
-          use_vertex: ${{ steps.ai-review-auth.outputs.mode == 'vertex' }}
-          claude_code_oauth_token: ${{ steps.ai-review-auth.outputs.mode == 'oauth' && secrets.CLAUDE_CODE_OAUTH_TOKEN || '' }}
-          anthropic_api_key: ${{ steps.ai-review-auth.outputs.mode == 'api-key' && secrets.ANTHROPIC_API_KEY || '' }}
-          github_token: ${{ secrets.GITHUB_TOKEN }}
-          path_to_claude_code_executable: ${{ steps.ai-review-claude-install.outputs.path }}
-          claude_args: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
-          prompt: |-
+          AI_REVIEW_VERIFIER_ARGS_3: --model claude-haiku-5-5 --max-turns 80 --allowedTools Read,Write --setting-sources user --add-dir ${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }} --add-dir ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3 --disallowedTools Bash,BashOutput,KillShell,Task,SlashCommand,ExitPlanMode,Edit,MultiEdit,NotebookEdit,WebFetch,WebSearch,Grep,Glob,Edit(./**),Read(./**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.evidence_dir }}/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-1/**),Read(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**),Edit(/${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-2/**)${{ steps.ai-review-creds-relocate.outputs.denyread }}
+          AI_REVIEW_VERIFIER_BALLOT_3: ${{ steps.ai-review-verifier-evidence.outputs.ballot_dir }}/verifier-3
+          AI_REVIEW_VERIFIER_PROMPT_3: |-
             ${{ steps.ai-review-unchanged.outputs.unchanged != 'yes' && steps.ai-review-verifier-evidence.outputs.verifiers != 'skip' && format('You are verifier 3 of 3, voting independently on findings another reviewer raised about a pull request. You see none of the other verifiers'' votes.
 
             Read {0}/findings.json. It is a JSON list of findings, each with `file`, `line`, `summary`, `severity` and `failure_scenario`.
@@ -3384,6 +3358,55 @@ jobs:
             {{"pairs": [{{"file": "<the question''s file, exactly>", "summary": "<the question''s summary, exactly>", "threadKey": "<the question''s threadKey, exactly>", "same": true}}]}}
 
             One pair per question. `same` is a JSON boolean.', steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir, steps.ai-review-verifier-evidence.outputs.evidence_dir, steps.ai-review-verifier-evidence.outputs.ballot_dir) || '' }}
+        run: |
+          set -uo pipefail
+          if [ -z "${AI_REVIEW_VERIFIER_PROMPT_1:-}" ] && [ -z "${AI_REVIEW_VERIFIER_PROMPT_2:-}" ] && [ -z "${AI_REVIEW_VERIFIER_PROMPT_3:-}" ]; then
+            echo "AI review verifiers: nothing blocking to vote on, or the diff is unchanged, so no verifier session starts"
+            exit 0
+          fi
+          bin="${AI_REVIEW_CLAUDE_EXECUTABLE:-}"
+          if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+            echo "::warning title=AI review verifiers::the verifier executable (the install step's path) is missing or not runnable, so no verifier started and the group is short: UNMEASURED"
+            exit 0
+          fi
+          scratch="$(mktemp -d "${RUNNER_TEMP:-/tmp}/rungate-verifiers.XXXXXX")" || scratch=""
+          if [ -z "$scratch" ]; then
+            echo "::warning title=AI review verifiers::no scratch directory could be made, so no verifier started and the group is short: UNMEASURED"
+            exit 0
+          fi
+          run_verifier() {
+            local k="$1" prompt_var args_var ballot_var prompt args ballot code pid wd
+            prompt_var="AI_REVIEW_VERIFIER_PROMPT_$k"; args_var="AI_REVIEW_VERIFIER_ARGS_$k"; ballot_var="AI_REVIEW_VERIFIER_BALLOT_$k"
+            prompt="${!prompt_var:-}"; args="${!args_var:-}"; ballot="${!ballot_var:-}"
+            if [ -z "$prompt" ]; then echo skipped > "$scratch/code-$k"; return 0; fi
+            if [ -z "$ballot" ] || [ ! -d "$ballot" ]; then echo "no ballot directory" > "$scratch/code-$k"; return 0; fi
+            printf '%s' "$prompt" > "$scratch/prompt-$k"
+            local -a verifier_args
+            read -r -a verifier_args <<< "$args"
+            "$bin" -p --output-format stream-json --verbose --permission-mode dontAsk "${verifier_args[@]}" < "$scratch/prompt-$k" > "$scratch/log-$k" 2>&1 &
+            pid=$!
+            ( sleep 600 & sp=$!; trap 'kill "$sp" 2>/dev/null; exit 0' TERM; wait "$sp"; echo timeout > "$scratch/timeout-$k"; kill -KILL "$pid" 2>/dev/null ) >/dev/null 2>&1 &
+            wd=$!
+            wait "$pid" && code=0 || code=$?
+            kill "$wd" 2>/dev/null || true; wait "$wd" 2>/dev/null || true
+            if [ "$code" -ne 0 ]; then find "$ballot" -mindepth 1 -delete 2>/dev/null || true; fi
+            echo "$code" > "$scratch/code-$k"
+          }
+          for k in 1 2 3; do
+            run_verifier "$k" &
+          done
+          wait
+          for k in 1 2 3; do
+            code="$(cat "$scratch/code-$k" 2>/dev/null)" || code="not run"
+            case "$code" in
+              skipped) ;;
+              0) echo "AI review verifiers: verifier $k ended cleanly" ;;
+              *) why="ended with $code"; if [ -e "$scratch/timeout-$k" ]; then why="outlived its limit ($code)"; fi; echo "::warning title=AI review verifiers::verifier $k $why, so its ballot directory is empty and the group is short" ;;
+            esac
+            if [ -s "$scratch/log-$k" ]; then echo "::group::verifier $k"; tail -n 40 "$scratch/log-$k"; echo "::endgroup::"; fi
+          done
+          rm -rf "$scratch"
+          exit 0
       - name: Gather the verifiers' same-finding votes, each from its own directory
         id: ai-review-same-finding-collect
         env:

@@ -812,9 +812,24 @@ export const EVENT_RESTRICTED_ACTIONS = ["anthropics/claude-code-action"] as con
  */
 export function eventRestrictedContexts(text: string): string[] {
   return jobBlocks(text)
-    .filter(j => j.body.some(line => EVENT_RESTRICTED_ACTIONS.some(a => usesAction(line, a))))
+    .filter(j =>
+      j.body.some(line => EVENT_RESTRICTED_ACTIONS.some(a => usesAction(line, a))) ||
+      j.body.some(line => line.includes(EVENT_RESTRICTED_SESSION_MARKER)),
+    )
     .map(j => j.context);
 }
+
+/**
+ * #5255: the AI Review job no longer runs `anthropics/claude-code-action` at
+ * all: the reviewers (#5231) and the verifiers (#5255) are `claude -p` sessions
+ * started by a script step, fed the install step's path in this variable. Such a
+ * job is still a pull-request review with no pull request on a push, so the
+ * check keeps reading it as one that cannot run on push, never as one that
+ * runs and reports green. Dropping the action must not silently turn the
+ * vacuous green PROTECT-1 refuses back on; "not established" is the direction
+ * this module errs in.
+ */
+export const EVENT_RESTRICTED_SESSION_MARKER = "AI_REVIEW_CLAUDE_EXECUTABLE";
 
 /** `uses: <action>@<ref>` on this line, matching the action and not a prefix. */
 function usesAction(line: string, action: string): boolean {

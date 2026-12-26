@@ -1,0 +1,31 @@
+{
+  "claims": [
+    {
+      "owner": "w/5255-nuc-w547",
+      "paths": [
+        "lib/scaffold/ai-review-step.ts",
+        ".github/workflows/ai-review.yml",
+        "test/ai-review-verifier-concurrent.test.ts",
+        "test/ai-review-verifier-group.test.ts",
+        "test/ai-review-verifier-skip.test.ts",
+        "test/ai-review-credentialed-job.test.ts",
+        "test/ai-review-unchanged-diff.test.ts",
+        "test/ai-review-update-bot.test.ts",
+        "test/ai-review-three-runs.test.ts",
+        "test/ai-review-workflow-size.test.ts",
+        "test/ai-review-write-scope.test.ts",
+        "test/ai-review-turn-budget.test.ts",
+        "test/action-pin-parity.test.ts",
+        "test/nightly-review.test.ts",
+        "test/incident-drive.test.ts",
+        "test/ai-review-push-trigger.test.ts",
+        "test/ai-review-surface-census.test.ts",
+        ".claude/ai-review-surface-ratchet.json",
+        "lib/branch-protection.ts",
+        "test/security-review-workflow.test.ts",
+        "test/branch-protection-gate.test.ts"
+      ],
+      "issue": 5255
+    }
+  ]
+}
