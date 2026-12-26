@@ -565,6 +565,33 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     expect(ev.calls).toEqual([]);
   });
 
+  test("tooling changed then reverted after the candidate is still seen (the log, not the net diff)", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ "lib/ai-review-rounds.ts": "export const r = 99;\n" }, "change the reviewer (#8)");
+    r.commit({ "lib/ai-review-rounds.ts": IN_SCOPE["lib/ai-review-rounds.ts"] }, "revert it (#9)");
+    expect(await soakKind(r.git, "0.9.0", "main", evidence())).toMatchObject({ kind: "normal" });
+  });
+
+  test("a rename of review tooling to an unlisted path after the candidate is seen", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.git(["mv", "lib/ai-review-rounds.ts", "lib/rounds.ts"]);
+    r.git(["commit", "-q", "-m", "rename the reviewer (#8)"]);
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("lib/ai-review-rounds.ts");
+  });
+
+  test("a change to REVIEW.md after the candidate moves the conventions the merges were judged under", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ "REVIEW.md": "drop a rule\n" }, "edit REVIEW.md (#8)");
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("REVIEW.md");
+  });
+
   test("a merge labelled override does not count toward the fast merge, though a later clean one does", async () => {
     const r = fastRepo(IN_SCOPE, 2);
     const merges = soakMergeShas(r.git, "v0.9.0-rc.1", "main");
