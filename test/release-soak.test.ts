@@ -18,13 +18,19 @@ import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs"
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
+  isReviewToolingPath,
   lastCandidate,
+  SOAK_MERGES_FAST,
   SOAK_MERGES_REQUIRED,
+  soakKind,
+  soakLine,
+  soakMergeShas,
   soakMerges,
   soakRefusal,
   treeDifferences,
   type Git,
 } from "../lib/release-soak";
+import type { ReviewEvidence } from "../lib/release-review-evidence";
 import { lineCommentProvenance } from "../lib/scaffold/owned-files";
 
 const scratch: string[] = [];
@@ -366,4 +372,186 @@ describe("no file under test/ names package.json's version (#4363)", () => {
     if (named.length > 0) throw new Error(`${version}'s X.Y.Z is named in:\n${named.join("\n")}\n${TREE_VERSION_REMEDY}`);
     expect(named).toEqual([]);
   });
+});
+
+// ADR-036 amendment (#5256): a release that changes only review tooling soaks for
+// SOAK_MERGES_FAST merges, and only on positive evidence. This PR does not complete CRC-F2.
+const IN_SCOPE = {
+  "lib/ai-review-rounds.ts": "export const r = 2;\n",
+  "lib/scaffold/ai-review-step.ts": "export const s = 2;\n",
+  "scripts/ai-review-reply.ts": "export const x = 2;\n",
+  ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0-rc.1\nreview: changed\n",
+  ".claude/ai-review-surface-ratchet.json": "{\"n\":2}\n",
+  "evals/ai-review-control/control.ts": "export const c = 2;\n",
+  "test/ai-review-rounds.test.ts": "export {};\n",
+  "test/fixtures/ai-review-confine-cli/a.txt": "x\n",
+};
+const FAST_BASE = {
+  ...base("0.8.9"),
+  "lib/ai-review-rounds.ts": "export const r = 1;\n",
+  "lib/scaffold/ai-review-step.ts": "export const s = 1;\n",
+  "scripts/ai-review-reply.ts": "export const x = 1;\n",
+  ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.8.9\nreview: base\n",
+  ".claude/ai-review-surface-ratchet.json": "{\"n\":1}\n",
+  "evals/ai-review-control/control.ts": "export const c = 1;\n",
+  "test/ai-review-rounds.test.ts": "export {};\n// base\n",
+};
+
+/** main: base (tagged v0.8.9, the previous final) → candidate v0.9.0-rc.1 carrying `changed` → `merges` more commits; `final` is cut from the tag. */
+function fastRepo(changed: Record<string, string>, merges = 1, previousFinal = true): Repo {
+  const r = newRepo();
+  r.commit(FAST_BASE, "base");
+  if (previousFinal) r.git(["tag", "v0.8.9"]);
+  r.commit({ ...base("0.9.0-rc.1"), ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0-rc.1\nreview: base\n", ...changed }, "release candidate");
+  r.git(["tag", "v0.9.0-rc.1"]);
+  for (let i = 0; i < merges; i++) r.commit({ [`lib/m${i}.ts`]: `export const m = ${i};\n` }, `merge ${i} (#${i})`);
+  r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+  const rewritten = Object.fromEntries(Object.entries(changed).map(([k, v]) => [k, v.split("0.9.0-rc.1").join("0.9.0")]));
+  r.commit({ ...base("0.9.0"), ".github/workflows/ai-review.yml": "# generated\nuses: rungate@0.9.0\nreview: base\n", ...rewritten, "SUCCESS.md": standing("0.9.0") }, "final");
+  return r;
+}
+
+/** Evidence that says yes; each case overrides one thing. */
+function evidence(o: { review?: string | null; labels?: string[]; control?: string | null; mergeThrows?: string; controlThrows?: string } = {}): ReviewEvidence & { calls: string[] } {
+  const calls: string[] = [];
+  return {
+    calls,
+    async merge(sha) {
+      calls.push(`merge ${sha}`);
+      if (o.mergeThrows) throw new Error(o.mergeThrows);
+      return { review: o.review === undefined ? "success" : o.review, labels: o.labels ?? [] };
+    },
+    async control(sha) {
+      calls.push(`control ${sha}`);
+      if (o.controlThrows) throw new Error(o.controlThrows);
+      return o.control === undefined ? "success" : o.control;
+    },
+  };
+}
+
+describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", () => {
+  test("positive control: every changed path in scope, and the evidence says yes, is fast at 1 merge", async () => {
+    const r = fastRepo(IN_SCOPE, SOAK_MERGES_FAST);
+    expect(SOAK_MERGES_FAST).toBe(1);
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind).toEqual({ kind: "fast" });
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", kind)).toBeNull();
+    expect(soakLine(kind)).toBe("soak: review-tooling fast path (1 of 1)");
+    // the same history at the normal count is one merge short: the kind is what moved
+    expect(soakRefusal(r.git, "0.9.0", "final", "main")).toContain("soaked 1 of 3");
+  });
+
+  test("the fast path still refuses with no soaking merge, and still refuses a final that is not the candidate's tree", async () => {
+    const none = fastRepo(IN_SCOPE, 0);
+    expect(soakRefusal(none.git, "0.9.0", "final", "main", { kind: "fast" })).toContain("soaked 0 of 1");
+    const r = fastRepo(IN_SCOPE, 1);
+    r.commit({ "lib/extra.ts": "export {};\n" }, "slipped in");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "fast" })).toContain("lib/extra.ts");
+  });
+
+  test.each([
+    ["package.json dependencies", { "package.json": JSON.stringify({ name: "rungate", version: "0.9.0-rc.1", dependencies: { x: "1" } }) }, "package.json"],
+    ["a scaffold step outside the review sources", { "lib/scaffold/steps.ts": "export {};\n" }, "lib/scaffold/steps.ts"],
+    ["a non-review workflow", { ".github/workflows/ci.yml": "uses: rungate@0.9.0-rc.1\nnew: step\n" }, ".github/workflows/ci.yml"],
+    ["a lib file that only looks like review tooling", { "lib/not-ai-review-x.ts": "export {};\n" }, "lib/not-ai-review-x.ts"],
+    ["the release guard itself", { "lib/release-soak.ts": "export {};\n" }, "lib/release-soak.ts"],
+  ])("%s: one out-of-scope path makes it a normal release, naming the path", async (_n, extra, path) => {
+    const r = fastRepo({ ...IN_SCOPE, ...extra });
+    const ev = evidence();
+    const kind = await soakKind(r.git, "0.9.0", "main", ev);
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain(`out of scope: ${path}`);
+    expect(soakLine(kind)).toBe(`soak: normal (3 of 3; out of scope: ${path})`);
+    // scope is read first: no evidence call is made for a release that cannot be fast
+    expect(ev.calls).toEqual([]);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", kind)).toContain("soaked 1 of 3");
+  });
+
+  test("no previous final tag is a normal release", async () => {
+    const r = fastRepo(IN_SCOPE, 1, false);
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind).toMatchObject({ kind: "normal" });
+    expect((kind as { why: string }).why).toContain("no previous final");
+  });
+
+  test("a diff git cannot read is a normal release, never a fast one", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    const broken: Git = (args, ok) => {
+      if (args[0] === "ls-tree") throw new Error("object database unreadable");
+      return r.git(args, ok);
+    };
+    const kind = await soakKind(broken, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("diff unreadable");
+  });
+
+  test("a candidate tag that is not on main is a normal release", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    const kind = await soakKind(r.git, "0.9.0", "origin/nope", evidence());
+    expect(kind.kind).toBe("normal");
+  });
+
+  test("no evidence reader is a normal release (fail closed)", async () => {
+    const r = fastRepo(IN_SCOPE);
+    const kind = await soakKind(r.git, "0.9.0", "main", undefined);
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("no review evidence");
+  });
+
+  test("a prerelease is not asked", async () => {
+    const r = fastRepo(IN_SCOPE);
+    expect((await soakKind(r.git, "0.9.0-rc.2", "main", evidence())).kind).toBe("normal");
+  });
+
+  // CI-EVAL-SPEC 4.4: the fake refuses what the real reader refuses.
+  test.each([
+    ["the reader throws", evidence({ mergeThrows: "ECONNRESET" })],
+    ["a non-200 from the API", evidence({ mergeThrows: "GitHub returned 403 for /commits/x/pulls" })],
+    ["a page cut short", evidence({ mergeThrows: "check-runs page held 30 of 31" })],
+    ["an unknown conclusion", evidence({ review: "startup_failure" })],
+    ["a skipped AI Review job", evidence({ review: "skipped" })],
+    ["no concluded AI Review run", evidence({ review: null })],
+    ["an override label on the merge", evidence({ labels: ["ai-review-override"] })],
+    ["a red control run", evidence({ control: "failure" })],
+    ["no control run", evidence({ control: null })],
+    ["a control read that throws", evidence({ controlThrows: "HTTP 502" })],
+  ])("%s: every in-scope release falls back to normal at 3", async (_n, ev) => {
+    const r = fastRepo(IN_SCOPE);
+    const kind = await soakKind(r.git, "0.9.0", "main", ev);
+    expect(kind.kind).toBe("normal");
+    expect(soakLine(kind)).toMatch(/^soak: normal \(3 of 3; no review evidence: /);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", kind)).toContain("soaked 1 of 3");
+  });
+
+  test("the evidence is read for the counted merges and the candidate's own commit", async () => {
+    const r = fastRepo(IN_SCOPE, 2);
+    const ev = evidence();
+    await soakKind(r.git, "0.9.0", "main", ev);
+    const merges = soakMergeShas(r.git, "v0.9.0-rc.1", "main");
+    expect(merges).toHaveLength(2);
+    const candidate = r.git(["rev-parse", "v0.9.0-rc.1^{commit}"]).toString().trim();
+    expect(ev.calls).toContain(`merge ${merges[0]}`);
+    expect(ev.calls).toContain(`control ${candidate}`);
+  });
+
+  test("a merge labelled override does not count toward the fast merge, though a later clean one does", async () => {
+    const r = fastRepo(IN_SCOPE, 2);
+    const merges = soakMergeShas(r.git, "v0.9.0-rc.1", "main");
+    const ev: ReviewEvidence = {
+      async merge(sha) { return { review: "success", labels: sha === merges[0] ? ["ai-review-override"] : [] }; },
+      async control() { return "success"; },
+    };
+    expect(await soakKind(r.git, "0.9.0", "main", ev)).toEqual({ kind: "fast" });
+    const all: ReviewEvidence = { ...ev, async merge() { return { review: "success", labels: ["ai-review-override"] }; } };
+    expect((await soakKind(r.git, "0.9.0", "main", all)).kind).toBe("normal");
+  });
+});
+
+describe("reviewToolingPath: the closed list", () => {
+  test.each(Object.keys(IN_SCOPE))("%s is review tooling", (p) => expect(isReviewToolingPath(p)).toBe(true));
+  test.each([
+    "package.json", "lib/scaffold/steps.ts", ".github/workflows/ci.yml", ".github/workflows/release.yml",
+    "lib/ai-review/x.ts", "lib/x/ai-review-a.ts", "docs/ai-review-notes.md", "evals/other/ai-review-control.ts",
+    "test/release-soak.test.ts", "lib/ai-review-rounds.ts.bak",
+  ])("%s is not", (p) => expect(isReviewToolingPath(p)).toBe(false));
 });
