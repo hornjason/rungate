@@ -319,8 +319,8 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
 
 if ("why" in cli) {
   console.warn(`UNMEASURED: the fan-out confinement was not run against the pinned CLI ${PINNED}: ${cli.why}`);
-  if (!process.env.RUNGATE_ALLOW_UNMEASURED_CLI) {
-    // A todo counts as no failure in the agent-test gate and in CI, so an unmeasured confinement fails by default. RUNGATE_ALLOW_UNMEASURED_CLI=1 (a laptop with no network) turns it into a named todo.
+  if (!process.env.RUNGATE_ALLOW_UNMEASURED_CLI && !process.env.NO_NETWORK_SHARD) {
+    // A todo counts as no failure in the agent-test gate and in CI, so an unmeasured confinement fails by default. RUNGATE_ALLOW_UNMEASURED_CLI=1 (a laptop with no network), or the CI test-no-network job (NO_NETWORK_SHARD set: the network is refused by design and test-shard measures this file), turns it into a named todo.
     test("UNMEASURED: ai-review fan-out confinement could not run against the pinned CLI", () => {
       throw new Error(`UNMEASURED: ${cli.why} (set RUNGATE_ALLOW_UNMEASURED_CLI=1 to accept it as a todo)`);
     });
