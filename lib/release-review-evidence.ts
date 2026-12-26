@@ -107,7 +107,9 @@ export function githubEvidence(repo: string, token: string, fetchImpl: typeof fe
       const pulls = await getJson(fetchImpl, base, token, `/repos/${repo}/commits/${mergeSha}/pulls`);
       if (!Array.isArray(pulls)) throw new Error(`pulls for ${mergeSha.slice(0, 9)} was not a list`);
       const pr = (pulls as Array<{ merge_commit_sha?: unknown; head?: { sha?: unknown }; labels?: unknown }>)
-        .find((p) => p.merge_commit_sha === mergeSha) ?? pulls[0];
+        .find((p) => p.merge_commit_sha === mergeSha);
+      // Exact match only: /commits/{sha}/pulls also lists pull requests that merely contain the commit, and one
+      // of those must never lend its labels and green review to a commit it did not merge.
       if (pr === undefined) throw new Error(`no pull request merged as ${mergeSha.slice(0, 9)}`);
       const head = pr.head?.sha;
       if (typeof head !== "string" || head === "") throw new Error(`the pull request of ${mergeSha.slice(0, 9)} has no head`);

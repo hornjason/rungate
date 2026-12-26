@@ -1035,8 +1035,9 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
       expect(step).toContain("GITHUB_TOKEN: ${{ github.token }}");
       expect(step).toContain("GITHUB_REPOSITORY: ${{ github.repository }}");
       expect(src).not.toContain("--github-api");
-      expect(src).toMatch(/^\s+checks: read/m);
-      expect(src).toMatch(/^\s+pull-requests: read/m);
+      const lines = src.split("\n").map((l) => l.trim());
+      expect(lines).toContain("checks: read");
+      expect(lines).toContain("pull-requests: read");
     });
   });
 
@@ -1281,12 +1282,12 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
   test("every workflow that runs the suite checks out full history", () => {
     // The property, not two files: any workflow that runs the suite on a
     // depth-1 clone reads CRC-M3 IO-16 UNMEASURED (suite-flake.yml did, #3568).
-    const dir = join(ROOT, ".github", "workflows");
-    const runners = readdirSync(dir).filter((f) => f.endsWith(".yml"))
-      .filter((f) => /bun test|suite-flake-run|agent-test/.test(readFileSync(join(dir, f), "utf-8")));
+    const wfDir = join(ROOT, ".github", "workflows");
+    const runners = readdirSync(wfDir).filter((f) => f.endsWith(".yml"))
+      .filter((f) => /bun test|suite-flake-run|agent-test/.test(readFileSync(join(wfDir, f), "utf-8")));
     expect(runners, "the scan found the release workflows").toEqual(expect.arrayContaining(["release.yml", "release-rehearsal.yml", "suite-flake.yml"]));
     for (const f of runners) {
-      const src = readFileSync(join(dir, f), "utf-8");
+      const src = readFileSync(join(wfDir, f), "utf-8");
       expect(src, `${f} has a checkout step`).toMatch(/uses: actions\/checkout@/);
       expect(src, `${f} checks out a depth-1 clone`)
         .not.toMatch(/uses: actions\/checkout@[^\n]*\n(?!\s+with:\n(?:\s+#[^\n]*\n)*\s+fetch-depth: 0\b)/);

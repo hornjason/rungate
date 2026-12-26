@@ -15,7 +15,7 @@ type Route = (url: string) => { status?: number; body: unknown };
 /** A fetch that answers from `route` and records each URL it was asked. */
 function stub(route: Route): { fetchImpl: typeof fetch; urls: string[] } {
   const urls: string[] = [];
-  const fetchImpl = (async (input: RequestInfo | URL) => {
+  const fetchImpl = (async (input: string | URL | Request) => {
     const url = String(input);
     urls.push(url);
     const { status = 200, body } = route(url);
@@ -54,7 +54,7 @@ describe("githubEvidence: the real reader, against a stubbed fetch", () => {
 
   test("sends the token as a bearer header and never the URL", async () => {
     const seen: string[] = [];
-    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const fetchImpl = (async (input: string | URL | Request, init?: RequestInit) => {
       seen.push(`${String(input)} ${JSON.stringify(init?.headers)}`);
       return new Response(JSON.stringify([]), { status: 200 });
     }) as typeof fetch;
@@ -66,6 +66,12 @@ describe("githubEvidence: the real reader, against a stubbed fetch", () => {
   test("an override label on the merge's pull request is reported, for the caller to refuse", async () => {
     const ev = reader(good({ pulls: () => ({ body: [{ number: 9, merge_commit_sha: SHA, head: { sha: HEAD }, labels: [{ name: "ai-review-override" }] }] }) }));
     expect((await ev.merge(SHA)).labels).toEqual(["ai-review-override"]);
+  });
+
+  test("a pull request that only contains the commit does not stand in for its merge: the read throws", async () => {
+    const other = "c".repeat(40);
+    const ev = reader(good({ pulls: () => ({ body: [{ number: 7, merge_commit_sha: other, head: { sha: HEAD }, labels: [] }] }) }));
+    await expect(ev.merge(SHA)).rejects.toThrow(/no pull request merged as/);
   });
 
   test("a skipped job and an unknown conclusion are passed through as read, never turned into success", async () => {

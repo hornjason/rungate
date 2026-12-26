@@ -70,8 +70,11 @@ missing, gives three. The guard prints which it judged:
 `soak: normal (3 of 3; out of scope: <path>)`. The candidate still ships first on
 `next` and the final's tree still equals it, so nothing else about the cut
 changes. A fast release that goes red is a failed soak: cut a new candidate.
-Until a job reports `ai-review-control` on the candidate commit, every release
-reads as normal.
+The fast path is dormant until #5258 ships, a release-time job that reports
+`ai-review-control` on the candidate commit; until then every release reads as
+normal. A `success` on `ai-review` is also what a tree with no review
+credential reports (UNMEASURED), so the reader must learn to reject that case
+before the fast path is turned on.
 
 **The candidate's PR merges with a merge commit, not a squash.** The guard
 counts merges against the candidate's tag, and it refuses a final whose
