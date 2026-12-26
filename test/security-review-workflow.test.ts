@@ -158,7 +158,9 @@ describe("CRC-C1: security review is a separate automated pass — CodeQL, gener
     const aiReview = readFileSync(join(root, ".github", "workflows", "ai-review.yml"), "utf-8");
     expect(text).not.toContain("claude-code-action");
     expect(text).not.toMatch(/workflow_run|needs:/);
-    expect(aiReview, "the AI review must stay, beside it").toContain("anthropics/claude-code-action@");
+    // The review runs the claude CLI directly (#5231, #5255): its executable
+    // variable is the mark that the review is still in the file.
+    expect(aiReview, "the AI review must stay, beside it").toContain("AI_REVIEW_CLAUDE_EXECUTABLE");
     expect(aiReview).not.toContain("codeql-action");
   });
 });

@@ -21,7 +21,9 @@
         "test/ai-review-push-trigger.test.ts",
         "test/ai-review-surface-census.test.ts",
         ".claude/ai-review-surface-ratchet.json",
-        "lib/branch-protection.ts"
+        "lib/branch-protection.ts",
+        "test/security-review-workflow.test.ts",
+        "test/branch-protection-gate.test.ts"
       ],
       "issue": 5255
     }
