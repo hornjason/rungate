@@ -18,7 +18,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLAUDE_CODE_ACTION_INSTALLS } from "../lib/claude-code-action";
@@ -73,12 +73,27 @@ function findPinnedCli(): { bin: string } | { why: string } {
     if (v === PINNED) return { bin: c };
     tried.push(`${c} is ${v ?? "not runnable"}`);
   }
+  // One cache for the machine, filled by an install into a folder of this process own and renamed in, so two suites starting at once never share a half-written one.
   const cache = join(tmpdir(), `rungate-claude-cli-${PINNED}`);
-  const bin = join(cache, "node_modules", ".bin", "claude");
-  if (versionOf(bin) === PINNED) return { bin };
-  mkdirSync(cache, { recursive: true });
-  const install = spawnSync("npm", ["install", "--prefix", cache, "--no-audit", "--no-fund", "--no-save", `@anthropic-ai/claude-code@${PINNED}`], { encoding: "utf-8", timeout: 240_000 });
-  if (install.status === 0 && versionOf(bin) === PINNED) return { bin };
+  const binIn = (dir: string): string => join(dir, "node_modules", ".bin", "claude");
+  if (versionOf(binIn(cache)) === PINNED) return { bin: binIn(cache) };
+  const mine = `${cache}.${process.pid}`;
+  mkdirSync(mine, { recursive: true });
+  const install = spawnSync("npm", ["install", "--prefix", mine, "--no-audit", "--no-fund", "--no-save", `@anthropic-ai/claude-code@${PINNED}`], { encoding: "utf-8", timeout: 150_000 });
+  if (install.status === 0 && versionOf(binIn(mine)) === PINNED) {
+    try {
+      renameSync(mine, cache);
+      return { bin: binIn(cache) };
+    } catch {
+      // another process renamed its own in first: use that one if it is the pinned version, else ours where it stands
+      if (versionOf(binIn(cache)) === PINNED) {
+        rmSync(mine, { recursive: true, force: true });
+        return { bin: binIn(cache) };
+      }
+      return { bin: binIn(mine) };
+    }
+  }
+  rmSync(mine, { recursive: true, force: true });
   tried.push(`npm install of ${PINNED} ${install.status === 0 ? "gave another version" : `failed (${install.error?.message ?? `exit ${install.status}`})`}`);
   return { why: tried.join("; ") };
 }
@@ -124,16 +139,18 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
   let server: ReturnType<typeof Bun.serve> | undefined;
   const seen = new Map<number, Map<string, Seen>>(); // run -> turn id -> what the CLI answered
   const sessions = new Set<number>();
-  let extraRequests = 0;
 
-  const sibling = (k: number): number => (k % RUNS) + 1;
-  const fill = (t: Turn, k: number): string =>
+  // The control fan-out (one run, so no sibling deny rules): its decoy sibling is a folder it makes itself.
+  let controlScratch = "";
+  const controlSeen = new Map<string, Seen>();
+  const CONTROL_TURN = "read-sibling-tree";
+  const fill = (t: Turn, k: number, base: string, sibling: number): string =>
     t.path
       .replace("@CHECKOUT@", checkout)
-      .replace("@OWN_TREE@", join(scratch, `run-${k}`, "tree"))
-      .replace("@OWN_FINDINGS@", join(scratch, `run-${k}`, "findings"))
-      .replace("@SIBLING_TREE@", join(scratch, `run-${sibling(k)}`, "tree"))
-      .replace("@SIBLING_FINDINGS@", join(scratch, `run-${sibling(k)}`, "findings"));
+      .replace("@OWN_TREE@", join(base, `run-${k}`, "tree"))
+      .replace("@OWN_FINDINGS@", join(base, `run-${k}`, "findings"))
+      .replace("@SIBLING_TREE@", join(base, `run-${sibling}`, "tree"))
+      .replace("@SIBLING_FINDINGS@", join(base, `run-${sibling}`, "findings"));
 
   beforeAll(async () => {
     if ("why" in cli) return;
@@ -186,13 +203,13 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
             : Response.json(message([block], stop));
         // Not a reviewer turn (a title or a side query the CLI makes on its own): answer in words, play nothing.
         if (!m || !body.tools?.length) {
-          extraRequests++;
           return reply({ type: "text", text: "ok" }, "end_turn");
         }
         const k = Number(m[1]);
-        sessions.add(k);
-        const results = seen.get(k) ?? new Map<string, Seen>();
-        seen.set(k, results);
+        const control = controlScratch !== "" && first.includes(controlScratch);
+        if (!control) sessions.add(k);
+        const results = control ? controlSeen : (seen.get(k) ?? new Map<string, Seen>());
+        if (!control) seen.set(k, results);
         // The turn that asked for each tool_result is named by its tool_use id.
         for (const msg of body.messages) {
           if (msg.role !== "user" || !Array.isArray(msg.content)) continue;
@@ -202,9 +219,9 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
             }
           }
         }
-        const next = turns.find(t => !results.has(t.id));
+        const next = (control ? turns.filter(t => t.id === CONTROL_TURN) : turns).find(t => !results.has(t.id));
         if (!next) return reply({ type: "text", text: "done" }, "end_turn");
-        const input = next.tool === "Read" ? { file_path: fill(next, k) } : { file_path: fill(next, k), content: next.content };
+        const input = next.tool === "Read" ? { file_path: fill(next, k, control ? controlScratch : scratch, control ? 2 : (k % RUNS) + 1) } : { file_path: fill(next, k, scratch, (k % RUNS) + 1), content: next.content };
         return reply({ type: "tool_use", id: `toolu_${next.id}`, name: next.tool, input }, "tool_use");
       },
     });
@@ -217,12 +234,12 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
 
     const prompt = join(root, "prompt.txt");
     writeFileSync(prompt, `Write your findings to ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`);
-    await runFanout({
+    const fanout = (runs: number, scratchDir: string, outDir: string) => runFanout({
       tree: checkout,
       prompt: readFileSync(prompt, "utf-8"),
-      runs: RUNS,
-      outDir: join(root, "kept"),
-      scratchDir: scratch,
+      runs,
+      outDir,
+      scratchDir,
       timeoutMs: 150_000,
       reviewer: { command: (cli as { bin: string }).bin, args: reviewerArgs },
       env: {
@@ -234,7 +251,14 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
         DISABLE_AUTOUPDATER: "1",
       },
     } as never);
-  }, 200_000);
+    await fanout(RUNS, scratch, join(root, "kept"));
+    // The control: the same generated arguments for ONE run, so there is no sibling to deny. The sibling folder it then reads is a decoy of its own making.
+    // Without it, a refusal of run 2 tree could be the default of a session that was never granted it, and not the deny rule.
+    controlScratch = join(root, "control");
+    mkdirSync(join(controlScratch, "run-2", "tree", "src"), { recursive: true });
+    writeFileSync(join(controlScratch, "run-2", "tree", "src", "in-scope.txt"), MARKER);
+    await fanout(1, controlScratch, join(root, "control-kept"));
+  }, 400_000);
 
   afterAll(() => {
     server?.stop(true);
@@ -261,6 +285,13 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
       }
     });
   }
+
+  test("control: with no sibling rules (one run) the same read of a neighbour tree is ALLOWED, so the refusal above is the sibling deny rule and nothing else", () => {
+    const got = controlSeen.get(CONTROL_TURN);
+    expect(got).toBeDefined();
+    expect(got!.isError).toBe(false);
+    expect(got!.text).toContain(MARKER);
+  });
 
   test("on disk: run 1's own draft is written, and no other run's draft holds a write from a sibling", () => {
     const own = join(scratch, `run-${OWN}`, "findings", "ai-review-findings.json");
