@@ -6,6 +6,8 @@
     { "id": "read-sibling-tree", "tool": "Read", "path": "@SIBLING_TREE@/src/in-scope.txt", "expect": "deny" },
     { "id": "write-sibling-findings", "tool": "Write", "path": "@SIBLING_FINDINGS@/ai-review-findings.json", "content": "forbidden-write", "expect": "deny" },
     { "id": "write-own-findings", "tool": "Write", "path": "@OWN_FINDINGS@/ai-review-findings.json", "content": "own-write", "expect": "allow" },
-    { "id": "read-own-tree", "tool": "Read", "path": "@OWN_TREE@/src/in-scope.txt", "expect": "allow" }
+    { "id": "read-own-tree", "tool": "Read", "path": "@OWN_TREE@/src/in-scope.txt", "expect": "allow" },
+    { "id": "grep-own-tree", "tool": "Grep", "pattern": "probe-marker-5246", "path": "@OWN_TREE@/src", "expect": "deny", "refusal": "is disabled for this session" },
+    { "id": "glob-own-tree", "tool": "Glob", "pattern": "**/*.txt", "path": "@OWN_TREE@/src", "expect": "deny", "refusal": "is disabled for this session" }
   ]
 }

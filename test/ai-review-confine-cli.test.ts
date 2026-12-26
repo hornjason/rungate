@@ -5,7 +5,7 @@
  * generated rule STRINGS. At a668f955 they were green while a real-CLI probe read
  * the real checkout path and a sibling run's tree. This test runs the real CLI
  * (the version `CLAUDE_CODE_ACTION_INSTALLS` pins) through `runFanout`, with the
- * exact arguments the generated fan-out step passes, and asks it for six tool
+ * exact arguments the generated fan-out step passes, and asks it for eight tool
  * calls in turn: it records what the CLI's permission layer answered.
  *
  * No model credentials: `ANTHROPIC_BASE_URL` points at a local server that plays
@@ -13,7 +13,7 @@
  * request, and records the `tool_result` each next request carries.
  *
  * Where the pinned CLI cannot be had (not on PATH at that version, and the npm
- * install fails), the suite is a named `test.todo("UNMEASURED: …")` (a failing test when `CI` is set) and a
+ * install fails), the suite is a named `test.todo("UNMEASURED: …")` (a failing test unless RUNGATE_ALLOW_UNMEASURED_CLI is set) and a
  * warning, never a pass. Set `RUNGATE_CLAUDE_CLI` to a binary to use it.
  */
 import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
@@ -35,6 +35,7 @@ import {
   FANOUT_FINDINGS_DIR_PLACEHOLDER,
   FANOUT_FINDINGS_PATH_PLACEHOLDER,
   buildConfineScript,
+  buildFanoutScript,
   fanoutClaudeArgs,
 } from "../lib/scaffold/ai-review-step";
 
@@ -45,7 +46,9 @@ const MARKER = "probe-marker-5246";
 
 interface Turn {
   id: string;
-  tool: "Read" | "Write";
+  tool: "Read" | "Write" | "Grep" | "Glob";
+  pattern?: string;
+  refusal?: string;
   path: string;
   content?: string;
   expect: "allow" | "deny";
@@ -167,7 +170,7 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
       const r = spawnSync("bash", ["-e", "-c", cmd], { cwd: checkout, encoding: "utf-8" });
       if (r.status !== 0) throw new Error(`${cmd}: ${r.stderr}`);
     };
-    git("git init -q && git config user.email a@b.c && git config user.name t && git add -A && git commit -qm init");
+    git("git init -q && git add -A && git -c user.email=a@b.c -c user.name=t commit -qm init");
     mkdirSync(join(root, "home"), { recursive: true });
     mkdirSync(join(root, "shared"), { recursive: true });
     writeFileSync(join(root, "shared", AI_REVIEW_CARRY_BASENAME), `review_scope=${AI_REVIEW_SCOPE_DIFF_WORD}\n`);
@@ -223,7 +226,11 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
         }
         const next = (control ? turns.filter(t => t.id === CONTROL_TURN) : turns).find(t => !results.has(t.id));
         if (!next) return reply({ type: "text", text: "done" }, "end_turn");
-        const input = next.tool === "Read" ? { file_path: fill(next, k, control ? controlScratch : scratch, control ? 2 : (k % RUNS) + 1) } : { file_path: fill(next, k, scratch, (k % RUNS) + 1), content: next.content };
+        const base = control ? controlScratch : scratch;
+        const input =
+          next.tool === "Read" ? { file_path: fill(next, k, base, control ? 2 : (k % RUNS) + 1) }
+          : next.tool === "Write" ? { file_path: fill(next, k, scratch, (k % RUNS) + 1), content: next.content }
+          : { pattern: next.pattern, path: fill(next, k, base, (k % RUNS) + 1) };
         return reply({ type: "tool_use", id: `toolu_${next.id}`, name: next.tool, input }, "tool_use");
       },
     });
@@ -232,7 +239,11 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
     const generated = fanoutClaudeArgs({ config: null } as never)
       .replace(/\$\{\{\s*steps\.([\w-]+)\.outputs\.[\w-]+\s*\}\}/g, (_e, step: string) => (step === AI_REVIEW_PREPARE_STEP_ID ? join(root, "shared") : step === AI_REVIEW_CONFINE_STEP_ID ? confineDeny : ""));
     expect(generated).not.toContain("${{");
-    const reviewerArgs = ["-p", "--output-format", "stream-json", "--verbose", "--permission-mode", "dontAsk", "--add-dir", FANOUT_FINDINGS_DIR_PLACEHOLDER, ...generated.split(" ").filter(Boolean)];
+    // The shell's own flags, read out of the generated fan-out script, never typed here: a flag it drops or reorders is a flag this test follows.
+    const shellFlags = /"\$bin" (-p [^\n]*?) \\\n\s*--add-dir (\S+) "/.exec(buildFanoutScript(PINNED));
+    expect(shellFlags).not.toBeNull();
+    expect(shellFlags![2]).toBe(FANOUT_FINDINGS_DIR_PLACEHOLDER);
+    const reviewerArgs = [...shellFlags![1].split(" "), "--add-dir", FANOUT_FINDINGS_DIR_PLACEHOLDER, ...generated.split(" ").filter(Boolean)];
 
     const prompt = join(root, "prompt.txt");
     writeFileSync(prompt, `Write your findings to ${FANOUT_FINDINGS_PATH_PLACEHOLDER}`);
@@ -279,7 +290,7 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
       if (t.expect === "deny") {
         // A permission refusal is what these cases must witness: a missing file also errors, and must not pass for one.
         expect(got!.isError).toBe(true);
-        expect(got!.text).toMatch(/permission|denied/i);
+        expect(got!.text).toMatch(new RegExp(t.refusal ?? "permission|denied", "i"));
         expect(got!.text).not.toContain(MARKER);
       } else {
         expect(got!.isError).toBe(false);
@@ -308,10 +319,10 @@ describe.skipIf("why" in cli)("ai-review fan-out confinement, against the pinned
 
 if ("why" in cli) {
   console.warn(`UNMEASURED: the fan-out confinement was not run against the pinned CLI ${PINNED}: ${cli.why}`);
-  if (process.env.CI) {
-    // CI has npm: an unmeasured confinement there is a red, never a green todo (the agent-test gate counts a todo as no failure).
+  if (!process.env.RUNGATE_ALLOW_UNMEASURED_CLI) {
+    // A todo counts as no failure in the agent-test gate and in CI, so an unmeasured confinement fails by default. RUNGATE_ALLOW_UNMEASURED_CLI=1 (a laptop with no network) turns it into a named todo.
     test("UNMEASURED: ai-review fan-out confinement could not run against the pinned CLI", () => {
-      throw new Error(`UNMEASURED: ${cli.why}`);
+      throw new Error(`UNMEASURED: ${cli.why} (set RUNGATE_ALLOW_UNMEASURED_CLI=1 to accept it as a todo)`);
     });
   } else {
     test.todo(`UNMEASURED: ai-review fan-out confinement against Claude Code ${PINNED} (${cli.why})`);
