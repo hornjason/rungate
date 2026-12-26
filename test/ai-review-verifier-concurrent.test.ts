@@ -117,7 +117,7 @@ interface Round {
 }
 
 /** Run `script` as the step would, with a fake claude that sleeps `holdMs` and writes one ballot into the directory named by its second `--add-dir`. */
-function runRound(script: string, opts: { holdMs?: number; failK?: number[]; prompts?: boolean[] } = {}): Round {
+function runRound(script: string, opts: { holdMs?: number; failK?: number[]; prompts?: boolean[]; writeFirst?: boolean } = {}): Round {
   const dir = tmp("rungate-verifiers-");
   const ballotParent = join(dir, "ballots");
   const evidence = join(dir, "evidence");
@@ -132,6 +132,7 @@ function runRound(script: string, opts: { holdMs?: number; failK?: number[]; pro
       `ballot=""; prev=""; for a in "$@"; do if [ "$prev" = "--add-dir" ] && [ -z "$ballot" ]; then case "$a" in */verifier-*) ballot="$a";; esac; fi; prev="$a"; done`,
       `k="\${ballot##*verifier-}"`,
       `cat > /dev/null`,
+      ...(opts.writeFirst ? [`printf '{"ballots":[]}' > "$ballot/ballot.json"`] : []),
       `s=$(date +%s%3N)`,
       `echo "start $k $s" >> "${log}"`,
       `sleep ${(opts.holdMs ?? 1500) / 1000}`,
@@ -156,7 +157,7 @@ function runRound(script: string, opts: { holdMs?: number; failK?: number[]; pro
     env[`AI_REVIEW_VERIFIER_ARGS_${k}`] = `--model m --add-dir ${evidence} --add-dir ${join(ballotParent, `verifier-${k}`)} --disallowedTools Edit(/${evidence}/**)`;
     env[`AI_REVIEW_VERIFIER_BALLOT_${k}`] = join(ballotParent, `verifier-${k}`);
   }
-  const r = Bun.spawnSync(["bash", "-c", script], { cwd: dir, env });
+  const r = Bun.spawnSync(["bash", "-e", "-c", script], { cwd: dir, env });
   const spans = new Map<number, [number, number]>();
   const launched: number[] = [];
   if (existsSync(log)) {
@@ -210,6 +211,15 @@ describe("#5255: the script runs the verifiers concurrently, and keeps what #148
     expect(r.out).toContain("verifier 2");
   });
 
+  test("a verifier that outlives its limit is killed, its half-written ballot is removed, and the warning says so", () => {
+    const short = script.replace("sleep 600 &", "sleep 1 &");
+    expect(short, "one watchdog sleep, so one mutation site").not.toBe(script);
+    const r = runRound(short, { holdMs: 6000, writeFirst: true });
+    expect(r.status, r.out).toBe(0);
+    for (let k = 1; k <= AI_REVIEW_VERIFIER_GROUP_SIZE; k++) expect(r.ballots.get(k), `verifier ${k}`).toEqual([]);
+    expect(r.out).toContain("outlived its limit");
+  });
+
   test("an empty prompt (nothing blocking, or the diff unchanged) starts no session", () => {
     const r = runRound(script, { prompts: [false, false, false], holdMs: 100 });
     expect(r.status, r.out).toBe(0);
@@ -219,7 +229,7 @@ describe("#5255: the script runs the verifiers concurrently, and keeps what #148
 
   test("an executable that is missing starts nothing and says so", () => {
     const dir = tmp("rungate-verifiers-nobin-");
-    const r = Bun.spawnSync(["bash", "-c", script], {
+    const r = Bun.spawnSync(["bash", "-e", "-c", script], {
       cwd: dir,
       env: { PATH: process.env.PATH ?? "", RUNNER_TEMP: dir, AI_REVIEW_CLAUDE_EXECUTABLE: join(dir, "nope"), AI_REVIEW_VERIFIER_PROMPT_1: "p", AI_REVIEW_VERIFIER_PROMPT_2: "p", AI_REVIEW_VERIFIER_PROMPT_3: "p" },
     });
