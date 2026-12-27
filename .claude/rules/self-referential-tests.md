@@ -26,10 +26,9 @@ updated: 2026-10-21
 
 ## The shape
 
-Some tests assert a property of **this repository** (a census of citations, a
-list of files, a count of ticked criteria) and go red when your change is
+Some tests assert a property of **this repository** (a census, a count) and go red when your change is
 correct, in a file you never opened. Read this before you add a file, doc or
-anchor, or rename anything. Worked records: `reference/self-referential-tests-worked-instances.md`.
+anchor, or rename anything.
 
 **`DRIFT-3` forbids the escape hatch.** An entry added to
 `.claude/conformity-allowlists.json` **fails the suite** (`lib/conformity.ts`
@@ -62,7 +61,7 @@ The constant is in the test file itself unless stated otherwise.
 | a new file the scaffold owns | `OWNED_FILES` in `lib/scaffold/owned-files.ts`; the table in `harness-managed.md` is generated from it, and a one-sided edit fails `test/scaffold-ownership.test.ts` |
 | a new hook | its `SC-` comment, `.claude/rungate/hooks.json`, `specs/HOOK-ARCHITECTURE-SPEC.md`, `.claude/settings.json` |
 
-The rarer Tier 2 rows (a `ship.js` anchor, a consumer NAME, a day stamp, a scratch dir, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows*, *Tier 3*.
+The rarer Tier 2 rows (a `ship.js` anchor, a consumer NAME, a day stamp, a scratch dir, a `test/consumer-*.ts`, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows*, *Tier 3*.
 
 ## What to run before you push
 

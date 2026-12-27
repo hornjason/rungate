@@ -56,10 +56,8 @@ finds the one before it (`reference/check-failure-worked-instances.md`):
 
 **A mutation battery is the only instrument that finds the fourth**, the sixth
 is byte-identical to success on the channel you watch, and for the seventh
-**predict the membership, not just the total**. In full:
-`reference/check-failure-worked-instances.md`,
-`reference/self-referential-tests-worked-instances.md`. Before you report a
-slow check, **read the `kind`**: a duration is not a mechanism.
+**predict the membership, not just the total**. In full: `reference/check-failure-worked-instances.md`.
+Before you report a slow check, **read the `kind`**: a duration is not a mechanism.
 
 ## In practice
 
@@ -75,6 +73,7 @@ line; the test runs each negative case twice, real and a mutant copy with it set
 to `0`: the real one refuses, the mutant does not. **Asserted by the test**: the
 constant appears **exactly once**, and the script has **no relative imports** (a
 mutant that dies on module resolution reads as a refusal).
+Example: `scripts/rook-review-scope.ts`, `test/rook-review-scope.test.ts`.
 
 ## For a gate check, where the guard is itself a test
 
@@ -85,4 +84,5 @@ planted state: real red, mutant green. **Asserted by the test**: the fixture is
 **executed, not described**; the check is **observed running** (`ran === 1`
 first: a `-t` matching nothing and a mutant that failed to load both report zero
 failures); the binding signature appears **exactly once**; the mutant has **no
-relative imports**.
+relative imports**. Example: `gates/workflow.test.ts`,
+`test/suite-binding-mutation.test.ts`.
