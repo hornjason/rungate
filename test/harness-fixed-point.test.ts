@@ -35,7 +35,7 @@
  *
  * Related: `.claude/rules/checks-must-be-able-to-fail.md`.
  */
-import { test, expect, describe, beforeAll } from "bun:test";
+import { test, expect, describe, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, mkdirSync, rmSync, cpSync, existsSync, readFileSync, writeFileSync, symlinkSync } from "fs";
 import { dirname, join } from "path";
 import { tmpdir } from "os";
@@ -44,6 +44,8 @@ import { decideOwnedWrite } from "../lib/scaffold/owned-files";
 import { mockProjectScan } from "../lib/generators/types";
 import { readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
 import { sourceFiles } from "../lib/route-scan";
+import { runScaffoldWriteSteps } from "../lib/scaffold/write-steps";
+import { injectEnvironmentSection } from "../lib/scaffold/steps";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -622,4 +624,94 @@ describe("#5016: the fixed-point scaffold run reaches no live login", () => {
     },
     600_000,
   );
+});
+
+describe("#5134: a consumer's AGENTS.md is byte-identical on a later day when its body is unchanged", () => {
+  // A consumer repository: a hand `## Hard Constraints` section and a config
+  // with `dev`/`prod` blocks, so the scaffold injects `## Environment`. That
+  // section reached disk at Phase 1.5, AFTER the Phase 0.5 write had decided
+  // from a body without it, so the next run's carry compared unlike documents,
+  // declined, and stamped today (aCC #3239). This repository's own config has
+  // no `dev.start`, injects nothing, and never exercised it.
+  const DIR_CONFIG = join(".claude", "rungate", "config.json");
+  const roots: string[] = [];
+
+  function consumer(dev: Record<string, string>): string {
+    const root = mkdtempSync(join(tmpdir(), "agents-md-consumer-"));
+    roots.push(root);
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(join(root, "README.md"), "# consumer\n\nA consumer repository that is not rungate itself, for a fixed-point case.\n");
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", type: "module" }, null, 2) + "\n");
+    writeConfig(root, dev);
+    return root;
+  }
+
+  function writeConfig(root: string, dev: Record<string, string>): void {
+    const config = { project: "consumer", pages: { a: "/a" }, dev, prod: { rebuild: "make deploy", apiBase: "https://api.example.test" } };
+    writeFileSync(join(root, DIR_CONFIG), JSON.stringify(config, null, 2) + "\n");
+  }
+
+  function scaffold(root: string, today: string): string[] {
+    const actions: string[] = [];
+    runScaffoldWriteSteps(root, "code", actions, { profile: "minimal", today });
+    return actions;
+  }
+
+  const agents = (root: string): string => readFileSync(join(root, "AGENTS.md"), "utf-8");
+  const HAND = "## Hard Constraints\n\nA rule this consumer wrote by hand.\n\n";
+  const addHandSection = (root: string): void => {
+    writeFileSync(join(root, "AGENTS.md"), agents(root).replace("## Rules\n", `${HAND}## Rules\n`));
+  };
+
+  afterAll(() => {
+    for (const r of roots) rmSync(r, { recursive: true, force: true });
+  });
+
+  test("#5134: the second run, a day later, changes nothing", () => {
+    const root = consumer({ start: "bun dev", apiBase: "http://localhost:1" });
+    scaffold(root, "2026-12-21");
+    addHandSection(root);
+    scaffold(root, "2026-12-21");
+    const before = agents(root);
+    expect(before, "the fixture must carry the injected section, or it witnesses nothing").toContain("## Environment");
+    expect(before).toContain("A rule this consumer wrote by hand.");
+    expect(before).toContain("updated: 2026-12-21");
+    const actions = scaffold(root, "2026-12-22");
+    expect(actions.filter(a => /AGENTS\.md/.test(a) && /^(UPDATED|CHANGED|GENERATED)/.test(a)), actions.join("\n")).toEqual([]);
+    expect(agents(root)).toBe(before);
+  });
+
+  test("#5134: the Environment section still follows a config change, once", () => {
+    const root = consumer({ start: "bun dev", apiBase: "http://localhost:1" });
+    scaffold(root, "2026-12-21");
+    writeConfig(root, { start: "bun run serve:v2", apiBase: "http://localhost:1" });
+    scaffold(root, "2026-12-22");
+    const after = agents(root);
+    expect(after).toContain("- Start: `bun run serve:v2`");
+    expect(after).not.toContain("- Start: `bun dev`");
+    expect(after.match(/^## Environment$/gm)?.length, "the section must appear exactly once").toBe(1);
+    // It changed, so the stamp moves; a further run the same day is a fixed point.
+    expect(after).toContain("updated: 2026-12-22");
+    scaffold(root, "2026-12-22");
+    expect(agents(root)).toBe(after);
+  });
+
+  test("#5134: Phase 1.5's inject step still gives an AGENTS.md with no section its section, once", () => {
+    // The first-run shape: AGENTS.md was written before the config existed (the
+    // full profile's harness step creates it at Phase 1.5). The step is called
+    // directly, because the minimal profile never creates a config.
+    const root = consumer({ start: "bun dev" });
+    scaffold(root, "2026-12-21");
+    writeFileSync(join(root, "AGENTS.md"), agents(root).replace(/^## Environment\n[\s\S]*?(?=^## Workflow)/m, ""));
+    expect(agents(root)).not.toContain("## Environment");
+    const actions: string[] = [];
+    injectEnvironmentSection(root, actions);
+    expect(actions).toEqual(["UPDATED: AGENTS.md environment section from rungate.json"]);
+    expect(agents(root).match(/^## Environment$/gm)?.length).toBe(1);
+    expect(agents(root)).toContain("- Start: `bun dev`");
+    const again: string[] = [];
+    injectEnvironmentSection(root, again);
+    expect(again, "a second call must not add a second section").toEqual([]);
+    expect(agents(root).match(/^## Environment$/gm)?.length).toBe(1);
+  });
 });

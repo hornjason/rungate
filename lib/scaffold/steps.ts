@@ -363,23 +363,27 @@ export function loadHarnessConfig(root: string): any {
 
 // ── AGENTS.md generation and updates ───────────────────────────
 
-export function injectEnvironmentSection(root: string, actions: string[]): void {
-  const agentsMdPath = join(root, "AGENTS.md");
-  if (!existsSync(agentsMdPath)) return;
-
+/**
+ * The `## Environment` section the project's config describes, or `null` when
+ * there is nothing to say (no config, an unparseable or non-object one, or a
+ * `dev`/`prod` block with no line to print). Pure: it reads the config and
+ * writes nothing, so the scaffold can fold the section into the generated
+ * AGENTS.md BEFORE the write decides (#5134).
+ */
+export function environmentSectionFor(root: string): string | null {
   let harness: any;
   const dirConfig = join(root, ".claude", "rungate", "config.json");
   const harnessPath = join(root, ".claude", "rungate.json");
   if (existsSync(dirConfig)) {
-    try { harness = JSON.parse(readFileSync(dirConfig, "utf-8")); } catch { return; }
+    try { harness = JSON.parse(readFileSync(dirConfig, "utf-8")); } catch { return null; }
   } else if (existsSync(harnessPath)) {
-    try { harness = JSON.parse(readFileSync(harnessPath, "utf-8")); } catch { return; }
+    try { harness = JSON.parse(readFileSync(harnessPath, "utf-8")); } catch { return null; }
   } else {
-    return;
+    return null;
   }
   // #2156: a config that parses to null, a number or an array has nothing to
   // inject; the audit step has already refused it by name.
-  if (!isJsonObject(harness)) return;
+  if (!isJsonObject(harness)) return null;
 
   const lines: string[] = [];
   if (harness.dev) {
@@ -401,18 +405,46 @@ export function injectEnvironmentSection(root: string, actions: string[]): void 
       lines.push(...prodLines);
     }
   }
-  if (lines.length === 0) return;
+  if (lines.length === 0) return null;
 
-  const envSection = `## Environment\n\n${lines.join("\n")}`;
-  const existing = readFileSync(agentsMdPath, "utf-8");
+  return `## Environment\n\n${lines.join("\n")}`;
+}
 
-  // Insert before ## Workflow or append before last section
-  if (existing.includes("## Workflow")) {
-    const updated = existing.replace("## Workflow", `${envSection}\n\n## Workflow`);
-    writeFileSync(agentsMdPath, updated);
-  } else {
-    writeFileSync(agentsMdPath, existing + "\n\n" + envSection + "\n");
+/** True when `content` already has an `## Environment` heading line. */
+const ENVIRONMENT_HEADING = /^## Environment$/m;
+
+/**
+ * Put `section` into AGENTS.md text: before `## Workflow`, else at the end.
+ * Pure, and idempotent: text that already carries `## Environment` comes back
+ * as it was, so the Phase 1.5 step cannot double a section the Phase 0.5 write
+ * already placed (#5134).
+ */
+export function insertEnvironmentSection(content: string, section: string): string {
+  if (ENVIRONMENT_HEADING.test(content)) return content;
+  if (content.includes("## Workflow")) {
+    // A function replacer: a string one reads `$&` and `$1` in a config value.
+    return content.replace("## Workflow", () => `${section}\n\n## Workflow`);
   }
+  return content + "\n\n" + section + "\n";
+}
+
+/**
+ * Phase 1.5: give an AGENTS.md that lacks one its `## Environment` section.
+ *
+ * The scaffold now folds the section into the generated body BEFORE the
+ * Phase 0.5 write (`insertEnvironmentSection` in `runScaffoldWriteSteps`), so
+ * `decideOwnedWrite` and `carryUpdatedStamp` see the final bytes; this step is
+ * what remains for a config that did not exist until Phase 1.5 created it.
+ */
+export function injectEnvironmentSection(root: string, actions: string[]): void {
+  const agentsMdPath = join(root, "AGENTS.md");
+  if (!existsSync(agentsMdPath)) return;
+  const section = environmentSectionFor(root);
+  if (section === null) return;
+  const existing = readFileSync(agentsMdPath, "utf-8");
+  const updated = insertEnvironmentSection(existing, section);
+  if (updated === existing) return;
+  writeFileSync(agentsMdPath, updated);
   actions.push("UPDATED: AGENTS.md environment section from rungate.json");
 }
 
@@ -421,6 +453,7 @@ export function generateAgentsMdContent(
   type: ProjectType,
   actions: string[],
   profile: ScaffoldProfile = DEFAULT_PROFILE,
+  today: string = localCalendarDay(),
 ): string {
   const pkgPath = join(projectPath, "package.json");
   let pkgDesc = "";
@@ -677,7 +710,7 @@ export function generateAgentsMdContent(
     );
   }
 
-  return buildAgentsMdContent(scan);
+  return buildAgentsMdContent(scan, today);
 }
 
 /**

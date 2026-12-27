@@ -68,7 +68,6 @@
     "lib/scaffold/setup-steps.ts::path | root: parameter (nested)",
     "lib/scaffold/setup-steps.ts::where | root: parameter (nested)",
     "lib/scaffold/steps.ts::agentsMdPath | root: parameter (nested)",
-    "lib/scaffold/steps.ts::agentsMdPath | root: parameter (nested)",
     "lib/scaffold/steps.ts::at | hook: no-initialiser (nested), root: parameter (nested)",
     "lib/scaffold/steps.ts::claudeMdPath | root: parameter (nested)",
     "lib/scaffold/steps.ts::claudeMdPath | root: parameter (nested)",

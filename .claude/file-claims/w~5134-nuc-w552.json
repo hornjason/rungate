@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5134-nuc-w552",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/write-steps.ts",
+        "test/harness-fixed-point.test.ts"
+      ],
+      "issue": 5134
+    }
+  ]
+}
