@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5253-nuc-w549",
+      "paths": [
+        "lib/ai-review-suppression.ts",
+        "lib/ai-review-replay.ts",
+        "test/ai-review-suppression.test.ts"
+      ],
+      "issue": 5253
+    }
+  ]
+}
