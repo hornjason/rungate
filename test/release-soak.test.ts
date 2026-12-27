@@ -593,6 +593,15 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     expect((kind as { why: string }).why).toContain("lib/ai-review-rounds.ts");
   });
 
+  test("a change to a .claude/rules file after the candidate moves the conventions the reviewer loads from base", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".claude/rules/checks-must-be-able-to-fail.md": "drop a rule\n" }, "edit a rule (#8)");
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain(".claude/rules/checks-must-be-able-to-fail.md");
+  });
+
   test("a change to REVIEW.md after the candidate moves the conventions the merges were judged under", async () => {
     const r = fastRepo(IN_SCOPE, 1);
     r.git(["checkout", "-q", "main"]);
@@ -626,7 +635,7 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     r.git(["checkout", "-q", "-b", "side"]);
     r.commit({ "lib/side.ts": "export const s = 1;\n" }, "side work");
     r.git(["checkout", "-q", "main"]);
-    r.git(["merge", "-q", "--no-ff", "--no-commit", "side"]);
+    r.git([...IDENT, "merge", "-q", "--no-ff", "--no-commit", "side"]);
     mkdirSync(join(r.dir, "lib"), { recursive: true });
     writeFileSync(join(r.dir, "lib/ai-review-evil.ts"), "export const e = 1;\n");
     r.git(["add", "-A"]);

@@ -57,7 +57,7 @@ const REVIEW_TOOLING_PATHS: RegExp[] = [
 ];
 
 /** What the reviewer loads from the base branch: a change after the candidate moves the conventions its merges were judged under. */
-const REVIEW_CONVENTION_FILES = /^(REVIEW|CLAUDE|AGENTS)\.md$/;
+const REVIEW_CONVENTION_FILES = /^((REVIEW|CLAUDE|AGENTS)\.md|\.claude\/rules\/.+\.md)$/;
 
 export function isReviewToolingPath(path: string): boolean {
   return REVIEW_TOOLING_PATHS.some((re) => re.test(path));
@@ -371,7 +371,7 @@ export async function soakKind(
   try {
     // A counted merge must have run the candidate's reviewer: a review-tooling change
     // landing on main after the candidate means later merges ran a different one.
-    const moved = git(["log", "--no-renames", "--name-only", "--format=", "-z", `${candidateTag}..${mainRef}`])
+    const moved = git(["log", "-m", "--no-renames", "--name-only", "--format=", "-z", `${candidateTag}..${mainRef}`])
       .toString("utf-8")
       .split("\0")
       .filter((p) => p !== "" && (isReviewToolingPath(p) || REVIEW_CONVENTION_FILES.test(p)));
