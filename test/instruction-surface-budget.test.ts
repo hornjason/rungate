@@ -985,6 +985,12 @@ function slackReading(total: number): { slack: number; low: boolean; text: strin
   return { slack, low: slack < LARGEST_RULES_SLACK_WARN_BYTES, text };
 }
 
+/** Early signal only: warns through `warn` when slack is low, and never throws (#5122). */
+function warnIfLow(reading: { low: boolean }, warn: (msg: string) => void = console.warn): boolean {
+  if (reading.low) warn(`WARNING: trim a record before the next edit`);
+  return reading.low;
+}
+
 /** Section names that code, tests and rules cite; a rename needs every citation changed with it. */
 const CITED_SECTIONS: Record<string, string[]> = {
   "self-referential-tests.md": ["## Tier 1", "## Tier 2", "Cannot find module", "## If you are writing one of these"],
@@ -1013,7 +1019,16 @@ describe("#4598: the four largest rule bodies fit 20,000 bytes together", () => 
     expect(total, `${reading.text}; bodies are ${sizes.map(([f, b]) => `${f} ${b}`).join(", ")}; move a record to reference/ or docs/, never a rule statement`)
       .toBeLessThanOrEqual(LARGEST_RULES_BUDGET_BYTES);
     // Early signal only: this never fails the run, or the cliff just moves 500 bytes earlier.
-    if (reading.low) console.warn(`WARNING: trim a record before the next edit`);
+    warnIfLow(reading);
+  });
+
+  test("warnIfLow prints the warning below 500 bytes of slack and prints nothing above", () => {
+    const seen: string[] = [];
+    expect(warnIfLow(slackReading(19_501), m => seen.push(m))).toBe(true);
+    expect(seen).toEqual(["WARNING: trim a record before the next edit"]);
+    seen.length = 0;
+    expect(warnIfLow(slackReading(19_400), m => seen.push(m))).toBe(false);
+    expect(seen).toEqual([]);
   });
 
   test("slackReading names the bytes left, the bytes over, and flags low slack", () => {
