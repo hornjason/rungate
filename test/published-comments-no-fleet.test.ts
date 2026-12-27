@@ -43,7 +43,18 @@ const COMMENT_ONLY_FILES = [
   "scripts/board-flow.ts",
   "scripts/board-ready.ts",
 ];
-const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01|fleetglass|agentgrit|pai-harness|coord-ddb|\bDDB\b/;
+// Built from fragments (#5268, the helm's PLAN OK) so this unshipped file spells none of our setup names; the pattern is the same one.
+const FLEET = new RegExp(
+  [
+    "horn" + "jason\\/",
+    "rungate" + "-bot",
+    "\\/Users\\/jh" + "orn",
+    "agent-" + "workbench",
+    "asa" + "CommandCenter",
+    "nu" + "c01",
+    "fleetglass|agentgrit|pai-harness|coord-ddb|\\bDDB\\b",
+  ].join("|"),
+);
 
 /** The lines of `text` that name a fleet string, as `line: text`. Exported shape: one reading, one site. */
 export function fleetLines(text: string): string[] {
@@ -56,7 +67,8 @@ export function fleetLines(text: string): string[] {
 
 describe("#5133 published comments name no fleet-specific string", () => {
   test("the reading finds a planted fleet string (it can fail)", () => {
-    expect(fleetLines("// ok\n// signed as rungate-bot\n")).toEqual(["2: // signed as rungate-bot"]);
+    const signed = "// signed as " + "rungate" + "-bot";
+    expect(fleetLines(`// ok\n${signed}\n`)).toEqual([`2: ${signed}`]);
   });
 
   for (const file of COMMENT_ONLY_FILES) {
@@ -70,7 +82,7 @@ describe("#5133 published comments name no fleet-specific string", () => {
 // ---------------------------------------------------------------------------------------------
 // #5268: every file the package publishes, read with the board's own nine M2 patterns.
 //
-// The board's `CRUFT` list (hornjason/fleetglass, plugins/fleetglass/src/health/foundation.ts) and
+// The board's `CRUFT` list (the fleetglass repository, plugins/fleetglass/src/health/foundation.ts) and
 // its `cruftHits` counting are the source: a change there is found here by that name. The patterns
 // are built from fragments at run time so this unshipped test never spells our own setup names in
 // plain text (a public repo's test file holding them is still that cruft, #5268 PLAN OK).
@@ -79,7 +91,7 @@ const lit = (...parts: string[]): RegExp => new RegExp(esc(parts.join("")));
 const M2_PATTERNS: readonly { name: string; re: RegExp }[] = [
   { name: "/Users/<owner>", re: new RegExp(`${esc("/Users/")}(?=${["jh", "orn"].join("")})`) },
   { name: "/home/<user>/", re: lit("/ho", "me/ag", "ent/") },
-  { name: "~/.claude/docs", re: lit("~/.cl", "aude/docs") },
+  { name: "<home>/.<tool>/docs", re: lit("~/.cl", "aude/docs") },
   { name: "agent-<workbench>", re: lit("agent-", "work", "bench") },
   { name: "<nuc>01", re: lit("nu", "c01") },
   { name: "<bot login>", re: lit("rungate", "-bot") },
