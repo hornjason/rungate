@@ -1471,6 +1471,14 @@ export interface SplitDemotionDecision {
    * prints `reason` only then, so a round with no split attempt reads as before.
    */
   splitReplied?: boolean;
+  /**
+   * #5253: the finding sits on a block of a rungate-managed file that equals what
+   * rungate generates for the consumer, so rungate owns it and no issue holds it.
+   * Only with `demote`; the annotation says so instead of "held by an open issue".
+   */
+  managedOutput?: boolean;
+  /** #5253: a managed file whose generated twin could not be compared. The finding keeps blocking and `reason` says UNMEASURED. */
+  unmeasured?: boolean;
 }
 
 export type SplitDemotionGate = (finding: unknown) => SplitDemotionDecision;
@@ -1623,6 +1631,12 @@ export interface AiReviewFindingsReading {
    * reading built before this existed; `[]` is "checked, none".
    */
   identifierDemotedReported?: unknown[];
+  /**
+   * #5253: the findings that sit on unchanged rungate-managed output and were demoted
+   * because rungate owns them. They stay in `reported`, do not block, and are counted in
+   * the scope line. `[]` is "checked, none"; absent on a reading built before this existed.
+   */
+  managedOwnedReported?: unknown[];
   /** The evidence for every finding absent at head and base, demoted or not (`demoted` says which), for the ledger. */
   identifierDemotions?: IdentifierDemotion[];
   /**
@@ -3198,6 +3212,8 @@ export function readAiReviewFindings(
   const identifierDemotions: IdentifierDemotion[] = [];
   // #3717: the subset of `identifierDemotions` the verifier group demoted.
   const identifierDemoted: unknown[] = [];
+  // #5253: appended to by `readPayload`, for the same reason.
+  const managedOwned: unknown[] = [];
   // Appended to by `readPayload`, for the same reason `preExisting` is: the
   // entries belong to the reading its caller composes, and every early return
   // in there is a state in which the split had not happened yet.
@@ -3224,6 +3240,7 @@ export function readAiReviewFindings(
     verifierDemotion,
     identifierDemoted,
     splitDemotion,
+    managedOwned,
   );
   const composed = {
     // #1883: carried on the reading so every later render counts by search.
@@ -3239,6 +3256,7 @@ export function readAiReviewFindings(
     identifierAbsentReported: identifierAbsent,
     // #3717: only a finding the verifier group voted not real is in here.
     identifierDemotedReported: identifierDemoted,
+    managedOwnedReported: managedOwned,
     identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
@@ -3311,6 +3329,7 @@ function readPayload(
   verifierDemotion: VerifierDemotionGate | null = null,
   identifierDemoted: unknown[] = [],
   splitDemotion: SplitDemotionGate | null = null,
+  managedOwned: unknown[] = [],
 ): AiReviewFindingsReading {
   if (raw === null) {
     return unmeasured(["FINDINGS_FILE_ABSENT"], ["no findings payload was produced"]);
@@ -3733,6 +3752,15 @@ function readPayload(
           // A gate that throws decided nothing: the finding keeps blocking.
           split = { demote: false, reason: `the split gate threw: ${err instanceof Error ? err.message : String(err)}` };
         }
+        if (split.demote && split.managedOutput === true) {
+          // #5253: rungate's own generated output, which the consumer cannot edit.
+          demoted += 1;
+          managedOwned.push(item);
+          detail.push(
+            `${label} is owned by rungate: ${split.reason}. It is reported and does not block (#5253)`,
+          );
+          return;
+        }
         if (split.demote) {
           demoted += 1;
           detail.push(
@@ -3744,7 +3772,9 @@ function readPayload(
         // #4340 (CRC-N4): the gate kept the finding blocking although a split
         // reply names its thread. Say why, in the gate's own words, so the
         // shepherd can fix the reply or ask for a ruling.
-        if (split.splitReplied === true) {
+        if (split.unmeasured === true) {
+          detail.push(`${label}: ${split.reason}`);
+        } else if (split.splitReplied === true) {
           detail.push(`${label} was not split: ${split.reason}`);
         }
       }
@@ -4201,10 +4231,13 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
           `so this comparison ran over a NARROWER set than the pull request touched`;
   const identifierDemoted =
     reading.identifierDemotedReported === undefined ? "not checked" : String(reading.identifierDemotedReported.length);
+  const managedOwned =
+    reading.managedOwnedReported === undefined ? "not checked" : String(reading.managedOwnedReported.length);
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
     `cited identifiers absent at the head: ${identifierAbsent}, of which marked an existence claim, absent at the base too and demoted: ${identifierDemoted}, ` +
+    `owned by rungate (unchanged managed output) and moved off blocking: ${managedOwned}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }

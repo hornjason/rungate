@@ -12,6 +12,7 @@ import {
   AI_REVIEW_SEVERITIES,
   AI_REVIEW_VERDICT_KEY,
   readAiReviewFindings,
+  aiReviewScopeLine,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_CHECKOUT_ROOT_VAR, AI_REVIEW_SPLIT_REPLAY_VAR } from "../lib/scaffold/ai-review-step";
 import { createCiWorkflows } from "../lib/scaffold/steps";
@@ -104,6 +105,7 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     expect(text).toContain("rungate");
     expect(text).toContain("5253");
     expect(text).not.toContain("UNMEASURED");
+    expect(aiReviewScopeLine(r)).toContain("moved off blocking: 1,");
   });
 
   test("a hand-edited line inside the cited job: blocks as today", () => {
@@ -116,6 +118,7 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     const r = adjudicate(root, finding(WORKFLOW, line));
     expect(r.outcome).toBe("BLOCKED");
     expect(r.blockingReported).toHaveLength(1);
+    expect(aiReviewScopeLine(r)).toContain("moved off blocking: 0,");
   });
 
   test("a hand edit in the same job but another line: the job no longer equals the generated one, blocks", () => {
@@ -186,7 +189,7 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
       return { code: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
     };
     const replay = run({});
-    expect(replay.out).toContain("rungate");
+    expect(replay.out).toContain("owned by rungate (unchanged managed output) and moved off blocking: 1");
     expect(replay.code, replay.out).toBe(0);
     // The control: break the file and the same replay blocks.
     write(root, read(root).replace("mode=vertex", "mode=vertex2"));

@@ -70,6 +70,7 @@ import {
 } from "./ai-review-rounds";
 import { threadReadingFromJson } from "./ai-review-threads";
 import { findingId, SAME_FINDING_BALLOT_DIR_VAR, sameFindingVerifierFromBallots, splitDemotionFromThreads } from "./ai-review-split";
+import { managedOutputGate, withManagedOutput } from "./ai-review-managed-output";
 import { readPipelineAccount } from "./config-readers";
 import { normaliseRepoPath } from "./repo-path";
 import {
@@ -644,7 +645,7 @@ export function productionSuppression(
   // thread list is plumbed. A corrupt config throws here and is not read as "no
   // account" (.claude/rules/config-access.md); an absent one is `null`, which
   // trusts no reply and demotes nothing.
-  const splitDemotion =
+  const threadSplit =
     threadsPath === undefined || threadsPath === ""
       ? null
       : splitDemotionFromThreads(
@@ -654,6 +655,13 @@ export function productionSuppression(
           // #4106: a same-finding verifier only where a ballot directory is named; unset passes none.
           sameFindingVerifierFromBallots(env[SAME_FINDING_BALLOT_DIR_VAR]),
         );
+  // #5253: a finding on unchanged rungate-managed output is rungate's, so it is demoted
+  // through this same gate: the replay (#4062) drops every other one and still reads it.
+  // No checkout is no comparison (null), as for every reader above.
+  const splitDemotion = withManagedOutput(
+    threadSplit,
+    root === null ? null : managedOutputGate(root, reader.linesOf),
+  );
   return {
     gate,
     lineTextFor: reader.lineTextFor,
