@@ -1,0 +1,196 @@
+import { afterAll, describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { spawnSync } from "child_process";
+import { tmpdir } from "os";
+import { join } from "path";
+
+import { productionSuppression } from "../lib/ai-review-suppression";
+import { managedBlockAt } from "../lib/scaffold/managed-workflow";
+import {
+  AI_REVIEW_FINDING_FIELDS,
+  AI_REVIEW_FINDINGS_KEY,
+  AI_REVIEW_SEVERITIES,
+  AI_REVIEW_VERDICT_KEY,
+  readAiReviewFindings,
+} from "../lib/scaffold/ai-review-findings";
+import { AI_REVIEW_CHECKOUT_ROOT_VAR, AI_REVIEW_SPLIT_REPLAY_VAR } from "../lib/scaffold/ai-review-step";
+import { createCiWorkflows } from "../lib/scaffold/steps";
+
+/**
+ * #5253: a blocking finding on a rungate-managed ("do not edit") consumer file,
+ * at lines equal to what the running rungate generates for that consumer, is
+ * reported and does not block, and says rungate owns it. A hand-edited managed
+ * file blocks as before; a file the check cannot compare blocks and says
+ * UNMEASURED. The #4062 replay reads the same gate.
+ *
+ * The case that started it: asaCommandCenter PR #3323, AI Review round 2, a
+ * `high` finding on `.github/workflows/ai-review.yml`'s `mode=vertex` line.
+ */
+
+const WORKFLOW = ".github/workflows/ai-review.yml";
+const BLOCKING_SEVERITY = Object.keys(AI_REVIEW_SEVERITIES).filter(s => AI_REVIEW_SEVERITIES[s])[0];
+const scratch: string[] = [];
+afterAll(() => {
+  for (const d of scratch) rmSync(d, { recursive: true, force: true });
+});
+
+/** The consumer's own config: nobody's project, vertex configured, so `mode=vertex` is generated. */
+const CI = {
+  runner: "ubuntu-latest",
+  bunVersion: "1.2.0",
+  vertex: {
+    project: "fixture-vertex-project",
+    workloadIdentityProvider:
+      "projects/111122223333/locations/global/workloadIdentityPools/fixture-pool/providers/fixture-provider",
+  },
+};
+
+/** A consumer scaffolded by the code under test, so its managed files are what the generator writes. */
+function consumer(): string {
+  const root = mkdtempSync(join(tmpdir(), "rungate-5253-"));
+  scratch.push(root);
+  mkdirSync(join(root, ".github", "workflows"), { recursive: true });
+  mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+  writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "managed-output-fixture", ci: CI }, null, 2) + "\n");
+  createCiWorkflows(root, []);
+  return root;
+}
+
+const read = (root: string, file = WORKFLOW) => readFileSync(join(root, file), "utf-8");
+const write = (root: string, text: string, file = WORKFLOW) => writeFileSync(join(root, file), text);
+
+/** The 1-based line of the first line containing `needle`. */
+function lineOf(text: string, needle: string): number {
+  const at = text.split("\n").findIndex(l => l.includes(needle));
+  if (at < 0) throw new Error(`fixture has no line containing ${needle}`);
+  return at + 1;
+}
+
+function finding(file: string, line: number): Record<string, unknown> {
+  const f = AI_REVIEW_FINDING_FIELDS;
+  return {
+    [f.severity]: BLOCKING_SEVERITY,
+    [f.file]: file,
+    [f.line]: line,
+    [f.summary]: "mode=vertex follows mode=none, so the oauth/api-key detection never runs",
+    [f.failureScenario]: "a consumer with an API key and no vertex block is read as vertex",
+  };
+}
+
+const payloadOf = (f: Record<string, unknown>) =>
+  JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [f] });
+
+/** The adjudicator as the generated step runs it: the gate `productionSuppression` assembles. */
+function adjudicate(root: string, f: Record<string, unknown>) {
+  const { splitDemotion, linesOf } = productionSuppression(undefined, root);
+  return readAiReviewFindings(payloadOf(f), undefined, null, linesOf, undefined, null, splitDemotion);
+}
+
+describe("#5253: a finding on unchanged rungate-managed output does not block", () => {
+  test("fixture: the generated file opens with the managed banner and carries mode=vertex", () => {
+    const root = consumer();
+    expect(read(root).split("\n").slice(0, 3).some(l => l.startsWith("# Managed by rungate"))).toBe(true);
+    expect(read(root)).toContain("mode=vertex");
+  });
+
+  test("unchanged managed output: CLEAN, still reported, rungate named as the owner, the move counted", () => {
+    const root = consumer();
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(read(root), "mode=vertex")));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.blocked).toBe(false);
+    expect(r.blockingReported).toEqual([]);
+    expect(r.reported, "the finding was dropped, not demoted: no thread would be posted").toHaveLength(1);
+    const text = r.detail.join("\n");
+    expect(text).toContain("rungate");
+    expect(text).toContain("5253");
+    expect(text).not.toContain("UNMEASURED");
+  });
+
+  test("a hand-edited line inside the cited job: blocks as today", () => {
+    const root = consumer();
+    const text = read(root);
+    const line = lineOf(text, "mode=vertex");
+    const edited = text.split("\n");
+    edited[line - 1] = `${edited[line - 1]} # edited by hand`;
+    write(root, edited.join("\n"));
+    const r = adjudicate(root, finding(WORKFLOW, line));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.blockingReported).toHaveLength(1);
+  });
+
+  test("a hand edit in the same job but another line: the job no longer equals the generated one, blocks", () => {
+    const root = consumer();
+    const text = read(root);
+    const line = lineOf(text, "mode=vertex");
+    const lines = text.split("\n");
+    // The first line of the cited job's own block, which is not the cited line.
+    const block = managedBlockAt(text, line);
+    expect(block).not.toBeNull();
+    lines.splice(block!.start - 1 + 1, 0, "    # a hand-added line");
+    write(root, lines.join("\n"));
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(lines.join("\n"), "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("a hand edit in ANOTHER job leaves the cited job's finding demoted", () => {
+    const root = consumer();
+    const text = read(root);
+    const line = lineOf(text, "mode=vertex");
+    write(root, text + "\n  consumer-job:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n");
+    const r = adjudicate(root, finding(WORKFLOW, line));
+    expect(r.outcome).toBe("CLEAN");
+  });
+
+  test("a file with no managed banner is the consumer's own: blocks, and says nothing of UNMEASURED", () => {
+    const root = consumer();
+    const own = ".github/workflows/own.yml";
+    write(root, "name: own\non: push\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo mode=vertex\n", own);
+    const r = adjudicate(root, finding(own, 7));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("UNMEASURED");
+  });
+
+  test("a managed file the generator does not write: blocks and says UNMEASURED", () => {
+    const root = consumer();
+    const other = ".github/workflows/not-generated.yml";
+    write(root, read(root), other);
+    const r = adjudicate(root, finding(other, lineOf(read(root), "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain("UNMEASURED");
+  });
+
+  test("a config the generator cannot read: blocks and says UNMEASURED", () => {
+    const root = consumer();
+    const line = lineOf(read(root), "mode=vertex");
+    writeFileSync(join(root, ".claude", "rungate", "config.json"), "{ not json");
+    const r = adjudicate(root, finding(WORKFLOW, line));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain("UNMEASURED");
+  });
+
+  test("no checkout named: nothing is read, nothing demoted", () => {
+    const { splitDemotion } = productionSuppression(undefined, null);
+    expect(splitDemotion).toBeNull();
+  });
+
+  test("#4062: the replay (every other gate dropped) reads the same check", () => {
+    const root = consumer();
+    const line = lineOf(read(root), "mode=vertex");
+    const file = join(root, "payload.json");
+    writeFileSync(file, payloadOf(finding(WORKFLOW, line)));
+    const run = (env: Record<string, string>) => {
+      const r = spawnSync("bun", [join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"), file], {
+        encoding: "utf-8",
+        env: { ...process.env, [AI_REVIEW_CHECKOUT_ROOT_VAR]: root, [AI_REVIEW_SPLIT_REPLAY_VAR]: "1", ...env },
+      });
+      return { code: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
+    };
+    const replay = run({});
+    expect(replay.out).toContain("rungate");
+    expect(replay.code, replay.out).toBe(0);
+    // The control: break the file and the same replay blocks.
+    write(root, read(root).replace("mode=vertex", "mode=vertex2"));
+    const edited = run({});
+    expect(edited.code, edited.out).not.toBe(0);
+  });
+});

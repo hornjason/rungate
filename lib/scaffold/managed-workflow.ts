@@ -891,6 +891,41 @@ export function managedPreamble(text: string): string[] {
   return start < 0 ? [] : head.lines.slice(start);
 }
 
+/**
+ * The block of a workflow file that line `line` (1-based) belongs to (#5253).
+ *
+ * A block is the smallest unit the merge above already treats as one owner's:
+ * one job under `jobs:` (the `jobs:` header and its comments are a block of
+ * their own, `jobs`), or any other top-level section whole, the leading preamble
+ * included (`preamble`). `id` names it the same way in two files, which is how a
+ * consumer's block is paired with the generated one. `null` when the text does
+ * not split back into the lines it was read from, or `line` is outside it: a
+ * reading that cannot be trusted is not a block.
+ */
+export function managedBlockAt(text: string, line: number): { id: string; start: number; lines: string[] } | null {
+  if (!Number.isInteger(line) || line < 1) return null;
+  const sections = splitTopLevel(text);
+  let at = 1;
+  let found: { id: string; start: number; lines: string[] } | null = null;
+  for (const s of sections) {
+    const own = [...s.intro, ...s.lines];
+    const parts: { id: string; lines: string[] }[] = [];
+    if (s.key === "jobs") {
+      const { head, jobs } = parseJobsSection(s.lines);
+      parts.push({ id: "jobs", lines: [...s.intro, ...head] });
+      for (const j of jobs) parts.push({ id: `jobs.${j.name}`, lines: j.lines });
+    } else {
+      parts.push({ id: s.key === "" ? "preamble" : s.key, lines: own });
+    }
+    for (const p of parts) {
+      if (found === null && line >= at && line < at + p.lines.length) found = { id: p.id, start: at, lines: p.lines };
+      at += p.lines.length;
+    }
+  }
+  // The blocks must tile the file exactly, or a position in one is a position in another.
+  return at - 1 === text.split("\n").length ? found : null;
+}
+
 /** Every top-level key a workflow declares, in file order (#482). */
 export function topLevelKeyOrder(text: string): string[] {
   return splitTopLevel(text).map(s => s.key).filter(k => k !== "");
