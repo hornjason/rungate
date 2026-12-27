@@ -61,7 +61,7 @@ The constant is in the test file itself unless stated otherwise.
 | a new file the scaffold owns | `OWNED_FILES` in `lib/scaffold/owned-files.ts`; the table in `harness-managed.md` is generated from it, and a one-sided edit fails `test/scaffold-ownership.test.ts` |
 | a new hook | its `SC-` comment, `.claude/rungate/hooks.json`, `specs/HOOK-ARCHITECTURE-SPEC.md`, `.claude/settings.json` |
 
-The rarer Tier 2 rows (a `ship.js` anchor, a consumer NAME, a day stamp, a scratch dir, a `test/consumer-*.ts`, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows*, *Tier 3*.
+The rarer Tier 2 rows (e.g. a `ship.js` anchor, a consumer NAME, a day stamp, a scratch dir, a `test/consumer-*.ts`, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows*, *Tier 3*.
 
 ## What to run before you push
 

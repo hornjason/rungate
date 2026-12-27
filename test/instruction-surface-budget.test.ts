@@ -1006,12 +1006,14 @@ describe("#4598: the four largest rule bodies fit 20,000 bytes together", () => 
     const sizes = LARGEST_RULES.map(f => [f, Buffer.byteLength(body(f))] as const);
     const total = sizes.reduce((n, [, b]) => n + b, 0);
     const reading = slackReading(total);
-    // The slack is in every run's message, so a pass states how much room a
-    // routine row edit has (#5122) and a fail says how many bytes to trim.
+    // Bun prints an assertion message only on a failure, so the reading is
+    // logged on every run: a pass states how much room a routine row edit has
+    // (#5122), and a fail also carries it, with how many bytes to trim.
+    console.log(`four largest rule bodies: ${reading.text}`);
     expect(total, `${reading.text}; bodies are ${sizes.map(([f, b]) => `${f} ${b}`).join(", ")}; move a record to reference/ or docs/, never a rule statement`)
       .toBeLessThanOrEqual(LARGEST_RULES_BUDGET_BYTES);
     // Early signal only: this never fails the run, or the cliff just moves 500 bytes earlier.
-    if (reading.low) console.warn(`WARNING: ${reading.text}; trim a record before the next edit`);
+    if (reading.low) console.warn(`WARNING: trim a record before the next edit`);
   });
 
   test("slackReading names the bytes left, the bytes over, and flags low slack", () => {
