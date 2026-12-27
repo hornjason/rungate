@@ -734,8 +734,17 @@ function fakeRegistry(packument: unknown | null): string {
   return `file://${dir}`;
 }
 
+/** The test process's environment without the credentials the guard would read the fast-path evidence with: a case reaches GitHub only through a stub it names. */
+function cleanEnv(): Record<string, string> {
+  const env = { ...process.env } as Record<string, string>;
+  delete env.GITHUB_TOKEN;
+  delete env.GITHUB_REPOSITORY;
+  delete env.GH_TOKEN;
+  return env;
+}
+
 function run(script: string, args: string[]) {
-  const r = spawnSync("bun", [script, ...args], { encoding: "utf-8", timeout: 120_000 });
+  const r = spawnSync("bun", [script, ...args], { encoding: "utf-8", timeout: 120_000, env: cleanEnv() });
   return { code: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
 }
 
@@ -893,6 +902,144 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
     expect(real.code, real.out).toBe(0);
     expect(real.out).toContain("preflight OK");
   }, 180_000);
+
+  // ADR-036 amendment (#5256): the guard says which soak it judged, and grants the
+  // review-tooling fast path only on evidence read from a local stub of GitHub's API.
+  describe("#5256: the soak kind the guard judged", () => {
+    const REG = { versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } };
+
+    /** A previous final v0.2.1, a candidate v0.3.0-rc.1 changing `changed`, `merges` merges after it, and HEAD on the final. */
+    function fastRoot(changed: Record<string, string>, merges = 1): string {
+      const dir = mkdtempSync(join(tmpdir(), "rungate-relfast-"));
+      scratch.push(dir);
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf-8" });
+        if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+      };
+      const put = (v: string, files: Record<string, string>) => {
+        writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "rungate", version: v }));
+        mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+        writeFileSync(join(dir, WORKFLOW_REL), `uses: rungate@${v}\n`);
+        for (const [rel, body] of Object.entries(files)) {
+          mkdirSync(dirname(join(dir, rel)), { recursive: true });
+          writeFileSync(join(dir, rel), body);
+        }
+        git("add", "-A");
+      };
+      git("init", "-q", "-b", "main");
+      put("0.2.1", { "lib/ai-review-a.ts": "export const a = 1;\n" });
+      git("commit", "-q", "-m", "previous final");
+      git("tag", "v0.2.1");
+      put("0.3.0-rc.1", changed);
+      git("commit", "-q", "-m", "candidate");
+      git("tag", "v0.3.0-rc.1");
+      for (let i = 0; i < merges; i++) {
+        put("0.3.0-rc.1", { [`m${i}.txt`]: "x\n" });
+        git("commit", "-q", "-m", `merge ${i}`);
+      }
+      git("checkout", "-q", "-b", "final", "v0.3.0-rc.1");
+      put("0.3.0", {});
+      git("commit", "-q", "-m", "final");
+      return dir;
+    }
+
+    /** The guard run asynchronously, so a stub server in this process can answer it. */
+    async function guard(root: string, env: Record<string, string>, api?: string) {
+      const p = Bun.spawn(
+        ["bun", SCRIPT, "--phase", "preflight", "--root", root, "--main-ref", "main",
+          "--registry", fakeRegistry(REG), ...(api ? ["--github-api", api] : [])],
+        { env: { ...cleanEnv(), ...env }, stdout: "pipe", stderr: "pipe" },
+      );
+      const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+      return { code, out: out + err };
+    }
+
+    /** A local stand-in for the three GitHub reads; `calls` records what the guard asked. */
+    function stubApi(over: { review?: string; control?: string; labels?: string[] } = {}) {
+      const calls: string[] = [];
+      const server = Bun.serve({
+        port: 0,
+        fetch(req) {
+          const url = new URL(req.url);
+          calls.push(`${url.pathname}${url.search}`);
+          const json = (b: unknown) => new Response(JSON.stringify(b), { headers: { "content-type": "application/json" } });
+          if (url.pathname.endsWith("/pulls")) {
+            const sha = url.pathname.split("/")[5];
+            return json([{ merge_commit_sha: sha, head: { sha: "f".repeat(40) }, labels: (over.labels ?? []).map((name) => ({ name })) }]);
+          }
+          const name = url.searchParams.get("check_name");
+          const conclusion = name === "ai-review-control" ? over.control ?? "success" : over.review ?? "success";
+          return json({ total_count: 1, check_runs: [{ name, status: "completed", conclusion, started_at: "2026-12-26T10:00:00Z" }] });
+        },
+      });
+      return { api: `http://127.0.0.1:${server.port}`, calls, stop: () => server.stop(true) };
+    }
+
+    const SCOPE = { "lib/ai-review-a.ts": "export const a = 2;\n" };
+    const ENV = { GITHUB_TOKEN: "stub-token", GITHUB_REPOSITORY: "owner/repo" };
+
+    test("a normal release prints the normal line and needs three", async () => {
+      const real = await guard(soakedRoot("0.3.0", 3), {});
+      expect(real.code, real.out).toBe(0);
+      expect(real.out).toContain("soak: normal (3 of 3; no previous final tag");
+    }, 180_000);
+
+    test("a review-tooling release with the evidence passes at one merge and says so", async () => {
+      const stub = stubApi();
+      try {
+        const real = await guard(fastRoot(SCOPE, 1), ENV, stub.api);
+        expect(real.code, real.out).toBe(0);
+        expect(real.out).toContain("soak: review-tooling fast path (1 of 1)");
+        expect(stub.calls.some((c) => c.includes("check_name=ai-review-control"))).toBe(true);
+      } finally {
+        stub.stop();
+      }
+    }, 180_000);
+
+    test.each([
+      ["a skipped review", { review: "skipped" }],
+      ["an override label", { labels: ["ai-review-override"] }],
+      ["a red control run", { control: "failure" }],
+    ])("%s: the same release needs three, and refuses on the refusal exit", async (_n, over) => {
+      const stub = stubApi(over);
+      try {
+        const real = await guard(fastRoot(SCOPE, 1), ENV, stub.api);
+        expect(real.code, real.out).toBe(1);
+        expect(real.out).toContain("soaked 1 of 3");
+      } finally {
+        stub.stop();
+      }
+    }, 180_000);
+
+    test("with no token the guard has no reader, and the in-scope release needs three; it reaches nothing", async () => {
+      const real = await guard(fastRoot(SCOPE, 1), {});
+      expect(real.code, real.out).toBe(1);
+      expect(real.out).toContain("soaked 1 of 3");
+    }, 180_000);
+
+    test("an out-of-scope path needs three though the evidence is perfect, and asks the stub nothing", async () => {
+      const stub = stubApi();
+      try {
+        const real = await guard(fastRoot({ ...SCOPE, "lib/other.ts": "export {};\n" }, 1), ENV, stub.api);
+        expect(real.code, real.out).toBe(1);
+        expect(real.out).toContain("soaked 1 of 3");
+        expect(stub.calls).toEqual([]);
+      } finally {
+        stub.stop();
+      }
+    }, 180_000);
+
+    test("the workflow reads the evidence with the job's own token and redirects nothing", () => {
+      const src = readFileSync(WORKFLOW, "utf-8");
+      const step = src.slice(src.indexOf("- name: Preflight"), src.indexOf("# The published artifact"));
+      expect(step).toContain("GITHUB_TOKEN: ${{ github.token }}");
+      expect(step).toContain("GITHUB_REPOSITORY: ${{ github.repository }}");
+      expect(src).not.toContain("--github-api");
+      const lines = src.split("\n").map((l) => l.trim());
+      expect(lines).toContain("checks: read");
+      expect(lines).toContain("pull-requests: read");
+    });
+  });
 
   // #3988: a candidate cut from a base older than main's latest workflow change
   // publishes fine and then its soak freezes at 0 (0.8.60-rc.0, #3976).
@@ -1135,12 +1282,12 @@ describe("#364 SC-832: the pipeline cannot report a release it did not make", ()
   test("every workflow that runs the suite checks out full history", () => {
     // The property, not two files: any workflow that runs the suite on a
     // depth-1 clone reads CRC-M3 IO-16 UNMEASURED (suite-flake.yml did, #3568).
-    const dir = join(ROOT, ".github", "workflows");
-    const runners = readdirSync(dir).filter((f) => f.endsWith(".yml"))
-      .filter((f) => /bun test|suite-flake-run|agent-test/.test(readFileSync(join(dir, f), "utf-8")));
+    const wfDir = join(ROOT, ".github", "workflows");
+    const runners = readdirSync(wfDir).filter((f) => f.endsWith(".yml"))
+      .filter((f) => /bun test|suite-flake-run|agent-test/.test(readFileSync(join(wfDir, f), "utf-8")));
     expect(runners, "the scan found the release workflows").toEqual(expect.arrayContaining(["release.yml", "release-rehearsal.yml", "suite-flake.yml"]));
     for (const f of runners) {
-      const src = readFileSync(join(dir, f), "utf-8");
+      const src = readFileSync(join(wfDir, f), "utf-8");
       expect(src, `${f} has a checkout step`).toMatch(/uses: actions\/checkout@/);
       expect(src, `${f} checks out a depth-1 clone`)
         .not.toMatch(/uses: actions\/checkout@[^\n]*\n(?!\s+with:\n(?:\s+#[^\n]*\n)*\s+fetch-depth: 0\b)/);

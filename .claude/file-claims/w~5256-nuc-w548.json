@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/5256-nuc-w548",
+      "paths": [
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
+        "lib/release-soak.ts",
+        "lib/release-review-evidence.ts",
+        "scripts/release-guard.ts",
+        "test/release-soak.test.ts",
+        "test/release-review-evidence.test.ts",
+        "test/release-guard.test.ts",
+        "docs/guides/RELEASING.md"
+      ],
+      "issue": 5256
+    }
+  ]
+}

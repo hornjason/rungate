@@ -93,6 +93,11 @@ jobs:
       # #3595: the suite's GITHUB_TOKEN is this job's own token, which answers
       # the repository readings (issues) the PAT used to. Read-only.
       issues: read
+      # ADR-036 amendment (#5256): the preflight reads the AI Review and control check
+      # runs and the merged pull requests' labels, to judge a review-tooling release.
+      # Read-only; a read it cannot make leaves the release a normal one.
+      checks: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
@@ -222,6 +227,8 @@ jobs:
       - name: Preflight — this release has not already been cut
         env:
           RELEASE_TAG: ${{ github.ref_name }}
+          GITHUB_TOKEN: ${{ github.token }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
         run: bun scripts/release-guard.ts --phase preflight --tag "$RELEASE_TAG"
 
       # The published artifact is the thing claim 5 is about, so it is tested
