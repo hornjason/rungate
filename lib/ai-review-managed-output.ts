@@ -41,13 +41,23 @@ export function generatedWorkflows(root: string): Generated {
   }
   if (resolution.status === "absent") return { unmeasured: "the checkout has no rungate config to generate its workflows from" };
 
-  const scratch = mkdtempSync(join(tmpdir(), "rungate-managed-output-"));
+  let scratch: string;
+  try {
+    scratch = mkdtempSync(join(tmpdir(), "rungate-managed-output-"));
+  } catch (e) {
+    return { unmeasured: `a scratch directory to generate in could not be made: ${(e as Error).message}` };
+  }
   try {
     try {
       const target = join(scratch, relative(root, resolution.path));
       mkdirSync(dirname(target), { recursive: true });
       cpSync(resolution.path, target, { recursive: true });
-      if (existsSync(join(root, "package.json"))) copyFileSync(join(root, "package.json"), join(scratch, "package.json"));
+      // Every file at the checkout's top level is an input the generators may read
+      // (package.json, .bun-version, tsconfig.json, a Makefile, a lockfile): a twin
+      // generated without one would differ and keep a finding blocking, unsaid.
+      for (const entry of readdirSync(root, { withFileTypes: true })) {
+        if (entry.isFile()) copyFileSync(join(root, entry.name), join(scratch, entry.name));
+      }
     } catch (e) {
       return { unmeasured: `the config could not be copied to generate from: ${(e as Error).message}` };
     }
@@ -62,10 +72,14 @@ export function generatedWorkflows(root: string): Generated {
     if (refused.length > 0) return { unmeasured: `the workflow generators refused: ${refused.join("; ")}` };
     const dir = join(scratch, ".github", "workflows");
     const files = new Map<string, string>();
-    if (existsSync(dir)) {
-      for (const f of readdirSync(dir).filter(n => n.endsWith(".yml")).sort()) {
-        files.set(`.github/workflows/${f}`, readFileSync(join(dir, f), "utf-8"));
+    try {
+      if (existsSync(dir)) {
+        for (const f of readdirSync(dir).filter(n => n.endsWith(".yml")).sort()) {
+          files.set(`.github/workflows/${f}`, readFileSync(join(dir, f), "utf-8"));
+        }
       }
+    } catch (e) {
+      return { unmeasured: `the generated workflows could not be read back: ${(e as Error).message}` };
     }
     if (files.size === 0) return { unmeasured: "the workflow generators wrote no workflow file" };
     return { files };

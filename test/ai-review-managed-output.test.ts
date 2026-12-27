@@ -47,12 +47,13 @@ const CI = {
 };
 
 /** A consumer scaffolded by the code under test, so its managed files are what the generator writes. */
-function consumer(): string {
+function consumer(topLevel: Record<string, string> = {}): string {
   const root = mkdtempSync(join(tmpdir(), "rungate-5253-"));
   scratch.push(root);
   mkdirSync(join(root, ".github", "workflows"), { recursive: true });
   mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
   writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "managed-output-fixture", ci: CI }, null, 2) + "\n");
+  for (const [name, body] of Object.entries(topLevel)) writeFileSync(join(root, name), body);
   createCiWorkflows(root, []);
   return root;
 }
@@ -105,6 +106,16 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     expect(text).toContain("rungate");
     expect(text).toContain("5253");
     expect(text).not.toContain("UNMEASURED");
+    expect(aiReviewScopeLine(r)).toContain("moved off blocking: 1,");
+  });
+
+  test("a consumer that declares .bun-version and tsconfig.json: its unchanged output is still compared to a twin generated WITH them", () => {
+    const root = consumer({ ".bun-version": "1.2.3\n", "tsconfig.json": "{}\n" });
+    const text = read(root);
+    expect(text, "the fixture must make the generator read .bun-version").toContain(".bun-version");
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.blockingReported).toEqual([]);
     expect(aiReviewScopeLine(r)).toContain("moved off blocking: 1,");
   });
 
