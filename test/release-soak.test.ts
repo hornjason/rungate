@@ -412,14 +412,24 @@ function fastRepo(changed: Record<string, string>, merges = 1, previousFinal = t
 }
 
 /** Evidence that says yes; each case overrides one thing. */
-function evidence(o: { review?: string | null; labels?: string[]; control?: string | null; mergeThrows?: string; controlThrows?: string } = {}): ReviewEvidence & { calls: string[] } {
+function evidence(o: {
+  review?: string | null; labels?: string[]; control?: string | null; mergeThrows?: string; controlThrows?: string;
+  unmeasured?: boolean; base?: string | null; headPaths?: string[];
+} = {}): ReviewEvidence & { calls: string[] } {
   const calls: string[] = [];
   return {
     calls,
-    async merge(sha) {
+    async merge(sha, candidate) {
       calls.push(`merge ${sha}`);
       if (o.mergeThrows) throw new Error(o.mergeThrows);
-      return { review: o.review === undefined ? "success" : o.review, labels: o.labels ?? [] };
+      return {
+        review: o.review === undefined ? "success" : o.review,
+        labels: o.labels ?? [],
+        unmeasured: o.unmeasured ?? false,
+        reviewHead: "f".repeat(40),
+        base: o.base === undefined ? candidate : o.base,
+        headPaths: o.headPaths ?? [],
+      };
     },
     async control(sha) {
       calls.push(`control ${sha}`);
@@ -583,6 +593,15 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     expect((kind as { why: string }).why).toContain("lib/ai-review-rounds.ts");
   });
 
+  test("a change to a .claude/rules file after the candidate moves the conventions the reviewer loads from base", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".claude/rules/checks-must-be-able-to-fail.md": "drop a rule\n" }, "edit a rule (#8)");
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain(".claude/rules/checks-must-be-able-to-fail.md");
+  });
+
   test("a change to REVIEW.md after the candidate moves the conventions the merges were judged under", async () => {
     const r = fastRepo(IN_SCOPE, 1);
     r.git(["checkout", "-q", "main"]);
@@ -592,15 +611,64 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     expect((kind as { why: string }).why).toContain("REVIEW.md");
   });
 
+  // #5258 part A: the three preconditions to a release publishing `ai-review-control` (#5256's ruling).
+  test.each([
+    ["a success that was UNMEASURED (no credential)", { unmeasured: true }, "UNMEASURED"],
+    ["a review run on a head that does not descend from the candidate", { base: "0".repeat(40) }, "descend"],
+    ["a review run with no merge base read", { base: null }, "descend"],
+    ["a review head carrying review tooling the candidate lacks", { headPaths: ["lib/ai-review-rounds.ts"] }, "lib/ai-review-rounds.ts"],
+  ])("%s: the merge does not count, so the release is normal", async (_n, o, text) => {
+    const r = fastRepo(IN_SCOPE, 1);
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence(o));
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain(text);
+  });
+
+  test("a review head whose only differences are out of scope still counts", async () => {
+    const r = fastRepo(IN_SCOPE, 1);
+    expect(await soakKind(r.git, "0.9.0", "main", evidence({ headPaths: ["lib/m0.ts", "docs/x.md"] }))).toEqual({ kind: "fast" });
+  });
+
+  test("a true merge commit that carries review tooling in its own diff is read, and the release is normal", async () => {
+    const r = fastRepo(IN_SCOPE, 0);
+    r.git(["checkout", "-q", "main"]);
+    r.git(["checkout", "-q", "-b", "side"]);
+    r.commit({ "lib/side.ts": "export const s = 1;\n" }, "side work");
+    r.git(["checkout", "-q", "main"]);
+    r.git([...IDENT, "merge", "-q", "--no-ff", "--no-commit", "side"]);
+    mkdirSync(join(r.dir, "lib"), { recursive: true });
+    writeFileSync(join(r.dir, "lib/ai-review-evil.ts"), "export const e = 1;\n");
+    r.git(["add", "-A"]);
+    r.git([...IDENT, "commit", "-q", "-m", "Merge pull request #7 from side"]);
+    // the plain log the earlier check reads shows nothing for this merge commit's own diff
+    const log = r.git(["log", "--no-renames", "--name-only", "--format=", "-z", "-1", "main"]).toString();
+    expect(log).not.toContain("ai-review-evil");
+    const kind = await soakKind(r.git, "0.9.0", "main", evidence());
+    expect(kind.kind).toBe("normal");
+    expect((kind as { why: string }).why).toContain("lib/ai-review-evil.ts");
+  });
+
+  test("a merge's own paths are read for each counted merge, from its first parent", async () => {
+    const r = fastRepo(IN_SCOPE, 2);
+    const ev = evidence();
+    expect(await soakKind(r.git, "0.9.0", "main", ev)).toEqual({ kind: "fast" });
+    const asked: string[][] = [];
+    const spy: Git = (args, ok) => { asked.push(args); return r.git(args, ok); };
+    await soakKind(spy, "0.9.0", "main", ev);
+    const diffs = asked.filter((a) => a[0] === "diff" && a.some((x) => x.endsWith("^1")));
+    expect(diffs.length).toBeGreaterThanOrEqual(1);
+  });
+
   test("a merge labelled override does not count toward the fast merge, though a later clean one does", async () => {
     const r = fastRepo(IN_SCOPE, 2);
     const merges = soakMergeShas(r.git, "v0.9.0-rc.1", "main");
+    const base = evidence();
     const ev: ReviewEvidence = {
-      async merge(sha) { return { review: "success", labels: sha === merges[0] ? ["ai-review-override"] : [] }; },
+      async merge(sha, c) { return { ...(await base.merge(sha, c)), labels: sha === merges[0] ? ["ai-review-override"] : [] }; },
       async control() { return "success"; },
     };
     expect(await soakKind(r.git, "0.9.0", "main", ev)).toEqual({ kind: "fast" });
-    const all: ReviewEvidence = { ...ev, async merge() { return { review: "success", labels: ["ai-review-override"] }; } };
+    const all: ReviewEvidence = { ...ev, async merge(sha, c) { return { ...(await ev.merge(sha, c)), labels: ["ai-review-override"] }; } };
     expect((await soakKind(r.git, "0.9.0", "main", all)).kind).toBe("normal");
   });
 });

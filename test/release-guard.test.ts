@@ -967,9 +967,18 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
             const sha = url.pathname.split("/")[5];
             return json([{ merge_commit_sha: sha, head: { sha: "f".repeat(40) }, labels: (over.labels ?? []).map((name) => ({ name })) }]);
           }
+          if (url.pathname.endsWith("/annotations")) return json([]);
+          if (url.pathname.includes("/compare/")) {
+            // The pull request was cut from the candidate itself: the merge base is the candidate, nothing differs.
+            const candidate = decodeURIComponent(url.pathname.split("/compare/")[1]).split("...")[0];
+            return json({ merge_base_commit: { sha: candidate }, files: [] });
+          }
           const name = url.searchParams.get("check_name");
           const conclusion = name === "ai-review-control" ? over.control ?? "success" : over.review ?? "success";
-          return json({ total_count: 1, check_runs: [{ name, status: "completed", conclusion, started_at: "2026-12-26T10:00:00Z" }] });
+          return json({
+            total_count: 1,
+            check_runs: [{ name, id: 4242, head_sha: "f".repeat(40), app: { slug: "github-actions" }, status: "completed", conclusion, started_at: "2026-12-26T10:00:00Z" }],
+          });
         },
       });
       return { api: `http://127.0.0.1:${server.port}`, calls, stop: () => server.stop(true) };
