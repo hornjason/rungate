@@ -3,7 +3,7 @@ import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, 
 import { tmpdir } from "os";
 import { dirname, isAbsolute, join, normalize, relative } from "path";
 
-import { resolveConfig } from "./config-loader";
+import { resolveConfig, RUNGATE_CONFIG_IGNORE_PATHS } from "./config-loader";
 import { managedBlockAt, managedBlocks, managedPreamble } from "./scaffold/managed-workflow";
 import { createCiWorkflows } from "./scaffold/steps";
 import type { SplitDemotionDecision } from "./scaffold/ai-review-findings";
@@ -44,12 +44,15 @@ export type ManagedOutputHead = {
 
 /** The workflow files this rungate generates from `root`'s own config, keyed by repository path, or why not. */
 export function generatedWorkflows(root: string, head?: ManagedOutputHead): Generated {
-  let resolution: ReturnType<typeof resolveConfig>;
-  try {
-    resolution = resolveConfig(root);
-  } catch (e) {
-    return { unmeasured: `the rungate config under the checkout could not be read: ${(e as Error).message}` };
-  }
+  const read = (() => {
+    try {
+      return resolveConfig(root);
+    } catch (e) {
+      return e as Error;
+    }
+  })();
+  if (read instanceof Error) return { unmeasured: `the rungate config under the checkout could not be read: ${read.message}` };
+  const resolution = read;
   if (resolution.status === "absent") return { unmeasured: "the checkout has no rungate config to generate its workflows from" };
 
   const made = (() => {
@@ -73,7 +76,7 @@ export function generatedWorkflows(root: string, head?: ManagedOutputHead): Gene
       if (head !== undefined) {
         // The base's config, with the HEAD's ci.reviewPin and no other head key: a pin bump
         // is the one config change a consumer's pull request makes that moves the generated text.
-        const file = resolution.source === "directory" ? ".claude/rungate/config.json" : ".claude/rungate.json";
+        const file = resolution.source === "directory" ? RUNGATE_CONFIG_IGNORE_PATHS[0] : RUNGATE_CONFIG_IGNORE_PATHS[1];
         const headText = head.headLinesOf(file);
         let pin: unknown;
         if (headText !== null) {
@@ -95,7 +98,10 @@ export function generatedWorkflows(root: string, head?: ManagedOutputHead): Gene
         if (pin === undefined) delete ci.reviewPin;
         else ci.reviewPin = pin;
         config.ci = ci;
-        writeFileSync(baseFile, `${JSON.stringify(config, null, 2)}\n`);
+        const staged = join(scratch, "pinned-config.json");
+        writeFileSync(staged, `${JSON.stringify(config, null, 2)}\n`);
+        cpSync(staged, baseFile);
+        rmSync(staged);
       }
     } catch (e) {
       return { unmeasured: `the config could not be copied to generate from: ${(e as Error).message}` };
