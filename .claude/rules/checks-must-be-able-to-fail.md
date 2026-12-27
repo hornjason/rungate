@@ -41,7 +41,7 @@ finds the one before it (`reference/check-failure-worked-instances.md`):
   one to regress**, so assert the property across the sites. **Before collapsing
   two parsers into one,** name an input on which they must disagree for both to
   be correct. None: collapse them. One exists: collapsing deletes a guard
-  silently (SC-2547).
+  silently.
 - **A case that goes green under the WRONG fix.** It fails today for a true
   reason and stops failing under the cheapest repair, so it certifies the
   regression it was written to block.
@@ -59,15 +59,14 @@ is byte-identical to success on the channel you watch, and for the seventh
 **predict the membership, not just the total**. In full:
 `reference/check-failure-worked-instances.md`,
 `reference/self-referential-tests-worked-instances.md`. Before you report a
-slow check, **read the `kind`**: a duration is not a mechanism (#1268).
+slow check, **read the `kind`**: a duration is not a mechanism.
 
 ## In practice
 
 Say in the commit or PR **what you broke to make the guard fail**, one line.
 **Write it as an assertion, not a comment**: a docblock saying a property is
-tested is the reason nobody tests it (#1322). A guard that has to ship red (a
-known-violations ratchet) banks progress in the commit that earns it, and says
-what the number means.
+tested is the reason nobody tests it. A guard that has to ship red banks
+progress in the commit that earns it, and says what the number means.
 
 ## For a script whose job is to exit non-zero
 
@@ -76,7 +75,6 @@ line; the test runs each negative case twice, real and a mutant copy with it set
 to `0`: the real one refuses, the mutant does not. **Asserted by the test**: the
 constant appears **exactly once**, and the script has **no relative imports** (a
 mutant that dies on module resolution reads as a refusal).
-Example (#129): `scripts/rook-review-scope.ts`, `test/rook-review-scope.test.ts`.
 
 ## For a gate check, where the guard is itself a test
 
@@ -87,5 +85,4 @@ planted state: real red, mutant green. **Asserted by the test**: the fixture is
 **executed, not described**; the check is **observed running** (`ran === 1`
 first: a `-t` matching nothing and a mutant that failed to load both report zero
 failures); the binding signature appears **exactly once**; the mutant has **no
-relative imports**. Example (#224): `suiteVerdictViolations` in `gates/workflow.test.ts`,
-`test/suite-binding-mutation.test.ts`.
+relative imports**.

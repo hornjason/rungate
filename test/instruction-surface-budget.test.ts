@@ -974,6 +974,16 @@ const LARGEST_RULES = [
   "parallel-sessions.md",
 ];
 const LARGEST_RULES_BUDGET_BYTES = 20_000;
+/** Below this the run warns (never fails): a routine one-word row edit needs room (#5122). */
+const LARGEST_RULES_SLACK_WARN_BYTES = 500;
+
+function slackReading(total: number): { slack: number; low: boolean; text: string } {
+  const slack = LARGEST_RULES_BUDGET_BYTES - total;
+  const text = slack >= 0
+    ? `${slack} bytes of slack under ${LARGEST_RULES_BUDGET_BYTES}`
+    : `${-slack} bytes OVER ${LARGEST_RULES_BUDGET_BYTES}; trim at least ${-slack} bytes`;
+  return { slack, low: slack < LARGEST_RULES_SLACK_WARN_BYTES, text };
+}
 
 /** Section names that code, tests and rules cite; a rename needs every citation changed with it. */
 const CITED_SECTIONS: Record<string, string[]> = {
@@ -995,8 +1005,20 @@ describe("#4598: the four largest rule bodies fit 20,000 bytes together", () => 
   test("together they measure at most LARGEST_RULES_BUDGET_BYTES", () => {
     const sizes = LARGEST_RULES.map(f => [f, Buffer.byteLength(body(f))] as const);
     const total = sizes.reduce((n, [, b]) => n + b, 0);
-    expect(total, `bodies are ${sizes.map(([f, b]) => `${f} ${b}`).join(", ")}; move a record to reference/ or docs/, never a rule statement`)
+    const reading = slackReading(total);
+    // The slack is in every run's message, so a pass states how much room a
+    // routine row edit has (#5122) and a fail says how many bytes to trim.
+    expect(total, `${reading.text}; bodies are ${sizes.map(([f, b]) => `${f} ${b}`).join(", ")}; move a record to reference/ or docs/, never a rule statement`)
       .toBeLessThanOrEqual(LARGEST_RULES_BUDGET_BYTES);
+    // Early signal only: this never fails the run, or the cliff just moves 500 bytes earlier.
+    if (reading.low) console.warn(`WARNING: ${reading.text}; trim a record before the next edit`);
+  });
+
+  test("slackReading names the bytes left, the bytes over, and flags low slack", () => {
+    expect(slackReading(19_400)).toEqual({ slack: 600, low: false, text: "600 bytes of slack under 20000" });
+    expect(slackReading(19_999).low).toBe(true);
+    expect(slackReading(19_999).text).toBe("1 bytes of slack under 20000");
+    expect(slackReading(20_100)).toEqual({ slack: -100, low: true, text: "100 bytes OVER 20000; trim at least 100 bytes" });
   });
 
   test("the cut kept the sections other files cite, so the budget is not met by emptying them", () => {

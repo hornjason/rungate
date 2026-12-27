@@ -56,13 +56,13 @@ The constant is in the test file itself unless stated otherwise.
 | a doc gaining or losing a `path:NNN` citation | `.claude/line-citation-ratchet.json` |
 | a new direct `.claude/rungate.json` read | `.claude/config-access-ratchet.json` |
 | ticking an SC with no coverage claim | `BANKED`, `test/ticked-sc-cover.test.ts` |
-| ticking a `(behavioral)` SC | add `.claude/behavioral-ratchet/<ID>.json` (issue, date, `unmeasured: true`, reason); unticking deletes it (#3957) |
+| ticking a `(behavioral)` SC | add `.claude/behavioral-ratchet/<ID>.json` (issue, date, `unmeasured: true`, reason); unticking deletes it |
 | ticking or unticking ANY SC | `UNCLAIMED_RATCHET` **and** `CLAIMED_UNBINDABLE`, `test/sc-binding-split.test.ts` (equalities: a fall fails too) |
 | an unqualified `SC-N` in a test | `CENSUS`, `test/sc-id-namespace.test.ts` |
 | a new file the scaffold owns | `OWNED_FILES` in `lib/scaffold/owned-files.ts`; the table in `harness-managed.md` is generated from it, and a one-sided edit fails `test/scaffold-ownership.test.ts` |
 | a new hook | its `SC-` comment, `.claude/rungate/hooks.json`, `specs/HOOK-ARCHITECTURE-SPEC.md`, `.claude/settings.json` |
 
-Rarer Tier 2 rows (a `ship.js` anchor, a consumer NAME, a gate file or check test, a `test.todo`, a doc with no criteria, an MCP tool, a day stamp, a scratch dir, an opaque write site, a `test/consumer-*.ts`, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows* (#4598), *Tier 3* (#3041).
+The rarer Tier 2 rows (a `ship.js` anchor, a consumer NAME, a day stamp, a scratch dir, an undeclared writer) and Tier 3: `reference/self-referential-tests-worked-instances.md`, *Tier 2, the rarer rows*, *Tier 3*.
 
 ## What to run before you push
 
@@ -74,7 +74,7 @@ bun scripts/census-routing.ts          # the `bun test …` line for YOUR diff
 bun scripts/census-routing.ts --all    # every row, and what it routes to
 ```
 
-It reads the diff (#990); `bun scripts/agent-test.ts` reads it.
+`bun scripts/agent-test.ts` runs that line for you.
 
 | what you did | what to run |
 |---|---|
@@ -99,12 +99,10 @@ It reads the diff (#990); `bun scripts/agent-test.ts` reads it.
 | wrote the DA-owned session state (project-state.json, PROJECT-STATE.md, SUCCESS.md) | `test/closing-keywords.test.ts` `test/project-state-currency.test.ts` `test/project-state-shape.test.ts` `test/update-project-state.test.ts` `test/success-doc.test.ts` `test/distribution-standing.test.ts` `test/rule-lifecycle-spec.test.ts` `test/check-state-claims.test.ts` |
 | changed a key of the committed rungate config | every suite that reads the committed config and spells a key the diff changes — `bun scripts/census-routing.ts` names them |
 
-Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`); it enforces nothing (#1004).
-
 ## If you are writing one of these
 
 Say what to do in the failure message through **`remedyMessage` from
-`lib/check-remedy.ts`** (#813), and add a Tier 1 check's row to
+`lib/check-remedy.ts`**, and add a Tier 1 check's row to
 `test/check-remedy.test.ts`.
 
 **Cite a stable symbol, never a line number.**
