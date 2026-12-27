@@ -4074,8 +4074,13 @@ export function aiReviewRefusal(reading: AiReviewFindingsReading): string | null
     case "BLOCKED":
       return (
         `The AI review reported ${reading.blockingReported?.length ?? 0} blocking ` +
-        `finding(s). ${detail}`.trimEnd()
-      );
+        `finding(s). ${detail}` +
+        // #5253: the verdict says it when the managed-output check could not compare, so a reader of
+        // the verdict alone does not take those findings for ones the check looked at and kept.
+        ((reading.managedUnmeasuredReported?.length ?? 0) > 0
+          ? ` The managed-output check was UNMEASURED for ${reading.managedUnmeasuredReported!.length} of them, so they kept blocking (#5253).`
+          : "")
+      ).trimEnd();
     case "CONTRADICTION": {
       // THE WHOLE PAYLOAD, not `detail` (#1178). `detail` holds only the
       // findings that block, and the contradiction this issue is about —

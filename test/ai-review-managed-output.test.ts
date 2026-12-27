@@ -13,9 +13,11 @@ import {
   AI_REVIEW_VERDICT_KEY,
   readAiReviewFindings,
   aiReviewScopeLine,
+  aiReviewRefusal,
 } from "../lib/scaffold/ai-review-findings";
 import { AI_REVIEW_CHECKOUT_ROOT_VAR, AI_REVIEW_SPLIT_REPLAY_VAR } from "../lib/scaffold/ai-review-step";
 import { createCiWorkflows } from "../lib/scaffold/steps";
+import { withManagedOutput } from "../lib/ai-review-managed-output";
 
 /**
  * #5253: a blocking finding on a rungate-managed ("do not edit") consumer file,
@@ -206,15 +208,52 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     expect(r.outcome).toBe("BLOCKED");
   });
 
-  test("a head that edits the generators (lib/scaffold): demotes nothing, and does not say UNMEASURED", () => {
+  test("#3323's shape: the head bumps package.json's rungate pin and changes bun.lock and .claude/: CLEAN, and the same shape with a hand edit blocks", () => {
+    const pkg = (v: string) => JSON.stringify({ name: "consumer-fixture", version: "1.0.0", devDependencies: { rungate: v } }, null, 2) + "\n";
+    const shaped = (edit: boolean) => {
+      const root = consumer({ "package.json": pkg("0.8.73"), "bun.lock": "lock 1\n" });
+      writeFileSync(join(root, "package.json"), pkg("0.8.76"));
+      writeFileSync(join(root, "bun.lock"), "lock 2\n");
+      mkdirSync(join(root, ".claude", "commands"), { recursive: true });
+      writeFileSync(join(root, ".claude", "commands", "work-loop.md"), "changed\n");
+      createCiWorkflows(root, []);
+      const text = read(root);
+      const line = lineOf(text, "mode=vertex");
+      if (edit) write(root, text.split("\n").map((l, i) => (i === line - 1 ? `${l} # by hand` : l)).join("\n"));
+      headCommit(root);
+      return { root, line };
+    };
+    const clean = shaped(false);
+    const r = adjudicate(clean.root, finding(WORKFLOW, clean.line));
+    expect(r.outcome).toBe("CLEAN");
+    expect(r.managedOwnedReported).toHaveLength(1);
+    const edited = shaped(true);
+    expect(adjudicate(edited.root, finding(WORKFLOW, edited.line)).outcome).toBe("BLOCKED");
+  });
+
+  test("rungate's own repository (the base holds lib/scaffold/steps.ts): a regenerated workflow never demotes, and does not say UNMEASURED", () => {
     const root = consumer();
     const text = read(root);
     mkdirSync(join(root, "lib", "scaffold"), { recursive: true });
-    writeFileSync(join(root, "lib", "scaffold", "x.ts"), "export const x = 1;\n");
+    writeFileSync(join(root, "lib", "scaffold", "steps.ts"), "export const x = 1;\n");
+    git(root, "add", "-A");
+    git(root, "commit", "-q", "-m", "base2");
+    git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(join(root, "touch.txt"), "x\n");
     headCommit(root);
     const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
     expect(r.outcome).toBe("BLOCKED");
     expect(r.detail.join("\n")).not.toContain("UNMEASURED");
+  });
+
+  test("a head whose config cannot be read: blocks, and the verdict itself says UNMEASURED", () => {
+    const root = consumer();
+    const text = read(root);
+    git(root, "rm", "-q", "--cached", ".claude/rungate/config.json");
+    git(root, "commit", "-q", "-m", "head without config");
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(aiReviewRefusal(r)).toContain("managed-output check was UNMEASURED for 1");
   });
 
   test("a head that adds a top-level input (.bun-version) and regenerates to match: the twin uses the BASE's input, so it blocks", () => {
@@ -223,17 +262,6 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     createCiWorkflows(root, []);
     const text = read(root);
     expect(text, "the fixture must make the generator read .bun-version").toContain(".bun-version");
-    headCommit(root);
-    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
-    expect(r.outcome).toBe("BLOCKED");
-    expect(r.detail.join("\n")).not.toContain("UNMEASURED");
-  });
-
-  test("a head that edits lib/bun-version.ts (renders into the workflows): demotes nothing", () => {
-    const root = consumer();
-    const text = read(root);
-    mkdirSync(join(root, "lib"), { recursive: true });
-    writeFileSync(join(root, "lib", "bun-version.ts"), "export const x = 1;\n");
     headCommit(root);
     const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
     expect(r.outcome).toBe("BLOCKED");
@@ -280,6 +308,18 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     const r = adjudicate(root, finding(WORKFLOW, line));
     expect(r.outcome).toBe("BLOCKED");
     expect(r.detail.join("\n")).toContain("UNMEASURED");
+  });
+
+  test("a split reply on the thread does not drop the managed-output UNMEASURED flag", () => {
+    const gate = withManagedOutput(
+      () => ({ demote: false, splitReplied: true, reason: "split reply names it" }),
+      () => ({ demote: false, unmeasured: true, reason: "UNMEASURED: twin not read" }),
+    )!;
+    const d = gate({});
+    expect(d.unmeasured).toBe(true);
+    expect(d.splitReplied).toBe(true);
+    expect(d.reason).toContain("split reply names it");
+    expect(d.reason).toContain("UNMEASURED");
   });
 
   test("no checkout named: nothing is read, nothing demoted", () => {

@@ -16,7 +16,7 @@ import type { SplitDemotionDecision } from "./scaffold/ai-review-findings";
  * scaffold check its approvals require (a consumer pin bump, round 2, #5253).
  *
  * The decision is made on the BLOCK the cited line sits in (one job, or one
- * top-level section; `managedBlockAt`), compared byte for byte with the same
+ * top-level section; `managedBlockAt`), compared with the same
  * block of the file this rungate generates from the consumer's own config. The
  * rungate that runs is the one the consumer pinned (the review step is
  * `bunx rungate@<pin>`), so "generated" means what the pin generates. A block
@@ -81,7 +81,9 @@ export function generatedWorkflows(root: string, head: ManagedOutputHead): Gener
         const file = resolution.source === "directory" ? RUNGATE_CONFIG_IGNORE_PATHS[0] : RUNGATE_CONFIG_IGNORE_PATHS[1];
         const headText = head.headLinesOf(file);
         let pin: unknown;
-        if (headText !== null) {
+        if (headText === null) {
+          return { unmeasured: `the PR head's ${file} could not be read, so its ci.reviewPin was not read` };
+        } else {
           let parsed: unknown;
           try {
             parsed = JSON.parse(headText.join("\n"));
@@ -135,17 +137,22 @@ export function generatedWorkflows(root: string, head: ManagedOutputHead): Gener
   }
 }
 
-/** Does the PR diff touch what generates the workflows (`lib`, `config`: the scaffold and the modules it renders from, such as `lib/bun-version.ts`)? Cannot tell is UNMEASURED, never "no". */
-function generatorTouched(root: string, rev: { head: string | null; base: string | null }): { changed: boolean } | { unmeasured: string } {
-  if (rev.head === null || rev.base === null) {
-    return { unmeasured: "the PR head and base commits were not both readable, so whether the PR edits the generators was not read" };
-  }
-  const r = spawnSync("git", ["-C", root, "diff", "--name-only", rev.base, rev.head, "--", "lib", "config"], { encoding: "utf-8" });
-  if (r.status !== 0 || typeof r.stdout !== "string") {
-    return { unmeasured: "git could not diff the PR's generators (lib, config) against its base" };
-  }
-  return { changed: r.stdout.trim() !== "" };
+/**
+ * Is the checkout itself the generator? In rungate's own repository the code that writes the managed
+ * workflows is the checkout's own (`lib/scaffold/steps.ts`), so a pull request can edit what "generated"
+ * means and no twin built here is independent of it. In a consumer the generator is the pinned package,
+ * which the pull request cannot edit. Read from the BASE commit, so a head cannot hide it or fake it.
+ * Cannot tell is UNMEASURED, never "no".
+ */
+function checkoutIsGenerator(root: string, base: string | null): { generator: boolean } | { unmeasured: string } {
+  if (base === null) return { unmeasured: "the PR base commit was not readable, so whether this checkout is the generator was not read" };
+  const r = spawnSync("git", ["-C", root, "ls-tree", "--name-only", base, "--", GENERATOR_MARKER], { encoding: "utf-8" });
+  if (r.status !== 0 || typeof r.stdout !== "string") return { unmeasured: "git could not list the base commit to tell whether this checkout is the generator" };
+  return { generator: r.stdout.trim() !== "" };
 }
+
+/** A file only rungate's own repository has: the scaffold step that writes every managed workflow. */
+const GENERATOR_MARKER = "lib/scaffold/steps.ts";
 
 /** Extract the base commit's top-level files into `dest`; `null` when it worked, else why not. */
 function baseTopLevel(root: string, base: string | null, dest: string): string | null {
@@ -160,7 +167,7 @@ function baseTopLevel(root: string, base: string | null, dest: string): string |
   return out.status === 0 ? null : "the base commit's top-level files could not be extracted";
 }
 
-/** A block's lines with the blank lines that only separate it from the next one removed. */
+/** A file's lines with trailing blank lines removed: the one difference ignored in the comparison (every other line must equal the twin's, character for character). */
 function trimmed(lines: readonly string[]): string[] {
   let end = lines.length;
   while (end > 0 && lines[end - 1].trim() === "") end--;
@@ -181,7 +188,7 @@ export function managedOutputGate(
   generate: (root: string, head: ManagedOutputHead) => Generated = generatedWorkflows,
 ): ManagedOutputGate {
   let generated: Generated | null = null;
-  let generatorChanged: { changed: boolean } | { unmeasured: string } | null = null;
+  let isGenerator: { generator: boolean } | { unmeasured: string } | null = null;
   return (finding: unknown): SplitDemotionDecision | null => {
     if (typeof finding !== "object" || finding === null) return null;
     const { file, line } = finding as { file?: unknown; line?: unknown };
@@ -198,10 +205,10 @@ export function managedOutputGate(
       unmeasured: true,
       reason: `UNMEASURED: ${rel} is managed by rungate, but ${why}, so whether its cited lines are unchanged generated output was not read; the finding keeps blocking (#5253)`,
     });
-    // A pull request that edits the generators makes "what rungate generates" its own to write.
-    generatorChanged ??= generatorTouched(root, head.revisions);
-    if ("unmeasured" in generatorChanged) return unmeasured(generatorChanged.unmeasured);
-    if (generatorChanged.changed) return null;
+    // In rungate's own repository the generator is the checkout's own code: nothing is demoted there.
+    isGenerator ??= checkoutIsGenerator(root, head.revisions.base);
+    if ("unmeasured" in isGenerator) return unmeasured(isGenerator.unmeasured);
+    if (isGenerator.generator) return null;
     generated ??= generate(root, head);
     if ("unmeasured" in generated) return unmeasured(generated.unmeasured);
     const twin = generated.files.get(rel);
@@ -238,7 +245,12 @@ export function withManagedOutput(
     const s = split === null ? null : split(finding);
     if (s?.demote) return s;
     const m = managed(finding);
-    if (m !== null && (m.demote || (m.unmeasured === true && s?.splitReplied !== true))) return m;
+    if (m !== null && m.demote) return m;
+    if (m !== null && m.unmeasured === true) {
+      // A split reply keeps its own refusal reason, and the managed-output check's UNMEASURED rides on it:
+      // the flag is never dropped (#5253).
+      return s?.splitReplied === true ? { ...s, unmeasured: true, reason: `${s.reason}; ${m.reason}` } : m;
+    }
     return s ?? { demote: false, reason: "" };
   };
 }
