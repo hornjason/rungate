@@ -3752,21 +3752,20 @@ function readPayload(
           // A gate that throws decided nothing: the finding keeps blocking.
           split = { demote: false, reason: `the split gate threw: ${err instanceof Error ? err.message : String(err)}` };
         }
-        if (split.demote && split.managedOutput === true) {
-          // #5253: rungate's own generated output, which the consumer cannot edit.
-          demoted += 1;
-          managedOwned.push(item);
-          detail.push(
-            `${label} is owned by rungate: ${split.reason}. It is reported and does not block (#5253)`,
-          );
-          return;
-        }
         if (split.demote) {
           demoted += 1;
-          detail.push(
-            `${label} is held by an open issue: ${split.reason}. It is reported and does not block ` +
-              `while that issue is open, and blocks again when it closes (CRC-N4, #3891)`,
-          );
+          if (split.managedOutput === true) {
+            // #5253: rungate's own generated output, which the consumer cannot edit.
+            managedOwned.push(item);
+            detail.push(
+              `${label} is owned by rungate: ${split.reason}. It is reported and does not block (#5253)`,
+            );
+          } else {
+            detail.push(
+              `${label} is held by an open issue: ${split.reason}. It is reported and does not block ` +
+                `while that issue is open, and blocks again when it closes (CRC-N4, #3891)`,
+            );
+          }
           return;
         }
         // #4340 (CRC-N4): the gate kept the finding blocking although a split

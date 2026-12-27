@@ -24,7 +24,7 @@ import { createCiWorkflows } from "../lib/scaffold/steps";
  * file blocks as before; a file the check cannot compare blocks and says
  * UNMEASURED. The #4062 replay reads the same gate.
  *
- * The case that started it: asaCommandCenter PR #3323, AI Review round 2, a
+ * The case that started it: a consumer pin-bump PR, AI Review round 2 (#5253), a
  * `high` finding on `.github/workflows/ai-review.yml`'s `mode=vertex` line.
  */
 

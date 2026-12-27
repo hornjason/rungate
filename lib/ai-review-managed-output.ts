@@ -12,7 +12,7 @@ import type { SplitDemotionDecision } from "./scaffold/ai-review-findings";
  * "Managed by rungate — do not edit", at lines equal to what the running
  * rungate generates for that consumer, is rungate's to fix and not the pull
  * request's. The consumer cannot change those lines: a hand edit fails the
- * scaffold check its approvals require (asaCommandCenter PR #3323, round 2).
+ * scaffold check its approvals require (a consumer pin bump, round 2, #5253).
  *
  * The decision is made on the BLOCK the cited line sits in (one job, or one
  * top-level section; `managedBlockAt`), compared byte for byte with the same
