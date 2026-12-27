@@ -31,6 +31,8 @@ import {
   refreshScopedRulesStep,
   refreshAgentsMd,
   injectEnvironmentSection,
+  environmentSectionFor,
+  insertEnvironmentSection,
   generateConformityTest,
   generateAgentBriefsStep,
   generateOrAuditProjectHarness,
@@ -92,6 +94,12 @@ export interface WriteStepOptions {
    * make the safe default impossible to express.
    */
   pruneConsumers?: boolean;
+  /**
+   * The calendar day AGENTS.md is stamped with when its body changes
+   * (default `localCalendarDay()`). Injected so a test can cross a day
+   * boundary without touching the clock (#5134).
+   */
+  today?: string;
 }
 
 /**
@@ -159,7 +167,7 @@ export function runScaffoldWriteSteps(
   actions: string[],
   opts: WriteStepOptions = {},
 ): void {
-  const { force = false, commit = false, rehearsing = false, profile = DEFAULT_PROFILE, autoFix = true, pruneConsumers = false } = opts;
+  const { force = false, commit = false, rehearsing = false, profile = DEFAULT_PROFILE, autoFix = true, pruneConsumers = false, today = localCalendarDay() } = opts;
 
   // #2520: read the config once, before anything is written.
   assertScaffoldConfigReadable(projectPath);
@@ -192,7 +200,13 @@ export function runScaffoldWriteSteps(
   else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
 
   // Phase 0.5: Generate AGENTS.md
-  const agentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile);
+  const generatedAgentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile, today);
+  // The Environment section is part of the document the write decides on, not
+  // something added to the file afterwards (#5134): decided from a body without
+  // it, the next run compared unlike documents, declined the stamp carry, and
+  // moved `updated:` with nothing else different.
+  const environment = environmentSectionFor(projectPath);
+  const agentsMd = environment === null ? generatedAgentsMd : insertEnvironmentSection(generatedAgentsMd, environment);
   // Through the owned-file writer, not a bare `writeFileSync` (#568). Two
   // things were missing here and both were invisible: the Hard Constraints
   // section the spec guarantees survives regeneration, and the symlink
@@ -234,7 +248,7 @@ export function runScaffoldWriteSteps(
     const workflowDef = `---
 doc-type: spec
 testable: false
-updated: ${localCalendarDay()}
+updated: ${today}
 governs: workflow-definition
 criteria: none
 criteria-reason: a stub for the workflow's author to fill in; it states no requirements until then
