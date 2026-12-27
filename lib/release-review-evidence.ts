@@ -28,8 +28,11 @@ export const CHECK_APP_SLUG = "github-actions";
 /** A check run's annotations name this when the job found no credential: a green run that never reviewed. */
 export const UNMEASURED_MARK = "UNMEASURED";
 
-/** GitHub cuts a compare's file list at 300: a list that long may be short, so it is not read. */
-const COMPARE_FILE_CAP = 300;
+/**
+ * A compare's `files` is paged at 100 at most (a larger `per_page` is clamped to 100, not honoured), and
+ * only the first page is read: a list that fills the page may be cut short, so it is not read.
+ */
+const COMPARE_FILE_CAP = 100;
 
 /**
  * One counted merge. `review` is the conclusion of its `ai-review` run (null: none, or not
@@ -159,6 +162,7 @@ async function latestRun(fetchImpl: typeof fetch, base: string, token: string, r
 async function runWasUnmeasured(fetchImpl: typeof fetch, base: string, token: string, repo: string, runId: number): Promise<boolean> {
   const notes = await getJson(fetchImpl, base, token, `/repos/${repo}/check-runs/${runId}/annotations?per_page=${PAGE}`);
   if (!Array.isArray(notes)) throw new Error(`annotations for check run ${runId} was not a list`);
+  if (notes.length >= PAGE) throw new Error(`annotations of check run ${runId} filled a page of ${PAGE}, so a later one may be unread`);
   return (notes as Array<{ title?: unknown; message?: unknown }>).some(
     (n) => String(n.title ?? "").includes(UNMEASURED_MARK) || String(n.message ?? "").includes(UNMEASURED_MARK),
   );

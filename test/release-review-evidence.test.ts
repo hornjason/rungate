@@ -174,9 +174,10 @@ describe("githubEvidence: the reviewer's identity and verdict, not just its name
   test.each([
     ["annotations that cannot be read", { annotations: () => ({ status: 502, body: {} }) }],
     ["annotations of the wrong shape", { annotations: () => ({ body: { message: "x" } }) }],
+    ["annotations that fill the 100-item page", { annotations: () => ({ body: Array.from({ length: 100 }, () => ({ title: "note", message: "m" })) }) }],
     ["a compare that cannot be read", { compare: () => ({ status: 404, body: {} }) }],
     ["a compare with no merge base", { compare: () => ({ body: { files: [] } }) }],
-    ["a compare whose file list may be cut short at 300", { compare: () => ({ body: { merge_base_commit: { sha: CAND }, files: Array.from({ length: 300 }, (_, i) => ({ filename: `f${i}.ts` })) } }) }],
+    ["a compare whose file list fills GitHub's 100-file page and may be cut short", { compare: () => ({ body: { merge_base_commit: { sha: CAND }, files: Array.from({ length: 100 }, (_, i) => ({ filename: `f${i}.ts` })) } }) }],
     ["a run whose head_sha is not the pull request's head", { runs: () => ({ body: { total_count: 1, check_runs: [run("ai-review", "success", { head_sha: "e".repeat(40) })] } }) }],
     ["a run with no head_sha", { runs: () => ({ body: { total_count: 1, check_runs: [run("ai-review", "success", { head_sha: undefined })] } }) }],
   ])("%s throws, so the caller cannot read it as proof", async (_n, over) => {
