@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5268-nuc-w555",
+      "paths": [
+        "lib/bucket-line.ts",
+        "test/published-comments-no-fleet.test.ts"
+      ],
+      "issue": 5268
+    }
+  ]
+}
