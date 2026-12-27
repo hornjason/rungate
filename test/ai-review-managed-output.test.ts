@@ -55,7 +55,36 @@ function consumer(topLevel: Record<string, string> = {}): string {
   writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ project: "managed-output-fixture", ci: CI }, null, 2) + "\n");
   for (const [name, body] of Object.entries(topLevel)) writeFileSync(join(root, name), body);
   createCiWorkflows(root, []);
+  // The base is a commit the clone holds: the review step restores the base's config and reads the head's from git.
+  git(root, "init", "-q", "-b", "work");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "base");
+  git(root, "update-ref", "refs/remotes/origin/main", "HEAD");
   return root;
+}
+
+function git(root: string, ...args: string[]): string {
+  const r = spawnSync("git", ["-C", root, "-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid", ...args], { encoding: "utf-8" });
+  if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
+  return r.stdout;
+}
+
+const BASE_ENV = { GITHUB_BASE_REF: "main" };
+
+/** The PR head commit: everything in the tree now. The base's config is then put back, as the restore step does. */
+function headCommit(root: string): void {
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "-m", "head");
+  git(root, "checkout", "origin/main", "--", ".claude");
+}
+
+/** The head's config, regenerating the workflows from it, so the head file is what the head's own config generates. */
+function headConfig(root: string, change: (ci: Record<string, unknown>) => void): void {
+  const path = join(root, ".claude", "rungate", "config.json");
+  const config = JSON.parse(readFileSync(path, "utf-8"));
+  change(config.ci);
+  writeFileSync(path, JSON.stringify(config, null, 2) + "\n");
+  createCiWorkflows(root, []);
 }
 
 const read = (root: string, file = WORKFLOW) => readFileSync(join(root, file), "utf-8");
@@ -83,8 +112,8 @@ const payloadOf = (f: Record<string, unknown>) =>
   JSON.stringify({ [AI_REVIEW_VERDICT_KEY]: "BLOCK", [AI_REVIEW_FINDINGS_KEY]: [f] });
 
 /** The adjudicator as the generated step runs it: the gate `productionSuppression` assembles. */
-function adjudicate(root: string, f: Record<string, unknown>) {
-  const { splitDemotion, linesOf } = productionSuppression(undefined, root);
+function adjudicate(root: string, f: Record<string, unknown>, env: Record<string, string | undefined> = BASE_ENV) {
+  const { splitDemotion, linesOf } = productionSuppression(undefined, root, env);
   return readAiReviewFindings(payloadOf(f), undefined, null, linesOf, undefined, null, splitDemotion);
 }
 
@@ -146,13 +175,61 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     expect(r.outcome).toBe("BLOCKED");
   });
 
-  test("a hand edit in ANOTHER job leaves the cited job's finding demoted", () => {
+  test("a hand edit in ANOTHER job makes the whole file the consumer's: the cited job's finding blocks", () => {
     const root = consumer();
     const text = read(root);
     const line = lineOf(text, "mode=vertex");
     write(root, text + "\n  consumer-job:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo hi\n");
     const r = adjudicate(root, finding(WORKFLOW, line));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("UNMEASURED");
+  });
+
+  test("a pin bump in the head's config: the twin is generated with the head's pin, so the bumped file is CLEAN", () => {
+    const root = consumer();
+    headConfig(root, ci => { ci.reviewPin = "0.8.77"; });
+    const text = read(root);
+    expect(text).toContain("0.8.77");
+    headCommit(root);
+    // The base's config is in the tree and has no pin: without the head's pin the twin differs and blocks.
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
     expect(r.outcome).toBe("CLEAN");
+    expect(r.managedOwnedReported).toHaveLength(1);
+  });
+
+  test("a head config that changes another key, with the output edited to match: blocks (only the pin is read from the head)", () => {
+    const root = consumer();
+    headConfig(root, ci => { ci.reviewPin = "0.8.77"; ci.runner = "self-hosted-fixture"; });
+    const text = read(root);
+    headCommit(root);
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+  });
+
+  test("a head that edits the generators (lib/scaffold): demotes nothing, and does not say UNMEASURED", () => {
+    const root = consumer();
+    const text = read(root);
+    mkdirSync(join(root, "lib", "scaffold"), { recursive: true });
+    writeFileSync(join(root, "lib", "scaffold", "x.ts"), "export const x = 1;\n");
+    headCommit(root);
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("UNMEASURED");
+  });
+
+  test("no base ref (a merge-group run): blocks and says UNMEASURED", () => {
+    const root = consumer();
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(read(root), "mode=vertex")), {});
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).toContain("UNMEASURED");
+  });
+
+  test("the scope line says UNMEASURED for findings the check could not compare", () => {
+    const root = consumer();
+    const other = ".github/workflows/not-generated.yml";
+    write(root, read(root), other);
+    const r = adjudicate(root, finding(other, lineOf(read(root), "mode=vertex")));
+    expect(aiReviewScopeLine(r)).toContain("managed-output check UNMEASURED, so these findings kept blocking: 1, ");
   });
 
   test("a file with no managed banner is the consumer's own: blocks, and says nothing of UNMEASURED", () => {
@@ -195,7 +272,7 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     const run = (env: Record<string, string>) => {
       const r = spawnSync("bun", [join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"), file], {
         encoding: "utf-8",
-        env: { ...process.env, [AI_REVIEW_CHECKOUT_ROOT_VAR]: root, [AI_REVIEW_SPLIT_REPLAY_VAR]: "1", ...env },
+        env: { ...process.env, [AI_REVIEW_CHECKOUT_ROOT_VAR]: root, [AI_REVIEW_SPLIT_REPLAY_VAR]: "1", ...BASE_ENV, ...env },
       });
       return { code: r.status ?? -1, out: `${r.stdout}${r.stderr}` };
     };

@@ -1,4 +1,5 @@
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
+import { spawnSync } from "child_process";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, isAbsolute, join, normalize, relative } from "path";
 
@@ -31,8 +32,18 @@ export type ManagedOutputGate = (finding: unknown) => SplitDemotionDecision | nu
 
 type Generated = { files: Map<string, string> } | { unmeasured: string };
 
+/**
+ * What the gate reads of the pull request itself: the head commit's files and
+ * the two commits. The checkout holds the BASE's config (the restore step puts
+ * it there), so the head's one honoured key, `ci.reviewPin`, is read from here.
+ */
+export type ManagedOutputHead = {
+  headLinesOf: (file: string) => readonly string[] | null;
+  revisions: { head: string | null; base: string | null };
+};
+
 /** The workflow files this rungate generates from `root`'s own config, keyed by repository path, or why not. */
-export function generatedWorkflows(root: string): Generated {
+export function generatedWorkflows(root: string, head?: ManagedOutputHead): Generated {
   let resolution: ReturnType<typeof resolveConfig>;
   try {
     resolution = resolveConfig(root);
@@ -59,6 +70,33 @@ export function generatedWorkflows(root: string): Generated {
       // (package.json, .bun-version, tsconfig.json, a Makefile, a lockfile): a twin
       // generated without one would differ and keep a finding blocking, unsaid.
       cpSync(root, scratch, { recursive: true, filter: src => src === root || statSync(src).isFile() });
+      if (head !== undefined) {
+        // The base's config, with the HEAD's ci.reviewPin and no other head key: a pin bump
+        // is the one config change a consumer's pull request makes that moves the generated text.
+        const file = resolution.source === "directory" ? ".claude/rungate/config.json" : ".claude/rungate.json";
+        const headText = head.headLinesOf(file);
+        let pin: unknown;
+        if (headText !== null) {
+          let parsed: unknown;
+          try {
+            parsed = JSON.parse(headText.join("\n"));
+          } catch (e) {
+            return { unmeasured: `the PR head's ${file} could not be parsed to read its ci.reviewPin: ${(e as Error).message}` };
+          }
+          if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) {
+            return { unmeasured: `the PR head's ${file} is not a JSON object, so its ci.reviewPin was not read` };
+          }
+          const ci = (parsed as { ci?: unknown }).ci;
+          if (ci !== null && typeof ci === "object" && !Array.isArray(ci)) pin = (ci as { reviewPin?: unknown }).reviewPin;
+        }
+        const baseFile = join(scratch, file);
+        const config = JSON.parse(readFileSync(baseFile, "utf-8")) as { ci?: Record<string, unknown> };
+        const ci = config.ci !== null && typeof config.ci === "object" && !Array.isArray(config.ci) ? { ...config.ci } : {};
+        if (pin === undefined) delete ci.reviewPin;
+        else ci.reviewPin = pin;
+        config.ci = ci;
+        writeFileSync(baseFile, `${JSON.stringify(config, null, 2)}\n`);
+      }
     } catch (e) {
       return { unmeasured: `the config could not be copied to generate from: ${(e as Error).message}` };
     }
@@ -89,6 +127,18 @@ export function generatedWorkflows(root: string): Generated {
   }
 }
 
+/** Does the PR diff touch the generators (`lib/scaffold`)? Cannot tell is UNMEASURED, never "no". */
+function generatorTouched(root: string, rev: { head: string | null; base: string | null }): { changed: boolean } | { unmeasured: string } {
+  if (rev.head === null || rev.base === null) {
+    return { unmeasured: "the PR head and base commits were not both readable, so whether the PR edits the generators was not read" };
+  }
+  const r = spawnSync("git", ["-C", root, "diff", "--name-only", rev.base, rev.head, "--", "lib/scaffold"], { encoding: "utf-8" });
+  if (r.status !== 0 || typeof r.stdout !== "string") {
+    return { unmeasured: "git could not diff the PR's generators (lib/scaffold) against its base" };
+  }
+  return { changed: r.stdout.trim() !== "" };
+}
+
 /** A block's lines with the blank lines that only separate it from the next one removed. */
 function trimmed(lines: readonly string[]): string[] {
   let end = lines.length;
@@ -106,9 +156,11 @@ function trimmed(lines: readonly string[]): string[] {
 export function managedOutputGate(
   root: string,
   linesOf: (file: string) => readonly string[] | null,
-  generate: (root: string) => Generated = generatedWorkflows,
+  head: ManagedOutputHead,
+  generate: (root: string, head: ManagedOutputHead) => Generated = generatedWorkflows,
 ): ManagedOutputGate {
   let generated: Generated | null = null;
+  let generatorChanged: { changed: boolean } | { unmeasured: string } | null = null;
   return (finding: unknown): SplitDemotionDecision | null => {
     if (typeof finding !== "object" || finding === null) return null;
     const { file, line } = finding as { file?: unknown; line?: unknown };
@@ -125,17 +177,20 @@ export function managedOutputGate(
       unmeasured: true,
       reason: `UNMEASURED: ${rel} is managed by rungate, but ${why}, so whether its cited lines are unchanged generated output was not read; the finding keeps blocking (#5253)`,
     });
-    generated ??= generate(root);
+    // A pull request that edits the generators makes "what rungate generates" its own to write.
+    generatorChanged ??= generatorTouched(root, head.revisions);
+    if ("unmeasured" in generatorChanged) return unmeasured(generatorChanged.unmeasured);
+    if (generatorChanged.changed) return null;
+    generated ??= generate(root, head);
     if ("unmeasured" in generated) return unmeasured(generated.unmeasured);
     const twin = generated.files.get(rel);
     if (twin === undefined) return unmeasured(`this rungate generates no ${rel}`);
+    // The WHOLE file is compared, not the cited block: a hand edit anywhere makes the
+    // file the consumer's, and the scaffold check it fails is theirs to clear.
     const mine = managedBlockAt(text, line);
-    const theirs = managedBlocks(twin);
-    if (mine === null || theirs === null) return unmeasured("the file could not be split into the blocks it is compared by");
-    const same = theirs.find(b => b.id === mine.id);
-    if (same === undefined) return null;
-    const a = trimmed(mine.lines);
-    const b = trimmed(same.lines);
+    if (mine === null) return unmeasured("the file could not be split into the blocks it is named by");
+    const a = trimmed(lines);
+    const b = trimmed(twin.split("\n"));
     if (a.length !== b.length || a.some((l, i) => l !== b[i])) return null;
     return {
       demote: true,

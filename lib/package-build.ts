@@ -236,7 +236,7 @@ export function buildPackage(
 
   // Read the output back: what is on disk is what ships, not what was meant to be copied.
   const onDisk = new Set(listFiles(outDir).filter(f => f !== "package.json" && f !== `bin/${pkg}.ts`));
-  const violations = packageShipViolations(root, table, pkg, onDisk);
+  const violations = packageShipViolations(root, table, pkg, new Set([...onDisk, "package.json"]));
   if (violations.length > 0) throw new Error(`package-build: ${pkg} does not hold:\n${violations.join("\n")}`);
 
   return { outDir, name: manifest.name as string, version: manifest.version as string, commands, files: [...onDisk].sort() };

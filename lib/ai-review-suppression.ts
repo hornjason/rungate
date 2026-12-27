@@ -660,7 +660,7 @@ export function productionSuppression(
   // No checkout is no comparison (null), as for every reader above.
   const splitDemotion = withManagedOutput(
     threadSplit,
-    root === null ? null : managedOutputGate(root, reader.linesOf),
+    root === null ? null : managedOutputGate(root, reader.linesOf, baseReader),
   );
   return {
     gate,

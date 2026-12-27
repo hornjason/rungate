@@ -71,7 +71,7 @@ describe("the review package is built from the table", () => {
     expect(expected.length).toBeGreaterThan(2);
     for (const f of expected) expect(existsSync(join(OUT, f))).toBe(true);
     const onDisk = [...new Bun.Glob("**/*").scanSync({ cwd: OUT, dot: true })].sort();
-    expect(onDisk).toEqual([...expected, "bin/review.ts", "package.json"].sort());
+    expect(onDisk).toEqual([...new Set([...expected, "bin/review.ts", "package.json"])].sort());
     // Another package's script is not in it: the table, not a copy of the repo, decides.
     expect(existsSync(join(OUT, "scripts/board-mirror.ts"))).toBe(false);
     expect(existsSync(join(OUT, "scripts/claim-files.ts"))).toBe(false);
