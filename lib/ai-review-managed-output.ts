@@ -1,4 +1,4 @@
-import { copyFileSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, isAbsolute, join, normalize, relative } from "path";
 
@@ -41,12 +41,15 @@ export function generatedWorkflows(root: string): Generated {
   }
   if (resolution.status === "absent") return { unmeasured: "the checkout has no rungate config to generate its workflows from" };
 
-  let scratch: string;
-  try {
-    scratch = mkdtempSync(join(tmpdir(), "rungate-managed-output-"));
-  } catch (e) {
-    return { unmeasured: `a scratch directory to generate in could not be made: ${(e as Error).message}` };
-  }
+  const made = (() => {
+    try {
+      return mkdtempSync(join(tmpdir(), "rungate-managed-output-"));
+    } catch (e) {
+      return e as Error;
+    }
+  })();
+  if (made instanceof Error) return { unmeasured: `a scratch directory to generate in could not be made: ${made.message}` };
+  const scratch: string = made;
   try {
     try {
       const target = join(scratch, relative(root, resolution.path));
@@ -55,9 +58,7 @@ export function generatedWorkflows(root: string): Generated {
       // Every file at the checkout's top level is an input the generators may read
       // (package.json, .bun-version, tsconfig.json, a Makefile, a lockfile): a twin
       // generated without one would differ and keep a finding blocking, unsaid.
-      for (const entry of readdirSync(root, { withFileTypes: true })) {
-        if (entry.isFile()) copyFileSync(join(root, entry.name), join(scratch, entry.name));
-      }
+      cpSync(root, scratch, { recursive: true, filter: src => src === root || statSync(src).isFile() });
     } catch (e) {
       return { unmeasured: `the config could not be copied to generate from: ${(e as Error).message}` };
     }
