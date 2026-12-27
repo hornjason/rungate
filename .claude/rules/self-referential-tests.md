@@ -26,7 +26,7 @@ updated: 2026-10-21
 
 ## The shape
 
-Some tests assert a property of **this repository** (a census, a count) and go red when your change is
+Some tests assert a property of **this repository** and go red when your change is
 correct, in a file you never opened. Read this before you add a file, doc or
 anchor, or rename anything.
 
