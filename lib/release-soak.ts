@@ -378,7 +378,12 @@ export async function soakKind(
     if (moved.length > 0) return normal(`review tooling changed after the candidate: ${moved[0]}`);
     const merges = soakMergeShas(git, candidateTag, mainRef);
     const sha = git(["rev-parse", `${candidateTag}^{commit}`]).toString("utf-8").trim();
-    why = await fastPathEvidence(evidence, merges, sha, SOAK_MERGES_FAST);
+    why = await fastPathEvidence(evidence, merges, sha, SOAK_MERGES_FAST, {
+      isTooling: (p) => isReviewToolingPath(p) || REVIEW_CONVENTION_FILES.test(p),
+      // A merge commit's own diff against its first parent, which the plain log above does not show.
+      mergePaths: (mergeSha) =>
+        git(["diff", "--no-renames", "--name-only", "-z", `${mergeSha}^1`, mergeSha]).toString("utf-8").split("\0").filter((p) => p !== ""),
+    });
   } catch (e) {
     why = `merges unreadable: ${(e as Error).message}`;
   }

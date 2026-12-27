@@ -626,7 +626,6 @@ describe("soakKind: the review-tooling fast path (ADR-036 amendment, #5256)", ()
     r.git(["checkout", "-q", "-b", "side"]);
     r.commit({ "lib/side.ts": "export const s = 1;\n" }, "side work");
     r.git(["checkout", "-q", "main"]);
-    r.commit({ "lib/main.ts": "export const m = 1;\n" }, "main work");
     r.git(["merge", "-q", "--no-ff", "--no-commit", "side"]);
     mkdirSync(join(r.dir, "lib"), { recursive: true });
     writeFileSync(join(r.dir, "lib/ai-review-evil.ts"), "export const e = 1;\n");
