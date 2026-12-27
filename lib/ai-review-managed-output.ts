@@ -43,7 +43,7 @@ export type ManagedOutputHead = {
 };
 
 /** The workflow files this rungate generates from `root`'s own config, keyed by repository path, or why not. */
-export function generatedWorkflows(root: string, head?: ManagedOutputHead): Generated {
+export function generatedWorkflows(root: string, head: ManagedOutputHead): Generated {
   const read = (() => {
     try {
       return resolveConfig(root);
@@ -69,10 +69,12 @@ export function generatedWorkflows(root: string, head?: ManagedOutputHead): Gene
       const target = join(scratch, relative(root, resolution.path));
       mkdirSync(dirname(target), { recursive: true });
       cpSync(resolution.path, target, { recursive: true });
-      // Every file at the checkout's top level is an input the generators may read
-      // (package.json, .bun-version, tsconfig.json, a Makefile, a lockfile): a twin
-      // generated without one would differ and keep a finding blocking, unsaid.
-      cpSync(root, scratch, { recursive: true, filter: src => src === root || statSync(src).isFile() });
+      // Every file at the BASE's top level is an input the generators may read (package.json,
+      // .bun-version, tsconfig.json, a Makefile, a lockfile): a twin generated without one would
+      // differ and keep a finding blocking, unsaid. They come from the base commit, never the
+      // checkout, whose top level is the PR head's: a head-side input must not make its own twin.
+      const inputs = baseTopLevel(root, head.revisions.base, scratch);
+      if (inputs !== null) return { unmeasured: inputs };
       if (head !== undefined) {
         // The base's config, with the HEAD's ci.reviewPin and no other head key: a pin bump
         // is the one config change a consumer's pull request makes that moves the generated text.
@@ -133,16 +135,29 @@ export function generatedWorkflows(root: string, head?: ManagedOutputHead): Gene
   }
 }
 
-/** Does the PR diff touch the generators (`lib/scaffold`)? Cannot tell is UNMEASURED, never "no". */
+/** Does the PR diff touch what generates the workflows (`lib`, `config`: the scaffold and the modules it renders from, such as `lib/bun-version.ts`)? Cannot tell is UNMEASURED, never "no". */
 function generatorTouched(root: string, rev: { head: string | null; base: string | null }): { changed: boolean } | { unmeasured: string } {
   if (rev.head === null || rev.base === null) {
     return { unmeasured: "the PR head and base commits were not both readable, so whether the PR edits the generators was not read" };
   }
-  const r = spawnSync("git", ["-C", root, "diff", "--name-only", rev.base, rev.head, "--", "lib/scaffold"], { encoding: "utf-8" });
+  const r = spawnSync("git", ["-C", root, "diff", "--name-only", rev.base, rev.head, "--", "lib", "config"], { encoding: "utf-8" });
   if (r.status !== 0 || typeof r.stdout !== "string") {
-    return { unmeasured: "git could not diff the PR's generators (lib/scaffold) against its base" };
+    return { unmeasured: "git could not diff the PR's generators (lib, config) against its base" };
   }
   return { changed: r.stdout.trim() !== "" };
+}
+
+/** Extract the base commit's top-level files into `dest`; `null` when it worked, else why not. */
+function baseTopLevel(root: string, base: string | null, dest: string): string | null {
+  if (base === null) return "the PR base commit was not readable, so its top-level inputs were not read";
+  const tree = spawnSync("git", ["-C", root, "ls-tree", "-z", base], { encoding: "utf-8" });
+  if (tree.status !== 0 || typeof tree.stdout !== "string") return "git could not list the base commit's top level";
+  const names = tree.stdout.split("\0").filter(e => e.startsWith("100")).map(e => e.slice(e.indexOf("\t") + 1));
+  if (names.length === 0) return null;
+  const tar = spawnSync("git", ["-C", root, "archive", "--format=tar", base, "--", ...names], { maxBuffer: 256 * 1024 * 1024 });
+  if (tar.status !== 0) return "git could not archive the base commit's top-level files";
+  const out = spawnSync("tar", ["-x", "-C", dest], { input: tar.stdout });
+  return out.status === 0 ? null : "the base commit's top-level files could not be extracted";
 }
 
 /** A block's lines with the blank lines that only separate it from the next one removed. */

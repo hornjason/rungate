@@ -217,6 +217,29 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
     expect(r.detail.join("\n")).not.toContain("UNMEASURED");
   });
 
+  test("a head that adds a top-level input (.bun-version) and regenerates to match: the twin uses the BASE's input, so it blocks", () => {
+    const root = consumer();
+    writeFileSync(join(root, ".bun-version"), "1.2.4\n");
+    createCiWorkflows(root, []);
+    const text = read(root);
+    expect(text, "the fixture must make the generator read .bun-version").toContain(".bun-version");
+    headCommit(root);
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("UNMEASURED");
+  });
+
+  test("a head that edits lib/bun-version.ts (renders into the workflows): demotes nothing", () => {
+    const root = consumer();
+    const text = read(root);
+    mkdirSync(join(root, "lib"), { recursive: true });
+    writeFileSync(join(root, "lib", "bun-version.ts"), "export const x = 1;\n");
+    headCommit(root);
+    const r = adjudicate(root, finding(WORKFLOW, lineOf(text, "mode=vertex")));
+    expect(r.outcome).toBe("BLOCKED");
+    expect(r.detail.join("\n")).not.toContain("UNMEASURED");
+  });
+
   test("no base ref (a merge-group run): blocks and says UNMEASURED", () => {
     const root = consumer();
     const r = adjudicate(root, finding(WORKFLOW, lineOf(read(root), "mode=vertex")), {});
