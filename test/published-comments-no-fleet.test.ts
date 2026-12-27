@@ -142,23 +142,23 @@ describe("#5268 every published file names no fleet-specific string (the board's
 
   test("no shipped file holds a hit, bar the four #5153 kept in lib/follow-up-reading.ts", () => {
     const unexpected: string[] = [];
-    let allowedSeen = 0;
     for (const file of shippedFiles(ROOT)) {
       // a listed file that cannot be read throws here: never skipped
-      const hits = m2Hits(readFileSync(join(ROOT, file), "utf8"));
-      if (file === ALLOWED_FILE) {
-        allowedSeen = hits.length;
+      const text = readFileSync(join(ROOT, file), "utf8");
+      const hits = m2Hits(text);
+      const label = (h: (typeof hits)[number]): string => `${file}:${h.n} holds "${h.matched}" (${h.pattern})`;
+      if (file !== ALLOWED_FILE) {
+        unexpected.push(...hits.map(label));
         continue;
       }
-      for (const h of hits) unexpected.push(`${file}:${h.n} holds "${h.matched}" (${h.pattern})`);
+      // the allowance: exactly 4 lines, each on a `Kept (#5153)` comment line or the line right after one
+      const lines = text.split("\n");
+      const kept = (n: number): boolean => /Kept \(#5153\)/.test(lines[n - 1] ?? "") || /Kept \(#5153\)/.test(lines[n - 2] ?? "");
+      unexpected.push(...hits.filter(h => !kept(h.n)).map(h => `${label(h)}, not under a Kept (#5153) comment`));
+      if (hits.length !== ALLOWED_COUNT) {
+        unexpected.push(`${file} holds ${hits.length} hit lines, the allowance is ${ALLOWED_COUNT}: ${hits.map(h => h.n).join(", ")}`);
+      }
     }
     expect(unexpected).toEqual([]);
-    // exactly 4: a fifth line there fails, and so does a Kept line that went away (lower the count with it)
-    expect(allowedSeen).toBe(ALLOWED_COUNT);
-  });
-
-  test("the allowance cites #5153 in the file it covers", () => {
-    const text = readFileSync(join(ROOT, ALLOWED_FILE), "utf8");
-    expect(text.match(/Kept \(#5153\)/g)?.length ?? 0).toBeGreaterThan(0);
   });
 });
