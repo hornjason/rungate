@@ -17,9 +17,9 @@ updated: 2026-10-22
 
 Before you trust a check, prove it fails. Break the thing it guards, in a
 scratch edit you throw away, and watch it go red. If it stays green you have a
-line in a report, not a check. This holds for a test, a gate, a lint rule, a
-ratchet, a CI step: the most common defect in this tooling
-(`reference/check-failure-worked-instances.md`, *Why*).
+line in a report, not a check. This holds for a test, gate, lint rule,
+ratchet or CI step: the most common defect in this tooling
+(`reference/check-failure-worked-instances.md`).
 
 ## What makes this hard to notice
 
@@ -56,7 +56,7 @@ finds the one before it (`reference/check-failure-worked-instances.md`):
 
 **A mutation battery is the only instrument that finds the fourth**, the sixth
 is byte-identical to success on the channel you watch, and for the seventh
-**predict the membership, not just the total**. In full: `reference/check-failure-worked-instances.md`.
+**predict the membership, not just the total**. `reference/check-failure-worked-instances.md`.
 Before you report a slow check, **read the `kind`**: a duration is not a mechanism.
 
 ## In practice

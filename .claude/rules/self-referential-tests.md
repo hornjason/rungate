@@ -98,6 +98,8 @@ bun scripts/census-routing.ts --all    # every row, and what it routes to
 | wrote the DA-owned session state (project-state.json, PROJECT-STATE.md, SUCCESS.md) | `test/closing-keywords.test.ts` `test/project-state-currency.test.ts` `test/project-state-shape.test.ts` `test/update-project-state.test.ts` `test/success-doc.test.ts` `test/distribution-standing.test.ts` `test/rule-lifecycle-spec.test.ts` `test/check-state-claims.test.ts` |
 | changed a key of the committed rungate config | every suite that reads the committed config and spells a key the diff changes — `bun scripts/census-routing.ts` names them |
 
+Rendered from `CENSUS_TRIGGERS` (`scripts/census-routing.ts`); it enforces nothing.
+
 ## If you are writing one of these
 
 Say what to do in the failure message through **`remedyMessage` from

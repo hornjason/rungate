@@ -26,8 +26,8 @@ gh issue edit <N> --add-assignee @me # then start
 ```
 
 The tracker is the only place every session can see: a claim anywhere else is
-not a claim. **A claim is its own file, `.claude/file-claims/<branch>.json`**
-(#3654); `--prune` removes merged ones. Conflict on the old
+not a claim. **A claim is its own file, `.claude/file-claims/<branch>.json`**;
+`--prune` removes merged ones. Conflict on the old
 `specs/file-claims.json`: `git rm` it, `--claim` again. **Filing:** `gh issue
 create` without `--repo`, from a session launched in the project root: a `--repo`
 filing gets no queue raise.
@@ -68,7 +68,7 @@ bun scripts/verify-merge-ref.ts --pr <N> --after-merge   # not optional
 
 A conflicted (`DIRTY`) PR runs no checks: rebase before waiting. **The second
 run is the one that matters**: no read before arming sees a push that arrives
-after it (`PUSHED_AFTER_MERGE`, #1847). To ask whether merged work is really
+after it (`PUSHED_AFTER_MERGE`). To ask whether merged work is really
 there, ask about **content**, not ancestry: `bun scripts/verify-merge-content.ts
 --project . --head <pr-head-sha> --merged <merge-commit-sha> --base <base-sha>`
 refuses on a blob mismatch; waive one per path with `--accept <path> --reason
