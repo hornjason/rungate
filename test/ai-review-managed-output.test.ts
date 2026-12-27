@@ -211,8 +211,8 @@ describe("#5253: a finding on unchanged rungate-managed output does not block", 
   test("#3323's shape: the head bumps package.json's rungate pin and changes bun.lock and .claude/: CLEAN, and the same shape with a hand edit blocks", () => {
     const pkg = (v: string) => JSON.stringify({ name: "consumer-fixture", version: "1.0.0", devDependencies: { rungate: v } }, null, 2) + "\n";
     const shaped = (edit: boolean) => {
-      const root = consumer({ "package.json": pkg("0.8.73"), "bun.lock": "lock 1\n" });
-      writeFileSync(join(root, "package.json"), pkg("0.8.76"));
+      const root = consumer({ "package.json": pkg("0.7.11"), "bun.lock": "lock 1\n" });
+      writeFileSync(join(root, "package.json"), pkg("0.7.12"));
       writeFileSync(join(root, "bun.lock"), "lock 2\n");
       mkdirSync(join(root, ".claude", "commands"), { recursive: true });
       writeFileSync(join(root, ".claude", "commands", "work-loop.md"), "changed\n");
