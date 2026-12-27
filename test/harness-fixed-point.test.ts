@@ -45,6 +45,7 @@ import { mockProjectScan } from "../lib/generators/types";
 import { readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
 import { sourceFiles } from "../lib/route-scan";
 import { runScaffoldWriteSteps } from "../lib/scaffold/write-steps";
+import { injectEnvironmentSection } from "../lib/scaffold/steps";
 
 const ROOT = join(import.meta.dir, "..");
 
@@ -695,13 +696,22 @@ describe("#5134: a consumer's AGENTS.md is byte-identical on a later day when it
     expect(agents(root)).toBe(after);
   });
 
-  test("#5134: a config created after AGENTS.md still gets its section on the first run", () => {
+  test("#5134: Phase 1.5's inject step still gives an AGENTS.md with no section its section, once", () => {
+    // The first-run shape: AGENTS.md was written before the config existed (the
+    // full profile's harness step creates it at Phase 1.5). The step is called
+    // directly, because the minimal profile never creates a config.
     const root = consumer({ start: "bun dev" });
-    rmSync(join(root, DIR_CONFIG));
     scaffold(root, "2026-12-21");
+    writeFileSync(join(root, "AGENTS.md"), agents(root).replace(/^## Environment\n[\s\S]*?(?=^## Workflow)/m, ""));
     expect(agents(root)).not.toContain("## Environment");
-    writeConfig(root, { start: "bun dev" });
-    scaffold(root, "2026-12-21");
+    const actions: string[] = [];
+    injectEnvironmentSection(root, actions);
+    expect(actions).toEqual(["UPDATED: AGENTS.md environment section from rungate.json"]);
+    expect(agents(root).match(/^## Environment$/gm)?.length).toBe(1);
+    expect(agents(root)).toContain("- Start: `bun dev`");
+    const again: string[] = [];
+    injectEnvironmentSection(root, again);
+    expect(again, "a second call must not add a second section").toEqual([]);
     expect(agents(root).match(/^## Environment$/gm)?.length).toBe(1);
   });
 });
