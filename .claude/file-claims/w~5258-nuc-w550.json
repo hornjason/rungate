@@ -1,0 +1,20 @@
+{
+  "claims": [
+    {
+      "owner": "w/5258-nuc-w550",
+      "paths": [
+        ".github/workflows/release.yml",
+        ".github/workflows/release-control.yml",
+        "evals/ai-review-control/run.ts",
+        "docs/guides/RELEASING.md",
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
+        "test/release-control-check.test.ts",
+        "lib/release-soak.ts",
+        "lib/release-review-evidence.ts",
+        "test/release-soak.test.ts",
+        "test/release-review-evidence.test.ts"
+      ],
+      "issue": 5258
+    }
+  ]
+}
