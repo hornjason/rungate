@@ -14,18 +14,18 @@ status: active
 updated: 2026-11-15
 ---
 
-Managed by rungate: **do not edit directly.** The Strategy column says what "managed" means per file (#208).
+Managed by rungate: **do not edit directly.** The Strategy column says what "managed" means per file.
 
 | File | Strategy | How to customize | What NOT to do |
 |------|----------|-----------------|----------------|
 | `AGENTS.md` | section-preserving | Put project rules under `## Hard Constraints`; the rest is generated | Don't edit generated sections |
 | `.github/workflows/ci.yml` | job-preserving | Set `ci` in `.claude/rungate/config.json`; add jobs beside `test` | Don't edit `test` |
 | `.github/workflows/gates.yml` | job-preserving | Set `.claude/rungate/config.json`; add jobs beside `gates` | Don't edit `gates` |
-| `.github/workflows/ai-review.yml` | job-preserving | Set `ci.vertex`, `ci.reviewRunner`; add jobs beside `ai-review` | Don't edit `ai-review` or `on.pull_request` types (#2292) |
+| `.github/workflows/ai-review.yml` | job-preserving | Set `ci.vertex`, `ci.reviewRunner`; add jobs beside `ai-review` | Don't edit `ai-review` or `on.pull_request` types |
 | `.github/workflows/ai-review-unmeasured.yml` | job-preserving | Set `ci.boardRunner`; add jobs beside `record-unmeasured` | Don't edit `record-unmeasured`; no `merge_group` |
 | `.github/workflows/ai-review-answered.yml` | job-preserving | Set `ci.boardRunner`; add jobs beside `set-status` | Don't edit `set-status` or add `merge_group` |
 | `.github/workflows/adr-accepted.yml` | job-preserving | Set `board.engineSpec`, `board.milestonePrefix`; add jobs beside `place-the-plan` | Don't edit `place-the-plan` |
-| `.github/workflows/closing-references.yml` | job-preserving | `RUNGATE_REQUIRE_CLOSING_REF=true` refuses; add jobs beside `closing-references` | Don't edit `closing-references` or `on.pull_request` types (#2292) |
+| `.github/workflows/closing-references.yml` | job-preserving | `RUNGATE_REQUIRE_CLOSING_REF=true` refuses; add jobs beside `closing-references` | Don't edit `closing-references` or `on.pull_request` types |
 | `.github/workflows/board-ready.yml` | job-preserving | Set `board.id`, `RUNGATE_PROJECT_TOKEN`; jobs beside `gate`, `move-freed-issues-to-ready` | Don't edit `gate`, `move-freed-issues-to-ready` |
 | `.github/workflows/board-intake.yml` | job-preserving | Set `board.id`, secret `RUNGATE_PROJECT_TOKEN`; add jobs beside `add-to-board` | Don't edit `add-to-board` |
 | `.github/workflows/intake.yml` | job-preserving | Add jobs beside `fix-commit-intake`, `dependency-read`, `dependency-file` | Don't edit `fix-commit-intake`, `dependency-read`, `dependency-file`, give the reader `issues: write` or drop `fetch-depth: 0` |
@@ -43,12 +43,12 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `.claude/commands/work-loop.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `.github/ISSUE_TEMPLATE/card.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `docs/adr/TEMPLATE.md` | regenerate | Copy to docs/adr/ADR-<n>-<slug>.md | Don't edit the template |
-| `.claude/rules/*.md` | provenance | Edit under `## Project-owned` (#1553) | Don't edit outside it (refused) |
+| `.claude/rules/*.md` | provenance | Edit under `## Project-owned` | Don't edit outside it (refused) |
 | `.claude/scaffold-profile.json` | regenerate | `scaffold --profile` | Don't edit |
 | `test/scaffold-conformity.test.ts` | regenerate | Runs automatically | Don't edit |
 | `CODE-MAP.md` | regenerate | Auto-generated from code scan | Don't edit |
-| `project-state.json` | create-only | DA-owned (#296) — seeded once, then yours | A worktree agent must never write it |
+| `project-state.json` | create-only | DA-owned — seeded once, then yours | A worktree agent must never write it |
 | `PROJECT-STATE.md` | create-only | DA-owned (#296); derivation: `.claude/rules/key-files.md` | Don't edit directly |
-| `SUCCESS.md` | create-only | Seeded (#485); `bunx rungate create-success` re-seeds | Replace the seed (SUCCESS-1) |
+| `SUCCESS.md` | create-only | Seeded; `bunx rungate create-success` re-seeds | Replace the seed (SUCCESS-1) |
 
 More: `reference/harness-managed-worked-instances.md`.

@@ -2839,8 +2839,8 @@ describe("AC-L15 (#1405): the window count is written, and unknown is not zero",
   // Its comment read "measured: the drift mutant below is red here and
   // nowhere else" and there was no mutant below it — the sentence answered,
   // in the right file, the question that would otherwise have prompted
-  // somebody to write one. That is `checks-must-be-able-to-fail.md`'s #1322
-  // shape, and SUCCESS.md's "what is not success" list names the weaker
+  // somebody to write one. That is `checks-must-be-able-to-fail.md`'s
+  // "docblock says tested, nobody tests it" shape, and SUCCESS.md's "what is not success" list names the weaker
   // version of it directly ("a guard with a passing mutant test").
   //
   // Writing it falsified the claim it was supposed to support. The obvious

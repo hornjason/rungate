@@ -154,7 +154,7 @@ export const OWNED_FILES: OwnedFile[] = [
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
     customize: "Set `ci.vertex`, `ci.reviewRunner`; add jobs beside `ai-review`",
-    avoid: "Don't edit `ai-review` or `on.pull_request` types (#2292)",
+    avoid: "Don't edit `ai-review` or `on.pull_request` types",
   },
   {
     // #1488. The `workflow_run: completed` half of the AI review: it runs
@@ -198,7 +198,7 @@ export const OWNED_FILES: OwnedFile[] = [
     strategy: "job-preserving",
     servedBy: "writeManagedFile (lib/scaffold/steps.ts) via mergeManagedWorkflow — the harness owns named jobs, not the file",
     customize: "`RUNGATE_REQUIRE_CLOSING_REF=true` refuses; add jobs beside `closing-references`",
-    avoid: "Don't edit `closing-references` or `on.pull_request` types (#2292)",
+    avoid: "Don't edit `closing-references` or `on.pull_request` types",
   },
   {
     // #2047, ADR-014 row 4. Hand-written and caller-owned while it ran this
@@ -373,7 +373,7 @@ export const OWNED_FILES: OwnedFile[] = [
     path: ".claude/rules/*.md",
     strategy: "provenance",
     servedBy: "decideRuleWrite (lib/rule-provenance.ts) — a frontmatter `generated-sha:` key, because a markdown file has no line comments",
-    customize: "Edit under `## Project-owned` (#1553)",
+    customize: "Edit under `## Project-owned`",
     avoid: "Don't edit outside it (refused)",
   },
   {
@@ -399,7 +399,7 @@ export const OWNED_FILES: OwnedFile[] = [
   {
     path: "project-state.json",
     strategy: "create-only",
-    customize: "DA-owned (#296) — seeded once, then yours",
+    customize: "DA-owned — seeded once, then yours",
     avoid: "A worktree agent must never write it",
   },
   {
@@ -414,7 +414,7 @@ export const OWNED_FILES: OwnedFile[] = [
   {
     path: "SUCCESS.md",
     strategy: "create-only",
-    customize: "Seeded (#485); `bunx rungate create-success` re-seeds",
+    customize: "Seeded; `bunx rungate create-success` re-seeds",
     avoid: "Replace the seed (SUCCESS-1)",
   },
 ];
