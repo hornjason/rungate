@@ -139,3 +139,15 @@ describe("#5269 the close guard reads the salt the gates sign with", () => {
     expect(HOOK.includes("'.gate-salt'")).toBe(false);
   });
 });
+
+describe("#5269 an installed package with no work-store variable set", () => {
+  test("HOME and RUNGATE_WORK_DIR both unset: the salt path is absolute, never cwd-relative", () => {
+    const pkg = join(SANDBOX, "nohome", "node_modules", "rungate");
+    installCopy(pkg, false);
+    const r = probe(pkg, "path", { HOME: undefined, RUNGATE_WORK_DIR: undefined, HARNESS_ROOT: pkg });
+    expect(r.ok).toBe(true);
+    expect(r.path!.startsWith("/")).toBe(true);
+    expect(r.path!.endsWith(join(".rungate", "gates", ".gate-salt"))).toBe(true);
+    expect(r.path!.includes(`${sep}node_modules${sep}`)).toBe(false);
+  });
+});

@@ -293,7 +293,7 @@ export function gateSaltPath(): string {
   if (GATE_SALT_OFF_PACKAGE) {
     const root = process.env.HARNESS_ROOT || resolve(import.meta.dir, "..");
     // a `node_modules` segment: an installed package folder, not a checkout
-    if (root.includes(`${sep}node_modules${sep}`) || root.includes("/node_modules/")) return join(workStoreRoot(), "gates", ".gate-salt");
+    if (root.includes(`${sep}node_modules${sep}`) || root.includes("/node_modules/")) return join(process.env.RUNGATE_WORK_DIR || join(homedir(), ".rungate"), "gates", ".gate-salt"); // never cwd-relative when HOME is unset
   }
   return join(harnessRoot(), "gates", ".gate-salt");
 }
