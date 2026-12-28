@@ -4,7 +4,11 @@
       "owner": "w/5297-nuc-w568",
       "paths": [
         "hooks/lib/utils.ts",
-        "test/issue-close-guard-paren-words.test.ts"
+        "test/issue-close-guard-paren-words.test.ts",
+        "test/fixtures/issue-close-guard-paren-words/refusal-1.txt",
+        "test/fixtures/issue-close-guard-paren-words/refusal-2.txt",
+        "test/fixtures/issue-close-guard-paren-words/refusal-3.txt",
+        "test/fixtures/issue-close-guard-paren-words/refusal-4.txt"
       ],
       "issue": 5297
     }
