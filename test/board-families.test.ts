@@ -199,6 +199,7 @@ describe("SC-2776: a spec opts itself in through one board: block in its own fro
     const active = cov.specs.filter(s => s.board.scope === "active").map(s => [s.path, s.board.settings.prefix]);
     expect(active).toEqual([
       ["specs/CODE-REVIEW-CONVERGENCE-SPEC.md", "Convergence"],
+      ["specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md", "Rules"],
       ["specs/SPEC-TO-BOARD-PIPELINE-SPEC.md", "Engine"],
     ]);
     // An unknown key never blocks a reading, so THIS is where a typo in any
