@@ -1,13 +1,15 @@
 ---
 doc-type: spec
-status: draft
+status: active
 owner: jason
 created: 2026-10-17
 updated: 2026-10-17
 governs: Agent rule lifecycle — baseline vs mined tiers, path-scoped loading, concurrent-load budget, automatic promotion and retirement
 testable: true
 compliance: strict
-board-scope: deferred
+board:
+  scope: active
+  prefix: Rules
 ---
 
 # Rule lifecycle and context budget
@@ -211,10 +213,15 @@ does. See `.claude/rules/claiming-sc-coverage.md`.
 ### Tiers and ownership
 
 - [x] SC-1930: SUPERSEDED by SC-1932 and SC-1936 (#4772) - was "Baseline rules carry no `paths:` key in frontmatter". Retired by Jason, 2026-12-16: "Retire it (Recommended)" (https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078). #4266 cut workers' start context by scoping the template rules, so 10 of the 11 now carry `paths:`; as written the criterion could not pass, and SC-1932 and SC-1936 already say which rules are scoped
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier — no issue number, date, file path or incident from a single project
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 1
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 
 ### Budget
@@ -271,10 +278,15 @@ the remedy this spec prescribes: the worked records moved to
 `reference/harness-managed-worked-instances.md`, nothing deleted, peak 62,671.
 
 - [x] SC-1933: Scaffold computes max-concurrent-load per file and reports the maximum with the file producing it
+      placement: Done
 - [x] SC-1934: Max-concurrent-load over budget is a FAIL naming the overlapping rules, with glob-narrowing as the first fix command
+      placement: Done
 - [x] SC-1935: Total rule count is not capped — only concurrent load is
+      placement: Done
 - [x] SC-1936: A mined rule whose globs match every file in the repo is reported as unscoped
+      placement: Done
 - [x] SC-1937: Glob expansion per rule stays within 1,000 expanded patterns and 4 MiB
+      placement: Done
 
 ### The always-loaded surface has a declared size (#1009)
 
@@ -300,33 +312,47 @@ The enforcement lives in `scripts/check-instruction-surface.ts`
 - [x] SC-2440: Every refusal in the surface check exits through one exported
       constant, declared once, with no relative imports, so a mutant can
       neutralise it
+      placement: Done
 - [x] SC-2441: A surface reading that could not be taken — zero rule files, or
       a missing `CLAUDE.md` — FAILS as UNMEASURED rather than scoring as a
       small surface
+      placement: Done
 - [x] SC-2442: A surface over the declared budget is a refusal whose message
       carries the current measurement, the largest contributors, and moving
       records to `reference/` as the remedy
+      placement: Done
 - [x] SC-2443: The measured population is derived from the tree, so a rule
       file nobody listed — including one in a nested directory — is counted
+      placement: Done
 - [x] SC-2444: A rule carrying `paths:` is excluded from the launch surface,
       and the same body without `paths:` is refused, so the exclusion is
       load-bearing
+      placement: Done
 - [x] SC-2445: The measurement is of the rule body, because Claude Code strips
       frontmatter before a rule enters context
+      placement: Done
 - [x] SC-2446: This repository's own surface measures under
       `SURFACE_BUDGET_BYTES`, over a population too large to be vacuous
+      placement: Done
 - [x] SC-2447: The budget stays within 35% of what it measures, so it cannot
       be inflated to a number that never binds
+      placement: Done
 
 ### Promotion and lifecycle
 
 - [ ] SC-1938: A scaffold run with zero human interaction produces a populated, scoped rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 2
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [x] SC-1939: Promotion ranks on the mechanical evidence score — a candidate with no evidence never outranks one with evidence
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [ ] SC-1940: Rejecting a promoted rule writes its hash to `reference/rejected-constraints.md` and it is never re-promoted
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 2
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [x] SC-1941: A rule whose cited `file:line` no longer resolves is auto-retired, not warned about
+      placement: Done
 
 Implemented by #544 in `lib/rule-retirement.ts`, run by
 `scripts/extract-constraints.ts` before promotion and driven by
@@ -354,6 +380,7 @@ next run, so the rule stops being written. Nothing deletes a `.claude/rules/*.md
 file, and a hand-edited one is preserved by #370 and is not the generator's to
 retire.
 - [x] SC-1942: Eval-gated retention is disabled until its delta measurement has a mutation test proving it goes red
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rule-retention-eval-disabled.test.ts "SC-1942: eval-gated retention is disabled, by import"
 
@@ -361,23 +388,32 @@ retire.
 
 - [ ] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 2
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [x] SC-1944: `CODE-MAP.md` is excluded from constraint sources
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/doc-scan-code-map-excluded.test.ts "SC-1944: CODE-MAP.md is excluded from constraint sources"
 - [ ] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 
 ### Idempotency
 
 - [x] SC-1946: Running scaffold twice over the golden fixture produces byte-identical rules directories
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/scaffold-rules-idempotent.test.ts "SC-1946: scaffolding the golden fixture twice is byte-identical"
 - [x] SC-1947: Constraint extraction runs as part of scaffold and re-scaffold, not only as a separate command
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [x] SC-1948: Hand-edited rule files are preserved across all of the above and reported, not silently regenerated
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rule-hand-edits-preserved.test.ts "SC-1948: hand-edited rule files are preserved across the lifecycle and reported"
 - [x] SC-2769: lib/scaffold/marked-section.ts contains [carryMarkedSection] — Every scaffold-owned file that allows hand edits carries a marked section for them; re-scaffold rewrites everything outside the marked section and carries the section forward verbatim, so a hand edit never freezes the rest of the file. First target: `.claude/rules/*.md`.
+      placement: Done
 
 ### What a consumer loads is checked before it ships (ADR-024, #2568)
 
@@ -390,32 +426,43 @@ suite. `docs/adr/ADR-024-what-a-consumer-loads-is-checked-before-it-ships.md`
 holds the decisions and the decomposition.
 
 - [x] SC-2796: A scaffold or re-scaffold run measures the consumer's launch and peak surface with `measureSurface` and reports the reading with its largest contributors
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/consumer-instruction-surface.test.ts "SC-2796: a scaffold run reports the consumer's instruction surface"
 - [x] SC-2797: The consumer budget is read from rungate config, defaults to `SURFACE_BUDGET_BYTES`, and a budget more than 35% above the measured surface is refused
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/consumer-instruction-surface.test.ts "SC-2797: the consumer's budget comes from its rungate config, defaults to SURFACE_BUDGET_BYTES, and may not sit more than 35% above what it measures"
 - [x] SC-2798: The generated conformity test refuses an over-budget consumer surface, and an unreadable one as UNMEASURED
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/scaffold-conformity-surface.test.ts "SC-2798: the generated conformity test refuses an over-budget consumer surface, and an unreadable one as UNMEASURED"
 - [x] SC-2799: CI renders the full scaffold into fixture consumers, and every lint below reads that rendered tree
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rendered-surface.test.ts "SC-2799: CI renders the full scaffold into fixture consumers, and lints read that rendered tree"
 - [x] SC-2800: Every file, heading or table a rendered brief or rule tells its agent to read exists in the rendered tree
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rendered-surface.test.ts "SC-2800: every file, heading or table a rendered brief or rule tells its agent to read exists in the rendered tree"
 - [x] SC-2801: No rendered file carries an unexpanded `${…}`, the brief templates' test-only marker string, or a numbered list that skips, and the SC-354 test edits a copy, never the shipped template
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rendered-surface.test.ts "SC-2801: no rendered file carries an unexpanded template variable, the test-only marker, or a numbered list that skips"
 - [x] SC-2802: No always-loaded rendered rule states a count of files that adding one file would change
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rendered-surface.test.ts "SC-2802: no always-loaded rendered rule states a count of files that adding one file would change"
 - [ ] SC-2803: Pull requests touching `templates/`, `lib/generators/` or `lib/doc-routing.ts` get a prompt-audit review lens that posts findings as threads, proven by a planted-cruft subject it flags and a clean control it does not
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      placement: Phase 1
+<!-- REVIEW: unmatched (no registry pattern was close enough) -->
 - [x] SC-2804: A pull request that removes a line from `templates/agent-briefs/<name>.md` runs that brief's evals, and aditi and discovery have at least one eval each
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/eval-scaffold-guard.test.ts
 - [x] SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus pressure-density and dangling-path lints on a consumer, labels each finding consumer-owned or harness-owned, and writes harness-owned findings as `reporting-upstream.md` bodies without filing them
+      placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/prompt-audit-command.test.ts "SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus pressure-density and dangling-path lints on a consumer, labels each finding consumer-owned or harness-owned, and writes harness-owned findings as reporting-upstream.md bodies without filing them"
 
