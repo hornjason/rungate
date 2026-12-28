@@ -972,7 +972,7 @@ export function sliceClosesParent(
   };
   for (const c of claims) {
     if (c.parent !== null) add(c.parent, c.phrase);
-    else if (partOf.size === 0) for (const n of linked) add(n, c.phrase);
+    else if (partOf.size === 0 && lastSliceOf.size === 0) for (const n of linked) add(n, c.phrase);
   }
   return [...found].sort((a, b) => a[0] - b[0]).map(([issue, phrases]) => ({ issue, phrases }));
 }

@@ -649,7 +649,11 @@ describe("#5261: a slice of a multi-slice card does not close the card", () => {
   test("`last slice of #3316` with Fixes #3316 passes, and only for the issue it names", () => {
     const body = "Slice 3 (groups E and F of the PLAN at #3316).\n\nThis is the last slice of #3316.\n\nFixes #3316\n";
     expect(sliceClosesParent(new Set([3316]), TITLE, body, "o/r")).toEqual([]);
-    expect(sliceClosesParent(new Set([3316, 7]), "slice 3", "last slice of #7\nFixes #3316\nFixes #7\n", "o/r").map(f => f.issue)).toEqual([3316]);
+    expect(sliceClosesParent(new Set([3316, 7]), "part 2 of #3316", "last slice of #7\nFixes #3316\nFixes #7\n", "o/r").map(f => f.issue)).toEqual([3316]);
+  });
+
+  test("the final slice closing its card and its slice issue, saying `last slice of #N`, passes (5261)", () => {
+    expect(sliceClosesParent(new Set([3316, 5300]), "slice 3", "last slice of #3316\nFixes #3316\nFixes #5300\n", "o/r")).toEqual([]);
   });
 
   test("a negated `last slice of #N` (5261) does not excuse the refusal", () => {

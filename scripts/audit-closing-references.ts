@@ -22,7 +22,7 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Seven refusals, in the order the script reaches them. The first three refuse
+ * Eight refusals (the eighth, #5261, refuses a slice PR that closes its own card, whatever the switch says), in the order the script reaches them. The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
  * the string `true`, and are an annotation otherwise. The sixth, #4134, and
  * the seventh, #4180, sit between 2 and 3 (the seventh just before the sixth)
