@@ -29,6 +29,9 @@ import {
   refsNearMisses,
   releaseCandidateRefs,
   releaseCarriers,
+  sliceClaims,
+  sliceClosesParent,
+  sliceMessage,
   updateBotAuthored,
 } from "../lib/closing-reference-audit";
 import { UPDATE_BOT_LOGIN } from "../lib/github";
@@ -616,5 +619,81 @@ describe("#4902: a near-miss of Refs / Part of is named, not read", () => {
     const [m] = refsNearMisses(linked, "x\ny\npart of the work on #1624", "o/r");
     expect(m).toEqual({ line: 3, issue: 1624, text: "part of the work on #1624" });
     expect(refsNearMissLine(9, m!)).toMatch(/line 3.*#1624.*nothing was decided/);
+  });
+});
+
+describe("#5261: a slice of a multi-slice card does not close the card", () => {
+  const TITLE = "SC-149 baseline slice 1 (groups A and B of the PLAN at #3316)";
+  const OLD = "Slice 1 (groups A and B of the PLAN at #3316).\n\nFixes #3316\n";
+
+  test("slice 1 (groups A and B of the PLAN at #3316) with Fixes #3316 is refused, naming both ways out", () => {
+    const found = sliceClosesParent(new Set([3316]), TITLE, OLD, "o/r");
+    expect(found.map(f => f.issue)).toEqual([3316]);
+    const msg = sliceMessage(found, 3342);
+    expect(msg).toContain("#3316");
+    expect(msg).toContain("slice issue");
+    expect(msg).toContain("last slice of #3316");
+    expect(msg).toContain("Part of #3316");
+  });
+
+  test("the same body closing its own slice issue and saying Part of #3316 passes", () => {
+    const body = "Slice 1 (groups A and B of the PLAN at #3316).\n\nFixes #5300\nPart of #3316\n";
+    expect(sliceClosesParent(new Set([5300]), TITLE, body, "o/r")).toEqual([]);
+  });
+
+  test("a bare `slice 1` with no parent number is not read (moved to the successor of #5261)", () => {
+    expect(sliceClosesParent(new Set([5300]), "slice 1: the baseline", "Fixes #5300\n", "o/r")).toEqual([]);
+  });
+
+  test("`last slice of #3316` with Fixes #3316 passes, and only for the issue it names", () => {
+    const body = "Slice 3 (groups E and F of the PLAN at #3316).\n\nThis is the last slice of #3316.\n\nFixes #3316\n";
+    expect(sliceClosesParent(new Set([3316]), TITLE, body, "o/r")).toEqual([]);
+    expect(sliceClosesParent(new Set([3316, 7]), "part 2 of #3316", "last slice of #7\nFixes #3316\nFixes #7\n", "o/r").map(f => f.issue)).toEqual([3316]);
+  });
+
+  test("more phrasings are claims, and prose 'slice 2 of the array' is not (5261)", () => {
+    for (const said of ["first slice of #3316", "slice of #3316", "Part 1 of 3 for #3316", "second part of #3316"]) {
+      expect(sliceClosesParent(new Set([3316]), "x", `${said}\nFixes #3316\n`, "o/r").map(f => f.issue)).toEqual([3316]);
+    }
+    expect(sliceClosesParent(new Set([9]), "fix", "The cache keeps slice 2 of the array warm.\nFixes #9\n", "o/r")).toEqual([]);
+  });
+
+  test("the final slice closing its card and its slice issue, saying `last slice of #N`, passes (5261)", () => {
+    expect(sliceClosesParent(new Set([3316, 5300]), "part 3 of #3316", "last slice of #3316\nFixes #3316\nFixes #5300\n", "o/r")).toEqual([]);
+  });
+
+  test("'This PR is the last slice of #N' excuses, as the refusal text invites (5261)", () => {
+    for (const said of ["This PR is the last slice of #3316.", "This pull request is the last slice of #3316.", "It's the last slice of #3316.", "## Last slice of #3316", "### This is the last slice of #3316"]) {
+      expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", `${said}\n\nFixes #3316\n`, "o/r")).toEqual([]);
+    }
+    expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", "This PR is not the last slice of #3316.\nFixes #3316\n", "o/r").map(f => f.issue)).toEqual([3316]);
+  });
+
+  test("a negation wrapped onto the line above still denies the excuse (5261)", () => {
+    for (const body of ["This is not\nthe last slice of #3316.\nFixes #3316\n", "It isn't\n> the last slice of #3316.\nFixes #3316\n"]) {
+      expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", body, "o/r").map(f => f.issue)).toEqual([3316]);
+    }
+    expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", "Part of the plan\nlast slice of #3316\nFixes #3316\n", "o/r")).toEqual([]);
+  });
+
+  test("a negated `last slice of #N` (5261) does not excuse the refusal", () => {
+    for (const denial of ["This is not the last slice of #3316.", "It isn't the last slice of #3316.", "not last slice of #3316", "This is not a last slice of #3316.", "This is not an ordinary last slice of #3316.", "This isn't a last slice of #3316.", "never the last slice of #3316"]) {
+      expect(sliceClosesParent(new Set([3316]), TITLE, `Slice 3 (groups E and F of the PLAN at #3316). ${denial}\n\nFixes #3316\n`, "o/r").map(f => f.issue)).toEqual([3316]);
+    }
+  });
+
+  test("a body with no slice words and Fixes #N passes as today, and prose with step/part numbers does not read as a slice", () => {
+    expect(sliceClosesParent(new Set([9]), "fix the audit", "Fixes #9\n", "o/r")).toEqual([]);
+    const prose = "ADR-013 step 4 asks for it; part 2 of the fix is here. Fixes #9\n";
+    expect(sliceClaims("fix", prose, "o/r").claims).toEqual([]);
+    expect(sliceClosesParent(new Set([9]), "fix", prose, "o/r")).toEqual([]);
+  });
+
+  test("part N of #N and step N of #N name the parent; markup and another repository's number do not count", () => {
+    expect(sliceClosesParent(new Set([8]), "t", "Part 2 of #8\nFixes #8\n", "o/r").map(f => f.issue)).toEqual([8]);
+    expect(sliceClosesParent(new Set([8]), "t", "step 3 of #8\nFixes #8\n", "o/r").map(f => f.issue)).toEqual([8]);
+    expect(sliceClosesParent(new Set([8]), "t", "We never write `slice 2 of #8` here.\nFixes #8\n", "o/r")).toEqual([]);
+    expect(sliceClosesParent(new Set([8]), "t", "part 2 of other/repo#8\nFixes #8\n", "o/r")).toEqual([]);
+    expect(sliceClosesParent(new Set([8]), "slice 2 of #8", "Fixes #8\n", "o/r").map(f => f.issue)).toEqual([8]);
   });
 });
