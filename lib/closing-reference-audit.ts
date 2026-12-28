@@ -901,7 +901,7 @@ const GROUPS_OF_PLAN = new RegExp(`\\bgroups?\\b[^\\n#]{1,40}?\\bof[ \\t]+the[ \
 /** `last slice of #N`; it excuses only at a line or sentence start (LAST_SLICE_LEAD), so "not the", "isn't a" and "not an" before it deny it. */
 const LAST_SLICE = new RegExp(`\\blast[ \\t]+slice[ \\t]+of[ \\t]+${SLICE_PARENT}`, "gi");
 /** What may stand between a sentence start and `last slice of #N` for it to be the excuse: nothing, or "This is the". */
-const LAST_SLICE_LEAD = /^[ \t>*+-]*(?:(?:this|it)[ \t]+is[ \t]+|it's[ \t]+)?(?:the[ \t]+)?$/i;
+const LAST_SLICE_LEAD = /^[ \t>*+-]*(?:(?:this(?:[ \t]+(?:pr|pull[ \t]+request|change|one))?|it)[ \t]+is[ \t]+|it's[ \t]+)?(?:the[ \t]+)?$/i;
 
 /**
  * #5261: the slice phrases a pull request's title or body says (`part <n> of #N`,
