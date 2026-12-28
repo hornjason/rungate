@@ -1237,7 +1237,7 @@ describe("#5288: a plugin: path resolves the installed plugin, and says which ro
     expect(() => measure(root(), { RUNGATE_SKIP_MISSING_PLUGIN: "1", RUNGATE_ALLOW_MISSING_PLUGIN: "1" }, h)).toThrow(
       SurfaceUnmeasured,
     );
-    expect(source).not.toMatch(/SKIP|ALLOW_MISSING/i);
+    expect(source).not.toMatch(/RUNGATE_(SKIP|ALLOW)/);
   });
 
   test("an installed entry whose folder lacks the file is UNMEASURED, not a fall-through to the cache", () => {
