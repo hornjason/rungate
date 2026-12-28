@@ -817,6 +817,9 @@ function resolvePluginDir(
     } catch (e) {
       throw new SurfaceUnmeasured(`${installedFile} is not valid JSON, so plugin "${name}" cannot be located: ${(e as Error).message}`);
     }
+    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+      throw new SurfaceUnmeasured(`${installedFile} is not a JSON object, so plugin "${name}" cannot be located`);
+    }
     for (const [key, entries] of Object.entries(doc.plugins ?? {})) {
       if (key !== name && !key.startsWith(`${name}@`)) continue;
       // A shape this reader does not know is UNMEASURED: falling through to the
@@ -827,7 +830,9 @@ function resolvePluginDir(
         // A project- or local-scope install loads only in its own project; a
         // user-scope one (or one with no scope) is what every session loads.
         if (e?.scope !== undefined && e.scope !== "user") continue;
-        if (typeof e?.installPath !== "string" || e.installPath === "") continue;
+        if (typeof e?.installPath !== "string" || e.installPath === "") {
+          throw new SurfaceUnmeasured(`${installedFile}: the user-scope entry for "${key}" names no installPath, so the folder sessions load is unknown`);
+        }
         if (!isAbsolute(e.installPath)) {
           throw new SurfaceUnmeasured(`${installedFile}: installPath "${e.installPath}" for "${key}" is not absolute`);
         }
