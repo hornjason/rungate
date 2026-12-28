@@ -204,6 +204,23 @@ describe("SC-2797: the consumer's budget comes from its rungate config, defaults
     expect(surfaceLine(actions)).toContain("budget 64,000 (default)");
   });
 
+  test("a budget SURFACE-1 accepts for the heaviest session profile is not refused by the scaffold either (#5288)", () => {
+    // Root peak 60,000; the profile's brief adds 20,000, so the heaviest peak is 80,000.
+    const root = withConfig(big(), "directory", {
+      project: "c",
+      instructionSurface: { budgetBytes: 100_000, sessionProfiles: [{ name: "k", briefFile: "brief.md" }] },
+    });
+    writeFileSync(join(root, "brief.md"), fill(20_000));
+    const actions: string[] = [];
+    reportInstructionSurfaceStep(root, actions);
+    expect(refusal(actions), actions.join(" | ")).toBeUndefined();
+    // Without the profile, 100,000 is more than 35% above 60,000 and is refused.
+    const alone = withConfig(big(), "directory", { project: "c", instructionSurface: { budgetBytes: 100_000 } });
+    const aloneActions: string[] = [];
+    reportInstructionSurfaceStep(alone, aloneActions);
+    expect(refusal(aloneActions)).toBeDefined();
+  });
+
   test("raising it is allowed to 35% above the measured peak, and refused one byte past that", () => {
     const allowed = withConfig(big(), "directory", { project: "c", instructionSurface: { budgetBytes: 81_000 } });
     expect(measureConcurrentLoad(allowed).peakBytes).toBe(60_000);
