@@ -134,7 +134,7 @@ describe("#5269 sandbox", () => {
 describe("#5269 the close guard reads the salt the gates sign with", () => {
   const HOOK = readFileSync(join(import.meta.dir, "..", "hooks", "IssueCloseGuard.hook.ts"), "utf8");
   test("IssueCloseGuard resolves its salt through gateSaltPath() and names no salt path of its own", () => {
-    expect(HOOK).toContain("const saltPath = gateSaltPath();");
+    expect(HOOK).toContain("const saltPath = gateSaltPath(HARNESS_ROOT);");
     expect(HOOK).toContain("import { gateSaltPath } from '../lib/paths';");
     expect(HOOK.includes("'.gate-salt'")).toBe(false);
   });
@@ -149,5 +149,18 @@ describe("#5269 an installed package with no work-store variable set", () => {
     expect(r.path!.startsWith("/")).toBe(true);
     expect(r.path!.endsWith(join(".rungate", "gates", ".gate-salt"))).toBe(true);
     expect(r.path!.includes(`${sep}node_modules${sep}`)).toBe(false);
+  });
+});
+
+describe("#5269 a caller that names its root", () => {
+  test("gateSaltPath(root) answers under that root and never reaches harnessRoot()'s refusal", () => {
+    const dir = join(SANDBOX, "named-root");
+    installCopy(dir, false); // a copy with no HARNESS.md beside it
+    writeFileSync(join(dir, "named.ts"), `import { gateSaltPath } from "./lib/paths";\nconsole.log(JSON.stringify({ ok: true, path: gateSaltPath(${JSON.stringify(join(SANDBOX, "elsewhere"))}) }));\n`);
+    const env: Record<string, string> = {};
+    for (const [k, v] of Object.entries(process.env)) if (v !== undefined && k !== "HARNESS_ROOT") env[k] = v;
+    const r = spawnSync("bun", ["run", join(dir, "named.ts")], { cwd: dir, encoding: "utf8", env, timeout: 30_000 });
+    const out = JSON.parse((r.stdout || "").trim().split("\n").pop() || "{}");
+    expect(out.path).toBe(join(SANDBOX, "elsewhere", "gates", ".gate-salt"));
   });
 });

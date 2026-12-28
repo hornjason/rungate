@@ -289,13 +289,13 @@ export const GATE_SALT_OFF_PACKAGE = 1;
  * outlives an upgrade. The package folder's own copy, if one is there, is never
  * read.
  */
-export function gateSaltPath(): string {
+export function gateSaltPath(rootArg?: string): string {
   if (GATE_SALT_OFF_PACKAGE) {
-    const root = process.env.HARNESS_ROOT || resolve(import.meta.dir, "..");
+    const root = rootArg || process.env.HARNESS_ROOT || resolve(import.meta.dir, "..");
     // a `node_modules` segment: an installed package folder, not a checkout
     if (root.includes(`${sep}node_modules${sep}`) || root.includes("/node_modules/")) return join(process.env.RUNGATE_WORK_DIR || join(homedir(), ".rungate"), "gates", ".gate-salt"); // never cwd-relative when HOME is unset
   }
-  return join(harnessRoot(), "gates", ".gate-salt");
+  return join(rootArg || harnessRoot(), "gates", ".gate-salt"); // a caller that names its root never reaches harnessRoot()'s refusal
 }
 
 /**

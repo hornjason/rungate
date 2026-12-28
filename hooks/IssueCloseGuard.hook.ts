@@ -49,7 +49,7 @@ function validateCommentTemplate(command: string) {
 
 function validateHmac(wf: any, slug: string, issueNum: string) {
   const gateHash = wf.gates?.ship?.hash;
-  const saltPath = gateSaltPath(); // the same salt the gates sign with (#5269)
+  const saltPath = gateSaltPath(HARNESS_ROOT); // the same salt the gates sign with (#5269)
   if (!gateHash || !existsSync(saltPath)) {
     if (!gateHash) console.error('[close-guard] WARN: Ship PASS without HMAC');
     return;
