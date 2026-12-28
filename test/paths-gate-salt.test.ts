@@ -111,11 +111,13 @@ describe("#5269 the gate salt is the install's own, never the package folder's",
       const pkg = join(SANDBOX, `mvia-${via.length}`, "node_modules", "rungate");
       mkdirSync(join(pkg, "gates"), { recursive: true });
       writeFileSync(join(pkg, "gates", ".gate-salt"), PLANTED);
+      writeFileSync(join(pkg, "HARNESS.md"), "# marker\n"); // so the unguarded copy resolves its own folder instead of refusing
       installCopy(pkg, true);
       const env = { RUNGATE_WORK_DIR: work, HARNESS_ROOT: via === "HARNESS_ROOT" ? pkg : undefined };
       const r = probe(pkg, "default", env);
-      // the run reached the mechanism: the live copy answers the work store, this one does not
-      expect(r.ok === true ? r.path : r.message).not.toBe(join(work, "gates", ".gate-salt"));
+      // the run reached the mechanism: the live copy answers the work store, this one answers the package folder
+      expect(r.ok).toBe(true);
+      expect(r.path).toBe(join(pkg, "gates", ".gate-salt"));
     });
   }
 });

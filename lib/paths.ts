@@ -1,3 +1,5 @@
+    // The same two sources harnessRoot() starts from, read here without its marker and dirty-tree checks:
+    // an installed package folder has no HARNESS.md and must not refuse, it must leave the folder.
 import { dirname, join, resolve, sep } from "path";
 import { spawnSync } from "child_process";
 import { chmodSync, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "fs";

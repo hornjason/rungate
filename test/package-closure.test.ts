@@ -547,6 +547,16 @@ describe("#484 CLOSURE-11: a manifest this checker cannot model is refused", () 
     expect(out.has("lib/x.ts")).toBe(false);
   });
 
+  test("#5269: a negated directory leaves everything under it out", () => {
+    const dir = pkg(["lib/", "!lib/sub/"]);
+    mkdirSync(join(dir, "lib", "sub"), { recursive: true });
+    writeFileSync(join(dir, "lib", "sub", "z.ts"), "");
+    writeFileSync(join(dir, "lib", "y.ts"), "");
+    const out = publishedFiles(dir, readPackageFiles(dir));
+    expect(out.has("lib/y.ts")).toBe(true);
+    expect(out.has("lib/sub/z.ts")).toBe(false);
+  });
+
   test("a plain path is not mistaken for a glob", () => {
     // The other direction. A refusal that fired on everything would pass the
     // cases above while making the checker useless.
