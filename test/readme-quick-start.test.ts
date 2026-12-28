@@ -11,9 +11,11 @@ import { CLI_COMMANDS } from "../lib/cli-commands";
 import { claimsIn } from "../lib/issue-filing-gate";
 import { seedSuccessDoc } from "../lib/scaffold/steps";
 import { readSuccessTemplate, successViolations } from "../lib/success-doc";
+import { governsOf, isValidGoverns } from "../lib/spec-registry";
 
 const readme = readFileSync(join(import.meta.dir, "..", "README.md"), "utf8");
 const CREATE_SUCCESS = join(import.meta.dir, "..", "scripts", "create-success.ts");
+const CREATE_SPEC = join(import.meta.dir, "..", "scripts", "create-spec.ts");
 const roots: string[] = [];
 afterAll(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true });
@@ -97,6 +99,37 @@ describe("README's Quick start runs as written (#5272)", () => {
     expect(verdict.violations).toEqual([]);
     expect(verdict.unmeasured).toBeNull();
     expect(claimsIn(text)).toEqual({ kind: "claims", numbers: [1] });
+  });
+
+  test("the create-spec line, run as written, writes a spec whose governs HYGIENE-1 admits (#5294)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    const line = lineOf("create-spec");
+    const args = shellSplit(line).slice(3);
+    const run = Bun.spawnSync(["bun", CREATE_SPEC, "--project-root", root, ...args], { cwd: root });
+    expect(run.stderr.toString()).toBe("");
+    expect(run.exitCode).toBe(0);
+    const written = /Created specs\/(\S+)/.exec(run.stdout.toString());
+    expect(written).not.toBeNull();
+    const governs = governsOf(readFileSync(join(root, "specs", written![1]), "utf8"));
+    expect(isValidGoverns(governs)).toBe(true);
+    expect(governs!.trim().length).toBeGreaterThanOrEqual(6);
+    const comment = line.slice(line.indexOf(" #") + 2);
+    expect(comment).toContain("governs");
+    expect(comment).toContain("refuses");
+  });
+
+  test("create-spec with only a title still writes the spec, and its notice names HYGIENE-1 and the two-argument form (#5294)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    const run = Bun.spawnSync(["bun", CREATE_SPEC, "--project-root", root, "Title"], { cwd: root });
+    expect(run.stderr.toString()).toBe("");
+    expect(run.exitCode).toBe(0);
+    const out = run.stdout.toString();
+    expect(isValidGoverns(governsOf(readFileSync(join(root, "specs", "TITLE-SPEC.md"), "utf8")))).toBe(false);
+    expect(out).toContain("HYGIENE-1");
+    expect(out).toContain('rungate create-spec "Title" "what it governs"');
+    expect(out).not.toContain("update it before scaffolding");
   });
 
   test("every `bunx rungate <name>` in the block names a CLI command, or is --help", () => {

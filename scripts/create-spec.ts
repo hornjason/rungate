@@ -138,7 +138,8 @@ const content = renderSpecTemplate({ title, governs, criteria: scStatements });
 writeSpec(filePath, content, { label: `specs/${filename}` });
 console.log(`Created specs/${filename}`);
 if (governs.startsWith("TODO")) {
-  console.log(`  governs: is TODO — update it before scaffolding`);
-  console.log(`   Tip: describe what this spec governs in one line, e.g.:`);
+  console.log(`  governs: is TODO — the conformity suite's HYGIENE-1 refuses this spec, and the pre-push hook runs that suite`);
+  console.log(`   Pass what it governs as the second argument: rungate create-spec "Title" "what it governs"`);
+  console.log(`   or edit governs: in the spec's frontmatter, e.g.:`);
   console.log(`   governs: API authentication flow — token issuance, refresh, and revocation`);
 }
