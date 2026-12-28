@@ -138,8 +138,9 @@ Requires [Bun](https://bun.sh).
 
 ```bash
 # In the repository you want to manage
-bunx rungate scaffold .                  # agent files, rules and conformity suite
-bunx rungate create-success              # seed SUCCESS.md: what the project is for
+bunx rungate scaffold . --fix            # agent files, rules, conformity suite; without --fix it only rehearses and writes nothing. The last lines it prints (Human steps owed on GitHub, any OWED or UNMEASURED line) name each step still owed
+# SUCCESS.md: what the project is for, with its first claim written from five answers (replace these example answers with your own)
+bunx rungate create-success --thing "A team can turn an issue into a merged pull request with a report it can trust." --not "A general task runner: it does not schedule or deploy anything." --claim "Every merged pull request names the criterion it moves." --fails "A merged pull request whose body names no criterion, found in the last ten merges." --measure "List the last ten merged pull requests and read each body for a criterion id."
 bunx rungate create-spec "Title"         # a spec with checkable success criteria
 bunx rungate plan-spec <spec.md> --repo <owner/name> --prefix <name>   # milestones from phases
 bunx rungate plan-deps --repo <owner/name> --milestone-prefix <name>   # blocked-by edges from phase order
