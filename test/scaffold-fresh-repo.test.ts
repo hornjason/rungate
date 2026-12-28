@@ -13,7 +13,7 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
@@ -517,13 +517,53 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
 describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
   const ROOT = join(import.meta.dir, "..");
   const scaffoldScript = join(ROOT, "scripts/scaffold-project.ts");
-  const env = { ...process.env };
-  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  // Sandbox: every process this describe spawns sees HOME, RUNGATE_WORK_DIR, XDG_CONFIG_HOME, TMPDIR and the
+  // git global config inside the test's own mkdtemp folder, and no network (a dead proxy, no token, offline
+  // package manager). `assertContained` then reads that nothing was written outside the folder.
+  let env: Record<string, string | undefined> = {};
+  let sandboxParent = "";
+  function sandboxEnv(parent: string): Record<string, string | undefined> {
+    const home = join(parent, "home");
+    for (const d of ["", "work", "xdg", "tmp", "gh", "bun-cache"]) mkdirSync(join(home, d), { recursive: true });
+    writeFileSync(join(home, "gitconfig"), "");
+    const e: Record<string, string | undefined> = { ...process.env };
+    for (const k of Object.keys(e)) {
+      if (k.startsWith("GIT_") || /^(GH|GITHUB)_.*TOKEN$/.test(k) || /^(https?|all|no)_proxy$/i.test(k)) delete e[k];
+    }
+    const dead = "http://127.0.0.1:9";
+    return Object.assign(e, {
+      HOME: home,
+      RUNGATE_WORK_DIR: join(home, "work"),
+      XDG_CONFIG_HOME: join(home, "xdg"),
+      TMPDIR: join(home, "tmp"),
+      GH_CONFIG_DIR: join(home, "gh"),
+      BUN_INSTALL_CACHE_DIR: join(home, "bun-cache"),
+      GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      HTTP_PROXY: dead, HTTPS_PROXY: dead, ALL_PROXY: dead, http_proxy: dead, https_proxy: dead, all_proxy: dead,
+      npm_config_offline: "true",
+    });
+  }
+  // The checkout this suite runs from is read-only to it: its working-tree state must not move.
+  const checkoutState = () => spawnSync("git", ["status", "--porcelain"], { cwd: ROOT, encoding: "utf-8" }).stdout;
+  let checkoutBefore = "";
+  function assertContained() {
+    const extra = readdirSync(sandboxParent).filter(n => n !== "home" && !repoNames.has(n));
+    expect(extra, "nothing may be written beside the repository and the sandbox home").toEqual([]);
+    expect(checkoutState(), "the checkout the suite runs from is untouched").toBe(checkoutBefore);
+  }
+  const repoNames = new Set<string>();
   const git = (root: string, ...args: string[]) =>
     spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, encoding: "utf-8" });
   function bare(name = "fresh-nomanifest"): string {
     const parent = mkdtempSync(join(tmpdir(), "scaffold-nopkg-"));
     roots.push(parent);
+    sandboxParent = parent;
+    env = sandboxEnv(parent);
+    checkoutBefore = checkoutState();
+    repoNames.clear();
+    repoNames.add(name);
     const root = join(parent, name);
     mkdirSync(root);
     git(root, "init", "-q");
@@ -533,6 +573,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
   const scaffold = (root: string, ...flags: string[]) => {
     const r = spawnSync("bun", [scaffoldScript, root, ...flags], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    assertContained();
     return `${r.stdout}\n${r.stderr}`;
   };
   const commit = (root: string) => { git(root, "add", "-A"); git(root, "commit", "-q", "-m", "init"); };
@@ -565,6 +606,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     }
     expect(xml.match(/<failure/g) ?? []).toEqual([]);
     expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+    assertContained();
 
     // Fixed point: the committed result, scaffolded again, reads the same type and changes nothing.
     rmSync(join(root, ".suite-junit.xml"), { force: true });
