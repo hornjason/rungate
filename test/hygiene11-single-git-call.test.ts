@@ -235,6 +235,18 @@ describe("#323: HYGIENE-11's date lookup is one git call and still agrees with g
     expect(lastCommitDates(fresh, ["x.md"]).size).toBe(0);
   });
 
+  test("a repository whose branch ref is corrupt still throws, it is not 'no commit yet' (#5293)", () => {
+    // `rev-parse --verify --quiet HEAD` exits 1 here too, exactly as for an
+    // unborn branch. Only a readable ref store may read as "no commit".
+    const corrupt = mkdtempSync(join(tmpdir(), "rg-badref-"));
+    const init = spawnSync("git", ["init", "-q", "-b", "main"], { cwd: corrupt, encoding: "utf-8" });
+    expect(init.status, init.stderr).toBe(0);
+    writeFileSync(join(corrupt, ".git", "refs", "heads", "main"), "zzzz\n");
+    const head = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: corrupt, encoding: "utf-8" });
+    expect(head.status, "the fixture no longer looks like an unborn branch to rev-parse, so this proves nothing").toBe(1);
+    expect(() => lastCommitDates(corrupt, ["x.md"])).toThrow(/git log exited/);
+  });
+
   test("HYGIENE-11 makes one git call, not one per file", () => {
     // What keeps it fixed. The equivalence test above passes just as well
     // against a reintroduced loop, so without this the next refactor can put

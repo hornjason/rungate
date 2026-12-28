@@ -22,6 +22,12 @@ function hasNoCommitYet(root: string): boolean {
   const opts = { timeout: 60_000 };
   const gitDir = spawnSync("git", ["-C", root, "rev-parse", "--git-dir"], opts);
   if (gitDir.error || gitDir.status !== 0) return false;
+  // `--verify --quiet` exits 1 for an unborn branch AND for a branch ref that
+  // cannot be read (a corrupt `refs/heads/<b>`). `symbolic-ref -q HEAD` exits 0
+  // only when HEAD names a branch and the ref store is readable; a corrupt ref
+  // makes it exit 128, so that repository still throws.
+  const symbolic = spawnSync("git", ["-C", root, "symbolic-ref", "-q", "HEAD"], opts);
+  if (symbolic.error || symbolic.status !== 0) return false;
   const head = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], opts);
   return !head.error && head.status === 1;
 }
