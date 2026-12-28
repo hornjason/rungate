@@ -679,7 +679,9 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
 
   test("a live package.json symbolic link to a file outside the repository is refused, and the target is unchanged", () => {
     const root = bare();
-    const target = join(dirname(root), "outside.json");
+    const outsideDir = mkdtempSync(join(tmpdir(), "scaffold-outside-"));
+    roots.push(outsideDir);
+    const target = join(outsideDir, "outside.json");
     const body = '{"name":"outside","private":true}\n';
     writeFileSync(target, body);
     symlinkSync(target, join(root, "package.json"));
