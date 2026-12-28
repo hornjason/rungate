@@ -1146,12 +1146,27 @@ export function main(argv: string[]): number {
   if (target === undefined) {
     if (args.again || digest !== undefined) return againMode(args, read.threads, citedText, digest);
     const known = read.threads.some(t => t.id === args.thread);
+    if (!known) return refuse(`no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads that owe: rungate ai-review-reply --list`);
+    // #5292: a fixed finding's thread is open and owes nothing; the call that clears it is --resolve, so it comes first.
+    // The state is read as --resolve and --again read it; a read that fails says so and still names --resolve.
+    const reading = findingThreadStates(read.threads, citedText);
+    const state = reading.status === "UNMEASURED" ? undefined : reading.entries.find(e => e.thread.id === args.thread)?.state;
+    if (state === "resolved") {
+      return refuse(`thread ${args.thread} owes no reply and is already resolved, so nothing is posted and nothing is left to do on it`);
+    }
+    if (reading.status !== "UNMEASURED" && state === undefined) {
+      return refuse(`thread ${args.thread} owes no reply and is not a finding thread, so nothing is posted and there is nothing to resolve`);
+    }
+    // UNMEASURED reads every thread, so the reason may name another one: say so rather than claim this thread's state.
+    const lead =
+      reading.status === "UNMEASURED"
+        ? `UNMEASURED: thread states not read (${reading.reason}), so whether ${args.thread} is open is not known. If it is open, resolve it with:`
+        : "It is open; resolve it with:";
     return refuse(
-      known
-        ? `thread ${args.thread} owes no reply, so nothing is posted. List the threads that do: rungate ai-review-reply --list. ` +
-          "--again posts a reply on any open finding thread that owes none, answered or not, such as a finding whose cited line a commit removed; " +
-          "a finding split into its own issue takes --split <N>, on a thread that is already answered too."
-        : `no thread ${args.thread} on ${args.repo}#${args.pr}. List the threads that owe: rungate ai-review-reply --list`,
+      `thread ${args.thread} owes no reply, so nothing is posted. ${lead}\n${resolveCommand(args, args.thread)}\n` +
+        "List the threads that do owe: rungate ai-review-reply --list. " +
+        "--again posts a reply on any open finding thread that owes none, answered or not, such as a finding whose cited line a commit removed; " +
+        "a finding split into its own issue takes --split <N>, on a thread that is already answered too.",
     );
   }
   if (args.again) {
