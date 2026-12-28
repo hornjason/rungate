@@ -16,6 +16,8 @@ import { spawnSync } from "child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
+import { chmodSync } from "fs";
+import { createPackageManifest } from "../lib/scaffold/steps";
 import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
 
 // Each test spawns the scaffold (spawnSync timeout 45 s); the test budget must outlive it (#550, #4901).
@@ -685,6 +687,23 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(pkg.name).toBe("mine");
     expect(pkg.version).toBe("9.9.9");
     expect(pkg.scripts.test).toBe("echo mine");
+  }, 60_000);
+
+  test("a directory named rungate does not become the harness itself", () => {
+    const root = bare("rungate");
+    scaffold(root, "--fix");
+    expect(read(root).name).toBe("rungate-app");
+    expect(readFileSync(join(root, "AGENTS.md"), "utf-8")).not.toContain("bun bin/rungate.ts");
+  }, 60_000);
+
+  test("a manifest that cannot be written is a REFUSED line, so the run exits non-zero", () => {
+    const root = bare();
+    chmodSync(root, 0o555);
+    try {
+      const actions: string[] = [];
+      expect(createPackageManifest(root, actions)).toBe(false);
+      expect(actions.join("\n")).toMatch(/^REFUSED:.*package\.json/m);
+    } finally { chmodSync(root, 0o755); }
   }, 60_000);
 
   test("the name is the directory's basename, lowercased, with each character npm refuses replaced by -", () => {

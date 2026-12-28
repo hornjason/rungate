@@ -6771,7 +6771,7 @@ export function createPackageManifest(root: string, actions: string[], version?:
     if (st.isSymbolicLink()) actions.push("REFUSED: package.json (a symbolic link; the scaffold does not write through one)");
     return false;
   }
-  const name = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project";
+  const name = (() => { const n = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project"; return n === HARNESS_PACKAGE ? `${n}-app` : n; })();
   const pkg = {
     name,
     private: true,
@@ -6781,7 +6781,7 @@ export function createPackageManifest(root: string, actions: string[], version?:
   try {
     writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", { flag: "wx" });
   } catch (e) {
-    actions.push(`UNMEASURED: package.json (OWED) — could not be written (${(e as Error).message}); add one with name, scripts.test and devDependencies.rungate`);
+    actions.push(`REFUSED: package.json — could not be written (${(e as Error).message}); add one with name, scripts.test and devDependencies.rungate`);
     return false;
   }
   actions.push("CREATED: package.json (name, private, scripts.test, devDependencies.rungate) — run bun install before the first push");
