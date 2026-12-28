@@ -881,6 +881,109 @@ export function refsLinkedMessage(conflicts: readonly RefsLinkedConflict[], prNu
   );
 }
 
+/** A slice phrase in a title or body (#5261): the words, and the parent issue it names, if it names one. */
+export interface SliceClaim {
+  readonly phrase: string;
+  readonly parent: number;
+}
+
+/** What {@link sliceClaims} read: the slice phrases, and the issues a `last slice of #N` excuses. */
+export interface SliceReading {
+  readonly claims: readonly SliceClaim[];
+  readonly lastSliceOf: ReadonlySet<number>;
+}
+
+const SLICE_PARENT = "(?:([\\w.-]+\\/[\\w.-]+))?#(\\d+)\\b";
+/** `part 2 of #N`, `step 2 of #N`, `first part of #N`, `Part 1 of 3 for #N`, `slice of #N`: read only with a plain `#N` after "of" or "for" and a digit or first/second/third count, so "ADR-013 step 4" and "part 2 of the fix" are prose. Not read (moved to #5284): number words, Roman numerals, higher ordinals, `Part 2/3 of #N`, `parts 2 and 3 of #N`, a markup-wrapped `[#N](...)` or `**#N**`, `slice #1`. */
+const NUMBERED_OF = new RegExp(`\\b(?:(?:part|step|slice)[ \\t]+\\d+(?:[ \\t]+of[ \\t]+\\d+)?|(?:first|second|third|1st|2nd|3rd)[ \\t]+(?:part|step|slice)|slice)[ \\t]+(?:of|for)[ \\t]+${SLICE_PARENT}`, "gi");
+/** `groups A and B of the PLAN at #N`. */
+const GROUPS_OF_PLAN = new RegExp(`\\bgroups?\\b[^\\n#]{1,40}?\\bof[ \\t]+the[ \\t]+plan[ \\t]+at[ \\t]+${SLICE_PARENT}`, "gi");
+/** `last slice of #N`; it excuses only at a line or sentence start (LAST_SLICE_LEAD), so "not the", "isn't a" and "not an" before it deny it. */
+const LAST_SLICE = new RegExp(`\\blast[ \\t]+slice[ \\t]+of[ \\t]+${SLICE_PARENT}`, "gi");
+/** What may stand between a sentence start and `last slice of #N` for it to be the excuse: nothing, or "This is the". */
+const LAST_SLICE_LEAD = /^[ \t>#*+-]*(?:(?:this(?:[ \t]+(?:pr|pull[ \t]+request|change|one))?|it)[ \t]+is[ \t]+|it's[ \t]+)?(?:the[ \t]+)?$/i;
+
+/**
+ * #5261: the slice phrases a pull request's title or body says (`part <n> of #N`,
+ * `step <n> of #N`, `groups <X> and <Y> of the PLAN at #N`), and the issues it says it is the last
+ * slice of (`last slice of #N`). The body is read outside code spans and fenced blocks, as
+ * `refsLinkedConflicts` reads it; the title has no markup to skip. A number in another repository
+ * is not this repository's.
+ */
+export function sliceClaims(title: string | null, body: string, repoNameWithOwner: string): SliceReading {
+  const texts: { text: string; live: (index: number) => boolean }[] = [];
+  if (title) texts.push({ text: title, live: () => true });
+  if (body) {
+    const ranges = maskedRanges(body);
+    texts.push({ text: body, live: index => !ranges.some(r => index >= r.start && index < r.end) });
+  }
+  const inThisRepo = (repo: string | undefined) => repo === undefined || repo.toLowerCase() === repoNameWithOwner.toLowerCase();
+  const claims: SliceClaim[] = [];
+  const lastSliceOf = new Set<number>();
+  for (const { text, live } of texts) {
+    for (const re of [NUMBERED_OF, GROUPS_OF_PLAN]) {
+      for (const m of text.matchAll(re)) {
+        if (live(m.index!) && inThisRepo(m[1])) claims.push({ phrase: m[0], parent: Number.parseInt(m[2]!, 10) });
+      }
+    }
+    for (const m of text.matchAll(LAST_SLICE)) {
+      // The excuse stands only at a line or sentence start: "not the", "isn't a", "not an" before it deny it.
+      const before = text.slice(0, m.index!);
+      const lead = before.split(/[\n.!?]/).pop()!;
+      // A negation wrapped onto the line above ("This is not" / "the last slice of #N") still denies it: the sentence did not end there.
+      const wrapped = before[before.length - lead.length - 1] === "\n" && /(?:\b(?:not|never|no)|n't)[ \t]*$/i.test(before.slice(0, before.length - lead.length - 1).split("\n").pop()!);
+      if (live(m.index!) && inThisRepo(m[1]) && !wrapped && LAST_SLICE_LEAD.test(lead)) lastSliceOf.add(Number.parseInt(m[2]!, 10));
+    }
+  }
+  return { claims, lastSliceOf };
+}
+
+/** An issue a pull request calls itself a slice of, and GitHub links as closed by it (#5261). */
+export interface SliceConflict {
+  readonly issue: number;
+  /** The slice phrases that name it. */
+  readonly phrases: readonly string[];
+}
+
+/**
+ * #5261: the issues in GitHub's linked set that this pull request closes while its title or body calls
+ * it a slice of them. A phrase that names a parent `#N` conflicts with #N when #N is linked; `last slice of #N` (at a line or sentence start, not negated)
+ * excuses #N alone. A bare `slice <n>` with no parent number is not read here (moved to a successor of #5261).
+ */
+export function sliceClosesParent(
+  linked: ReadonlySet<number>,
+  title: string | null,
+  body: string,
+  repoNameWithOwner: string,
+): SliceConflict[] {
+  if (linked.size === 0) return [];
+  const { claims, lastSliceOf } = sliceClaims(title, body, repoNameWithOwner);
+  if (claims.length === 0) return [];
+  const found = new Map<number, string[]>();
+  const add = (issue: number, phrase: string) => {
+    if (!linked.has(issue) || lastSliceOf.has(issue)) return;
+    const list = found.get(issue) ?? [];
+    if (!list.includes(phrase)) list.push(phrase);
+    found.set(issue, list);
+  };
+  for (const c of claims) add(c.parent, c.phrase);
+  return [...found].sort((a, b) => a[0] - b[0]).map(([issue, phrases]) => ({ issue, phrases }));
+}
+
+/** The refusal for a pull request that calls itself a slice of an issue it closes (#5261). */
+export function sliceMessage(conflicts: readonly SliceConflict[], prNumber: number): string {
+  const rows = conflicts.map(c => `  #${c.issue}: ${c.phrases.map(p => `"${p}"`).join(", ")}.`).join("\n");
+  const first = `#${conflicts[0]!.issue}`;
+  return (
+    `PR #${prNumber} calls itself a slice, part or step of an issue it also closes:\n${rows}\n\n` +
+    `Merging closes ${conflicts.length === 1 ? "it" : "them"} with work left. Pick one: ` +
+    `(1) close a slice issue filed for this part ("Fixes #<slice issue>") and name the card with ` +
+    `"Part of ${first}", with no closing keyword before the card's number; or ` +
+    `(2) if this is the final slice, say "last slice of ${first}" in the body. ` +
+    `The check re-runs on an edit.`
+  );
+}
+
 /** The most numbers one branch name is asked about, so a pathological name costs a bounded number of calls. */
 export const BRANCH_CANDIDATE_CAP = 8;
 

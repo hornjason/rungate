@@ -2642,3 +2642,55 @@ describe("#5201: --body-file reads the pull request body before the pull request
     expect(r.status, r.stderr + r.stdout).toBe(0);
   });
 });
+
+/**
+ * #5261: a slice of a multi-slice card (asaCommandCenter PR #3342, "slice 1 (groups A and B of the
+ * PLAN at #3316)", `Fixes #3316`) listed #3316 in closingIssuesReferences, passed, and its merge
+ * closed the card with 21 files left. Refused whatever the switch says: it closes live work.
+ */
+describe("#5261: a slice pull request that closes the card it is a slice of is refused", () => {
+  const MARKER = "calls itself a slice";
+  const pr = (over: Record<string, unknown>) =>
+    JSON.stringify({
+      number: 3342,
+      title: "SC-149 baseline slice 1 (groups A and B of the PLAN at #3316)",
+      headRefName: "w/3316-nuc-w1",
+      body: "Slice 1 (groups A and B of the PLAN at #3316).\n\nFixes #3316\n",
+      closingIssuesReferences: [closes(3316)],
+      files: CODE,
+      ...over,
+    });
+
+  test("PR #3342's shape is refused naming the slice issue and `last slice`, switch ON or OFF, and the mutant does not refuse", () => {
+    const p = pr({});
+    for (const env of [ON, {}]) {
+      const real = run(SCRIPT, p, THIS_REPO, env);
+      expect(real.code, real.out).toBe(REFUSE_EXIT);
+      expect(real.err).toContain(MARKER);
+      expect(real.err).toContain("last slice of #3316");
+      expect(real.err).toContain("Part of #3316");
+    }
+    const mutant = run(buildMutant(), p, THIS_REPO, ON);
+    expect(mutant.code).toBe(0);
+    expect(mutant.err, "the mutant reached this refusal and printed it").toContain(MARKER);
+  });
+
+  test("the slice closing its own slice issue and saying Part of #3316 passes", () => {
+    const r = run(
+      SCRIPT,
+      pr({
+        headRefName: "w/5300-nuc-w1",
+        body: "Slice 1 (groups A and B of the PLAN at #3316).\n\nFixes #5300\nPart of #3316\n",
+        closingIssuesReferences: [closes(5300)],
+      }),
+      THIS_REPO,
+      ON,
+    );
+    expect(r.code, r.out).toBe(0);
+  });
+
+  test("the last slice of #3316, saying so, closes #3316", () => {
+    const r = run(SCRIPT, pr({ body: "Slice 3 (groups E and F of the PLAN at #3316).\n\nThe last slice of #3316.\n\nFixes #3316\n" }), THIS_REPO, ON);
+    expect(r.code, r.out).toBe(0);
+  });
+});

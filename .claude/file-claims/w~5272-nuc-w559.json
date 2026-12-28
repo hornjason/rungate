@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5272-nuc-w559",
+      "paths": [
+        "README.md",
+        "test/readme-quick-start.test.ts"
+      ],
+      "issue": 5272
+    }
+  ]
+}
