@@ -1627,7 +1627,7 @@ describe("SC-2777: the queue label reaches every opted-in family's phase issues"
   });
 
   test("SC-2777: this tree's queue holds the engine and the convergence payload", () => {
-    expect(queueFamilies(join(import.meta.dir, ".."))).toEqual({ families: ["Convergence", "Engine"], unmeasured: null });
+    expect(queueFamilies(join(import.meta.dir, ".."))).toEqual({ families: ["Convergence", "Engine", "Rules"], unmeasured: null });
   });
 });
 

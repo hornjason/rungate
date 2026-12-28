@@ -2643,7 +2643,7 @@ describe("SC-2734: deferred specs leave the meter only through a ratchet that re
     expect(live.length, "no spec declares itself deferred, so the comparison measured nothing").toBeGreaterThan(0);
     expect(live).toEqual(bank);
     const inScope = cov.specs.filter(s => s.board.scope === "active" && s.criteria > 0).map(s => s.path).sort();
-    expect(inScope).toEqual(["specs/CODE-REVIEW-CONVERGENCE-SPEC.md", "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"]);
+    expect(inScope).toEqual(["specs/CODE-REVIEW-CONVERGENCE-SPEC.md", "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md", "specs/SPEC-TO-BOARD-PIPELINE-SPEC.md"]);
   });
 });
 

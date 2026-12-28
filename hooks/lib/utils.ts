@@ -464,6 +464,18 @@ const WRAPPERS = new Set([...TRANSPARENT, ...SHELL_KEYWORDS, "sudo", "doas", "en
 const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ?? "";
 
 /**
+ * #5297: whether an expansion-marked word could spell a command name. `meta` is also set by a plain `(` or `)` (`d(x y)`, `join(" ")`), which only groups or calls: a word whose only meta characters are parentheses spells gh only when the parentheses are removed and it reads `gh` (`(gh`). `$`, a backtick, a glob, a brace, `~`, a leading `#` (a heredoc line the shell may read) and an extglob `@(gh)` could stand for any name.
+ */
+function couldSpellCommandName(w: ShellWord | undefined): boolean {
+  if (!w?.meta) return false;
+  if (/[$`*?[{~]|^#|[?*+@!]\(/.test(w.text)) return true;
+  // Two shapes of a parenthesis stay candidates, each pinned by a suite: `name()`, a function definition head whose body may run anything; and `sort)`, a `)` that closes
+  // a substitution opened in an earlier command (the tokenizer splits at a pipe inside it, #5144).
+  if (/^[^()\s]*\(\)$|^[^()\s]*\)$/.test(w.text)) return true;
+  return w.text.replace(/[()]/g, "").split("/").pop() === "gh";
+}
+
+/**
  * The command a wrapper starts: `sudo -u root gh issue close 5` holds `gh issue
  * close 5`, `timeout 5 $G issue close` holds `$G issue close`. The wrapper's
  * own options and operands are not read, so every word that could be the
@@ -477,7 +489,7 @@ function wrappedCommands(words: ShellWord[]): ShellWord[][] {
   if (!words[0].meta && SHELL_KEYWORDS.has(words[0].text)) {
     const rest = words.slice(1);
     // An expansion head (`do $W gh issue $V 23`) may itself be a wrapper: scan what follows it for the wrapped gh, as before.
-    const viaExpansion = rest[0]?.meta && !ASSIGNMENT.test(rest[0].text) && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
+    const viaExpansion = couldSpellCommandName(rest[0]) && !ASSIGNMENT.test(rest[0].text) && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
     return [...out, ...viaExpansion, ...headCommands(rest).flatMap(wrappedCommands)];
   }
   out.push(...wrappedViaExpansion(words));
@@ -489,7 +501,7 @@ function wrappedViaExpansion(words: ShellWord[]): ShellWord[][] {
   const out: ShellWord[][] = [];
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
-    if ((!w.meta && baseOf(w) === "gh") || (w.meta && !w.text.includes("/"))) out.push(words.slice(i));
+    if ((!w.meta && baseOf(w) === "gh") || (couldSpellCommandName(w) && !w.text.includes("/"))) out.push(words.slice(i));
     // Past the first literal gh the words are its arguments (`xargs gh issue edit {} --add-label $L`), no command.
     if (!w.meta && baseOf(w) === "gh") break;
   }
@@ -1155,7 +1167,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
     const head = cmd[0]?.text ?? "";
     // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
     const headBase = head.split("/").pop() ?? "";
-    if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
+    if (headRuns && (headBase === "gh" || (couldSpellCommandName(cmd[0]) && (!head.includes("/") || /[$`]/.test(headBase))))) {
       let noun: string | undefined;
       // An expansion head may be `gh issue` or `gh issue close` (#4716): a tail
       // that spells gh's own flags reads as gh's (`$X 5 --repo o/r`). `$EDITOR 5`
@@ -1703,9 +1715,11 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (!names_in(used)) continue;
     // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
     const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp|echo|printf|print)$/.test(oh.text);
-    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
+    // #5285: a literal home path (`~/a/b.out`, no expansion, no `..`) is a plain name, as it is as a write target (`homePath`): `tail -3 ~/a/b.out` reads the file the print appended to.
+    const reachesBeyondName = (w: ShellWord) => w.meta && /^[~\/]/.test(w.text) && !homePath(w.text);
+    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(reachesBeyondName)) continue;
     // #5114: another print that only appends to plain files (`echo "MISS $r" >> log`) holds the name as text it prints, which runs nothing.
-    if (oh && !oh.meta && !oh.quoted && /^(?:echo|printf|print)$/.test(oh.text) && !other.pipeBefore && !other.pipeAfter && !other.subst && !/</.test(other.bare) && (writtenFiles(ws, oat + 1, true)?.length ?? 0) > 0 && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
+    if (oh && !oh.meta && !oh.quoted && /^(?:echo|printf|print)$/.test(oh.text) && !other.pipeBefore && !other.pipeAfter && !other.subst && !/</.test(other.bare) && (writtenFiles(ws, oat + 1, true)?.length ?? 0) > 0 && !used.some(reachesBeyondName)) continue;
     return false;
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
@@ -1713,7 +1727,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   // #4859: a statement that names the file is no proof the file is unused by a finder: `printf x > Makefile; cat Makefile; make`.
   // The early return holds only for a file no tool finds by itself: an absolute path whose name is no convention name or dotfile,
   // and whose folder no other statement names (`make -C dir`). Any other file falls through to the plain-readers line below.
-  const dirs = new Set(targets.map(t => posix.dirname(t)));
+  const dirs = new Set(targets.flatMap(t => { const d = posix.dirname(t); return [d, d.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~")]; }));
   const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => { const x = w.text.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~"); return /[$`]/.test(x) || dirs.has(normPath(x).replace(/\/+$/, "") || "/"); }));
   const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
   // #4871: a print whose literal text holds the letters of `gh issue close` may build one, so a file it wrote and a script was handed
@@ -1789,6 +1803,10 @@ function globsReach(script: string, words: string[], v: string, names: Set<strin
  * or a relative spelling of it (`fb` for `/tmp/fb`). A script run on such an operand may run what it finds there.
  */
 function reachesFolder(operand: string, dirs: string[]): boolean {
+  // #5285: `~/a` and the home folder's own spelling of it are one folder.
+  const home = (t: string) => t.replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+  dirs = dirs.map(home);
+  operand = home(operand);
   if (operand.split("/").includes("..")) return true;
   const o = normPath(operand).replace(/\/+$/, "");
   if (o === "" || o === ".") return true;
@@ -1810,11 +1828,12 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: S
   // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
   // #5114: with `names`, an operand that is a plain literal naming none of the printed files (nor their folder) is no reach to them (`bash mb.sh --only 'rows'`).
   const operands = script ? rest.slice(rest.indexOf(script) + 1) : [];
-  const plainOperand = (w: ShellWord) => !w.meta && !/[$`*?[{~\\]/.test(w.text) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !reachesFolder(w.text, dirsOf ?? []);
+  // #5285: a literal home path (`~/a/b.sh`, `homePath`) is as plain a name as `a/b.sh`: the tilde only says which folder.
+  const plainOperand = (w: ShellWord) => (homePath(w.text) || (!w.meta && !/[$`*?[{~\\]/.test(w.text))) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !reachesFolder(w.text, dirsOf ?? []);
   if (!script || (operands.length > 0 && !(names && operands.every(plainOperand)))) return false;
   // #5114: with `names` and the line's statements, a path of plain `$var` expansions that cannot name those files is run like a literal one.
   if (names && ctx.all && /\$/.test(script.text) && !/[`*?[{~]/.test(script.text.replace(/\$\{\w+\}/g, ""))) return scriptCannotNameFile(script.text, { read: ctx.read, all: ctx.all }, names);
-  return !script.meta && !/[$`*?[{~]/.test(script.text);
+  return homePath(script.text) || (!script.meta && !/[$`*?[{~]/.test(script.text));
 }
 
 /**
@@ -2201,6 +2220,16 @@ function withoutDataArguments(raw: string): string {
       // An argument that pipes, redirects, substitutes or builds text itself (`'printf x | base64 -d | sh'`) is no data: the script may run it, so it stays.
       const isText = (w: ShellWord) => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && !/[|<>`;&]|\$\(/.test(w.text) && !runsBuiltText(w.text);
       return rest.some(isText) ? [head.text, operand.text, ...rest.filter(w => !isText(w)).map(w => w.text)].join(" ") : false;
+    }
+    // #5297: `bun <script file> … '<text>'` is `bash run.sh 'text'` (1): bun runs the file and the quoted text is an argument it reads. Only a single-quoted
+    // word that pipes, redirects, substitutes or spells a close is no data; a `;`, an `echo` or a `bash` inside it is prose (`append … 'the echo text; bash -n is clean'`).
+    if (baseOf(head) === "bun" && !s.pipeBefore) {
+      const operand = words[at + 1];
+      if (!operand || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
+      const rest = words.slice(at + 2);
+      if (rest.some(w => w.meta)) return false;
+      const data = rest.filter(w => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && s.text.includes(`'${w.text}'`) && !/[|<>`]|\$\(/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
+      return data.length > 0 ? data.reduce((t, w) => t.replace(`'${w.text}'`, "''"), s.text) : false;
     }
     if (!WRAPPERS.has(baseOf(head)) && !SCRIPT_SHELLS.has(baseOf(head))) return false;
     const j = words.findIndex((w, k) => k >= at && !w.meta && !w.quoted && SCRIPT_SHELLS.has(baseOf(w)) && words[k + 1]?.text === "-c" && !words[k + 1].quoted);
@@ -3572,7 +3601,58 @@ function withoutIdleAssignedSubstitutions(text: string): string {
   return out;
 }
 
+/** #5285: a command that hands its text to another program, or whose first word is a wrapper that runs the next one: a body holding one is read as it was. */
+const BODY_RUNNERS = /(?:^|[^\w.-])(?:eval|exec|coproc|trap|git|xargs|sh|bash|zsh|dash|ksh|env|ssh|sudo|busybox|command|builtin|timeout|nohup|nice|time|stdbuf|setsid|watch|flock|find|parallel|awk|gawk|mawk|sed|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|base64|b64|xxd|openssl|iconv|uudecode)(?![\w.-])/;
+
+/**
+ * #5285: whether the body of a `bash -c '…'` string closes nothing, whatever expansions it holds. It names no `gh` and no
+ * close word (read with its quotes removed, and again with each expansion taken out, so an expansion cannot join the letters),
+ * runs no program that runs text (`BODY_RUNNERS`), and every command in it starts with a literal word: no `$x` or `$(…)` is
+ * the program, so nothing the body builds can be gh. A sourced file is never opened: the guard reads no script file, a
+ * `bash x.sh` and a `bash -c '. x.sh'` alike, so a close inside it is not seen on main either. The checks below only refuse a body that
+ * builds the text it sources.
+ */
+function shellBodyCloseless(body: string): boolean {
+  const flat = body.replace(/["'\\]/g, "");
+  const bare = flat.replace(/\$\([^()]*\)|\$\{[^}]*\}|\$[A-Za-z_?@*#!$0-9]\w*|`[^`]*`/g, "");
+  if (/gh|clos/i.test(flat) || /gh|clos/i.test(bare) || BODY_RUNNERS.test(flat)) return false;
+  if (body.includes("`")) return false;
+  // A body that builds text and sources it itself (`. <(printf …)`, `printf … > f; . f`, `… | . /dev/stdin`).
+  if (/[<>]\(|\/dev\/(?:stdin|fd)/.test(body)) return false;
+  const sources = /(?:^|[;&|(\s{])(?:source|\.)\s/.test(body);
+  if (sources && (/\btee\b|(?:^|[^|])\|\s*(?:source|\.)\s/.test(body) || /\d*>>?\s*(?!\/dev\/null|&\d)/.test(body.replace(/\d*>>?\s*(?:\/dev\/null|&\d)/g, "")))) return false;
+  // Each command starts after a separator, a group or an opening `$(` or backtick: its first word, past assignments and keywords, is a plain name.
+  for (const part of body.split(/[;&|\n(`{]+/)) {
+    let words = part.trim().split(/\s+/).filter(Boolean);
+    while (words.length && (/^[A-Za-z_]\w*=/.test(words[0]) || /^(?:do|then|else|elif|if|while|until|!|\}|\))$/.test(words[0]))) words = words.slice(1);
+    if (words.length && !/^[A-Za-z0-9_.\/-]+$/.test(words[0]) && !/^["'][^$`]*$/.test(words[0])) return false;
+  }
+  return true;
+}
+
+/**
+ * #5285: the command with each `bash -c '<literal body>'` whose body closes nothing (`shellBodyCloseless`) read as `bash -c ':'`.
+ * Only a body in one pair of single quotes is read: a double-quoted one is expanded by this shell first. A shell on either end of a
+ * pipe is left as it is (its body prints into, or reads, text the rest of the line runs), and so is a body that sources a file
+ * when the rest of the line writes or reads one (`printf … > f; bash -c '. f'`).
+ */
+function withoutQuietShellBodies(command: string): string {
+  return command.replace(/(^|[\s;&|(])((?:\S*\/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+)'([^']*)'(?=[\s;&|)]|$)/g,
+    (whole: string, lead: string, head: string, body: string, offset: number, all: string) => {
+      if (!shellBodyCloseless(body)) return whole;
+      const before = all.slice(0, offset + lead.length).trimEnd();
+      const after = all.slice(offset + whole.length).trimStart();
+      if (/(?:^|[^|])\|$/.test(before) || /^\|(?!\|)/.test(after)) return whole;
+      const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
+      if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
+      // A body that prints, when the line redirects or substitutes its stdout: what it prints may be run by the rest of the line.
+      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer)) return whole;
+      return `${lead}${head}':'`;
+    });
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
+  command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
   // A close built as text and run holds no close to detect (#4716).
