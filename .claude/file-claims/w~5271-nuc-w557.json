@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/5271-nuc-w557",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/scanner.ts",
+        "scripts/scaffold-project.ts",
+        "test/scaffold-fresh-repo.test.ts"
+      ],
+      "issue": 5271
+    }
+  ]
+}
