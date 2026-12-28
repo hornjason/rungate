@@ -464,6 +464,18 @@ const WRAPPERS = new Set([...TRANSPARENT, ...SHELL_KEYWORDS, "sudo", "doas", "en
 const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ?? "";
 
 /**
+ * #5297: whether an expansion-marked word could spell a command name. `meta` is also set by a plain `(` or `)` (`d(x y)`, `join(" ")`), which only groups or calls: a word whose only meta characters are parentheses spells gh only when the parentheses are removed and it reads `gh` (`(gh`). `$`, a backtick, a glob, a brace, `~`, a leading `#` (a heredoc line the shell may read) and an extglob `@(gh)` could stand for any name.
+ */
+function couldSpellCommandName(w: ShellWord | undefined): boolean {
+  if (!w?.meta) return false;
+  if (/[$`*?[{~]|^#|[?*+@!]\(/.test(w.text)) return true;
+  // Two shapes of a parenthesis stay candidates, each pinned by a suite: `name()`, a function definition head whose body may run anything; and `sort)`, a `)` that closes
+  // a substitution opened in an earlier command (the tokenizer splits at a pipe inside it, #5144).
+  if (/^[^()\s]*\(\)$|^[^()\s]*\)$/.test(w.text)) return true;
+  return w.text.replace(/[()]/g, "").split("/").pop() === "gh";
+}
+
+/**
  * The command a wrapper starts: `sudo -u root gh issue close 5` holds `gh issue
  * close 5`, `timeout 5 $G issue close` holds `$G issue close`. The wrapper's
  * own options and operands are not read, so every word that could be the
@@ -477,7 +489,7 @@ function wrappedCommands(words: ShellWord[]): ShellWord[][] {
   if (!words[0].meta && SHELL_KEYWORDS.has(words[0].text)) {
     const rest = words.slice(1);
     // An expansion head (`do $W gh issue $V 23`) may itself be a wrapper: scan what follows it for the wrapped gh, as before.
-    const viaExpansion = rest[0]?.meta && !ASSIGNMENT.test(rest[0].text) && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
+    const viaExpansion = couldSpellCommandName(rest[0]) && !ASSIGNMENT.test(rest[0].text) && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
     return [...out, ...viaExpansion, ...headCommands(rest).flatMap(wrappedCommands)];
   }
   out.push(...wrappedViaExpansion(words));
@@ -489,7 +501,7 @@ function wrappedViaExpansion(words: ShellWord[]): ShellWord[][] {
   const out: ShellWord[][] = [];
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
-    if ((!w.meta && baseOf(w) === "gh") || (w.meta && !w.text.includes("/"))) out.push(words.slice(i));
+    if ((!w.meta && baseOf(w) === "gh") || (couldSpellCommandName(w) && !w.text.includes("/"))) out.push(words.slice(i));
     // Past the first literal gh the words are its arguments (`xargs gh issue edit {} --add-label $L`), no command.
     if (!w.meta && baseOf(w) === "gh") break;
   }
@@ -1155,7 +1167,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
     const head = cmd[0]?.text ?? "";
     // A path-qualified head counts when its basename is the expansion (`/usr/bin/$G`).
     const headBase = head.split("/").pop() ?? "";
-    if (headRuns && (headBase === "gh" || (cmd[0]?.meta && (!head.includes("/") || /[$`]/.test(headBase))))) {
+    if (headRuns && (headBase === "gh" || (couldSpellCommandName(cmd[0]) && (!head.includes("/") || /[$`]/.test(headBase))))) {
       let noun: string | undefined;
       // An expansion head may be `gh issue` or `gh issue close` (#4716): a tail
       // that spells gh's own flags reads as gh's (`$X 5 --repo o/r`). `$EDITOR 5`
@@ -2208,6 +2220,16 @@ function withoutDataArguments(raw: string): string {
       // An argument that pipes, redirects, substitutes or builds text itself (`'printf x | base64 -d | sh'`) is no data: the script may run it, so it stays.
       const isText = (w: ShellWord) => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && !/[|<>`;&]|\$\(/.test(w.text) && !runsBuiltText(w.text);
       return rest.some(isText) ? [head.text, operand.text, ...rest.filter(w => !isText(w)).map(w => w.text)].join(" ") : false;
+    }
+    // #5297: `bun <script file> … '<text>'` is `bash run.sh 'text'` (1): bun runs the file and the quoted text is an argument it reads. Only a single-quoted
+    // word that pipes, redirects, substitutes or spells a close is no data; a `;`, an `echo` or a `bash` inside it is prose (`append … 'the echo text; bash -n is clean'`).
+    if (baseOf(head) === "bun" && !s.pipeBefore) {
+      const operand = words[at + 1];
+      if (!operand || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
+      const rest = words.slice(at + 2);
+      if (rest.some(w => w.meta)) return false;
+      const data = rest.filter(w => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && s.text.includes(`'${w.text}'`) && !/[|<>`]|\$\(/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
+      return data.length > 0 ? data.reduce((t, w) => t.replace(`'${w.text}'`, "''"), s.text) : false;
     }
     if (!WRAPPERS.has(baseOf(head)) && !SCRIPT_SHELLS.has(baseOf(head))) return false;
     const j = words.findIndex((w, k) => k >= at && !w.meta && !w.quoted && SCRIPT_SHELLS.has(baseOf(w)) && words[k + 1]?.text === "-c" && !words[k + 1].quoted);
