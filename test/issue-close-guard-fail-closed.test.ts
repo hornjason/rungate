@@ -29,6 +29,7 @@
 
 import { describe, test, expect, beforeEach, afterEach } from "bun:test";
 import { spawnSync } from "child_process";
+import { createHmac } from "crypto";
 import { mkdtempSync, mkdirSync, rmSync, writeFileSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -463,6 +464,25 @@ describe("#140: the guard still gets out of the way when it can decide", () => {
     });
     const { decision, stdout } = runGuard(CLOSE);
     expect(decision, `a shipped issue was refused:\n${stdout}`).not.toBe("block");
+  });
+
+  test("a ship PASS carrying a hash is refused when there is no salt to check it against (#5269)", () => {
+    const root = join(workBase, "hroot");
+    mkdirSync(root, { recursive: true });
+    writeState("pai-harness-23", { issue: 23, phase: "DONE", gates: { ship: { result: "PASS", hash: "0123456789abcdef" } } });
+    const { decision, stdout } = runGuard(CLOSE, { HARNESS_ROOT: root });
+    expect(decision, stdout).toBe("block");
+    expect(stdout).toContain("no gate salt");
+  });
+
+  test("the same PASS closes when the salt is there and the hash is the one it signs (#5269)", () => {
+    const root = join(workBase, "hroot");
+    mkdirSync(join(root, "gates"), { recursive: true });
+    writeFileSync(join(root, "gates", ".gate-salt"), "s3cret\n");
+    const hash = createHmac("sha256", "s3cret").update("pai-harness-23:23:PASS:unknown").digest("hex").substring(0, 16);
+    writeState("pai-harness-23", { issue: 23, phase: "DONE", gates: { ship: { result: "PASS", hash } } });
+    const { decision, stdout } = runGuard(CLOSE, { HARNESS_ROOT: root });
+    expect(decision, stdout).not.toBe("block");
   });
 
   test("a command that is not an issue close is untouched", () => {

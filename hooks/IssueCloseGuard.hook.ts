@@ -50,10 +50,8 @@ function validateCommentTemplate(command: string) {
 function validateHmac(wf: any, slug: string, issueNum: string) {
   const gateHash = wf.gates?.ship?.hash;
   const saltPath = gateSaltPath(HARNESS_ROOT); // the same salt the gates sign with (#5269)
-  if (!gateHash || !existsSync(saltPath)) {
-    if (!gateHash) console.error('[close-guard] WARN: Ship PASS without HMAC');
-    return;
-  }
+  if (!gateHash) { console.error('[close-guard] WARN: Ship PASS without HMAC'); return; }
+  if (!existsSync(saltPath)) block(`Cannot close #${issueNum} — the ship PASS carries a hash but there is no gate salt at ${saltPath} to check it against.`);
   const salt = readFileSync(saltPath, 'utf-8').trim();
   const commitSha = wf.gates?.ship?.commitSha || 'unknown';
   const hmacInput = `${slug}:${wf.issue}:PASS:${commitSha}`;
