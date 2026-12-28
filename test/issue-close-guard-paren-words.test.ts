@@ -80,6 +80,8 @@ describe("#5297: a line that could spell a close is still refused", () => {
     ["bun <script> with a close in its text", "bun s.ts append 'gh issue close 5; echo done'"],
     ["bun <script> with prose that pipes to a shell", "bun s.ts append 'echo \"gh issue close 5\" | bash'"],
     ["bun <script> with a substitution in its text", "bun s.ts append 'echo $(cat n); bash'"],
+    ["a paren head with a wrapper", "(sudo gh issue close 5)"],
+    ["a process substitution holding a close", "cat <(gh issue close 5)"],
     ["printf piped to bash", "printf 'gh issue close 5' | bash"],
   ])("%s", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
