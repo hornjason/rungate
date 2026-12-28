@@ -3586,7 +3586,9 @@ const BODY_RUNNERS = /(?:^|[^\w.-])(?:eval|exec|xargs|sh|bash|zsh|dash|ksh|env|s
  * #5285: whether the body of a `bash -c '…'` string closes nothing, whatever expansions it holds. It names no `gh` and no
  * close word (read with its quotes removed, and again with each expansion taken out, so an expansion cannot join the letters),
  * runs no program that runs text (`BODY_RUNNERS`), and every command in it starts with a literal word: no `$x` or `$(…)` is
- * the program, so nothing the body builds can be gh. A sourced file is read as the guard reads any script it is handed.
+ * the program, so nothing the body builds can be gh. A sourced file is never opened: the guard reads no script file, a
+ * `bash x.sh` and a `bash -c '. x.sh'` alike, so a close inside it is not seen on main either. The checks below only refuse a body that
+ * builds the text it sources.
  */
 function shellBodyCloseless(body: string): boolean {
   const flat = body.replace(/["'\\]/g, "");
