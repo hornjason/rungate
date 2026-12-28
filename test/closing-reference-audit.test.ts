@@ -663,7 +663,7 @@ describe("#5261: a slice of a multi-slice card does not close the card", () => {
   });
 
   test("'This PR is the last slice of #N' excuses, as the refusal text invites (5261)", () => {
-    for (const said of ["This PR is the last slice of #3316.", "This pull request is the last slice of #3316.", "It's the last slice of #3316."]) {
+    for (const said of ["This PR is the last slice of #3316.", "This pull request is the last slice of #3316.", "It's the last slice of #3316.", "## Last slice of #3316", "### This is the last slice of #3316"]) {
       expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", `${said}\n\nFixes #3316\n`, "o/r")).toEqual([]);
     }
     expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", "This PR is not the last slice of #3316.\nFixes #3316\n", "o/r").map(f => f.issue)).toEqual([3316]);

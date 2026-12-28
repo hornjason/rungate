@@ -894,14 +894,14 @@ export interface SliceReading {
 }
 
 const SLICE_PARENT = "(?:([\\w.-]+\\/[\\w.-]+))?#(\\d+)\\b";
-/** `part 2 of #N`, `step 2 of #N`: counted only with the `#N`, so "ADR-013 step 4" and "part 2 of the fix" are prose. */
+/** `part 2 of #N`, `step 2 of #N`, `first part of #N`, `Part 1 of 3 for #N`, `slice of #N`: read only with a plain `#N` after "of" or "for" and a digit or first/second/third count, so "ADR-013 step 4" and "part 2 of the fix" are prose. Not read (moved to #5284): number words, Roman numerals, higher ordinals, `Part 2/3 of #N`, `parts 2 and 3 of #N`, a markup-wrapped `[#N](...)` or `**#N**`, `slice #1`. */
 const NUMBERED_OF = new RegExp(`\\b(?:(?:part|step|slice)[ \\t]+\\d+(?:[ \\t]+of[ \\t]+\\d+)?|(?:first|second|third|1st|2nd|3rd)[ \\t]+(?:part|step|slice)|slice)[ \\t]+(?:of|for)[ \\t]+${SLICE_PARENT}`, "gi");
 /** `groups A and B of the PLAN at #N`. */
 const GROUPS_OF_PLAN = new RegExp(`\\bgroups?\\b[^\\n#]{1,40}?\\bof[ \\t]+the[ \\t]+plan[ \\t]+at[ \\t]+${SLICE_PARENT}`, "gi");
 /** `last slice of #N`; it excuses only at a line or sentence start (LAST_SLICE_LEAD), so "not the", "isn't a" and "not an" before it deny it. */
 const LAST_SLICE = new RegExp(`\\blast[ \\t]+slice[ \\t]+of[ \\t]+${SLICE_PARENT}`, "gi");
 /** What may stand between a sentence start and `last slice of #N` for it to be the excuse: nothing, or "This is the". */
-const LAST_SLICE_LEAD = /^[ \t>*+-]*(?:(?:this(?:[ \t]+(?:pr|pull[ \t]+request|change|one))?|it)[ \t]+is[ \t]+|it's[ \t]+)?(?:the[ \t]+)?$/i;
+const LAST_SLICE_LEAD = /^[ \t>#*+-]*(?:(?:this(?:[ \t]+(?:pr|pull[ \t]+request|change|one))?|it)[ \t]+is[ \t]+|it's[ \t]+)?(?:the[ \t]+)?$/i;
 
 /**
  * #5261: the slice phrases a pull request's title or body says (`part <n> of #N`,
