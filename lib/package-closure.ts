@@ -102,7 +102,14 @@ export function publishedFiles(root: string, patterns: string[]): Set<string> {
   /** npm expands these; this checker does not, and must not pretend to. */
   const GLOB_META = /[*?[\]{}!]/;
 
+  // A leading `!` followed by a plain path leaves that file out (#5269). Any other glob is still refused.
+  const excluded: string[] = [];
+
   for (const pattern of patterns) {
+    if (pattern.startsWith("!") && !GLOB_META.test(pattern.slice(1))) {
+      excluded.push(pattern.slice(1).replace(/^\.\//, "").replace(/\/$/, ""));
+      continue;
+    }
     // A glob is not a path, and treating it as one resolves to NOTHING:
     // `files: ["scripts/*.ts"]` produced a published set containing only
     // package.json, so the closure loop had almost nothing to walk and
@@ -136,6 +143,12 @@ export function publishedFiles(root: string, patterns: string[]): Set<string> {
     }
     if (statSync(abs).isDirectory()) addDir(clean);
     else out.add(clean);
+  }
+
+  // npm applies a negation after every inclusion, so a file named by `!path` is out wherever it came from.
+  for (const gone of excluded) {
+    out.delete(gone);
+    for (const f of [...out]) if (f.startsWith(gone + "/")) out.delete(f);
   }
 
   // npm always includes these regardless of files[].

@@ -530,12 +530,22 @@ describe("#484 CLOSURE-11: a manifest this checker cannot model is refused", () 
     expect(() => publishedFiles(dir, readPackageFiles(dir))).toThrow("glob");
   });
 
-  for (const glob of ["lib/**", "lib/?.ts", "lib/[ab].ts", "!lib/x.ts"]) {
+  for (const glob of ["lib/**", "lib/?.ts", "lib/[ab].ts", "!lib/*.ts", "!lib/**"]) {
     test(`"${glob}" is recognised as a glob`, () => {
       const dir = pkg([glob]);
       expect(() => publishedFiles(dir, readPackageFiles(dir))).toThrow("glob");
     });
   }
+
+  test("#5269: a `!path` entry leaves that one file out of the published set", () => {
+    const dir = pkg(["lib/", "!lib/x.ts"]);
+    mkdirSync(join(dir, "lib"), { recursive: true });
+    writeFileSync(join(dir, "lib", "x.ts"), "");
+    writeFileSync(join(dir, "lib", "y.ts"), "");
+    const out = publishedFiles(dir, readPackageFiles(dir));
+    expect(out.has("lib/y.ts")).toBe(true); // the walk ran
+    expect(out.has("lib/x.ts")).toBe(false);
+  });
 
   test("a plain path is not mistaken for a glob", () => {
     // The other direction. A refusal that fired on everything would pass the

@@ -1,4 +1,4 @@
-import { dirname, join, resolve } from "path";
+import { dirname, join, resolve, sep } from "path";
 import { spawnSync } from "child_process";
 import { chmodSync, existsSync, mkdirSync, realpathSync, statSync, writeFileSync } from "fs";
 import { randomBytes } from "crypto";
@@ -274,7 +274,25 @@ export function workDir(slug: string): string {
   return join(workStoreRoot(), slug);
 }
 
+// 1 = an installed package folder never holds the salt (#5269); the test mutates it to 0.
+export const GATE_SALT_OFF_PACKAGE = 1;
+
+/**
+ * Where this install's gate salt lives.
+ *
+ * A checkout keeps it in its harness root (`gates/.gate-salt`, gitignored). An
+ * installed package folder (a path with a `node_modules` segment) is never the
+ * home of a salt: it is replaced on upgrade and is not the install's own, so the
+ * salt goes in the work store (`RUNGATE_WORK_DIR`, else `~/.rungate`), which
+ * outlives an upgrade. The package folder's own copy, if one is there, is never
+ * read.
+ */
 export function gateSaltPath(): string {
+  if (GATE_SALT_OFF_PACKAGE) {
+    const root = process.env.HARNESS_ROOT || resolve(import.meta.dir, "..");
+    // a `node_modules` segment: an installed package folder, not a checkout
+    if (root.includes(`${sep}node_modules${sep}`) || root.includes("/node_modules/")) return join(workStoreRoot(), "gates", ".gate-salt");
+  }
   return join(harnessRoot(), "gates", ".gate-salt");
 }
 

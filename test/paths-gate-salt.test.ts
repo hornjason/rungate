@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { workStoreRoot } from "../lib/paths.ts";
@@ -29,6 +30,94 @@ afterAll(() => {
     else process.env[k] = saved[k];
   }
   if (SANDBOX) rmSync(SANDBOX, { recursive: true, force: true });
+});
+
+const SRC = join(import.meta.dir, "..", "lib", "paths.ts");
+const LIVE = "export const GATE_SALT_OFF_PACKAGE = 1;";
+const DEAD = "export const GATE_SALT_OFF_PACKAGE = 0;";
+const PLANTED = "PLANTED-BY-THE-PACKAGE-FOLDER\n";
+
+const PROBE = `
+import { existsSync } from "fs";
+import { gateSaltPath, ensureGateSalt } from "./lib/paths";
+try {
+  const path = gateSaltPath();
+  const minted = process.argv[2] === "mint" ? ensureGateSalt() : null;
+  console.log(JSON.stringify({ ok: true, path, minted }));
+} catch (e: any) {
+  console.log(JSON.stringify({ ok: false, message: String(e && e.message) }));
+}
+`;
+
+/** A copy of lib/paths.ts at `<dir>/lib/paths.ts`, with its probe beside it. */
+function installCopy(dir: string, mutant: boolean): void {
+  mkdirSync(join(dir, "lib"), { recursive: true });
+  let src = readFileSync(SRC, "utf8");
+  // the constant appears exactly once, so no branch can inline its own check past the mutation
+  expect(src.split(LIVE).length - 1).toBe(1);
+  if (mutant) src = src.replace(LIVE, DEAD);
+  writeFileSync(join(dir, "lib", "paths.ts"), src);
+  writeFileSync(join(dir, "probe.ts"), PROBE);
+}
+
+function probe(dir: string, mode: string, env: Record<string, string | undefined>) {
+  const childEnv: Record<string, string> = {};
+  for (const [k, v] of Object.entries({ ...process.env, ...env })) if (v !== undefined) childEnv[k] = v;
+  for (const [k, v] of Object.entries(env)) if (v === undefined) delete childEnv[k];
+  const r = spawnSync("bun", ["run", join(dir, "probe.ts"), mode], { cwd: dir, encoding: "utf8", env: childEnv, timeout: 30_000 });
+  const line = (r.stdout || "").trim().split("\n").pop() || "";
+  try {
+    return JSON.parse(line) as { ok: boolean; path?: string; minted?: string | null; message?: string };
+  } catch {
+    throw new Error(`probe did not report: status=${r.status}\nstdout:${r.stdout}\nstderr:${r.stderr}`);
+  }
+}
+
+describe("#5269 the gate salt is the install's own, never the package folder's", () => {
+  test("a root with no salt mints its own: 0600, 64 hex, in that root", () => {
+    const root = join(SANDBOX, "checkout");
+    const dir = join(SANDBOX, "probe-checkout");
+    installCopy(dir, false);
+    const r = probe(dir, "mint", { HARNESS_ROOT: root });
+    expect(r.ok).toBe(true);
+    expect(r.path).toBe(join(root, "gates", ".gate-salt"));
+    expect(r.minted).toBe(r.path!);
+    expect(statSync(r.path!).mode & 0o777).toBe(0o600);
+    expect(readFileSync(r.path!, "utf8").trim()).toMatch(/^[0-9a-f]{64}$/);
+  });
+
+  for (const via of ["HARNESS_ROOT", "the module's own folder"] as const) {
+    test(`a package folder under node_modules holding a salt is never read (${via})`, () => {
+      const work = join(SANDBOX, `work-${via.length}`);
+      const pkg = join(SANDBOX, `via-${via.length}`, "node_modules", "rungate");
+      mkdirSync(join(pkg, "gates"), { recursive: true });
+      writeFileSync(join(pkg, "gates", ".gate-salt"), PLANTED);
+      installCopy(pkg, false);
+      const env = { RUNGATE_WORK_DIR: work, HARNESS_ROOT: via === "HARNESS_ROOT" ? pkg : undefined };
+      const r = probe(pkg, "mint", env);
+      expect(r.ok).toBe(true);
+      expect(r.path).toBe(join(work, "gates", ".gate-salt"));
+      expect(r.minted).toBe(r.path!);
+      const minted = readFileSync(r.path!, "utf8");
+      expect(minted.trim()).toMatch(/^[0-9a-f]{64}$/);
+      expect(minted).not.toBe(PLANTED);
+      expect(readFileSync(join(pkg, "gates", ".gate-salt"), "utf8")).toBe(PLANTED);
+      // the minted salt outlives the package folder: it is not inside it
+      expect(r.path!.includes(`${sep}node_modules${sep}`)).toBe(false);
+    });
+
+    test(`mutant: with the package-folder exclusion off the planted salt is the one in use (${via})`, () => {
+      const work = join(SANDBOX, `mwork-${via.length}`);
+      const pkg = join(SANDBOX, `mvia-${via.length}`, "node_modules", "rungate");
+      mkdirSync(join(pkg, "gates"), { recursive: true });
+      writeFileSync(join(pkg, "gates", ".gate-salt"), PLANTED);
+      installCopy(pkg, true);
+      const env = { RUNGATE_WORK_DIR: work, HARNESS_ROOT: via === "HARNESS_ROOT" ? pkg : undefined };
+      const r = probe(pkg, "default", env);
+      // the run reached the mechanism: the live copy answers the work store, this one does not
+      expect(r.ok === true ? r.path : r.message).not.toBe(join(work, "gates", ".gate-salt"));
+    });
+  }
 });
 
 describe("#5269 sandbox", () => {
