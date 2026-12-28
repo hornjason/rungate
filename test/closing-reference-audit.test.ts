@@ -652,6 +652,19 @@ describe("#5261: a slice of a multi-slice card does not close the card", () => {
     expect(sliceClosesParent(new Set([3316, 7]), "part 2 of #3316", "last slice of #7\nFixes #3316\nFixes #7\n", "o/r").map(f => f.issue)).toEqual([3316]);
   });
 
+  test("more phrasings are claims, and prose 'slice 2 of the array' is not (5261)", () => {
+    for (const said of ["first slice of #3316", "slice of #3316", "Part 1 of 3 for #3316", "second part of #3316"]) {
+      expect(sliceClosesParent(new Set([3316]), "x", `${said}\nFixes #3316\n`, "o/r").map(f => f.issue)).toEqual([3316]);
+    }
+    expect(sliceClosesParent(new Set([9]), "fix", "The cache keeps slice 2 of the array warm.\nFixes #9\n", "o/r")).toEqual([]);
+  });
+
+  test("a bare slice is excused by `Part of #M` only when #M is not an issue the PR closes, and by `last slice of #N` only for a linked N (5261)", () => {
+    expect(sliceClosesParent(new Set([3316]), "slice 3", "Part of #3316\nFixes #3316\n", "o/r").map(f => f.issue)).toEqual([3316]);
+    expect(sliceClosesParent(new Set([3316]), "slice 3", "last slice of #9\nFixes #3316\n", "o/r").map(f => f.issue)).toEqual([3316]);
+    expect(sliceMessage(sliceClosesParent(new Set([3316]), "slice 3", "Fixes #3316\n", "o/r"), 1)).toContain("Part of <the card's number>");
+  });
+
   test("the final slice closing its card and its slice issue, saying `last slice of #N`, passes (5261)", () => {
     expect(sliceClosesParent(new Set([3316, 5300]), "slice 3", "last slice of #3316\nFixes #3316\nFixes #5300\n", "o/r")).toEqual([]);
   });

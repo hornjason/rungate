@@ -895,9 +895,9 @@ export interface SliceReading {
 
 const SLICE_PARENT = "(?:([\\w.-]+\\/[\\w.-]+))?#(\\d+)\\b";
 /** `slice 2`, which names no parent. */
-const BARE_SLICE = /\bslice[ \t]+\d+\b/gi;
+const BARE_SLICE = /\bslice[ \t]+\d+\b(?![ \t]+of[ \t]+(?:the|a|an|this|that|these|those|our|your|its)\b)/gi;
 /** `part 2 of #N`, `step 2 of #N`: counted only with the `#N`, so "ADR-013 step 4" and "part 2 of the fix" are prose. */
-const NUMBERED_OF = new RegExp(`\\b(?:part|step|slice)[ \\t]+\\d+[ \\t]+of[ \\t]+${SLICE_PARENT}`, "gi");
+const NUMBERED_OF = new RegExp(`\\b(?:(?:part|step|slice)[ \\t]+\\d+(?:[ \\t]+of[ \\t]+\\d+)?|(?:first|second|third|1st|2nd|3rd)[ \\t]+(?:part|step|slice)|slice)[ \\t]+(?:of|for)[ \\t]+${SLICE_PARENT}`, "gi");
 /** `groups A and B of the PLAN at #N`. */
 const GROUPS_OF_PLAN = new RegExp(`\\bgroups?\\b[^\\n#]{1,40}?\\bof[ \\t]+the[ \\t]+plan[ \\t]+at[ \\t]+${SLICE_PARENT}`, "gi");
 /** `last slice of #N`, unless negated: "not the last slice of #N" and "isn't the last slice of #N" excuse nothing. */
@@ -950,7 +950,9 @@ export interface SliceConflict {
  * #5261: the issues in GitHub's linked set that this pull request closes while its title or body calls
  * it a slice of them. A phrase that names a parent `#N` conflicts with #N when #N is linked; a phrase
  * with no parent (`slice 2`) conflicts with every linked issue unless the body says `Part of #M` for
- * some issue (the slice's own issue is the one it closes). `last slice of #N` excuses #N alone.
+ * some issue that the PR does not close (the slice's own issue is the one it closes), and unless
+ * `last slice of #N` names a linked issue (the others are then its slice issues). A phrase that names a
+ * parent is excused by `last slice of #N` for #N alone.
  */
 export function sliceClosesParent(
   linked: ReadonlySet<number>,
@@ -963,6 +965,8 @@ export function sliceClosesParent(
   if (claims.length === 0) return [];
   const ranges = maskedRanges(body ?? "");
   const partOf = partOfIssueNumbers(body ?? "", repoNameWithOwner, index => !ranges.some(r => index >= r.start && index < r.end));
+  const partOfElsewhere = [...partOf].some(m => !linked.has(m));
+  const lastSliceLinked = [...lastSliceOf].some(n => linked.has(n));
   const found = new Map<number, string[]>();
   const add = (issue: number, phrase: string) => {
     if (!linked.has(issue) || lastSliceOf.has(issue)) return;
@@ -972,7 +976,7 @@ export function sliceClosesParent(
   };
   for (const c of claims) {
     if (c.parent !== null) add(c.parent, c.phrase);
-    else if (partOf.size === 0 && lastSliceOf.size === 0) for (const n of linked) add(n, c.phrase);
+    else if (!partOfElsewhere && !lastSliceLinked) for (const n of linked) add(n, c.phrase);
   }
   return [...found].sort((a, b) => a[0] - b[0]).map(([issue, phrases]) => ({ issue, phrases }));
 }
@@ -980,13 +984,14 @@ export function sliceClosesParent(
 /** The refusal for a pull request that calls itself a slice of an issue it closes (#5261). */
 export function sliceMessage(conflicts: readonly SliceConflict[], prNumber: number): string {
   const rows = conflicts.map(c => `  #${c.issue}: ${c.phrases.map(p => `"${p}"`).join(", ")}.`).join("\n");
-  const first = conflicts[0]!.issue;
+  const named = conflicts[0]!.phrases.some(p => /#\d/.test(p));
+  const first = named ? `#${conflicts[0]!.issue}` : "<the card's number>";
   return (
     `PR #${prNumber} calls itself a slice, part or step of an issue it also closes:\n${rows}\n\n` +
     `Merging closes ${conflicts.length === 1 ? "it" : "them"} with work left. Pick one: ` +
     `(1) close a slice issue filed for this part ("Fixes #<slice issue>") and name the card with ` +
-    `"Part of #${first}", with no closing keyword before the card's number; or ` +
-    `(2) if this is the final slice, say "last slice of #${first}" in the body. ` +
+    `"Part of ${first}", with no closing keyword before the card's number; or ` +
+    `(2) if this is the final slice, say "last slice of ${first}" in the body. ` +
     `The check re-runs on an edit.`
   );
 }
