@@ -23,7 +23,7 @@
  * `.claude/rules/checks-must-be-able-to-fail.md`.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "fs";
+import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -1243,8 +1243,11 @@ describe("#1956 round 1: the decline path's four review findings", () => {
 describe("#1956 round 1: the decline CLI refuses a contradictory command line", () => {
   const CLI2 = join(import.meta.dir, "..", "scripts", "finding-promotion.ts");
 
-  function run(argv: string[]): { code: number; err: string } {
-    const p = Bun.spawnSync(["bun", CLI2, ...argv], { cwd: join(import.meta.dir, "..") });
+  function run(argv: string[], env?: Record<string, string | undefined>): { code: number; err: string } {
+    const p = Bun.spawnSync(["bun", CLI2, ...argv], {
+      cwd: join(import.meta.dir, ".."),
+      ...(env === undefined ? {} : { env }),
+    });
     return { code: p.exitCode ?? -1, err: new TextDecoder().decode(p.stderr) };
   }
 
@@ -1270,8 +1273,37 @@ describe("#1956 round 1: the decline CLI refuses a contradictory command line", 
     // Without this, a CLI that refused every --declines invocation would
     // pass the case above. This one must get PAST argument handling; it then
     // fails on the tracker or the board, which is a different message.
-    const { err } = run(["--issue", "999999999", "--declines", "a reason"]);
-    expect(err).not.toContain("cannot be combined");
+    //
+    // Hermetic (#5263): the tracker read is `gh issue view`, and the real gh
+    // on a host with a live login and no GH_TOKEN answers from the operator's
+    // login, which agent-test refuses as a live-login call and fails a green
+    // suite on. A stub `gh` first on the CHILD's PATH stands in: it logs its
+    // arguments and fails offline, so the read is reached, fails, and never
+    // leaves the machine.
+    const dir = mkdtempSync(join(tmpdir(), "finding-promotion-gh-stub-"));
+    try {
+      const bin = join(dir, "bin");
+      mkdirSync(bin);
+      const log = join(dir, "gh-calls.log");
+      writeFileSync(
+        join(bin, "gh"),
+        `#!/bin/sh\necho "$@" >> '${log}'\necho 'stub gh: offline' >&2\nexit 1\n`,
+      );
+      chmodSync(join(bin, "gh"), 0o755);
+      const { err } = run(["--issue", "999999999", "--declines", "a reason"], {
+        ...process.env,
+        PATH: `${bin}:${process.env.PATH ?? ""}`,
+      });
+      expect(err).not.toContain("cannot be combined");
+      // It got past argument handling to the tracker read, and that read
+      // failed offline: both lines are the script's own and the stub's.
+      expect(err).toContain("could not read #999999999 from the tracker");
+      expect(err).toContain("stub gh: offline");
+      // The read went to the stub, never to a real gh.
+      expect(readFileSync(log, "utf8")).toContain("issue view 999999999");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
   });
 });
 
