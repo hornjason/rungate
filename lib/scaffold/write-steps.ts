@@ -193,7 +193,7 @@ export function runScaffoldWriteSteps(
 
   // First of the three, #5271 (SC-73): a tree with no manifest gets one before anything reads it —
   // `ensureModuleType` below, the AGENTS.md write and the workflows all look at `package.json`.
-  createPackageManifest(projectPath, actions);
+  const wroteManifest = createPackageManifest(projectPath, actions);
 
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
   // whether to emit a type check by looking for tsconfig.json on disk.
@@ -203,6 +203,8 @@ export function runScaffoldWriteSteps(
   // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
   if (projectType === "workflow") ensureModuleType(projectPath, actions);
   else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
+  // #5271: PKG-2 wants the field whatever the type is, so a manifest this run wrote gets it for infra and content too (same `.js` guard).
+  else if (wroteManifest) ensureModuleType(projectPath, actions, { guardJs: true });
 
   // Phase 0.5: Generate AGENTS.md
   const generatedAgentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile, today);

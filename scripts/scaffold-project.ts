@@ -10,7 +10,6 @@
  */
 import { existsSync, lstatSync, statSync } from "fs";
 import { basename, join } from "path";
-import { isHarnessItself } from "../lib/harness-identity";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
@@ -96,8 +95,8 @@ try {
 // ── Main ───────────────────────────────────────────────────────
 
 const actions: string[] = [];
-// #5271: no manifest on disk (lstat: a dangling link is one) and not rungate itself, so write-steps will write one.
-const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { return !isHarnessItself(projectPath); } })();
+// #5271: no manifest on disk (lstat: a dangling link is one), so write-steps will write one.
+const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { return true; } })();
 const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
 const projectName = basename(projectPath);
 

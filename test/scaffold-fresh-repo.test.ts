@@ -630,10 +630,28 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(owed[0]).toContain("legacy.js");
   }, 60_000);
 
-  test("a rehearsal (no --fix) leaves no manifest on disk", () => {
+  test("a rehearsal (no --fix) reports the manifest it would write and leaves none on disk", () => {
     const root = bare();
-    scaffold(root);
+    const out = scaffold(root);
+    expect(out).toMatch(/CREATED:.*package\.json/);
     expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
+  // PKG-2 wants "type": "module" whatever the project type is: infra and content trees get the field too.
+  for (const type of ["infra", "content"]) {
+    test(`--type=${type}: the manifest still carries "type": "module" (PKG-2 reads it for every type)`, () => {
+      const root = bare();
+      scaffold(root, "--fix", `--type=${type}`);
+      expect(read(root).type).toBe("module");
+    }, 60_000);
+  }
+
+  test("a Dockerfile repository (detected infra) gets the type field too", () => {
+    const root = bare();
+    writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
+    const out = scaffold(root, "--fix");
+    expect(out).toContain("Detected project type: infra");
+    expect(read(root).type).toBe("module");
   }, 60_000);
 
   test("a dangling package.json symbolic link is refused, and nothing is written through it", () => {
