@@ -112,7 +112,7 @@
  *   is what an agent pays, so it is what is reported.
  */
 
-import { readFileSync, readdirSync, statSync } from "fs";
+import { readFileSync, readdirSync, realpathSync, statSync } from "fs";
 import { homedir } from "os";
 import { basename, isAbsolute, join, relative, resolve, sep } from "path";
 
@@ -759,7 +759,7 @@ function compareVersions(a: string, b: string): number {
   };
   const pa = parse(a);
   const pb = parse(b);
-  if (pa === null || pb === null) return pa === pb ? a.localeCompare(b) : pa === null ? -1 : 1;
+  if (pa === null || pb === null) return pa === pb ? a.localeCompare(b, "en", { numeric: true }) : pa === null ? -1 : 1;
   for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
     const d = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
     if (d !== 0) return d;
@@ -767,7 +767,7 @@ function compareVersions(a: string, b: string): number {
   if (pa.pre === pb.pre) return 0;
   if (pa.pre === null) return 1;
   if (pb.pre === null) return -1;
-  return pa.pre.localeCompare(pb.pre);
+  return pa.pre.localeCompare(pb.pre, "en", { numeric: true });
 }
 
 /** A relative path that stays under its base: no absolute form, no `..` segment, no NUL. */
@@ -819,9 +819,19 @@ function resolvePluginDir(
     }
     for (const [key, entries] of Object.entries(doc.plugins ?? {})) {
       if (key !== name && !key.startsWith(`${name}@`)) continue;
-      for (const entry of Array.isArray(entries) ? entries : []) {
-        const p = (entry as { installPath?: unknown })?.installPath;
-        if (typeof p === "string" && p !== "") return { dir: resolve(p), route: "installed_plugins.json", version: basename(p) };
+      // A shape this reader does not know is UNMEASURED: falling through to the
+      // cache would count a folder the sessions may not load.
+      if (!Array.isArray(entries)) throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" is not a list of installs`);
+      for (const entry of entries) {
+        const e = entry as { scope?: unknown; installPath?: unknown };
+        // A project- or local-scope install loads only in its own project; a
+        // user-scope one (or one with no scope) is what every session loads.
+        if (e?.scope !== undefined && e.scope !== "user") continue;
+        if (typeof e?.installPath !== "string" || e.installPath === "") continue;
+        if (!isAbsolute(e.installPath)) {
+          throw new SurfaceUnmeasured(`${installedFile}: installPath "${e.installPath}" for "${key}" is not absolute`);
+        }
+        return { dir: resolve(e.installPath), route: "installed_plugins.json", version: basename(e.installPath) };
       }
     }
   }
@@ -843,6 +853,7 @@ function resolvePluginDir(
 
 function readProfileFile(root: string, spec: string, opts: ProfileEnv): ProfileFile {
   let path: string;
+  let base: string;
   let route: ProfileRoute = "root";
   let version: string | null = null;
   if (spec.startsWith(PLUGIN_PREFIX)) {
@@ -857,13 +868,21 @@ function readProfileFile(root: string, spec: string, opts: ProfileEnv): ProfileF
     route = at.route;
     version = at.version;
     path = join(at.dir, rel);
+    base = at.dir;
   } else {
     if (!isContained(spec)) throw new SurfaceUnmeasured(`profile path "${spec}" is not a path inside ${root}`);
     path = join(root, spec);
+    base = root;
   }
   let bytes: number;
   try {
-    bytes = readFileSync(path).length;
+    // The lexical check above does not see a symlink: the real path must stay inside the base.
+    const real = realpathSync(path);
+    const realBase = realpathSync(base);
+    if (real !== realBase && !real.startsWith(realBase + sep)) {
+      throw new Error(`resolves to ${real}, outside ${realBase}`);
+    }
+    bytes = readFileSync(real).length;
   } catch (e) {
     throw new SurfaceUnmeasured(`profile file "${spec}" (${path}) could not be read: ${(e as Error).message}`);
   }
@@ -888,6 +907,11 @@ export function measureSessionProfiles(
   return profiles.map(p => {
     if (typeof p?.name !== "string" || p.name === "") {
       throw new SurfaceUnmeasured(`a session profile has no name`);
+    }
+    for (const f of [p.agentFile, p.briefFile]) {
+      if (f !== undefined && (typeof f !== "string" || f === "")) {
+        throw new SurfaceUnmeasured(`session profile "${p.name}" has a file that is not a non-empty string`);
+      }
     }
     const specs = [p.agentFile, p.briefFile].filter((s): s is string => s !== undefined);
     if (specs.length === 0) {

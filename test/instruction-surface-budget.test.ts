@@ -36,7 +36,7 @@
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
 import {
@@ -1311,5 +1311,106 @@ describe("#5288: the consumer's config carries the profiles and conformity reads
     const verdict = instructionSurfaceViolations(root);
     expect(verdict.unmeasured).toContain("UNMEASURED");
     expect(verdict.unmeasured).toContain("gone.md");
+  });
+});
+
+describe("#5288: review repairs — what the profile reader refuses instead of guessing", () => {
+  const mk = () => plantedRoot({ "a.md": filler(200) }, { files: { "src/a.ts": "export {};\n" } });
+  const home = () => {
+    const h = mkdtempSync(join(tmpdir(), "surface-home-"));
+    scratch.push(h);
+    return h;
+  };
+  const putInstalled = (h: string, plugins: unknown) => {
+    mkdirSync(join(h, ".claude", "plugins"), { recursive: true });
+    writeFileSync(join(h, ".claude", "plugins", "installed_plugins.json"), JSON.stringify({ version: 2, plugins }));
+  };
+  const plantFile = (p: string, bytes: number) => {
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, "x".repeat(bytes));
+  };
+  const BRIEF = "plugin:fleetglass/b.md";
+  const one = (r: string, h: string) =>
+    measureSessionProfiles(r, [{ name: "k", briefFile: BRIEF }], measureConcurrentLoad(r), { env: {}, home: h })[0]!;
+
+  test("a project-scope install is skipped: the user-scope one is what a session loads", () => {
+    const h = home();
+    const a = join(h, "p40");
+    const b = join(h, "p50");
+    plantFile(join(a, "b.md"), 40);
+    plantFile(join(b, "b.md"), 50);
+    putInstalled(h, {
+      "fleetglass@m": [
+        { scope: "project", projectPath: "/other", installPath: a },
+        { scope: "user", installPath: b },
+      ],
+    });
+    expect(one(mk(), h).files[0]!.bytes).toBe(50);
+  });
+
+  test("an entry that is not a list, or an installPath that is not absolute, is UNMEASURED", () => {
+    const r = mk();
+    const h1 = home();
+    putInstalled(h1, { "fleetglass@m": { scope: "user", installPath: join(h1, "x") } });
+    expect(() => one(r, h1)).toThrow(SurfaceUnmeasured);
+    const h2 = home();
+    putInstalled(h2, { "fleetglass@m": [{ scope: "user", installPath: "relative/dir" }] });
+    expect(() => one(r, h2)).toThrow(SurfaceUnmeasured);
+  });
+
+  test("a symlink that leaves the root or the plugin folder is UNMEASURED, not followed", () => {
+    const r = mk();
+    const outside = join(mkdtempSync(join(tmpdir(), "surface-outside-")), "secret.md");
+    scratch.push(dirname(outside));
+    plantFile(outside, 10);
+    symlinkSync(outside, join(r, "link.md"));
+    expect(() => measureSessionProfiles(r, [{ name: "k", agentFile: "link.md" }], measureConcurrentLoad(r))).toThrow(
+      SurfaceUnmeasured,
+    );
+    const h = home();
+    const dir = join(h, "p");
+    mkdirSync(dir, { recursive: true });
+    symlinkSync(outside, join(dir, "b.md"));
+    putInstalled(h, { "fleetglass@m": [{ scope: "user", installPath: dir }] });
+    expect(() => one(r, h)).toThrow(SurfaceUnmeasured);
+  });
+
+  test("a profile file that is not a string reads UNMEASURED with the refusal exit, not a crash", () => {
+    const r = mk();
+    for (const bad of [5, null, ""]) {
+      expect(() =>
+        measureSessionProfiles(r, [{ name: "k", agentFile: bad as unknown as string }], measureConcurrentLoad(r)),
+      ).toThrow(SurfaceUnmeasured);
+    }
+    const dir = mkdtempSync(join(tmpdir(), "surface-profiles-"));
+    scratch.push(dir);
+    const f = join(dir, "p.json");
+    writeFileSync(f, JSON.stringify([{ name: "w", agentFile: 5 }]));
+    const real = refusesAndMutantDoesNot(["--root", r, "--profiles", f]);
+    expect(real.err).toContain("UNMEASURED");
+    expect(real.err).not.toContain("TypeError");
+  });
+
+  test("prerelease versions sort numerically: rc.10 is newer than rc.9", () => {
+    const h = home();
+    for (const [v, n] of [["1.0.0-rc.9", 9], ["1.0.0-rc.10", 10]] as const) {
+      plantFile(join(h, ".claude", "plugins", "cache", "m", "fleetglass", v, "b.md"), n);
+    }
+    expect(one(mk(), h).files[0]!.bytes).toBe(10);
+  });
+
+  test("a budget the config sets is judged against the heaviest session, so a profile raises what it may set", () => {
+    const root = plantedRoot({ "a.md": filler(10_000) }, { files: { "src/a.ts": "export {};\n", "brief.md": filler(70_000) } });
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    const cfg = (budgetBytes: number) =>
+      writeFileSync(
+        join(root, ".claude", "rungate", "config.json"),
+        JSON.stringify({ project: "c", instructionSurface: { budgetBytes, sessionProfiles: [{ name: "s", briefFile: "brief.md" }] } }),
+      );
+    // Root peak ~10.4k; the session's peak ~80.4k. 100,000 is within 35% of the session, far above the root.
+    cfg(100_000);
+    expect(instructionSurfaceViolations(root).violations.join("\n")).not.toContain("more than 35% above");
+    cfg(120_000);
+    expect(instructionSurfaceViolations(root).violations.join("\n")).toContain("more than 35% above");
   });
 });
