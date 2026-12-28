@@ -619,6 +619,30 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
   }, 240_000);
 
+  test("no commit yet (#5293): the doc-rule line is measured and the scaffolded suite reads 0 failures", () => {
+    const root = bare();
+    const out = scaffold(root, "--fix");
+    // Nothing is committed: this is the consumer's path before their first commit.
+    expect(git(root, "rev-parse", "--verify", "--quiet", "HEAD").status, "the fixture has a commit").toBe(1);
+    const docRules = out.split("\n").filter(l => l.trimStart().startsWith("DOC-RULES:"));
+    expect(docRules.length, out).toBe(1);
+    expect(docRules[0]).not.toContain("UNMEASURED");
+
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    for (const check of ["HYGIENE-6", "HYGIENE-11"]) {
+      expect(xml).toContain(check);
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${check}[^"]*"[^>]*>\\s*<skipped`));
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+    assertContained();
+  }, 240_000);
+
   test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
     const root = bare();
     writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");

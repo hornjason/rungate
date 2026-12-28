@@ -11,7 +11,8 @@
  * keeps them out. A number nobody enforces drifts back inside a week.
  *
  * Usage:
- *   bun scripts/check-instruction-surface.ts [--root <dir>] [--json]
+ *   bun scripts/check-instruction-surface.ts [--root <dir>] [--json] [--profiles <file>]
+ *   --profiles: a JSON array of session profiles ({ name, agentFile?, briefFile? }, #5288).
  *
  * Exit 0 under budget, REFUSE_EXIT over it or on an unreadable population.
  *
@@ -111,8 +112,9 @@
  *   is what an agent pays, so it is what is reported.
  */
 
-import { readFileSync, readdirSync, statSync } from "fs";
-import { join, relative, resolve, sep } from "path";
+import { readFileSync, readdirSync, realpathSync, statSync } from "fs";
+import { homedir } from "os";
+import { basename, isAbsolute, join, relative, resolve, sep } from "path";
 
 /** The one exit code every refusal travels through. See note 1 above. */
 export const REFUSE_EXIT = 1;
@@ -692,8 +694,302 @@ export function headroomWarning(reading: ConcurrentLoadReading): string {
  * rungate generates into consumers (#2599) both ask it, so they cannot
  * disagree about where the line is.
  */
-export function overPeakBudget(reading: ConcurrentLoadReading): boolean {
+export function overPeakBudget(reading: Pick<ConcurrentLoadReading, "peakBytes" | "budgetBytes">): boolean {
   return reading.peakBytes > ceiling(reading.budgetBytes);
+}
+
+// ── Session profiles: what a session KIND loads beyond the root (#5288) ───
+//
+// `measureConcurrentLoad` reads a root's CLAUDE.md, AGENTS.md and rules. A
+// session also loads its agent body file and its brief, which that reading
+// never opens: on 2026-12-28 a real rungate shepherd started at 63,188 bytes
+// (99% of budget) and peaked at 91,210 (143%) while this check passed. A
+// profile names a session kind and its files; the files join the launch floor
+// and the peak, and `overPeakBudget` stays the one decider.
+
+/** One session kind. At least one of the two files is named, or it would count as 0. */
+export interface SessionProfile {
+  name: string;
+  /** The agent body file, repo-relative or `plugin:<name>/<path>`. */
+  agentFile?: string;
+  /** The brief the session is started with, same two forms. */
+  briefFile?: string;
+}
+
+/** How a profile file's path was resolved: the route, never a guess. */
+export type ProfileRoute = "root" | "installed_plugins.json" | "cache" | `env ${string}`;
+
+export interface ProfileFile {
+  /** The path as the profile spells it. */
+  path: string;
+  bytes: number;
+  resolvedBy: ProfileRoute;
+  /** The plugin version folder read, or null for a repo file or an env checkout. */
+  pluginVersion: string | null;
+}
+
+export interface ProfileReading {
+  name: string;
+  /** The launch floor plus the profile's files. */
+  launchBytes: number;
+  /** The root's peak plus the profile's files. */
+  peakBytes: number;
+  budgetBytes: number;
+  files: ProfileFile[];
+}
+
+export interface ProfileEnv {
+  env?: Record<string, string | undefined>;
+  home?: string;
+}
+
+const PLUGIN_PREFIX = "plugin:";
+const PLUGIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_.-]*$/;
+
+/** The env var that points a plugin name at a checkout: `fleetglass` → `RUNGATE_PLUGIN_DIR_FLEETGLASS`. */
+export function pluginDirVar(name: string): string {
+  return `RUNGATE_PLUGIN_DIR_${name.toUpperCase().replace(/[^A-Z0-9]/g, "_")}`;
+}
+
+/** Digits compare as numbers (0.0.10 > 0.0.9); a release outranks its own prerelease; the unparseable sorts lowest. */
+function compareVersions(a: string, b: string): number {
+  const parse = (v: string) => {
+    const m = /^(\d+(?:\.\d+)*)(?:-(.+))?$/.exec(v);
+    return m ? { nums: m[1]!.split(".").map(Number), pre: m[2] ?? null } : null;
+  };
+  const pa = parse(a);
+  const pb = parse(b);
+  if (pa === null || pb === null) return pa === pb ? a.localeCompare(b, "en", { numeric: true }) : pa === null ? -1 : 1;
+  for (let i = 0; i < Math.max(pa.nums.length, pb.nums.length); i++) {
+    const d = (pa.nums[i] ?? 0) - (pb.nums[i] ?? 0);
+    if (d !== 0) return d;
+  }
+  if (pa.pre === pb.pre) return 0;
+  if (pa.pre === null) return 1;
+  if (pb.pre === null) return -1;
+  return pa.pre.localeCompare(pb.pre, "en", { numeric: true });
+}
+
+/** A relative path that stays under its base: no absolute form, no `..` segment, no NUL. */
+function isContained(rel: string): boolean {
+  return rel.length > 0 && !rel.includes("\0") && !isAbsolute(rel) && !rel.split(/[\\/]/).includes("..");
+}
+
+function subdirs(dir: string): string[] {
+  try {
+    return readdirSync(dir, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name);
+  } catch {
+    return [];
+  }
+}
+
+/** Same folder, symlinks followed (/tmp vs /private/tmp); resolve() alone when a path is unreadable. */
+function samePath(a: string, b: string): boolean {
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  return real(a) === real(b);
+}
+
+/**
+ * The folder of an installed plugin, and the route that found it.
+ *
+ * Order: the env var, then the `installPath` of the plugin's entry in
+ * `installed_plugins.json`, then the highest version folder in the cache. A
+ * cache can hold a folder newer than the installed one, and sessions load the
+ * installed one. An entry that names a folder is the answer even when the file
+ * is not there: falling through to the cache would count bytes no session loads.
+ */
+function resolvePluginDir(
+  name: string,
+  env: Record<string, string | undefined>,
+  home: string,
+  root: string,
+): { dir: string; route: ProfileRoute; version: string | null } {
+  const v = pluginDirVar(name);
+  const fromEnv = env[v];
+  if (fromEnv !== undefined && fromEnv !== "") return { dir: resolve(fromEnv), route: `env ${v}`, version: null };
+
+  const installedFile = join(home, ".claude", "plugins", "installed_plugins.json");
+  let text: string | null = null;
+  try {
+    text = readFileSync(installedFile, "utf-8");
+  } catch (e) {
+    if (!(e instanceof Error && "code" in e && e.code === "ENOENT")) {
+      throw new SurfaceUnmeasured(`cannot read ${installedFile} to find plugin "${name}": ${(e as Error).message}`);
+    }
+  }
+  if (text !== null) {
+    let doc: { plugins?: Record<string, unknown> };
+    try {
+      doc = JSON.parse(text);
+    } catch (e) {
+      throw new SurfaceUnmeasured(`${installedFile} is not valid JSON, so plugin "${name}" cannot be located: ${(e as Error).message}`);
+    }
+    if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
+      throw new SurfaceUnmeasured(`${installedFile} is not a JSON object, so plugin "${name}" cannot be located`);
+    }
+    const plugins: unknown = doc.plugins;
+    if (plugins !== undefined && (plugins === null || typeof plugins !== "object" || Array.isArray(plugins))) {
+      throw new SurfaceUnmeasured(`${installedFile}: "plugins" is not an object, so plugin "${name}" cannot be located`);
+    }
+    const listed: { key: string; entry: unknown }[] = [];
+    for (const [key, entries] of Object.entries((plugins ?? {}) as Record<string, unknown>)) {
+      if (key !== name && !key.startsWith(`${name}@`)) continue;
+      // A shape this reader does not know is UNMEASURED: falling through to the
+      // cache would count a folder the sessions may not load.
+      if (!Array.isArray(entries)) throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" is not a list of installs`);
+      for (const entry of entries) listed.push({ key, entry });
+    }
+    // An install scoped to this root is the one that loads here, whatever order
+    // Claude Code listed the entries in: look for it before any user entry.
+    const rootScoped = (entry: unknown): boolean => {
+      const p = entry as { scope?: unknown; projectPath?: unknown };
+      return (p?.scope === "project" || p?.scope === "local") && typeof p.projectPath === "string" && samePath(p.projectPath, root);
+    };
+    listed.sort((a, b) => Number(rootScoped(b.entry)) - Number(rootScoped(a.entry)));
+    {
+      for (const { key, entry } of listed) {
+        const e = entry as { scope?: unknown; installPath?: unknown; projectPath?: unknown };
+        // A project- or local-scope install loads only in its own project; a
+        // user-scope one (or one with no scope) is what every session loads.
+        const forThisRoot = typeof e?.projectPath === "string" && samePath(e.projectPath, root);
+        if (e?.scope !== undefined && e.scope !== "user" && e.scope !== "project" && e.scope !== "local") {
+          throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" has a scope this reader does not know (${JSON.stringify(e.scope)}), so the folder sessions load is unknown`);
+        }
+        if (e?.scope !== undefined && e.scope !== "user" && !forThisRoot) continue;
+        if (typeof e?.installPath !== "string" || e.installPath === "") {
+          throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" names no installPath, so the folder sessions load is unknown`);
+        }
+        if (!isAbsolute(e.installPath)) {
+          throw new SurfaceUnmeasured(`${installedFile}: installPath "${e.installPath}" for "${key}" is not absolute`);
+        }
+        return { dir: resolve(e.installPath), route: "installed_plugins.json", version: basename(e.installPath) };
+      }
+    }
+  }
+
+  const cache = join(home, ".claude", "plugins", "cache");
+  const found: { dir: string; version: string }[] = [];
+  for (const market of subdirs(cache)) {
+    for (const ver of subdirs(join(cache, market, name))) found.push({ dir: join(cache, market, name, ver), version: ver });
+  }
+  found.sort((a, b) => compareVersions(b.version, a.version));
+  if (found.length > 0) return { dir: found[0]!.dir, route: "cache", version: found[0]!.version };
+
+  throw new SurfaceUnmeasured(
+    `plugin "${name}" is not installed here: no ${v}, no entry in ${installedFile}, no folder under ${cache}. ` +
+      `A profile naming it cannot be counted, and a file that cannot be counted is never 0 bytes (#5288). ` +
+      `Install the plugin, set ${v} to a checkout, or name a repo-relative copy.`,
+  );
+}
+
+function readProfileFile(root: string, spec: string, opts: ProfileEnv): ProfileFile {
+  let path: string;
+  let base: string;
+  let route: ProfileRoute = "root";
+  let version: string | null = null;
+  if (spec.startsWith(PLUGIN_PREFIX)) {
+    const rest = spec.slice(PLUGIN_PREFIX.length);
+    const slash = rest.indexOf("/");
+    const name = slash < 0 ? rest : rest.slice(0, slash);
+    const rel = slash < 0 ? "" : rest.slice(slash + 1);
+    if (!PLUGIN_NAME.test(name) || name.includes("..") || !isContained(rel)) {
+      throw new SurfaceUnmeasured(`profile path "${spec}" is not plugin:<name>/<path> with a path inside the plugin folder`);
+    }
+    const at = resolvePluginDir(name, opts.env ?? process.env, opts.home ?? homedir(), root);
+    route = at.route;
+    version = at.version;
+    path = join(at.dir, rel);
+    base = at.dir;
+  } else {
+    if (!isContained(spec)) throw new SurfaceUnmeasured(`profile path "${spec}" is not a path inside ${root}`);
+    path = join(root, spec);
+    base = root;
+  }
+  let bytes: number;
+  try {
+    // The lexical check above does not see a symlink: the real path must stay inside the base.
+    const real = realpathSync(path);
+    const realBase = realpathSync(base);
+    if (real !== realBase && !real.startsWith(realBase + sep)) {
+      throw new Error(`resolves to ${real}, outside ${realBase}`);
+    }
+    bytes = readFileSync(real).length;
+  } catch (e) {
+    throw new SurfaceUnmeasured(`profile file "${spec}" (${path}) could not be read: ${(e as Error).message}`);
+  }
+  return { path: spec, bytes, resolvedBy: route, pluginVersion: version };
+}
+
+/**
+ * For each profile: launch = the root's launch floor plus the profile's files,
+ * peak = the root's peak plus them. Whole files, frontmatter included, so the
+ * count errs high: what a session reads is at most what is on disk.
+ *
+ * A profile with no file, an unsafe path or an unreadable file THROWS
+ * `SurfaceUnmeasured`. It is never counted as 0 bytes.
+ */
+export function measureSessionProfiles(
+  root: string,
+  profiles: SessionProfile[],
+  reading: ConcurrentLoadReading,
+  opts: ProfileEnv = {},
+): ProfileReading[] {
+  const abs = resolve(root);
+  return profiles.map(p => {
+    if (typeof p?.name !== "string" || p.name === "") {
+      throw new SurfaceUnmeasured(`a session profile has no name`);
+    }
+    for (const f of [p.agentFile, p.briefFile]) {
+      if (f !== undefined && (typeof f !== "string" || f === "")) {
+        throw new SurfaceUnmeasured(`session profile "${p.name}" has a file that is not a non-empty string`);
+      }
+    }
+    const specs = [p.agentFile, p.briefFile].filter((s): s is string => s !== undefined);
+    if (specs.length === 0) {
+      throw new SurfaceUnmeasured(`session profile "${p.name}" names neither agentFile nor briefFile, so it would count as 0 bytes`);
+    }
+    const files = specs.map(s => readProfileFile(abs, s, opts));
+    const added = files.reduce((n, f) => n + f.bytes, 0);
+    return {
+      name: p.name,
+      launchBytes: reading.launch.totalBytes + added,
+      peakBytes: reading.peakBytes + added,
+      budgetBytes: reading.budgetBytes,
+      files,
+    };
+  });
+}
+
+/**
+ * The peak a consumer's configured budget is judged against: the root's, or
+ * the heaviest session profile's when one is heavier. The scaffold report and
+ * SURFACE-1 both call this, so one budget gets one verdict.
+ */
+export function heaviestPeakBytes(rootPeakBytes: number, profiles: readonly { peakBytes: number }[]): number {
+  return Math.max(rootPeakBytes, ...profiles.map(p => p.peakBytes));
+}
+
+/** One decider: the same `overPeakBudget` the root's peak is held to. */
+export function profileOverBudget(r: ProfileReading): boolean {
+  return overPeakBudget(r);
+}
+
+/** A profile as one line: its launch and peak, and for each file its bytes and the route that found it. */
+export function profileReport(r: ProfileReading): string {
+  const used = Math.round((r.peakBytes / r.budgetBytes) * 100);
+  const files = r.files
+    .map(f => `${f.path} ${f.bytes.toLocaleString()} (${f.resolvedBy}${f.pluginVersion === null ? "" : ` ${f.pluginVersion}`})`)
+    .join(" · ");
+  return (
+    `PROFILE ${r.name}: launch ${r.launchBytes.toLocaleString()} bytes, peak ${r.peakBytes.toLocaleString()} bytes, ` +
+    `budget ${r.budgetBytes.toLocaleString()}, ${used}% used — ${files}`
+  );
 }
 
 /**
@@ -789,14 +1085,30 @@ export function surfaceReport(
   return lines;
 }
 
+/** `--profiles <file>`: a JSON array of `SessionProfile`. A file that is not one is UNMEASURED, never "no profiles". */
+function loadProfilesFile(file: string | undefined): SessionProfile[] {
+  if (file === undefined || file === "") throw new SurfaceUnmeasured("--profiles needs a JSON file of session profiles");
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(readFileSync(file, "utf-8"));
+  } catch (e) {
+    throw new SurfaceUnmeasured(`--profiles ${file} could not be read as JSON: ${(e as Error).message}`);
+  }
+  if (!Array.isArray(parsed)) throw new SurfaceUnmeasured(`--profiles ${file} is not a JSON array of session profiles`);
+  return parsed as SessionProfile[];
+}
+
 function main(argv: string[]): number {
   const rootArg = argv.indexOf("--root");
   const root = rootArg >= 0 ? argv[rootArg + 1]! : process.cwd();
   const asJson = argv.includes("--json");
+  const profilesArg = argv.indexOf("--profiles");
 
   let peak: ConcurrentLoadReading;
+  let profiles: ProfileReading[] = [];
   try {
     peak = measureConcurrentLoad(root);
+    if (profilesArg >= 0) profiles = measureSessionProfiles(root, loadProfilesFile(argv[profilesArg + 1]), peak);
   } catch (err) {
     if (!(err instanceof SurfaceUnmeasured)) throw err;
     console.error(`UNMEASURED: ${err.message}`);
@@ -808,7 +1120,7 @@ function main(argv: string[]): number {
     // The launch reading stays at the top level: it is what #1009's callers
     // read, and burying it under a new key would be a silent contract change
     // dressed as an addition.
-    console.log(JSON.stringify({ ...reading, concurrent: peak, headroom: headroom(peak) }, null, 2));
+    console.log(JSON.stringify({ ...reading, concurrent: peak, headroom: headroom(peak), profiles }, null, 2));
   } else {
     for (const e of [...reading.entries].sort((a, b) => b.bytes - a.bytes)) {
       console.log(`${String(e.bytes).padStart(8)}  ${e.file}${e.excluded ? `  [${e.excluded}]` : ""}`);
@@ -829,6 +1141,7 @@ function main(argv: string[]): number {
     console.log(
       `${String(h.bytes).padStart(8)}  HEADROOM (${Math.round(h.used * 100)}% of budget used)`,
     );
+    for (const p of profiles) console.log(profileReport(p));
   }
 
   // #1069. Printed before the refusals below and independent of them: a tree
@@ -883,6 +1196,20 @@ function main(argv: string[]): number {
   if (overPeakBudget(peak)) {
     console.error("");
     console.error(overPeakReport(peak));
+    return REFUSE_EXIT;
+  }
+  // #5288. Each session kind is held to the same ceiling by the same
+  // comparison; a profile's files only add bytes to the number compared.
+  const overProfiles = profiles.filter(profileOverBudget);
+  if (overProfiles.length > 0) {
+    console.error("");
+    for (const p of overProfiles) {
+      console.error(
+        `OVER BUDGET: ${profileReport(p)}. Its agent file and brief load on top of the repository's ` +
+          `surface, so the session is over the ${ceiling(p.budgetBytes).toLocaleString()}-byte ceiling ` +
+          `(SURFACE_BUDGET_BYTES less the reserved row). Cut the brief or the agent file, or move records out of the rules (#5288).`,
+      );
+    }
     return REFUSE_EXIT;
   }
   return 0;

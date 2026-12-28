@@ -34,13 +34,18 @@ import {
   behavioralReading,
   readCache,
 } from "./behavioral-cache";
-import { configuredSurfaceBudget, tryLoadRungateConfig } from "./config-loader";
+import { configuredSessionProfiles, configuredSurfaceBudget, tryLoadRungateConfig } from "./config-loader";
 import {
   isSurfaceUnreadable,
   judgeConsumerBudget,
+  heaviestPeakBytes,
   measureConcurrentLoad,
+  measureSessionProfiles,
   overPeakBudget,
   overPeakReport,
+  profileOverBudget,
+  profileReport,
+  type ProfileReading,
 } from "../scripts/check-instruction-surface";
 import {
   type ProtectionFacts,
@@ -4659,17 +4664,32 @@ export function unmeasuredScanReason(
  */
 export function instructionSurfaceViolations(root: string): { unmeasured: string | null; violations: string[] } {
   let reading: ReturnType<typeof measureConcurrentLoad>;
+  let profiles: ProfileReading[];
   try {
     reading = measureConcurrentLoad(root);
+    // #5288: each session kind the config names adds its agent file and brief.
+    profiles = measureSessionProfiles(root, configuredSessionProfiles(root), reading);
   } catch (e) {
     if (!isSurfaceUnreadable(e)) throw e;
     return { unmeasured: `UNMEASURED: the instruction surface could not be read — ${e.message}`, violations: [] };
   }
-  const budget = judgeConsumerBudget(configuredSurfaceBudget(root), reading.peakBytes);
+  // The consumer's budget is held to 35% above what the heaviest session
+  // really loads, so a profile that raises the peak raises what it may set.
+  const heaviest = heaviestPeakBytes(reading.peakBytes, profiles);
+  const budget = judgeConsumerBudget(configuredSurfaceBudget(root), heaviest);
   const held = { ...reading, budgetBytes: budget.budgetBytes };
   const violations: string[] = [];
   if (budget.refused !== null) violations.push(budget.refused);
   if (overPeakBudget(held)) violations.push(overPeakReport(held));
+  for (const p of profiles) {
+    const heldProfile = { ...p, budgetBytes: budget.budgetBytes };
+    if (profileOverBudget(heldProfile)) {
+      violations.push(
+        `OVER BUDGET: ${profileReport(heldProfile)}. The session's agent file and brief load on top of the ` +
+          `repository's surface; cut either, or move records out of the rules (#5288).`,
+      );
+    }
+  }
   return { unmeasured: null, violations };
 }
 
