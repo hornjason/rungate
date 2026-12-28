@@ -221,6 +221,20 @@ describe("#323: HYGIENE-11's date lookup is one git call and still agrees with g
     expect(lastCommitDates(notARepo, ["x.md"]).size).toBe(0);
   });
 
+  test("a repository with no commit returns empty without throwing (#5293)", () => {
+    // `git log` exits 128 there, because HEAD names nothing yet. No path has a
+    // commit date, which is the same answer as no `.git` at all, so a fresh
+    // `git init` tree is not a failure. The decision is git's own exit codes
+    // (`rev-parse`), never the localised stderr text.
+    const fresh = mkdtempSync(join(tmpdir(), "rg-nocommit-"));
+    const init = spawnSync("git", ["init", "-q"], { cwd: fresh, encoding: "utf-8" });
+    expect(init.status, init.stderr).toBe(0);
+    const head = spawnSync("git", ["rev-parse", "--verify", "--quiet", "HEAD"], { cwd: fresh, encoding: "utf-8" });
+    expect(head.status, "the fixture has a commit, so this proves nothing").toBe(1);
+    writeFileSync(join(fresh, "x.md"), "# x\n");
+    expect(lastCommitDates(fresh, ["x.md"]).size).toBe(0);
+  });
+
   test("HYGIENE-11 makes one git call, not one per file", () => {
     // What keeps it fixed. The equivalence test above passes just as well
     // against a reintroduced loop, so without this the next refactor can put
