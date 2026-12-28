@@ -614,7 +614,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     rmSync(join(root, ".suite-junit.xml"), { force: true });
     const out2 = scaffold(root, "--fix");
     expect(out2).toContain("Detected project type: code");
-    expect(git(root, "status", "--porcelain").stdout.replace(/.*node_modules.*\n?/g, "")).toBe("");
+    expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
   }, 240_000);
 
   test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
