@@ -2228,7 +2228,7 @@ function withoutDataArguments(raw: string): string {
       if (!operand || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
       const rest = words.slice(at + 2);
       if (rest.some(w => w.meta)) return false;
-      const data = rest.filter(w => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && s.text.includes(`'${w.text}'`) && !/[|<>`]|\$\(/.test(w.text) && !CLOSE_INVOCATION.test(w.text));
+      const data = rest.filter(w => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && s.text.includes(`'${w.text}'`) && !/[|<>`]|\$\(/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
       return data.length > 0 ? data.reduce((t, w) => t.replace(`'${w.text}'`, "''"), s.text) : false;
     }
     if (!WRAPPERS.has(baseOf(head)) && !SCRIPT_SHELLS.has(baseOf(head))) return false;
