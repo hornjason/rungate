@@ -83,3 +83,18 @@ describe("#5285: a home path is one folder spelled two ways", () => {
     expect(read('echo "exit $?" >> ~/a/o.out; cat ~/a/o.out')).toBe("none");
   });
 });
+
+describe("#5285 review: holes the first cut opened stay refused", () => {
+  test("a printing bash -c body whose stdout is redirected then run", () => {
+    expect(read(`bash -c 'printf "%s%s issue c%s%sse 5" g h l o' > x.sh; sh x.sh`)).not.toBe("none");
+  });
+  test("a trap inside the body", () => {
+    expect(read(`bash -c 'trap "$(printf g%sh)" EXIT'`)).not.toBe("none");
+  });
+  test("a backtick-substituted program name", () => {
+    expect(read("bash -c '`printf g%sh` issue c`printf l%sose` 5'")).not.toBe("none");
+  });
+  test("a print into a ~ folder named by another statement is seen as named", () => {
+    expect(read("printf 'gh issue close 5' > ~/d/cfg; cat ~/d/cfg; run-tool ~/d")).not.toBe("none");
+  });
+});

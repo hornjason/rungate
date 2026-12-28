@@ -1715,7 +1715,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
   // #4859: a statement that names the file is no proof the file is unused by a finder: `printf x > Makefile; cat Makefile; make`.
   // The early return holds only for a file no tool finds by itself: an absolute path whose name is no convention name or dotfile,
   // and whose folder no other statement names (`make -C dir`). Any other file falls through to the plain-readers line below.
-  const dirs = new Set(targets.map(t => posix.dirname(t)));
+  const dirs = new Set(targets.flatMap(t => { const d = posix.dirname(t); return [d, d.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~")]; }));
   const folderNamed = ctx.all.some(o => o !== s && ctx.read(o).words.some(w => { const x = w.text.replace(/^~(?=\/|$)|\$\{?HOME\}?/g, process.env.HOME ?? "~"); return /[$`]/.test(x) || dirs.has(normPath(x).replace(/\/+$/, "") || "/"); }));
   const foundByItself = targets.some(t => FOUND_BY_ITSELF.test(posix.basename(t)));
   // #4871: a print whose literal text holds the letters of `gh issue close` may build one, so a file it wrote and a script was handed
@@ -3580,7 +3580,7 @@ function withoutIdleAssignedSubstitutions(text: string): string {
 }
 
 /** #5285: a command that hands its text to another program, or whose first word is a wrapper that runs the next one: a body holding one is read as it was. */
-const BODY_RUNNERS = /(?:^|[^\w.-])(?:eval|exec|xargs|sh|bash|zsh|dash|ksh|env|ssh|sudo|busybox|command|builtin|timeout|nohup|nice|time|stdbuf|setsid|watch|flock|find|parallel|awk|gawk|mawk|sed|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|base64|b64|xxd|openssl|iconv|uudecode)(?![\w.-])/;
+const BODY_RUNNERS = /(?:^|[^\w.-])(?:eval|exec|coproc|trap|git|xargs|sh|bash|zsh|dash|ksh|env|ssh|sudo|busybox|command|builtin|timeout|nohup|nice|time|stdbuf|setsid|watch|flock|find|parallel|awk|gawk|mawk|sed|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|base64|b64|xxd|openssl|iconv|uudecode)(?![\w.-])/;
 
 /**
  * #5285: whether the body of a `bash -c '…'` string closes nothing, whatever expansions it holds. It names no `gh` and no
@@ -3594,6 +3594,7 @@ function shellBodyCloseless(body: string): boolean {
   const flat = body.replace(/["'\\]/g, "");
   const bare = flat.replace(/\$\([^()]*\)|\$\{[^}]*\}|\$[A-Za-z_?@*#!$0-9]\w*|`[^`]*`/g, "");
   if (/gh|clos/i.test(flat) || /gh|clos/i.test(bare) || BODY_RUNNERS.test(flat)) return false;
+  if (body.includes("`")) return false;
   // A body that builds text and sources it itself (`. <(printf …)`, `printf … > f; . f`, `… | . /dev/stdin`).
   if (/[<>]\(|\/dev\/(?:stdin|fd)/.test(body)) return false;
   const sources = /(?:^|[;&|(\s{])(?:source|\.)\s/.test(body);
@@ -3622,6 +3623,8 @@ function withoutQuietShellBodies(command: string): string {
       if (/(?:^|[^|])\|$/.test(before) || /^\|(?!\|)/.test(after)) return whole;
       const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
       if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
+      // A body that prints, when the line redirects or substitutes its stdout: what it prints may be run by the rest of the line.
+      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer)) return whole;
       return `${lead}${head}':'`;
     });
 }
