@@ -835,6 +835,9 @@ function resolvePluginDir(
         // A project- or local-scope install loads only in its own project; a
         // user-scope one (or one with no scope) is what every session loads.
         const forThisRoot = typeof e?.projectPath === "string" && resolve(e.projectPath) === resolve(root);
+        if (e?.scope !== undefined && e.scope !== "user" && e.scope !== "project" && e.scope !== "local") {
+          throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" has a scope this reader does not know (${JSON.stringify(e.scope)}), so the folder sessions load is unknown`);
+        }
         if (e?.scope !== undefined && e.scope !== "user" && !forThisRoot) continue;
         if (typeof e?.installPath !== "string" || e.installPath === "") {
           throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" names no installPath, so the folder sessions load is unknown`);

@@ -1395,6 +1395,18 @@ describe("#5288: review repairs — what the profile reader refuses instead of g
     expect(() => one(r, h2)).toThrow(SurfaceUnmeasured);
   });
 
+  test("an entry with a scope the reader does not know is UNMEASURED, not skipped to the cache", () => {
+    for (const scope of ["managed", "", 5, null]) {
+      const r = mk();
+      const h = home();
+      const a = join(h, "p77");
+      plantFile(join(a, "b.md"), 77);
+      plantFile(join(h, ".claude", "plugins", "cache", "m", "fleetglass", "0.0.51", "b.md"), 50);
+      putInstalled(h, { "fleetglass@m": [{ scope, installPath: a }] } as never);
+      expect(() => one(r, h), JSON.stringify(scope)).toThrow(SurfaceUnmeasured);
+    }
+  });
+
   test("a symlink that leaves the root or the plugin folder is UNMEASURED, not followed", () => {
     const r = mk();
     const outside = join(mkdtempSync(join(tmpdir(), "surface-outside-")), "secret.md");
