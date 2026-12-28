@@ -652,6 +652,12 @@ describe("#5261: a slice of a multi-slice card does not close the card", () => {
     expect(sliceClosesParent(new Set([3316, 7]), "slice 3", "last slice of #7\nFixes #3316\nFixes #7\n", "o/r").map(f => f.issue)).toEqual([3316]);
   });
 
+  test("a negated `last slice of #N` (5261) does not excuse the refusal", () => {
+    for (const denial of ["This is not the last slice of #3316.", "It isn't the last slice of #3316.", "not last slice of #3316"]) {
+      expect(sliceClosesParent(new Set([3316]), TITLE, `Slice 3 (groups E and F of the PLAN at #3316). ${denial}\n\nFixes #3316\n`, "o/r").map(f => f.issue)).toEqual([3316]);
+    }
+  });
+
   test("a body with no slice words and Fixes #N passes as today, and prose with step/part numbers does not read as a slice", () => {
     expect(sliceClosesParent(new Set([9]), "fix the audit", "Fixes #9\n", "o/r")).toEqual([]);
     const prose = "ADR-013 step 4 asks for it; part 2 of the fix is here. Fixes #9\n";

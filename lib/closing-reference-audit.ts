@@ -900,7 +900,11 @@ const BARE_SLICE = /\bslice[ \t]+\d+\b/gi;
 const NUMBERED_OF = new RegExp(`\\b(?:part|step|slice)[ \\t]+\\d+[ \\t]+of[ \\t]+${SLICE_PARENT}`, "gi");
 /** `groups A and B of the PLAN at #N`. */
 const GROUPS_OF_PLAN = new RegExp(`\\bgroups?\\b[^\\n#]{1,40}?\\bof[ \\t]+the[ \\t]+plan[ \\t]+at[ \\t]+${SLICE_PARENT}`, "gi");
-const LAST_SLICE = new RegExp(`\\blast[ \\t]+slice[ \\t]+of[ \\t]+${SLICE_PARENT}`, "gi");
+/** `last slice of #N`, unless negated: "not the last slice of #N" and "isn't the last slice of #N" excuse nothing. */
+const LAST_SLICE = new RegExp(
+  `(?<!\\bnot[ \\t]+(?:the[ \\t]+)?)(?<!n't[ \\t]+(?:the[ \\t]+)?)\\blast[ \\t]+slice[ \\t]+of[ \\t]+${SLICE_PARENT}`,
+  "gi",
+);
 
 /**
  * #5261: the slice phrases a pull request's title or body says (`slice <n>`, `part <n> of #N`,
