@@ -651,7 +651,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(existsSync(join(root, "package.json"))).toBe(false);
   }, 60_000);
 
-  // PKG-2 wants "type": "module" whatever the project type is: infra and content trees get the field too.
+  // Only a code or workflow tree gets a manifest: an infra or content tree keeps none, so a second run reads the same type.
   for (const type of ["infra", "content"]) {
     test(`--type=${type} writes no manifest (it would turn the next run's type to code)`, () => {
       const root = bare();
@@ -675,6 +675,18 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const out = scaffoldExpecting(1, root, "--fix", "--type=code");
     expect(out).toMatch(/REFUSED:.*package\.json/);
     expect(existsSync(target)).toBe(false);
+  }, 60_000);
+
+  test("a live package.json symbolic link to a file outside the repository is refused, and the target is unchanged", () => {
+    const root = bare();
+    const target = join(dirname(root), "outside.json");
+    const body = '{"name":"outside","private":true}\n';
+    writeFileSync(target, body);
+    symlinkSync(target, join(root, "package.json"));
+    const out = scaffoldExpecting(1, root, "--fix", "--type=code");
+    expect(out).toMatch(/REFUSED: package\.json rungate devDep/);
+    expect(out).not.toMatch(/UPDATED: package\.json/);
+    expect(readFileSync(target, "utf-8")).toBe(body);
   }, 60_000);
 
   test("an existing manifest is never replaced (SC-73)", () => {

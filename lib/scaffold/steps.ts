@@ -6791,6 +6791,11 @@ export function createPackageManifest(root: string, actions: string[], version?:
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return;
+  // #5271 item 5: a symbolic link, live or dangling, is never read or written through.
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push("REFUSED: package.json rungate devDep (a symbolic link; the scaffold does not read or write through one, and the target may be outside this project)");
+    return;
+  }
 
   const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
 
