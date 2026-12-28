@@ -6874,6 +6874,10 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
  * `measureSurface` — the same one this repository's own check runs — and the
  * words are `surfaceReport`, beside it.
  *
+ * This reading is the root's rules alone. A session kind's agent body file and
+ * brief (`instructionSurface.sessionProfiles`, #5288) are counted by SURFACE-1,
+ * not by this report, so a figure here is a floor for those sessions.
+ *
  * REPORTED, not refused: refusing an over-budget surface is SC-2798's, in the
  * generated conformity test. A tree the measurement cannot read (no rules, no
  * CLAUDE.md) is said to be UNMEASURED, never reported as a surface of zero.

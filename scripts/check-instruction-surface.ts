@@ -11,7 +11,8 @@
  * keeps them out. A number nobody enforces drifts back inside a week.
  *
  * Usage:
- *   bun scripts/check-instruction-surface.ts [--root <dir>] [--json]
+ *   bun scripts/check-instruction-surface.ts [--root <dir>] [--json] [--profiles <file>]
+ *   --profiles: a JSON array of session profiles ({ name, agentFile?, briefFile? }, #5288).
  *
  * Exit 0 under budget, REFUSE_EXIT over it or on an unreadable population.
  *
