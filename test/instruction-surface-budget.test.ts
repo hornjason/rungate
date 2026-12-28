@@ -51,11 +51,15 @@ import {
   headroom,
   isPathScoped,
   measureConcurrentLoad,
+  measureSessionProfiles,
   measureSurface,
+  profileOverBudget,
+  profileReport,
   ruleBody,
   rulePaths,
 } from "../scripts/check-instruction-surface";
-import { configuredSurfaceBudget } from "../lib/config-loader";
+import { configuredSessionProfiles, configuredSurfaceBudget } from "../lib/config-loader";
+import { instructionSurfaceViolations } from "../lib/conformity";
 
 const REPO_ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(REPO_ROOT, "scripts", "check-instruction-surface.ts");
@@ -1046,5 +1050,266 @@ describe("#4598: the four largest rule bodies fit 20,000 bytes together", () => 
         expect(text, `${f} lost the section or phrase "${anchor}", which is cited`).toContain(anchor);
       }
     }
+  });
+});
+
+// ── #5288: the surface a session KIND loads, not only the repository's ───
+//
+// `measureConcurrentLoad` sees a root's CLAUDE.md, AGENTS.md and rules. A
+// session also loads its agent body file and its brief, which that reading
+// never opens. A profile names them; its files join the launch floor and the
+// peak, and the one `ceiling()` decides.
+
+describe("#5288: session profiles count the files a session kind loads", () => {
+  /** A small tree: launch is a few hundred bytes, so a profile's files decide the result. */
+  const small = () => plantedRoot({ "a.md": filler(200) }, { files: { "src/a.ts": "export {};\n" } });
+  const KINDS = ["helm", "ops", "coordinator", "builder", "decisions", "bridge", "worker", "shepherd"];
+
+  function profilesFile(profiles: unknown): string {
+    const dir = mkdtempSync(join(tmpdir(), "surface-profiles-"));
+    scratch.push(dir);
+    const p = join(dir, "profiles.json");
+    writeFileSync(p, JSON.stringify(profiles));
+    return p;
+  }
+
+  test("a profile whose brief pushes the session over the ceiling FAILS, and the mutant does not", () => {
+    const root = small();
+    writeFileSync(join(root, "shepherd-brief.md"), filler(SURFACE_BUDGET_BYTES));
+    const file = profilesFile([{ name: "shepherd", briefFile: "shepherd-brief.md" }]);
+    const real = refusesAndMutantDoesNot(["--root", root, "--profiles", file]);
+    expect(real.err).toContain("shepherd");
+    expect(real.err).toMatch(/launch [\d,]+ bytes/);
+    expect(real.err).toMatch(/peak [\d,]+ bytes/);
+  });
+
+  test("the SAME tree with the profile's brief left out of the count is green: the case can fail", () => {
+    const root = small();
+    writeFileSync(join(root, "shepherd-brief.md"), filler(SURFACE_BUDGET_BYTES));
+    const without = profilesFile([{ name: "shepherd", agentFile: "agent.md" }]);
+    writeFileSync(join(root, "agent.md"), filler(100));
+    const r = run(SCRIPT, ["--root", root, "--profiles", without]);
+    expect(r.code, r.err).toBe(0);
+  });
+
+  test("an unreadable profile file reads UNMEASURED and fails; it is never 0 bytes", () => {
+    const root = small();
+    const file = profilesFile([{ name: "worker", briefFile: "no-such-brief.md" }]);
+    const real = refusesAndMutantDoesNot(["--root", root, "--profiles", file]);
+    expect(real.err).toContain("UNMEASURED");
+    expect(real.err).toContain("no-such-brief.md");
+    const reading = measureConcurrentLoad(root);
+    expect(() => measureSessionProfiles(root, [{ name: "worker", briefFile: "no-such-brief.md" }], reading)).toThrow(
+      SurfaceUnmeasured,
+    );
+  });
+
+  test("a path that leaves the root is UNMEASURED, not read", () => {
+    const root = small();
+    const reading = measureConcurrentLoad(root);
+    for (const bad of ["../outside.md", "/etc/hostname", "a/../../b.md"]) {
+      expect(() => measureSessionProfiles(root, [{ name: "x", briefFile: bad }], reading), bad).toThrow(SurfaceUnmeasured);
+    }
+  });
+
+  test("a profile that names no file is refused: it would count as 0", () => {
+    const root = small();
+    const reading = measureConcurrentLoad(root);
+    expect(() => measureSessionProfiles(root, [{ name: "x" }], reading)).toThrow(SurfaceUnmeasured);
+  });
+
+  test("all eight session kinds print their launch and peak bytes, launch = floor + files, peak >= launch", () => {
+    const root = small();
+    const reading = measureConcurrentLoad(root);
+    const profiles = KINDS.map((name, i) => {
+      const f = `kinds/${name}.md`;
+      mkdirSync(join(root, "kinds"), { recursive: true });
+      writeFileSync(join(root, f), filler(1_000 * (i + 1)));
+      return i < 6 ? { name, agentFile: f } : { name, briefFile: f };
+    });
+    const out = measureSessionProfiles(root, profiles, reading);
+    expect(out.map(r => r.name)).toEqual(KINDS);
+    out.forEach((r, i) => {
+      const want = reading.launch.totalBytes + 1_000 * (i + 1) + 1;
+      expect(r.launchBytes, r.name).toBe(want);
+      expect(r.peakBytes, r.name).toBeGreaterThanOrEqual(r.launchBytes);
+      expect(profileOverBudget(r), r.name).toBe(false);
+      expect(profileReport(r), r.name).toContain(`${r.launchBytes.toLocaleString()}`);
+    });
+    const cli = run(SCRIPT, ["--root", root, "--profiles", profilesFile(profiles)]);
+    expect(cli.code, cli.err).toBe(0);
+    for (const k of KINDS) expect(cli.out, k).toMatch(new RegExp(`PROFILE ${k}\\b.*launch [\\d,]+.*peak [\\d,]+`));
+  });
+
+  test("the peak adds the profile's files to the worst file's scoped rules", () => {
+    const root = plantedRoot(
+      { "s.md": `---\npaths:\n  - "src/**"\n---\n${filler(500)}` },
+      { files: { "src/a.ts": "export {};\n", "agent.md": filler(300) } },
+    );
+    const reading = measureConcurrentLoad(root);
+    expect(reading.peakBytes).toBeGreaterThan(reading.launch.totalBytes);
+    const [r] = measureSessionProfiles(root, [{ name: "k", agentFile: "agent.md" }], reading);
+    expect(r!.launchBytes).toBe(reading.launch.totalBytes + 300 + 1);
+    expect(r!.peakBytes).toBe(reading.peakBytes + 300 + 1);
+  });
+
+  test("a profile over its budget is judged by overPeakBudget's ceiling, so the reserved row applies", () => {
+    const root = small();
+    const reading = measureConcurrentLoad(root);
+    const room = ceiling(SURFACE_BUDGET_BYTES) - reading.peakBytes;
+    writeFileSync(join(root, "fits.md"), "x".repeat(room));
+    writeFileSync(join(root, "over.md"), "x".repeat(room + 1));
+    const [fits, over] = measureSessionProfiles(
+      root,
+      [
+        { name: "fits", agentFile: "fits.md" },
+        { name: "over", agentFile: "over.md" },
+      ],
+      reading,
+    );
+    expect(profileOverBudget(fits!)).toBe(false);
+    expect(profileOverBudget(over!)).toBe(true);
+  });
+});
+
+describe("#5288: a plugin: path resolves the installed plugin, and says which route found it", () => {
+  function home(): string {
+    const h = mkdtempSync(join(tmpdir(), "surface-home-"));
+    scratch.push(h);
+    return h;
+  }
+  const plant = (dir: string, rel: string, bytes: number) => {
+    const p = join(dir, rel);
+    mkdirSync(dirname(p), { recursive: true });
+    writeFileSync(p, "x".repeat(bytes));
+  };
+  const cacheDir = (h: string, v: string) => join(h, ".claude", "plugins", "cache", "fleetglass", "fleetglass", v);
+  function installed(h: string, installPath: string) {
+    mkdirSync(join(h, ".claude", "plugins"), { recursive: true });
+    writeFileSync(
+      join(h, ".claude", "plugins", "installed_plugins.json"),
+      JSON.stringify({ version: 2, plugins: { "fleetglass@fleetglass": [{ scope: "user", installPath, version: "x" }] } }),
+    );
+  }
+  const root = () => plantedRoot({ "a.md": filler(200) }, { files: { "src/a.ts": "export {};\n" } });
+  const BRIEF = "plugin:fleetglass/src/coordinator/shepherd-brief.md";
+  const measure = (r: string, env: Record<string, string>, h: string) =>
+    measureSessionProfiles(r, [{ name: "shepherd", briefFile: BRIEF }], measureConcurrentLoad(r), { env, home: h })[0]!;
+
+  test("the env var wins over the installed folder and the cache", () => {
+    const h = home();
+    const checkout = mkdtempSync(join(tmpdir(), "surface-checkout-"));
+    scratch.push(checkout);
+    plant(checkout, "src/coordinator/shepherd-brief.md", 111);
+    plant(cacheDir(h, "0.0.50"), "src/coordinator/shepherd-brief.md", 222);
+    installed(h, cacheDir(h, "0.0.50"));
+    const r = measure(root(), { RUNGATE_PLUGIN_DIR_FLEETGLASS: checkout }, h);
+    expect(r.files[0]!.bytes).toBe(111);
+    expect(r.files[0]!.resolvedBy).toBe("env RUNGATE_PLUGIN_DIR_FLEETGLASS");
+  });
+
+  test("installed_plugins.json beats a NEWER cache folder: sessions load the installed one", () => {
+    const h = home();
+    plant(cacheDir(h, "0.0.50"), "src/coordinator/shepherd-brief.md", 500);
+    plant(cacheDir(h, "0.0.51"), "src/coordinator/shepherd-brief.md", 900);
+    installed(h, cacheDir(h, "0.0.50"));
+    const r = measure(root(), {}, h);
+    expect(r.files[0]!.bytes).toBe(500);
+    expect(r.files[0]!.resolvedBy).toBe("installed_plugins.json");
+    expect(r.files[0]!.pluginVersion).toBe("0.0.50");
+    expect(profileReport(r)).toContain("installed_plugins.json");
+    expect(profileReport(r)).toContain("0.0.50");
+  });
+
+  test("with no env var and no installed entry, the highest cache version is read, numerically", () => {
+    const h = home();
+    plant(cacheDir(h, "0.0.9"), "src/coordinator/shepherd-brief.md", 90);
+    plant(cacheDir(h, "0.0.10"), "src/coordinator/shepherd-brief.md", 100);
+    const r = measure(root(), {}, h);
+    expect(r.files[0]!.bytes).toBe(100);
+    expect(r.files[0]!.resolvedBy).toBe("cache");
+    expect(r.files[0]!.pluginVersion).toBe("0.0.10");
+  });
+
+  test("no plugin on the machine is UNMEASURED and there is no skip switch", () => {
+    const h = home();
+    expect(() => measure(root(), {}, h)).toThrow(SurfaceUnmeasured);
+    expect(() => measure(root(), { RUNGATE_SKIP_MISSING_PLUGIN: "1", RUNGATE_ALLOW_MISSING_PLUGIN: "1" }, h)).toThrow(
+      SurfaceUnmeasured,
+    );
+    expect(source).not.toMatch(/SKIP|ALLOW_MISSING/i);
+  });
+
+  test("an installed entry whose folder lacks the file is UNMEASURED, not a fall-through to the cache", () => {
+    const h = home();
+    plant(cacheDir(h, "0.0.51"), "src/coordinator/shepherd-brief.md", 900);
+    installed(h, cacheDir(h, "0.0.50"));
+    expect(() => measure(root(), {}, h)).toThrow(SurfaceUnmeasured);
+  });
+
+  test("an unreadable installed_plugins.json is UNMEASURED rather than skipped", () => {
+    const h = home();
+    plant(cacheDir(h, "0.0.51"), "src/coordinator/shepherd-brief.md", 900);
+    mkdirSync(join(h, ".claude", "plugins"), { recursive: true });
+    writeFileSync(join(h, ".claude", "plugins", "installed_plugins.json"), "{not json");
+    expect(() => measure(root(), {}, h)).toThrow(SurfaceUnmeasured);
+  });
+
+  test("a plugin name or path that climbs out of the plugin folder is UNMEASURED", () => {
+    const h = home();
+    plant(cacheDir(h, "0.0.51"), "x.md", 1);
+    const r = root();
+    for (const bad of ["plugin:fleetglass/../../secret.md", "plugin:../x/y.md", "plugin:fleetglass"]) {
+      expect(
+        () => measureSessionProfiles(r, [{ name: "k", briefFile: bad }], measureConcurrentLoad(r), { env: {}, home: h }),
+        bad,
+      ).toThrow(SurfaceUnmeasured);
+    }
+  });
+});
+
+describe("#5288: the consumer's config carries the profiles and conformity reads them", () => {
+  function consumerWith(profiles: unknown, files: Record<string, string>): string {
+    const root = plantedRoot({ "a.md": filler(200) }, { files: { "src/a.ts": "export {};\n", ...files } });
+    mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
+    writeFileSync(
+      join(root, ".claude", "rungate", "config.json"),
+      JSON.stringify({ project: "c", instructionSurface: { sessionProfiles: profiles } }),
+    );
+    return root;
+  }
+
+  test("configuredSessionProfiles returns what the config names, and [] when it names none", () => {
+    const root = consumerWith([{ name: "worker", briefFile: "w.md" }], { "w.md": "x" });
+    expect(configuredSessionProfiles(root)).toEqual([{ name: "worker", briefFile: "w.md" }]);
+    expect(configuredSessionProfiles(plantedRoot({ "a.md": "x\n" }))).toEqual([]);
+  });
+
+  test("a malformed profile list throws: empty name, no file, duplicate names", () => {
+    for (const bad of [
+      [{ name: "", briefFile: "w.md" }],
+      [{ name: "w" }],
+      [{ name: "w", briefFile: "a.md" }, { name: "w", briefFile: "b.md" }],
+      [{ name: "w", briefFile: "" }],
+      "worker",
+    ]) {
+      expect(() => configuredSessionProfiles(consumerWith(bad, {})), JSON.stringify(bad)).toThrow();
+    }
+  });
+
+  test("SURFACE-1: a profile over the ceiling is a violation naming the kind; without it the tree is clean", () => {
+    const over = consumerWith([{ name: "shepherd", briefFile: "brief.md" }], { "brief.md": filler(SURFACE_BUDGET_BYTES) });
+    const verdict = instructionSurfaceViolations(over);
+    expect(verdict.unmeasured).toBeNull();
+    expect(verdict.violations.join("\n")).toContain("shepherd");
+    const clean = consumerWith([], { "brief.md": filler(SURFACE_BUDGET_BYTES) });
+    expect(instructionSurfaceViolations(clean)).toEqual({ unmeasured: null, violations: [] });
+  });
+
+  test("SURFACE-1: an unreadable profile file is UNMEASURED, never a pass", () => {
+    const root = consumerWith([{ name: "worker", briefFile: "gone.md" }], {});
+    const verdict = instructionSurfaceViolations(root);
+    expect(verdict.unmeasured).toContain("UNMEASURED");
+    expect(verdict.unmeasured).toContain("gone.md");
   });
 });
