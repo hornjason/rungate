@@ -1395,6 +1395,34 @@ describe("#5288: review repairs — what the profile reader refuses instead of g
     expect(() => one(r, h2)).toThrow(SurfaceUnmeasured);
   });
 
+  test("a root-scoped project entry wins over a user entry listed before it", () => {
+    const r = mk();
+    const h = home();
+    const a = join(h, "p77");
+    const u = join(h, "u50");
+    plantFile(join(a, "b.md"), 77);
+    plantFile(join(u, "b.md"), 50);
+    putInstalled(h, {
+      "fleetglass@m": [
+        { scope: "user", installPath: u },
+        { scope: "project", projectPath: r, installPath: a },
+      ],
+    });
+    expect(one(r, h).files[0]!.bytes).toBe(77);
+  });
+
+  test("a projectPath that reaches the root through a symlink is the root", () => {
+    const r = mk();
+    const h = home();
+    const a = join(h, "p77");
+    plantFile(join(a, "b.md"), 77);
+    plantFile(join(h, ".claude", "plugins", "cache", "m", "fleetglass", "0.0.51", "b.md"), 50);
+    const link = join(h, "rootlink");
+    symlinkSync(r, link);
+    putInstalled(h, { "fleetglass@m": [{ scope: "project", projectPath: link, installPath: a }] });
+    expect(one(r, h).files[0]!.bytes).toBe(77);
+  });
+
   test("an entry with a scope the reader does not know is UNMEASURED, not skipped to the cache", () => {
     for (const scope of ["managed", "", 5, null]) {
       const r = mk();

@@ -783,6 +783,18 @@ function subdirs(dir: string): string[] {
   }
 }
 
+/** Same folder, symlinks followed (/tmp vs /private/tmp); resolve() alone when a path is unreadable. */
+function samePath(a: string, b: string): boolean {
+  const real = (p: string): string => {
+    try {
+      return realpathSync(p);
+    } catch {
+      return resolve(p);
+    }
+  };
+  return real(a) === real(b);
+}
+
 /**
  * The folder of an installed plugin, and the route that found it.
  *
@@ -825,16 +837,27 @@ function resolvePluginDir(
     if (plugins !== undefined && (plugins === null || typeof plugins !== "object" || Array.isArray(plugins))) {
       throw new SurfaceUnmeasured(`${installedFile}: "plugins" is not an object, so plugin "${name}" cannot be located`);
     }
+    const listed: { key: string; entry: unknown }[] = [];
     for (const [key, entries] of Object.entries((plugins ?? {}) as Record<string, unknown>)) {
       if (key !== name && !key.startsWith(`${name}@`)) continue;
       // A shape this reader does not know is UNMEASURED: falling through to the
       // cache would count a folder the sessions may not load.
       if (!Array.isArray(entries)) throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" is not a list of installs`);
-      for (const entry of entries) {
+      for (const entry of entries) listed.push({ key, entry });
+    }
+    // An install scoped to this root is the one that loads here, whatever order
+    // Claude Code listed the entries in: look for it before any user entry.
+    const rootScoped = (entry: unknown): boolean => {
+      const p = entry as { scope?: unknown; projectPath?: unknown };
+      return (p?.scope === "project" || p?.scope === "local") && typeof p.projectPath === "string" && samePath(p.projectPath, root);
+    };
+    listed.sort((a, b) => Number(rootScoped(b.entry)) - Number(rootScoped(a.entry)));
+    {
+      for (const { key, entry } of listed) {
         const e = entry as { scope?: unknown; installPath?: unknown; projectPath?: unknown };
         // A project- or local-scope install loads only in its own project; a
         // user-scope one (or one with no scope) is what every session loads.
-        const forThisRoot = typeof e?.projectPath === "string" && resolve(e.projectPath) === resolve(root);
+        const forThisRoot = typeof e?.projectPath === "string" && samePath(e.projectPath, root);
         if (e?.scope !== undefined && e.scope !== "user" && e.scope !== "project" && e.scope !== "local") {
           throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" has a scope this reader does not know (${JSON.stringify(e.scope)}), so the folder sessions load is unknown`);
         }
