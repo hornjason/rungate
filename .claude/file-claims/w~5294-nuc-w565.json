@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5294-nuc-w565",
+      "paths": [
+        "README.md",
+        "scripts/create-spec.ts",
+        "test/readme-quick-start.test.ts"
+      ],
+      "issue": 5294
+    }
+  ]
+}
