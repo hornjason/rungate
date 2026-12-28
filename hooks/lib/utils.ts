@@ -1703,9 +1703,11 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (!names_in(used)) continue;
     // A plain reader with no pipe, substitution or file of its own hands its text to the terminal, not to a shell.
     const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp|echo|printf|print)$/.test(oh.text);
-    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
+    // #5285: a literal home path (`~/a/b.out`, no expansion, no `..`) is a plain name, as it is as a write target (`homePath`): `tail -3 ~/a/b.out` reads the file the print appended to.
+    const reachesBeyondName = (w: ShellWord) => w.meta && /^[~\/]/.test(w.text) && !homePath(w.text);
+    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(reachesBeyondName)) continue;
     // #5114: another print that only appends to plain files (`echo "MISS $r" >> log`) holds the name as text it prints, which runs nothing.
-    if (oh && !oh.meta && !oh.quoted && /^(?:echo|printf|print)$/.test(oh.text) && !other.pipeBefore && !other.pipeAfter && !other.subst && !/</.test(other.bare) && (writtenFiles(ws, oat + 1, true)?.length ?? 0) > 0 && !used.some(w => w.meta && /^[~\/]/.test(w.text))) continue;
+    if (oh && !oh.meta && !oh.quoted && /^(?:echo|printf|print)$/.test(oh.text) && !other.pipeBefore && !other.pipeAfter && !other.subst && !/</.test(other.bare) && (writtenFiles(ws, oat + 1, true)?.length ?? 0) > 0 && !used.some(reachesBeyondName)) continue;
     return false;
   }
   // A file no statement names may still be read by a tool that finds it itself (`make` reads Makefile, a shell its rc file,
@@ -1810,11 +1812,12 @@ function runsLiteralScript(o: Stmt, ctx: { read: (s: Stmt) => StmtWords; all?: S
   // An operand after the script (`bash run.sh a b`) is a file the script may read: it is no literal run of one script alone.
   // #5114: with `names`, an operand that is a plain literal naming none of the printed files (nor their folder) is no reach to them (`bash mb.sh --only 'rows'`).
   const operands = script ? rest.slice(rest.indexOf(script) + 1) : [];
-  const plainOperand = (w: ShellWord) => !w.meta && !/[$`*?[{~\\]/.test(w.text) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !reachesFolder(w.text, dirsOf ?? []);
+  // #5285: a literal home path (`~/a/b.sh`, `homePath`) is as plain a name as `a/b.sh`: the tilde only says which folder.
+  const plainOperand = (w: ShellWord) => (homePath(w.text) || (!w.meta && !/[$`*?[{~\\]/.test(w.text))) && ![...names ?? []].some(n => w.text.split(/[\s"'`;|&<>()=]+/).some(t => t !== "" && posix.basename(normPath(t)) === n)) && !reachesFolder(w.text, dirsOf ?? []);
   if (!script || (operands.length > 0 && !(names && operands.every(plainOperand)))) return false;
   // #5114: with `names` and the line's statements, a path of plain `$var` expansions that cannot name those files is run like a literal one.
   if (names && ctx.all && /\$/.test(script.text) && !/[`*?[{~]/.test(script.text.replace(/\$\{\w+\}/g, ""))) return scriptCannotNameFile(script.text, { read: ctx.read, all: ctx.all }, names);
-  return !script.meta && !/[$`*?[{~]/.test(script.text);
+  return homePath(script.text) || (!script.meta && !/[$`*?[{~]/.test(script.text));
 }
 
 /**
@@ -3572,7 +3575,49 @@ function withoutIdleAssignedSubstitutions(text: string): string {
   return out;
 }
 
+/** #5285: a command that hands its text to another program, or whose first word is a wrapper that runs the next one: a body holding one is read as it was. */
+const BODY_RUNNERS = /(?:^|[^\w.-])(?:eval|exec|xargs|sh|bash|zsh|dash|ksh|env|ssh|sudo|busybox|command|builtin|timeout|nohup|nice|time|stdbuf|setsid|watch|flock|find|parallel|awk|gawk|mawk|sed|perl|python[\d.]*|ruby|node|nodejs|bun|deno|php|lua|base64|b64|xxd|openssl|iconv|uudecode)(?![\w.-])/;
+
+/**
+ * #5285: whether the body of a `bash -c '…'` string closes nothing, whatever expansions it holds. It names no `gh` and no
+ * close word (read with its quotes removed, and again with each expansion taken out, so an expansion cannot join the letters),
+ * runs no program that runs text (`BODY_RUNNERS`), and every command in it starts with a literal word: no `$x` or `$(…)` is
+ * the program, so nothing the body builds can be gh. A sourced file is read as the guard reads any script it is handed.
+ */
+function shellBodyCloseless(body: string): boolean {
+  const flat = body.replace(/["'\\]/g, "");
+  const bare = flat.replace(/\$\([^()]*\)|\$\{[^}]*\}|\$[A-Za-z_?@*#!$0-9]\w*|`[^`]*`/g, "");
+  if (/gh|clos/i.test(flat) || /gh|clos/i.test(bare) || BODY_RUNNERS.test(flat)) return false;
+  // Each command starts after a separator, a group or an opening `$(` or backtick: its first word, past assignments and keywords, is a plain name.
+  for (const part of body.split(/[;&|\n(`{]+|\$\(/)) {
+    let words = part.trim().split(/\s+/).filter(Boolean);
+    while (words.length && (/^[A-Za-z_]\w*=/.test(words[0]) || /^(?:do|then|else|elif|if|while|until|!|\}|\))$/.test(words[0]))) words = words.slice(1);
+    if (words.length && !/^[A-Za-z0-9_.\/-]+$/.test(words[0]) && !/^["'][^$`]*$/.test(words[0])) return false;
+  }
+  return true;
+}
+
+/**
+ * #5285: the command with each `bash -c '<literal body>'` whose body closes nothing (`shellBodyCloseless`) read as `bash -c ':'`.
+ * Only a body in one pair of single quotes is read: a double-quoted one is expanded by this shell first. A shell on either end of a
+ * pipe is left as it is (its body prints into, or reads, text the rest of the line runs), and so is a body that sources a file
+ * when the rest of the line writes or reads one (`printf … > f; bash -c '. f'`).
+ */
+function withoutQuietShellBodies(command: string): string {
+  return command.replace(/(^|[\s;&|(])((?:\S*\/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+)'([^']*)'(?=[\s;&|)]|$)/g,
+    (whole: string, lead: string, head: string, body: string, offset: number, all: string) => {
+      if (!shellBodyCloseless(body)) return whole;
+      const before = all.slice(0, offset + lead.length).trimEnd();
+      const after = all.slice(offset + whole.length).trimStart();
+      if (/(?:^|[^|])\|$/.test(before) || /^\|(?!\|)/.test(after)) return whole;
+      const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
+      if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
+      return `${lead}${head}':'`;
+    });
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
+  command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
   // A close built as text and run holds no close to detect (#4716).
