@@ -1043,10 +1043,27 @@ describe("ai-review-reply --again (#4455)", () => {
       expect(r.code).not.toBe(0);
       expect(r.posts).toBe(0);
       expect(r.out).toContain("owes no reply");
-      expect(r.out).toContain("--resolve T0");
-      expect(r.out.indexOf("--resolve T0")).toBeGreaterThan(-1);
-      expect(r.out.indexOf("--resolve T0")).toBeLessThan(r.out.indexOf("--again"));
+      const command = "rungate ai-review-reply --repo o/r --pr 7 --resolve T0";
+      expect(r.out).toContain(command);
+      expect(r.out.indexOf(command)).toBeLessThan(r.out.indexOf("--again"));
     }
+  });
+
+  test("#5292: a thread whose state was not read is refused as UNMEASURED, still naming --resolve", () => {
+    const r = run(["--thread", "T0", ...pointer], { threads: [{ title: "Replied", replies: [{ body: "Fixed: x" }], resolved: null }], echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("UNMEASURED");
+    expect(r.out).toContain("rungate ai-review-reply --repo o/r --pr 7 --resolve T0");
+  });
+
+  test("#5292: a plain comment thread is refused as not a finding thread, naming neither --resolve nor --again", () => {
+    const r = run(["--thread", "T3", ...pointer], { threads: answered, echoPost: true });
+    expect(r.code).not.toBe(0);
+    expect(r.posts).toBe(0);
+    expect(r.out).toContain("not a finding thread");
+    expect(r.out).not.toContain("--resolve");
+    expect(r.out).not.toContain("--again");
   });
 
   test("#5292: the refusal on a resolved thread says it is already resolved and names neither --resolve nor --again", () => {

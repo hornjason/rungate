@@ -1154,9 +1154,16 @@ export function main(argv: string[]): number {
     if (state === "resolved") {
       return refuse(`thread ${args.thread} owes no reply and is already resolved, so nothing is posted and nothing is left to do on it`);
     }
-    const unread = reading.status === "UNMEASURED" ? `(the thread's state was not read: ${reading.reason}) ` : "";
+    if (reading.status !== "UNMEASURED" && state === undefined) {
+      return refuse(`thread ${args.thread} owes no reply and is not a finding thread, so nothing is posted and there is nothing to resolve`);
+    }
+    // UNMEASURED reads every thread, so the reason may name another one: say so rather than claim this thread's state.
+    const lead =
+      reading.status === "UNMEASURED"
+        ? `UNMEASURED: thread states not read (${reading.reason}), so whether ${args.thread} is open is not known. If it is open, resolve it with:`
+        : "It is open; resolve it with:";
     return refuse(
-      `thread ${args.thread} owes no reply, so nothing is posted. ${unread}If it is open, resolve it with:\n${resolveCommand(args, args.thread)}\n` +
+      `thread ${args.thread} owes no reply, so nothing is posted. ${lead}\n${resolveCommand(args, args.thread)}\n` +
         "List the threads that do owe: rungate ai-review-reply --list. " +
         "--again posts a reply on any open finding thread that owes none, answered or not, such as a finding whose cited line a commit removed; " +
         "a finding split into its own issue takes --split <N>, on a thread that is already answered too.",
