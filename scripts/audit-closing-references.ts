@@ -22,7 +22,7 @@
  *
  * ## What it refuses, and what it deliberately does not
  *
- * Eight refusals (the eighth, #5261, refuses a slice PR that closes its own card, whatever the switch says), in the order the script reaches them. The first three refuse
+ * Eight refusals, in the order the script reaches them (the numbered list below holds all eight). The first three refuse
  * whatever `RUNGATE_REQUIRE_CLOSING_REF` says; the last two only when it is
  * the string `true`, and are an annotation otherwise. The sixth, #4134, and
  * the seventh, #4180, sit between 2 and 3 (the seventh just before the sixth)
@@ -72,6 +72,11 @@
  *     **`Part of #N` is read the same way (#4846):** "PR 3 closes #N" beside
  *     `Part of #N` closed fleetglass #1624 with a third PR still owed. Same
  *     refusal, same place, and `Part of #N` with #N not linked still passes.
+ *  8. **A slice PR that closes its own card (#5261):** the title or body says `part <n> of #N`,
+ *     `step <n> of #N`, `slice of #N` or `groups <X> and <Y> of the PLAN at #N` and GitHub links #N as
+ *     closed. Refused whatever the switch says; the way out is a slice issue of its own with `Part of #N`,
+ *     or `last slice of #N` at a line or sentence start, never negated. A bare `slice <n>` with no `#N`
+ *     is not read.
  *
  * And one reading taken just before refusals 4 and 5 are decided (#3193,
  * #3129, ADR-033, ADR-053): a body that does not show the BASE branch's test
