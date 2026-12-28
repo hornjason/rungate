@@ -28,7 +28,6 @@
  */
 
 import { createHmac } from "crypto";
-import { resolve } from "path";
 import { readFileSync, existsSync, writeFileSync } from 'fs';
 import { parseHookInput, findWorkflowState, parseCloseTarget, redactSecrets, HARNESS_ROOT } from './lib/utils';
 import { commentTemplateViolation, COMMENT_INVOCATION } from './lib/comment-template';
@@ -50,7 +49,7 @@ function validateCommentTemplate(command: string) {
 
 function validateHmac(wf: any, slug: string, issueNum: string) {
   const gateHash = wf.gates?.ship?.hash;
-  const saltPath = gateSaltPath(process.env.HARNESS_ROOT || resolve(import.meta.dir, "..")); // the root the gates resolve (their gateSaltPath() default), never the utils default (#5269)
+  const saltPath = gateSaltPath(undefined, true); // the root the gates resolve, found inside lib/paths.ts, never the utils default (#5269)
   if (!gateHash) { console.error('[close-guard] WARN: Ship PASS without HMAC'); return; }
   if (!existsSync(saltPath)) block(`Cannot close #${issueNum} — the ship PASS carries a hash but there is no gate salt at ${saltPath} to check it against.`);
   const salt = readFileSync(saltPath, 'utf-8').trim();
