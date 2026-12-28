@@ -28,6 +28,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { configuredSurfaceBudget } from "../lib/config-loader";
+import { instructionSurfaceViolations } from "../lib/conformity";
 import { reportInstructionSurfaceStep } from "../lib/scaffold/steps";
 import { ScaffoldConfigUnreadable, assertScaffoldConfigReadable, runScaffoldWriteSteps } from "../lib/scaffold/write-steps";
 import { SURFACE_BUDGET_BYTES, SurfaceUnmeasured, measureConcurrentLoad } from "../scripts/check-instruction-surface";
@@ -202,6 +203,27 @@ describe("SC-2797: the consumer's budget comes from its rungate config, defaults
     // 2,950 × 1.35 is 3,982.5, so 3,983 is the most allowed.
     for (const figure of ["50,000", "2,950", "3,983"]) expect(why).toContain(figure);
     expect(surfaceLine(actions)).toContain("budget 64,000 (default)");
+  });
+
+  test("a budget SURFACE-1 accepts for the heaviest session profile is not refused by the scaffold either (#5288)", () => {
+    // Root peak 60,000; the profile's brief adds 20,000, so the heaviest peak is 80,000.
+    const root = withConfig(big(), "directory", {
+      project: "c",
+      instructionSurface: { budgetBytes: 100_000, sessionProfiles: [{ name: "k", briefFile: "brief.md" }] },
+    });
+    writeFileSync(join(root, "brief.md"), fill(20_000));
+    const actions: string[] = [];
+    reportInstructionSurfaceStep(root, actions);
+    expect(refusal(actions), actions.join(" | ")).toBeUndefined();
+    // Without the profile, 100,000 is more than 35% above 60,000 and is refused.
+    const alone = withConfig(big(), "directory", { project: "c", instructionSurface: { budgetBytes: 100_000 } });
+    const aloneActions: string[] = [];
+    reportInstructionSurfaceStep(alone, aloneActions);
+    expect(refusal(aloneActions)).toBeDefined();
+    // The scaffold and SURFACE-1 give each tree the same verdict on the budget.
+    const refusedBySurface1 = (r: string) => instructionSurfaceViolations(r).violations.some(v => v.includes("100,000"));
+    expect(refusedBySurface1(root)).toBe(refusal(actions) !== undefined);
+    expect(refusedBySurface1(alone)).toBe(refusal(aloneActions) !== undefined);
   });
 
   test("raising it is allowed to 35% above the measured peak, and refused one byte past that", () => {
