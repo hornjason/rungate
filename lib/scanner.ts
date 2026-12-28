@@ -64,8 +64,13 @@ export type ScannedProject = ProjectScan & { skippedNonRegular: string[] };
 
 // ── Project type detection ─────────────────────────────────────
 
-export function detectProjectType(root: string): ProjectType {
-  const hasPackageJson = existsSync(join(root, "package.json"));
+/**
+ * `willWriteManifest` (#5271): the run is about to write a package manifest this tree lacks, so the type
+ * is read on the tree as the run will leave it. Without it an empty repository reads `content` on run 1
+ * and `infra` on run 2 (the `scripts/` the run created, and no manifest).
+ */
+export function detectProjectType(root: string, opts: { willWriteManifest?: boolean } = {}): ProjectType {
+  const hasPackageJson = existsSync(join(root, "package.json")) || opts.willWriteManifest === true;
   const hasSrc = existsSync(join(root, "src"));
   const hasLib = existsSync(join(root, "lib"));
   const hasMakefile = existsSync(join(root, "Makefile"));

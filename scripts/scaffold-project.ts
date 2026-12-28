@@ -8,8 +8,9 @@
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
  */
-import { existsSync, statSync } from "fs";
-import { basename } from "path";
+import { existsSync, lstatSync, statSync } from "fs";
+import { basename, join } from "path";
+import { isHarnessItself } from "../lib/harness-identity";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
@@ -95,7 +96,9 @@ try {
 // ── Main ───────────────────────────────────────────────────────
 
 const actions: string[] = [];
-const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath);
+// #5271: no manifest on disk (lstat: a dangling link is one) and not rungate itself, so write-steps will write one.
+const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { return !isHarnessItself(projectPath); } })();
+const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
 const projectName = basename(projectPath);
 
 console.log(`Detected project type: ${projectType}`);

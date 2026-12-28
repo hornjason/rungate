@@ -570,9 +570,11 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     return root;
   }
   // No --type: the type is detected, which is the path a consumer takes.
-  const scaffold = (root: string, ...flags: string[]) => {
+  const scaffold = (root: string, ...flags: string[]) => scaffoldExpecting(0, root, ...flags);
+  // A refusal makes the scaffold exit 1 ("N refused"), so that case names the status it expects.
+  const scaffoldExpecting = (status: number, root: string, ...flags: string[]) => {
     const r = spawnSync("bun", [scaffoldScript, root, ...flags], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
-    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(status);
     assertContained();
     return `${r.stdout}\n${r.stderr}`;
   };
@@ -587,7 +589,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(pkg.type).toBe("module");
     expect(pkg.scripts.test).toBe("bun test");
     expect(pkg.devDependencies.rungate).toMatch(/^\^?\d/);
-    const created = out1.split("\n").filter(l => l.startsWith("CREATED:") && l.includes("package.json"));
+    const created = out1.split("\n").filter(l => l.trimStart().startsWith("CREATED:") && l.includes("package.json"));
     expect(created.length).toBe(1);
     expect(created[0]).toContain("bun install");
     expect(out1).toContain("Detected project type: code");
@@ -638,7 +640,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const root = bare();
     const target = join(dirname(root), "nowhere.json");
     symlinkSync(target, join(root, "package.json"));
-    const out = scaffold(root, "--fix");
+    const out = scaffoldExpecting(1, root, "--fix");
     expect(out).toMatch(/REFUSED:.*package\.json/);
     expect(existsSync(target)).toBe(false);
   }, 60_000);

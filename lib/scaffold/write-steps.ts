@@ -47,6 +47,7 @@ import {
   createGitHooks,
   deployHooksToConsumers,
   addPaiHarnessDevDep,
+  createPackageManifest,
   ensureModuleType,
   reportExternalAdoptionStep,
   reportInstructionSurfaceStep,
@@ -189,6 +190,10 @@ export function runScaffoldWriteSteps(
   // Always `test`, never `tests` (#3807): the generated `gates.yml`, the pre-push hook (`PRE_PUSH_SUITE`) and the owned-files entry all name `test/scaffold-conformity.test.ts`, so a suite written anywhere else is a file none of them runs.
   const testDirName = "test";
   safeDir(join(projectPath, testDirName), testDirName, actions);
+
+  // First of the three, #5271 (SC-73): a tree with no manifest gets one before anything reads it —
+  // `ensureModuleType` below, the AGENTS.md write and the workflows all look at `package.json`.
+  createPackageManifest(projectPath, actions);
 
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
   // whether to emit a type check by looking for tsconfig.json on disk.
