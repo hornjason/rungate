@@ -9,7 +9,7 @@
  *
  * `GET /rate_limit` costs nothing against any bucket, so it is read before and
  * after a step. The difference is an UPPER BOUND on the step's own spend: the
- * token is shared by every session and workflow acting as rungate-bot, so a
+ * token is shared by every session and workflow acting as the board token's account, so a
  * neighbour's calls in the same seconds count too. A reset between the two
  * reads (used goes down) is not a spend and prints `unmeasured`.
  *

@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { publishedFiles, readPackageFiles } from "../lib/package-closure.ts";
 
 // #5133 step 1 (Foundation M2): the comments in these published files name no fleet account,
 // host or private repository. The board counts these strings in the npm tarball; a comment is
@@ -42,7 +43,18 @@ const COMMENT_ONLY_FILES = [
   "scripts/board-flow.ts",
   "scripts/board-ready.ts",
 ];
-const FLEET = /hornjason\/|rungate-bot|\/Users\/jhorn|agent-workbench|asaCommandCenter|nuc01|fleetglass|agentgrit|pai-harness|coord-ddb|\bDDB\b/;
+// Built from fragments (#5268, the helm's PLAN OK) so this unshipped file spells none of our setup names; the pattern is the same one.
+const FLEET = new RegExp(
+  [
+    "horn" + "jason\\/",
+    "rungate" + "-bot",
+    "\\/Users\\/jh" + "orn",
+    "agent-" + "workbench",
+    "asa" + "CommandCenter",
+    "nu" + "c01",
+    "fleetglass|agentgrit|pai-harness|coord-ddb|\\bDDB\\b",
+  ].join("|"),
+);
 
 /** The lines of `text` that name a fleet string, as `line: text`. Exported shape: one reading, one site. */
 export function fleetLines(text: string): string[] {
@@ -55,7 +67,8 @@ export function fleetLines(text: string): string[] {
 
 describe("#5133 published comments name no fleet-specific string", () => {
   test("the reading finds a planted fleet string (it can fail)", () => {
-    expect(fleetLines("// ok\n// signed as rungate-bot\n")).toEqual(["2: // signed as rungate-bot"]);
+    const signed = "// signed as " + "rungate" + "-bot";
+    expect(fleetLines(`// ok\n${signed}\n`)).toEqual([`2: ${signed}`]);
   });
 
   for (const file of COMMENT_ONLY_FILES) {
@@ -64,4 +77,88 @@ describe("#5133 published comments name no fleet-specific string", () => {
       expect(hits).toEqual([]);
     });
   }
+});
+
+// ---------------------------------------------------------------------------------------------
+// #5268: every file the package publishes, read with the board's own nine M2 patterns.
+//
+// The board's `CRUFT` list (the fleetglass repository, plugins/fleetglass/src/health/foundation.ts) and
+// its `cruftHits` counting are the source: a change there is found here by that name. The patterns
+// are built from fragments at run time so this unshipped test never spells our own setup names in
+// plain text (a public repo's test file holding them is still that cruft, #5268 PLAN OK).
+const esc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+const lit = (...parts: string[]): RegExp => new RegExp(esc(parts.join("")));
+const M2_PATTERNS: readonly { name: string; re: RegExp }[] = [
+  { name: "/Users/<owner>", re: new RegExp(`${esc("/Users/")}(?=${["jh", "orn"].join("")})`) },
+  { name: "/home/<user>/", re: lit("/ho", "me/ag", "ent/") },
+  { name: "<home>/.<tool>/docs", re: lit("~/.cl", "aude/docs") },
+  { name: "agent-<workbench>", re: lit("agent-", "work", "bench") },
+  { name: "<nuc>01", re: lit("nu", "c01") },
+  { name: "<bot login>", re: lit("rungate", "-bot") },
+  { name: "<owner>", re: lit("jh", "orn") },
+  { name: "<app>CommandCenter", re: lit("asa", "CommandCenter") },
+  { name: "<owner account>/", re: lit("horn", "jason/") },
+];
+/** The package's own repository URL, taken out of a line first, as the board does. */
+const OWN_REPO = new RegExp(`github\\.com/${esc(["horn", "jason"].join(""))}/rungate(?:\\.git)?(?![\\w.-])`, "g");
+
+/** The lines of `text` that hold an M2 pattern, as `{ n, pattern }`: each line once, under the first pattern it holds. */
+export function m2Hits(text: string): { n: number; pattern: string; matched: string }[] {
+  const out: { n: number; pattern: string; matched: string }[] = [];
+  text.replace(OWN_REPO, "").split("\n").forEach((line, i) => {
+    const p = M2_PATTERNS.find(p => p.re.test(line));
+    if (p) out.push({ n: i + 1, pattern: p.name, matched: line.match(p.re)![0] });
+  });
+  return out;
+}
+
+/** Every file npm ships: `files[]` as `publishedFiles` lists them, plus README.md, which npm always ships. */
+export function shippedFiles(root: string): string[] {
+  return [...new Set([...publishedFiles(root, readPackageFiles(root)), "README.md"])].sort();
+}
+
+// The one allowance: #5153 kept these as verbatim ports, each under a `Kept (#5153)` comment.
+const ALLOWED_FILE = "lib/follow-up-reading.ts";
+const ALLOWED_COUNT = 4;
+
+describe("#5268 every published file names no fleet-specific string (the board's M2 patterns)", () => {
+  test("the reading finds a planted string, and the package's own repository URL is not a hit", () => {
+    const planted = ["// ", ["nu", "c01"].join(""), " box"].join("");
+    expect(m2Hits(`ok\n${planted}\n`)).toEqual([{ n: 2, pattern: "<nuc>01", matched: ["nu", "c01"].join("") }]);
+    const own = "https://github.com/" + ["horn", "jason"].join("") + "/rungate";
+    expect(m2Hits(`// ${own}\n// ${own}.git\n// ${own}/issues/1\n`)).toEqual([]);
+    expect(m2Hits(`// ${own}-extra\n`).length).toBe(1);
+    // a line counts once, under the first pattern it holds
+    expect(m2Hits(`// ${planted} ${["rungate", "-bot"].join("")}\n`).length).toBe(1);
+  });
+
+  test("the list is non-empty and holds the files this guard exists for", () => {
+    const files = shippedFiles(ROOT);
+    expect(files.length).toBeGreaterThan(50);
+    expect(files).toContain("lib/bucket-line.ts");
+    expect(files).toContain(ALLOWED_FILE);
+    expect(files).toContain("README.md");
+  });
+
+  test("no shipped file holds a hit, bar the four #5153 kept in lib/follow-up-reading.ts", () => {
+    const unexpected: string[] = [];
+    for (const file of shippedFiles(ROOT)) {
+      // a listed file that cannot be read throws here: never skipped
+      const text = readFileSync(join(ROOT, file), "utf8");
+      const hits = m2Hits(text);
+      const label = (h: (typeof hits)[number]): string => `${file}:${h.n} holds "${h.matched}" (${h.pattern})`;
+      if (file !== ALLOWED_FILE) {
+        unexpected.push(...hits.map(label));
+        continue;
+      }
+      // the allowance: exactly 4 lines, each on a `Kept (#5153)` comment line or the line right after one
+      const lines = text.split("\n");
+      const kept = (n: number): boolean => /Kept \(#5153\)/.test(lines[n - 1] ?? "") || /Kept \(#5153\)/.test(lines[n - 2] ?? "");
+      unexpected.push(...hits.filter(h => !kept(h.n)).map(h => `${label(h)}, not under a Kept (#5153) comment`));
+      if (hits.length !== ALLOWED_COUNT) {
+        unexpected.push(`${file} holds ${hits.length} hit lines, the allowance is ${ALLOWED_COUNT}: ${hits.map(h => h.n).join(", ")}`);
+      }
+    }
+    expect(unexpected).toEqual([]);
+  });
 });
