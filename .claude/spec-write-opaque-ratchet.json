@@ -88,6 +88,7 @@
     "lib/scaffold/steps.ts::pkgPath | projectPath: parameter (nested)",
     "lib/scaffold/steps.ts::pkgPath | projectPath: parameter (nested)",
     "lib/scaffold/steps.ts::pkgPath | root: parameter (nested)",
+    "lib/scaffold/steps.ts::pkgPath | root: parameter (nested)",
     "lib/scaffold/steps.ts::rulePath | rule: no-initialiser (nested), projectPath: parameter (nested)",
     "lib/scaffold/steps.ts::settingsPath | consumer: no-initialiser (nested), root: parameter (nested)",
     "lib/scaffold/steps.ts::tsconfigPath | root: parameter (nested)",
