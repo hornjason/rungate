@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5297-nuc-w568",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-paren-words.test.ts"
+      ],
+      "issue": 5297
+    }
+  ]
+}
