@@ -796,6 +796,7 @@ function resolvePluginDir(
   name: string,
   env: Record<string, string | undefined>,
   home: string,
+  root: string,
 ): { dir: string; route: ProfileRoute; version: string | null } {
   const v = pluginDirVar(name);
   const fromEnv = env[v];
@@ -820,18 +821,23 @@ function resolvePluginDir(
     if (doc === null || typeof doc !== "object" || Array.isArray(doc)) {
       throw new SurfaceUnmeasured(`${installedFile} is not a JSON object, so plugin "${name}" cannot be located`);
     }
-    for (const [key, entries] of Object.entries(doc.plugins ?? {})) {
+    const plugins: unknown = doc.plugins;
+    if (plugins !== undefined && (plugins === null || typeof plugins !== "object" || Array.isArray(plugins))) {
+      throw new SurfaceUnmeasured(`${installedFile}: "plugins" is not an object, so plugin "${name}" cannot be located`);
+    }
+    for (const [key, entries] of Object.entries((plugins ?? {}) as Record<string, unknown>)) {
       if (key !== name && !key.startsWith(`${name}@`)) continue;
       // A shape this reader does not know is UNMEASURED: falling through to the
       // cache would count a folder the sessions may not load.
       if (!Array.isArray(entries)) throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" is not a list of installs`);
       for (const entry of entries) {
-        const e = entry as { scope?: unknown; installPath?: unknown };
+        const e = entry as { scope?: unknown; installPath?: unknown; projectPath?: unknown };
         // A project- or local-scope install loads only in its own project; a
         // user-scope one (or one with no scope) is what every session loads.
-        if (e?.scope !== undefined && e.scope !== "user") continue;
+        const forThisRoot = typeof e?.projectPath === "string" && resolve(e.projectPath) === resolve(root);
+        if (e?.scope !== undefined && e.scope !== "user" && !forThisRoot) continue;
         if (typeof e?.installPath !== "string" || e.installPath === "") {
-          throw new SurfaceUnmeasured(`${installedFile}: the user-scope entry for "${key}" names no installPath, so the folder sessions load is unknown`);
+          throw new SurfaceUnmeasured(`${installedFile}: the entry for "${key}" names no installPath, so the folder sessions load is unknown`);
         }
         if (!isAbsolute(e.installPath)) {
           throw new SurfaceUnmeasured(`${installedFile}: installPath "${e.installPath}" for "${key}" is not absolute`);
@@ -869,7 +875,7 @@ function readProfileFile(root: string, spec: string, opts: ProfileEnv): ProfileF
     if (!PLUGIN_NAME.test(name) || name.includes("..") || !isContained(rel)) {
       throw new SurfaceUnmeasured(`profile path "${spec}" is not plugin:<name>/<path> with a path inside the plugin folder`);
     }
-    const at = resolvePluginDir(name, opts.env ?? process.env, opts.home ?? homedir());
+    const at = resolvePluginDir(name, opts.env ?? process.env, opts.home ?? homedir(), root);
     route = at.route;
     version = at.version;
     path = join(at.dir, rel);

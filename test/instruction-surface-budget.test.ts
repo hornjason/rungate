@@ -1372,6 +1372,29 @@ describe("#5288: review repairs — what the profile reader refuses instead of g
     }
   });
 
+  test("a `plugins` that is present but not a plain object is UNMEASURED, never the cache", () => {
+    const r = mk();
+    for (const plugins of [null, "s", [{ installPath: "/x" }]]) {
+      const h = home();
+      plantFile(join(h, ".claude", "plugins", "cache", "m", "fleetglass", "0.0.51", "b.md"), 50);
+      putInstalled(h, plugins as never);
+      expect(() => one(r, h), JSON.stringify(plugins)).toThrow(SurfaceUnmeasured);
+    }
+  });
+
+  test("a project-scope entry whose projectPath is the measured root is the install that loads", () => {
+    const r = mk();
+    const h = home();
+    const a = join(h, "p77");
+    plantFile(join(a, "b.md"), 77);
+    plantFile(join(h, ".claude", "plugins", "cache", "m", "fleetglass", "0.0.51", "b.md"), 50);
+    putInstalled(h, { "fleetglass@m": [{ scope: "project", projectPath: r, installPath: a }] });
+    expect(one(r, h).files[0]!.bytes).toBe(77);
+    const h2 = home();
+    putInstalled(h2, { "fleetglass@m": [{ scope: "project", projectPath: r }] });
+    expect(() => one(r, h2)).toThrow(SurfaceUnmeasured);
+  });
+
   test("a symlink that leaves the root or the plugin folder is UNMEASURED, not followed", () => {
     const r = mk();
     const outside = join(mkdtempSync(join(tmpdir(), "surface-outside-")), "secret.md");
