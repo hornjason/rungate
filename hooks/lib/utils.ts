@@ -464,11 +464,11 @@ const WRAPPERS = new Set([...TRANSPARENT, ...SHELL_KEYWORDS, "sudo", "doas", "en
 const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ?? "";
 
 /**
- * #5297: whether an expansion-marked word could spell a command name. `meta` is also set by a plain `(` or `)` (`d(x y)`, `join(" ")`), which only groups or calls: a word whose only meta characters are parentheses spells gh only when the parentheses are removed and it reads `gh` (`(gh`). `$`, a backtick, a glob, a brace, `~` and an extglob `@(gh)` could stand for any name.
+ * #5297: whether an expansion-marked word could spell a command name. `meta` is also set by a plain `(` or `)` (`d(x y)`, `join(" ")`), which only groups or calls: a word whose only meta characters are parentheses spells gh only when the parentheses are removed and it reads `gh` (`(gh`). `$`, a backtick, a glob, a brace, `~`, a leading `#` (a heredoc line the shell may read) and an extglob `@(gh)` could stand for any name.
  */
 function couldSpellCommandName(w: ShellWord | undefined): boolean {
   if (!w?.meta) return false;
-  if (/[$`*?[{~]|[?*+@!]\(/.test(w.text)) return true;
+  if (/[$`*?[{~]|^#|[?*+@!]\(/.test(w.text)) return true;
   // Three shapes of a parenthesis stay candidates, each pinned by a suite: `name()`, a function definition's head whose body may run anything;
   // `sort)`, a `)` that closes a substitution opened in an earlier command (the tokenizer splits at a pipe inside it, #5144); and `)h`, the tail of a
   // substitution glued to letters, a word the substitution spells (`$(basename i)ssue`, #4876).
