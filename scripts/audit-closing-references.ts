@@ -130,6 +130,8 @@ import {
   strayClosingReferences,
   refsLinkedConflicts,
   refsLinkedMessage,
+  sliceClosesParent,
+  sliceMessage,
   refsNearMissLine,
   refsNearMisses,
 } from "../lib/closing-reference-audit";
@@ -611,6 +613,12 @@ async function main(): Promise<void> {
   // branch's own issue. Refused whatever the switch says: it closes live work.
   const refsLinked = refsLinkedConflicts(linkedIssues, pr.body, repoNameWithOwner);
   if (refsLinked.length > 0) refuse(refsLinkedMessage(refsLinked, prNumber));
+
+  // #5261: the title or body calls this pull request a slice, part or step of an issue the merge closes.
+  // `Part of #N` with a slice issue of its own, or `last slice of #N`, is the way out. Refused whatever
+  // the switch says: it closes a card with work left.
+  const slicing = sliceClosesParent(linkedIssues, pr.title ?? null, pr.body, repoNameWithOwner);
+  if (slicing.length > 0) refuse(sliceMessage(slicing, prNumber));
 
   // #4134: the issue the branch names is the one this pull request may close.
   // GitHub's linked set is compared with it; the body is read only to quote
