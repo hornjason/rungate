@@ -191,8 +191,9 @@ export function runScaffoldWriteSteps(
   const testDirName = "test";
   safeDir(join(projectPath, testDirName), testDirName, actions);
 
-  // First of the three, #5271 (SC-73): a tree with no manifest gets one before anything reads it —
-  // `ensureModuleType` below, the AGENTS.md write and the workflows all look at `package.json`.
+  // First of the three, #5271 (SC-73): a tree with no manifest gets one before the type field, the
+  // AGENTS.md write and the workflows look at `package.json` (`writeProcessFiles` above reads it too,
+  // and gets the same "bun test" this writes).
   const wroteManifest = createPackageManifest(projectPath, actions);
 
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
@@ -201,7 +202,8 @@ export function runScaffoldWriteSteps(
 
   // Before Phase 0.5 too: AGENTS.md names ESM from the manifest's `type`, so a field written after it makes the second run differ from the first (SC-364).
   // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
-  if (projectType === "workflow") ensureModuleType(projectPath, actions);
+  // A manifest this run wrote has no type yet, so a workflow tree gets the same `.js` guard (#5271 review).
+  if (projectType === "workflow") ensureModuleType(projectPath, actions, wroteManifest ? { guardJs: true } : {});
   else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
   // #5271: PKG-2 wants the field whatever the type is, so a manifest this run wrote gets it for infra and content too (same `.js` guard).
   else if (wroteManifest) ensureModuleType(projectPath, actions, { guardJs: true });

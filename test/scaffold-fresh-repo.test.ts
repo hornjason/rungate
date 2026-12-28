@@ -630,6 +630,15 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(owed[0]).toContain("legacy.js");
   }, 60_000);
 
+  test("--type=workflow with a tracked CommonJS .js file: the manifest this run wrote gets no type field", () => {
+    const root = bare();
+    writeFileSync(join(root, "helper.js"), "module.exports = 1;\n");
+    git(root, "add", "helper.js");
+    const out = scaffold(root, "--fix", "--type=workflow");
+    expect(read(root).type).toBeUndefined();
+    expect(out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l)).join("\n")).toContain("helper.js");
+  }, 60_000);
+
   test("a rehearsal (no --fix) reports the manifest it would write and leaves none on disk", () => {
     const root = bare();
     const out = scaffold(root);
