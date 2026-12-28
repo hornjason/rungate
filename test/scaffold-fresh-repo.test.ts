@@ -510,3 +510,112 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
     }, 180_000);
   });
 });
+
+// #5271 / SC-73: a fresh repository with NO package manifest. The scaffold writes one, so the suite it
+// generated loads (its `rungate/…` imports resolve through the pin) and PKG-1 and PKG-2 pass, and a
+// second run changes nothing.
+describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const scaffoldScript = join(ROOT, "scripts/scaffold-project.ts");
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  const git = (root: string, ...args: string[]) =>
+    spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, encoding: "utf-8" });
+  function bare(name = "fresh-nomanifest"): string {
+    const parent = mkdtempSync(join(tmpdir(), "scaffold-nopkg-"));
+    roots.push(parent);
+    const root = join(parent, name);
+    mkdirSync(root);
+    git(root, "init", "-q");
+    return root;
+  }
+  // No --type: the type is detected, which is the path a consumer takes.
+  const scaffold = (root: string, ...flags: string[]) => {
+    const r = spawnSync("bun", [scaffoldScript, root, ...flags], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
+    return `${r.stdout}\n${r.stderr}`;
+  };
+  const commit = (root: string) => { git(root, "add", "-A"); git(root, "commit", "-q", "-m", "init"); };
+
+  test("--fix writes the manifest, the scaffolded suite passes PKG-1 and PKG-2, and a second run is a fixed point", () => {
+    const root = bare();
+    const out1 = scaffold(root, "--fix");
+    const pkg = read(root);
+    expect(pkg.name).toBe("fresh-nomanifest");
+    expect(pkg.private).toBe(true);
+    expect(pkg.type).toBe("module");
+    expect(pkg.scripts.test).toBe("bun test");
+    expect(pkg.devDependencies.rungate).toMatch(/^\^?\d/);
+    const created = out1.split("\n").filter(l => l.startsWith("CREATED:") && l.includes("package.json"));
+    expect(created.length).toBe(1);
+    expect(created[0]).toContain("bun install");
+    expect(out1).toContain("Detected project type: code");
+    expect(existsSync(join(root, ".github/workflows/rungate-upgrade.yml"))).toBe(true);
+
+    commit(root);
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    for (const check of ["PKG-1", "PKG-2: required fields present"]) {
+      expect(xml).toContain(check);
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${check}[^"]*"[^>]*>\\s*<skipped`));
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+
+    // Fixed point: the committed result, scaffolded again, reads the same type and changes nothing.
+    rmSync(join(root, ".suite-junit.xml"), { force: true });
+    const out2 = scaffold(root, "--fix");
+    expect(out2).toContain("Detected project type: code");
+    expect(git(root, "status", "--porcelain").stdout.replace(/.*node_modules.*\n?/g, "")).toBe("");
+  }, 240_000);
+
+  test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
+    const root = bare();
+    writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");
+    git(root, "add", "legacy.js");
+    const out = scaffold(root, "--fix");
+    const pkg = read(root);
+    expect(pkg.type).toBeUndefined();
+    expect(pkg.scripts.test).toBe("bun test");
+    const owed = out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("legacy.js");
+  }, 60_000);
+
+  test("a rehearsal (no --fix) leaves no manifest on disk", () => {
+    const root = bare();
+    scaffold(root);
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
+  test("a dangling package.json symbolic link is refused, and nothing is written through it", () => {
+    const root = bare();
+    const target = join(dirname(root), "nowhere.json");
+    symlinkSync(target, join(root, "package.json"));
+    const out = scaffold(root, "--fix");
+    expect(out).toMatch(/REFUSED:.*package\.json/);
+    expect(existsSync(target)).toBe(false);
+  }, 60_000);
+
+  test("an existing manifest is never replaced (SC-73)", () => {
+    const root = bare();
+    const own = JSON.stringify({ name: "mine", version: "9.9.9", scripts: { test: "echo mine" }, devDependencies: { rungate: "^0.8.0" } }, null, 2) + "\n";
+    writeFileSync(join(root, "package.json"), own);
+    const out = scaffold(root, "--fix");
+    expect(out).not.toMatch(/CREATED:.*package\.json/);
+    const pkg = read(root);
+    expect(pkg.name).toBe("mine");
+    expect(pkg.version).toBe("9.9.9");
+    expect(pkg.scripts.test).toBe("echo mine");
+  }, 60_000);
+
+  test("the name is the directory's basename, lowercased, with each character npm refuses replaced by -", () => {
+    const root = bare("My Repo_v2!");
+    scaffold(root, "--fix");
+    expect(read(root).name).toBe("my-repo_v2-");
+  }, 60_000);
+});
