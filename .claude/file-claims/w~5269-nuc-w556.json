@@ -6,7 +6,9 @@
         "package.json",
         "lib/paths.ts",
         "test/published-comments-no-fleet.test.ts",
-        "test/paths-gate-salt.test.ts"
+        "test/paths-gate-salt.test.ts",
+        "lib/package-closure.ts",
+        "test/package-closure.test.ts"
       ],
       "issue": 5269
     }
