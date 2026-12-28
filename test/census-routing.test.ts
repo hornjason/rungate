@@ -12,8 +12,9 @@
  *
  *   WITNESS  "a tick routes to the three SC census tests" — red on the
  *            pre-#990 table, which has no `spec-tick` row.
- *   WITNESS  "the rule file's table is the router's table" — red the moment
- *            the two drift, which is the only thing keeping the prose true.
+ *   WITNESS  "the rule file names the router's table and the command that
+ *            prints every row" — red the moment the rule stops pointing at
+ *            the router (#5307 replaced the copied table with this pointer).
  *   CONTROL  "a spec edit that ticks nothing does NOT route to them" — green
  *            on the pre-#990 table too, because that table cannot route them
  *            at all. It is not evidence of the fix. It exists to stop the
@@ -30,8 +31,8 @@
  * reads the list still misses the census tests" — goes away for anybody who
  * reads the list, and the list is prose, so it rots at the next rename with
  * nothing to notice. Every case below drives the router, so none of them is
- * satisfied by an edit to the document alone; and the table-agreement case
- * turns the document into something that cannot silently disagree with code.
+ * satisfied by an edit to the document alone; and the pointer case
+ * keeps the document from carrying a copy that could silently disagree with code.
  *
  * SC ids in fixtures are in the 9000 range on purpose — a real id in a test
  * is credited as covered (`.claude/rules/claiming-sc-coverage.md`), so a test
