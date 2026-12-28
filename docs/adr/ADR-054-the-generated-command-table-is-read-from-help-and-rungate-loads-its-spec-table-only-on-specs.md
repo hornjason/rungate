@@ -74,8 +74,8 @@ The command routing rule stops carrying the command table, in every consumer. It
 
 Jason worded both criteria on 2026-12-28 ("D2 A", https://github.com/hornjason/rungate/issues/5309#issuecomment-8165324582). Their ids are reserved with `bun scripts/create-sc.ts` and each line is in RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC. This section quotes those lines exactly, which closing-references checks.
 
-- SC-2860: The generated command routing rule names `--help` and carries no command table, and every registered command stays named in the always-loaded surface.
-- SC-2861: In this repository the spec routing rule loads only on `specs/**` and keeps its Spec, Governs and Testable table, while a consumer's copy keeps its five globs.
+- SC-2860: The generated command routing rule names `--help` and carries no command table, and every registered command stays named in the always-loaded surface. (behavioral)
+- SC-2861: In this repository the spec routing rule loads only on `specs/**` and keeps its Spec, Governs and Testable table, while a consumer's copy keeps its five globs. (behavioral)
 
 ## Decomposition
 
