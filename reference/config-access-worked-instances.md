@@ -215,3 +215,18 @@ asked for.
 That is the argument for writing it down somewhere that loads, rather than in
 a document nobody reads: *a rule nothing executes is not a rule*, and a rule
 in an ADR is a rule nothing executes.
+
+## Incident history cut from the rule by #5307 (no record held these yet)
+
+`.claude/rules/config-access.md` lost the sentences below when its path-scoped
+load was trimmed; the rule keeps every instruction they explained.
+
+- **#70, silent for a month.** The rule says a corrupt config is never a
+  missing config. Conflating the two, a throw read as absence, is how #70 stayed
+  silent for a month.
+- **The scanner site that counted as migrated.** `lib/scanner.ts` was the one
+  production caller of the throwing loader, and it caught the throw. So the site
+  counted as migrated while behaving exactly as before: the case behind "never
+  `catch {}` around a config read".
+- **61 sites.** The two validations fail the suite instead of warning because
+  warnings are how 61 sites accumulated with the policy written down twice.
