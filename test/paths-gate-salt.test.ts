@@ -130,3 +130,12 @@ describe("#5269 sandbox", () => {
     expect(process.env.HOME!.startsWith(SANDBOX + sep)).toBe(true);
   });
 });
+
+describe("#5269 the close guard reads the salt the gates sign with", () => {
+  const HOOK = readFileSync(join(import.meta.dir, "..", "hooks", "IssueCloseGuard.hook.ts"), "utf8");
+  test("IssueCloseGuard resolves its salt through gateSaltPath() and names no salt path of its own", () => {
+    expect(HOOK).toContain("const saltPath = gateSaltPath();");
+    expect(HOOK).toContain("import { gateSaltPath } from '../lib/paths';");
+    expect(HOOK.includes("'.gate-salt'")).toBe(false);
+  });
+});
