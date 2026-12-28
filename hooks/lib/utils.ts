@@ -469,6 +469,10 @@ const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ??
 function couldSpellCommandName(w: ShellWord | undefined): boolean {
   if (!w?.meta) return false;
   if (/[$`*?[{~]|[?*+@!]\(/.test(w.text)) return true;
+  // Three shapes of a parenthesis stay candidates, each pinned by a suite: `name()`, a function definition's head whose body may run anything;
+  // `sort)`, a `)` that closes a substitution opened in an earlier command (the tokenizer splits at a pipe inside it, #5144); and `)h`, the tail of a
+  // substitution glued to letters, a word the substitution spells (`$(basename i)ssue`, #4876).
+  if (/^[^()\s]*\(\)$|^[^()\s]*\)$|\)[A-Za-z_]/.test(w.text)) return true;
   return w.text.replace(/[()]/g, "").split("/").pop() === "gh";
 }
 
