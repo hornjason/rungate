@@ -306,7 +306,7 @@ describe("#990: the rule file points at the router's table, and carries no copy 
     expect(other.fired.map(f => f.trigger.id)).not.toContain("committed-config-keys");
   });
 
-  // #5307: the rule file no longer carries the rendered table (3,163 bytes on
+  // #5307: the rule file no longer carries the rendered table (3,158 bytes on
   // every file a session reads under the rule's globs). It names the source
   // and the command that prints every row, so there is no copy to drift.
   function whatToRunSection(): string {
@@ -1581,9 +1581,9 @@ describe("#1515: a DA-owned session-state write routes the suites that read it",
 /**
  * #1547: the question neither decider is asked is "is this list complete?"
  *
- * Every case above this one is about a row that exists. The two cases in
- * *"the rule file's block is the router's table"* compare `CENSUS_TRIGGERS`
- * to the rendered prose in both directions — and both directions are about
+ * Every case above this one is about a row that exists. Before #5307 two
+ * cases (since removed, with the rendered table) compared `CENSUS_TRIGGERS`
+ * to the rendered prose in both directions — and both directions were about
  * AGREEMENT BETWEEN TWO DOCUMENTS. A census suite absent from both leaves
  * them in perfect agreement and the suite green. Two deciders answering the
  * same question, which is `.claude/rules/checks-must-be-able-to-fail.md`'s
