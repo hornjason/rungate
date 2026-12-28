@@ -9,7 +9,7 @@ updated: 2026-12-28
 
 ## Status
 
-**Proposed, 2026-12-28.** Jason decides, and his merge accepts it. The Decisions agent drafted this for the helm's outcome 2 on https://github.com/hornjason/fleetglass/issues/1979 ("Every session starts within its context budget, and each rule sits in the file it binds"). Still open: decisions 1 to 3, and everything under "Not decided here". ADR-054 was the next free number at rungate origin/main 044751170, and whoever opens the pull request re-checks it. The pull request opens as a draft. `SC-TBD1` and `SC-TBD2` stay placeholders until Jason words the criteria.
+**Proposed, 2026-12-28.** Jason decides, and his merge accepts it. The Decisions agent drafted this for the helm's outcome 2 on https://github.com/hornjason/fleetglass/issues/1979 ("Every session starts within its context budget, and each rule sits in the file it binds"). Still open: decisions 1 to 3, and everything under "Not decided here". ADR-054 was the next free number at rungate origin/main 044751170, and whoever opens the pull request re-checks it. The pull request opens as a draft. Jason worded both criteria on 2026-12-28 ("D2 A"); their ids are SC-2860 and SC-2861.
 
 ## Context
 
@@ -72,10 +72,10 @@ The command routing rule stops carrying the command table, in every consumer. It
 
 ## Criteria
 
-Proposed text for the owner to word. `SC-TBD1` and `SC-TBD2` are placeholders, and the draft pull request carries them as they are. Once Jason words each criterion, its id is reserved with `bun scripts/create-sc.ts`, its line goes into RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC, and the placeholder here and in the table is replaced. This section then quotes that line exactly, which closing-references checks.
+Jason worded both criteria on 2026-12-28 ("D2 A", https://github.com/hornjason/rungate/issues/5309#issuecomment-8165324582). Their ids are reserved with `bun scripts/create-sc.ts` and each line is in RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC. This section quotes those lines exactly, which closing-references checks.
 
-- SC-TBD1: The generated command routing rule names `--help` and carries no command table, and every registered command stays named in the always-loaded surface
-- SC-TBD2: In this repository the spec routing rule loads only on `specs/**` and keeps its Spec, Governs and Testable table, while a consumer's copy keeps its five globs
+- SC-2860: The generated command routing rule names `--help` and carries no command table, and every registered command stays named in the always-loaded surface.
+- SC-2861: In this repository the spec routing rule loads only on `specs/**` and keeps its Spec, Governs and Testable table, while a consumer's copy keeps its five globs.
 
 ## Decomposition
 
@@ -83,5 +83,5 @@ There are two rows. Row 1 waits for the companion card, #5307. Both the card and
 
 | Criterion | Outcome | Files | Milestone | Blocked by |
 |---|---|---|---|---|
-| SC-TBD1 | The command routing rule points to the help output instead of carrying the command table | lib/generators/agents-md.ts, lib/cli-commands.ts, .claude/rules/commands-routing.md, AGENTS.md, test/commands-routed.test.ts, test/scaffold-feature-map.test.ts, .claude/rungate/config.json, test/instruction-surface-budget.test.ts | — | #5307 |
-| SC-TBD2 | Rungate loads its own spec routing table only when a spec is touched | lib/generators/agents-md.ts, .claude/rules/specs-routing.md, specs/AGENTS-MD-TEMPLATE-SPEC.md, test/gen-agents-md.test.ts, .claude/rungate/config.json, test/instruction-surface-budget.test.ts | — | SC-TBD1 |
+| SC-2860 | The command routing rule points to the help output instead of carrying the command table | lib/generators/agents-md.ts, lib/cli-commands.ts, .claude/rules/commands-routing.md, AGENTS.md, test/commands-routed.test.ts, test/scaffold-feature-map.test.ts, .claude/rungate/config.json, test/instruction-surface-budget.test.ts | — | #5307 |
+| SC-2861 | Rungate loads its own spec routing table only when a spec is touched | lib/generators/agents-md.ts, .claude/rules/specs-routing.md, specs/AGENTS-MD-TEMPLATE-SPEC.md, test/gen-agents-md.test.ts, .claude/rungate/config.json, test/instruction-surface-budget.test.ts | — | SC-2860 |

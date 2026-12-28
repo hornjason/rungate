@@ -465,6 +465,8 @@ holds the decisions and the decomposition.
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/prompt-audit-command.test.ts "SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus pressure-density and dangling-path lints on a consumer, labels each finding consumer-owned or harness-owned, and writes harness-owned findings as reporting-upstream.md bodies without filing them"
+- [ ] SC-2860: The generated command routing rule names `--help` and carries no command table, and every registered command stays named in the always-loaded surface. (behavioral)
+- [ ] SC-2861: In this repository the spec routing rule loads only on `specs/**` and keeps its Spec, Governs and Testable table, while a consumer's copy keeps its five globs. (behavioral)
 
 ## Proving it
 
