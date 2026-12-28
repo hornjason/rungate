@@ -18,6 +18,14 @@ import { spawnSync } from "child_process";
 import { existsSync } from "fs";
 import { join } from "path";
 
+function hasNoCommitYet(root: string): boolean {
+  const opts = { timeout: 60_000 };
+  const gitDir = spawnSync("git", ["-C", root, "rev-parse", "--git-dir"], opts);
+  if (gitDir.error || gitDir.status !== 0) return false;
+  const head = spawnSync("git", ["-C", root, "rev-parse", "--verify", "--quiet", "HEAD"], opts);
+  return !head.error && head.status === 1;
+}
+
 export function lastCommitDates(root: string, pathspecs: string[]): Map<string, string> {
   const lastCommit = new Map<string, string>();
   // Not a git repository: nothing is tracked, so no path has a commit date.
@@ -42,6 +50,14 @@ export function lastCommitDates(root: string, pathspecs: string[]): Map<string, 
       throw new Error(`lastCommitDates: git log could not run in ${root}: ${log.error.message}`);
     }
     if (log.status !== 0) {
+      // A repository with no commit yet: `git log` exits 128 because HEAD names
+      // nothing. No path has a commit date, the same answer as no `.git` above
+      // (#5293). Decided from git's exit codes, never from its stderr, which git
+      // localises. Both must hold: it is a repository (`--git-dir` exits 0) and
+      // HEAD resolves to no commit (`--verify --quiet` exits 1; any other status,
+      // 128 included, is a broken repository). These run only after a failure, so
+      // the happy path keeps its one subprocess (#323).
+      if (hasNoCommitYet(root)) return lastCommit;
       throw new Error(
         `lastCommitDates: git log exited ${log.status} in ${root}: ` +
           `${log.stderr?.toString().trim() || "(no stderr)"}`,
