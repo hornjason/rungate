@@ -15,6 +15,7 @@
     "bin/",
     "lib/",
     "gates/",
+    "!gates/.gate-salt",
     "hooks/",
     "prompts/",
     "config/",

@@ -27,13 +27,13 @@
  * specs/HARNESS-STANDARD.md § SC-833..836.
  */
 
-import { createHmac } from 'crypto';
+import { createHmac } from "crypto";
 import { readFileSync, existsSync, writeFileSync } from 'fs';
-import { join } from 'path';
 import { parseHookInput, findWorkflowState, parseCloseTarget, redactSecrets, HARNESS_ROOT } from './lib/utils';
 import { commentTemplateViolation, COMMENT_INVOCATION } from './lib/comment-template';
 import { createGitHubClient, getIssue } from '../lib/github';
 import { payloadEditRefusal } from '../lib/payload-edit-guard';
+import { gateSaltPath } from '../lib/paths';
 import { useCloseAccount } from './lib/close-account';
 function block(reason: string): never {
   console.log(JSON.stringify({ decision: 'block', reason }));
@@ -49,11 +49,9 @@ function validateCommentTemplate(command: string) {
 
 function validateHmac(wf: any, slug: string, issueNum: string) {
   const gateHash = wf.gates?.ship?.hash;
-  const saltPath = join(HARNESS_ROOT, 'gates', '.gate-salt');
-  if (!gateHash || !existsSync(saltPath)) {
-    if (!gateHash) console.error('[close-guard] WARN: Ship PASS without HMAC');
-    return;
-  }
+  const saltPath = gateSaltPath(undefined, true); // the root the gates resolve, found inside lib/paths.ts, never the utils default (#5269)
+  if (!gateHash) { console.error('[close-guard] WARN: Ship PASS without HMAC'); return; }
+  if (!existsSync(saltPath)) block(`Cannot close #${issueNum} — the ship PASS carries a hash but there is no gate salt at ${saltPath} to check it against.`);
   const salt = readFileSync(saltPath, 'utf-8').trim();
   const commitSha = wf.gates?.ship?.commitSha || 'unknown';
   const hmacInput = `${slug}:${wf.issue}:PASS:${commitSha}`;

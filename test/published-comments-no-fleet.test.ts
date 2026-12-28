@@ -1,5 +1,9 @@
-import { describe, expect, test } from "bun:test";
-import { readFileSync } from "node:fs";
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+
+setDefaultTimeout(120_000); // above the 60 s npm pack bound (#550)
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { publishedFiles, readPackageFiles } from "../lib/package-closure.ts";
 
@@ -160,5 +164,46 @@ describe("#5268 every published file names no fleet-specific string (the board's
       }
     }
     expect(unexpected).toEqual([]);
+  });
+});
+
+// #5269: the tarball lists no per-install generated file. The check packs a scratch copy of
+// package.json plus a `gates/` holding a planted `.gate-salt`, so the checkout is never written to.
+const SALT = "gates/.gate-salt";
+
+/** Every path `npm pack --dry-run` lists for `package.json` text `pkgText`, with a salt planted in `gates/`. */
+export function packedPaths(pkgText: string): string[] {
+  const dir = realpathSync(mkdtempSync(join(tmpdir(), "pack-salt-")));
+  try {
+    mkdirSync(join(dir, "gates"), { recursive: true });
+    writeFileSync(join(dir, "package.json"), pkgText);
+    writeFileSync(join(dir, SALT), "planted\n");
+    writeFileSync(join(dir, "gates", "kept.ts"), "export {};\n");
+    const r = spawnSync("npm", ["pack", "--dry-run", "--json", "--ignore-scripts"], { cwd: dir, encoding: "utf8", timeout: 60_000,
+      // pinned to the scratch directory, as the paths test does: nothing here may reach the real home
+      env: { ...process.env, HOME: join(dir, ".home"), RUNGATE_WORK_DIR: join(dir, ".work"), HARNESS_ROOT: join(dir, ".harness") } });
+    if (r.status !== 0) throw new Error(`npm pack failed: ${r.status}\n${r.stderr}`);
+    return (JSON.parse(r.stdout) as Array<{ files: Array<{ path: string }> }>)[0]!.files.map(f => f.path);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("#5269 the tarball carries no generated per-install file", () => {
+  const pkgText = readFileSync(join(ROOT, "package.json"), "utf8");
+
+  test("with a salt planted beside the gates, the packed list holds the gates and not the salt", () => {
+    const paths = packedPaths(pkgText);
+    expect(paths).toContain("gates/kept.ts"); // the check ran over the gates folder
+    expect(paths.filter(p => p.endsWith(".gate-salt"))).toEqual([]);
+  });
+
+  test("the check can fail: with the exclusion removed from the copy, the planted salt is listed", () => {
+    const pkg = JSON.parse(pkgText) as { files: string[] };
+    expect(pkg.files).toContain("!" + SALT);
+    const without = JSON.stringify({ ...pkg, files: pkg.files.filter(f => f !== "!" + SALT) });
+    const paths = packedPaths(without);
+    expect(paths).toContain("gates/kept.ts");
+    expect(paths).toContain(SALT);
   });
 });
