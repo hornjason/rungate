@@ -73,6 +73,35 @@ export interface ComplianceConfig {
 const LooseUrl = z.string().nullish();
 
 /**
+ * #5288: one session kind the instruction-surface budget counts beyond the
+ * root's rules. The files are repo-relative or `plugin:<name>/<path>`. Strict:
+ * a profile naming no file would count as 0 bytes, the reading this exists to
+ * remove, so it is a config nothing can read.
+ */
+const SessionProfileSchema = z
+  .object({
+    name: z.string().min(1),
+    agentFile: z.string().min(1).optional(),
+    briefFile: z.string().min(1).optional(),
+  })
+  .strict()
+  .refine(p => p.agentFile !== undefined || p.briefFile !== undefined, {
+    message: "a session profile names an agentFile, a briefFile, or both: with neither it counts as 0 bytes",
+  });
+
+export type SessionProfile = z.infer<typeof SessionProfileSchema>;
+
+function uniqueProfileNames(profiles: { name: string }[], ctx: z.RefinementCtx): void {
+  const seen = new Set<string>();
+  for (const [i, p] of profiles.entries()) {
+    if (seen.has(p.name)) {
+      ctx.addIssue({ code: "custom", path: [i, "name"], message: `session profile "${p.name}" is named twice` });
+    }
+    seen.add(p.name);
+  }
+}
+
+/**
  * The resolved shape (ADR-002 D3), derived from the authored schema rather
  * than hand-declared. The interface this replaces claimed `test.command` was
  * required while `TestSchema` did not declare it at all — two hand-written
@@ -96,8 +125,12 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
     // #2598 / SC-2797: the consumer's own instruction-surface budget. Strict
     // on the value, so a budget that is not a positive whole number of bytes
     // is a config nothing can read, never a silent default.
+    // #5288: the session kinds the budget counts beyond the root's rules.
     instructionSurface: z
-      .object({ budgetBytes: z.number().int().positive().optional() })
+      .object({
+        budgetBytes: z.number().int().positive().optional(),
+        sessionProfiles: z.array(SessionProfileSchema).superRefine(uniqueProfileNames).optional(),
+      })
       .passthrough()
       .optional(),
     // Merged from side files by the directory loader, so always present in the
@@ -137,6 +170,18 @@ export function configuredSurfaceBudget(projectRoot: string): number | null {
   const resolved = resolveConfig(projectRoot);
   if (resolved.status === "absent") return null;
   return resolved.config.instructionSurface?.budgetBytes ?? null;
+}
+
+/**
+ * #5288: the session kinds the consumer's config names under
+ * `instructionSurface.sessionProfiles`, or `[]` when it names none. `[]` means
+ * today's reading (the root's rules alone), not a measured empty fleet. A
+ * malformed list throws, with the rest of a malformed config.
+ */
+export function configuredSessionProfiles(projectRoot: string): SessionProfile[] {
+  const resolved = resolveConfig(projectRoot);
+  if (resolved.status === "absent") return [];
+  return resolved.config.instructionSurface?.sessionProfiles ?? [];
 }
 
 /**

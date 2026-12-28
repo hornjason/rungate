@@ -232,6 +232,21 @@ the single declaring position. A second constant for concurrent load would be
 two deciders for one question, and a mutation of either would leave the other
 holding the case up.
 
+**A session kind loads more than the root (#5288).** `measureConcurrentLoad` sees
+a root's CLAUDE.md, AGENTS.md and rules; a session also loads its agent body file
+and its brief. The consumer's config names each kind under
+`instructionSurface.sessionProfiles`, as `{ name, agentFile?, briefFile? }` (at
+least one file). A profile's files join the launch floor and the peak, and the
+same `ceiling()` decides, so `peak <= budget` holds per kind and
+`SURFACE_BUDGET_BYTES` stays the one declaring position. A path is repo-relative
+or `plugin:<name>/<path>`; a `plugin:` path resolves through the env var
+`RUNGATE_PLUGIN_DIR_<NAME>`, then the `installPath` in
+`~/.claude/plugins/installed_plugins.json`, then the highest cache folder, and the
+reading prints which of the three found it and the version. A profile file that
+cannot be read, or a plugin that is not installed, reads UNMEASURED and fails; it
+is never 0 bytes, and there is no switch that skips it. A consumer running a fleet
+should name every kind it starts: a kind no profile names is not counted.
+
 **The budget reserves one ordinary rule table row (#1520).** The comparison is
 `peak <= budget - ORDINARY_ROW_BYTES`, not `peak <= budget`, and that is one
 threshold rather than a floor added beneath a ceiling — a floor beside a
