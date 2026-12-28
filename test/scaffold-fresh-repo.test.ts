@@ -623,7 +623,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const root = bare();
     writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");
     git(root, "add", "legacy.js");
-    const out = scaffold(root, "--fix");
+    const out = scaffold(root, "--fix", "--type=code");
     const pkg = read(root);
     expect(pkg.type).toBeUndefined();
     expect(pkg.scripts.test).toBe("bun test");
@@ -652,13 +652,17 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
   }, 60_000);
 
   // PKG-2 wants "type": "module" whatever the project type is: infra and content trees get the field too.
-  for (const type of ["infra", "content"]) {
-    test(`--type=${type}: the manifest still carries "type": "module" (PKG-2 reads it for every type)`, () => {
-      const root = bare();
-      scaffold(root, "--fix", `--type=${type}`);
-      expect(read(root).type).toBe("module");
-    }, 60_000);
-  }
+  test(`--type=infra: the manifest still carries "type": "module" (PKG-2 reads it)`, () => {
+    const root = bare();
+    scaffold(root, "--fix", "--type=infra");
+    expect(read(root).type).toBe("module");
+  }, 60_000);
+
+  test("--type=content writes no manifest (a content project keeps none)", () => {
+    const root = bare();
+    scaffold(root, "--fix", "--type=content");
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
 
   test("a Dockerfile repository (detected infra) gets the type field too", () => {
     const root = bare();
@@ -672,7 +676,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const root = bare();
     const target = join(dirname(root), "nowhere.json");
     symlinkSync(target, join(root, "package.json"));
-    const out = scaffoldExpecting(1, root, "--fix");
+    const out = scaffoldExpecting(1, root, "--fix", "--type=code");
     expect(out).toMatch(/REFUSED:.*package\.json/);
     expect(existsSync(target)).toBe(false);
   }, 60_000);

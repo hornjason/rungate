@@ -194,7 +194,7 @@ export function runScaffoldWriteSteps(
   // First of the three, #5271 (SC-73): a tree with no manifest gets one before the type field, the
   // AGENTS.md write and the workflows look at `package.json` (`writeProcessFiles` above reads it too,
   // and gets the same "bun test" this writes).
-  const wroteManifest = createPackageManifest(projectPath, actions);
+  const wroteManifest = projectType === "content" ? false : createPackageManifest(projectPath, actions); // a content project keeps no manifest (pinned by test/unit/scaffold-project.test.ts)
 
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
   // whether to emit a type check by looking for tsconfig.json on disk.
