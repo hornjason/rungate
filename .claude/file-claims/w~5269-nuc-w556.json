@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5269-nuc-w556",
+      "paths": [
+        "package.json",
+        "lib/paths.ts",
+        "test/published-comments-no-fleet.test.ts",
+        "test/paths-gate-salt.test.ts"
+      ],
+      "issue": 5269
+    }
+  ]
+}
