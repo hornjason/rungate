@@ -617,7 +617,7 @@ async function main(): Promise<void> {
   // #5261: the title or body calls this pull request a slice, part or step of an issue the merge closes.
   // `Part of #N` with a slice issue of its own, or `last slice of #N`, is the way out. Refused whatever
   // the switch says: it closes a card with work left.
-  const slicing = sliceClosesParent(linkedIssues, pr.title ?? null, pr.body, repoNameWithOwner);
+  const slicing = sliceClosesParent(linkedIssues, typeof pr.title === "string" ? pr.title : null, pr.body, repoNameWithOwner);
   if (slicing.length > 0) refuse(sliceMessage(slicing, prNumber));
 
   // #4134: the issue the branch names is the one this pull request may close.
