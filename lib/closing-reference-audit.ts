@@ -928,8 +928,11 @@ export function sliceClaims(title: string | null, body: string, repoNameWithOwne
     }
     for (const m of text.matchAll(LAST_SLICE)) {
       // The excuse stands only at a line or sentence start: "not the", "isn't a", "not an" before it deny it.
-      const lead = text.slice(0, m.index!).split(/[\n.!?]/).pop()!;
-      if (live(m.index!) && inThisRepo(m[1]) && LAST_SLICE_LEAD.test(lead)) lastSliceOf.add(Number.parseInt(m[2]!, 10));
+      const before = text.slice(0, m.index!);
+      const lead = before.split(/[\n.!?]/).pop()!;
+      // A negation wrapped onto the line above ("This is not" / "the last slice of #N") still denies it: the sentence did not end there.
+      const wrapped = before[before.length - lead.length - 1] === "\n" && /(?:\b(?:not|never|no)|n't)[ \t]*$/i.test(before.slice(0, before.length - lead.length - 1).split("\n").pop()!);
+      if (live(m.index!) && inThisRepo(m[1]) && !wrapped && LAST_SLICE_LEAD.test(lead)) lastSliceOf.add(Number.parseInt(m[2]!, 10));
     }
   }
   return { claims, lastSliceOf };

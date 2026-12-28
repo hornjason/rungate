@@ -669,6 +669,13 @@ describe("#5261: a slice of a multi-slice card does not close the card", () => {
     expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", "This PR is not the last slice of #3316.\nFixes #3316\n", "o/r").map(f => f.issue)).toEqual([3316]);
   });
 
+  test("a negation wrapped onto the line above still denies the excuse (5261)", () => {
+    for (const body of ["This is not\nthe last slice of #3316.\nFixes #3316\n", "It isn't\n> the last slice of #3316.\nFixes #3316\n"]) {
+      expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", body, "o/r").map(f => f.issue)).toEqual([3316]);
+    }
+    expect(sliceClosesParent(new Set([3316]), "part 3 of #3316", "Part of the plan\nlast slice of #3316\nFixes #3316\n", "o/r")).toEqual([]);
+  });
+
   test("a negated `last slice of #N` (5261) does not excuse the refusal", () => {
     for (const denial of ["This is not the last slice of #3316.", "It isn't the last slice of #3316.", "not last slice of #3316", "This is not a last slice of #3316.", "This is not an ordinary last slice of #3316.", "This isn't a last slice of #3316.", "never the last slice of #3316"]) {
       expect(sliceClosesParent(new Set([3316]), TITLE, `Slice 3 (groups E and F of the PLAN at #3316). ${denial}\n\nFixes #3316\n`, "o/r").map(f => f.issue)).toEqual([3316]);
