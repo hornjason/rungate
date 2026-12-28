@@ -2225,7 +2225,7 @@ function withoutDataArguments(raw: string): string {
     // word that pipes, redirects, substitutes or spells a close is no data; a `;`, an `echo` or a `bash` inside it is prose (`append … 'the echo text; bash -n is clean'`).
     if (baseOf(head) === "bun" && !s.pipeBefore) {
       const operand = words[at + 1];
-      if (!operand || operand.meta || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
+      if (!operand || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
       const rest = words.slice(at + 2);
       if (rest.some(w => w.meta)) return false;
       const data = rest.filter(w => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && s.text.includes(`'${w.text}'`) && !/[|<>`]|\$\(/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
