@@ -28,6 +28,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import { configuredSurfaceBudget } from "../lib/config-loader";
+import { instructionSurfaceViolations } from "../lib/conformity";
 import { reportInstructionSurfaceStep } from "../lib/scaffold/steps";
 import { ScaffoldConfigUnreadable, assertScaffoldConfigReadable, runScaffoldWriteSteps } from "../lib/scaffold/write-steps";
 import { SURFACE_BUDGET_BYTES, SurfaceUnmeasured, measureConcurrentLoad } from "../scripts/check-instruction-surface";
@@ -219,6 +220,10 @@ describe("SC-2797: the consumer's budget comes from its rungate config, defaults
     const aloneActions: string[] = [];
     reportInstructionSurfaceStep(alone, aloneActions);
     expect(refusal(aloneActions)).toBeDefined();
+    // The scaffold and SURFACE-1 give each tree the same verdict on the budget.
+    const refusedBySurface1 = (r: string) => instructionSurfaceViolations(r).violations.some(v => v.includes("100,000"));
+    expect(refusedBySurface1(root)).toBe(refusal(actions) !== undefined);
+    expect(refusedBySurface1(alone)).toBe(refusal(aloneActions) !== undefined);
   });
 
   test("raising it is allowed to 35% above the measured peak, and refused one byte past that", () => {

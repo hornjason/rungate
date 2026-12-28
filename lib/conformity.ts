@@ -38,6 +38,7 @@ import { configuredSessionProfiles, configuredSurfaceBudget, tryLoadRungateConfi
 import {
   isSurfaceUnreadable,
   judgeConsumerBudget,
+  heaviestPeakBytes,
   measureConcurrentLoad,
   measureSessionProfiles,
   overPeakBudget,
@@ -4674,7 +4675,7 @@ export function instructionSurfaceViolations(root: string): { unmeasured: string
   }
   // The consumer's budget is held to 35% above what the heaviest session
   // really loads, so a profile that raises the peak raises what it may set.
-  const heaviest = Math.max(reading.peakBytes, ...profiles.map(p => p.peakBytes));
+  const heaviest = heaviestPeakBytes(reading.peakBytes, profiles);
   const budget = judgeConsumerBudget(configuredSurfaceBudget(root), heaviest);
   const held = { ...reading, budgetBytes: budget.budgetBytes };
   const violations: string[] = [];

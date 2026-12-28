@@ -934,6 +934,15 @@ export function measureSessionProfiles(
   });
 }
 
+/**
+ * The peak a consumer's configured budget is judged against: the root's, or
+ * the heaviest session profile's when one is heavier. The scaffold report and
+ * SURFACE-1 both call this, so one budget gets one verdict.
+ */
+export function heaviestPeakBytes(rootPeakBytes: number, profiles: readonly { peakBytes: number }[]): number {
+  return Math.max(rootPeakBytes, ...profiles.map(p => p.peakBytes));
+}
+
 /** One decider: the same `overPeakBudget` the root's peak is held to. */
 export function profileOverBudget(r: ProfileReading): boolean {
   return overPeakBudget(r);

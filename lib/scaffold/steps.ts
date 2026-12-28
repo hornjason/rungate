@@ -135,7 +135,7 @@ import { readPreservedSection, type SectionSpec } from "../agents-md-sections";
 import { executedHookPath, hookRegistrationPath } from "../hook-trees";
 import { unpairedHooks } from "../hook-scopes";
 // #2597: the consumer's surface, measured by the one check this repository runs on itself.
-import { isSurfaceUnreadable, judgeConsumerBudget, measureConcurrentLoad, measureSessionProfiles, surfaceReport } from "../../scripts/check-instruction-surface";
+import { isSurfaceUnreadable, heaviestPeakBytes, judgeConsumerBudget, measureConcurrentLoad, measureSessionProfiles, surfaceReport } from "../../scripts/check-instruction-surface";
 
 /**
  * Look for a declared health route in the places a server declares one.
@@ -6910,7 +6910,7 @@ export function reportInstructionSurfaceStep(
   // reaches here.
   let heaviest = reading.peakBytes;
   try {
-    for (const p of measureSessionProfiles(root, configuredSessionProfiles(root), reading)) heaviest = Math.max(heaviest, p.peakBytes);
+    heaviest = heaviestPeakBytes(reading.peakBytes, measureSessionProfiles(root, configuredSessionProfiles(root), reading));
   } catch (e) {
     if (!isSurfaceUnreadable(e)) throw e;
     actions.push(`UNMEASURED: instruction surface session profiles — ${e.message}`);
