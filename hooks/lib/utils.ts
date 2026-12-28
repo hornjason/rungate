@@ -1791,6 +1791,10 @@ function globsReach(script: string, words: string[], v: string, names: Set<strin
  * or a relative spelling of it (`fb` for `/tmp/fb`). A script run on such an operand may run what it finds there.
  */
 function reachesFolder(operand: string, dirs: string[]): boolean {
+  // #5285: `~/a` and the home folder's own spelling of it are one folder.
+  const home = (t: string) => t.replace(/^~(?=\/|$)/, process.env.HOME ?? "~");
+  dirs = dirs.map(home);
+  operand = home(operand);
   if (operand.split("/").includes("..")) return true;
   const o = normPath(operand).replace(/\/+$/, "");
   if (o === "" || o === ".") return true;
@@ -3588,8 +3592,12 @@ function shellBodyCloseless(body: string): boolean {
   const flat = body.replace(/["'\\]/g, "");
   const bare = flat.replace(/\$\([^()]*\)|\$\{[^}]*\}|\$[A-Za-z_?@*#!$0-9]\w*|`[^`]*`/g, "");
   if (/gh|clos/i.test(flat) || /gh|clos/i.test(bare) || BODY_RUNNERS.test(flat)) return false;
+  // A body that builds text and sources it itself (`. <(printf …)`, `printf … > f; . f`, `… | . /dev/stdin`).
+  if (/[<>]\(|\/dev\/(?:stdin|fd)/.test(body)) return false;
+  const sources = /(?:^|[;&|(\s{])(?:source|\.)\s/.test(body);
+  if (sources && (/\btee\b|(?:^|[^|])\|\s*(?:source|\.)\s/.test(body) || /\d*>>?\s*(?!\/dev\/null|&\d)/.test(body.replace(/\d*>>?\s*(?:\/dev\/null|&\d)/g, "")))) return false;
   // Each command starts after a separator, a group or an opening `$(` or backtick: its first word, past assignments and keywords, is a plain name.
-  for (const part of body.split(/[;&|\n(`{]+|\$\(/)) {
+  for (const part of body.split(/[;&|\n(`{]+/)) {
     let words = part.trim().split(/\s+/).filter(Boolean);
     while (words.length && (/^[A-Za-z_]\w*=/.test(words[0]) || /^(?:do|then|else|elif|if|while|until|!|\}|\))$/.test(words[0]))) words = words.slice(1);
     if (words.length && !/^[A-Za-z0-9_.\/-]+$/.test(words[0]) && !/^["'][^$`]*$/.test(words[0])) return false;

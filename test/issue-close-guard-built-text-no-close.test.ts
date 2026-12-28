@@ -51,6 +51,35 @@ describe("#5285: a line that can run a close is still refused", () => {
     ["refusal 2 with a close in place of the counting", REFUSAL_2.replace("grep -c dispatch-publish-resume)\"; echo \"tier1", "xargs gh issue close)\"; echo \"tier1")],
     ["an echo whose output reaches a shell by a redirect to a pipe", 'echo "gh issue close $N" | tee r | bash'],
   ])("%s", (_label, line) => {
-    expect(read(line)).not.toBe("none");
+    expect(read(line)).toBe("ambiguous");
+  });
+});
+
+// Found by the pre-PR review: a quiet-looking body may still build text and run it, each spelling the close in hex.
+const HEX = String.raw`\x67h issue cl\x6fse 5 --repo a/b`;
+
+describe("#5285: a bash -c body that builds a close and runs it is still refused", () => {
+  test.each([
+    ["sourcing a process substitution", `bash -c '. <(printf "${HEX}")'`],
+    ["source of a process substitution under sh", `sh -c 'source <(printf "${HEX}")'`],
+    ["a print piped into a source of stdin", `bash -c 'printf "${HEX}" | . /dev/stdin'`],
+    ["a write then a source, all inside the body", `bash -c 'printf "${HEX}\\n" > /tmp/x; . /tmp/x'`],
+    ["a program built by a substitution", `bash -c 'p=$(printf "\\x67h"); $p issue cl\\x6fse 5'`],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  test("a body that sources a library and prints expansions in double quotes still reads none", () => {
+    expect(read(`bash -c 'source lib.sh >/dev/null 2>&1 || true; echo "n: $(count x | wc -l)"'`)).toBe("none");
+  });
+});
+
+describe("#5285: a home path is one folder spelled two ways", () => {
+  const home = process.env.HOME ?? "";
+  test("a script given the folder the print wrote to, spelled with ~, can run what it finds there", () => {
+    expect(read(`echo "$P" > ${home}/a/r.sh; bash run.sh ~/a`)).toBe("ambiguous");
+  });
+  test("a plain read of the file a print appended to, by its ~ path, runs nothing", () => {
+    expect(read('echo "exit $?" >> ~/a/o.out; cat ~/a/o.out')).toBe("none");
   });
 });
