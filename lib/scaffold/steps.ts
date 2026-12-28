@@ -6771,7 +6771,7 @@ export function createPackageManifest(root: string, actions: string[], version?:
     if (st.isSymbolicLink()) actions.push("REFUSED: package.json (a symbolic link; the scaffold does not write through one)");
     return false;
   }
-  const name = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._~-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project";
+  const name = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project";
   const pkg = {
     name,
     private: true,

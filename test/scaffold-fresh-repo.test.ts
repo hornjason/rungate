@@ -637,6 +637,9 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const out = scaffold(root, "--fix", "--type=workflow");
     expect(read(root).type).toBeUndefined();
     expect(out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l)).join("\n")).toContain("helper.js");
+    // Run 2: the manifest exists now, and the guard still holds.
+    scaffold(root, "--fix", "--type=workflow");
+    expect(read(root).type).toBeUndefined();
   }, 60_000);
 
   test("a rehearsal (no --fix) reports the manifest it would write and leaves none on disk", () => {
@@ -685,7 +688,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
   }, 60_000);
 
   test("the name is the directory's basename, lowercased, with each character npm refuses replaced by -", () => {
-    const root = bare("My Repo_v2!");
+    const root = bare("My~Repo_v2!");
     scaffold(root, "--fix");
     expect(read(root).name).toBe("my-repo_v2-");
   }, 60_000);
