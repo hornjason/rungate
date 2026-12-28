@@ -6754,9 +6754,48 @@ export function ensureModuleType(projectPath: string, actions: string[], opts: {
   actions.push('UPDATED: package.json ("type": "module")');
 }
 
+/**
+ * #5271 / SC-73: a tree with no package manifest gets one, so the conformity suite the scaffold writes
+ * can load (its `rungate/…` imports resolve through the pin, which `bun install` links) and PKG-1 and
+ * PKG-2 have a file to read. Never replaces a manifest, never writes through a symbolic link (dangling
+ * or not: lstat, not existsSync). Returns whether it wrote one. `"type": "module"` is not written here:
+ * `ensureModuleType` adds it right after, so the `.js` guard and the PKG-2 OWED line stay in one place (#5188).
+ * `name` is the directory's basename, lowercased, with each character npm refuses replaced by `-`.
+ * The scaffold does not run `bun install`; the CREATED line says to.
+ */
+export function createPackageManifest(root: string, actions: string[], version?: string): boolean {
+  const pkgPath = join(root, "package.json");
+  let st: ReturnType<typeof lstatSync> | undefined;
+  try { st = lstatSync(pkgPath); } catch { /* absent: write one */ }
+  if (st) {
+    if (st.isSymbolicLink()) actions.push("REFUSED: package.json (a symbolic link; the scaffold does not write through one)");
+    return false;
+  }
+  const name = (() => { const n = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project"; return n === HARNESS_PACKAGE ? `${n}-app` : n; })();
+  const pkg = {
+    name,
+    private: true,
+    scripts: { test: "bun test" },
+    devDependencies: { rungate: harnessDevDepRange(version) },
+  };
+  try {
+    writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n", { flag: "wx" });
+  } catch (e) {
+    actions.push(`REFUSED: package.json — could not be written (${(e as Error).message}); add one with name, scripts.test and devDependencies.rungate`);
+    return false;
+  }
+  actions.push("CREATED: package.json (name, private, scripts.test, devDependencies.rungate) — run bun install before the first push");
+  return true;
+}
+
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return;
+  // #5271 item 5: a symbolic link, live or dangling, is never read or written through.
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push("REFUSED: package.json rungate devDep (a symbolic link; the scaffold does not read or write through one, and the target may be outside this project)");
+    return;
+  }
 
   const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
 

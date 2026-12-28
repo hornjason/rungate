@@ -13,9 +13,11 @@
  */
 import { afterEach, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, join } from "path";
+import { chmodSync } from "fs";
+import { createPackageManifest } from "../lib/scaffold/steps";
 import { addPaiHarnessDevDep, ensurePackageTestScript } from "../lib/scaffold/steps";
 
 // Each test spawns the scaffold (spawnSync timeout 45 s); the test budget must outlive it (#550, #4901).
@@ -509,4 +511,218 @@ describe("the .js listing of a fresh code repository reads the tree, not the cal
       expect(read(own).type).toBe("module");
     }, 180_000);
   });
+});
+
+// #5271 / SC-73: a fresh repository with NO package manifest. The scaffold writes one, so the suite it
+// generated loads (its `rungate/…` imports resolve through the pin) and PKG-1 and PKG-2 pass, and a
+// second run changes nothing.
+describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
+  const ROOT = join(import.meta.dir, "..");
+  const scaffoldScript = join(ROOT, "scripts/scaffold-project.ts");
+  // Sandbox: every process this describe spawns sees HOME, RUNGATE_WORK_DIR, XDG_CONFIG_HOME, TMPDIR and the
+  // git global config inside the test's own mkdtemp folder, and no network (a dead proxy, no token, offline
+  // package manager). `assertContained` then reads that nothing was written outside the folder.
+  let env: Record<string, string | undefined> = {};
+  let sandboxParent = "";
+  function sandboxEnv(parent: string): Record<string, string | undefined> {
+    const home = join(parent, "home");
+    for (const d of ["", "work", "xdg", "tmp", "gh", "bun-cache"]) mkdirSync(join(home, d), { recursive: true });
+    writeFileSync(join(home, "gitconfig"), "");
+    const e: Record<string, string | undefined> = { ...process.env };
+    for (const k of Object.keys(e)) {
+      if (k.startsWith("GIT_") || /^(GH|GITHUB)_.*TOKEN$/.test(k) || /^(https?|all|no)_proxy$/i.test(k)) delete e[k];
+    }
+    const dead = "http://127.0.0.1:9";
+    return Object.assign(e, {
+      HOME: home,
+      RUNGATE_WORK_DIR: join(home, "work"),
+      XDG_CONFIG_HOME: join(home, "xdg"),
+      TMPDIR: join(home, "tmp"),
+      GH_CONFIG_DIR: join(home, "gh"),
+      BUN_INSTALL_CACHE_DIR: join(home, "bun-cache"),
+      GIT_CONFIG_GLOBAL: join(home, "gitconfig"),
+      GIT_CONFIG_NOSYSTEM: "1",
+      GIT_TERMINAL_PROMPT: "0",
+      HTTP_PROXY: dead, HTTPS_PROXY: dead, ALL_PROXY: dead, http_proxy: dead, https_proxy: dead, all_proxy: dead,
+      npm_config_offline: "true",
+    });
+  }
+  // The checkout this suite runs from is read-only to it: its working-tree state must not move.
+  const checkoutState = () => spawnSync("git", ["status", "--porcelain"], { cwd: ROOT, encoding: "utf-8" }).stdout;
+  let checkoutBefore = "";
+  function assertContained() {
+    const extra = readdirSync(sandboxParent).filter(n => n !== "home" && !repoNames.has(n));
+    expect(extra, "nothing may be written beside the repository and the sandbox home").toEqual([]);
+    expect(checkoutState(), "the checkout the suite runs from is untouched").toBe(checkoutBefore);
+  }
+  const repoNames = new Set<string>();
+  const git = (root: string, ...args: string[]) =>
+    spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd: root, env, encoding: "utf-8" });
+  function bare(name = "fresh-nomanifest"): string {
+    const parent = mkdtempSync(join(tmpdir(), "scaffold-nopkg-"));
+    roots.push(parent);
+    sandboxParent = parent;
+    env = sandboxEnv(parent);
+    checkoutBefore = checkoutState();
+    repoNames.clear();
+    repoNames.add(name);
+    const root = join(parent, name);
+    mkdirSync(root);
+    git(root, "init", "-q");
+    return root;
+  }
+  // No --type: the type is detected, which is the path a consumer takes.
+  const scaffold = (root: string, ...flags: string[]) => scaffoldExpecting(0, root, ...flags);
+  // A refusal makes the scaffold exit 1 ("N refused"), so that case names the status it expects.
+  const scaffoldExpecting = (status: number, root: string, ...flags: string[]) => {
+    const r = spawnSync("bun", [scaffoldScript, root, ...flags], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
+    expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(status);
+    assertContained();
+    return `${r.stdout}\n${r.stderr}`;
+  };
+  const commit = (root: string) => { git(root, "add", "-A"); git(root, "commit", "-q", "-m", "init"); };
+
+  test("--fix writes the manifest, the scaffolded suite passes PKG-1 and PKG-2, and a second run is a fixed point", () => {
+    const root = bare();
+    const out1 = scaffold(root, "--fix");
+    const pkg = read(root);
+    expect(pkg.name).toBe("fresh-nomanifest");
+    expect(pkg.private).toBe(true);
+    expect(pkg.type).toBe("module");
+    expect(pkg.scripts.test).toBe("bun test");
+    expect(pkg.devDependencies.rungate).toMatch(/^\^?\d/);
+    const created = out1.split("\n").filter(l => l.trimStart().startsWith("CREATED:") && l.includes("package.json"));
+    expect(created.length).toBe(1);
+    expect(created[0]).toContain("bun install");
+    expect(out1).toContain("Detected project type: code");
+    expect(existsSync(join(root, ".github/workflows/rungate-upgrade.yml"))).toBe(true);
+
+    commit(root);
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    for (const check of ["PKG-1", "PKG-2: required fields present"]) {
+      expect(xml).toContain(check);
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${check}[^"]*"[^>]*>\\s*<skipped`));
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+    assertContained();
+
+    // Fixed point: the committed result, scaffolded again, reads the same type and changes nothing.
+    rmSync(join(root, ".suite-junit.xml"), { force: true });
+    const out2 = scaffold(root, "--fix");
+    expect(out2).toContain("Detected project type: code");
+    expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
+  }, 240_000);
+
+  test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
+    const root = bare();
+    writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");
+    git(root, "add", "legacy.js");
+    const out = scaffold(root, "--fix", "--type=code");
+    const pkg = read(root);
+    expect(pkg.type).toBeUndefined();
+    expect(pkg.scripts.test).toBe("bun test");
+    const owed = out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l));
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("legacy.js");
+  }, 60_000);
+
+  test("--type=workflow with a tracked CommonJS .js file: the manifest this run wrote gets no type field", () => {
+    const root = bare();
+    writeFileSync(join(root, "helper.js"), "module.exports = 1;\n");
+    git(root, "add", "helper.js");
+    const out = scaffold(root, "--fix", "--type=workflow");
+    expect(read(root).type).toBeUndefined();
+    expect(out.split("\n").filter(l => /OWED/.test(l) && /PKG-2/.test(l)).join("\n")).toContain("helper.js");
+    // Run 2: the manifest exists now, and the guard still holds.
+    scaffold(root, "--fix", "--type=workflow");
+    expect(read(root).type).toBeUndefined();
+  }, 60_000);
+
+  test("a rehearsal (no --fix) reports the manifest it would write and leaves none on disk", () => {
+    const root = bare();
+    const out = scaffold(root);
+    expect(out).toMatch(/CREATED:.*package\.json/);
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
+  // Only a code or workflow tree gets a manifest: an infra or content tree keeps none, so a second run reads the same type.
+  for (const type of ["infra", "content"]) {
+    test(`--type=${type} writes no manifest (it would turn the next run's type to code)`, () => {
+      const root = bare();
+      scaffold(root, "--fix", `--type=${type}`);
+      expect(existsSync(join(root, "package.json"))).toBe(false);
+    }, 60_000);
+  }
+
+  test("a Dockerfile repository (detected infra) gets no manifest", () => {
+    const root = bare();
+    writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
+    const out = scaffold(root, "--fix");
+    expect(out).toContain("Detected project type: infra");
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
+  test("a dangling package.json symbolic link is refused, and nothing is written through it", () => {
+    const root = bare();
+    const target = join(dirname(root), "nowhere.json");
+    symlinkSync(target, join(root, "package.json"));
+    const out = scaffoldExpecting(1, root, "--fix", "--type=code");
+    expect(out).toMatch(/REFUSED:.*package\.json/);
+    expect(existsSync(target)).toBe(false);
+  }, 60_000);
+
+  test("a live package.json symbolic link to a file outside the repository is refused, and the target is unchanged", () => {
+    const root = bare();
+    const outsideDir = mkdtempSync(join(tmpdir(), "scaffold-outside-"));
+    roots.push(outsideDir);
+    const target = join(outsideDir, "outside.json");
+    const body = '{"name":"outside","private":true}\n';
+    writeFileSync(target, body);
+    symlinkSync(target, join(root, "package.json"));
+    const out = scaffoldExpecting(1, root, "--fix", "--type=code");
+    expect(out).toMatch(/REFUSED: package\.json rungate devDep/);
+    expect(out).not.toMatch(/UPDATED: package\.json/);
+    expect(readFileSync(target, "utf-8")).toBe(body);
+  }, 60_000);
+
+  test("an existing manifest is never replaced (SC-73)", () => {
+    const root = bare();
+    const own = JSON.stringify({ name: "mine", version: "9.9.9", scripts: { test: "echo mine" }, devDependencies: { rungate: "^0.8.0" } }, null, 2) + "\n";
+    writeFileSync(join(root, "package.json"), own);
+    const out = scaffold(root, "--fix");
+    expect(out).not.toMatch(/CREATED:.*package\.json/);
+    const pkg = read(root);
+    expect(pkg.name).toBe("mine");
+    expect(pkg.version).toBe("9.9.9");
+    expect(pkg.scripts.test).toBe("echo mine");
+  }, 60_000);
+
+  test("a directory named rungate does not become the harness itself", () => {
+    const root = bare("rungate");
+    scaffold(root, "--fix");
+    expect(read(root).name).toBe("rungate-app");
+    expect(readFileSync(join(root, "AGENTS.md"), "utf-8")).not.toContain("bun bin/rungate.ts");
+  }, 60_000);
+
+  test("a manifest that cannot be written is a REFUSED line, so the run exits non-zero", () => {
+    const root = bare();
+    chmodSync(root, 0o555);
+    try {
+      const actions: string[] = [];
+      expect(createPackageManifest(root, actions)).toBe(false);
+      expect(actions.join("\n")).toMatch(/^REFUSED:.*package\.json/m);
+    } finally { chmodSync(root, 0o755); }
+  }, 60_000);
+
+  test("the name is the directory's basename, lowercased, with each character npm refuses replaced by -", () => {
+    const root = bare("My~Repo_v2!");
+    scaffold(root, "--fix");
+    expect(read(root).name).toBe("my-repo_v2-");
+  }, 60_000);
 });

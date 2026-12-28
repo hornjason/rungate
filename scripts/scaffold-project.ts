@@ -8,8 +8,8 @@
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
  */
-import { existsSync, statSync } from "fs";
-import { basename } from "path";
+import { existsSync, lstatSync, readdirSync, statSync } from "fs";
+import { basename, join } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
@@ -95,7 +95,9 @@ try {
 // ── Main ───────────────────────────────────────────────────────
 
 const actions: string[] = [];
-const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath);
+// #5271: no manifest on disk (lstat: a dangling link is one) and nothing else but .git there, so write-steps will write one and the empty tree reads code on run 1 as on run 2. A tree that holds files keeps the type it had before (a docs-only tree reads content).
+const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { try { return readdirSync(projectPath).every(n => n === ".git"); } catch { return false; } } })();
+const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
 const projectName = basename(projectPath);
 
 console.log(`Detected project type: ${projectType}`);

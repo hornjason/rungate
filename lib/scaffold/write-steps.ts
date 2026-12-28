@@ -47,6 +47,7 @@ import {
   createGitHooks,
   deployHooksToConsumers,
   addPaiHarnessDevDep,
+  createPackageManifest,
   ensureModuleType,
   reportExternalAdoptionStep,
   reportInstructionSurfaceStep,
@@ -190,13 +191,19 @@ export function runScaffoldWriteSteps(
   const testDirName = "test";
   safeDir(join(projectPath, testDirName), testDirName, actions);
 
+  // First of the three, #5271 (SC-73): a tree with no manifest gets one before the type field, the
+  // AGENTS.md write and the workflows look at `package.json` (`writeProcessFiles` above reads it too,
+  // and gets the same "bun test" this writes).
+  if (projectType === "code" || projectType === "workflow") createPackageManifest(projectPath, actions); // infra and content keep none: a manifest would turn the next run's type to code (#5271; test/unit/scaffold-project.test.ts, test/scaffold-extract-constraints.test.ts)
+
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
   // whether to emit a type check by looking for tsconfig.json on disk.
   createTsconfig(projectPath, actions);
 
   // Before Phase 0.5 too: AGENTS.md names ESM from the manifest's `type`, so a field written after it makes the second run differ from the first (SC-364).
   // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
-  if (projectType === "workflow") ensureModuleType(projectPath, actions);
+  // A manifest this run wrote has no type yet, so a workflow tree gets the same `.js` guard (#5271 review).
+  if (projectType === "workflow") ensureModuleType(projectPath, actions, { guardJs: true });
   else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
 
   // Phase 0.5: Generate AGENTS.md
