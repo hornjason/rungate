@@ -56,7 +56,9 @@ describe("#5370: text a shell really runs is still refused", () => {
     ["a backtick substitution that runs a shell", "echo \"x `printf 'gh issue clo%s 5' se | bash`\" >> n.md"],
     ["a comment line inside a heredoc body is data, and a runner follows", "cat <<'EOF' > n.txt\n# it's\nEOF\nprintf 'gh issue clo%s 5' se | bash"],
     ["a quote opened in a heredoc body does not hide a comment line that is really in a string", "cat <<'EOF' > /tmp/n.txt\na \"b\nEOF\necho \"x\n# $(printf 'gh issue clo%s 5' se | bash)\""],
-    ["a printf written to a file, then that file run, spelling a close", "printf 'gh issue close 5' > r.sh; bash r.sh"],
+    ["data with an empty substitution, written to a script that is then run by path (review round 2)", String.raw`echo "$(true) bash x" > r.sh; ./r.sh`],
+    ["an astral character before a print with a substitution, a redirect right after it (review round 2)", String.raw`echo "😀"; echo "$(true) bash x" > r.sh; ./r.sh`],
+    ["a printf written to a file, then that file run, spelling a close","printf 'gh issue close 5' > r.sh; bash r.sh"],
   ])("%s", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
   });

@@ -2558,8 +2558,11 @@ function holdsRunner(raw: string, flat: string): boolean {
     // #4968: a file-writing line keeps the exemption when no later command can run what it wrote (`echo "Done; bash x.sh" > log`).
     // #5370: the other quoted print arguments that hold a substitution are blanked for that reading: their `$( )` is read above, as code.
     const end = printData.get(from) ?? seg.lastIndexOf(from) + 1;
-    const unmasked = dataMask.length === 0 ? flat : [...flat].map((ch, k) => (dataMask[k] && (k < from || k >= end) ? " " : ch)).join("");
+    const unmasked = dataMask.length === 0 ? flat : flat.split("").map((ch, k) => (dataMask[k] && (k < from || k >= end) ? " " : ch)).join("");
     if ((printData.has(from) || printsText(flat.slice(0, from))) && (!flat.includes(">") || writtenFileRunsNowhere(raw, unmasked, from, end))) continue;
+    // #5370 review: a print's data with a substitution, on a line that writes a file a later command may run, is read as main reads it: a name in it is code.
+    // Only a later command that runs a path (`./r.sh`, `/tmp/r.sh`, `~/r.sh`) is read so: `bash -n r.sh` runs nothing, and the tokenizer reads it on its own.
+    if (printData.has(from) && flat.includes(">") && /[;&|\n]\s*(?:\.{1,2}\/|\/|~\/)[^\s;&|]/.test(flat.slice(end))) return true;
     // The word the name ends (`/bin/sh` is the command word `/bin/sh`), then what stands before it.
     let w = nameStart;
     while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
