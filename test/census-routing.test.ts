@@ -12,8 +12,9 @@
  *
  *   WITNESS  "a tick routes to the three SC census tests" — red on the
  *            pre-#990 table, which has no `spec-tick` row.
- *   WITNESS  "the rule file's table is the router's table" — red the moment
- *            the two drift, which is the only thing keeping the prose true.
+ *   WITNESS  "the rule file names the router's table and the command that
+ *            prints every row" — red the moment the rule stops pointing at
+ *            the router (#5307 replaced the copied table with this pointer).
  *   CONTROL  "a spec edit that ticks nothing does NOT route to them" — green
  *            on the pre-#990 table too, because that table cannot route them
  *            at all. It is not evidence of the fix. It exists to stop the
@@ -30,8 +31,8 @@
  * reads the list still misses the census tests" — goes away for anybody who
  * reads the list, and the list is prose, so it rots at the next rename with
  * nothing to notice. Every case below drives the router, so none of them is
- * satisfied by an edit to the document alone; and the table-agreement case
- * turns the document into something that cannot silently disagree with code.
+ * satisfied by an edit to the document alone; and the pointer case
+ * keeps the document from carrying a copy that could silently disagree with code.
  *
  * SC ids in fixtures are in the 9000 range on purpose — a real id in a test
  * is credited as covered (`.claude/rules/claiming-sc-coverage.md`), so a test
@@ -265,20 +266,7 @@ describe("#990: a tick is routed, and an edit that is not a tick is not", () => 
   });
 });
 
-describe("#990: the rule file's block is the router's table", () => {
-  /**
-   * Rendered from the triggers, so the document has no independent copy to
-   * drift. This is the answer to "what keeps the prose correct when the
-   * census set changes": nothing in the document is maintained by hand.
-   */
-  function expectedBlock(): string {
-    const rows = CENSUS_TRIGGERS.map(
-      t =>
-        `| ${t.event} | ${t.derivedTarget ?? t.tests.map(p => `\`${p}\``).join(" ")} |`,
-    );
-    return ["| what you did | what to run |", "|---|---|", ...rows].join("\n");
-  }
-
+describe("#990: the rule file points at the router's table, and carries no copy of it", () => {
   // #3920. A test that asserts a committed config key exactly is a census the
   // router did not name: a `board.holdLabels` diff reached no row, and only
   // the pre-PR review found `test/board-ready-rule.test.ts` (rg-w380, #3911).
@@ -318,19 +306,10 @@ describe("#990: the rule file's block is the router's table", () => {
     expect(other.fired.map(f => f.trigger.id)).not.toContain("committed-config-keys");
   });
 
-  test("the table in the rule file is byte-identical to the rendered one", () => {
-    const doc = readFileSync(RULE, "utf-8");
-    expect(
-      doc.includes(expectedBlock()),
-      "the routing table in .claude/rules/self-referential-tests.md no longer matches " +
-        "CENSUS_TRIGGERS in scripts/census-routing.ts. The router is the source of truth; " +
-        `replace the table with exactly:\n\n${expectedBlock()}\n`,
-    ).toBe(true);
-  });
-
-  test("the rule file names no census test the router cannot route", () => {
-    // The other direction. Without it the document may carry an extra row
-    // below the rendered block and still contain it.
+  // #5307: the rule file no longer carries the rendered table (3,158 bytes on
+  // every file a session reads under the rule's globs). It names the source
+  // and the command that prints every row, so there is no copy to drift.
+  function whatToRunSection(): string {
     const doc = readFileSync(RULE, "utf-8");
     const at = doc.indexOf("## What to run before you push");
     expect(at, "the section heading moved; this search read nothing").toBeGreaterThan(-1);
@@ -340,12 +319,48 @@ describe("#990: the rule file's block is the router's table", () => {
     // checks-must-be-able-to-fail.md`, "search the slice, not the document".
     const rest = doc.slice(at + 1);
     const end = rest.indexOf("\n## ");
-    const section = end === -1 ? rest : rest.slice(0, end);
-    const named = [...new Set(section.match(ROUTED_TEST_PATH) ?? [])].sort();
-    expect(named.length, "the section names no test at all").toBeGreaterThan(0);
-    expect(named, "a test is named in the section that no trigger routes to").toEqual(
-      [...allCensusTests()].sort(),
+    return end === -1 ? rest : rest.slice(0, end);
+  }
+
+  test("the rule file names the router's table and the command that prints every row", () => {
+    const section = whatToRunSection();
+    expect(section, "the section no longer names the source of the rows").toContain(
+      "`CENSUS_TRIGGERS` in `scripts/census-routing.ts`",
     );
+    expect(section).toContain("bun scripts/census-routing.ts --all");
+    expect(section).toContain("bun scripts/agent-test.ts");
+  });
+
+  test("the rule file carries no census test path, so no row of it can drift from the router", () => {
+    // The old pair of cases (byte-identical table, and no test named that the
+    // router cannot route) held a copy equal to the source. With no copy,
+    // the property is that the section names no routed path at all.
+    // CONTROL: the pattern finds a routed path in a row-shaped string, so an
+    // empty result below is a reading and not a pattern that matches nothing.
+    expect(
+      "| edited any markdown | `test/prose-self-distance.test.ts` |".match(ROUTED_TEST_PATH),
+    ).toEqual(["test/prose-self-distance.test.ts"]);
+    expect(
+      whatToRunSection().match(ROUTED_TEST_PATH) ?? [],
+      "a test path is named in the section: a row copied back from CENSUS_TRIGGERS. " +
+        "`bun scripts/census-routing.ts --all` prints every row; do not copy them here (#5307)",
+    ).toEqual([]);
+  });
+
+  test("`census-routing.ts --all` prints every row the table held: each id, event and routed test", () => {
+    const run = Bun.spawnSync(["bun", join(REPO, "scripts/census-routing.ts"), "--all"], {
+      cwd: REPO,
+    });
+    expect(run.exitCode, run.stderr.toString()).toBe(0);
+    const out = run.stdout.toString();
+    // Pinned to the 20 rows the rule's table held before #5307, not read from the
+    // array under test: a row deleted from CENSUS_TRIGGERS cannot hide below.
+    expect(CENSUS_TRIGGERS.length, "a row the table held is gone from CENSUS_TRIGGERS").toBeGreaterThanOrEqual(20);
+    for (const t of CENSUS_TRIGGERS) {
+      expect(out, `--all prints no row for ${t.id}`).toContain(t.id);
+      expect(out, `--all prints no event text for ${t.id}`).toContain(t.event);
+    }
+    for (const p of allCensusTests()) expect(out, `--all never names ${p}`).toContain(p);
   });
 
   // CONTROL. A table naming a renamed-away file is a table that sends the
@@ -1410,8 +1425,10 @@ describe("#1442: the doc row asks the ratchet's own binding what a citation is",
  *   C3  "a nested file whose basename matches is not the live record"
  *   C4  "every suite this row routes reads a live state file from the repo root"
  *   N1  "the row's targets are in the census set and on disk"
- *   T1  "the table in the rule file is byte-identical to the rendered one"
- *   T2  "the rule file names no census test the router cannot route"
+ *   T1  (#5307 replaced the byte-identical table case with "the rule file names
+ *       the router's table and the command that prints every row")
+ *   T2  (#5307 replaced the no-unroutable-test case with "the rule file
+ *       carries no census test path")
  */
 describe("#1515: a DA-owned session-state write routes the suites that read it", () => {
   const STATE_TRIO = ["project-state.json", "PROJECT-STATE.md", "SUCCESS.md"];
@@ -1566,9 +1583,9 @@ describe("#1515: a DA-owned session-state write routes the suites that read it",
 /**
  * #1547: the question neither decider is asked is "is this list complete?"
  *
- * Every case above this one is about a row that exists. The two cases in
- * *"the rule file's block is the router's table"* compare `CENSUS_TRIGGERS`
- * to the rendered prose in both directions — and both directions are about
+ * Every case above this one is about a row that exists. Before #5307 two
+ * cases (since removed, with the rendered table) compared `CENSUS_TRIGGERS`
+ * to the rendered prose in both directions — and both directions were about
  * AGREEMENT BETWEEN TWO DOCUMENTS. A census suite absent from both leaves
  * them in perfect agreement and the suite green. Two deciders answering the
  * same question, which is `.claude/rules/checks-must-be-able-to-fail.md`'s
@@ -1799,8 +1816,8 @@ describe("#1547: the routed set is complete over the census of the test populati
       "these suites read the test/ population from the tree, so adding a test file can " +
         "redden them, and no CENSUS_TRIGGERS row routes them for that event — which is " +
         "#1286 exactly. Either add the suite to the `new-test-file` row in " +
-        "scripts/census-routing.ts (and regenerate the table in " +
-        ".claude/rules/self-referential-tests.md), or — if adding a file cannot redden it — " +
+        "scripts/census-routing.ts (the rule file carries no table to " +
+        "regenerate), or — if adding a file cannot redden it — " +
         "add it to MONOTONE_OVER_TEST_POPULATION here with the assertion that makes it " +
         `monotone:\n${unrouted.join("\n")}`,
     ).toEqual([]);

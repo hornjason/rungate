@@ -26,8 +26,7 @@ path to `.claude/rungate.json` or `.claude/rungate/*` anywhere else.
 | just the roles / slug / remote hosts | `lib/config-readers.ts` | `{}` / `null` / `{}` |
 
 All three throw on malformed JSON. **A corrupt config is never a missing
-config** — that distinction is the whole point, and conflating them is how #70
-stayed silent for a month.
+config.**
 
 `workflows/*.js` cannot import (#69). It complies across a subprocess
 boundary: `scripts/resolve-config.ts` writes the resolved config into the
@@ -37,14 +36,12 @@ project's config from a prompt.
 ## Never do
 
 - **Never `catch {}` around a config read.** It converts corruption into
-  absence. `lib/scanner.ts:427` is the live instance: it is the one production
-  caller of the throwing loader and it catches the throw, so the site counted
-  as migrated while behaving exactly as it did before.
+  absence.
 - **Never read only `.claude/rungate.json`.** Both layouts are supported
   indefinitely — consumers in the wild are on both, so a monolith-only read
   silently gives nothing to a consumer who followed the documented
-  migration. The five features it has already switched off, with their
-  issue numbers: `reference/config-access-worked-instances.md`.
+  migration. What it has already switched off:
+  `reference/config-access-worked-instances.md`.
 - **Never substitute a built-in default for absent config without recording
   that you did so.** Anti-pattern: *Silent Default Substitution*. A present
   config with empty contents must be loud. `0`, `{}`, `null` and `SKIP` are
@@ -83,19 +80,11 @@ The rule for `lib/scaffold/ai-review-step.ts` and anything shaped like it:
   green having witnessed nothing —
   `.claude/rules/checks-must-be-able-to-fail.md`.
 
-## The worked instances live next door
-
-The Layer 1 compliance report (#597) and the hill-climb that had nowhere to
-write (#646) are in `reference/config-access-worked-instances.md` verbatim,
-with the commands beside every number. Moved out of the always-loaded
-surface, not deleted (#1009).
-
 ## Enforced by
 
 `runConfigAccessValidation` (CONFIG-1, TypeScript sources) and
 `runPromptConfigAccessValidation` (CONFIG-2, workflow prompt text) in
-`lib/conformity.ts`. They **fail** the suite; they do not warn — warnings are
-how 61 sites accumulated with the policy written down twice.
+`lib/conformity.ts`. They **fail** the suite; they do not warn.
 
 Both are known-violations ratchets reading `.claude/config-access-ratchet.json`,
 and they refuse in **both** directions: over its number fails, under its number
@@ -105,10 +94,3 @@ deleting its entry in the same commit.
 
 Neither check can see a bare `catch` around a config read. That one is on you,
 and on `test/config-access-adoption.test.ts`, which asserts malformed throws.
-
-## Why this file exists
-
-Two ADRs specified this rule and the check behind it before either was
-built, and the violation count tripled in between: *a rule nothing
-executes is not a rule*. The dates and the counts are in
-`reference/config-access-worked-instances.md`.

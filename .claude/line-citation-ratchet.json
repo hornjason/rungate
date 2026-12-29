@@ -8,11 +8,6 @@
     "Do not regenerate this file wholesale to make a red run green. Each number is a claim somebody earned; bank a change in the same commit that caused it."
   ],
   "documents": {
-    ".claude/rules/config-access.md": {
-      "broken": 0,
-      "unmeasured": 1,
-      "anchors": 0
-    },
     "PROJECT-STATE.md": {
       "broken": 0,
       "unmeasured": 0,

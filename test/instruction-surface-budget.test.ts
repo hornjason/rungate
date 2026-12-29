@@ -484,7 +484,9 @@ describe("SC-2446: this repository is inside its own budget", () => {
      *
      * The budget bounded is the one this tree is held to: its configured
      * `instructionSurface.budgetBytes` (#4598 set 52,000 in
-     * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842), else the
+     * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842; #5307
+     * cut the census table and config-access's incident history, peak 34,989,
+     * and set 47,200: 1.35x of the 34,983 the scaffold clone measures, under 1.35x of 34,989 here), else the
      * 64,000 consumer default. The ratio is CONSUMER_BUDGET_SLACK (1.35), as SC-2447's text says
      * ("within 35%"); #4598 trimmed four rules and left the 64,000 default 65%
      * above the peak, so this tree configures its own budget instead of
@@ -612,7 +614,11 @@ describe("#3150: the four edit-time rules load only when a matching file is touc
         if (!globs.some(g => g.match(probe(token)))) outside.push(`${name}: ${token}`);
       }
     }
-    expect(sites, "the search found no named paths, so it read nothing").toBeGreaterThan(80);
+    // #5307: 36 named paths remain after the self-referential-tests rule's
+    // census table (most of the paths it named) became a pointer to
+    // `census-routing.ts --all`. The floor still has to fail on a search that
+    // read nothing, so it sits just under the measured population.
+    expect(sites, "the search found no named paths, so it read nothing").toBeGreaterThan(30);
     expect(
       outside,
       `each path must match one of its rule's globs, or be a kind that is not governed: ` +
