@@ -156,6 +156,11 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
       reason: /names only spec files/,
     },
     {
+      why: "a spec path spelled with a capital and backslashes is still a spec file",
+      row: "| CRC-C2 | an outcome long enough to pass | .\\Specs\\A-SPEC.md | — | — |",
+      reason: /names only spec files/,
+    },
+    {
       why: "too few cells to be a row at all",
       row: "| CRC-C2 | an outcome long enough to pass |",
       reason: /only 2 cells, need 5/,
@@ -1309,6 +1314,7 @@ const PREDICTED_RED = [
   // #5343: the spec-only refusal, one site and two cases.
   "REFUSED: names only spec files — the worker would find the code files one at a time",
   "REFUSED: names several spec files and nothing else",
+  "REFUSED: a spec path spelled with a capital and backslashes is still a spec file",
   "REFUSED: too few cells to be a row at all",
   "REFUSED: TOO MANY cells — an unescaped `|` leaked into a cell",
   "SIX values and no trailing pipe is REFUSED, not quietly trimmed to five",

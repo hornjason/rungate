@@ -377,7 +377,7 @@ export function parseDecompositionPlan(content: string): DecompositionReading {
     // #5343: a row whose every file is a spec reaches a worker with nothing it
     // edits by hand named. The criterion's own spec row is written by
     // sync-sc-status, so a spec-only cell names no work.
-    if (files.every(f => f.replace(/^\.\//, "").startsWith("specs/"))) {
+    if (files.every(f => f.replaceAll("\\", "/").replace(/^(\.\/)+/, "").toLowerCase().startsWith("specs/"))) {
       reject(
         "names only spec files; name the code and test files the work changes " +
           "(the spec row is written by sync-sc-status)",
