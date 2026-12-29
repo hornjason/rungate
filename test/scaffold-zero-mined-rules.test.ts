@@ -9,7 +9,7 @@
  * It now also says, in its own line, that no rule was mined from what was read.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
@@ -244,6 +244,21 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
         chmodSync(locked, 0o755);
         rmSync(lockedDir, { recursive: true, force: true });
       }
+    }
+  });
+
+  test("SC-1945: a dangling .md symlink under a docs directory marks the plan incomplete", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    try {
+      symlinkSync(join(dir, "docs", "nowhere.md"), join(dir, "docs", "dangling.md"));
+      const { planDocScan } = await import("../lib/doc-scan-targets");
+      const plan = planDocScan(dir);
+      expect(plan.complete).toBe(false);
+      const actions: string[] = [];
+      await reportDocRules(dir, actions, { plan });
+      expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 

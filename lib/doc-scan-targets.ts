@@ -307,6 +307,9 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
     try {
       isDir = statSync(path).isDirectory();
     } catch {
+      // A markdown entry that cannot be stat'd (a dangling symlink, a race)
+      // is a doc that was never read: refuse it so `complete` goes false.
+      if (isMarkdown) st.refused.push(path);
       continue;
     }
     if (!isDir && !isMarkdown) continue;
