@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5357-nuc-w597",
+      "paths": [
+        "lib/doc-scan-targets.ts",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-zero-mined-rules.test.ts"
+      ],
+      "issue": 5357
+    }
+  ]
+}

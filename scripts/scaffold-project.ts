@@ -96,7 +96,9 @@ try {
 
 const actions: string[] = [];
 // #5271: no manifest on disk (lstat: a dangling link is one) and nothing else but .git there, so write-steps will write one and the empty tree reads code on run 1 as on run 2. A tree that holds files keeps the type it had before (a docs-only tree reads content).
-const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { try { return readdirSync(projectPath).every(n => n === ".git"); } catch { return false; } } })();
+// #5354: .git plus any of the three files GitHub's new-repository form can add (by exact name, as regular files) is as empty as .git alone. Any other entry, another .md file included, keeps today's reading.
+const GITHUB_SEED_FILES = new Set(["README.md", "LICENSE", ".gitignore"]);
+const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { try { return readdirSync(projectPath, { withFileTypes: true }).every(e => e.name === ".git" || (GITHUB_SEED_FILES.has(e.name) && e.isFile())); } catch { return false; } } })();
 const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
 const projectName = basename(projectPath);
 

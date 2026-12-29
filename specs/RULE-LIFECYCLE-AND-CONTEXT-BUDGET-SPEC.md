@@ -220,10 +220,11 @@ does. See `.claude/rules/claiming-sc-coverage.md`.
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/baseline-rule-identifiers.test.ts "SC-1931: the scan finds a path only one project has, and lets a consumer's own path through"
-- [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
+- [x] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/mined-rules-scoped.test.ts "SC-1932: every mined rule carries a paths list scoped to the code it governs"
 
 ### Budget
 
@@ -341,10 +342,11 @@ The enforcement lives in `scripts/check-instruction-surface.ts`
 
 ### Promotion and lifecycle
 
-- [ ] SC-1938: A scaffold run with zero human interaction produces a populated, scoped rule set
+- [x] SC-1938: A scaffold run with zero human interaction produces a populated, scoped rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-zero-interaction-rules.test.ts "SC-1938: a zero-interaction scaffold run produces a populated, scoped rule set"
 - [x] SC-1939: Promotion ranks on the mechanical evidence score — a candidate with no evidence never outranks one with evidence
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
@@ -397,10 +399,11 @@ retire.
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/doc-scan-code-map-excluded.test.ts "SC-1944: CODE-MAP.md is excluded from constraint sources"
-- [ ] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
+- [x] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-zero-mined-rules.test.ts "SC-1945: zero mined rules is reported as such"
 
 ### Idempotency
 
