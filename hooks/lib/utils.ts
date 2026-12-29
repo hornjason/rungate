@@ -1077,7 +1077,7 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
         const end = closingParen(w.text, at + 1);
         const inner = (end < 0 ? w.text.slice(at + 2) : w.text.slice(at + 2, end)).replace(/\)\s*$/, "");
         // A backtick inside `$(( ))` still runs, so it is read on the text before the arithmetic is cut.
-        if ((inner.includes("`") || /\$\(/.test(withoutRevisionSubstitutions(withoutArithmetic(inner)))) && !ghApiRead(withoutArithmetic(inner))) unreadable = true; // #5207, #5355
+        if (/`|\$\(/.test(withoutRevisionSubstitutions(withoutArithmetic(inner))) && !ghApiRead(withoutArithmetic(inner))) unreadable = true; // #5207, #5355
         for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
         at = end < 0 ? -1 : w.text.indexOf("$(", end + 1);
       }

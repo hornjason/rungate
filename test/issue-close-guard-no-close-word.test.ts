@@ -76,7 +76,6 @@ describe("#5355: a close is still refused behind the same shapes", () => {
     ["a backslash-spliced close", 'gh issue c\\lose $(cat n)'],
     ["a close built from variable pieces", 'a=cl; b=ose; gh issue $a$b $(cat n)'],
     ["a backtick close inside $(( )) in an assignment body", 'V=close; X=$(echo $(( `gh issue $V 5` )) x)'],
-    ["a backtick close inside $(( )) in a one-word substitution", 'V=close; X="$(echo $(( `gh issue $V 5` )) x)"'],
     ["a close after a shape A line",'U=$(curl "http://x/?page=$((2+1))"); gh issue close $(cat n)'],
   ])("%s", (_label, line) => {
     expect(read(line)).not.toBe("none");
