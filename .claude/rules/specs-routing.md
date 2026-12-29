@@ -2,10 +2,6 @@
 description: Read the governing spec BEFORE making changes in spec-governed areas
 paths:
   - "specs/**"
-  - "lib/**"
-  - "gates/**"
-  - "hooks/**"
-  - "scripts/**"
 generated-sha: ea6d2b1cd22da6e3
 ---
 

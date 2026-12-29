@@ -487,7 +487,7 @@ describe("SC-2446: this repository is inside its own budget", () => {
      * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842; #5307
      * cut the census table and config-access's incident history, peak 34,989,
      * and set 47,200; #5314 cut incident history from CLAUDE.md and the
-     * claim-coverage rule, peak 34,534, and set 46,612; ADR-054 turned the commands-routing table into a pointer to `--help`, peak 32,126, and set 43,362: 1.35x of 32,120, the scaffold clone's reading, 6 B under this checkout's 32,126, and the figure CI holds the budget to), else the
+     * claim-coverage rule, peak 34,534, and set 46,612; ADR-054 turned the commands-routing table into a pointer to `--help`, peak 32,126, and set 43,362; ADR-054 row 2 scoped the harness-only spec routing rule to `specs/**`, peak 27,962, and set 37,700: 1.35x of 27,926, under both this checkout's reading and the scaffold clone's, which CI holds the budget to), else the
      * 64,000 consumer default. The ratio is CONSUMER_BUDGET_SLACK (1.35), as SC-2447's text says
      * ("within 35%"); #4598 trimmed four rules and left the 64,000 default 65%
      * above the peak, so this tree configures its own budget instead of
