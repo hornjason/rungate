@@ -4,10 +4,14 @@
 // This reads the block the way test/readme-ship-account.test.ts reads its
 // section, then RUNS the create-success line over the scaffold's seed.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
+import { isDependencyManifest } from "../lib/closing-reference-audit";
+import { ownedFileFor } from "../lib/scaffold/owned-files";
+import { deferUndeclaredSpecs } from "../lib/scaffold/spec-scope";
+import { commitFixture, initFixtureRepo } from "./helpers/git-fixture";
 import { claimsIn } from "../lib/issue-filing-gate";
 import { seedSuccessDoc } from "../lib/scaffold/steps";
 import { readSuccessTemplate, successViolations } from "../lib/success-doc";
@@ -16,6 +20,7 @@ import { governsOf, isValidGoverns } from "../lib/spec-registry";
 const readme = readFileSync(join(import.meta.dir, "..", "README.md"), "utf8");
 const CREATE_SUCCESS = join(import.meta.dir, "..", "scripts", "create-success.ts");
 const CREATE_SPEC = join(import.meta.dir, "..", "scripts", "create-spec.ts");
+const CLI = join(import.meta.dir, "..", "bin", "rungate.ts");
 const roots: string[] = [];
 afterAll(() => {
   for (const r of roots) rmSync(r, { recursive: true, force: true });
@@ -130,6 +135,82 @@ describe("README's Quick start runs as written (#5272)", () => {
     expect(out).toContain("HYGIENE-1");
     expect(out).toContain('rungate create-spec "Title" "what it governs"');
     expect(out).not.toContain("update it before scaffolding");
+  });
+
+  // #5368: the spec create-spec writes is born the way the next
+  // scaffold would leave it, so a first re-scaffold writes no consumer-owned file.
+  const BANK = ".claude/spec-deferral-ratchet.json";
+  const createSpecLine = (root: string) =>
+    Bun.spawnSync(["bun", CREATE_SPEC, "--project-root", root, ...shellSplit(lineOf("create-spec")).slice(3)], { cwd: root });
+
+  test("create-spec declares the spec's board scope and banks it, and the scaffold's step then writes nothing (#5368)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    const run = createSpecLine(root);
+    expect(run.stderr.toString()).toBe("");
+    expect(run.exitCode).toBe(0);
+    const specPath = join(root, "specs", "TITLE-SPEC.md");
+    expect(readFileSync(specPath, "utf8")).toContain("board: { scope: deferred }");
+    expect(JSON.parse(readFileSync(join(root, BANK), "utf8")).deferred).toEqual([
+      { path: "specs/TITLE-SPEC.md", criteria: 0 },
+    ]);
+    const before = [readFileSync(specPath, "utf8"), readFileSync(join(root, BANK), "utf8")];
+    const actions: string[] = [];
+    deferUndeclaredSpecs(root, actions);
+    expect(actions.filter(a => /^(UPDATED|CREATED|REFUSED)/.test(a))).toEqual([]);
+    expect([readFileSync(specPath, "utf8"), readFileSync(join(root, BANK), "utf8")]).toEqual(before);
+  });
+
+  test("create-spec leaves a spec that already declares a scope as written, and banks only the new one (#5368)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    mkdirSync(join(root, "specs"), { recursive: true });
+    const other = join(root, "specs", "OTHER-SPEC.md");
+    const otherText = "---\ntitle: Other\ngoverns: other things entirely\nboard: { scope: active, prefix: other }\n---\n\n# Other\n";
+    writeFileSync(other, otherText);
+    const run = createSpecLine(root);
+    expect(run.exitCode).toBe(0);
+    expect(readFileSync(other, "utf8")).toBe(otherText);
+    const bank = JSON.parse(readFileSync(join(root, BANK), "utf8")).deferred;
+    expect(bank.map((r: { path: string }) => r.path)).toEqual(["specs/TITLE-SPEC.md"]);
+  });
+
+  test("a refused scope step prints its REFUSED line, exits non-zero, and leaves no half-written bank (#5368)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    writeFileSync(join(root, BANK), "{ not json");
+    const run = createSpecLine(root);
+    expect(run.stdout.toString()).toContain("REFUSED: spec board scopes");
+    expect(run.exitCode).toBe(1);
+    expect(readFileSync(join(root, BANK), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(root, "specs", "TITLE-SPEC.md"), "utf8")).not.toContain("board:");
+  });
+
+  test("scaffold, create-spec, commit, scaffold again: every changed path is a manifest or scaffold-owned (#5368)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: root }).stdout.toString();
+    const scaffold = () => {
+      const r = Bun.spawnSync(["bun", CLI, "scaffold", ".", "--fix"], { cwd: root });
+      expect(r.exitCode).toBe(0);
+    };
+    initFixtureRepo(root);
+    writeFileSync(join(root, "README.md"), "# seeded\n");
+    commitFixture(root, "seed");
+    scaffold();
+    commitFixture(root, "scaffold");
+    expect(createSpecLine(root).exitCode).toBe(0);
+    commitFixture(root, "spec");
+    scaffold();
+    const changed = git("status", "--porcelain", "-uall")
+      .split("\n")
+      .filter(Boolean)
+      .map(l => l.slice(3));
+    const unowned = changed.filter(p => !(isDependencyManifest(p) || ownedFileFor(p) !== null));
+    expect(unowned).toEqual([]);
+    expect(changed).not.toContain("specs/TITLE-SPEC.md");
+    expect(changed).not.toContain(BANK);
   });
 
   test("every `bunx rungate <name>` in the block names a CLI command, or is --help", () => {
