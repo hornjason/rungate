@@ -65,12 +65,28 @@ const LIST_B: [string, string][] = [
   ["shell body runs a script, the output file is run after", `nohup bash -c 'bash ./run.sh; echo EXIT' > b.out 2>&1 & echo started; bash b.out`],
   ["shell body writes the script it runs", `nohup bash -c 'echo "${G} issue ${C} 5" > r.sh; bash r.sh; echo EXIT' > b.out 2>&1 & echo started`],
   ["shell body runs a script with an expansion operand", `nohup bash -c 'bash $S --only a; echo EXIT' > b.out 2>&1 & echo started`],
+  ...[
+    ["redirect to ./b.out, then the file runs", `> ./b.out 2>&1 & echo started; bash b.out`],
+    ["redirect with >|, then the file runs", `>| b.out 2>&1 & echo started; bash b.out`],
+    ["redirect to a quoted name, then the file runs", `> "b.out" 2>&1 & echo started; bash b.out`],
+    ["redirect into a folder, then cd and run", `> d/b.out 2>&1 & echo started; cd d; bash b.out`],
+    ["redirect with >&file, then the file runs", `>&b.out & echo started; bash b.out`],
+    ["redirect, then the file runs by a glob", `> b.out 2>&1 & echo started; bash b.o?t`],
+  ].map(([n, tail]): [string, string] => [`shell body prints a built verb: ${n}`, `nohup bash -c 'A=g; B=h; C=clo; D=se; printf "$A$B issue $C$D 5\\n"' ${tail}`]),
+  ["script run, the file copied in the body", `printf '${G} %s' x > a.sh; nohup bash -c 'cp a.sh x.sh; bash x.sh' > b.out 2>&1 & echo started`],
+  ["script run, the file written by tee in the line", `printf '${G} issue %s 5' ${C} | tee r.sh >/dev/null; bash -c 'bash r.sh'`],
+  ["script run, the file written by tee in the body", `bash -c 'printf "${G} issue %s 5" ${C} | tee x.sh; bash x.sh'`],
+  ["script run with -s reads stdin", `V=${C}; bash -c 'bash -s x.sh' <<< "${G} issue $V 5"`],
+  ["script run with -si reads stdin", `bash -c 'bash -si x.sh' <<< "${G} issue $V 5"`],
+  ["script run with -c reads its operand as text", `bash -c 'bash -c x.sh' <<< "${G} issue $V 5"`],
+  ["path variable names a written script in the environment", `printf '${G} issue %s 5' ${C} > r.sh; GIT_SSH_COMMAND=./r.sh; git fetch`],
+  ["path variable is a written node file", `printf 'require("child_process").execSync("${G} issue %s 5")' ${C} > r.js; NODE_OPTIONS=--require=./r.js; node app.js`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(17);
-    expect(LIST_B.length).toBe(24);
+    expect(LIST_B.length).toBe(38);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {

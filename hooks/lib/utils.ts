@@ -1752,7 +1752,7 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (loopSyntax(o)) return true;
     // #5313: `R=/x/run.sh` on a line of its own gives a name one literal path: it runs nothing and reads no file.
     const ows = ctx.read(o).words;
-    if (!o.subst && ows.length > 0 && ows.every(w => !w.meta && /^[A-Za-z_]\w*=[~\/\w.@%+:,=-]*$/.test(w.text) && !EFFECTIVE_VARS.test(w.text.split("=")[0]) && !/^(?:IFS|PS\d|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|CDPATH)=/.test(w.text))) return true;
+    if (!o.subst && ows.length > 0 && ows.every(w => { const [n, v] = [w.text.split("=")[0], w.text.slice(w.text.indexOf("=") + 1)]; return !w.meta && /^[A-Za-z_]\w*=(?:\/|~\/)[\w.@%+:,=\/-]*\.sh$/.test(w.text) && !EFFECTIVE_VARS.test(n) && !SCRIPT_VAR_DENY.test(n) && !names.has(posix.basename(v)); })) return true;
     if (!spells && runsLiteralScript(o, ctx, names, [...dirs])) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
@@ -3540,6 +3540,9 @@ function buildsRunnableVariable(s: string): boolean {
  * read (`tail`, `head`, `grep`, `cat`, `wc`, `ls`, `rm`) that no pipe follows: `bash f.sh`, `bun x.ts`, `perl -pi … f`, `bun test --preload ./p.ts`
  * can run or rewrite what the line built (round-3 review). Read on the line before any program is masked.
  */
+/** #5313: names a program or the shell reads as code or as a command to run: an assignment to one is no plain path variable. */
+const SCRIPT_VAR_DENY = /^(?:GIT|NODE|PYTHON|RUBY|PERL|EDITOR|VISUAL|PAGER|MANPAGER|ZDOTDIR|SHELL|BASH|ENV|IFS|PS\d|PROMPT|SHELLOPTS|CDPATH|LD|DYLD|TMPDIR|LESS|SSH|RSYNC|MAKE|CC|CXX)/;
+
 function runsWrittenFile(flat: string): boolean {
   const norm = (w: string) => w.replace(/^\.\//, "");
   const written = new Set([...flat.matchAll(/(?:^|[^<>])>{1,2}\s*([^\s<>&|;()]+)/g)].map(m => norm(m[1])).filter(w => !w.startsWith("/dev/")));
@@ -3680,16 +3683,30 @@ function shellBodyCloseless(body: string): boolean {
   return true;
 }
 
-/** #5313: the plain files the line redirects into (`> f`, `>> f`, `2> f`), as typed; `2>&1` and the like name none. */
-function outerWrites(line: string): string[] {
-  return [...line.matchAll(/\d*>>?[ \t]*([^\s<>&|;()]+)/g)].map(m => m[1]);
-}
+/** #5313: the heads whose commands only print, read or wait: none of them runs a file or text it is handed. */
+const PLAIN_HEADS = /^(?:echo|printf|sleep|true|false|cd|ls|cat|head|tail|wc|grep|egrep|fgrep|date|pwd|test|\[|basename|dirname|sort|uniq|tr|cut|stat|file|diff|cmp|:|for|do|done|then|fi|if|while|until|!)$/;
 
-/** #5313: every redirect of the line writes a literal file that no other word of it names, and no substitution, tee or `<` reads any. */
-function writesOnlyUnreadFiles(line: string): boolean {
-  if (/[`<]|\$\(|\btee\b/.test(line)) return false;
-  const targets = outerWrites(line);
-  return targets.every(t => !/[$*?[{~]/.test(t) && t !== "" && line.split(t).length - 1 === targets.filter(x => x === t).length);
+/**
+ * #5313: every command of the line (the shell body already cut out) is a plain head from PLAIN_HEADS, with `nohup` stepped over, and
+ * the line holds no substitution, backtick, `<`, `tee`, assignment or glob head: nothing on it runs a file or hands text to a shell.
+ */
+function outerOnlyPlain(line: string): boolean {
+  // Single-quoted text is data. A double-quoted word still expands, so a substitution in one refuses; other text in either is read as a blank word.
+  const unsingled = line.replace(/'[^']*'/g, "''");
+  if (/[`<]|\$\(|\$\{/.test(unsingled)) return false;
+  const unquoted = unsingled.replace(/"[^"]*"/g, '""');
+  // A bare `(` or `)` word groups commands in a subshell: the commands inside are read as the rest are. Any other parenthesis refuses.
+  const ungrouped = unquoted.replace(/(^|[\s;&|])[()](?=[\s;&|]|$)/g, "$1 ");
+  if (/[()]|\\/.test(ungrouped)) return false;
+  // The redirects go first: `2>&1` holds an `&` that would otherwise split the line.
+  const bare = ungrouped.replace(/\d*>&\d+|&>[^\s]*|\d*>>?[|&]?[ \t]*[^\s<>&|;()]*/g, " ");
+  return bare.split(/&&|\|\||[;&|\n]+/).every(seg => {
+    const words = seg.trim().split(/\s+/).filter(Boolean);
+    if (words[0] === "nohup") words.shift();
+    // `git <read subcommand>` prints from the repository, as idleReadLine reads it; an option before the subcommand (`-c`, `--exec-path`) is not read.
+    if (words[0] === "git") return !!words[1] && GIT_READ.has(words[1]);
+    return words.length === 0 || PLAIN_HEADS.test(words[0].replace(/["']/g, ""));
+  });
 }
 
 /**
@@ -3705,14 +3722,17 @@ function withoutQuietShellBodies(command: string): string {
       const after = all.slice(offset + whole.length).trimStart();
       if (/(?:^|[^|])\|$/.test(before) || /^\|(?!\|)/.test(after)) return whole;
       const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
-      // #5313: a body's `bash x.sh a b` on a literal script, when neither the body nor the rest of the line writes that file, is read as `:`.
-      const scrubbed = body.includes(">") ? body : body.replace(/(^|[;&|\n]\s*)(?:bash|sh) (?:-[A-Za-z]+ )*([\w.\/-]+\.sh)((?: (?:[\w.\/:=#,+-]+|"[^"$`\\]*"))*)(?=\s*(?:[;&|\n]|$))/g,
-        (w: string, pre: string, script: string) => outerWrites(outer).some(t => t === script || t.split("/").pop() === script.split("/").pop()) ? w : `${pre}true`);
+      // #5313: a body's `bash x.sh a b` on a literal script is read as `true` when the rest of the line holds only plain commands (outerOnlyPlain),
+      // never names that script, and the body's other commands are plain too: nothing written by either can be the file that runs. Only `-e`, `-u`, `-x` flags are read.
+      const bodyPlain = !/[>`<]|\$\(/.test(body) && body.split(/[;&|\n]+/).every(seg => { const w = seg.trim().split(/\s+/)[0] ?? ""; return w === "" || w === "bash" || w === "sh" || PLAIN_HEADS.test(w.replace(/["']/g, "")); });
+      const flat = outer.replace(/["'\\]/g, "");
+      const scrubbed = !bodyPlain || !outerOnlyPlain(outer) ? body : body.replace(/(^|[;&|\n]\s*)(?:bash|sh) (?:-[eux]+ )*([\w.\/-]+\.sh)((?: (?:[\w.\/:=#,+-]+|"[^"$`\\]*"))*)(?=\s*(?:[;&|\n]|$))/g,
+        (w: string, pre: string, script: string) => flat.includes(script.split("/").pop() ?? script) ? w : `${pre}true`);
       if (!shellBodyCloseless(scrubbed)) return whole;
       if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
       // A body that prints, when the line redirects or substitutes its stdout: what it prints may be run by the rest of the line.
-      // #5313: unless the only redirects are writes to files that nothing else on the line names (`> run.out 2>&1`): a file no one reads runs nothing.
-      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer) && !writesOnlyUnreadFiles(outer)) return whole;
+      // #5313: unless the rest of the line holds only plain commands and the body writes no file: what it prints goes to a file no command of the line runs.
+      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer) && !(outerOnlyPlain(outer) && !/[>`<]|\$\(|\btee\b/.test(body))) return whole;
       return `${lead}true`;
     });
 }
