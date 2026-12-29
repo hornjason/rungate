@@ -70,16 +70,29 @@ missing, gives three. The guard prints which it judged:
 `soak: normal (3 of 3; out of scope: <path>)`. The candidate still ships first on
 `next` and the final's tree still equals it, so nothing else about the cut
 changes. A fast release that goes red is a failed soak: cut a new candidate.
-The fast path is dormant until #5258 ships, a release-time job that reports
-`ai-review-control` on the candidate commit; until then every release reads as
-normal. A `success` on `ai-review` is also what a tree with no review
-credential reports (UNMEASURED), so the reader must learn to reject that case
-before the fast path is turned on.
-The fast path also stays dormant until #5258 lands three things, before or in
-the same PR as the job that first publishes `ai-review-control`: the reviewer
-proof (a counted merge's review ran the candidate's reviewer, read from the
-review run's own `head_sha` and workflow ref), the `app.slug` pin
-(`github-actions`), and the refusal of a credential-less `success`.
+`.github/workflows/release-control.yml` publishes that `ai-review-control` check
+run (#5325). On every `v*-rc.*` tag push it cuts the measurement branches for
+`stale-doc-line/planted` and `stale-doc-line/clean` from a tree without the
+answer key, opens a draft pull request on each, waits up to 45 minutes in all for the
+`ai-review` ledger comment of each, then runs `capture`, `score` and `release-control`
+(`evals/ai-review-control/`) and publishes the check run on the candidate commit
+with the workflow's own token. It reads `success` only when `release-control`
+exited 0 and printed its line (planted `DETECTED`, clean `QUIET`), and `failure`
+on a miss or a false finding. A timeout, a failed cut or a job that died before
+scoring publishes no check run, and the release soaks three merges. The draft
+pull requests are closed and their branches deleted either way. Each candidate
+costs two AI Review runs on the existing review credential, and the CI those
+two pull requests also trigger.
+The job opens its pull requests with the secret `RELEASE_CONTROL_TOKEN` (a pull
+request opened with the workflow's own token starts no workflow, so the reviewer
+would never run), a classic token with the `repo` and `workflow` scopes (or a
+fine-grained one with Contents, Pull requests and Workflows: write): the pruned
+base branch deletes workflow files main carries, which GitHub refuses to push
+without the workflow scope. The fast path stays dormant only where that secret is not
+provisioned: the job then publishes nothing and every release reads as normal.
+The reader's three requirements (the reviewer proof read from the review run's
+own `head_sha`, the `app.slug` pin to `github-actions`, and the
+refusal of a credential-less `success`) landed in #5265.
 
 **The candidate's PR merges with a merge commit, not a squash.** The guard
 counts merges against the candidate's tag, and it refuses a final whose
