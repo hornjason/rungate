@@ -204,7 +204,10 @@ export function configProseView(filePath: string, content: string): string {
     : {};
   return lines
     .map((l) => {
-      const m = l.match(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*$/);
+      // Trim and drop a trailing comma first, so the pattern needs no
+      // `\s*,?\s*` run (adjacent repeats over overlapping characters).
+      const bare = l.trim().replace(/,$/, "");
+      const m = bare.match(/^"((?:[^"\\]|\\.)*)"\s*:\s*("(?:[^"\\]|\\.)*")$/);
       if (!m) return "";
       let key: string;
       let value: string;
