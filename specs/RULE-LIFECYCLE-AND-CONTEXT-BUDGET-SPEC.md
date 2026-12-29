@@ -342,10 +342,11 @@ The enforcement lives in `scripts/check-instruction-surface.ts`
 
 ### Promotion and lifecycle
 
-- [ ] SC-1938: A scaffold run with zero human interaction produces a populated, scoped rule set
+- [x] SC-1938: A scaffold run with zero human interaction produces a populated, scoped rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-zero-interaction-rules.test.ts "SC-1938: a zero-interaction scaffold run produces a populated, scoped rule set"
 - [x] SC-1939: Promotion ranks on the mechanical evidence score — a candidate with no evidence never outranks one with evidence
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
