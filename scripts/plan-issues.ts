@@ -851,7 +851,7 @@ async function decompose(
     else console.log(line);
     return 0;
   }
-  const reading = parseDecompositionPlan(planText);
+  const reading = parseDecompositionPlan(planText, { refuseSpecOnly: true });
   if (reading.reading === "UNMEASURED") {
     return refuse(
       `UNMEASURED — the decomposition plan could not be read:`,

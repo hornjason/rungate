@@ -117,7 +117,7 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
    * reading AND that nothing survived to be created — an UNMEASURED reading
    * whose rows still got used would be the whole point missed.
    */
-  const refuse: { why: string; row: string; reason: RegExp }[] = [
+  const refuse: { why: string; row: string; reason: RegExp; specOnly?: boolean }[] = [
     {
       why: "no criterion id in the first cell",
       row: "| something | an outcome long enough to pass | lib/a.ts | — | — |",
@@ -148,16 +148,19 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
       // hand named; the spec's own row is written by sync-sc-status.
       why: "names only spec files — the worker would find the code files one at a time",
       row: "| CRC-C2 | an outcome long enough to pass | specs/FOO-SPEC.md | — | — |",
+      specOnly: true,
       reason: /names only spec files; name the code and test files the work changes \(the spec row is written by sync-sc-status\)/,
     },
     {
       why: "names several spec files and nothing else",
       row: "| CRC-C2 | an outcome long enough to pass | specs/A-SPEC.md, `./specs/B-SPEC.md` | — | — |",
+      specOnly: true,
       reason: /names only spec files/,
     },
     {
       why: "a spec path spelled with a capital and backslashes is still a spec file",
       row: "| CRC-C2 | an outcome long enough to pass | .\\Specs\\A-SPEC.md | — | — |",
+      specOnly: true,
       reason: /names only spec files/,
     },
     {
@@ -184,7 +187,7 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
 
   for (const r of refuse) {
     test(`REFUSED: ${r.why}`, () => {
-      const reading = parseDecompositionPlan(plan(r.row));
+      const reading = parseDecompositionPlan(plan(r.row), { refuseSpecOnly: r.specOnly === true });
       expect(reading.reading, `this plan was readable: ${r.why}`).toBe("UNMEASURED");
       expect(reading.rejected.map(x => x.why).join(" | ")).toMatch(r.reason);
       expect(reading.rows, "a refused row still produced an issue to create").toEqual([]);
@@ -197,6 +200,14 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
     );
     expect(r.reading).toBe("MEASURED");
     expect(r.rows[0].files).toEqual(["specs/FOO-SPEC.md", "lib/a.ts"]);
+  });
+
+  test("every other reader still reads a spec-only row: only --decompose refuses it (#5343 review)", () => {
+    const r = parseDecompositionPlan(plan("| CRC-C2 | an outcome long enough to pass | specs/FOO-SPEC.md | — | — |"));
+    expect(r.reading).toBe("MEASURED");
+    for (const adr of ["ADR-051-retire-the-ship-pipeline.md", "ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md"]) {
+      expect(parseDecompositionPlan(readFileSync(join(import.meta.dir, "..", "docs", "adr", adr), "utf8")).reading).toBe("MEASURED");
+    }
   });
 
   test("a file merely CONTAINING 'specs/' deeper in its path is not a spec file (#5343)", () => {

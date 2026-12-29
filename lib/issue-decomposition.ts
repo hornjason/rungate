@@ -287,7 +287,8 @@ function tableBody(lines: string[], start: number): { at: number; line: string }
   return out;
 }
 
-export function parseDecompositionPlan(content: string): DecompositionReading {
+/** `refuseSpecOnly` (#5343): only `plan-issues --decompose` sets it. Every other reader (the merge gate, plan-deps, board-snapshot) keeps reading a spec-only row, as accepted ADR-050 and ADR-051 carry them. */
+export function parseDecompositionPlan(content: string, opts: { refuseSpecOnly?: boolean } = {}): DecompositionReading {
   const lines = content.split("\n");
   // #3813 round 12: a header inside a fenced block is quoted text, the reading
   // `unreadablePlanHeader` takes — one fence reader, so the two agree on which
@@ -377,7 +378,7 @@ export function parseDecompositionPlan(content: string): DecompositionReading {
     // #5343: a row whose every file is a spec reaches a worker with nothing it
     // edits by hand named. The criterion's own spec row is written by
     // sync-sc-status, so a spec-only cell names no work.
-    if (files.every(f => f.replaceAll("\\", "/").replace(/^(\.\/)+/, "").toLowerCase().startsWith("specs/"))) {
+    if (opts.refuseSpecOnly && files.every(f => f.replaceAll("\\", "/").replace(/^(\.\/)+/, "").toLowerCase().startsWith("specs/"))) {
       reject(
         "names only spec files; name the code and test files the work changes " +
           "(the spec row is written by sync-sc-status)",
