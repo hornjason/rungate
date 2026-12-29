@@ -532,6 +532,35 @@ export function step9(c: Ctx): void {
 }
 
 /** Everything that can be refused is refused here, before any git or gh call. */
+/** The branch and root of the linked worktree `cwd` sits in, read from the files git keeps (no git call); null for the shared checkout, a main branch, a detached HEAD or no repository. */
+function linkedWorktree(cwd: string): { branch: string; root: string } | null {
+  try {
+    let dir = realpathSync(cwd);
+    for (;;) {
+      const dotGit = join(dir, ".git");
+      if (existsSync(dotGit)) {
+        if (!statSync(dotGit).isFile()) return null;
+        const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf-8"))?.[1]?.trim();
+        if (!gitdir) return null;
+        const head = /^ref: refs\/heads\/(.+)$/m.exec(readFileSync(join(resolve(dir, gitdir), "HEAD"), "utf-8"))?.[1]?.trim();
+        return head && head !== "main" ? { branch: head, root: dir } : null;
+      }
+      const up = resolve(dir, "..");
+      if (up === dir) return null;
+      dir = up;
+    }
+  } catch {
+    return null;
+  }
+}
+
+/** One refusal for every unset variable, with the line that sets them: a fresh shell per command drops both after step 1b. */
+function unsetRefusal(unset: string[], cwd: string): string {
+  const here = linkedWorktree(cwd);
+  const line = `BRANCH=${here?.branch ?? "<name>"}; WT=${here?.root ?? "<absolute worktree path>"}; export BRANCH WT`;
+  return `${unset.map((n) => `${n} is unset`).join(" and ")}: set ${unset.length > 1 ? "them" : "it"} as step 1b says. A fresh shell per command drops both, so set both at the top of every step: ${line}`;
+}
+
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
   if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 2|4|4b|5|6|8|9 --version X.Y.Z --issue N [--review FILE] [--pr N] [--resume COMMIT] (got ${JSON.stringify(step ?? "")})`);
@@ -561,8 +590,8 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   if (step === "2" && argv.includes("--resume") && !/^[0-9a-f]{7,40}$/i.test(resume)) throw new Refused(`--resume COMMIT (7 to 40 hex digits) is the DA entry's merge commit, got ${JSON.stringify(resume)}`);
   const branch = env.BRANCH ?? "";
   const wt = env.WT ?? "";
-  if (!branch) throw new Refused("BRANCH is unset: set it as step 1b says");
-  if (!wt) throw new Refused("WT is unset: set it as step 1b says");
+  const unset = [!branch && "BRANCH", !wt && "WT"].filter(Boolean) as string[];
+  if (unset.length) throw new Refused(unsetRefusal(unset, process.cwd()));
   // step 2 makes WT when it is not there (a lone cutter); every other step needs it
   if (!isAbsolute(wt) || (existsSync(wt) ? !statSync(wt).isDirectory() : step !== "2")) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
   return { step: step as Step, ctx: { branch, wt, version, issue, review, pr, resume } };
