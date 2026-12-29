@@ -19,6 +19,7 @@ import { join } from "path";
 import { isMatchablePattern, isBehavioralSC, type ParsedSC } from "../lib/conformity";
 import { loadRegistry, type RegistryEntry } from "../lib/create-sc";
 import { renderSpecTemplate } from "../lib/spec-template";
+import { deferUndeclaredSpecs } from "../lib/scaffold/spec-scope";
 
 // ── Argument parsing ──────────────────────────────────────────
 
@@ -137,9 +138,20 @@ const content = renderSpecTemplate({ title, governs, criteria: scStatements });
 // the file exists. Routed through the chokepoint regardless; see there.
 writeSpec(filePath, content, { label: `specs/${filename}` });
 console.log(`Created specs/${filename}`);
+
+// #5368: born the way the next scaffold would leave it. The scaffold's own
+// spec-scope step declares `board: { scope: deferred }` and banks the spec, all
+// or nothing; calling it whole (not a second writer of the line or the bank)
+// means the first re-scaffold writes no file the consumer owns.
+const scopeActions: string[] = [];
+deferUndeclaredSpecs(root, scopeActions);
+for (const a of scopeActions) console.log(`  ${a}`);
+const scopeRefused = scopeActions.some(a => a.startsWith("REFUSED"));
+if (scopeRefused) console.error(`ERROR: specs/${filename} was written, but its board scope was not declared (see REFUSED above)`);
 if (governs.startsWith("TODO")) {
   console.log(`  governs: is TODO — the conformity suite's HYGIENE-1 refuses this spec, and the pre-push hook runs that suite`);
   console.log(`   Pass what it governs as the second argument: rungate create-spec "Title" "what it governs"`);
   console.log(`   or edit governs: in the spec's frontmatter, e.g.:`);
   console.log(`   governs: API authentication flow — token issuance, refresh, and revocation`);
 }
+if (scopeRefused) process.exit(1);

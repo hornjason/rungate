@@ -175,6 +175,18 @@ describe("README's Quick start runs as written (#5272)", () => {
     expect(bank.map((r: { path: string }) => r.path)).toEqual(["specs/TITLE-SPEC.md"]);
   });
 
+  test("a refused scope step prints its REFUSED line, exits non-zero, and leaves no half-written bank (#5368)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    writeFileSync(join(root, BANK), "{ not json");
+    const run = createSpecLine(root);
+    expect(run.stdout.toString()).toContain("REFUSED: spec board scopes");
+    expect(run.exitCode).toBe(1);
+    expect(readFileSync(join(root, BANK), "utf8")).toBe("{ not json");
+    expect(readFileSync(join(root, "specs", "TITLE-SPEC.md"), "utf8")).not.toContain("board:");
+  });
+
   test("scaffold, create-spec, commit, scaffold again: every changed path is a manifest or scaffold-owned (#5368)", () => {
     const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
     roots.push(root);
