@@ -13,7 +13,8 @@
         "test/baseline-rule-identifiers.test.ts",
         "lib/ship-mode.ts",
         "lib/project-state-derivation.ts",
-        "test/generators.test.ts"
+        "test/generators.test.ts",
+        "test/sc-binding-split.test.ts"
       ],
       "issue": 5300
     }

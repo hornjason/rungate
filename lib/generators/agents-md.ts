@@ -664,7 +664,7 @@ if you mean to discard them.
 The table above is a list of files this generator **writes**. That is why a
 workflow it did not write could not be added to it: the next scaffold would
 either start generating the file or the row would describe behaviour the
-code does not have, which is the promise-without-behaviour the first sentence above warns of.
+code does not have, which is exactly the failure the table's third column exists to prevent.
 
 So ownership travels with the bytes instead. Each generated workflow carries
 a \`# generated-sha:\` marker on its first line — a YAML comment, invisible
