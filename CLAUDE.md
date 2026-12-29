@@ -11,7 +11,7 @@ updated: 2026-09-22
 
 ## MANDATORY GATE — do these steps IN ORDER before any implementation
 
-STOP. Do NOT read source code, edit files, or write code until all 4 steps are done:
+STOP. Do NOT read source code, edit files, or write code until steps 1 and 2 are done (steps 3 and 4 follow the work):
 
 1. Run the tests your change touches: `bun scripts/agent-test.ts` (it already
    runs the `bun test <files>` line `bun scripts/census-routing.ts` prints for your diff;
