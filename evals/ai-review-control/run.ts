@@ -10,6 +10,8 @@
  *   bun evals/ai-review-control/run.ts stage suite-lock-redirect/planted /tmp/subj
  *   bun evals/ai-review-control/run.ts score suite-lock-redirect/planted \
  *       /tmp/findings.json --reviewer rungate@0.8.0
+ *   bun evals/ai-review-control/run.ts release-control <planted.json> \
+ *       <clean.json> --reviewer rungate@<candidate>   (#5264: one line, exit 0 only on DETECTED + QUIET)
  *   bun evals/ai-review-control/run.ts clean-pr-scores [--write]
  *   bun evals/ai-review-control/run.ts check-base symptom-guard/planted \
  *       measurement/<n>-baseline [--repo <dir>]
@@ -55,6 +57,12 @@ import {
   type ReviewControlSubject,
 } from "./control";
 import { captureRoundPayload } from "./capture";
+import {
+  RELEASE_CONTROL_CLEAN_ID,
+  RELEASE_CONTROL_PLANTED_ID,
+  RELEASE_CONTROL_REFUSED,
+  releaseControlVerdict,
+} from "./release-control";
 import {
   CLEAN_PR_SCORES_PATH,
   CLEAN_PR_SCORE_PLAN,
@@ -494,6 +502,35 @@ function score(subject: ReviewControlSubject, payloadPath: string, reviewer: str
   return reading.passed ? 0 : REFUSED;
 }
 
+/**
+ * #5264. The release candidate's verdict: score the planted and the clean
+ * payload of the fixed subject pair and print the one line the check run is
+ * published from. Exits 0 only on planted DETECTED and clean QUIET; any
+ * error, absent payload or unread reviewer prints no `success` and exits
+ * RELEASE_CONTROL_REFUSED. The decision lives in `release-control.ts`.
+ */
+function releaseControl(subjects: ReviewControlSubject[], rest: string[]): number {
+  const [plantedPath, cleanPath] = rest;
+  const reviewer = flag(rest, "--reviewer") ?? "";
+  if (plantedPath === undefined || cleanPath === undefined || plantedPath.startsWith("--") || cleanPath.startsWith("--")) {
+    process.stderr.write("usage: run.ts release-control <planted-findings.json> <clean-findings.json> --reviewer <id>\n");
+    return RELEASE_CONTROL_REFUSED;
+  }
+  try {
+    const read = (id: string, path: string) =>
+      readReviewControl(find(subjects, id), existsSync(path) ? readFileSync(path, "utf-8") : null, reviewer);
+    const verdict = releaseControlVerdict(
+      read(RELEASE_CONTROL_PLANTED_ID, plantedPath),
+      read(RELEASE_CONTROL_CLEAN_ID, cleanPath),
+    );
+    process.stdout.write(`${verdict.line}\n`);
+    return verdict.exit;
+  } catch (e) {
+    process.stderr.write(`release-control: ${(e as Error).message}\n`);
+    return RELEASE_CONTROL_REFUSED;
+  }
+}
+
 export function main(argv: string[]): number {
   const subjects = loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR);
   const [command, ...rest] = argv;
@@ -529,6 +566,10 @@ export function main(argv: string[]): number {
     return capture(rest);
   }
 
+  if (command === "release-control") {
+    return releaseControl(subjects, rest);
+  }
+
   if (command === "rounds") {
     return rounds(rest[0]);
   }
@@ -558,7 +599,7 @@ export function main(argv: string[]): number {
 
   process.stderr.write(
     "usage: run.ts list | stage <id> <dir> | score <id> <payload> --reviewer <id>" +
-      " | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
+      " | release-control <planted.json> <clean.json> --reviewer <id> | capture <ledger.json> --round <n> [--draw <k>] --out <payload.json>" +
       " | rounds <pull-requests.json> | clean-pr-scores [--write] | check-base <id> <ref> [--repo <dir>] | prune-base <id> --repo <dir>\n",
   );
   return REFUSED;
