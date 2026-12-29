@@ -2675,7 +2675,7 @@ function withoutFieldPrintAwk(text: string): string {
  * A `#` inside quotes (a multi-line string) and a trailing comment after a command are left as they are.
  */
 function withoutCommentLines(text: string): string {
-  if (!/(?:^|\n)[ \t]*#/.test(text)) return text;
+  if (!text.includes("#")) return text;
   let out = "";
   let q = "";
   let lineStart = true;
