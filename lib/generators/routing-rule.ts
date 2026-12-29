@@ -8,7 +8,7 @@ export function renderRoutingRule(docs: readonly string[]): string {
   const lines: string[] = [];
   lines.push("## Documentation routing");
   lines.push("");
-  lines.push("Each row below is a doc the project routes.");
+  lines.push(`These ${docs.length} rows cover every doc the project routes.`);
   lines.push("");
   lines.push("| Read | When |");
   lines.push("|---|---|");
