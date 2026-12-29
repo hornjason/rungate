@@ -7210,6 +7210,50 @@ export const DOC_RULES_SHOWN = 10;
 const clip = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 
 /**
+ * What scaffold prints when the project has no mined rule at all (SC-1945): no
+ * candidate in its docs and no rule in `## Hard Constraints`. The `DOC-RULES`
+ * count line says "0 candidate rules" and reads as "nothing to add"; this line
+ * says no rule was mined from what was read (the scanned docs and AGENTS.md ## Hard Constraints; `.claude/rules/` is read only when the project's docs-routing table lists it).
+ */
+export const ZERO_MINED_RULES_LINE =
+  "RULE-SET: ZERO MINED RULES — no rule was mined from the scanned docs or from AGENTS.md ## Hard Constraints, so this is not a complete rule set for this project. " +
+  "Run `rungate extract-constraints .` to review candidates once the project's docs state some.";
+
+/**
+ * True only when the scan read every planned doc, the constraints section was
+ * readable, and it holds no rule. `deduped.existingConstraints` is NOT that
+ * count (it is how many candidates the dedup dropped), so the section is read
+ * here. Anything unread is UNMEASURED, never zero.
+ */
+async function noMinedRules(
+  projectPath: string,
+  result: import("../../scripts/extract-constraints").ExtractResult,
+  candidateCount: number,
+): Promise<boolean> {
+  if (candidateCount > 0 || result.coverage.unread.length > 0 || result.unreadConstraints) return false;
+  // Rules the docs state that dedup dropped (already in Hard Constraints, or
+  // rejected or retired earlier) are rules, not an absence of them.
+  if (result.deduped.candidatesRemoved > 0) return false;
+  // A scan that refused, truncated, cut at the depth cap, could not list or
+  // could not find part of what it was pointed at did not read the whole
+  // project. The scan says so itself, in the one flag.
+  if (!result.scan.complete) return false;
+  const { loadExistingConstraints, hardConstraintsSection, HARD_CONSTRAINTS_HEADING } = await import("../../scripts/extract-constraints");
+  // `hardConstraintsSection` returns null both for "no such section" and for a
+  // heading its pattern cannot locate (no blank line after it). The second is
+  // an unread section, never an empty one.
+  const agentsPath = join(projectPath, "AGENTS.md");
+  if (
+    hardConstraintsSection(projectPath) === null &&
+    existsSync(agentsPath) &&
+    HARD_CONSTRAINTS_HEADING.test(readFileSync(agentsPath, "utf-8"))
+  ) {
+    return false;
+  }
+  return loadExistingConstraints(projectPath).length === 0;
+}
+
+/**
  * #2274 / SC-1947: the doc-rule scan, in report mode, on every scaffold and
  * re-scaffold (Jason, #1126, 2026-11-16).
  *
@@ -7255,6 +7299,7 @@ export async function reportDocRules(
   }
   if (coverage.planned === 0) {
     actions.push(`DOC-RULES: no docs to scan — ${scan.reason}.`);
+    if (await noMinedRules(projectPath, result, 0)) actions.push(ZERO_MINED_RULES_LINE);
     return;
   }
   // Text the scaffold itself writes is rungate's, not the project's. Reporting
@@ -7270,6 +7315,7 @@ export async function reportDocRules(
       `${leftOut > 0 ? `; ${leftOut} from files rungate generates left out` : ""}. ` +
       "Reported only, nothing written — `rungate extract-constraints . --apply` writes them.",
   );
+  if (await noMinedRules(projectPath, result, candidates.length)) actions.push(ZERO_MINED_RULES_LINE);
   for (const c of candidates.slice(0, DOC_RULES_SHOWN)) actions.push(`DOC-RULE: "${clip(c.rule)}" — ${c.source}`);
   if (candidates.length > DOC_RULES_SHOWN) {
     actions.push(`DOC-RULES: … and ${candidates.length - DOC_RULES_SHOWN} more — \`rungate extract-constraints .\` lists every one.`);

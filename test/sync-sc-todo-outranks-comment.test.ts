@@ -125,9 +125,16 @@ setDefaultTimeout(scScanTestTimeout());
 const REPO_ROOT = join(import.meta.dir, "..");
 const SYNC_SOURCE = join(REPO_ROOT, "scripts", "sync-sc-status.ts");
 
-/** The #810 name still todo-declared: one, unticked on `main`. SC-1940 left when #5304 ticked it, SC-1943 when #5305 did, SC-1944 when #4748 did, and SC-1930 when #4772 retired it. */
-const CITED = ["SC-1945"] as const;
+/**
+ * The criteria of `SPEC` that are still todo-declared and unticked, read off the live tree: one, SC-1938, until #5303
+ * ticked it. SC-1945 left when #5306 ticked it, SC-1940 when #5304 did, SC-1943 when #5305 did, SC-1944 when #4748 did,
+ * and SC-1930 when #4772 retired it. None remain, so the two live-tree cases below are skipped, and the planted-tree
+ * cases above them (the todo outranks the comment; a running title keeps its credit) carry the property alone.
+ */
 const SPEC = "RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md";
+const SPEC_TEXT = readFileSync(join(import.meta.dir, "..", "specs", SPEC), "utf-8");
+const CITED: string[] = [...intendedOnly(join(import.meta.dir)).keys()].filter(id => SPEC_TEXT.includes(`- [ ] ${id}:`));
+const liveTest = CITED.length === 0 ? test.skip : test;
 
 /** Above the `SC-9000` fixture floor, so no real criterion is shadowed. */
 const PROBE = "SC-9401";
@@ -254,7 +261,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     ).toContain("intendedFrom(");
   });
 
-  test("AC-4: the live tree — the cited one is reported as intent, and flipped by nothing", () => {
+  liveTest("AC-4: the live tree — the cited one is reported as intent, and flipped by nothing", () => {
     // The regression, end to end, through the real command. Reading the
     // binding would assert that a function can refuse; only a run asserts the
     // tree this repository ships is one the command leaves alone.
@@ -297,7 +304,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     }
   }, 240_000);
 
-  test("AC-5: the cited one is unticked in the spec, which is what the sync must leave alone", () => {
+  liveTest("AC-5: the cited one is unticked in the spec, which is what the sync must leave alone", () => {
     // The premise of all of the above, read off the tree rather than assumed.
     // If someone ticks one of these by hand, AC-4 would be asserting that a
     // tick the sync cannot make is a tick nobody made.
