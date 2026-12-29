@@ -26,7 +26,7 @@
  * someone has to remember to update.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "fs";
 import { basename, isAbsolute, join, relative, resolve } from "path";
 
 /**
@@ -116,6 +116,16 @@ export interface DocScanPlan {
   unmeasured: string[];
   /** Absolute paths, root-level flat plus each root walked. */
   files: string[];
+  /**
+   * Build and CI files read for constraints beside the markdown (SC-1943):
+   * the root Makefile, `package.json` and `.github/workflows/*.{yml,yaml}`.
+   *
+   * A field of its own, not more `files`: `files` feeds `computeStaleness`,
+   * which asks git how old a *guide* is, and a workflow is not one.
+   */
+  configSources: string[];
+  /** Each `configSources` entry (resolved) -> the path the project spells it with. */
+  configLabels: Record<string, string>;
   /**
    * Paths refused because they resolve outside the project (BUG-440-A).
    *
@@ -439,12 +449,103 @@ export function planDocScan(projectPath: string): DocScanPlan {
     reason += ` — bounded at ${MAX_SCAN_FILES} files, ${st.truncatedFiles} not read`;
   }
 
+  const config = planConfigSources(projectPath);
+  st.refused.push(...config.refused);
+
   st.files.sort();
   st.refused.sort();
   return {
     source, reason, roots, unmeasured,
-    files: st.files, refused: st.refused, walked: st.walked,
+    files: st.files, configSources: config.files, configLabels: config.labels,
+    refused: st.refused, walked: st.walked,
   };
+}
+
+/** Root build-file names, in the spellings `make` itself looks for. */
+const MAKEFILE_NAMES: readonly string[] = ["Makefile", "makefile", "GNUmakefile"];
+
+/**
+ * The build and CI files that state constraints outside markdown (SC-1943).
+ *
+ * Read-only: it lists a root Makefile, the root `package.json` and
+ * `.github/workflows/*.yml|yaml`, and never changes one. Same containment as
+ * the markdown walk — a symlink that resolves outside the project is
+ * `refused`, reported and not followed, because `extract-constraints` turns
+ * what it reads into candidate rules written to AGENTS.md. A project with no
+ * Makefile is ordinary and reports nothing: absence is not UNMEASURED here,
+ * since no routing table promised one.
+ *
+ * Keyed on the file's identity (device and inode), so `Makefile` and `makefile`
+ * on a case-insensitive filesystem are one file read once, not two sources
+ * agreeing with each other.
+ */
+export function planConfigSources(
+  projectPath: string,
+): { files: string[]; refused: string[]; labels: Record<string, string> } {
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(resolve(projectPath));
+  } catch {
+    throw new Error(`cannot scan build files: ${projectPath} does not resolve to a directory`);
+  }
+  const files: string[] = [];
+  const refused: string[] = [];
+  // resolved path -> the lexical path the project spells it with.
+  const labels: Record<string, string> = {};
+  const seen = new Set<string>();
+  const seenRefused = new Set<string>();
+
+  // Refused and dangling entries are deduped on the link's own identity, so on
+  // a case-insensitive disk one `Makefile` symlink is not refused once per
+  // spelling the planner tries.
+  const refuse = (path: string): void => {
+    let id = path;
+    try { const l = lstatSync(path); id = `L${l.dev}:${l.ino}`; } catch { /* keep the path */ }
+    if (seenRefused.has(id)) return;
+    seenRefused.add(id);
+    refused.push(path);
+  };
+
+  const consider = (path: string): void => {
+    let st: ReturnType<typeof statSync>;
+    try { st = statSync(path); } catch {
+      // A dangling symlink is present but unreadable: report it, never read it as absent.
+      try { if (lstatSync(path).isSymbolicLink()) refuse(path); } catch { /* absent: ordinary */ }
+      return;
+    }
+    if (!st.isFile()) return;
+    const real = containedReal(rootReal, path);
+    if (real === null) { refuse(path); return; }
+    // dev:ino, not the path: on a case-insensitive filesystem `Makefile` and
+    // `makefile` are one file under two spellings.
+    const id = `${st.dev}:${st.ino}`;
+    if (seen.has(id)) return;
+    seen.add(id);
+    if (files.length >= MAX_SCAN_FILES) return;
+    // The RESOLVED path, anchored on the caller's spelling of the root as the
+    // markdown walk does (`/tmp` stays `/tmp` where it resolves to
+    // `/private/tmp`): a symlink retargeted after planning cannot redirect the read. The lexical path is kept in
+    // `labels`, because the file's name decides how it is read (`package.json`
+    // is JSON; a symlink's resolved `pkg.json` would not be) and what a
+    // candidate cites.
+    const stored = anchored(projectPath, rootReal, real);
+    files.push(stored);
+    labels[stored] = path;
+  };
+
+  for (const name of MAKEFILE_NAMES) consider(join(projectPath, name));
+  consider(join(projectPath, "package.json"));
+
+  const workflows = join(projectPath, ".github", "workflows");
+  let entries: string[] = [];
+  try { entries = readdirSync(workflows); } catch { /* no workflows directory: ordinary */ }
+  for (const entry of entries.sort()) {
+    if (!/\.ya?ml$/i.test(entry)) continue;
+    consider(join(workflows, entry));
+  }
+  files.sort();
+  refused.sort();
+  return { files, refused, labels };
 }
 
 /** Relative paths, for a report that a human reads. */
