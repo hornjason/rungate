@@ -112,7 +112,6 @@ import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
 import { activeSpecReading, boardKeyRepairs, monolithSplits } from "./board-keys";
 import { referencedPaths } from "../agents-md-refs";
-import { MAX_SCAN_FILES } from "../doc-scan-targets";
 import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../bun-version";
@@ -7214,7 +7213,7 @@ const clip = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` :
  * What scaffold prints when the project has no mined rule at all (SC-1945): no
  * candidate in its docs and no rule in `## Hard Constraints`. The `DOC-RULES`
  * count line says "0 candidate rules" and reads as "nothing to add"; this line
- * says no rule was mined from what was read (the scanned docs and AGENTS.md ## Hard Constraints; `.claude/rules/` is not read).
+ * says no rule was mined from what was read (the scanned docs and AGENTS.md ## Hard Constraints; `.claude/rules/` is read only when the project's docs-routing table lists it).
  */
 export const ZERO_MINED_RULES_LINE =
   "RULE-SET: ZERO MINED RULES — no rule was mined from the scanned docs or from AGENTS.md ## Hard Constraints, so this is not a complete rule set for this project. " +
@@ -7235,18 +7234,10 @@ async function noMinedRules(
   // Rules the docs state that dedup dropped (already in Hard Constraints, or
   // rejected or retired earlier) are rules, not an absence of them.
   if (result.deduped.candidatesRemoved > 0) return false;
-  // A scan that refused, truncated, could not list or could not find part of
-  // what it was pointed at did not read the whole project.
-  const { scan } = result;
-  if (
-    scan.refused.length > 0 ||
-    scan.unmeasured.length > 0 ||
-    (scan.unreadDirs?.length ?? 0) > 0 ||
-    scan.files.length >= MAX_SCAN_FILES ||
-    scan.reason.includes("bounded at")
-  ) {
-    return false;
-  }
+  // A scan that refused, truncated, cut at the depth cap, could not list or
+  // could not find part of what it was pointed at did not read the whole
+  // project. The scan says so itself, in the one flag.
+  if (!result.scan.complete) return false;
   const { loadExistingConstraints, hardConstraintsSection, HARD_CONSTRAINTS_HEADING } = await import("../../scripts/extract-constraints");
   // `hardConstraintsSection` returns null both for "no such section" and for a
   // heading its pattern cannot locate (no blank line after it). The second is

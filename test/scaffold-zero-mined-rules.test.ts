@@ -130,10 +130,10 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
 
   const PARTIAL_SCANS: Record<string, (real: import("../scripts/extract-constraints").ExtractResult) => import("../scripts/extract-constraints").ExtractResult> = {
     "dedup dropped a rejected or retired candidate": r => ({ ...r, deduped: { ...r.deduped, rejectedPrior: 1, candidatesRemoved: 1 } }),
-    "the walk refused a path": r => ({ ...r, scan: { ...r.scan, refused: ["/x/docs/link"] } }),
-    "the walk could not list a directory": r => ({ ...r, scan: { ...r.scan, unreadDirs: ["/x/docs/locked"] } }),
-    "a routed directory is not on disk": r => ({ ...r, scan: { ...r.scan, unmeasured: ["docs/gone"] } }),
-    "the file cap stopped the walk": r => ({ ...r, scan: { ...r.scan, reason: `${r.scan.reason} — bounded at ${MAX_SCAN_FILES} files, 3 not read` } }),
+    "the walk refused a path": r => ({ ...r, scan: { ...r.scan, complete: false, refused: ["/x/docs/link"] } }),
+    "the walk could not list a directory": r => ({ ...r, scan: { ...r.scan, complete: false, unreadDirs: ["/x/docs/locked"] } }),
+    "a routed directory is not on disk": r => ({ ...r, scan: { ...r.scan, complete: false, unmeasured: ["docs/gone"] } }),
+    "the file cap stopped the walk": r => ({ ...r, scan: { ...r.scan, complete: false, reason: `${r.scan.reason} — bounded at ${MAX_SCAN_FILES} files, 3 not read` } }),
   };
   for (const [why, mutate] of Object.entries(PARTIAL_SCANS)) {
     test(`SC-1945: a scan where ${why} is never reported as zero`, async () => {
@@ -166,6 +166,31 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
       expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-1945: a routed directory not on disk and a path outside the project each mark the plan incomplete", async () => {
+    const { planDocScan, ROUTING_RELATIVE_PATH } = await import("../lib/doc-scan-targets");
+    const { symlinkSync } = await import("fs");
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    const outside = mkdtempSync(join(tmpdir(), "rungate-5357-out-"));
+    try {
+      writeFileSync(join(outside, "elsewhere.md"), "# Elsewhere\n");
+      symlinkSync(join(outside, "elsewhere.md"), join(dir, "docs", "link.md"));
+      const refusedPlan = planDocScan(dir);
+      expect(refusedPlan.refused.length).toBeGreaterThan(0);
+      expect(refusedPlan.complete).toBe(false);
+
+      rmSync(join(dir, "docs", "link.md"));
+      const routing = join(dir, ROUTING_RELATIVE_PATH);
+      mkdirSync(join(routing, ".."), { recursive: true });
+      writeFileSync(routing, "## Documentation Routing\n\n| I need... | Read |\n|---|---|\n| gone — things | `gone/` |\n");
+      const missingPlan = planDocScan(dir);
+      expect(missingPlan.unmeasured).toEqual(["gone"]);
+      expect(missingPlan.complete).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
     }
   });
 
