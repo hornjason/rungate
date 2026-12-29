@@ -11,6 +11,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { CLI_COMMANDS } from "../lib/cli-commands";
+import { harnessDevDepRange } from "../lib/scaffold/steps";
 import { EXIT_UNMEASURED, EXIT_USAGE, checkUpgrade, parseArgs, readPin, realReadPackument, type Packument } from "../lib/rungate-upgrade";
 
 setDefaultTimeout(30_000);
@@ -25,15 +26,32 @@ afterEach(() => {
 });
 
 /** A consumer pinning `pin`; `channel` writes `upgrade.channel` into its committed config. */
-function consumer(pin: string, channel?: string): string {
+function consumer(pin: string, channel?: string, bunLock?: string): string {
   const root = mkdtempSync(join(tmpdir(), "rungate-upgrade-check-"));
   dirs.push(root);
   writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", devDependencies: { rungate: pin } }, null, 2) + "\n");
+  if (bunLock !== undefined) writeFileSync(join(root, "bun.lock"), bunLock);
   if (channel !== undefined) {
     mkdirSync(join(root, ".claude", "rungate"), { recursive: true });
     writeFileSync(join(root, ".claude", "rungate", "config.json"), JSON.stringify({ upgrade: { channel } }));
   }
   return root;
+}
+
+/** A bun.lock text (not strict JSON: trailing commas) in which rungate resolved to `version`. */
+function lockWith(version: string): string {
+  return [
+    "{",
+    '  "lockfileVersion": 1,',
+    '  "workspaces": {',
+    `    "": { "name": "consumer", "devDependencies": { "rungate": "${harnessDevDepRange("0.8.54")}" } },`,
+    "  },",
+    '  "packages": {',
+    `    "rungate": ["rungate@${version}", "", {}, "sha512-x"],`,
+    "  },",
+    "}",
+    "",
+  ].join("\n");
 }
 
 const PACKUMENT: Packument = {
@@ -105,6 +123,48 @@ describe("SC-2856: upgrade --check reads the pin against its channel", () => {
     expect(readPin(consumer("latest"))).toBeNull();
   });
 
+  test("SC-2856: a range in package.json reads the version bun.lock installs, and prints a line naming it that is not a verdict", async () => {
+    const range = harnessDevDepRange("0.8.54");
+    const current = await check(consumer(range, undefined, lockWith("0.8.54")), PACKUMENT);
+    expect(current.code).toBe(0);
+    expect(current.lines.filter(l => /^(CURRENT|BEHIND|UNMEASURED)/.test(l))).toEqual(["CURRENT — rungate pin 0.8.54, latest 0.8.54"]);
+    const note = current.lines.filter(l => !/^(CURRENT|BEHIND|UNMEASURED|UNSET)/.test(l));
+    expect(note.length).toBe(1);
+    expect(note[0]).toContain("bun.lock");
+    expect(note[0]).toContain("0.8.54");
+    expect(current.lines.indexOf(note[0])).toBeLessThan(current.lines.findIndex(l => l.startsWith("CURRENT")));
+
+    const behind = await check(consumer(range, undefined, lockWith("0.8.52")), PACKUMENT);
+    expect(behind.code).toBe(0);
+    expect(behind.lines.filter(l => l.startsWith("BEHIND"))).toEqual(["BEHIND — rungate pin 0.8.52, latest 0.8.54: 2 releases between"]);
+    expect(behind.lines.some(l => l.startsWith("CURRENT"))).toBe(false);
+  });
+
+  test("SC-2856: a range with no bun.lock, an unreadable one, or one with no rungate entry is UNMEASURED naming bun.lock, never CURRENT", async () => {
+    const range = harnessDevDepRange("0.8.54");
+    const cases = [
+      consumer(range),
+      consumer(range, undefined, "not a lockfile {{{"),
+      consumer(range, undefined, '{\n  "packages": {\n    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-x"],\n  },\n}\n'),
+      // the workspace section spells the range itself, which is no resolved version
+      consumer(range, undefined, `{\n  "workspaces": {\n    "": { "devDependencies": { "rungate": "${range}" } },\n  },\n}\n`),
+    ];
+    for (const root of cases) {
+      const { code, lines } = await check(root, PACKUMENT);
+      expect(code).toBe(EXIT_UNMEASURED);
+      expect(lines.filter(l => l.startsWith("UNMEASURED —")).join("\n")).toContain("bun.lock");
+      expect(lines.some(l => l.startsWith("CURRENT") || l.startsWith("BEHIND"))).toBe(false);
+    }
+  });
+
+  test("SC-2856: an exact or single ^/~ pin reads as today, whatever bun.lock says", async () => {
+    const exact = await check(consumer("0.8.54", undefined, lockWith("0.8.52")), PACKUMENT);
+    expect(exact.lines.filter(l => l.startsWith("CURRENT"))).toEqual(["CURRENT — rungate pin 0.8.54, latest 0.8.54"]);
+    const caret = await check(consumer("^0.8.54", undefined, lockWith("0.8.52")), PACKUMENT);
+    expect(caret.lines.filter(l => l.startsWith("CURRENT"))).toEqual(["CURRENT — rungate pin 0.8.54, latest 0.8.54"]);
+    expect(exact.lines.concat(caret.lines).some(l => l.includes("bun.lock"))).toBe(false);
+  });
+
   test("SC-2856: a registry that could not be read is UNMEASURED and never CURRENT", async () => {
     const { code, lines } = await check(consumer("0.8.54"), null);
     expect(code).toBe(EXIT_UNMEASURED);
@@ -144,6 +204,11 @@ describe("SC-2856: upgrade --check reads the pin against its channel", () => {
     const down = await run(["--check", "--project-root", root, "--registry", "http://127.0.0.1:1"]);
     expect(down.exitCode).toBe(EXIT_UNMEASURED);
     expect(down.stdout).toContain("UNMEASURED —");
+
+    const ranged = await run(["--check", "--project-root", consumer(harnessDevDepRange("0.8.54"), undefined, lockWith("0.8.52")), "--registry", reg]);
+    expect(ranged.exitCode).toBe(0);
+    expect(ranged.stdout).toContain("BEHIND — rungate pin 0.8.52, latest 0.8.54: 2 releases between");
+    expect(ranged.stdout).not.toContain("UNMEASURED");
   });
 
   test("SC-2856: --check takes no version, and the registry lists it in the command's usage", async () => {
