@@ -1,4 +1,4 @@
-# generated-sha: 1e49e915cc9af4af
+# generated-sha: a40597428df61c16
 # Managed by rungate — do not edit. The board is board.id in .claude/rungate/config.json.
 #
 # Keeps the board's Ready lane full from the events the repository already
@@ -175,7 +175,7 @@ jobs:
             echo "BUCKET-LINE workflow=$1 step=$2 graphql_used_before=$ub graphql_remaining_before=$rb graphql_used_after=$ua graphql_remaining_after=$ra graphql_spent=$spent"
           }
           bucket_before=$(bucket_read)
-          bunx rungate@0.8.77-rc.1 board-ready "${args[@]}" 2>"$err" || code=$?
+          bunx rungate@0.8.77 board-ready "${args[@]}" 2>"$err" || code=$?
           bucket_line board-ready fill-ready "$bucket_before" "$(bucket_read)"
           cat "$err" >&2
           if [ "$code" -eq 2 ] && grep -q '^UNMEASURED: no board' "$err"; then
