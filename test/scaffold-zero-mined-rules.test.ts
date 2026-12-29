@@ -1,0 +1,168 @@
+/**
+ * #5306 / SC-1945: a consumer scaffolded with zero mined rules is reported as
+ * such, not as a complete rule set.
+ *
+ * Covers SC-1945 (specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md).
+ *
+ * `reportDocRules` printed `0 candidate rules ... 0 more already in ## Hard
+ * Constraints` for such a tree: accurate, and easy to read as "nothing to add".
+ * It now also says, in its own line, that no rule was mined from what was read.
+ */
+import { describe, expect, test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
+import { tmpdir } from "os";
+import { join } from "path";
+import { spawnSync } from "child_process";
+
+import { reportDocRules, ZERO_MINED_RULES_LINE } from "../lib/scaffold/steps";
+import { MAX_SCAN_FILES } from "../lib/doc-scan-targets";
+
+function fixture(docs: Record<string, string>): string {
+  const dir = mkdtempSync(join(tmpdir(), "rungate-5306-"));
+  writeFileSync(join(dir, "README.md"), "# Probe\n\nA project.\n");
+  for (const [rel, text] of Object.entries(docs)) {
+    mkdirSync(join(dir, rel, ".."), { recursive: true });
+    writeFileSync(join(dir, rel), text);
+  }
+  const git = (...a: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: dir });
+  git("init", "-q");
+  git("add", "-A");
+  git("commit", "-qm", "init");
+  return dir;
+}
+
+async function report(docs: Record<string, string>): Promise<string[]> {
+  const dir = fixture(docs);
+  try {
+    const actions: string[] = [];
+    await reportDocRules(dir, actions);
+    return actions;
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+describe("SC-1945: zero mined rules is reported as such", () => {
+  test("SC-1945: a tree whose docs state no rule says ZERO MINED RULES and that no rule was mined from what was read", async () => {
+    const actions = await report({ "docs/guide.md": "# Guide\n\nSome prose, no rules at all.\n" });
+    const line = actions.find(a => a.startsWith("RULE-SET:"));
+    expect(line).toBeDefined();
+    expect(line).toContain("ZERO MINED RULES");
+    expect(line).toContain("no rule was mined from the scanned docs or from AGENTS.md ## Hard Constraints");
+    expect(line).toContain("not a complete rule set");
+    expect(line).toBe(ZERO_MINED_RULES_LINE);
+  });
+
+  test("SC-1945: a tree with a candidate rule is not reported as zero", async () => {
+    const actions = await report({ "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n" });
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
+  test("SC-1945: rules already in ## Hard Constraints are mined rules, so no zero report", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo new rule here.\n",
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n- Keep the build green at all times.\n",
+    });
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
+  test("SC-1945: a scan that could not read the constraints is not reported as zero", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nprose\n" });
+    try {
+      const actions: string[] = [];
+      await reportDocRules(dir, actions, {
+        extract: async (root, o) => {
+          const real = await (await import("../scripts/extract-constraints")).extractConstraints(root, o);
+          return { ...real, unreadConstraints: "EACCES" };
+        },
+      });
+      expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("SC-1945: no docs to scan is also zero mined rules", () => {
+  test("SC-1945: a tree with nothing to scan still says ZERO MINED RULES", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-5306-empty-"));
+    try {
+      const actions: string[] = [];
+      await reportDocRules(dir, actions, {
+        extract: async (root, o) => {
+          const real = await (await import("../scripts/extract-constraints")).extractConstraints(root, o);
+          return { ...real, coverage: { ...real.coverage, planned: 0 } };
+        },
+      });
+      expect(actions.some(a => a.startsWith("DOC-RULES: no docs to scan"))).toBe(true);
+      expect(actions).toContain(ZERO_MINED_RULES_LINE);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("SC-1945: the zero reading counts the rules in force, and is never made over an unread doc", () => {
+  test("SC-1945: a Hard Constraints rule no scanned doc echoes still means not zero", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo rules here.\n",
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n- Use tabs.\n- Prefer small modules.\n",
+    });
+    expect(actions.join("\n")).toContain("DOC-RULES: 0 candidate rules");
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
+  test("SC-1945: a Hard Constraints heading the section reader cannot locate is unread, never zero", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo rules here.\n",
+      "AGENTS.md": "# P\n\n## Hard Constraints\n- Use tabs.\n",
+    });
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
+  test("SC-1945: a heading variant the section reader matches but a line-anchored guard misses is unread, never zero", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo rules here.\n",
+      "AGENTS.md": "# P\n\n### Hard Constraints\n- Use tabs.\n",
+    });
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
+  const PARTIAL_SCANS: Record<string, (real: import("../scripts/extract-constraints").ExtractResult) => import("../scripts/extract-constraints").ExtractResult> = {
+    "dedup dropped a rejected or retired candidate": r => ({ ...r, deduped: { ...r.deduped, rejectedPrior: 1, candidatesRemoved: 1 } }),
+    "the walk refused a path": r => ({ ...r, scan: { ...r.scan, refused: ["/x/docs/link"] } }),
+    "the walk could not list a directory": r => ({ ...r, scan: { ...r.scan, unreadDirs: ["/x/docs/locked"] } }),
+    "a routed directory is not on disk": r => ({ ...r, scan: { ...r.scan, unmeasured: ["docs/gone"] } }),
+    "the file cap stopped the walk": r => ({ ...r, scan: { ...r.scan, reason: `${r.scan.reason} — bounded at ${MAX_SCAN_FILES} files, 3 not read` } }),
+  };
+  for (const [why, mutate] of Object.entries(PARTIAL_SCANS)) {
+    test(`SC-1945: a scan where ${why} is never reported as zero`, async () => {
+      const dir = fixture({ "docs/guide.md": "# Guide\n\nprose\n" });
+      try {
+        const actions: string[] = [];
+        await reportDocRules(dir, actions, {
+          extract: async (root, o) => mutate(await (await import("../scripts/extract-constraints")).extractConstraints(root, o)),
+        });
+        expect(actions.some(a => a.startsWith("DOC-RULES:"))).toBe(true);
+        expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
+
+  test("SC-1945: a planned doc that could not be read is UNMEASURED and never also ZERO", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    try {
+      const { planDocScan } = await import("../lib/doc-scan-targets");
+      const plan = planDocScan(dir);
+      plan.files.push(join(dir, "docs", "vanished.md"));
+      const actions: string[] = [];
+      await reportDocRules(dir, actions, { plan });
+      expect(actions.join("\n")).toContain("DOC-RULES: UNMEASURED");
+      expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});

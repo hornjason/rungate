@@ -237,6 +237,9 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // table and the extractor and promoter never bring it back, driven by
     // `test/rejected-constraints.test.ts` through the real extractor and promoter.
     //
+    // SC-1945 joins them (#5306): scaffold reports a consumer with zero mined
+    // rules as such, driven by `test/scaffold-zero-mined-rules.test.ts`.
+    //
     // SC-2803 joins them (#5339): the prompt-audit review lens, driven by
     // `test/prompt-audit-lens.test.ts` and the planted-cruft readings in
     // `evals/ai-review-control/README.md`.
@@ -247,7 +250,7 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // SC-2861 joins them (#5317): the harness spec routing rule loads only on
     // `specs/**`, driven by `test/gen-agents-md.test.ts`.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1931, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
+      1930, 1931, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1945, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
     ]);
   });
 
@@ -298,7 +301,8 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // SC-1943 is implemented and covered in
   // `test/extract-constraints-config-sources.test.ts` (#5305). Its todo is
   // deleted for the same reason (#810).
-  test.todo("SC-1945: a consumer with zero mined rules is reported as such");
+  // SC-1945 is implemented and covered in `test/scaffold-zero-mined-rules.test.ts`
+  // (#5306). Its todo is deleted for the same reason (#810).
   // The extraction-runs-in-scaffold criterion is implemented and covered in
   // `test/scaffold-extract-constraints.test.ts` (#2274). Its todo is deleted
   // for the reason SC-1941's was: a todo outranks the real claim (#810).

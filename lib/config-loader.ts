@@ -183,7 +183,8 @@ export function configuredSurfaceBudget(projectRoot: string): number | null {
 export function configuredAlignmentProcessPaths(projectRoot: string): readonly string[] {
   const resolved = resolveConfig(projectRoot);
   if (resolved.status === "absent") return [];
-  return resolved.config.instructionSurface?.alignmentProcessPaths ?? [];
+  // De-duplicated, first-seen order: a glob listed twice is one `paths:` entry (#5349).
+  return [...new Set(resolved.config.instructionSurface?.alignmentProcessPaths ?? [])];
 }
 
 /**

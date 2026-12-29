@@ -804,7 +804,9 @@ const UNCLAIMED_RATCHET = 150;
 // banked reading of the deployed reviewer, which no registered pattern expresses; test/prompt-audit-lens.test.ts names it.
 // 273 -> 274 (#5346): SC-1931 ticked by `sync-sc-status --only SC-1931` — a scan of every rendered baseline rule body for
 // identifiers and project-only paths, which no registered pattern expresses; test/baseline-rule-identifiers.test.ts names it.
-const CLAIMED_UNBINDABLE = 274;
+// 274 -> 275 (#5306): SC-1945 ticked by `sync-sc-status --only SC-1945` — a report line for a scaffold with
+// zero mined rules, which no registered pattern expresses; test/scaffold-zero-mined-rules.test.ts names it.
+const CLAIMED_UNBINDABLE = 275;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
