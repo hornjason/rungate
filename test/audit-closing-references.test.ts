@@ -2294,7 +2294,7 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(npm.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
-  test("#5320: the base config's dev.agentTestCmd wrapper line passes CRC-A1 beside dev.testCmd; without the key the same block is annotated", () => {
+  test("#5320: the base config's dev.agentTestCmd wrapper line passes the test-output check beside dev.testCmd; without the key the same block is annotated", () => {
     const wrapped = SHOWN.replace("bun test", "scripts/check-unit-suite.sh");
     const head = checkout({});
     const config = (dev: object) => JSON.stringify({ dev });
