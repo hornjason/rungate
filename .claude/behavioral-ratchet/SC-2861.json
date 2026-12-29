@@ -1,0 +1,7 @@
+{
+  "id": "SC-2861",
+  "issue": 5317,
+  "date": "2026-12-29",
+  "unmeasured": true,
+  "reason": "is ticked by test/gen-agents-md.test.ts, which scaffolds the spec routing rule for a root named rungate and for another root, finds `specs/**` alone in the first and the five globs in the second, the table in both, and reads the committed rule for `specs/**` and its table."
+}

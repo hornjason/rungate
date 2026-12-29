@@ -67,7 +67,7 @@ The template was previously hardcoded in scaffold-project.ts, making it hard to 
 | key-files.md | 1 (unconditional) | — | File existence check |
 | agent-principles.md | 1 (unconditional) | — | Shared Core Principles + Never Do |
 | docs-routing.md | 1 (unconditional) | — | docs/*.md filenames + categories |
-| specs-routing.md | 2 (scoped) | specs/**, lib/**, gates/**, hooks/**, scripts/** | specs/*.md frontmatter (governs, testable) |
+| specs-routing.md | 2 (scoped) | consumer: specs/**, lib/**, gates/**, hooks/**, scripts/**; this repository (the harness itself, ADR-054, SC-2861): specs/** | specs/*.md frontmatter (governs, testable) |
 | harness-managed.md | 2 (scoped) | .github/workflows/**, .claude/agents/**, CODE-MAP.md | Static table of what not to edit |
 
 ## Universal Rules (current)
