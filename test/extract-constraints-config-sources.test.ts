@@ -196,11 +196,17 @@ describe("SC-1943: build and CI files are read for constraints", () => {
   test("SC-1943: the plan stores resolved paths, so a link retargeted after planning is not followed", async () => {
     const dir = project();
     try {
+      mkdirSync(join(dir, "mk"));
+      writeFileSync(join(dir, "mk", "real.mk"), readFileSync(join(dir, "Makefile")));
+      rmSync(join(dir, "Makefile"));
+      symlinkSync(join(dir, "mk", "real.mk"), join(dir, "Makefile"));
       const plan = planDocScan(dir);
-      const mk = plan.configSources.find(f => /makefile$/i.test(f))!;
-      expect(mk.startsWith(realpathSync(dir)), "stored path is the resolved one").toBe(true);
-      // The project's own spelling of a symlinked file is kept for its label.
-      expect(plan.configLabels[mk]).toBe(join(dir, "Makefile"));
+      const mk = plan.configSources.find(f => f.endsWith("real.mk"));
+      expect(mk, "stored path is the resolved one, not the link").toBe(join(realpathSync(dir), "mk", "real.mk"));
+      // The project's own spelling is kept as the label (kind, ownership, citation).
+      expect(plan.configLabels[mk!]).toBe(join(dir, "Makefile"));
+      const { candidates } = await extractConstraints(dir, { apply: false, plan });
+      expect(candidates.map(c => c.source)).toContain("Makefile:2");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
