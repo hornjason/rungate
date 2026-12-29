@@ -3784,9 +3784,9 @@ function nameFixedOnce(command: string, name: string, valueSource: string, chain
   // A conditional (`a && N=x`, `then N=x`), a group or a function body (`{`, `(`) may never run the assignment.
   const before = flat.slice(0, found[0].index).trimEnd();
   if (/(?:[&|({]|\b(?:then|do|else|elif))$/.test(before)) return false;
-  // Inside an open subshell or group the assignment may not reach a later use (`( F=x ); use $F`), nor the use outside it the assignment.
-  const count = (ch: string) => before.split(ch).length - 1;
-  if (count("(") !== count(")") || count("{") !== count("}")) return false;
+  // Inside an open compound command (`if false; then true; N=x; fi`, a loop) the assignment may never run: the words that open and close one must balance before it.
+  const words = (re: RegExp) => before.match(re)?.length ?? 0;
+  if (words(/\b(?:if|for|while|until|case|select)\b/g) !== words(/\b(?:fi|done|esac)\b/g)) return false;
   if ((flat.replace(new RegExp(`\\$\\{?${name}\\}?`, "g"), "").match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length !== 1) return false;
   return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";
 }

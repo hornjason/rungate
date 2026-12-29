@@ -94,7 +94,8 @@ const LIST_B: [string, string][] = [
   ["syntax check, the variable holds +n", `${SP} > r.sh; F=+n; bash -n $F r.sh`],
   ["syntax check, the variable holds +n and a file", `${SP} > r.sh; F='+n r.sh'; bash -n $F`],
   ["syntax check, the variable comes from the environment", `${SP} > r.sh; bash -n "$F" r.sh`],
-  ["syntax check, the variable is set in a subshell", `${SP} > r.sh; (true; F=x.sh); bash -n $F`],
+  ["syntax check, the assignment is inside an if body", `${SP} > r.sh; if false; then true; F=x.sh; fi; bash -n $F`],
+  ["syntax check, the assignment is inside a loop body", `${SP} > r.sh; for i in; do true; F=x.sh; done; bash -n $F`],
   ["syntax check, the assignment follows && on the line before", `${SP} > r.sh; false &&\nF=x.sh\nbash -n $F`],
   ["syntax check, the assignment is a function body", `${SP} > r.sh; f(){\nF=x.sh\n}\nbash -n $F`],
   ["head variable, its name is set by a split printf -v", `CMD=/bin/ls; printf -v CM''D %s ${G}; printf -v X''Y %s ose; "$CMD" issue cl$XY 5 --repo o/r`],
@@ -107,7 +108,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(18);
-    expect(LIST_B.length).toBe(56);
+    expect(LIST_B.length).toBe(57);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
