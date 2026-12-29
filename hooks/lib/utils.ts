@@ -355,7 +355,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
       let j = i + 1;
       let buf = "";
       let inner = 0;
-      while (j < src.length && src[j] !== '"') {
+      while (j < src.length && (src[j] !== '"' || inner > 0)) {
         if (src[j] === "\\" && j + 1 < src.length && '"\\$`'.includes(src[j + 1])) {
           buf += src[j + 1];
           j += 2;
@@ -463,11 +463,14 @@ const WRAPPERS = new Set([...TRANSPARENT, ...SHELL_KEYWORDS, "sudo", "doas", "en
 
 const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ?? "";
 
+/** #5313: a bare unquoted `{` opens a command group, as a bare `(` opens a subshell (#4958): it is no command name. A word that only starts with `{` (`{a,b}`, `${x}`) is not this. */
+const isBareBrace = (w: ShellWord | undefined): boolean => !!w && w.text === "{" && !w.quoted;
+
 /**
  * #5297: whether an expansion-marked word could spell a command name. `meta` is also set by a plain `(` or `)` (`d(x y)`, `join(" ")`), which only groups or calls: a word whose only meta characters are parentheses spells gh only when the parentheses are removed and it reads `gh` (`(gh`). `$`, a backtick, a glob, a brace, `~`, a leading `#` (a heredoc line the shell may read) and an extglob `@(gh)` could stand for any name.
  */
 function couldSpellCommandName(w: ShellWord | undefined): boolean {
-  if (!w?.meta) return false;
+  if (!w?.meta || isBareBrace(w)) return false;
   if (/[$`*?[{~]|^#|[?*+@!]\(/.test(w.text)) return true;
   // Two shapes of a parenthesis stay candidates, each pinned by a suite: `name()`, a function definition head whose body may run anything; and `sort)`, a `)` that closes
   // a substitution opened in an earlier command (the tokenizer splits at a pipe inside it, #5144).
@@ -744,7 +747,7 @@ function definitionsAllowed(src: string, commands: ShellWord[][], substitutions 
   }
   if (defs.size === 0) return true;
   // #4993: only wordsMentionClose (`substitutions`) follows a call inside `$( )` into its body; the other readers do not, so for them a `$(` leaves the definitions unread.
-  if (/`|\$\{/.test(src) || /\beval\b/.test(src) || (!substitutions && /\$\(/.test(src))) return false;
+  if (BACKTICK_OR_OPERATOR_BRACE.test(src) || /\beval\b/.test(src) || (!substitutions && /\$\(/.test(src))) return false;
   const flatSrc = withoutSubstitutions(src);
   if (flatSrc === null) return false;
   // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
@@ -909,7 +912,7 @@ function mayRunQuotedText(commands: ShellWord[][]): boolean {
 }
 
 function runsItsArguments(words: ShellWord[], src: string): boolean {
-  if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
+  if (words.find(w => !ASSIGNMENT.test(w.text) && !isBareBrace(w))?.meta) return true;
   if (runsAScriptFile(words, src)) return false;
   return words.some((w, i) => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? "") && !isJqVariableName(words, i));
 }
@@ -1039,16 +1042,21 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
         continue;
       }
     }
-    if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     let depth = w.parens;
     if (depth <= 0) {
       // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
       // its text is a command line, read as one.
-      const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
-      if (/`|\$\(/.test(withoutRevisionSubstitutions(inner)) && !ghApiRead(inner)) unreadable = true; // #5207
-      for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
+      // #5313: a word may hold several in a row (`d="B_$(a)_$(b)"`): each body is a command of its own, and a body that holds another substitution is unreadable.
+      for (let at = w.open; at >= 0;) {
+        const end = closingParen(w.text, at + 1);
+        const inner = (end < 0 ? w.text.slice(at + 2) : w.text.slice(at + 2, end)).replace(/\)\s*$/, "");
+        if (/`|\$\(/.test(withoutRevisionSubstitutions(inner)) && !ghApiRead(inner)) unreadable = true; // #5207
+        for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
+        at = end < 0 ? -1 : w.text.indexOf("$(", end + 1);
+      }
       continue;
     }
+    if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     const body: ShellWord[] = [withText(w, w.text.slice(w.open + 2))];
     let cur: ShellWord | undefined;
     while ((cur = words[i++])) {
@@ -1742,6 +1750,9 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (o === s) return true;
     const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
+    // #5313: `R=/x/run.sh` on a line of its own gives a name one literal path: it runs nothing and reads no file.
+    const ows = ctx.read(o).words;
+    if (!o.subst && ows.length > 0 && ows.every(w => { const [n, v] = [w.text.split("=")[0], w.text.slice(w.text.indexOf("=") + 1)]; return !w.meta && /^[A-Za-z_]\w*=(?:\/|~\/)[\w.@%+:,=\/-]*\.sh$/.test(w.text) && !EFFECTIVE_VARS.test(n) && !SCRIPT_VAR_DENY.test(n) && !names.has(posix.basename(v)); })) return true;
     if (!spells && runsLiteralScript(o, ctx, names, [...dirs])) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
@@ -2422,12 +2433,12 @@ function writtenFileRunsNowhere(raw: string, flat: string, from: number, end: nu
   if (/>/.test(others) || /</.test(others)) return false;
   const files = targets.filter(t => !/^\/dev\/(?:null|stdout|stderr|fd\/\d+)$/.test(t));
   const base = (t: string) => t.split("/").pop()!;
-  if (files.some(t => base(t) === "" || base(t).startsWith(".") || /\.(?:sh|bash|zsh|ksh|dash|command)$/.test(t) || /(?:^|\/)(?:\.git|hooks|bin|sbin|etc|cron[^/]*)\//.test(t))) return false;
+  if (files.some(t => base(t) === "" || base(t).startsWith(".") || /\.(?:sh|bash|zsh|ksh|dash|command)$/i.test(t) || /(?:^|\/)(?:\.git|hooks|bin|sbin|etc|cron[^/]*)\//.test(t))) return false;
   // A pipeline that names the file may only read it: every command of it is a reader, never a runner or an unknown program.
   const parts = others.split(/&&|\|\||[;&\n]/);
   const heads = parts.map(ch => ch.split("|").map(c => c.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
   const readers = /^(?:cat|tail|head|wc|grep|cut|uniq|ls|stat|rm|diff|cmp|file|test|tr|jq|echo|printf)$/;
-  return files.every(t => parts.every((chunk, i) => !chunk.includes(base(t)) || heads[i].every(h => readers.test(h))));
+  return files.every(t => parts.every((chunk, i) => !chunk.toLowerCase().includes(base(t).toLowerCase()) || heads[i].every(h => readers.test(h))));
 }
 
 
@@ -2581,8 +2592,17 @@ function withoutReaderPrints(raw: string): string {
   return out;
 }
 
+/**
+ * #5313: an awk program that only prints fields of its input (`{print}`, `{print $1}`, `{print $5, $9}`, `{print $NF}`). Its `print` forwards what
+ * it reads and builds no text, so it is no print stage: `sh ./run.sh | awk '{print $1}'` hands nothing built on this line to a shell. A program with
+ * any other statement, a string, a redirect or a pipe is left as it is.
+ */
+function withoutFieldPrintAwk(text: string): string {
+  return text.replace(/\b((?:g|m|n)?awk\s+(?:-F\s*\S+\s+)?)'\{\s*print(?:\s+\$(?:\d+|NF)(?:\s*,\s*\$(?:\d+|NF))*)?\s*\}'/g, "$1'{ }'");
+}
+
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(text))))));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(text)))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
@@ -2977,11 +2997,37 @@ function resolveScriptVars(command: string): string {
     const start = out.indexOf(m[0]);
     if (start < 0 || (quote && path.startsWith("~"))) continue;
     const at = start + m[0].length;
-    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=[^\\s;&|]*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
     const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
     // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
     // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.
     if (next !== out && (next.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length === 1) out = next;
+  }
+  return resolveHeadVars(out);
+}
+
+/**
+ * #5313: a command head spelled `$C` or `"$C"`, where `C` was given one literal path earlier in the line (`C="/opt/app/bin/tool"; "$C" --size 3`),
+ * is that path. The path may hold spaces when it is quoted. A program that runs text it is handed, a wrapper, an interpreter or gh is left as
+ * typed, as is a name assigned twice or spelled any other way, so only a head that names an ordinary program is rewritten into the line.
+ */
+function resolveHeadVars(command: string): string {
+  let out = command;
+  for (const m of command.matchAll(/(?:^|[;&\n])[ \t]{0,16}([A-Za-z_][A-Za-z0-9_]*)=(?:"([~\/\w.@%+:,= -]+)"|([~\/\w.@%+:,=-]+))[ \t]*(?=$|[;&\n])/g)) {
+    const [, name, quotedPath, barePath] = m;
+    const path = quotedPath ?? barePath;
+    if (EFFECTIVE_VARS.test(name) || (quotedPath !== undefined && path.startsWith("~"))) continue;
+    const base = path.split("/").pop() ?? "";
+    if (base === "" || base === "gh" || TEXT_RUNNERS.has(base) || WRAPPERS.has(base) || path.trim() !== path) continue;
+    const start = out.indexOf(m[0]);
+    if (start < 0) continue;
+    const at = start + m[0].length;
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const how = nameFixedOnce(command, name, path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), true);
+    if (!how) continue;
+    // An assignment joined by `&&` runs only when the commands before it succeed: a use is read only inside that same `&&` chain.
+    const next = out.replace(use, (whole, head: string, offset: number) => offset >= at && (how === "plain" || !/[;\n|]|(?<!&)&(?!&)/.test(out.slice(at, offset + head.length))) ? `${head}${/\s/.test(path) ? `"${path}"` : path}` : whole);
+    if (next !== out) out = next;
   }
   return out;
 }
@@ -3099,8 +3145,14 @@ function idleAssignmentName(lead: string, tail: string): string | undefined {
   return tailOk ? name : undefined;
 }
 
+/**
+ * #5313: a backtick, or a `${` that is not a plain `${name}`. A plain braced name (`${tag}`, `${1}`) expands exactly as `$tag` does, and `$name` was never
+ * refused here, so it is no reason to refuse; `${x:-text}`, `${!x}`, `${x#p}` and every other operator form stay refused.
+ */
+const BACKTICK_OR_OPERATOR_BRACE = /`|\$\{(?!(?:[A-Za-z_]\w*|\d+)\})/;
+
 function onlyIdleAssignments(command: string): boolean {
-  if (/`|\$\{/.test(withoutSingleQuoted(command))) return false;
+  if (BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) return false;
   command = withoutArithmetic(command);
   let from = 0;
   for (;;) {
@@ -3491,6 +3543,9 @@ function buildsRunnableVariable(s: string): boolean {
  * read (`tail`, `head`, `grep`, `cat`, `wc`, `ls`, `rm`) that no pipe follows: `bash f.sh`, `bun x.ts`, `perl -pi … f`, `bun test --preload ./p.ts`
  * can run or rewrite what the line built (round-3 review). Read on the line before any program is masked.
  */
+/** #5313: names a program or the shell reads as code or as a command to run: an assignment to one is no plain path variable. */
+const SCRIPT_VAR_DENY = /^(?:GIT|NODE|PYTHON|RUBY|PERL|EDITOR|VISUAL|PAGER|MANPAGER|ZDOTDIR|SHELL|BASH|ENV|IFS|PS\d|PROMPT|SHELLOPTS|CDPATH|LD|DYLD|TMPDIR|LESS|SSH|RSYNC|MAKE|CC|CXX)/;
+
 function runsWrittenFile(flat: string): boolean {
   const norm = (w: string) => w.replace(/^\.\//, "");
   const written = new Set([...flat.matchAll(/(?:^|[^<>])>{1,2}\s*([^\s<>&|;()]+)/g)].map(m => norm(m[1])).filter(w => !w.startsWith("/dev/")));
@@ -3580,7 +3635,8 @@ function idleSubstitution(text: string): boolean {
 function assignmentPrefix(out: string): boolean {
   let start = 0;
   for (let k = out.length - 1; k >= 0; k--) if (";&|(\n".includes(out[k])) { start = k + 1; break; }
-  return /^\s*(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*=$/.test(out.slice(start));
+  // #5313: a bare `{` that opens a command group is no part of the assignment's word: `{ p=$(cat x); … }` assigns as `p=$(cat x)` does.
+  return /^\s*(?:\{\s+)?(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*=$/.test(out.slice(start));
 }
 
 function withoutIdleAssignedSubstitutions(text: string): string {
@@ -3630,6 +3686,39 @@ function shellBodyCloseless(body: string): boolean {
   return true;
 }
 
+/** #5313: the heads whose commands only print, read or wait: none of them runs a file or text it is handed. */
+const PLAIN_HEADS = /^(?:echo|printf|sleep|true|false|cd|ls|cat|head|tail|wc|grep|egrep|fgrep|date|pwd|test|\[|basename|dirname|tr|cut|stat|file|diff|cmp|:|for|do|done|then|fi|if|while|until|!)$/;
+
+/**
+ * #5313: every command of the line (the shell body already cut out) is a plain head from PLAIN_HEADS, with `nohup` stepped over, and
+ * the line holds no substitution, backtick, `<`, `tee`, assignment or glob head: nothing on it runs a file or hands text to a shell.
+ */
+function outerOnlyPlain(line: string): boolean {
+  // Single-quoted text is data. A double-quoted word still expands, so a substitution in one refuses; other text in either is read as a blank word.
+  const unsingled = line.replace(/'[^']*'/g, "''");
+  if (/[`<]|\$\(|\$\{/.test(unsingled)) return false;
+  const unquoted = unsingled.replace(/"[^"]*"/g, '""');
+  // A bare `(` or `)` word groups commands in a subshell: the commands inside are read as the rest are. Any other parenthesis refuses.
+  const ungrouped = unquoted.replace(/(^|[\s;&|])[()](?=[\s;&|]|$)/g, "$1 ");
+  if (/[()]|\\/.test(ungrouped)) return false;
+  // A redirect target is a literal name: `> run$U.sh`, `> r[u]n.sh` and `> $f.sh` write a file whose name the line never spells.
+  for (const r of ungrouped.matchAll(/&>([^\s]*)|\d*>>?[|&]?[ \t]*([^\s<>&|;()]*)/g)) if (!/^[\w.\/-]+$/.test(r[1] ?? r[2] ?? "")) return false;
+  // The redirects go first: `2>&1` holds an `&` that would otherwise split the line.
+  const bare = ungrouped.replace(/\d*>&\d+|&>[^\s]*|\d*>>?[|&]?[ \t]*[^\s<>&|;()]*/g, " ");
+  return bare.split(/&&|\|\||[;&|\n]+/).every(seg => segmentIsPlain(seg, false));
+}
+
+/** #5313: one command of a line is plain: a keyword (`do`, `then`, `if`, `!`) is stepped over, so the command after it is the one read. */
+function segmentIsPlain(seg: string, allowShells: boolean): boolean {
+  const words = seg.trim().split(/\s+/).filter(Boolean);
+  while (words.length > 0 && /^(?:do|then|else|elif|if|while|until|!|time)$/.test(words[0])) words.shift();
+  if (words[0] === "nohup") words.shift();
+  // `git <read subcommand>` prints from the repository, as idleReadLine reads it; an option before the subcommand (`-c`, `--exec-path`) is not read.
+  if (words[0] === "git") return !!words[1] && GIT_READ.has(words[1]);
+  const head = (words[0] ?? "").replace(/["']/g, "");
+  return words.length === 0 || (allowShells && (head === "bash" || head === "sh")) || PLAIN_HEADS.test(head);
+}
+
 /**
  * #5285: the command with each `bash -c '<literal body>'` whose body closes nothing (`shellBodyCloseless`) read as `bash -c ':'`.
  * Only a body in one pair of single quotes is read: a double-quoted one is expanded by this shell first. A shell on either end of a
@@ -3639,19 +3728,75 @@ function shellBodyCloseless(body: string): boolean {
 function withoutQuietShellBodies(command: string): string {
   return command.replace(/(^|[\s;&|(])((?:\S*\/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+)'([^']*)'(?=[\s;&|)]|$)/g,
     (whole: string, lead: string, head: string, body: string, offset: number, all: string) => {
-      if (!shellBodyCloseless(body)) return whole;
       const before = all.slice(0, offset + lead.length).trimEnd();
       const after = all.slice(offset + whole.length).trimStart();
       if (/(?:^|[^|])\|$/.test(before) || /^\|(?!\|)/.test(after)) return whole;
       const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
+      // #5313: a body's `bash x.sh a b` on a literal script is read as `true` when the rest of the line holds only plain commands (outerOnlyPlain),
+      // never names that script, and the body's other commands are plain too: nothing written by either can be the file that runs. Only `-e`, `-u`, `-x` flags are read.
+      const bodyPlain = !/[>`<]|\$\(/.test(body) && body.split(/[;&|\n]+/).every(seg => segmentIsPlain(seg, true));
+      const flat = outer.replace(/["'\\]/g, "");
+      const scrubbed = !bodyPlain || !outerOnlyPlain(outer) ? body : body.replace(/(^|[;&|\n]\s*)(?:bash|sh) (?:-[eux]+ )*([\w.\/-]+\.sh)((?: (?:[\w.\/:=#,+-]+|"[^"$`\\]*"))*)(?=\s*(?:[;&|\n]|$))/g,
+        (w: string, pre: string, script: string) => flat.toLowerCase().includes((script.split("/").pop() ?? script).toLowerCase()) ? w : `${pre}true`);
+      if (!shellBodyCloseless(scrubbed)) return whole;
       if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
       // A body that prints, when the line redirects or substitutes its stdout: what it prints may be run by the rest of the line.
-      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer)) return whole;
-      return `${lead}${head}':'`;
+      // #5313: unless the rest of the line holds only plain commands and the body writes no file: what it prints goes to a file no command of the line runs.
+      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer) && !(outerOnlyPlain(outer) && !/[>`<]|\$\(|\btee\b/.test(body))) return whole;
+      return `${lead}true`;
     });
 }
 
+/**
+ * #5313: the process-group timeout wrapper the fleet's battery scripts spell as one `perl -e '…' <seconds>`. Its program is fixed
+ * text that forks, arms an alarm and execs its operands: it runs what it is handed as `timeout` does, and nothing else. Read as a
+ * shell, its `$SIG{$_}=sub{…}` looked like an expansion head and refused every line that ran a shell under it. The match is the whole
+ * program, statement by statement, so a program with one more statement (a `system`, a backtick) is no match and stays a runner.
+ */
+const LONG_TIMEOUT_WRAPPER = new RegExp(String.raw`\bperl -e '\$t=shift; defined\(\$p=fork\) or die; if\(!\$p\)\{setpgrp; exec @ARGV; exit 127\} setpgrp\(\$p,\$p\); \$SIG\{\$_\}=sub\{kill TERM=>-\$p;(?: sleep \d+; kill KILL=>-\$p;)? exit 142 if \$_\[0\] eq "ALRM"; \$SIG\{\$_\[0\]\}="DEFAULT"; kill \$_\[0\]=>\$\$\} for qw\([A-Z ]+\); alarm \$t; waitpid \$p,0(?:; exit\(\$\?&127 \? 128\+\(\$\?&127\) : \$\?>>8\))?' (\d+)(?=\s)`, "g");
+function withoutLongTimeoutWrapper(command: string): string {
+  return command.replace(LONG_TIMEOUT_WRAPPER, "timeout $1");
+}
+
+/**
+ * #5313: `bash -n <one word>` reads the script and runs nothing (noexec), so the stage is read as `:`. Only the bare `-n` flag and
+ * one operand word match: `-n` beside `-c` or any other flag, or a shell with no operand (it reads stdin), is left as typed.
+ */
+const SYNTAX_CHECK = /(^|[\s;&|(])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh) -n (?:"?\$(\w+)"?|"?\$\{(\w+)\}"?|([\w.\/~-]+))(?=[\s;&|)]|$)/g;
+function withoutSyntaxChecks(command: string): string {
+  // An operand variable is read only when this line gives it one literal path and spells its name nowhere else: `F=+n; bash -n $F x.sh` runs x.sh.
+  return command.replace(SYNTAX_CHECK, (whole: string, lead: string, v1?: string, v2?: string) => {
+    const name = v1 ?? v2;
+    return name === undefined || nameFixedOnce(command, name, /[\w.\/~][\w.\/~-]*/.source) ? `${lead}:` : whole;
+  });
+}
+
+/**
+ * #5313: `name` is assigned one literal value (`valueSource` a regex source) by a statement of its own that always runs, and its name is spelled
+ * nowhere else but behind a `$`. Quotes and backslashes are taken out first, so `printf -v CM''D` and `for F'' in` count as the name spelled.
+ */
+function nameFixedOnce(command: string, name: string, valueSource: string, chain = false): false | "plain" | "chained" {
+  const flat = command.replace(/["'\\]/g, "");
+  // With `chain`, an assignment joined by `&&` is read too: it runs only when the commands before it succeed, so a use is safe only within that same chain.
+  const assign = new RegExp(`(?:^|[;\\n]${chain ? "|&&" : ""})[ \\t]*${name}=${valueSource}[ \\t]*(?=$|[;\\n]${chain ? "|&&" : ""})`, "g");
+  const found = [...flat.matchAll(assign)];
+  if (found.length !== 1) return false;
+  // A conditional (`a && N=x`, `then N=x`), a group or a function body (`{`, `(`) may never run the assignment.
+  const before = flat.slice(0, found[0].index).trimEnd();
+  if (/(?:[&|({]|\b(?:then|do|else|elif))$/.test(before)) return false;
+  // Inside an open compound command (`if false; then true; N=x; fi`, a loop) the assignment may never run: the words that open and close one must balance before it.
+  const words = (re: RegExp) => before.match(re)?.length ?? 0;
+  if (words(/\(/g) !== words(/\)/g) || words(/\{/g) !== words(/\}/g)) return false;
+  // A name can be set through a name spelled in pieces (`printf -v "$a$b"`, `declare "$a$b=x"`, `read "$a$b"`): any command that sets a variable by name refuses the line.
+  const LEAD = String.raw`(?:^|[;&|\n({]|\b(?:then|do|else))[ \t]*`;
+  if (new RegExp(`${LEAD}(?:printf[ \\t]+-v|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts)(?=[\\s;&|)]|$)[^;&|\\n]*\\$`).test(flat) || new RegExp(`${LEAD}(?:eval|source|\\.)(?=[\\s;&|)]|$)`).test(flat)) return false;
+  if (words(/\b(?:if|for|while|until|case|select)\b/g) !== words(/\b(?:fi|done|esac)\b/g)) return false;
+  if ((flat.replace(new RegExp(`\\$\\{?${name}\\}?`, "g"), "").match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length !== 1) return false;
+  return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
+  command = withoutSyntaxChecks(withoutLongTimeoutWrapper(command));
   command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
@@ -3687,7 +3832,7 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
   // #5062: a backtick or `${` in single quotes is text; a `$(` there still refuses, since `bash -c '...'` runs it.
-  if ((/\$\(/.test(command) || /`|\$\{/.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  if ((/\$\(/.test(command) || BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary
