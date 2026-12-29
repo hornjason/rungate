@@ -463,11 +463,14 @@ const WRAPPERS = new Set([...TRANSPARENT, ...SHELL_KEYWORDS, "sudo", "doas", "en
 
 const baseOf = (w: ShellWord | undefined): string => w?.text.split("/").pop() ?? "";
 
+/** #5313: a bare unquoted `{` opens a command group, as a bare `(` opens a subshell (#4958): it is no command name. A word that only starts with `{` (`{a,b}`, `${x}`) is not this. */
+const isBareBrace = (w: ShellWord | undefined): boolean => !!w && w.text === "{" && !w.quoted;
+
 /**
  * #5297: whether an expansion-marked word could spell a command name. `meta` is also set by a plain `(` or `)` (`d(x y)`, `join(" ")`), which only groups or calls: a word whose only meta characters are parentheses spells gh only when the parentheses are removed and it reads `gh` (`(gh`). `$`, a backtick, a glob, a brace, `~`, a leading `#` (a heredoc line the shell may read) and an extglob `@(gh)` could stand for any name.
  */
 function couldSpellCommandName(w: ShellWord | undefined): boolean {
-  if (!w?.meta) return false;
+  if (!w?.meta || isBareBrace(w)) return false;
   if (/[$`*?[{~]|^#|[?*+@!]\(/.test(w.text)) return true;
   // Two shapes of a parenthesis stay candidates, each pinned by a suite: `name()`, a function definition head whose body may run anything; and `sort)`, a `)` that closes
   // a substitution opened in an earlier command (the tokenizer splits at a pipe inside it, #5144).
@@ -909,7 +912,7 @@ function mayRunQuotedText(commands: ShellWord[][]): boolean {
 }
 
 function runsItsArguments(words: ShellWord[], src: string): boolean {
-  if (words.find(w => !ASSIGNMENT.test(w.text))?.meta) return true;
+  if (words.find(w => !ASSIGNMENT.test(w.text) && !isBareBrace(w))?.meta) return true;
   if (runsAScriptFile(words, src)) return false;
   return words.some((w, i) => !w.meta && RUNNERS.has(w.text.split("/").pop() ?? "") && !isJqVariableName(words, i));
 }
@@ -3580,7 +3583,8 @@ function idleSubstitution(text: string): boolean {
 function assignmentPrefix(out: string): boolean {
   let start = 0;
   for (let k = out.length - 1; k >= 0; k--) if (";&|(\n".includes(out[k])) { start = k + 1; break; }
-  return /^\s*(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*=$/.test(out.slice(start));
+  // #5313: a bare `{` that opens a command group is no part of the assignment's word: `{ p=$(cat x); … }` assigns as `p=$(cat x)` does.
+  return /^\s*(?:\{\s+)?(?:[A-Za-z_]\w*=\S*\s+)*[A-Za-z_]\w*=$/.test(out.slice(start));
 }
 
 function withoutIdleAssignedSubstitutions(text: string): string {
