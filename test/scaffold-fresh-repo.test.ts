@@ -748,6 +748,16 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(existsSync(join(root, "package.json"))).toBe(false);
   }, 60_000);
 
+  test("a seed NAME is not enough: a directory called README.md keeps content and gets no manifest (#5354)", () => {
+    const root = bare();
+    mkdirSync(join(root, "README.md"));
+    writeFileSync(join(root, "README.md", "a.md"), "# a\n");
+    commit(root);
+    const out = scaffold(root, "--fix");
+    expect(out).toContain("Detected project type: content");
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
   test("a dangling package.json symbolic link is refused, and nothing is written through it", () => {
     const root = bare();
     const target = join(dirname(root), "nowhere.json");
