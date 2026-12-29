@@ -282,7 +282,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     expect(
       out,
       "the sync did not reach its refusal — this is not a reading",
-    ).toContain(`--only: ${CITED.join(", ")} are not among the criteria a passing test claims, so nothing was flipped`);
+    ).toContain(`--only: ${CITED.join(", ")} ${CITED.length === 1 ? "is" : "are"} not among the criteria a passing test claims, so nothing was flipped`);
 
     const flipped = out.split("\n").filter(l => l.startsWith("Would flip ") && l.includes(" in "));
     expect(flipped.filter(l => l.includes(SPEC)), `the sync still flips criteria in ${SPEC}`).toEqual([]);
