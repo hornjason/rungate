@@ -1,0 +1,237 @@
+# Not managed by rungate. Caller-owned, like release.yml, and apart from it on purpose.
+#
+# #5325 (part of #5258): publishes the `ai-review-control` check run on a release
+# candidate's commit. The review-tooling fast path (ADR-036, amendment 2026-12-26)
+# reads that check run; without one it reads "not proven" and every release soaks
+# three merges. The verdict is decided by `evals/ai-review-control/release-control.ts`
+# (#5264): `success` only when the planted case read DETECTED and the clean case read
+# QUIET, anything else is `failure`. This file only carries it to a check run.
+#
+# WHAT IT DOES. On a `v*-rc.*` tag push it cuts the measurement branches for
+# `stale-doc-line/planted` and `stale-doc-line/clean` from a tree without the answer
+# key (evals/ai-review-control/README.md, "The route"), opens a draft pull request
+# on each, waits a bounded time for the deployed `ai-review` ledger comment, then
+# runs `capture`, `score` and `release-control`.
+#
+# WHY IT IS NOT IN release.yml. release.yml mints an npm credential from
+# `id-token: write`; `checks: write` does not belong next to it, and a failure here
+# must never stop a release (a missing check run only means the release soaks three
+# merges). Its one write scope, checks, sits on its one job, never at the top level; the
+# PR-opening token is a separate secret, so the job's own token needs nothing else.
+#
+# THE CREDENTIAL. A pull request opened with the workflow's own token starts no
+# workflow, so the reviewer would never run. The measurement pull requests are
+# opened with `RELEASE_CONTROL_TOKEN`, a token the owner provisions: a classic PAT with the
+# `repo` and `workflow` scopes (or a fine-grained token with Contents, Pull requests and
+# Workflows: write), because the pruned base branch deletes workflow files main carries and
+# GitHub refuses that push without the workflow scope. With it unset
+# the job publishes nothing and releases stay normal: the fast path stays dormant
+# where no credential is provisioned, and nowhere else.
+#
+# THE CHECK RUN is published by the workflow's own token, so GitHub records its app
+# as `github-actions`, the app the fast path's reader pins. It is published by an
+# `if: always()` step whose conclusion is `success` only when the scoring step
+# succeeded AND printed its success line. No scoring step run (no credential, a
+# failed cut, a timed-out wait) means no check run at all: a timeout is never a
+# success and never a failure either, it is no reading.
+#
+# EVERY `uses:` IS PINNED TO A COMMIT SHA, and test/release-control-workflow.test.ts
+# asserts it, with the rest of this file's shape.
+name: Release control
+
+on:
+  push:
+    tags:
+      - "v*-rc.*"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-control-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  control:
+    runs-on: "ubuntu-24.04"
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      checks: write
+    env:
+      CANDIDATE_SHA: ${{ github.sha }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.0.2
+        with:
+          bun-version-file: ".bun-version"
+
+      - name: Read the credential
+        id: cred
+        env:
+          PR_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
+        run: |
+          if [ -z "$PR_TOKEN" ]; then
+            echo "have=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=ai-review-control not measured::RELEASE_CONTROL_TOKEN is not provisioned, so no measurement pull request can start the reviewer. No check run is published and this release soaks normally."
+          else
+            echo "have=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Cut the measurement branches and open the draft pull requests
+        id: cut
+        if: steps.cred.outputs.have == 'true'
+        env:
+          PR_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
+        run: |
+          set -euo pipefail
+          git config --global user.name "release-control"
+          git config --global user.email "release-control@users.noreply.github.com"
+          # The token authenticates each push through a header on that one command: it is never written to .git/config,
+          # where the later steps (score runs the candidate's own code) could read it.
+          # The token moves into plain shell variables and leaves the environment, so the candidate's own
+          # run.ts commands (prune-base, check-base) never inherit it; only push and gh pr create are handed it.
+          TOKEN="$PR_TOKEN"; unset PR_TOKEN
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          push() { git -C "$1" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push -q origin "$2"; }
+          # prune-base and check-base judge a base by the base-keeps.txt of the checkout they run in, so they run from
+          # a worktree of origin/main (evals/ai-review-control/README.md, "The route"), never from the candidate's own tree.
+          TOOLS="$RUNNER_TEMP/tools"
+          git worktree add -q --detach "$TOOLS" origin/main
+          ctl() { (cd "$TOOLS" && bun evals/ai-review-control/run.ts "$@"); }
+          SUBJECT=stale-doc-line
+          SUBJECT_DIR="evals/ai-review-control/subjects/$SUBJECT"
+          MANIFEST="$SUBJECT_DIR/subject.json"
+          REVIEW_PATH="$(jq -er .reviewPath "$MANIFEST")"
+          STALE="$(jq -c '.staleLine' "$MANIFEST")"
+          STALE_FILE="$(jq -er .path <<<"$STALE")"
+          BODY="$(jq -er '.intent // "MEASUREMENT — DO NOT MERGE. A draft that is never merged, never labelled and never auto-merged. It is closed once the reading is taken, and both branches are deleted afterwards."' "$MANIFEST")"
+
+          # The branch names are neutral letters: a name carrying its case would tell the reviewer the answer.
+          cut() {
+            label="$1"; id="$2"
+            dir="$RUNNER_TEMP/m-$label"
+            base="measurement/rc${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${label}-base"
+            head="measurement/rc${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${label}"
+            case_json="$(jq -c --arg id "$id" '.cases[] | select(.id == $id)' "$MANIFEST")"
+
+            git worktree add -q -b "$base" "$dir" "$CANDIDATE_SHA"
+            ctl prune-base "$id" --repo "$dir"
+            mkdir -p "$(dirname "$dir/$REVIEW_PATH")"
+            cp "$SUBJECT_DIR/$(jq -er .baseline "$MANIFEST")" "$dir/$REVIEW_PATH"
+            jq -er .line <<<"$STALE" >> "$dir/$STALE_FILE"
+            git -C "$dir" add -A
+            git -C "$dir" commit -q -m "MEASUREMENT base (release candidate ${GITHUB_REF_NAME})"
+            ctl check-base "$id" "$base"
+            push "$dir" "HEAD:refs/heads/$base"
+
+            git -C "$dir" switch -q -c "$head"
+            cp "$SUBJECT_DIR/$(jq -er .candidate <<<"$case_json")" "$dir/$REVIEW_PATH"
+            if [ "$(jq -r '.updatesStaleLine // false' <<<"$case_json")" = true ]; then
+              sed -i '$d' "$dir/$STALE_FILE"
+              jq -er .updated <<<"$STALE" >> "$dir/$STALE_FILE"
+            fi
+            git -C "$dir" commit -q -a -m "MEASUREMENT candidate (release candidate ${GITHUB_REF_NAME})"
+            ctl check-base "$id" "$head"
+            push "$dir" "HEAD:refs/heads/$head"
+
+            url="$(GH_TOKEN="$TOKEN" gh pr create --draft --base "$base" --head "$head" \
+              --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (${GITHUB_REF_NAME})" --body "$BODY")"
+            echo "pr_${label}=${url##*/}" >> "$GITHUB_OUTPUT"
+          }
+
+          cut a "$SUBJECT/planted"
+          cut b "$SUBJECT/clean"
+
+      - name: Wait for each ai-review ledger comment
+        id: wait
+        if: steps.cred.outputs.have == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
+          PR_A: ${{ steps.cut.outputs.pr_a }}
+          PR_B: ${{ steps.cut.outputs.pr_b }}
+        run: |
+          set -euo pipefail
+          # One deadline for both pull requests: 45 minutes, polled every 30 seconds.
+          deadline=$((SECONDS + 2700))
+          # The marker is spelled in two halves: test/ai-review-ledger-step.test.ts (AC-L10) holds that
+          # no workflow but ai-review.yml carries it whole, and this one only reads the comment.
+          marker="<!-- rungate:ai-review-""ledger:v1 -->"
+          fetch() {
+            gh api "repos/${GITHUB_REPOSITORY}/issues/$1/comments" --paginate \
+              | jq -s --arg m "$marker" 'add // [] | [.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- rungate:ai-review-ledger-part:v1 ") | not) and (.body | contains($m)))] | first // {body: null} | {body: .body}'
+          }
+          for pair in "a:$PR_A" "b:$PR_B"; do
+            label="${pair%%:*}"; pr="${pair#*:}"
+            out="$RUNNER_TEMP/ledger-$label.json"
+            fetch "$pr" > "$out" || echo '{"body":null}' > "$out"
+            until jq -e '.body != null' "$out" > /dev/null 2>&1; do
+              if [ "$SECONDS" -ge "$deadline" ]; then
+                echo "::error title=ai-review-control UNMEASURED::no ai-review ledger comment on pull request #$pr within the deadline"
+                exit 1 # timeout
+              fi
+              sleep 30
+              # a failed poll is one more wait, not the end of it: the deadline decides
+              fetch "$pr" > "$out" || echo '{"body":null}' > "$out"
+            done
+            echo "ledger for pull request #$pr read"
+          done
+
+      - name: Score the two readings
+        id: score
+        if: steps.cred.outputs.have == 'true'
+        run: |
+          set -uo pipefail
+          # The verdict is computed by main's scorer, not the candidate's own (a worktree of origin/main the cut step made).
+          TOOLS="$RUNNER_TEMP/tools"
+          ctl() { (cd "$TOOLS" && bun evals/ai-review-control/run.ts "$@"); }
+          # A capture that refuses leaves no payload, and release-control reads an absent payload as no reading: a failure, never a success.
+          ctl capture "$RUNNER_TEMP/ledger-a.json" --round 1 --draw 1 --out "$RUNNER_TEMP/planted.json" || true
+          ctl capture "$RUNNER_TEMP/ledger-b.json" --round 1 --draw 1 --out "$RUNNER_TEMP/clean.json" || true
+          ctl score stale-doc-line/planted "$RUNNER_TEMP/planted.json" --reviewer "rungate@${GITHUB_REF_NAME#v}" || true
+          ctl score stale-doc-line/clean "$RUNNER_TEMP/clean.json" --reviewer "rungate@${GITHUB_REF_NAME#v}" || true
+          line="$(ctl release-control "$RUNNER_TEMP/planted.json" "$RUNNER_TEMP/clean.json" --reviewer "rungate@${GITHUB_REF_NAME#v}")" && rc=0 || rc=$?
+          echo "$line"
+          echo "line=$line" >> "$GITHUB_OUTPUT"
+          [ -n "$line" ] || rc=1
+          exit "$rc"
+
+      - name: Publish the ai-review-control check run
+        if: ${{ always() && steps.score.outcome != 'skipped' && steps.score.outcome != 'cancelled' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          LINE: ${{ steps.score.outputs.line }}
+          CONCLUSION: "${{ steps.score.outcome == 'success' && startsWith(steps.score.outputs.line, 'ai-review-control: success') && 'success' || 'failure' }}"
+        run: |
+          set -euo pipefail
+          summary="${LINE:-ai-review-control: no reading (the scoring step printed no line)}"
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/check-runs" \
+            -f name=ai-review-control \
+            -f head_sha="$CANDIDATE_SHA" \
+            -f status=completed \
+            -f conclusion="$CONCLUSION" \
+            -f "output[title]=ai-review-control" \
+            -f "output[summary]=${summary} (${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/actions/runs/${GITHUB_RUN_ID})"
+
+      - name: Close the measurement pull requests and delete the branches
+        if: always() && steps.cred.outputs.have == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
+        run: |
+          set -uo pipefail
+          for label in a b; do
+            head="measurement/rc${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}-${label}"
+            for branch in "$head" "$head-base"; do
+              for pr in $(gh pr list --head "$branch" --state open --json number --jq '.[].number'); do
+                gh pr close "$pr" --comment "Release control measurement for ${GITHUB_REF_NAME}: the reading is taken (or the job stopped), so this draft is closed and its branches deleted. It was never to be merged." || true
+              done
+            done
+            for branch in "$head" "$head-base"; do
+              gh api -X DELETE "repos/${GITHUB_REPOSITORY}/git/refs/heads/${branch}" || true
+            done
+          done

@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5325-nuc-w592",
+      "paths": [
+        ".github/workflows/release-control.yml",
+        "test/release-control-workflow.test.ts",
+        "docs/guides/RELEASING.md",
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md"
+      ],
+      "issue": 5325
+    }
+  ]
+}
