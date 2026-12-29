@@ -27,9 +27,14 @@ const HEADER =
   "| Hash | Rule | Source | Rejected |\n" +
   "|------|------|--------|----------|\n";
 
+/** The rule as `extractSignalPhrases` normalises it: bullet off, trailing `.` or `;` off. */
+function normaliseRule(rule: string): string {
+  return rule.trim().replace(/^[-*] /, "").trim().replace(/[.;]$/, "");
+}
+
 /** The hash a mined candidate for `rule` carries. */
 export function ruleHash(rule: string): string {
-  return contentHash(rule.trim().replace(/^[-*] /, "").trim().replace(/[.;]$/, ""));
+  return contentHash(normaliseRule(rule));
 }
 
 /** Every hash in the first cell of a table row. The header and rule rows are not hex. */
@@ -42,7 +47,7 @@ export function parseRejectedHashes(content: string): Set<string> {
   return hashes;
 }
 
-const cell = (s: string) => s.replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
+const cell = (s: string) => s.replace(/\\/g, "\\\\").replace(/\|/g, "\\|").replace(/\s+/g, " ").trim();
 
 export interface RejectResult {
   hash: string;
@@ -53,11 +58,16 @@ export interface RejectResult {
 
 export function rejectConstraint(
   projectPath: string,
-  input: { rule: string; source: string; date?: string },
+  input: { rule: string; source: string; date?: string; hash?: string },
 ): RejectResult {
-  const normalised = input.rule.trim().replace(/^[-*] /, "").trim().replace(/[.;]$/, "");
+  const normalised = normaliseRule(input.rule);
   if (normalised === "") throw new Error("rejectConstraint: refusing to reject an empty rule");
-  const hash = contentHash(normalised);
+  if (input.hash !== undefined && !/^[a-f0-9]{12}$/.test(input.hash)) {
+    throw new Error(`rejectConstraint: "${input.hash}" is not a 12-character content hash`);
+  }
+  // A candidate that is not mined by `extract-constraints` carries its own key (a review-repeat class
+  // is keyed by `classHash`, not by its rule text), so the caller may name the hash directly.
+  const hash = input.hash ?? contentHash(normalised);
   const path = join(projectPath, REJECTED_CONSTRAINTS_PATH);
   const existing = existsSync(path) ? readFileSync(path, "utf-8") : null;
   if (existing !== null && parseRejectedHashes(existing).has(hash)) return { hash, written: false, path };

@@ -6,6 +6,9 @@
  * bun scripts/reject-constraint.ts --rule "Never remove the legacy adapter" --source AGENTS.md:12 [--project <dir>]
  * ```
  *
+ * A rule promoted by `promote-review-repeats` is keyed by its class hash, not by its text: pass
+ * that key as `--hash <12 hex>` and `--rule` is only the label shown in the table.
+ *
  * Writes the rule's hash to `reference/rejected-constraints.md` under the
  * project, the table `extract-constraints` and `promote-review-repeats` read,
  * so the rule is not mined or promoted again. Removing the rule from the file
@@ -36,7 +39,9 @@ const source = flag("--source");
 if (rule === null || rule.trim() === "") fail("usage: reject-constraint.ts --rule <text> --source <file:line> [--project <dir>]");
 if (source === null || source.trim() === "") fail("--source <file:line> names where the rule was promoted from");
 
-const result = rejectConstraint(flag("--project") ?? process.cwd(), { rule, source });
+const hash = flag("--hash") ?? undefined;
+if (hash !== undefined && !/^[a-f0-9]{12}$/.test(hash)) fail(`--hash "${hash}" is not a 12-character content hash`);
+const result = rejectConstraint(flag("--project") ?? process.cwd(), { rule, source, hash });
 console.log(
   result.written
     ? `rejected ${result.hash}: written to ${result.path}`

@@ -139,3 +139,33 @@ describe("SC-1940: scripts/reject-constraint.ts is the command that writes it", 
     expect(existsSync(tablePath(d))).toBe(false);
   });
 });
+
+describe("SC-1940: a candidate keyed by something other than its text can be rejected by that key", () => {
+  const script = join(import.meta.dir, "..", "scripts", "reject-constraint.ts");
+  const run = (...a: string[]) => Bun.spawnSync(["bun", script, ...a], { stdout: "pipe", stderr: "pipe" });
+
+  test("--hash writes the named key, not the hash of the label, and the reader sees it", () => {
+    const d = project();
+    const key = "0123456789ab"; // a review-repeat class key: it is not the hash of any rule text
+    const p = run("--rule", "review class: approach (3 PRs)", "--hash", key, "--source", "review-repeats", "--project", d);
+    expect(p.exitCode).toBe(0);
+    const hashes = parseRejectedHashes(readFileSync(tablePath(d), "utf-8"));
+    expect(hashes.has(key)).toBe(true);
+    expect(hashes.has(ruleHash("review class: approach (3 PRs)"))).toBe(false);
+  });
+
+  test("a --hash that is not 12 hex characters is refused with exit 2 and writes nothing", () => {
+    const d = project();
+    const p = run("--rule", RULE, "--hash", "not-a-hash", "--source", "x:1", "--project", d);
+    expect(p.exitCode).toBe(2);
+    expect(existsSync(tablePath(d))).toBe(false);
+  });
+
+  test("a backslash before a pipe in the rule stays inside its cell", () => {
+    const d = project();
+    const r = rejectConstraint(d, { rule: "Never write a \\| b by hand", source: "c:3", date: "2026-12-29" });
+    const row = readFileSync(tablePath(d), "utf-8").split("\n").find(l => l.includes(`| ${r.hash} |`))!;
+    const cells = row.replace(/\\\\/g, "").replace(/\\\|/g, "").split("|");
+    expect(cells).toHaveLength(6);
+  });
+});

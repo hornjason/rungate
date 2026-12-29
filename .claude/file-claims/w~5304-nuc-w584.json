@@ -8,7 +8,12 @@
         "scripts/reject-constraint.ts",
         "test/rejected-constraints.test.ts",
         "test/rule-lifecycle-spec.test.ts",
-        "reference/rejected-constraints.md"
+        "scripts/promote-review-repeats.ts",
+        "test/audit-specs-fallback-scope.test.ts",
+        "test/sc-binding-split.test.ts",
+        "test/sync-sc-todo-outranks-comment.test.ts",
+        "CODE-MAP.md",
+        ".claude/spec-write-opaque-ratchet.json"
       ],
       "issue": 5304
     }
