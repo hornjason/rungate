@@ -38,7 +38,8 @@ function checksWriteLines(text: string): number {
   return text.split("\n").filter((l) => l.trim().replace(/ +/g, " ") === "checks: write").length;
 }
 
-const WRITE_SCOPES = { contents: "write", "pull-requests": "write", checks: "write" };
+// The PR-opening PAT pushes and opens the pull requests, so the job's own token needs only these.
+const JOB_SCOPES = { contents: "read", checks: "write" };
 
 /** `jobs.<one>.steps`, parsed; a throw here is a problem the caller reports. */
 function parse(yml: string): any {
@@ -69,8 +70,8 @@ export function shapeProblems(yml: string): string[] {
   const names = Object.keys(jobs);
   if (names.length !== 1) problems.push(`expected one job, found ${names.length}`);
   const job = jobs[names[0] ?? ""] ?? {};
-  if (JSON.stringify(job.permissions) !== JSON.stringify(WRITE_SCOPES)) {
-    problems.push("the job's permissions are not exactly contents/pull-requests/checks: write");
+  if (JSON.stringify(job.permissions) !== JSON.stringify(JOB_SCOPES)) {
+    problems.push("the job's permissions are not exactly contents: read and checks: write");
   }
 
   // 3. steps, in order
@@ -129,11 +130,14 @@ export function shapeProblems(yml: string): string[] {
   if (!/name=ai-review-control/.test(pub.run)) problems.push("the publish step does not name the check run ai-review-control");
   if (!/head_sha="\$CANDIDATE_SHA"/.test(pub.run)) problems.push("the publish step is not on the candidate sha");
   if (/conclusion=success/.test(pub.run)) problems.push("the publish step hard-codes a success");
+  // `outcome` is the step's result before continue-on-error; `conclusion` is after it, and reads success for a failed step.
+  if (/steps\.score\.conclusion/.test(pubIf + conclusion)) problems.push("the publish step reads the score step's conclusion, not its outcome");
   if (String(pub.env?.GH_TOKEN ?? "") !== "${{ github.token }}") problems.push("the check run is not published with the workflow's own token");
 
   // 8. cleanup always runs, with the PR-opening token, and deletes the branches
   const clean = steps[cleanup];
   if (!String(clean.if ?? "").includes("always()")) problems.push("the cleanup step is not if: always()");
+  if (!String(clean.if ?? "").includes("steps.cred.outputs.have == 'true'")) problems.push("the cleanup step runs without the credential gate");
   if (!/git\/refs\/heads/.test(clean.run) || !/DELETE/.test(clean.run)) problems.push("the cleanup step does not delete the branches");
 
   // 9. pins and the answer key: every `uses:` on a SHA, branch names that name no case
@@ -146,6 +150,10 @@ export function shapeProblems(yml: string): string[] {
   for (const needle of ["run.ts prune-base", "run.ts check-base", "gh pr create --draft", "MEASUREMENT — DO NOT MERGE"]) {
     if (!cutRun.includes(needle)) problems.push(`the cut step lacks: ${needle}`);
   }
+  // The token must not reach .git/config: later steps (score runs the candidate's code) read the workspace.
+  if (/remote set-url|git config[^\n]*(url\.|token)|x-access-token:\$\{?GH_TOKEN[^\n]*@github/.test(cutRun)) problems.push("the cut step writes the token into the remote URL or git config");
+  if (!/-c "http\.[^\n]*extraheader=/.test(cutRun)) problems.push("the cut step does not authenticate a push by a per-command header");
+  if (/git [^\n]*\bpush\b/.test(cutRun.replace(/^\s*push\(\) \{[^\n]*\}$/m, ""))) problems.push("the cut step pushes without the per-command header");
   if (/--add-label|gh pr merge|--auto/.test(cutRun)) problems.push("the cut step labels or merges a measurement pull request");
   if (/measurement\/[^"\s]*(planted|clean)/.test(cutRun)) problems.push("a branch name names its case");
   return problems;
@@ -223,6 +231,41 @@ describe("release-control.yml (#5325)", () => {
         "cleanup stops running after a failure",
         (s) => s.replace(/(name: Close[^\n]*\n\s+if: )always\(\) && /, "$1"),
         /cleanup step is not if: always/,
+      ],
+      [
+        "the job asks for contents: write it never uses",
+        (s) => s.replace("      contents: read\n      checks: write", "      contents: write\n      checks: write"),
+        /job's permissions/,
+      ],
+      [
+        "the job asks for pull-requests: write it never uses",
+        (s) => s.replace("      contents: read\n      checks: write", "      contents: read\n      pull-requests: write\n      checks: write"),
+        /job's permissions/,
+      ],
+      [
+        "the token goes into the remote URL",
+        (s) => s.replace('AUTH="$(printf', 'git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/x.git"\n          AUTH="$(printf'),
+        /remote URL or git config/,
+      ],
+      [
+        "a push goes out without the header",
+        (s) => s.replace('push "$dir" "HEAD:refs/heads/$head"', 'git -C "$dir" push -q origin "HEAD:refs/heads/$head"'),
+        /pushes without the per-command header/,
+      ],
+      [
+        "cleanup loses the credential gate",
+        (s) => s.replace("if: always() && steps.cred.outputs.have == 'true'", "if: always()"),
+        /cleanup step runs without the credential gate/,
+      ],
+      [
+        "the publish value reads conclusion, not outcome",
+        (s) => s.replace("steps.score.outcome == 'success'", "steps.score.conclusion == 'success'"),
+        /reads the score step's conclusion/,
+      ],
+      [
+        "the publish guard reads conclusion, not outcome",
+        (s) => s.replace("steps.score.outcome != 'skipped'", "steps.score.conclusion != 'skipped'"),
+        /reads the score step's conclusion/,
       ],
       [
         "an action is pinned to a tag",

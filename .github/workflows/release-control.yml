@@ -16,7 +16,8 @@
 # WHY IT IS NOT IN release.yml. release.yml mints an npm credential from
 # `id-token: write`; `checks: write` does not belong next to it, and a failure here
 # must never stop a release (a missing check run only means the release soaks three
-# merges). Its write scopes sit on its one job, never at the top level.
+# merges). Its one write scope, checks, sits on its one job, never at the top level; the
+# PR-opening token is a separate secret, so the job's own token needs nothing else.
 #
 # THE CREDENTIAL. A pull request opened with the workflow's own token starts no
 # workflow, so the reviewer would never run. The measurement pull requests are
@@ -55,8 +56,7 @@ jobs:
     runs-on: "ubuntu-24.04"
     timeout-minutes: 90
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
       checks: write
     env:
       CANDIDATE_SHA: ${{ github.sha }}
@@ -91,7 +91,11 @@ jobs:
           set -euo pipefail
           git config --global user.name "release-control"
           git config --global user.email "release-control@users.noreply.github.com"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # The token authenticates each push through a header on that one command: it is never written to .git/config,
+          # where the later steps (score runs the candidate's own code) could read it.
+          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$AUTH"
+          push() { git -C "$1" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push -q origin "$2"; }
           SUBJECT=stale-doc-line
           SUBJECT_DIR="evals/ai-review-control/subjects/$SUBJECT"
           MANIFEST="$SUBJECT_DIR/subject.json"
@@ -116,7 +120,7 @@ jobs:
             git -C "$dir" add -A
             git -C "$dir" commit -q -m "MEASUREMENT base (release candidate ${GITHUB_REF_NAME})"
             bun evals/ai-review-control/run.ts check-base "$id" "$base"
-            git -C "$dir" push -q origin "HEAD:refs/heads/$base"
+            push "$dir" "HEAD:refs/heads/$base"
 
             git -C "$dir" switch -q -c "$head"
             cp "$SUBJECT_DIR/$(jq -er .candidate <<<"$case_json")" "$dir/$REVIEW_PATH"
@@ -126,7 +130,7 @@ jobs:
             fi
             git -C "$dir" commit -q -a -m "MEASUREMENT candidate (release candidate ${GITHUB_REF_NAME})"
             bun evals/ai-review-control/run.ts check-base "$id" "$head"
-            git -C "$dir" push -q origin "HEAD:refs/heads/$head"
+            push "$dir" "HEAD:refs/heads/$head"
 
             url="$(gh pr create --draft --base "$base" --head "$head" \
               --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (${GITHUB_REF_NAME})" --body "$BODY")"
