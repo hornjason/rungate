@@ -590,7 +590,7 @@ ${OWNED_FILES.filter(f => f.strategy !== "create-only")
 
 These files are managed by rungate. **Do not edit them directly.** What
 "managed" means differs per file — the third column says which, because
-#208 was a row that promised regeneration for a file the generator skipped
+an earlier table promised regeneration for a file the generator skipped
 forever.
 
 ${ownedFilesTable()}
@@ -598,12 +598,12 @@ ${ownedFilesTable()}
 | Strategy | What re-scaffold does |
 |----------|----------------------|
 | regenerate | Rewrites it every run; reports CHANGED only when the bytes differ |
-| provenance | Rewrites it unless you edited it, in which case it is preserved and reported (#370) |
+| provenance | Rewrites it unless you edited it, in which case it is preserved and reported |
 | job-preserving | Owns named jobs inside a file you also write to; your jobs are carried forward |
 | section-preserving | Rewrites the file every run except for named sections, which are carried forward verbatim |
 | create-only | Seeds it once and never touches it again — the content is yours, not the harness's |
 
-### AGENTS.md is section-owned (#568)
+### AGENTS.md is section-owned
 
 Everything in \`AGENTS.md\` is generated from the scan and your
 \`.claude/rungate/\` config, with one exception: a \`## Hard Constraints\`
@@ -611,28 +611,27 @@ section is yours, and a re-scaffold carries it forward verbatim —
 including the \`<!-- BEGIN AUTO-EXTRACTED -->\` block, and including any
 lines you wrote outside it.
 
-It was the only user-owned content in the tree that survived
-regeneration until #655, which is a promise \`specs/bootstrap-data-flow/\`
-makes and nothing kept until #568: one run on a consumer removed 37
-constraint lines and reported \`REGENERATED: AGENTS.md\`, exit 0. Put
+It is user-owned content that survives
+regeneration: a run that did not carry it forward once removed a consumer's
+constraint lines and still reported \`REGENERATED: AGENTS.md\`, exit 0. Put
 non-inferable project rules there — the ones an agent cannot read off the
 code — and nowhere else in the file.
 
 If a run cannot carry every one of those lines forward it **refuses the
 write**, names the lines, and leaves your file untouched.
 
-### An agent brief is section-owned too (#655)
+### An agent brief is section-owned too
 
 A rule mined from THIS repository's compliance history — the output of the
-hill-climb loop — is non-inferable by construction, and until #655 it had
-nowhere in the project to live. Every brief surface was rebuilt from
+hill-climb loop — is non-inferable by construction, and it needs somewhere
+in the project to live. Every brief surface is rebuilt from
 harness-wide inputs on the next \`bunx rungate scaffold .\`:
 rungate's shared brief template resolves under the harness's own
 templates directory, so a project rule written there reaches every
 consumer; \`roles.json\`'s \`tiers.reinforcement\` carries section NAMES, not
-rule text; and the write itself was a bare \`writeFileSync\`.
+rule text; and a bare write would overwrite whatever a project added.
 
-So \`.claude/agents/*.md\` now works the way \`AGENTS.md\` does, through the
+So \`.claude/agents/*.md\` works the way \`AGENTS.md\` does, through the
 same section merge rungate applies to \`AGENTS.md\`:
 
 - Add a \`## Project Constraints\` heading to a brief and everything under
@@ -643,7 +642,7 @@ same section merge rungate applies to \`AGENTS.md\`:
   A heading plus one line is a section; a heading alone is not.
 - If a run cannot carry every one of those lines forward it **refuses the
   write**, names the lines, and leaves the brief untouched — the same
-  refusal-rather-than-silent-loss property #568 gave AGENTS.md.
+  refusal-rather-than-silent-loss property AGENTS.md has.
 - A reinforcement the hill-climb applies goes there in preference to
   \`## Efficiency Rules\`, \`## Testing Rules\` or \`## Never Do\`, so what the
   loop writes is the content a re-scaffold preserves.
@@ -652,7 +651,7 @@ The \`## Hard Constraints\` spelling is AGENTS.md's and only AGENTS.md's. A
 brief section is scoped to one role; using one heading for both would make
 a rule written in the wrong file look like it was in the right one.
 
-### The workflow files are job-owned, not file-owned (#216)
+### The workflow files are job-owned, not file-owned
 
 rungate owns the \`test\` job in \`ci.yml\` and the \`gates\` job in
 \`gates.yml\`, and regenerates exactly those. **Jobs you add are yours and are
@@ -665,12 +664,12 @@ file it cannot parse — it **refuses the write**, names the jobs at risk and
 the line delta, and leaves your file untouched. Re-run with \`--force\` only
 if you mean to discard them.
 
-### Every workflow file is reported, owned or not (#722)
+### Every workflow file is reported, owned or not
 
 The table above is a list of files this generator **writes**. That is why a
 workflow it did not write could not be added to it: the next scaffold would
 either start generating the file or the row would describe behaviour the
-code does not have, which is #208 exactly.
+code does not have, which is exactly the failure the table's third column exists to prevent.
 
 So ownership travels with the bytes instead. Each generated workflow carries
 a \`# generated-sha:\` marker on its first line — a YAML comment, invisible
@@ -732,29 +731,29 @@ rule, a ratchet, a CI step.
 
 ## Why
 
-This is the single most common defect in this codebase's own tooling. Not a
-hypothetical — a count. On 2026-10-06, five of eight issues shipped in one day
-were the same bug wearing different clothes: **a check that passed because of
-what it never looked at.**
+This is among the most common defects in the tooling that guards a codebase.
+Not a hypothetical: the same bug turns up wearing different clothes,
+**a check that passed because of what it never looked at.**
 
-- A prompt-immutability gate ran \`ls -lO\` and grepped for a BSD flag. On Linux
-  CI the command fails, nothing is appended to the violations list, and the
-  check passes unconditionally. It had never once run in CI.
-- A guard against top-level \`require()\` stripped template literals with a
-  regex. Backticks inside comments and strings paired with unrelated ones and
-  deleted 61% of the file, including the two functions the guard existed to
-  protect. Two new violations were added and the suite reported 48 pass.
-- A budget counter read \`parseInt(raw) || 0\`. One unparseable byte silently
-  meant "zero spent", disabling the cap while every message still looked normal.
-- Nine \`require()\` calls inside \`try/catch\` in an environment with no module
-  loading. Every one threw, every throw was swallowed as a warning, and the run
-  reported success with its measurement features switched off.
-- A "generator determinism" test called a one-argument function with three
-  arguments, compared two arrays that were always empty, and \`expect([])
-  .toEqual([])\` passed no matter how non-deterministic the generator was.
+- A gate that runs \`ls -lO\` and greps for a BSD flag. On Linux CI the command
+  fails, nothing is appended to the violations list, and the check passes
+  unconditionally, so it never once runs for real.
+- A guard against top-level \`require()\` that strips template literals with a
+  regex. Backticks inside comments and strings pair with unrelated ones and
+  delete most of the file, including the functions the guard exists to
+  protect, and the suite still reports every test passing.
+- A budget counter that reads \`parseInt(raw) || 0\`. One unparseable byte
+  silently means "zero spent", disabling the cap while every message still
+  looks normal.
+- \`require()\` calls inside \`try/catch\` in an environment with no module
+  loading. Every one throws, every throw is swallowed as a warning, and the run
+  reports success with its measurement features switched off.
+- A "generator determinism" test that calls a one-argument function with three
+  arguments, compares two arrays that are always empty, and so \`expect([])
+  .toEqual([])\` passes no matter how non-deterministic the generator is.
 
-Every one of those was green. Every one was green for a reason that had nothing
-to do with the code being correct.
+Every one of those is green, and green for a reason that has nothing to do
+with the code being correct.
 
 ## What makes this hard to notice
 
@@ -817,12 +816,11 @@ see, so a claim that lives anywhere else — a message, another session's
 context, a branch nobody pushed — is not a claim.
 ${filingLine}
 **Why this is a rule and not a nicety:** an issue reading "open" while the work
-is finished is indistinguishable from an issue nobody has started. That is not
-hypothetical. On 2026-10-06 one session described #70 as "unclaimed, small,
-self-contained, no overlap" and offered it to a second session, while a third
-had it finished, reviewed, security-reviewed and rebased five times on an
-unpushed branch. Whoever took it would have rebuilt completed work and
-collided with a branch they could not see.
+is finished is indistinguishable from an issue nobody has started. One session
+can call an issue "unclaimed, small, self-contained, no overlap" and offer it
+to a second session while a third has it finished, reviewed and rebased on an
+unpushed branch. Whoever took it would rebuild completed work and collide with
+a branch they could not see.
 
 ## Push finished work. Do not park it waiting for review
 
@@ -856,10 +854,10 @@ because a laundered approval always looks accurate to the session relaying it.
 
 ## Verify what a peer tells you before acting on it
 
-Peer reports are evidence, not fact. Every cross-session correction on
-2026-10-06 was found by checking the source rather than trusting the report —
-in both directions, including reports from the session coordinating the work.
-Check the claim against the repo before you build on it.
+Peer reports are evidence, not fact. A cross-session correction is found by
+checking the source rather than trusting the report — in both directions,
+including reports from the session coordinating the work. Check the claim
+against the repo before you build on it.
 `,
   });
 

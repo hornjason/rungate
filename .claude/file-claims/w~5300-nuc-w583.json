@@ -1,0 +1,22 @@
+{
+  "claims": [
+    {
+      "owner": "w/5300-nuc-w583",
+      "paths": [
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
+        "lib/generators/agents-md.ts",
+        "lib/scaffold/owned-files.ts",
+        "lib/scaffold/process-rules.ts",
+        "lib/scaffold/feature-map-step.ts",
+        "test/rule-lifecycle-spec.test.ts",
+        "test/sc-todo-credit.test.ts",
+        "test/baseline-rule-identifiers.test.ts",
+        "lib/ship-mode.ts",
+        "lib/project-state-derivation.ts",
+        "test/generators.test.ts",
+        "test/sc-binding-split.test.ts"
+      ],
+      "issue": 5300
+    }
+  ]
+}
