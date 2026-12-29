@@ -20,7 +20,10 @@
 #
 # THE CREDENTIAL. A pull request opened with the workflow's own token starts no
 # workflow, so the reviewer would never run. The measurement pull requests are
-# opened with `RELEASE_CONTROL_TOKEN`, a token the owner provisions. With it unset
+# opened with `RELEASE_CONTROL_TOKEN`, a token the owner provisions: a classic PAT with the
+# `repo` and `workflow` scopes (or a fine-grained token with Contents, Pull requests and
+# Workflows: write), because the pruned base branch deletes workflow files main carries and
+# GitHub refuses that push without the workflow scope. With it unset
 # the job publishes nothing and releases stay normal: the fast path stays dormant
 # where no credential is provisioned, and nowhere else.
 #
@@ -57,7 +60,6 @@ jobs:
       checks: write
     env:
       CANDIDATE_SHA: ${{ github.sha }}
-      PR_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.3.1
         with:
@@ -70,6 +72,8 @@ jobs:
 
       - name: Read the credential
         id: cred
+        env:
+          PR_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
         run: |
           if [ -z "$PR_TOKEN" ]; then
             echo "have=false" >> "$GITHUB_OUTPUT"
@@ -145,20 +149,21 @@ jobs:
           deadline=$((SECONDS + 2700))
           fetch() {
             gh api "repos/${GITHUB_REPOSITORY}/issues/$1/comments" --paginate --jq \
-              '[.[] | select(.user.login == "github-actions[bot]" and (.body | contains("<!-- rungate:ai-review-ledger:v1 -->")))] | first // {body: null} | {body: .body}' \
+              '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- rungate:ai-review-ledger-part:v1 ") | not) and (.body | contains("<!-- rungate:ai-review-ledger:v1 -->")))] | first // {body: null} | {body: .body}' \
               | jq -s 'map(select(.body != null)) | first // {body: null}'
           }
           for pair in "a:$PR_A" "b:$PR_B"; do
             label="${pair%%:*}"; pr="${pair#*:}"
             out="$RUNNER_TEMP/ledger-$label.json"
-            fetch "$pr" > "$out"
+            fetch "$pr" > "$out" || echo '{"body":null}' > "$out"
             until jq -e '.body != null' "$out" > /dev/null 2>&1; do
               if [ "$SECONDS" -ge "$deadline" ]; then
                 echo "::error title=ai-review-control UNMEASURED::no ai-review ledger comment on pull request #$pr within the deadline"
                 exit 1 # timeout
               fi
               sleep 30
-              fetch "$pr" > "$out"
+              # a failed poll is one more wait, not the end of it: the deadline decides
+              fetch "$pr" > "$out" || echo '{"body":null}' > "$out"
             done
             echo "ledger for pull request #$pr read"
           done

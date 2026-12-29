@@ -73,21 +73,25 @@ changes. A fast release that goes red is a failed soak: cut a new candidate.
 `.github/workflows/release-control.yml` publishes that `ai-review-control` check
 run (#5325). On every `v*-rc.*` tag push it cuts the measurement branches for
 `stale-doc-line/planted` and `stale-doc-line/clean` from a tree without the
-answer key, opens a draft pull request on each, waits up to 45 minutes for each
-`ai-review` ledger comment, then runs `capture`, `score` and `release-control`
+answer key, opens a draft pull request on each, waits up to 45 minutes in all for the
+`ai-review` ledger comment of each, then runs `capture`, `score` and `release-control`
 (`evals/ai-review-control/`) and publishes the check run on the candidate commit
 with the workflow's own token. It reads `success` only when `release-control`
 exited 0 and printed its line (planted `DETECTED`, clean `QUIET`), and `failure`
 on a miss or a false finding. A timeout, a failed cut or a job that died before
 scoring publishes no check run, and the release soaks three merges. The draft
 pull requests are closed and their branches deleted either way. Each candidate
-costs two AI Review runs on the existing review credential.
+costs two AI Review runs on the existing review credential, and the CI those
+two pull requests also trigger.
 The job opens its pull requests with the secret `RELEASE_CONTROL_TOKEN` (a pull
 request opened with the workflow's own token starts no workflow, so the reviewer
-would never run). The fast path stays dormant only where that secret is not
+would never run), a classic token with the `repo` and `workflow` scopes (or a
+fine-grained one with Contents, Pull requests and Workflows: write): the pruned
+base branch deletes workflow files main carries, which GitHub refuses to push
+without the workflow scope. The fast path stays dormant only where that secret is not
 provisioned: the job then publishes nothing and every release reads as normal.
 The reader's three requirements (the reviewer proof read from the review run's
-own `head_sha` and workflow ref, the `app.slug` pin to `github-actions`, and the
+own `head_sha`, the `app.slug` pin to `github-actions`, and the
 refusal of a credential-less `success`) landed in #5265.
 
 **The candidate's PR merges with a merge commit, not a squash.** The guard

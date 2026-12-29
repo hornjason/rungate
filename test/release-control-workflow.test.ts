@@ -92,6 +92,8 @@ export function shapeProblems(yml: string): string[] {
 
   // 4. the credential gate: every measurement step reads it, none runs without
   for (const i of [cut, wait, score]) {
+    // Never always(): a wait that timed out must leave no score step, so no check run.
+    if (String(steps[i].if ?? "").includes("always()")) problems.push(`step ${steps[i].id} runs after a failure (always())`);
     if (!String(steps[i].if ?? "").includes("steps.cred.outputs.have == 'true'")) {
       problems.push(`step ${steps[i].id} runs without the credential gate`);
     }
@@ -204,6 +206,11 @@ describe("release-control.yml (#5325)", () => {
         "the trigger widens to every tag",
         (s) => s.replace(/- "v\*-rc\.\*"/, '- "v*"'),
         /v\*-rc\.\* alone/,
+      ],
+      [
+        "the scoring step runs after a failed wait",
+        (s) => s.replace("id: score\n        if: steps.cred.outputs.have == 'true'", "id: score\n        if: always() && steps.cred.outputs.have == 'true'"),
+        /score runs after a failure/,
       ],
       [
         "cleanup stops running after a failure",
