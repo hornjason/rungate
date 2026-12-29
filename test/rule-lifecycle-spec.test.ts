@@ -250,10 +250,13 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // SC-1932 joins them (#5301): no mined rule file outside the baseline lacks a scoped `paths:` list,
     // driven by `test/mined-rules-scoped.test.ts`.
     //
+    // SC-1938 joins them (#5303): a scaffold run with stdin closed writes a populated rule set whose launch
+    // surface is only the named always-on rules, driven by `test/scaffold-zero-interaction-rules.test.ts`.
+    //
     // SC-2861 joins them (#5317): the harness spec routing rule loads only on
     // `specs/**`, driven by `test/gen-agents-md.test.ts`.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1931, 1932, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1945, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
+      1930, 1931, 1932, 1933, 1934, 1935, 1936, 1937, 1938, 1939, 1940, 1941, 1942, 1943, 1944, 1945, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
     ]);
   });
 
@@ -283,7 +286,8 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // deleted rather than left here: since #810 a todo declaration OUTRANKS a
   // comment citing the same criterion, so leaving them would keep five ids
   // reading as unimplemented while their tests ran green.
-  test.todo("SC-1938: a zero-interaction scaffold run produces a populated, scoped rule set");
+  // SC-1938 is implemented and covered in `test/scaffold-zero-interaction-rules.test.ts`
+  // (#5303). Its todo is deleted for the same reason (#810).
   // SC-1939 is implemented and covered in
   // `test/failure-intake-promotion.test.ts` (#544/#545). Its todo is deleted
   // rather than left beside the real cases: since #810 a todo declaration
