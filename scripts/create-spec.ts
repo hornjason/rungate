@@ -51,8 +51,7 @@ const title = positionalArgs[0];
 const governs = positionalArgs[1] || "TODO — describe what this spec governs";
 const slug = title.toUpperCase().replace(/[^A-Z0-9]+/g, "-").replace(/(^-|-$)/g, "");
 const filename = `${slug}-SPEC.md`;
-// #5368: the working directory, not the package directory: the scope step below hands this root to scaffold code, and a root derived from this module's own directory is a path the package-closure reader cannot prove. bin/rungate.ts already passes the cwd as --project-root.
-const root = projectRoot ?? process.cwd();
+const root = projectRoot ?? join(import.meta.dir, "..");
 const specsDir = join(root, "specs");
 const filePath = join(specsDir, filename);
 
