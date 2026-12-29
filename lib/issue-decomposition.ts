@@ -287,8 +287,7 @@ function tableBody(lines: string[], start: number): { at: number; line: string }
   return out;
 }
 
-/** `refuseSpecOnly` (#5343): only `plan-issues --decompose` sets it. Every other reader (the merge gate, plan-deps, board-snapshot) keeps reading a spec-only row, as accepted ADR-050 and ADR-051 carry them. */
-export function parseDecompositionPlan(content: string, opts: { refuseSpecOnly?: boolean } = {}): DecompositionReading {
+export function parseDecompositionPlan(content: string): DecompositionReading {
   const lines = content.split("\n");
   // #3813 round 12: a header inside a fenced block is quoted text, the reading
   // `unreadablePlanHeader` takes — one fence reader, so the two agree on which
@@ -373,16 +372,6 @@ export function parseDecompositionPlan(content: string, opts: { refuseSpecOnly?:
     }
     if (files.length > MAX_FILES) {
       reject(`names ${files.length} files and the limit is ${MAX_FILES} — AGENTS.md rule 3`);
-      continue;
-    }
-    // #5343: a row whose every file is a spec reaches a worker with nothing it
-    // edits by hand named. The criterion's own spec row is written by
-    // sync-sc-status, so a spec-only cell names no work.
-    if (opts.refuseSpecOnly && files.every(f => f.replaceAll("\\", "/").replace(/^(\.\/)+/, "").toLowerCase().startsWith("specs/"))) {
-      reject(
-        "names only spec files; name the code and test files the work changes " +
-          "(the spec row is written by sync-sc-status)",
-      );
       continue;
     }
     // THIRD normalisation site, and it was doing none. The fix for "two
@@ -1575,4 +1564,20 @@ export function unreadablePlanHeader(text: string): string | null {
     if (section !== null && isTable) return line.trim();
   }
   return null;
+}
+
+/**
+ * #5343: a row whose every file is a spec reaches a worker with nothing it
+ * edits by hand named; the criterion's own spec row is written by
+ * sync-sc-status. NOT checked by `parseDecompositionPlan`: accepted ADR-050
+ * and ADR-051 carry such rows, and the merge gate, plan-deps and
+ * board-snapshot must keep reading them. `plan-issues --decompose` applies it
+ * to the rows it is about to FILE.
+ */
+export const SPEC_ONLY_REASON =
+  "names only spec files; name the code and test files the work changes " +
+  "(the spec row is written by sync-sc-status)";
+
+export function namesOnlySpecFiles(files: readonly string[]): boolean {
+  return files.length > 0 && files.every(f => f.replaceAll("\\", "/").replace(/^(\.\/)+/, "").toLowerCase().startsWith("specs/"));
 }

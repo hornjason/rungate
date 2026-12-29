@@ -25,6 +25,7 @@ import {
   ADR_STATUSES,
   MAX_FILES,
   MIN_OUTCOME,
+  namesOnlySpecFiles,
   type AdrStatusName,
   type DecompositionRow,
   type LiveTracker,
@@ -117,7 +118,7 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
    * reading AND that nothing survived to be created — an UNMEASURED reading
    * whose rows still got used would be the whole point missed.
    */
-  const refuse: { why: string; row: string; reason: RegExp; specOnly?: boolean }[] = [
+  const refuse: { why: string; row: string; reason: RegExp }[] = [
     {
       why: "no criterion id in the first cell",
       row: "| something | an outcome long enough to pass | lib/a.ts | — | — |",
@@ -144,26 +145,6 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
       reason: new RegExp(`names ${MAX_FILES + 1} files`),
     },
     {
-      // #5343: a spec-only row reaches a worker with nothing it will edit by
-      // hand named; the spec's own row is written by sync-sc-status.
-      why: "names only spec files — the worker would find the code files one at a time",
-      row: "| CRC-C2 | an outcome long enough to pass | specs/FOO-SPEC.md | — | — |",
-      specOnly: true,
-      reason: /names only spec files; name the code and test files the work changes \(the spec row is written by sync-sc-status\)/,
-    },
-    {
-      why: "names several spec files and nothing else",
-      row: "| CRC-C2 | an outcome long enough to pass | specs/A-SPEC.md, `./specs/B-SPEC.md` | — | — |",
-      specOnly: true,
-      reason: /names only spec files/,
-    },
-    {
-      why: "a spec path spelled with a capital and backslashes is still a spec file",
-      row: "| CRC-C2 | an outcome long enough to pass | .\\Specs\\A-SPEC.md | — | — |",
-      specOnly: true,
-      reason: /names only spec files/,
-    },
-    {
       why: "too few cells to be a row at all",
       row: "| CRC-C2 | an outcome long enough to pass |",
       reason: /only 2 cells, need 5/,
@@ -187,7 +168,7 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
 
   for (const r of refuse) {
     test(`REFUSED: ${r.why}`, () => {
-      const reading = parseDecompositionPlan(plan(r.row), { refuseSpecOnly: r.specOnly === true });
+      const reading = parseDecompositionPlan(plan(r.row));
       expect(reading.reading, `this plan was readable: ${r.why}`).toBe("UNMEASURED");
       expect(reading.rejected.map(x => x.why).join(" | ")).toMatch(r.reason);
       expect(reading.rows, "a refused row still produced an issue to create").toEqual([]);
@@ -896,6 +877,43 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
   const planRow = (criterion: string, outcome: string) =>
     `| ${criterion} | ${outcome} | lib/spec-deps.ts | Phase 3 | — |`;
 
+  // #5343: --decompose refuses a row it is about to FILE that names only spec
+  // files, and leaves a row whose issue already exists alone (accepted ADR-050
+  // and ADR-051 carry such rows).
+  const specOnlyRow = (criterion: string, outcome: string) =>
+    `| ${criterion} | ${outcome} | specs/FIXTURE-SPEC.md | Phase 3 | — |`;
+
+  test("#5343: a spec-only row that would be filed is refused and nothing is created", async () => {
+    const { api, created } = recorder({ milestones: ["Phase 3"] });
+    const code = await runInProject(
+      [planRow("CRC-C2", "first outcome"), specOnlyRow("CRC-C3", "second outcome")],
+      api,
+      { project: "fixture", board: { queueLabel: "engine" } },
+      ["--write"],
+    );
+    expect(code).not.toBe(0);
+    expect(created, "the code row was filed beside a refused spec-only row").toEqual([]);
+  });
+
+  test("#5343: a spec-only row whose issue already exists is not refused", async () => {
+    const { api, created } = recorder({ milestones: ["Phase 3"], open: [["second outcome", 77]] });
+    const code = await runInProject(
+      [specOnlyRow("CRC-C3", "second outcome")],
+      api,
+      { project: "fixture", board: { queueLabel: "engine" } },
+      ["--write"],
+    );
+    expect(code).toBe(0);
+    expect(created).toEqual([]);
+  });
+
+  test("#5343: namesOnlySpecFiles reads case, backslashes and ./ , and a mixed row is not spec-only", () => {
+    expect(namesOnlySpecFiles(["specs/A.md", "./specs/B.md", ".\\Specs\\C.md"])).toBe(true);
+    expect(namesOnlySpecFiles(["specs/A.md", "lib/a.ts"])).toBe(false);
+    expect(namesOnlySpecFiles(["lib/specs/a.ts"])).toBe(false);
+    expect(namesOnlySpecFiles([])).toBe(false);
+  });
+
   test("#1727: the configured queue label reaches every created issue", async () => {
     const { api, created } = recorder({ milestones: ["Phase 3"] });
     const code = await runInProject(
@@ -1322,10 +1340,6 @@ const PREDICTED_RED = [
   "REFUSED: an outcome containing a comma — nothing could ever reference it",
   "REFUSED: names no file — AGENTS.md rule 2 says it is not ready",
   "REFUSED: names more than 9 files — AGENTS.md rule 3",
-  // #5343: the spec-only refusal, one site and two cases.
-  "REFUSED: names only spec files — the worker would find the code files one at a time",
-  "REFUSED: names several spec files and nothing else",
-  "REFUSED: a spec path spelled with a capital and backslashes is still a spec file",
   "REFUSED: too few cells to be a row at all",
   "REFUSED: TOO MANY cells — an unescaped `|` leaked into a cell",
   "SIX values and no trailing pipe is REFUSED, not quietly trimmed to five",

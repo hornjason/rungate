@@ -49,6 +49,8 @@ import {
   hasDecompositionTable,
   adrPlacement,
   parseDecompositionPlan,
+  namesOnlySpecFiles,
+  SPEC_ONLY_REASON,
   planDecomposition,
   readPlannedIssue,
   filesSectionItems,
@@ -851,7 +853,7 @@ async function decompose(
     else console.log(line);
     return 0;
   }
-  const reading = parseDecompositionPlan(planText, { refuseSpecOnly: true });
+  const reading = parseDecompositionPlan(planText);
   if (reading.reading === "UNMEASURED") {
     return refuse(
       `UNMEASURED — the decomposition plan could not be read:`,
@@ -943,6 +945,18 @@ async function decompose(
   const planned = planDecomposition(reading.rows, live, planLabel, CRITERIA_HEADING);
   if (planned.reading === "UNMEASURED") {
     return refuse(`UNMEASURED — the plan does not fit the tracker:`, planned.unmeasuredReasons, [], parse);
+  }
+
+  // #5343: only a row about to be FILED is refused for naming spec files alone;
+  // a row whose issue exists (accepted ADR-050/051 carry such rows) is left be.
+  const specOnly = planned.actions.filter(a => a.kind === "create" && namesOnlySpecFiles(a.row.files));
+  if (specOnly.length > 0) {
+    return refuse(
+      `UNMEASURED — a row to file names only spec files, so nothing was created:`,
+      specOnly.map(a => `${a.row.outcome} (line ${a.row.line}): ${SPEC_ONLY_REASON}`),
+      [],
+      parse,
+    );
   }
 
   /** Outcome → number, grown as issues are created, so pass two can resolve. */
