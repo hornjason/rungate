@@ -563,8 +563,9 @@ each command's summary and arguments; AGENTS.md names every command.
   });
 
   // #2049, ADR-014 decision 4: the four-step process, from the one source
-  // this repository's own rule 9 is checked against. Scoped only here, where
-  // AGENTS.md already carries rule 9 at launch — `lib/scaffold/process-rules.ts`.
+  // this repository's own rule 9 is checked against. Scoped here, where
+  // AGENTS.md already carries rule 9 at launch, and for a consumer that chose
+  // `instructionSurface.alignmentProcessPaths` (#5331) — `lib/scaffold/process-rules.ts`.
   rules.push({
     filename: ALIGNMENT_PROCESS_RULE_FILE,
     content: alignmentProcessRule({
