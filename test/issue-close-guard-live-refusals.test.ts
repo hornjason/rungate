@@ -65,6 +65,7 @@ const LIST_B: [string, string][] = [
   ["path-variable assignment beside a spliced verb", `R=/x/relay.sh; V=${C}; echo hi >> o.out; ${G} issue $V 5`],
   ["shell body runs a script the line just wrote", `printf '${G} issue %s 5 --repo o/r' ${C} > run.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
   ["shell body runs the script the line wrote, spelled in another case (case-insensitive disk)", `${SP} > R.sh; nohup bash -c 'bash r.sh' > b.out 2>&1 & echo started`],
+  ["a printed file run under another case of its name (case-insensitive disk)", `${SP} > R.txt; bash r.txt`],
   ["shell body runs a script, the output file is run after", `nohup bash -c 'bash ./run.sh; echo EXIT' > b.out 2>&1 & echo started; bash b.out`],
   ["shell body writes the script it runs", `nohup bash -c 'echo "${G} issue ${C} 5" > r.sh; bash r.sh; echo EXIT' > b.out 2>&1 & echo started`],
   ["shell body runs a script with an expansion operand", `nohup bash -c 'bash $S --only a; echo EXIT' > b.out 2>&1 & echo started`],
@@ -116,7 +117,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(18);
-    expect(LIST_B.length).toBe(65);
+    expect(LIST_B.length).toBe(66);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
