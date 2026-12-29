@@ -3840,7 +3840,7 @@ function positionKnownProgram(val: string): boolean {
 }
 
 /** #5313: state one line's stages share: variables assigned a literal, every name already on the line, and whether a print or heredoc writes a file. */
-const positionState = { assigned: new Map<string, { val: string; quoted: boolean }>(), seen: new Set<string>(), printWrites: false, sqSub: false };
+const positionState = { assigned: new Map<string, { val: string; quoted: boolean }>(), seen: new Set<string>(), printWrites: false, sqSub: false, subDepth: 0 };
 
 /** #5313: a shell given a script file (not `-c`, not stdin): the file is a literal not named earlier on the line, or a variable assigned a literal path. */
 function shellOperandIsPlain(rest: PositionWord[]): boolean {
@@ -3894,7 +3894,7 @@ function stageIsInert(stage: PositionStage, from: number, defs: Set<string>, dep
   if (POSITION_SHELLS.has(name)) {
     if (stage.piped || stage.fed || stage.heredoc !== null) return false;
     const c = rest.findIndex(x => /^-[A-Za-z]*c[A-Za-z]*$/.test(x.val) && !x.exp);
-    if (c < 0) return depth === 0 && shellOperandIsPlain(rest);
+    if (c < 0) return positionState.subDepth === 0 && shellOperandIsPlain(rest);
     const body = rest[c + 1];
     if (!body || body.exp) return false;
     return commandLineIsInert(body.val, defs, depth + 1);
@@ -3957,7 +3957,7 @@ function commandLineIsInert(text: string, defs: Set<string>, depth: number): boo
     if (stage.heredoc !== null && /[;&|(]\s*(?:sh|bash|zsh|dash|ksh|eval|source)\b/.test(stage.heredoc)) return false;
     // Two expansions then a number is the shape of `$gh $verb 5`.
     for (let k = 0; k + 2 < stage.words.length; k++) if (stage.words[k].exp && stage.words[k + 1].exp && /^\d+$/.test(stage.words[k + 2].val) && !stage.words[k + 2].exp) return false;
-    for (const word of stage.words) for (const sub of word.subs) if (!commandLineIsInert(sub, defs, depth + 1)) return false;
+    for (const word of stage.words) for (const sub of word.subs) { positionState.subDepth++; const ok = commandLineIsInert(sub, defs, depth + 1); positionState.subDepth--; if (!ok) return false; }
     const headAt = positionHead(stage);
     // A shell word in a string that also holds an expansion, or after a separator beside one, is text a shell may be handed.
     for (const x of stage.words) {
@@ -4003,7 +4003,7 @@ export function cannotSpellClose(command: string): boolean {
   const defs = new Set([...command.matchAll(/(?:^|[;&|{(\n]\s*)(?:function\s+)?([A-Za-z_][\w.:-]*)\s*\(\s*\)/g)].map(m => m[1]));
   for (const m of command.matchAll(/(?:^|[;&|{(\n]\s*)function\s+([A-Za-z_][\w.:-]*)/g)) defs.add(m[1]);
   if (defs.size && /\$[@*1-9]|\$\{[@*1-9]/.test(command)) return false;
-  positionState.assigned.clear(); positionState.seen.clear(); positionState.printWrites = false; positionState.sqSub = false;
+  positionState.assigned.clear(); positionState.seen.clear(); positionState.printWrites = false; positionState.sqSub = false; positionState.subDepth = 0;
   return commandLineIsInert(command, defs, 0) && !positionState.sqSub;
 }
 
