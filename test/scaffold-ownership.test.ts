@@ -590,11 +590,21 @@ describe("#208 AC-2: measured on this repo", () => {
     expect(existsSync(conformity), "the fixture does not have the file under test").toBe(true);
     writeFileSync(conformity, "// drifted\n");
 
-    const out = execSync(`bun "${join(clone, "scripts", "scaffold-project.ts")}" "${clone}" --fix`, {
-      encoding: "utf-8",
-      stdio: "pipe",
-      timeout: 120_000,
-    });
+    // stdio is piped, so a non-zero exit used to print only "Command failed".
+    // Say what the scaffold itself said (#5307: a CI-only red had no reading).
+    let out: string;
+    try {
+      out = execSync(`bun "${join(clone, "scripts", "scaffold-project.ts")}" "${clone}" --fix`, {
+        encoding: "utf-8",
+        stdio: "pipe",
+        timeout: 120_000,
+      });
+    } catch (e) {
+      const err = e as { status?: number; stdout?: string; stderr?: string };
+      throw new Error(
+        `scaffold-project.ts exited ${err.status}\nSTDERR:\n${String(err.stderr).slice(-3000)}\nSTDOUT:\n${String(err.stdout).slice(-3000)}`,
+      );
+    }
 
     expect(out, "the conformity test was skipped again")
       .not.toMatch(/SKIP: test\/scaffold-conformity\.test\.ts/);
