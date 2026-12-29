@@ -808,7 +808,9 @@ const UNCLAIMED_RATCHET = 150;
 // zero mined rules, which no registered pattern expresses; test/scaffold-zero-mined-rules.test.ts names it.
 // 275 -> 276 (#5301): SC-1932 ticked by `sync-sc-status --only SC-1932` — a scan of every mined rule file for a scoped `paths:` list,
 // which no registered pattern expresses; test/mined-rules-scoped.test.ts names it.
-const CLAIMED_UNBINDABLE = 276;
+// 276 -> 277 (#5303): SC-1938 ticked by `sync-sc-status --only SC-1938` — a scaffold run with stdin closed whose written rule set is read off disk,
+// which no registered pattern expresses; test/scaffold-zero-interaction-rules.test.ts names it.
+const CLAIMED_UNBINDABLE = 277;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -212,8 +212,8 @@ describe("SC-2022: no criterion across specs/ is rewritten to a file it only men
     expect(result.specs.length, "the audit processed no spec files").toBeGreaterThan(10);
     expect(result.totalUnmatched, "the audit classified no unmatched criteria").toBeGreaterThan(10);
     // The population is the open criteria still marked unmatched, so every honest tick of one
-    // shrinks it. The floor is the two criteria named below, which the next lines already require.
-    expect(rewrites.length, "the fix run reached no criterion at all").toBeGreaterThanOrEqual(2);
+    // shrinks it. The floor is one: the run still reaches the criteria named below while they are open, and each tick (#5304, #5305, #5303) shrinks it.
+    expect(rewrites.length, "the fix run reached no criterion at all").toBeGreaterThanOrEqual(1);
 
     // The two the last resort rewrote are still REACHED and declined — so
     // the zero below is about criteria the run looked at.
