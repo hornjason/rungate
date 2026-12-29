@@ -140,6 +140,15 @@ describe("SC-2856: upgrade --check reads the pin against its channel", () => {
     expect(behind.lines.some(l => l.startsWith("CURRENT"))).toBe(false);
   });
 
+  test("SC-2856: the X.Y.0 range (`^X.Y.0-0`) is a range, not a pin to its -0 prerelease: bun.lock is read", async () => {
+    const range = harnessDevDepRange("0.9.0");
+    expect(range).toBe("^0.9.0-0");
+    expect(readPin(consumer(range))).toBeNull();
+    const current = await check(consumer(range, undefined, lockWith("0.8.54")), PACKUMENT);
+    expect(current.lines.filter(l => /^(CURRENT|BEHIND|UNMEASURED)/.test(l))).toEqual(["CURRENT — rungate pin 0.8.54, latest 0.8.54"]);
+    expect(current.lines.some(l => l.includes("bun.lock"))).toBe(true);
+  });
+
   test("SC-2856: a range with no bun.lock, an unreadable one, or one with no rungate entry is UNMEASURED naming bun.lock, never CURRENT", async () => {
     const range = harnessDevDepRange("0.8.54");
     const cases = [

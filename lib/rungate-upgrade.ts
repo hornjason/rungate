@@ -332,6 +332,8 @@ export function readPin(root: string): string | null {
   }
   const raw = readPinSpec(pkg);
   if (raw === null) return null;
+  // `^X.Y.0-0` is the range `harnessDevDepRange` writes (it admits every X.Y release), never a pin to the `-0` prerelease: the lock reads it.
+  if (/^[\^~]\d+\.\d+\.\d+-0$/.test(raw)) return null;
   const bare = raw.replace(/^[\^~]/, "");
   return EXACT_VERSION.test(bare) ? bare : null;
 }
