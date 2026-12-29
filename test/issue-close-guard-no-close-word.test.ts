@@ -121,6 +121,8 @@ describe("#5364: a close target in a nested $( ) is still refused", () => {
 describe("#5364: a nested $( ) the new reading does not cover stays refused, close word or not", () => {
   test.each([
     ["an echo fallback that prints an expansion", 'a="$(git diff $(git merge-base x y || echo -e $V))"'],
+    ["an echo fallback that redirects to a file", 'a="$(git diff $(git merge-base x y || echo x >~/.bashrc))"'],
+    ["a lone echo substitution", 'n=$(gh api repos/o/r/issues/$(echo 5))'],
     ["a -C whose dir is an option", "a=$(git diff $(git -C --exec-path=/t merge-base x y))"],
     ["a -C whose dir is -c", "a=$(git diff $(git -C -c merge-base x y))"],
     ["a -C whose dir is a quoted expansion", 'a=$(git diff $(git -C "$R" merge-base x y))'],

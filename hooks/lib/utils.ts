@@ -2958,10 +2958,10 @@ function printsOnlyARevision(body: string): boolean {
   const plainVar = { test: (t: string) => { const m = /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/.exec(t); return !!m && /^[\^~\w.:\/@-]*$/.test(t.slice(m[0].length)); } };
   // A literal ref: one starting with `-` is an option (`rev-parse --flags` prints options back); an expansion or backtick is unread unless it is a plain `$NAME` word.
   const ref = (w: ShellWord) => !w.quoted && (!w.meta || plainVar.test(w.text)) && !/^-|`/.test(w.text) && (!/\$/.test(w.text) || plainVar.test(w.text)) && !/\$\(|\$\{[^}]*[^\w}]/.test(w.text);
-  return commands.every(words => {
+  return commands.some(words => words[0]?.text === "git") && commands.every(words => {
     const [head, ...rest] = words;
     if (!head || head.quoted || head.meta) return false;
-    if (head.text === "echo") return rest.length > 0 && rest.every(w => !w.meta && !/^-|[$`]/.test(w.text));
+    if (head.text === "echo") return rest.length > 0 && rest.every(w => !w.meta && !/^-|[$`<>]/.test(w.text));
     if (head.text !== "git") return false;
     let s = 0;
     while (rest[s] && !rest[s].quoted && rest[s].text === "-C" && rest[s + 1] && ref(rest[s + 1])) s += 2;
