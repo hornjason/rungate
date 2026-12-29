@@ -23,7 +23,6 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import * as real from "../evals/ai-review-control/release-control";
-import { REVIEW_CONTROL_SUBJECTS_DIR, loadReviewControlSubjects } from "../evals/ai-review-control/control";
 
 const MODULE_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "release-control.ts");
 const RUN_PATH = join(import.meta.dir, "..", "evals", "ai-review-control", "run.ts");
@@ -33,7 +32,7 @@ type Verdict = ReturnType<typeof real.releaseControlVerdict>;
 type Module = Pick<typeof real, "releaseControlVerdict" | "RELEASE_CONTROL_REFUSED">;
 
 /** The planted case's file, read from the subject rather than spelled here: a measurement base refuses a test file that names it. */
-const PLANTED_FILE = loadReviewControlSubjects(REVIEW_CONTROL_SUBJECTS_DIR).find(s => s.id === "stale-doc-line/planted")!.file;
+const PLANTED_FILE: string = JSON.parse(readFileSync(join(import.meta.dir, "..", "evals", "ai-review-control", "subjects", "stale-doc-line", "subject.json"), "utf-8")).reviewPath;
 
 const reading = (outcome: string) => ({ outcome, passed: outcome === "DETECTED" || outcome === "QUIET" });
 
