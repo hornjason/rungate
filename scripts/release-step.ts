@@ -531,7 +531,6 @@ export function step9(c: Ctx): void {
   must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"], wt, true);
 }
 
-/** Everything that can be refused is refused here, before any git or gh call. */
 /** The branch and root of the linked worktree `cwd` sits in, read from the files git keeps (no git call); null for the shared checkout, a main branch, a detached HEAD or no repository. */
 function linkedWorktree(cwd: string): { branch: string; root: string } | null {
   try {
@@ -541,7 +540,7 @@ function linkedWorktree(cwd: string): { branch: string; root: string } | null {
       if (existsSync(dotGit)) {
         if (!statSync(dotGit).isFile()) return null;
         const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf-8"))?.[1]?.trim();
-        if (!gitdir) return null;
+        if (!gitdir || !/[\\/]worktrees[\\/]/.test(gitdir)) return null; // a submodule's .git file points under modules/
         const head = /^ref: refs\/heads\/(.+)$/m.exec(readFileSync(join(resolve(dir, gitdir), "HEAD"), "utf-8"))?.[1]?.trim();
         return head && head !== "main" ? { branch: head, root: dir } : null;
       }
@@ -557,10 +556,12 @@ function linkedWorktree(cwd: string): { branch: string; root: string } | null {
 /** One refusal for every unset variable, with the line that sets them: a fresh shell per command drops both after step 1b. */
 function unsetRefusal(unset: string[], cwd: string): string {
   const here = linkedWorktree(cwd);
-  const line = `BRANCH=${here?.branch ?? "<name>"}; WT=${here?.root ?? "<absolute worktree path>"}; export BRANCH WT`;
+  const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+  const line = `BRANCH=${here ? quote(here.branch) : "<name>"}; WT=${here ? quote(here.root) : "<absolute worktree path>"}; export BRANCH WT`;
   return `${unset.map((n) => `${n} is unset`).join(" and ")}: set ${unset.length > 1 ? "them" : "it"} as step 1b says. A fresh shell per command drops both, so set both at the top of every step: ${line}`;
 }
 
+/** Everything that can be refused is refused here, before any git or gh call. */
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
   if (!STEPS.includes(step as Step)) throw new Refused(`usage: release-step.ts 2|4|4b|5|6|8|9 --version X.Y.Z --issue N [--review FILE] [--pr N] [--resume COMMIT] (got ${JSON.stringify(step ?? "")})`);

@@ -191,8 +191,7 @@ describe("an unset BRANCH or WT is refused once, naming every unset one and the 
     const r = run(f, args, { BRANCH: "", WT: "" });
     expect(r.code).toBe(1);
     expect(r.err).toContain("UNMEASURED:");
-    expect(r.err).toContain("BRANCH");
-    expect(r.err).toContain("WT");
+    expect(r.err).toContain("BRANCH is unset and WT is unset");
     expect(r.err).toContain(LINE);
     expect(r.err).toContain("fresh shell");
     expect(f.lines()).toEqual([]);
