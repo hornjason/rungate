@@ -7214,10 +7214,10 @@ const clip = (s: string, n = 120) => (s.length > n ? `${s.slice(0, n - 1)}…` :
  * What scaffold prints when the project has no mined rule at all (SC-1945): no
  * candidate in its docs and no rule in `## Hard Constraints`. The `DOC-RULES`
  * count line says "0 candidate rules" and reads as "nothing to add"; this line
- * says the rule set holds the harness baseline only.
+ * says no rule was mined from what was read (the scanned docs and AGENTS.md ## Hard Constraints; `.claude/rules/` is not read).
  */
 export const ZERO_MINED_RULES_LINE =
-  "RULE-SET: ZERO MINED RULES — the rules in force are the harness baseline only, not a complete rule set for this project. " +
+  "RULE-SET: ZERO MINED RULES — no rule was mined from the scanned docs or from AGENTS.md ## Hard Constraints, so this is not a complete rule set for this project. " +
   "Run `rungate extract-constraints .` to review candidates once the project's docs state some.";
 
 /**

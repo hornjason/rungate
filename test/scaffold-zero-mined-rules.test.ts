@@ -6,7 +6,7 @@
  *
  * `reportDocRules` printed `0 candidate rules ... 0 more already in ## Hard
  * Constraints` for such a tree: accurate, and easy to read as "nothing to add".
- * It now also says, in its own line, that the rule set is the baseline only.
+ * It now also says, in its own line, that no rule was mined from what was read.
  */
 import { describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
@@ -43,12 +43,12 @@ async function report(docs: Record<string, string>): Promise<string[]> {
 }
 
 describe("SC-1945: zero mined rules is reported as such", () => {
-  test("SC-1945: a tree whose docs state no rule says ZERO MINED RULES and that the set is baseline only", async () => {
+  test("SC-1945: a tree whose docs state no rule says ZERO MINED RULES and that no rule was mined from what was read", async () => {
     const actions = await report({ "docs/guide.md": "# Guide\n\nSome prose, no rules at all.\n" });
     const line = actions.find(a => a.startsWith("RULE-SET:"));
     expect(line).toBeDefined();
     expect(line).toContain("ZERO MINED RULES");
-    expect(line).toContain("baseline only");
+    expect(line).toContain("no rule was mined from the scanned docs or from AGENTS.md ## Hard Constraints");
     expect(line).toContain("not a complete rule set");
     expect(line).toBe(ZERO_MINED_RULES_LINE);
   });
