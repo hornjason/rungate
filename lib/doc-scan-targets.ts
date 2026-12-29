@@ -141,6 +141,16 @@ export interface DocScanPlan {
    */
   unreadDirs?: string[];
   /**
+   * True only when the scan read everything it was pointed at: no directory
+   * below `MAX_SCAN_DEPTH` was cut, none could not be listed, no path was
+   * refused or capped, and no routed directory was missing from disk.
+   *
+   * The one flag a report reads before it says "no rule" (SC-1945). A count
+   * over an incomplete plan is partial, and zero is indistinguishable from
+   * "did not look".
+   */
+  complete: boolean;
+  /**
    * How many directories the walk entered.
    *
    * On the plan so that the file cap stopping the WALK is checkable rather
@@ -250,8 +260,12 @@ interface WalkState {
   seen: Set<string>;
   files: string[];
   refused: string[];
+  /** Entries of `refused` that are in `refused` only because SCAN_EXCLUDE_DIRS names them: left unread on purpose, so they do not make the plan incomplete. */
+  excludedCount: number;
   unreadDirs: string[];
   truncatedFiles: number;
+  /** Directories not entered because they sit below `MAX_SCAN_DEPTH`. */
+  depthCut: number;
   walked: number;
 }
 
@@ -274,7 +288,8 @@ function anchored(projectPath: string, rootReal: string, real: string): string {
 }
 
 function walkMarkdown(dir: string, depth: number, st: WalkState): void {
-  if (depth > MAX_SCAN_DEPTH) return;
+  // Not silent: a directory left unentered is a doc that was never read.
+  if (depth > MAX_SCAN_DEPTH) { st.depthCut++; return; }
   // The cap stops the WALK. Stopping only the push bounds `files` while the
   // traversal and `st.seen` keep growing, which caps the output and not the
   // work.
@@ -294,6 +309,9 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
     try {
       isDir = statSync(path).isDirectory();
     } catch {
+      // A markdown entry that cannot be stat'd (a dangling symlink, a race)
+      // is a doc that was never read: refuse it so `complete` goes false.
+      if (isMarkdown) st.refused.push(path);
       continue;
     }
     if (!isDir && !isMarkdown) continue;
@@ -305,6 +323,7 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
       continue;
     }
     if (excludedByPath(st.rootReal, real)) {
+      st.excludedCount++;
       st.refused.push(real);
       continue;
     }
@@ -378,8 +397,10 @@ export function planDocScan(projectPath: string): DocScanPlan {
     seen: new Set<string>(),
     files: [],
     refused: [],
+    excludedCount: 0,
     unreadDirs: [],
     truncatedFiles: 0,
+    depthCut: 0,
     walked: 0,
   };
 
@@ -394,6 +415,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
     const abs = join(projectPath, dir);
     const declaredReal = containedReal(st.rootReal, abs);
     if (declaredReal !== null && excludedByPath(st.rootReal, declaredReal)) {
+      st.excludedCount++;
       st.refused.push(abs);
       continue;
     }
@@ -458,16 +480,28 @@ export function planDocScan(projectPath: string): DocScanPlan {
     reason += ` — bounded at ${MAX_SCAN_FILES} files, ${st.truncatedFiles} not read`;
   }
 
+  if (st.depthCut > 0) {
+    reason += ` — ${st.depthCut} director${st.depthCut === 1 ? "y" : "ies"} deeper than ${MAX_SCAN_DEPTH} levels not read`;
+  }
+
   const config = planConfigSources(projectPath);
   st.refused.push(...config.refused);
 
   st.files.sort();
   st.refused.sort();
+  const complete =
+    truncated === 0 &&
+    st.depthCut === 0 &&
+    st.truncatedFiles === 0 &&
+    st.unreadDirs.length === 0 &&
+    st.refused.length === st.excludedCount &&
+    unmeasured.length === 0;
   return {
     source, reason, roots, unmeasured,
     files: st.files, configSources: config.files, configLabels: config.labels,
     refused: st.refused, walked: st.walked,
     unreadDirs: st.unreadDirs.sort(),
+    complete,
   };
 }
 
