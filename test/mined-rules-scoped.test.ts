@@ -17,30 +17,36 @@ import { join } from "path";
 
 import { generateScopedRules } from "../lib/generators/agents-md";
 import { scanProject } from "../lib/scanner";
+import { expandBraces, isPathScoped, rulePaths } from "../scripts/check-instruction-surface";
 
 const ROOT = join(import.meta.dir, "..");
 
-/** A glob that excludes nothing: it is the baseline's launch load under a `paths:` costume. */
-const MATCH_ALL = new Set(["*", "**", "**/*", "./**", "./**/*", "*/**", "**/**"]);
+/**
+ * A glob that excludes nothing: it is the baseline's launch load under a `paths:` costume.
+ * Read after a trailing YAML comment is dropped, brace groups are expanded and a leading
+ * `./` or `/` is removed, so `**`, `/**`, `./**\/*`, `{**,*}` and `"**"  # all` all read alike:
+ * every segment is only stars.
+ */
+function matchesEverything(glob: string): boolean {
+  const bare = glob.replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "").trim();
+  return expandBraces(bare).some(g => {
+    const segs = g.replace(/^\.?\//, "").split("/").filter(Boolean);
+    return segs.length > 0 && segs.every(s => /^\*+$/.test(s));
+  });
+}
 
-/** The `paths:` entries of a rule's frontmatter; `null` when the key is absent. */
+/**
+ * The `paths:` entries of a rule's frontmatter; `null` when the key is absent.
+ * The list itself is read by `rulePaths`, the reader the launch-surface gate uses
+ * (it skips blank and comment lines inside a block list), so the two cannot disagree
+ * on what a rule's list holds. A scalar `paths: "lib/**"` is one entry.
+ */
 function pathsOf(content: string): string[] | null {
-  const fm = content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1];
-  if (fm === undefined) return null;
-  const lines = fm.split(/\r?\n/);
-  const at = lines.findIndex(l => /^paths:/.test(l));
-  if (at < 0) return null;
-  const inline = lines[at].replace(/^paths:\s*/, "").trim();
-  if (inline.startsWith("[")) {
-    return inline.slice(1, inline.lastIndexOf("]")).split(",").map(s => s.trim().replace(/^["']|["']$/g, "")).filter(Boolean);
-  }
-  const out: string[] = [];
-  for (const l of lines.slice(at + 1)) {
-    const m = l.match(/^\s+-\s*(.*)$/);
-    if (!m) break;
-    out.push(m[1].trim().replace(/^["']|["']$/g, ""));
-  }
-  return out;
+  if (!isPathScoped(content)) return null;
+  const listed = rulePaths(content);
+  if (listed.length > 0) return listed;
+  const scalar = content.match(/^paths:[ \t]*([^\s\[#].*)$/m)?.[1];
+  return scalar === undefined ? [] : [scalar.trim().replace(/^["']|["']$/g, "")];
 }
 
 /** Every mined rule in `rulesDir` that is not scoped, one line each. THE decider for SC-1932. */
@@ -51,7 +57,7 @@ function unscopedMinedRules(rulesDir: string, baseline: ReadonlySet<string>): st
     const paths = pathsOf(readFileSync(join(rulesDir, file), "utf-8"));
     if (paths === null) found.push(`${file}: no \`paths:\` key, so it loads at launch like the baseline`);
     else if (paths.length === 0) found.push(`${file}: \`paths:\` is empty, so it scopes nothing`);
-    else if (paths.some(p => MATCH_ALL.has(p))) found.push(`${file}: \`paths:\` holds ${paths.filter(p => MATCH_ALL.has(p)).join(" ")}, which matches every file`);
+    else if (paths.some(matchesEverything)) found.push(`${file}: \`paths:\` holds ${paths.filter(matchesEverything).join(" ")}, which matches every file`);
   }
   return found;
 }
@@ -82,9 +88,18 @@ describe("SC-1932: every mined rule carries a paths list scoped to the code it g
     put("mined-all.md", 'paths:\n  - "lib/**"\n  - "**/*"\n');
     put("mined-scoped.md", 'paths:\n  - "lib/**"\n');
     put("mined-inline.md", 'paths: ["gates/**"]\n');
+    put("mined-after-comment.md", 'paths:\n  - "lib/**"\n  # tests too\n  - "**"\n');
+    put("mined-after-blank.md", 'paths:\n  - "lib/**"\n\n  - "**"\n');
+    put("mined-rooted.md", 'paths:\n  - "/**"\n');
+    put("mined-trailing-comment.md", 'paths:\n  - "**"  # every file\n');
+    put("mined-braces.md", 'paths:\n  - "{**,*}"\n');
+    put("mined-scalar-scoped.md", 'paths: "lib/**"\n');
     put(a, ""); // a baseline rule is exempt: it is meant to load at launch
     const found = unscopedMinedRules(dir, baseline);
-    expect(found.map(f => f.split(":")[0]).sort()).toEqual(["mined-all.md", "mined-empty.md", "mined-none.md"]);
+    expect(found.map(f => f.split(":")[0]).sort()).toEqual([
+      "mined-after-blank.md", "mined-after-comment.md", "mined-all.md", "mined-braces.md",
+      "mined-empty.md", "mined-none.md", "mined-rooted.md", "mined-trailing-comment.md",
+    ]);
     expect(found.find(f => f.startsWith("mined-all.md"))).toContain("**/*");
   });
 });
