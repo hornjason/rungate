@@ -3,8 +3,8 @@
  * Print the census tests a change can trip — the ones the import graph cannot
  * reach (#990).
  *
- * `.claude/rules/self-referential-tests.md` carries a "What to run before you
- * push" list. It is prose, and prose routes what its author remembered. #990
+ * `.claude/rules/self-referential-tests.md` carried a "What to run before you
+ * push" list (since #5307 it points here instead). It was prose, and prose routes what its author remembered. #990
  * is the measured cost: its `specs/` row names the pair that an *edit* to a
  * spec trips, and nothing names the three that a *tick* trips. A criterion
  * went `- [ ]` -> `- [x]`, every targeted suite was green locally, and CI went
@@ -82,7 +82,7 @@ export interface Change {
 }
 
 export interface CensusTrigger {
-  /** Stable name, used in output and in the rule file's block. */
+  /** Stable name, used in output (`--all` prints every row). */
   id: string;
   /** The event, phrased the way the agent who caused it would describe it. */
   event: string;
@@ -108,11 +108,10 @@ export interface CensusTrigger {
    */
   derive?(c: Change, exists: (path: string) => boolean, tree: CensusTree): string[];
   /**
-   * The rule file's table cell for a derived row, since there is no path
-   * list to render. It must spell no concrete test path: the document's
-   * section is compared to `allCensusTests()`, a derived row contributes
-   * nothing to that set, and a concrete path in this prose would read as a
-   * routed test. `test/census-routing.test.ts` asserts it.
+   * How `--all` describes a derived row, since there is no path list to
+   * print. It must spell no concrete test path: a derived row contributes
+   * nothing to `allCensusTests()`, and a concrete path in this prose would
+   * read as a routed test. `test/census-routing.test.ts` asserts it.
    */
   derivedTarget?: string;
 }
@@ -631,8 +630,8 @@ export const CENSUS_TRIGGERS: CensusTrigger[] = [
     id: "spec-own-test",
     event: "touched a specs/ file that has a suite named after it",
     tests: [],
-    // Kept short on purpose: this cell is rendered into an always-loaded
-    // rule file, whose peak surface sits inside 400 bytes of its budget.
+    // Kept short on purpose: this cell is printed by `--all` and
+    // by the routing output, so it is read on every run.
     derivedTarget: "the suite named after it: `test/` + its basename lowercased + `.test.ts`",
     derive: (c, exists) => [ownSpecTestPath(c.path)].filter(exists),
     fires: c => inDir(c.path, "specs") && isMarkdown(c.path),
@@ -917,12 +916,12 @@ export interface CensusRouting {
 }
 
 /**
- * Every test a FIXED row can emit. The rule file's block must equal this set.
+ * Every test a FIXED row can emit.
  *
  * A derived row contributes nothing here on purpose: its membership is a
  * property of the tree, not of the table, so putting it in this set would
- * put a list into the rule file's prose that rots at the next rename —
- * which is the thing #990 built the rendered table to prevent.
+ * put a list into prose that rots at the next rename — which is why the
+ * rule file (since #5307) names this table and `--all`, and copies no row.
  */
 export function allCensusTests(): string[] {
   return [...new Set(CENSUS_TRIGGERS.flatMap(t => t.tests))];
@@ -932,10 +931,11 @@ export function allCensusTests(): string[] {
  * #1547 — what makes a suite a CENSUS, derived from its source.
  *
  * Every row above was added after a CI round paid for its absence, and the
- * table's own agreement test cannot say whether the set of rows is complete:
- * it compares `CENSUS_TRIGGERS` to the rendered prose in
- * `.claude/rules/self-referential-tests.md` in both directions, and a census
- * suite absent from BOTH leaves them in perfect agreement. Two deciders
+ * table's own agreement test (before #5307 removed the rendered copy) could not
+ * say whether the set of rows is complete: it compared `CENSUS_TRIGGERS` to
+ * the rendered prose in `.claude/rules/self-referential-tests.md` in both
+ * directions, and a census suite absent from BOTH left them in perfect
+ * agreement. Two deciders
  * answering the same question, and the question neither is asked is "is this
  * list complete?" — `.claude/rules/checks-must-be-able-to-fail.md`, fourth
  * shape.

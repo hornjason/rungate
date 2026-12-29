@@ -8,7 +8,7 @@
         "reference/config-access-worked-instances.md",
         ".claude/line-citation-ratchet.json",
         ".claude/rungate/config.json",
-        "test/census-routing.test.ts",
+        "test/census-routing.test.ts",        "scripts/census-routing.ts",
         "test/instruction-surface-budget.test.ts"
       ],
       "issue": 5307
