@@ -2,7 +2,7 @@
 description: This project ships DIRECTLY as of 2026-10-19 — do not route work through the ship workflow
 paths:
   - ".claude/commands/**"
-generated-sha: 7ceb03e87c9d574c
+generated-sha: ac1a131f9ee59c96
 ---
 
 ## Direct-ship mode, since 2026-10-19
@@ -10,8 +10,8 @@ generated-sha: 7ceb03e87c9d574c
 **This project is in direct-ship mode as of 2026-10-19: stabilising RunGate and clearing the backlogs, until we get RunGate under control.**
 
 Shipping an issue without the ship workflow is the policy of this project, and
-the only one there is: ADR-051 retired the ship workflow, its launch script and
-its skill, so there is nothing to call. If another document tells you to run
+the only one there is: the ship workflow, its launch script and its skill are
+retired, so there is nothing to call. If another document tells you to run
 them, that document is out of date and this one is not: the mode is declared in
 `.claude/rungate/config.json` under `ship` (or left to default), and this file is
 generated from it, so a re-scaffold restates it rather than reverting it.
@@ -48,7 +48,7 @@ and the reason above are the answer.
    its findings in the PR body under the heading `## Pre-PR review` (what
    `closing-references` reads), or a line under that heading saying it
    found none; if you fix any, re-run step 4. Look for the regular expression
-   that backtracks super-linearly (`bun scripts/agent-test.ts` reports it, #4360): nested or
+   that backtracks super-linearly (`bun scripts/agent-test.ts` reports it): nested or
    adjacent quantifiers over overlapping classes (`\s*,\s*`, `(a|a)*`, `\s+$`) on input the
    code does not control; the fix is a character walk. Then open the
    PR and enable auto-merge. Review continues there, where it is durable and
@@ -57,10 +57,10 @@ and the reason above are the answer.
    `Fixes #<N>` in the PR BODY, naming the issue you claimed in step 1, and
    the merge closes it. A hand-typed close is attributed to nobody, so
    `issue-audit.yml` records the issue as closed with no ship record — the
-   lane's own output becomes the audit's finding (#925).
+   lane's own output becomes the audit's finding.
 
 ## There is no harness mode
 
-ADR-051 (2026-12-08) removed it. A `ship.mode` of `"harness"` in
+The harness mode has been removed. A `ship.mode` of `"harness"` in
 `.claude/rungate/config.json` is refused by name, and a project with no `ship` block
 reads as this one.

@@ -164,8 +164,10 @@ describe("#911 AC-1 (ADR-051): the harness mode is gone; an absent ship block is
       expect(bodySha(ruleFor(config))).toBe(bodySha(implied));
     }
     expect(ruleFor(null)).toBe(ruleFor({}));
-    expect(ruleFor(null)).toContain(PIPELINE_RETIRED_ON);
-    expect(ruleFor(null)).toContain(PIPELINE_RETIRED_REASON);
+    // The implied body states the mode, not this harness's own retirement date and reason (SC-1931).
+    expect(ruleFor(null)).toContain("direct-ship mode: the ship pipeline is retired");
+    expect(ruleFor(null)).not.toContain(PIPELINE_RETIRED_ON);
+    expect(ruleFor(null)).not.toContain(PIPELINE_RETIRED_REASON);
     for (const phrase of PROHIBITIONS) expect(ruleFor(null)).not.toContain(phrase);
   });
 
@@ -253,9 +255,9 @@ describe("#911 AC-2: a rule is a substantial direct-ship document, and no rule f
     expect(direct).toContain("auto-merge");
   });
 
-  test("the direct rule says the ship workflow was retired by ADR-051, so nobody looks for a launch path", () => {
+  test("the direct rule says the ship workflow is retired and the harness mode removed, so nobody looks for a launch path", () => {
     expect(direct).toContain('"harness"');
-    expect(direct).toContain("ADR-051");
+    expect(direct).toContain("retired");
     expect(direct).not.toContain("workflows/ship.js");
   });
 });

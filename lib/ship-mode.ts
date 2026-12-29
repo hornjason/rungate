@@ -189,23 +189,33 @@ export function resolveShipPolicy(harnessConfig: Record<string, unknown> | null 
  * (ADR-051, 2026-12-08).
  */
 export function shipWorkflowRule(policy: ShipPolicy): string {
+  // An implied policy is the default a project gets with no `ship` block. Its date and
+  // reason are the harness's own retirement, not this project's, so the baseline
+  // body states the mode and leaves them out (SC-1931).
+  const sinceClause = policy.implied ? "" : ` as of ${policy.since}`;
+  const sinceHeading = policy.implied ? "" : `, since ${policy.since}`;
+  const statement = policy.implied
+    ? "**This project is in direct-ship mode: the ship pipeline is retired.**"
+    : `**This project is in direct-ship mode as of ${policy.since}: ${policy.reason}.**`;
+  const answer = policy.implied
+    ? "The mode above is the answer."
+    : "The date\nand the reason above are the answer.";
   return `---
-description: This project ships DIRECTLY as of ${policy.since} — do not route work through the ship workflow
+description: This project ships DIRECTLY${sinceClause} — do not route work through the ship workflow
 ---
 
-## Direct-ship mode, since ${policy.since}
+## Direct-ship mode${sinceHeading}
 
-**This project is in direct-ship mode as of ${policy.since}: ${policy.reason}.**
+${statement}
 
 Shipping an issue without the ship workflow is the policy of this project, and
-the only one there is: ADR-051 retired the ship workflow, its launch script and
-its skill, so there is nothing to call. If another document tells you to run
+the only one there is: the ship workflow, its launch script and its skill are
+retired, so there is nothing to call. If another document tells you to run
 them, that document is out of date and this one is not: the mode is declared in
 \`${CONFIG_PATH}\` under \`ship\` (or left to default), and this file is
 generated from it, so a re-scaffold restates it rather than reverting it.
 
-You do not need to escalate to ask whether the bypass is legitimate. The date
-and the reason above are the answer.
+You do not need to escalate to ask whether the bypass is legitimate. ${answer}
 
 ## What to do instead
 
@@ -236,7 +246,7 @@ and the reason above are the answer.
    its findings in the PR body under the heading \`## Pre-PR review\` (what
    \`closing-references\` reads), or a line under that heading saying it
    found none; if you fix any, re-run step 4. Look for the regular expression
-   that backtracks super-linearly (\`bun scripts/agent-test.ts\` reports it, #4360): nested or
+   that backtracks super-linearly (\`bun scripts/agent-test.ts\` reports it): nested or
    adjacent quantifiers over overlapping classes (\`\\s*,\\s*\`, \`(a|a)*\`, \`\\s+$\`) on input the
    code does not control; the fix is a character walk. Then open the
    PR and enable auto-merge. Review continues there, where it is durable and
@@ -245,11 +255,11 @@ and the reason above are the answer.
    \`Fixes #<N>\` in the PR BODY, naming the issue you claimed in step 1, and
    the merge closes it. A hand-typed close is attributed to nobody, so
    \`issue-audit.yml\` records the issue as closed with no ship record — the
-   lane's own output becomes the audit's finding (#925).
+   lane's own output becomes the audit's finding.
 
 ## There is no harness mode
 
-ADR-051 (${PIPELINE_RETIRED_ON}) removed it. A \`ship.mode\` of \`"harness"\` in
+The harness mode has been removed. A \`ship.mode\` of \`"harness"\` in
 \`${CONFIG_PATH}\` is refused by name, and a project with no \`ship\` block
 reads as this one.
 `;

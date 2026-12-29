@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5331-nuc-w585",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "lib/scaffold/process-rules.ts",
+        "lib/config-loader.ts",
+        "test/scaffold-launch-budget.test.ts"
+      ],
+      "issue": 5331
+    }
+  ]
+}

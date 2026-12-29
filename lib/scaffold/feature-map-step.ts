@@ -56,8 +56,7 @@ paths:
 ## The adapter writes the manifest; rungate never guesses
 
 \`${FEATURE_MAP_MANIFEST_PATH}\` is in the schema \`${FEATURE_MANIFEST_VERSION}\`. Rungate
-never guesses a feature's files, pages, routes, sources or consumers by name
-(ADR-028, decision 1): they come from this project's own adapter, which reads
+never guesses a feature's files, pages, routes, sources or consumers by name: they come from this project's own adapter, which reads
 what the code declares.
 
 **The adapter contract**
@@ -79,7 +78,7 @@ what the code declares.
 5. A page, route or source file (code, not a data source) declared by no feature must be listed under
    \`shared\`. The conformity suite reports each one it finds
    declared by no feature and not marked shared. Today that is a report, and it becomes a refusal
-   once a project's report is empty (ADR-028, decision 4).
+   once a project's report is empty.
 
 A project with no \`${FEATURE_MAP_MANIFEST_PATH}\` has not adopted the map, and nothing
 is asked of it.
