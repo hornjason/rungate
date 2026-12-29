@@ -10,7 +10,9 @@
         "lib/scaffold/feature-map-step.ts",
         "test/rule-lifecycle-spec.test.ts",
         "test/sc-todo-credit.test.ts",
-        "test/baseline-rule-identifiers.test.ts"
+        "test/baseline-rule-identifiers.test.ts",
+        "lib/ship-mode.ts",
+        "lib/project-state-derivation.ts"
       ],
       "issue": 5300
     }

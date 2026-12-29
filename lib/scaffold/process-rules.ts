@@ -100,7 +100,7 @@ ${steps}
 Steps 3 and 4 are enforced: \`adr-accepted.yml\` places an accepted ADR's plan,
 and \`closing-references\` is the check that refuses a pull request breaking
 step 4. It also refuses one whose ADR carries a plan and still says
-\`status: proposed\`, because that plan would never be placed (ADR-030).
+\`status: proposed\`, because that plan would never be placed.
 Steps 1 and 2 are otherwise yours.
 `;
 }
