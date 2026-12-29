@@ -126,6 +126,42 @@ describe("SC-1943: build and CI files are read for constraints", () => {
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
+  test("SC-1943: CRLF line endings and a BOM do not hide a file that is counted as read", async () => {
+    const dir = project();
+    try {
+      writeFileSync(join(dir, "Makefile"), "# Build.\r\n# - Release must run make check first.\r\n");
+      writeFileSync(join(dir, "package.json"), "﻿" + readFileSync(join(dir, "package.json"), "utf-8"));
+      const result = await extractConstraints(dir, { apply: false });
+      const bySource = new Map(result.candidates.map(c => [c.source, c.rule]));
+      expect(bySource.get("Makefile:2"), "a CRLF comment line matched nothing").toContain("must run make check first");
+      expect(bySource.get("package.json:5"), "a BOM made the file unreadable").toContain("only on staged files");
+      expect(result.coverage.unread).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: a minified package.json is named unread, not read as empty", async () => {
+    const dir = project();
+    try {
+      writeFileSync(join(dir, "package.json"), '{"scripts":{"lint":"echo you must never skip lint, ever"}}');
+      const { coverage } = await extractConstraints(dir, { apply: false });
+      expect(coverage.read).toBe(2);
+      expect(coverage.unread.map(u => `${u.file} ${u.reason}`)).toEqual(["package.json UnlocatableLines"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: a package.json that is a symlink inside the project is still read as JSON", async () => {
+    const dir = project();
+    try {
+      mkdirSync(join(dir, "pkg"));
+      writeFileSync(join(dir, "pkg", "pkg.json"), readFileSync(join(dir, "package.json")));
+      rmSync(join(dir, "package.json"));
+      symlinkSync(join(dir, "pkg", "pkg.json"), join(dir, "package.json"));
+      const result = await extractConstraints(dir, { apply: false });
+      expect(result.candidates.map(c => c.source)).toContain("package.json:5");
+      expect(result.coverage.unread).toEqual([]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
   test("SC-1943: a Makefile or workflow that resolves outside the project is refused, not read", async () => {
     const dir = project();
     const outside = mkdtempSync(join(tmpdir(), "rg-5305-outside-"));

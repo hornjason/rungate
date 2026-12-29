@@ -497,7 +497,10 @@ export function planConfigSources(projectPath: string): { files: string[]; refus
     if (seen.has(real)) return;
     seen.add(real);
     if (files.length >= MAX_SCAN_FILES) return;
-    files.push(anchored(projectPath, rootReal, real));
+    // The LEXICAL path, checked for containment a line above: the file name
+    // decides how it is read (`package.json` is JSON), and the resolved name
+    // of a symlinked one (`pkg.json`) would read it as a comment file.
+    files.push(path);
   };
 
   for (const name of MAKEFILE_NAMES) consider(join(projectPath, name));

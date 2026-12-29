@@ -189,7 +189,10 @@ function extractSignalPhrases(content: string, filePath: string, projectPath: st
  *   unread rather than reading it as empty.
  */
 export function configProseView(filePath: string, content: string): string {
-  const lines = content.split("\n");
+  // A BOM or CRLF line endings must not hide a file: `.` stops at `\r`, so a
+  // CRLF comment line matched nothing and the file still counted as read.
+  const text = content.replace(/^\uFEFF/, "");
+  const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
   if (basename(filePath) !== "package.json") {
     return lines
       .map((l) => {
@@ -198,11 +201,12 @@ export function configProseView(filePath: string, content: string): string {
       })
       .join("\n");
   }
-  const pkg = JSON.parse(content) as { scripts?: Record<string, unknown> };
+  const pkg = JSON.parse(text) as { scripts?: Record<string, unknown> };
   const scripts = pkg && typeof pkg === "object" && pkg.scripts && typeof pkg.scripts === "object"
     ? pkg.scripts
     : {};
-  return lines
+  let located = 0;
+  const view = lines
     .map((l) => {
       // Trim and drop a trailing comma first, so the pattern needs no
       // `\s*,?\s*` run (adjacent repeats over overlapping characters).
@@ -219,9 +223,17 @@ export function configProseView(filePath: string, content: string): string {
       }
       const isComment = key.startsWith("//");
       const isScript = Object.prototype.hasOwnProperty.call(scripts, key) && scripts[key] === value;
+      if (isScript) located++;
       return isComment || isScript ? value : "";
     })
     .join("\n");
+  // A file whose script values are not one per line (minified) would read as
+  // empty and still count as read. Name it unread instead.
+  const stringScripts = Object.values(scripts).filter((v) => typeof v === "string").length;
+  if (located < stringScripts) {
+    throw Object.assign(new Error("package.json scripts not one per line"), { name: "UnlocatableLines" });
+  }
+  return view;
 }
 
 /**
