@@ -486,7 +486,7 @@ describe("SC-2446: this repository is inside its own budget", () => {
      * `instructionSurface.budgetBytes` (#4598 set 52,000 in
      * `.claude/rungate/config.json`, 1.34x the trimmed peak of 38,842; #5307
      * cut the census table and config-access's incident history, peak 34,989,
-     * and set 47,235, 1.35x), else the
+     * and set 47,200: 1.35x of the 34,983 the scaffold clone measures, under 1.35x of 34,989 here), else the
      * 64,000 consumer default. The ratio is CONSUMER_BUDGET_SLACK (1.35), as SC-2447's text says
      * ("within 35%"); #4598 trimmed four rules and left the 64,000 default 65%
      * above the peak, so this tree configures its own budget instead of
