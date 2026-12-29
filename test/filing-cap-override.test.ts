@@ -146,7 +146,7 @@ describe("#2070: board.filingsPerRun sets the cap whatever the ship mode", () =>
       resolveShipPolicy({ board: { filingsPerRun: 12 } }),
     );
     expect(raised).toBe(plain);
-    expect(raised, "the implied-direct rule lost its statement of the retirement").toContain("ADR-051");
+    expect(raised, "the implied-direct rule lost its statement of the retirement").toContain("the ship pipeline is retired");
   });
 });
 

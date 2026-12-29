@@ -309,7 +309,7 @@ export const OWNED_FILES: OwnedFile[] = [
     // consumer. Regenerated, so an upgrade restates it.
     path: ".github/renovate.json",
     strategy: "regenerate",
-    customize: "Nothing (ADR-031)",
+    customize: "Nothing",
     avoid: "Don't edit",
   },
   {
