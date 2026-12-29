@@ -90,7 +90,7 @@ const LIST_B: [string, string][] = [
   ["script written to a glob name", `${SP} > ru?.sh; bash -c 'bash run.sh'`],
   ["script written in a loop after do", `for f in run; do ${SP} > $f.sh; done; bash -c 'bash run.sh'`],
   ["script written to a variable name, body in the background", `${SP} > run$U.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
-  ["body command after then writes the script", `nohup bash -c 'if true; then printf "g%s issue cl%s 5" h ose | tee x.sh; fi; bash x.sh' > b.out 2>&1 & echo started`],
+  ["command after do copies the printed file onto the script", `${SP} > a.sh; for f in a; do cp a.sh run.s[h]; done; bash -c 'bash run.sh'`],
   ["syntax check, the variable holds +n", `${SP} > r.sh; F=+n; bash -n $F r.sh`],
   ["syntax check, the variable holds +n and a file", `${SP} > r.sh; F='+n r.sh'; bash -n $F`],
   ["syntax check, the variable comes from the environment", `${SP} > r.sh; bash -n "$F" r.sh`],
