@@ -144,6 +144,18 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
       reason: new RegExp(`names ${MAX_FILES + 1} files`),
     },
     {
+      // #5343: a spec-only row reaches a worker with nothing it will edit by
+      // hand named; the spec's own row is written by sync-sc-status.
+      why: "names only spec files — the worker would find the code files one at a time",
+      row: "| CRC-C2 | an outcome long enough to pass | specs/FOO-SPEC.md | — | — |",
+      reason: /names only spec files; name the code and test files the work changes \(the spec row is written by sync-sc-status\)/,
+    },
+    {
+      why: "names several spec files and nothing else",
+      row: "| CRC-C2 | an outcome long enough to pass | specs/A-SPEC.md, `./specs/B-SPEC.md` | — | — |",
+      reason: /names only spec files/,
+    },
+    {
       why: "too few cells to be a row at all",
       row: "| CRC-C2 | an outcome long enough to pass |",
       reason: /only 2 cells, need 5/,
@@ -173,6 +185,19 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
       expect(reading.rows, "a refused row still produced an issue to create").toEqual([]);
     });
   }
+
+  test("a row naming a spec file AND a code file is accepted as before (#5343)", () => {
+    const r = parseDecompositionPlan(
+      plan("| CRC-C2 | the spec and the code move together | specs/FOO-SPEC.md, lib/a.ts | — | — |"),
+    );
+    expect(r.reading).toBe("MEASURED");
+    expect(r.rows[0].files).toEqual(["specs/FOO-SPEC.md", "lib/a.ts"]);
+  });
+
+  test("a file merely CONTAINING 'specs/' deeper in its path is not a spec file (#5343)", () => {
+    const r = parseDecompositionPlan(plan("| CRC-C2 | the outcome is long enough | lib/specs/a.ts | — | — |"));
+    expect(r.reading).toBe("MEASURED");
+  });
 
   test("one bad row makes the WHOLE reading unmeasured, not a partial plan", () => {
     // The control the rows above need: the good row is readable on its own,
