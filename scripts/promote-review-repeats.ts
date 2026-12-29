@@ -28,6 +28,7 @@ import {
   readLedgerComment,
   renderReviewRepeatBlock,
 } from "../lib/review-repeat-sink";
+import { parseRejectedHashes } from "../lib/rejected-constraints";
 import { promoteCandidates, PROMOTION_BUDGET_RULES } from "../lib/rule-promotion";
 
 const REFUSED = 2;
@@ -87,7 +88,7 @@ if (unmeasured.length > 0) {
 
 const repeats = crossPrRepeats(readings, { date: stamp });
 // A class a maintainer vetoed in reference/rejected-constraints.md (SC-137) is not promoted again.
-const rejectedHashes = new Set<string>();
+let rejectedHashes = new Set<string>();
 // The veto belongs to the project whose file is written: next to --into first, then the cwd.
 const rejectedCandidates = [
   ...(into === null ? [] : [join(dirname(resolve(into)), "reference", "rejected-constraints.md")]),
@@ -96,10 +97,7 @@ const rejectedCandidates = [
 const rejectedPath = rejectedCandidates.find(p => existsSync(p)) ?? rejectedCandidates[0]!;
 if (!existsSync(rejectedPath)) console.error(`note: no reference/rejected-constraints.md beside --into or in the cwd, so no class is withheld as vetoed`);
 if (existsSync(rejectedPath)) {
-  for (const line of readFileSync(rejectedPath, "utf-8").split("\n")) {
-    const m = line.match(/^\|\s*([a-f0-9]+)\s*\|/);
-    if (m) rejectedHashes.add(m[1]!);
-  }
+  rejectedHashes = parseRejectedHashes(readFileSync(rejectedPath, "utf-8"));
 }
 const promotion = promoteCandidates(repeats.map(r => r.candidate), { budget: PROMOTION_BUDGET_RULES, rejectedHashes });
 const caveats = readings.flatMap(r => (r.status === "MEASURED" ? r.notes.map(n => `pull request ${r.pr}: ${n}`) : []));

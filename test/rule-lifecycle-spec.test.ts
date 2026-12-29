@@ -270,11 +270,9 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // keep the id reading as unimplemented while tests for it ran green — two
   // positions disagreeing about one fact, with the wrong one winning.
   //
-  // The todo below stays. #544/#545 implement the half of it that refuses to
-  // re-promote a vetoed hash, and NOT the half that writes the hash to
-  // `reference/rejected-constraints.md` — a file this repository does not
-  // have. Half a criterion is not a criterion.
-  test.todo("SC-1940: a rejected rule's hash is recorded and never re-promoted");
+  // SC-1940 is implemented and covered in `test/rejected-constraints.test.ts`
+  // (#5304): `lib/rejected-constraints.ts` writes the veto table. Its todo is
+  // deleted for the reason SC-1941's was: a todo outranks the real claim (#810).
   // SC-1941 is implemented and covered in `test/rule-retirement.test.ts`
   // (#544). Its todo is deleted rather than left beside the real cases:
   // since #810 a todo declaration OUTRANKS a comment citing the same
