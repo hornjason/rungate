@@ -391,7 +391,7 @@ export async function checkUpgrade(opts: { root: string; registry: string }, dep
     if (pin === null) {
       return unmeasured(`${join(opts.root, "package.json")} names ${PINNED_PACKAGE} as \`${spec}\`, not one version, and no ${PINNED_PACKAGE} version could be read from ${join(opts.root, "bun.lock")}, so there is nothing to compare.`);
     }
-    out(`${PINNED_PACKAGE} is \`${spec}\` in package.json, a range; bun.lock installs ${PINNED_PACKAGE}@${pin}, so that is the pin.`);
+    out(`${PINNED_PACKAGE} is \`${spec}\` in package.json, not one version; bun.lock installs ${PINNED_PACKAGE}@${pin}, so that is the pin.`);
   }
 
   let reading;

@@ -146,6 +146,8 @@ describe("SC-2856: upgrade --check reads the pin against its channel", () => {
       consumer(range),
       consumer(range, undefined, "not a lockfile {{{"),
       consumer(range, undefined, '{\n  "packages": {\n    "left-pad": ["left-pad@1.3.0", "", {}, "sha512-x"],\n  },\n}\n'),
+      // a nested key and a non-version resolution are not rungate's installed version
+      consumer(range, undefined, '{\n  "packages": {\n    "dep/rungate": ["rungate@9.9.9", "", {}, "sha512-x"],\n    "rungate": ["rungate@workspace:packages/rungate"],\n  },\n}\n'),
       // the workspace section spells the range itself, which is no resolved version
       consumer(range, undefined, `{\n  "workspaces": {\n    "": { "devDependencies": { "rungate": "${range}" } },\n  },\n}\n`),
     ];
