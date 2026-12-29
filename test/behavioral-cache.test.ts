@@ -276,7 +276,10 @@ describe("behavioral-cache: lookup table structure", () => {
     // 52 → 53 with ADR-052 (#4400): CRC-N9 is the repeated-finding waiver's
     // behavioural claim, proved by the row the ADR's plan names. Decided by
     // default; reply on #4400 to reverse (drop the tag instead).
-    expect(untestable).toBeLessThanOrEqual(53);
+    // 53 → 55 with ADR-054 (#5309): SC-2860 and SC-2861 are the command-table and
+    // spec-rule loading claims, each proved by the row the ADR's Decomposition
+    // names. Decided by default; reply on #5309 to reverse (drop the tag instead).
+    expect(untestable).toBeLessThanOrEqual(55);
   });
 });
 

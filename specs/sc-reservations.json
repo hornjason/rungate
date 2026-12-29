@@ -150,6 +150,12 @@
       "from": 2855,
       "to": 2859,
       "note": "ADR-050 criteria (#4038), SC-2855..2859; above SC-2854, the highest id reserved 2026-12-07"
+    },
+    {
+      "owner": "w/5309-nuc-w570",
+      "from": 2860,
+      "to": 2869,
+      "note": "ADR-054 criteria (#5309), SC-2860..2861, block widened to 2869 so create-sc tests run on this branch have headroom; above SC-2859, the highest id reserved 2026-12-28"
     }
   ]
 }
