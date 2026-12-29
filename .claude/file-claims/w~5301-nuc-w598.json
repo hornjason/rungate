@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/5301-nuc-w598",
+      "paths": [
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
+        "test/mined-rules-scoped.test.ts",
+        "test/rule-lifecycle-spec.test.ts",
+        "test/sc-binding-split.test.ts",
+        "test/sc-todo-credit.test.ts"
+      ],
+      "issue": 5301
+    }
+  ]
+}
