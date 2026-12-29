@@ -48,7 +48,6 @@ import {
   commandNamed,
   commandNamesLine,
   commandRoutingReading,
-  commandRoutingTable,
   publishedCommands,
   type SurfaceDoc,
 } from "../lib/cli-commands";
@@ -121,22 +120,27 @@ describe("#1309: every command the CLI exposes is named where an agent loads it"
 });
 
 describe("#1309: the routing is derived from the registry, not hand-listed", () => {
-  test("the shipped rule carries the generator's table verbatim", () => {
-    // Without this, the population case above is satisfiable by typing a
-    // command name into any always-loaded file — which is the hand-list that
-    // went stale and is the defect, re-arriving as the repair for itself.
-    expect(readFileSync(RULE, "utf-8")).toContain(commandRoutingTable());
-  });
-
-  test("the table names every command and its summary, and invents none", () => {
-    const table = commandRoutingTable();
-    for (const [name, cmd] of Object.entries(CLI_COMMANDS)) {
-      expect(table).toContain(`| \`${name}\` |`);
-      expect(table).toContain(cmd.summary);
+  test("SC-2860: the shipped rule names --help and carries no command table, and every command is still named at launch", () => {
+    // ADR-054 decision 1: the summaries a table repeated are one `--help` away
+    // and cost every session that edits the CLI ~5.7 KB. What the rule must
+    // NOT lose is the other half — each name in the launch surface, which the
+    // population case above reads — so both halves are asserted here.
+    const rule = readFileSync(RULE, "utf-8");
+    expect(rule).toContain("--help");
+    // No row for any registered command, and no table header or separator:
+    // a table that came back under another name would carry at least one.
+    for (const name of Object.keys(CLI_COMMANDS)) {
+      expect(rule, `the rule has a table row for \`${name}\``).not.toContain(`| \`${name}\` |`);
     }
-    // Rows, not counting the header and separator. A table that grew a row
-    // from somewhere other than the registry is as wrong as one that lost one.
-    expect(table.split("\n").length - 2).toBe(publishedCommands().length);
+    expect(rule).not.toContain("| Command |");
+    expect(rule).not.toContain("|---------|");
+    // The always-loaded surface still names every command (SC-2860's second
+    // half), and the line that does so says where the summaries went.
+    const reading = commandRoutingReading(surface());
+    expect(reading.reading, reading.unmeasuredReasons.join(" | ")).toBe("MEASURED");
+    expect(reading.unrouted).toEqual([]);
+    expect(commandNamesLine()).toContain("`--help` prints each command's summary and arguments");
+    expect(Object.keys(CLI_COMMANDS).length).toBeGreaterThan(0);
   });
 });
 
