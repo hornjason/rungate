@@ -113,6 +113,8 @@ export function shapeProblems(yml: string): string[] {
   }
   if (!/exit "\$rc"/.test(scoreRun)) problems.push("the scoring step does not exit with release-control's code");
   if (!/GITHUB_OUTPUT/.test(scoreRun)) problems.push("the scoring step does not hand its line on");
+  // a bare line="$(...)" under the default bash -e aborts before the reading is kept
+  if (/^\s*line="\$\(bun [^\n]*\)"\s*$/m.test(scoreRun)) problems.push("the scoring step assigns release-control output with a bare substitution (bash -e aborts it)");
 
   // 7. the publish step: always() but never for a skipped or cancelled score; conclusion from the score alone
   const pub = steps[publish];
@@ -206,6 +208,11 @@ describe("release-control.yml (#5325)", () => {
         "the trigger widens to every tag",
         (s) => s.replace(/- "v\*-rc\.\*"/, '- "v*"'),
         /v\*-rc\.\* alone/,
+      ],
+      [
+        "the scoring step assigns the reading with a bare substitution",
+        (s) => s.replace('--reviewer "rungate@${GITHUB_REF_NAME#v}")" && rc=0 || rc=$?', '--reviewer "rungate@${GITHUB_REF_NAME#v}")"'),
+        /bare substitution/,
       ],
       [
         "the scoring step runs after a failed wait",
