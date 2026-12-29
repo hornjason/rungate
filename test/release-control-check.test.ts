@@ -82,7 +82,8 @@ describe("releaseControlVerdict", () => {
   });
 
   test("the module has no relative imports, so a mutant copy cannot die on module resolution", () => {
-    expect(/^\s*(import|export)\b[^\n]*from\s+["']\.{1,2}\//m.test(SOURCE)).toBe(false);
+    const relative = SOURCE.split("\n").filter(l => /^(import|export)\b/.test(l.trim()) && (l.includes(`from "./`) || l.includes(`from "../`) || l.includes(`from './`) || l.includes(`from '../`)));
+    expect(relative).toEqual([]);
     expect(/\brequire\(\s*["']\./.test(SOURCE)).toBe(false);
   });
 });
