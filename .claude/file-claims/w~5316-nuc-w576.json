@@ -1,0 +1,18 @@
+{
+  "claims": [
+    {
+      "owner": "w/5316-nuc-w576",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "lib/cli-commands.ts",
+        ".claude/rules/commands-routing.md",
+        "AGENTS.md",
+        "test/commands-routed.test.ts",
+        "test/scaffold-feature-map.test.ts",
+        ".claude/rungate/config.json",
+        "test/instruction-surface-budget.test.ts"
+      ],
+      "issue": 5316
+    }
+  ]
+}
