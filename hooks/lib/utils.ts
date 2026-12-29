@@ -2955,7 +2955,7 @@ function withoutRevisionSubstitutions(inner: string): string {
 function printsOnlyARevision(body: string): boolean {
   const commands = tokenizeShell(body);
   if (!commands || commands.length === 0) return false;
-  const plainVar = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[\^~\w.:\/@-]*$/;
+  const plainVar = { test: (t: string) => { const m = /^\$(?:\{[A-Za-z_]\w*\}|[A-Za-z_]\w*)/.exec(t); return !!m && /^[\^~\w.:\/@-]*$/.test(t.slice(m[0].length)); } };
   // A literal ref: one starting with `-` is an option (`rev-parse --flags` prints options back); an expansion or backtick is unread unless it is a plain `$NAME` word.
   const ref = (w: ShellWord) => !w.quoted && (!w.meta || plainVar.test(w.text)) && !/^-|`/.test(w.text) && (!/\$/.test(w.text) || plainVar.test(w.text)) && !/\$\(|\$\{[^}]*[^\w}]/.test(w.text);
   return commands.every(words => {
