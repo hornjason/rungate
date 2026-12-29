@@ -24,7 +24,8 @@ import { CLI_COMMANDS } from "../lib/cli-commands";
 import { holdLabelsIn } from "../lib/config-readers";
 import { noGhLogin } from "./helpers/no-gh-login";
 import { DEFAULT_HOLD_LABELS } from "../lib/board-init";
-import { NEEDS_RUN_LABEL, decideCloses, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
+import { filesSectionItems } from "../lib/issue-decomposition";
+import { CLOSING_FILES_CAP, NEEDS_RUN_LABEL, decideCloses, readClosingPr, type ClosingPr, planSuccessors, successorTitle, sweepSuccessors } from "../lib/criterion-successor";
 import { REFUSAL_EXIT, main, type SuccessorGitHub } from "../scripts/criterion-successor";
 import { main as planIssuesMain, type DecomposeGitHub } from "../scripts/plan-issues";
 
@@ -1117,5 +1118,157 @@ describe("#3911: a needs: run successor is filed with the needs-run hold label",
     expect(heldLabelsOf(["engine", "needs-run"], ["board-reading", "needs-run"])).toEqual(["needs-run"]);
     expect(heldLabelsOf(["engine"], ["needs-run"])).toEqual([]);
     expect(holdLabelsIn(JSON.parse(readFileSync(join(import.meta.dir, "..", ".claude", "rungate", "config.json"), "utf8")))).toContain("needs-run");
+  });
+});
+
+describe("#5341: a successor's Files cell names the closing pull request's files", () => {
+  const owed = [{ id: "TST-1", source: "specs/FIX.md" }];
+  const specText = (path: string) => (path === "specs/FIX.md" ? SPEC : null);
+  const body = (closing: ClosingPr | null) => {
+    const p = planSuccessors({ number: 5, names: ["TST-1"] }, owed, specText, MILESTONES, "close", closing);
+    if ("why" in p) throw new Error(p.why);
+    return p.file[0]!.body;
+  };
+
+  test("a closing PR's files are bullets the #3488 section reader parses back, under the one provenance line", () => {
+    const b = body({ pr: 77, files: ["lib/a.ts", "scripts/b.ts", "README.md"] });
+    expect(filesSectionItems(b)).toEqual(["lib/a.ts", "scripts/b.ts", "README.md"]);
+    expect(b).toContain("From #5's merged PR #77; confirm or narrow before starting.");
+    expect(b).not.toContain("Not named yet");
+  });
+
+  test("only the first nine files are listed (AGENTS.md rule 3)", () => {
+    const files = Array.from({ length: 14 }, (_, i) => `lib/f${i}.ts`);
+    expect(filesSectionItems(body({ pr: 77, files }))).toEqual(files.slice(0, CLOSING_FILES_CAP));
+    expect(CLOSING_FILES_CAP).toBe(9);
+  });
+
+  test("with no merged closing PR, or an empty file list, the cell keeps the 'Not named yet' text and lists nothing", () => {
+    for (const closing of [null, { pr: 77, files: [] }]) {
+      const b = body(closing);
+      expect(b).toContain("Not named yet. Read #5");
+      expect(filesSectionItems(b)).toEqual([]);
+    }
+  });
+
+  test("a sweep passes each closed issue's own PR files, and an issue with none keeps 'Not named yet'", () => {
+    const run = (closingPrs: Map<number, ClosingPr>) => {
+      const p = sweepSuccessors(owed, new Map([["TST-1", 5]]), specText, MILESTONES, new Map(), undefined, closingPrs);
+      if ("why" in p) throw new Error(p.why);
+      return p.file[0]!.body;
+    };
+    expect(filesSectionItems(run(new Map([[5, { pr: 9, files: ["lib/x.ts"] }]])))).toEqual(["lib/x.ts"]);
+    expect(filesSectionItems(run(new Map([[6, { pr: 9, files: ["lib/x.ts"] }]])))).toEqual([]);
+  });
+
+  const filed = async (closingPr: SuccessorGitHub["closingPr"]) => {
+    const root = mkdtempSync(join(tmpdir(), "rg-criterion-successor-5341-"));
+    try {
+      mkdirSync(join(root, "specs"), { recursive: true });
+      writeFileSync(join(root, "specs", "FIX.md"), SPEC);
+      const created: string[] = [];
+      const api: SuccessorGitHub = {
+        specOnDefaultBranch: async () => SPEC,
+        issue: async () => ({ number: 5, state: "CLOSED", title: "the first thing", body: "## Criteria this serves\n\nTST-1", authorAssociation: "OWNER", authorIsBot: false }),
+        openIssues: async () => [],
+        milestones: async () => MILESTONES,
+        closedIssues: async () => [],
+        ...(closingPr === undefined ? {} : { closingPr }),
+        createIssue: async (_repo, i) => {
+          created.push(i.body);
+          return 100 + created.length;
+        },
+      };
+      const log = console.log;
+      const err = console.error;
+      console.log = () => {};
+      console.error = () => {};
+      try {
+        expect(await main(["--issue", "5", "--repo", "o/n", "--write"], root, api, { GITHUB_TOKEN: "t" })).toBe(0);
+      } finally {
+        console.log = log;
+        console.error = err;
+      }
+      return created;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+
+  test("the command reads the closed issue's PR and files the successor with its files", async () => {
+    const asked: number[] = [];
+    const [b] = await filed(async (_repo, n) => {
+      asked.push(n);
+      return { pr: 42, files: ["lib/criterion-successor.ts"] };
+    });
+    expect(asked).toEqual([5]);
+    expect(filesSectionItems(b!)).toEqual(["lib/criterion-successor.ts"]);
+    expect(b).toContain("merged PR #42");
+  });
+
+  test("a closing-PR read that finds nothing, or no such reader, files 'Not named yet'", async () => {
+    const asked: number[] = [];
+    const [viaNull] = await filed(async (_repo, n) => {
+      asked.push(n);
+      return null;
+    });
+    expect(asked).toEqual([5]);
+    expect(viaNull).toContain("Not named yet");
+    const [noReader] = await filed(undefined);
+    expect(noReader).toContain("Not named yet");
+  });
+});
+
+describe("#5341: readClosingPr names a PR's files only when the reading is certain", () => {
+  const SHA = "a".repeat(40);
+  const j = (...rows: object[]) => rows.map(r => JSON.stringify(r)).join("\n");
+  type Readings = { timeline?: string; pulls?: string; files?: string };
+  const runner = (r: Readings, seen: string[] = []) => (args: readonly string[]) => {
+    const url = args.find(x => x.startsWith("repos/"))!;
+    seen.push(url);
+    if (url.includes("/timeline")) return r.timeline ?? "";
+    if (url.includes("/commits/")) return r.pulls ?? "";
+    return r.files ?? "";
+  };
+  const good: Readings = {
+    timeline: j({ commit_id: null }, { commit_id: SHA }),
+    pulls: j({ number: 42, merged_at: "2026-12-29T00:00:00Z", merge_commit_sha: SHA }),
+    files: j({ filename: ".claude/file-claims/w~5-x.json", status: "added" }, { filename: "lib/a.ts", status: "modified" }, { filename: "lib/gone.ts", status: "removed" }, { filename: "test/a.test.ts", status: "added" }),
+  };
+
+  test("the merged PR behind the last close: its files, minus claim files and removed files", () => {
+    expect(readClosingPr(runner(good), "o/n", 5)).toEqual({ pr: 42, files: ["lib/a.ts", "test/a.test.ts"] });
+  });
+
+  test("an issue reopened and then closed by hand (last closed event has no commit) is null, not the earlier PR's files", () => {
+    expect(readClosingPr(runner({ ...good, timeline: j({ commit_id: SHA }, { commit_id: null }) }), "o/n", 5)).toBeNull();
+  });
+
+  test("no merged PR with that merge commit, or two, is null", () => {
+    const none = j({ number: 42, merged_at: null, merge_commit_sha: SHA }, { number: 43, merged_at: "x", merge_commit_sha: "b".repeat(40) });
+    const two = j({ number: 42, merged_at: "x", merge_commit_sha: SHA }, { number: 43, merged_at: "x", merge_commit_sha: SHA });
+    expect(readClosingPr(runner({ ...good, pulls: none }), "o/n", 5)).toBeNull();
+    expect(readClosingPr(runner({ ...good, pulls: two }), "o/n", 5)).toBeNull();
+  });
+
+  test("no files after the drops, no closed event, and a failed read are all null", () => {
+    expect(readClosingPr(runner({ ...good, files: j({ filename: ".claude/file-claims/w~5-x.json", status: "added" }) }), "o/n", 5)).toBeNull();
+    expect(readClosingPr(runner({ ...good, timeline: "" }), "o/n", 5)).toBeNull();
+    expect(
+      readClosingPr(() => {
+        throw new Error("HTTP 502");
+      }, "o/n", 5),
+    ).toBeNull();
+  });
+
+  test("a PR of more than nine files says the list is the first nine", () => {
+    const files = Array.from({ length: 12 }, (_, i) => `lib/f${i}.ts`);
+    const p = planSuccessors({ number: 5, names: ["TST-1"] }, [{ id: "TST-1", source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? SPEC : null), MILESTONES, "close", { pr: 7, files });
+    if ("why" in p) throw new Error(p.why);
+    expect(p.file[0]!.body).toContain("The PR changed 12 files; these are the first 9.");
+    const short = planSuccessors({ number: 5, names: ["TST-1"] }, [{ id: "TST-1", source: "specs/FIX.md" }], path => (path === "specs/FIX.md" ? SPEC : null), MILESTONES, "close", { pr: 7, files: ["lib/a.ts", "", "x`y"] });
+    if ("why" in short) throw new Error(short.why);
+    expect(filesSectionItems(short.file[0]!.body)).toEqual(["lib/a.ts"]);
+    expect(short.file[0]!.body).not.toContain("The PR changed");
   });
 });
