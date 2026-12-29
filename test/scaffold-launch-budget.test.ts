@@ -27,7 +27,11 @@ function consumer(instructionSurface?: Record<string, unknown>): string {
   return dir;
 }
 
-const CHOSEN = { alignmentProcessPaths: ["docs/adr/**"] };
+// The unscoped rule as main renders it, byte for byte (#5349, Ops's review of #5345).
+const UNSCOPED_RULE =
+  "---\ndescription: The four-step process — an agreement is not real until it is an issue\n---\n\n## An agreement is not real until it is an issue\n\n1. Agree and file one issue the same turn, naming its files.\n2. Bigger than one issue, or a rule or gate change: an ADR from `docs/adr/TEMPLATE.md`, its criteria in the spec, and `/dry-run` until the repository owner agrees; the author then sets `status: accepted` in the same pull request, and the owner merges it.\n3. On merge, `.github/workflows/adr-accepted.yml` places the plan on the tracker.\n4. Each pull request says `Fixes #N`; `closing-references` refuses one that closes no issue, or whose issue names no criterion nor `serves no criterion`.\n\n**Exempt.** Step 1 skips work that decides the issues — an ADR, a retro, a review, an audit — as its pull request closes the issue it was filed under. Step 4 skips a pull request whose files are all `project-state.json`, `PROJECT-STATE.md` and `SUCCESS.md`: the diff decides, never the branch name.\n\nSteps 3 and 4 are enforced: `adr-accepted.yml` places an accepted ADR's plan,\nand `closing-references` is the check that refuses a pull request breaking\nstep 4. It also refuses one whose ADR carries a plan and still says\n`status: proposed`, because that plan would never be placed.\nSteps 1 and 2 are otherwise yours.\n";
+
+const CHOSEN ={ alignmentProcessPaths: ["docs/adr/**"] };
 const agents = (root: string) => generateAgentsMd(mockProjectScan({ root, name: "consumer" }), "2026-01-01");
 const processRule = (root: string) =>
   generateScopedRules(mockProjectScan({ root, name: "consumer" })).find(r => r.filename === ALIGNMENT_PROCESS_RULE_FILE)!
@@ -45,8 +49,16 @@ describe("#5331: a consumer's `paths:` on alignment-process.md", () => {
       const rule = processRule(root);
       expect(rule.startsWith("---\ndescription: ")).toBe(true);
       expect(rule).not.toContain("paths:");
-      expect(rule).toBe(alignmentProcessRule({ scoped: false }));
+      expect(rule).toBe(UNSCOPED_RULE);
     }
+    // A literal, so a change to the unscoped output cannot pass by agreeing with itself.
+    expect(alignmentProcessRule({ scoped: false })).toBe(UNSCOPED_RULE);
+  });
+
+  test("duplicate globs are rendered once, in first-seen order", () => {
+    const rule = processRule(consumer({ alignmentProcessPaths: ["docs/**", "specs/**", "docs/**", " docs/** "] }));
+    expect(rule).toContain('paths:\n  - "docs/**"\n  - "specs/**"\n---');
+    expect(rule.split('  - "docs/**"').length - 1).toBe(1);
   });
 
   test("chosen: AGENTS.md is byte-identical to the unchosen one", () => {
