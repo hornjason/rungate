@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5341-nuc-w588",
+      "paths": [
+        "lib/criterion-successor.ts",
+        "scripts/criterion-successor.ts",
+        "test/criterion-successor.test.ts"
+      ],
+      "issue": 5341
+    }
+  ]
+}

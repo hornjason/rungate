@@ -41,6 +41,15 @@ export interface ClosedIssue {
   names: readonly string[];
 }
 
+/** The merged pull request that closed an issue, and the files it changed (#5341). */
+export interface ClosingPr {
+  pr: number;
+  files: readonly string[];
+}
+
+/** AGENTS.md rule 3: under ten files per issue, so at most the first nine are listed. */
+export const CLOSING_FILES_CAP = 9;
+
 /** The reason a declined close leaves a criterion, said once for both modes. */
 export function deferredWhy(n: number): string {
   return `#${n} was closed as not planned, which is the decision to leave what it names as it is for now: no successor is filed, and an unticked criterion it names stays a gap in declared-work`;
@@ -150,7 +159,30 @@ export function successorTitle(id: string, text: string): string {
 /** Which run filed the successor: on the close's own event, or a later sweep (#2541). */
 export type SuccessorMode = "close" | "sweep";
 
-export function successorBody(id: string, source: string, text: string, closed: number, mode: SuccessorMode = "close", needs: string | null = null): string {
+/**
+ * The "Files this will change" cell (#5341): the closing pull request's files
+ * when one is known, as bullets the #3488 reader (`filesSectionItems`) parses,
+ * else today's "Not named yet" text, so a failed read never names a wrong file.
+ */
+function filesCell(closed: number, closing: ClosingPr | null): string[] {
+  const all = closing === null ? [] : closing.files.filter(f => f.trim() !== "" && !f.includes("`"));
+  const files = all.slice(0, CLOSING_FILES_CAP);
+  if (closing === null || files.length === 0) {
+    return [`Not named yet. Read #${closed} and what merged for it, then name the files before starting (AGENTS.md rule 2), and split this issue if it is more than one change.`];
+  }
+  const cut = all.length > files.length ? ` The PR changed ${all.length} files; these are the first ${files.length}.` : "";
+  return [`From #${closed}'s merged PR #${closing.pr}; confirm or narrow before starting.${cut}`, "", ...files.map(f => `- \`${f}\``)];
+}
+
+export function successorBody(
+  id: string,
+  source: string,
+  text: string,
+  closed: number,
+  mode: SuccessorMode = "close",
+  needs: string | null = null,
+  closing: ClosingPr | null = null,
+): string {
   const how =
     mode === "sweep"
       ? `${SUCCESSOR_ISSUE_MARKER}, on a run that was not answering #${closed}'s own close. #${closed} was the last issue to name ${id}, and it is closed.`
@@ -164,7 +196,7 @@ export function successorBody(id: string, source: string, text: string, closed: 
     "",
     "## Files this will change",
     "",
-    `Not named yet. Read #${closed} and what merged for it, then name the files before starting (AGENTS.md rule 2), and split this issue if it is more than one change.`,
+    ...filesCell(closed, closing),
     "",
     "## How we will know",
     "",
@@ -184,6 +216,7 @@ export function planSuccessors(
   specText: (path: string) => string | null,
   milestones: readonly SuccessorMilestone[],
   mode: SuccessorMode = "close",
+  closing: ClosingPr | null = null,
 ): SuccessorPlan {
   // Every spec that owes an id, never only the last: an id two specs both
   // state is a collision the spec sweep reports and never merges, and which
@@ -241,7 +274,7 @@ export function planSuccessors(
       phase,
       prefix,
       title: successorTitle(id, criterion.text),
-      body: successorBody(id, o.source, criterion.text, closed.number, mode, criterion.needs),
+      body: successorBody(id, o.source, criterion.text, closed.number, mode, criterion.needs, closing),
       milestone: { number: milestone.number, title: milestone.title },
     });
   }
@@ -268,6 +301,8 @@ export function sweepSuccessors(
   deferred: ReadonlyMap<string, number> = new Map(),
   /** The issue whose close event this run answers, cited as "close"; any other is a "sweep" citation. */
   eventNumber?: number,
+  /** The merged pull request that closed each issue, where one was read (#5341). */
+  closingPrs: ReadonlyMap<number, ClosingPr> = new Map(),
 ): SuccessorPlan {
   const byIssue = new Map<number, string[]>();
   const leave: { id: string; why: string }[] = [];
@@ -290,7 +325,7 @@ export function sweepSuccessors(
   const file: Successor[] = [];
   const refusals: string[] = [];
   for (const [number, names] of byIssue) {
-    const plan = planSuccessors({ number, names }, owed, specText, milestones, number === eventNumber ? "close" : "sweep");
+    const plan = planSuccessors({ number, names }, owed, specText, milestones, number === eventNumber ? "close" : "sweep", closingPrs.get(number) ?? null);
     if ("why" in plan) {
       refusals.push(plan.why);
       continue;
@@ -394,4 +429,43 @@ export function outOfFormCarriers(
     }
   }
   return out;
+}
+
+/** A claim file is one branch's own bookkeeping, written only by that branch (#5341): never a file to change. */
+const CLAIM_FILE = /^\.claude\/file-claims\/[^/]+\.json$/;
+
+/**
+ * The merged pull request that closed issue `n` and its changed files, or null (#5341).
+ * `run` is the REST reader (`gh api …` args to stdout), injected so a test can feed the readings.
+ * Null whenever the answer is not certain, so the cell says "Not named yet" and never a wrong file:
+ * the issue's LAST `closed` event must carry a commit (an issue reopened and closed by hand is not
+ * that PR's), exactly one merged PR must have that commit as its merge commit (a rebase merge's
+ * merge_commit_sha is usually not the commit that says "Fixes #N", so it falls back too), and any
+ * failed read is null. Claim files and removed files are dropped from the list.
+ */
+export function readClosingPr(run: (args: readonly string[]) => string, repo: string, n: number): ClosingPr | null {
+  try {
+    const events = run(["api", "--paginate", `repos/${repo}/issues/${n}/timeline?per_page=100`, "--jq", '.[] | select(.event == "closed") | {commit_id} | @json'])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => JSON.parse(l) as { commit_id: string | null });
+    const sha = events.at(-1)?.commit_id;
+    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return null;
+    const prs = run(["api", `repos/${repo}/commits/${sha}/pulls`, "--jq", ".[] | {number, merged_at, merge_commit_sha} | @json"])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => JSON.parse(l) as { number: number; merged_at: string | null; merge_commit_sha: string | null })
+      .filter(p => p.merged_at !== null && p.merge_commit_sha === sha);
+    if (prs.length !== 1) return null;
+    const pr = prs[0]!.number;
+    const files = run(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[] | {filename, status} | @json"])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => JSON.parse(l) as { filename: string; status: string })
+      .filter(f => f.status !== "removed" && !CLAIM_FILE.test(f.filename))
+      .map(f => f.filename);
+    return files.length === 0 ? null : { pr, files };
+  } catch {
+    return null;
+  }
 }
