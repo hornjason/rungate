@@ -802,7 +802,9 @@ const UNCLAIMED_RATCHET = 150;
 // refusal to promote what it holds, which no registered pattern expresses; test/rejected-constraints.test.ts names it.
 // 272 -> 273 (#5339): SC-2803 ticked by `sync-sc-status --only SC-2803` — a review lens whose proof is a
 // banked reading of the deployed reviewer, which no registered pattern expresses; test/prompt-audit-lens.test.ts names it.
-const CLAIMED_UNBINDABLE = 273;
+// 273 -> 274 (#5346): SC-1931 ticked by `sync-sc-status --only SC-1931` — a scan of every rendered baseline rule body for
+// identifiers and project-only paths, which no registered pattern expresses; test/baseline-rule-identifiers.test.ts names it.
+const CLAIMED_UNBINDABLE = 274;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
