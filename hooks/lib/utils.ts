@@ -3762,7 +3762,7 @@ function withoutLongTimeoutWrapper(command: string): string {
  * #5313: `bash -n <one word>` reads the script and runs nothing (noexec), so the stage is read as `:`. Only the bare `-n` flag and
  * one operand word match: `-n` beside `-c` or any other flag, or a shell with no operand (it reads stdin), is left as typed.
  */
-const SYNTAX_CHECK = /(^|[\s;&|(])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh) -n (?:"?\$(\w+)"?|"?\$\{(\w+)\}"?|([\w.\/~-]+))(?=(?:[ \t]+\d*>[&>]?\S*)*[ \t]*(?:[;&|)\n]|$))/g;
+const SYNTAX_CHECK = /(^|[\s;&|(])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh) -n (?:"?\$(\w+)"?|"?\$\{(\w+)\}"?|([\w.\/~-]+))(?=[\s;&|)]|$)/g;
 function withoutSyntaxChecks(command: string): string {
   // An operand variable is read only when this line gives it one literal path and spells its name nowhere else: `F=+n; bash -n $F x.sh` runs x.sh.
   return command.replace(SYNTAX_CHECK, (whole: string, lead: string, v1?: string, v2?: string) => {
