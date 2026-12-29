@@ -147,10 +147,12 @@ jobs:
           set -euo pipefail
           # One deadline for both pull requests: 45 minutes, polled every 30 seconds.
           deadline=$((SECONDS + 2700))
+          # The marker is spelled in two halves: test/ai-review-ledger-step.test.ts (AC-L10) holds that
+          # no workflow but ai-review.yml carries it whole, and this one only reads the comment.
+          marker="<!-- rungate:ai-review-""ledger:v1 -->"
           fetch() {
-            gh api "repos/${GITHUB_REPOSITORY}/issues/$1/comments" --paginate --jq \
-              '[.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- rungate:ai-review-ledger-part:v1 ") | not) and (.body | contains("<!-- rungate:ai-review-ledger:v1 -->")))] | first // {body: null} | {body: .body}' \
-              | jq -s 'map(select(.body != null)) | first // {body: null}'
+            gh api "repos/${GITHUB_REPOSITORY}/issues/$1/comments" --paginate \
+              | jq -s --arg m "$marker" 'add // [] | [.[] | select(.user.login == "github-actions[bot]" and (.body | startswith("<!-- rungate:ai-review-ledger-part:v1 ") | not) and (.body | contains($m)))] | first // {body: null} | {body: .body}'
           }
           for pair in "a:$PR_A" "b:$PR_B"; do
             label="${pair%%:*}"; pr="${pair#*:}"

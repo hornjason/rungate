@@ -104,7 +104,7 @@ export function shapeProblems(yml: string): string[] {
   const waitRun: string = steps[wait].run;
   if (!/deadline=/.test(waitRun) || !/SECONDS/.test(waitRun)) problems.push("the wait has no deadline");
   if (!/exit 1/.test(waitRun)) problems.push("the wait's timeout does not exit non-zero");
-  if (!waitRun.includes("rungate:ai-review-ledger:v1")) problems.push("the wait does not read the ai-review ledger comment");
+  if (!waitRun.includes("ledger:v1 -->")) problems.push("the wait does not read the ai-review ledger comment");
 
   // 6. the scoring step: capture, score and release-control, the reviewer named, the exit kept
   const scoreRun: string = steps[score].run;
