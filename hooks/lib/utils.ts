@@ -2584,8 +2584,17 @@ function withoutReaderPrints(raw: string): string {
   return out;
 }
 
+/**
+ * #5313: an awk program that only prints fields of its input (`{print}`, `{print $1}`, `{print $5, $9}`, `{print $NF}`). Its `print` forwards what
+ * it reads and builds no text, so it is no print stage: `sh ./run.sh | awk '{print $1}'` hands nothing built on this line to a shell. A program with
+ * any other statement, a string, a redirect or a pipe is left as it is.
+ */
+function withoutFieldPrintAwk(text: string): string {
+  return text.replace(/\b((?:g|m|n)?awk\s+(?:-F\s*\S+\s+)?)'\{\s*print(?:\s+\$(?:\d+|NF)(?:\s*,\s*\$(?:\d+|NF))*)?\s*\}'/g, "$1'{ }'");
+}
+
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(text))))));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(text)))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
