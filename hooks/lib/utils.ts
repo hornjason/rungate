@@ -3690,7 +3690,7 @@ function scanPositions(src: string): PositionStage[] | null {
     if (ch === "'") {
       const end = src.indexOf("'", i + 1);
       if (end < 0) return null;
-      w().quoted = true; w().val += src.slice(i + 1, end); i = end; continue;
+      w().quoted = true; if (/\$\(|`/.test(src.slice(i + 1, end))) positionState.sqSub = true; w().val += src.slice(i + 1, end); i = end; continue;
     }
     if (ch === '"') {
       w().quoted = true;
@@ -3840,14 +3840,14 @@ function positionKnownProgram(val: string): boolean {
 }
 
 /** #5313: state one line's stages share: variables assigned a literal, every name already on the line, and whether a print or heredoc writes a file. */
-const positionState = { assigned: new Map<string, { val: string; quoted: boolean }>(), seen: new Set<string>(), printWrites: false };
+const positionState = { assigned: new Map<string, { val: string; quoted: boolean }>(), seen: new Set<string>(), printWrites: false, sqSub: false };
 
 /** #5313: a shell given a script file (not `-c`, not stdin): the file is a literal not named earlier on the line, or a variable assigned a literal path. */
 function shellOperandIsPlain(rest: PositionWord[]): boolean {
   const ops = rest.filter(x => !x.val.startsWith("-"));
   const op = ops[0];
   if (!op) return false;
-  if (positionState.seen.has(op.val.replace(/^\.\//, ""))) return false;
+  if (!op.exp && positionState.seen.has(op.val.replace(/^\.\//, ""))) return false;
   if (op.exp) {
     const m = /^\$\{?([A-Za-z_]\w*)\}?(?![\w$])/.exec(op.val);
     const a = m ? positionState.assigned.get(m[1]) : undefined;
@@ -3894,7 +3894,7 @@ function stageIsInert(stage: PositionStage, from: number, defs: Set<string>, dep
   if (POSITION_SHELLS.has(name)) {
     if (stage.piped || stage.fed || stage.heredoc !== null) return false;
     const c = rest.findIndex(x => /^-[A-Za-z]*c[A-Za-z]*$/.test(x.val) && !x.exp);
-    if (c < 0) return shellOperandIsPlain(rest);
+    if (c < 0) return depth === 0 && shellOperandIsPlain(rest);
     const body = rest[c + 1];
     if (!body || body.exp) return false;
     return commandLineIsInert(body.val, defs, depth + 1);
@@ -3931,7 +3931,7 @@ function stageIsInert(stage: PositionStage, from: number, defs: Set<string>, dep
     const text = rest.map(x => x.val).join(" ") + "\n" + (stage.heredoc ?? "");
     if (/gh|github|chr\b|pack|sprintf|\bjoin\b|reverse|decode|fromCharCode|atob|base64|\beval\b|\b(?:sh|bash|zsh|dash|ksh|source)\b|s\/[^\/]*\/[^\/]*\/[a-z]*e/i.test(text)) return false;
     const wrapper = /alarm shift;\s*exec @ARGV/.test(text);
-    if (!wrapper && /\b(?:system|exec|spawn|spawnSync|popen|subprocess|child_process|execSync|Bun|Deno|os\.system|shell_exec|passthru|proc_open|IO\.popen|Open3)\b|`/.test(text)) return false;
+    if (!wrapper && /\b(?:system|exec\w*|spawn\w*|popen|subprocess|child_process|Bun|Deno|os\.system|shell_exec|passthru|proc_open|IO\.popen|Open3)\b|`/.test(text)) return false;
     if (rest.some(x => x.exp && x.val === "\u0001") && !wrapper) return false;
     if (wrapper) {
       const at = rest.findIndex(x => x.val.includes("alarm shift"));
@@ -3951,8 +3951,12 @@ function commandLineIsInert(text: string, defs: Set<string>, depth: number): boo
   if (depth > 6) return false;
   const stages = scanPositions(text);
   if (!stages) return false;
-  if (stages.some(s => s.writes.length > 0 && (s.heredoc !== null || s.words.some(x => /^(?:echo|printf|cat)$/.test(x.val))))) positionState.printWrites = true;
+  if (stages.some(s => s.writes.length > 0)) positionState.printWrites = true;
   for (const stage of stages) {
+    // A here-document body that holds a shell after a separator is text a shell may be handed.
+    if (stage.heredoc !== null && /[;&|(]\s*(?:sh|bash|zsh|dash|ksh|eval|source)\b/.test(stage.heredoc)) return false;
+    // Two expansions then a number is the shape of `$gh $verb 5`.
+    for (let k = 0; k + 2 < stage.words.length; k++) if (stage.words[k].exp && stage.words[k + 1].exp && /^\d+$/.test(stage.words[k + 2].val) && !stage.words[k + 2].exp) return false;
     for (const word of stage.words) for (const sub of word.subs) if (!commandLineIsInert(sub, defs, depth + 1)) return false;
     const headAt = positionHead(stage);
     // A shell word in a string that also holds an expansion, or after a separator beside one, is text a shell may be handed.
@@ -3964,12 +3968,12 @@ function commandLineIsInert(text: string, defs: Set<string>, depth: number): boo
     for (let k = 0; k < headAt; k++) {
       const m = /^([A-Za-z_]\w*)=(.*)$/.exec(stage.words[k].val);
       if (!m) continue;
-      if (headAt < stage.words.length && /^(?:PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|GIT_\w+|PAGER|EDITOR|VISUAL|NODE_OPTIONS|PERL5OPT|PYTHONSTARTUP|RUBYOPT|BUN_\w+)$/.test(m[1]) && positionHead(stage) === k + 1 + stage.words.slice(k + 1, headAt).length && !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE)$/.test(m[1])) return false;
+      if (/^(?:PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|GIT_\w+|PAGER|EDITOR|VISUAL|NODE_OPTIONS|PERL5OPT|PYTHONSTARTUP|RUBYOPT|BUN_\w+)$/.test(m[1]) && !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE)$/.test(m[1])) return false;
       if (stage.words[k].exp) positionState.assigned.delete(m[1]);
       else positionState.assigned.set(m[1], { val: m[2], quoted: stage.words[k].quoted });
     }
     if (positionState.printWrites && headAt < stage.words.length && /^(?:mv|cp|ln|install|dd)$/.test(stage.words[headAt].val) && stage.words.slice(headAt).some(x => x.exp)) return false;
-    const after = () => { for (const x of stage.words) positionState.seen.add(x.val.replace(/^\.\//, "")); for (const x of stage.writes) positionState.seen.add(x.val.replace(/^\.\//, "")); };
+    const after = () => { for (const x of stage.words) if (!x.exp) positionState.seen.add(x.val.replace(/^\.\//, "")); for (const x of stage.writes) positionState.seen.add(x.val.replace(/^\.\//, "")); };
     // A print or heredoc whose output lands in a file named by an expansion, or in a script-like file, may be run later.
     if (stage.writes.some(t => t.exp || /\.(?:sh|bash|zsh|ksh|dash|command|js|mjs|ts|py|rb|pl)$|(?:^|\/)(?:Makefile|package\.json|\.[\w.]*rc|\.profile|\.zshenv|\.bash_profile)$|\/(?:\.git|hooks|bin)\//.test(t.val)) && (stage.heredoc !== null || stage.words.some(x => /^(?:echo|printf|cat)$/.test(x.val)))) return false;
     if (defs.size && stage.words.some((x, k) => k > headAt && defs.has(x.val))) return false;
@@ -3994,12 +3998,13 @@ export function cannotSpellClose(command: string): boolean {
   if (/clos|fix|resolv/i.test(flat) || /clos|fix|resolv/i.test(bare)) return false;
   if (/\$['"]|\\x[0-9a-fA-F]|\\u[0-9a-fA-F]|\\[0-7]{3}|\+=|printf\s+-v|\bdeclare\s+-n|\bread\b.*<<</.test(command)) return false;
   if (runsWrittenFile(flat)) return false;
+  if (/`[^`]*\$\([^`]*`/.test(command)) return false;
   if (/\bprintf\b[^|;&\n]*(?:[A-Za-z]%[-0-9.]*[sbqdc]|%[-0-9.]*[sbqdc][A-Za-z])/.test(command)) return false;
   const defs = new Set([...command.matchAll(/(?:^|[;&|{(\n]\s*)(?:function\s+)?([A-Za-z_][\w.:-]*)\s*\(\s*\)/g)].map(m => m[1]));
   for (const m of command.matchAll(/(?:^|[;&|{(\n]\s*)function\s+([A-Za-z_][\w.:-]*)/g)) defs.add(m[1]);
   if (defs.size && /\$[@*1-9]|\$\{[@*1-9]/.test(command)) return false;
-  positionState.assigned.clear(); positionState.seen.clear(); positionState.printWrites = false;
-  return commandLineIsInert(command, defs, 0);
+  positionState.assigned.clear(); positionState.seen.clear(); positionState.printWrites = false; positionState.sqSub = false;
+  return commandLineIsInert(command, defs, 0) && !positionState.sqSub;
 }
 
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
