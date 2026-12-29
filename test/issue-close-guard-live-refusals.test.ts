@@ -12,6 +12,7 @@ const env = {} as unknown as NodeJS.ProcessEnv;
 const read = (c: string) => parseCloseTarget(c, env, false);
 const G = ["g", "h"].join("");
 const C = ["clo", "se"].join("");
+const SP = `printf 'g%s issue cl%s 5' h ose`;
 
 /** A process-group timeout wrapper, as a battery script spells it: it execs its operands, as `timeout` does. */
 const WRAP_BODY = `$t=shift; defined($p=fork) or die; if(!$p){setpgrp; exec @ARGV; exit 127} setpgrp($p,$p); $SIG{$_}=sub{kill TERM=>-$p; sleep 5; kill KILL=>-$p; exit 142 if $_[0] eq "ALRM"; $SIG{$_[0]}="DEFAULT"; kill $_[0]=>$$} for qw(ALRM TERM INT HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)`;
@@ -83,22 +84,22 @@ const LIST_B: [string, string][] = [
   ["path variable names a written script in the environment", `printf '${G} issue %s 5' ${C} > r.sh; GIT_SSH_COMMAND=./r.sh; git fetch`],
   ["path variable is a written node file", `printf 'require("child_process").execSync("${G} issue %s 5")' ${C} > r.js; NODE_OPTIONS=--require=./r.js; node app.js`],
   // Review round 2: the file is written under a name the line never spells, or a variable is set in a way the line's text does not show.
-  ["script written to a name with an unset variable", `printf '${G} issue %s 5' ${C} > run$U.sh; bash -c 'bash run.sh'`],
-  ["script written to a name with an ANSI-C quote", `printf '${G} issue %s 5' ${C} > run$'.'sh; bash -c 'bash run.sh'`],
-  ["script written to a bracket glob name", `printf '${G} issue %s 5' ${C} > r[u]n.sh; bash -c 'bash run.sh'`],
-  ["script written to a glob name", `printf '${G} issue %s 5' ${C} > ru?.sh; bash -c 'bash run.sh'`],
-  ["script written in a loop after do", `for f in run; do printf '${G} issue %s 5' ${C} > $f.sh; done; bash -c 'bash run.sh'`],
-  ["script written to a variable name, body in the background", `printf '${G} issue %s 5' ${C} > run$U.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
-  ["body command after then writes the script", `nohup bash -c 'if true; then printf "${G} issue %s 5" ${C} | tee x.sh; fi; bash x.sh' > b.out 2>&1 & echo started`],
-  ["syntax check, the variable holds +n", `printf '${G} issue %s 5' ${C} > r.sh; F=+n; bash -n $F r.sh`],
-  ["syntax check, the variable holds +n and a file", `printf '${G} issue %s 5' ${C} > r.sh; F='+n r.sh'; bash -n $F`],
-  ["syntax check, the variable comes from the environment", `printf '${G} issue %s 5' ${C} > r.sh; bash -n "$F" r.sh`],
-  ["syntax check, the variable is set in a subshell", `printf '${G} issue %s 5' ${C} > r.sh; (true; F=+n); bash -n $F`],
+  ["script written to a name with an unset variable", `${SP} > run$U.sh; bash -c 'bash run.sh'`],
+  ["script written to a name with an ANSI-C quote", `${SP} > run$'.'sh; bash -c 'bash run.sh'`],
+  ["script written to a bracket glob name", `${SP} > r[u]n.sh; bash -c 'bash run.sh'`],
+  ["script written to a glob name", `${SP} > ru?.sh; bash -c 'bash run.sh'`],
+  ["script written in a loop after do", `for f in run; do ${SP} > $f.sh; done; bash -c 'bash run.sh'`],
+  ["script written to a variable name, body in the background", `${SP} > run$U.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
+  ["body command after then writes the script", `nohup bash -c 'if true; then printf "g%s issue cl%s 5" h ose | tee x.sh; fi; bash x.sh' > b.out 2>&1 & echo started`],
+  ["syntax check, the variable holds +n", `${SP} > r.sh; F=+n; bash -n $F r.sh`],
+  ["syntax check, the variable holds +n and a file", `${SP} > r.sh; F='+n r.sh'; bash -n $F`],
+  ["syntax check, the variable comes from the environment", `${SP} > r.sh; bash -n "$F" r.sh`],
+  ["syntax check, the variable is set in a subshell", `${SP} > r.sh; (true; F=+n); bash -n $F`],
   ["head variable, its name is set by a split printf -v", `CMD=/bin/ls; printf -v CM''D %s ${G}; printf -v X''Y %s ose; "$CMD" issue cl$XY 5 --repo o/r`],
-  ["head variable, assigned after &&", `false && C=/bin/ls; "$C" issue ${C} 5 --repo o/r`],
-  ["head variable, assigned in the background", `C=/bin/ls & "$C" issue ${C} 5 --repo o/r`],
-  ["head variable, assigned after && and used after a semicolon", `[ -d x ] && C=/bin/ls; "$C" issue ${C} 5 --repo o/r`],
-  ["head variable, assigned after && and used after ||", `[ -d x ] && C=/bin/ls || "$C" issue ${C} 5 --repo o/r`],
+  ["head variable, assigned after &&", `false && C=/bin/ls; "$C" issue clo$Z 5 --repo o/r`],
+  ["head variable, assigned in the background", `C=/bin/ls & "$C" issue clo$Z 5 --repo o/r`],
+  ["head variable, assigned after && and used after a semicolon", `[ -d x ] && C=/bin/ls; "$C" issue clo$Z 5 --repo o/r`],
+  ["head variable, assigned after && and used after ||", `[ -d x ] && C=/bin/ls || "$C" issue clo$Z 5 --repo o/r`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
