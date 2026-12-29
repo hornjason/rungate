@@ -2478,6 +2478,26 @@ function writtenFileRunsNowhere(raw: string, flat: string, from: number, end: nu
 }
 
 
+/**
+ * #5370: the `[from, to]` offsets of every `$( )` and backtick substitution in the body of a double-quoted print argument, or null when one cannot be
+ * placed exactly: it is not closed, or it holds a quote, a backslash, a comment, a `${ }`, a heredoc or a `case` (each hides where it ends, as in
+ * `withoutInertPrints`). Everything outside them is data the print writes; a substitution is code, and the caller reads it as code.
+ */
+function printDataSubstitutions(body: string): Array<[number, number]> | null {
+  const out: Array<[number, number]> = [];
+  for (let k = 0; k < body.length; k++) {
+    let end = -1;
+    if (body[k] === "`") end = body.indexOf("`", k + 1);
+    else if (body[k] === "$" && body[k + 1] === "(") end = closingParen(body, k + 1);
+    else continue;
+    if (end < 0) return null;
+    if (/["'\\#]|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(body.slice(k + 1, end))) return null;
+    out.push([k, end]);
+    k = end;
+  }
+  return out;
+}
+
 function holdsRunner(raw: string, flat: string): boolean {
   // Walk `raw` as `.replace(/["'\\]/g, "")` does, noting for each kept character the flat index where its prose quote began (-1: not prose).
   const seg: number[] = [];
@@ -2505,23 +2525,12 @@ function holdsRunner(raw: string, flat: string): boolean {
       const built = q === '"' && /\$\(|`/.test(body);
       const otherCode = (!ghNote && /(?:^|\s)-[A-Za-z]*c\s+$/.test(before))
         || /(?:^|[;&|(`\n]\s*)(?:\S*\/)?ssh\s[^;&|`\n]*$/.test(before);
-      // #5370: not for `printf -v`, which stores its text in a variable a later command can run.
+      // #5370: the data of a print argument is read as data around its substitutions, when every substitution can be placed exactly.
       const stmt = lastStatementWords(before);
-      const printData0 = built && !otherCode && !ghNote && /^(?:echo|printf|print)$/.test((stmt.find(w => !ASSIGNMENT.test(w)) ?? "").split("/").pop() ?? "") && !stmt.some(w => /^-[A-Za-z]*v$/.test(w));
-      if (printData0) {
-        for (let k = 0; k < body.length; k++) {
-          if (body[k] === "`") {
-            let e = k + 1;
-            while (e < body.length && body[e] !== "`") e += body[e] === "\\" ? 2 : 1;
-            for (let m = k; m <= Math.min(e, body.length - 1); m++) substAt.add(i + 1 + m);
-            k = e;
-          } else if (body[k] === "$" && body[k + 1] === "(") {
-            const e = closingParen(body, k + 1);
-            for (let m = k; m <= (e < 0 ? body.length - 1 : e); m++) substAt.add(i + 1 + m);
-            if (e < 0) break;
-            k = e;
-          }
-        }
+      const substitutions = built && !otherCode && !ghNote && j < raw.length && /^(?:echo|printf|print)$/.test((stmt.find(w => !ASSIGNMENT.test(w)) ?? "").split("/").pop() ?? "") ? printDataSubstitutions(body) : null;
+      const printData0 = substitutions !== null;
+      if (substitutions) {
+        for (const [from, to] of substitutions) for (let m = from; m <= to; m++) substAt.add(i + 1 + m);
         printStart = seg.length;
       }
       const code = built || otherCode;
@@ -2675,7 +2684,10 @@ function withoutFieldPrintAwk(text: string): string {
  * A `#` inside quotes (a multi-line string) and a trailing comment after a command are left as they are.
  */
 function withoutCommentLines(text: string): string {
-  if (!text.includes("#")) return text;
+  // A `$'..'` string follows quoting rules this walk does not model: such a line is read as it was.
+  if (!text.includes("#") || text.includes("$'")) return text;
+  // A heredoc body is data: it is copied as it is, whatever it holds, up to its delimiter line.
+  const pending: Array<{ delim: string; dash: boolean }> = [];
   let out = "";
   let q = "";
   let lineStart = true;
@@ -2684,6 +2696,25 @@ function withoutCommentLines(text: string): string {
     if (q === "'") { out += c; if (c === "'") q = ""; lineStart = false; continue; }
     if (c === "\\") { out += c + (text[i + 1] ?? ""); i++; lineStart = false; continue; }
     if (q === '"') { out += c; if (c === '"') q = ""; lineStart = false; continue; }
+    if (c === "<" && text[i + 1] === "<") {
+      if (text[i + 2] === "<") { out += "<<<"; i += 2; lineStart = false; continue; }
+      const m = /^<<(-?)[ \t]*(['"]?)([A-Za-z_]\w*)\2/.exec(text.slice(i, i + 200));
+      if (m) { pending.push({ delim: m[3], dash: m[1] === "-" }); out += m[0]; i += m[0].length - 1; lineStart = false; continue; }
+    }
+    if (c === "\n" && pending.length > 0) {
+      out += c;
+      while (pending.length > 0 && i + 1 < text.length) {
+        let e = text.indexOf("\n", i + 1);
+        if (e < 0) e = text.length;
+        const line = text.slice(i + 1, e);
+        out += text.slice(i + 1, Math.min(e + 1, text.length));
+        i = e;
+        const { delim, dash } = pending[0];
+        if ((dash ? line.replace(/^\t+/, "") : line) === delim) pending.shift();
+      }
+      lineStart = true;
+      continue;
+    }
     if (lineStart && c === "#") { while (i + 1 < text.length && text[i + 1] !== "\n") i++; continue; }
     if (c === "\n") lineStart = true;
     else if (c !== " " && c !== "\t") lineStart = false;

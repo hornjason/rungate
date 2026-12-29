@@ -123,7 +123,8 @@ describe("#4964: a shell that a shell would run still reads ambiguous", () => {
     `echo x | awk '{print " -c source "}'`,
     `su -c "echo gh issue close 5 -R o/r bash" root`,
     `ssh h 'echo gh issue close 5 -R o/r b sh'`,
-    `echo "x $(printf y) bash" > f`,
+    // #5370: `echo "x $(printf y) bash" > f` is data written to a file and reads as none; the substitution is code, so it keeps the refusal when it runs a shell.
+    `echo "x $(printf y | bash)" > f`,
     `echo 'x'; eval "echo y; bash"`,
   ])("%s", line => {
     expect(read(line)).toBe("ambiguous");

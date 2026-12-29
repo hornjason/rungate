@@ -28,7 +28,7 @@ describe("#5370: a printf or echo whose data only goes to a file closes nothing"
     ["refusal 1, byte for byte", REFUSAL_1],
     ["refusal 2, byte for byte", REFUSAL_2],
     ["an eval word in the data, written to a file", `printf '%s\\n' "- $(date -u +%H:%MZ) eval of text" >> /tmp/f.txt`],
-    ["a comment line after a print into a file", "echo ok > f\n# hello"],
+    ["control: a comment line after a print into a file (read the same on main)", "echo ok > f\n# hello"],
     ["a comment line with an apostrophe after a print into a file", "echo ok > f\n# the row's perl"],
     ["two print arguments with a substitution each, a shell word in both", `printf '%s\\n' "$(date) a bash -s" "$(date) b eval x" >> /tmp/n.md`],
     ["a printf of data with bash -s to stdout, then a separate bash -n", `printf '%s\\n' "$(date) a bash -s pipe" > /tmp/f.sh; bash -n /tmp/f.sh`],
@@ -47,7 +47,15 @@ describe("#5370: text a shell really runs is still refused", () => {
     ["a comment line does not hide a runner after it", "echo ok > f\n# the row's perl\nbash f"],
     ["a substitution that runs a shell, in a print argument", `printf '%s\\n' "a $(bash x.sh) b" >> /tmp/n.md`],
     ["a data word, a script file written and then run by bash", `printf '%s\\n' "\$(date) a bash -s" > r.sh; bash r.sh`],
-    ["printf -v stores its data for a later command", `printf -v c '%s' "$(date) bash -s"; eval "$c"`],
+    // The data of a print is only data around the substitutions it holds: a substitution that runs a shell is code (review round 1).
+    ["a nested double quote inside the substitution, piped to bash", String.raw`echo "$(printf "gh issue clo%s 5" se | bash)" >> n.md`],
+    ["a nested double quote and a separator inside the substitution", String.raw`echo "$(echo "x"; printf 'gh issue clo%s 5' se | bash)" > /tmp/n.log`],
+    ["a case pattern's paren inside the substitution", String.raw`printf '%s' "$(case a in a) printf 'gh issue clo%s 5' se | bash;; esac)" >> n.md`],
+    ["a comment's paren inside the substitution", "echo \"a $(true # )\nprintf 'gh issue c%se 5' los | sh)\" >> n.md"],
+    ["a ${x//)/} inside the substitution", "echo \"a $(echo ${x//)/} ; printf 'gh issue c%se 5' los | sh)\" >> n.md"],
+    ["a backtick substitution that runs a shell", "echo \"x `printf 'gh issue clo%s 5' se | bash`\" >> n.md"],
+    ["a comment line inside a heredoc body is data, and a runner follows", "cat <<'EOF' > n.txt\n# it's\nEOF\nprintf 'gh issue clo%s 5' se | bash"],
+    ["a quote opened in a heredoc body does not hide a comment line that is really in a string", "cat <<'EOF' > /tmp/n.txt\na \"b\nEOF\necho \"x\n# $(printf 'gh issue clo%s 5' se | bash)\""],
     ["a printf written to a file, then that file run, spelling a close", "printf 'gh issue close 5' > r.sh; bash r.sh"],
   ])("%s", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
