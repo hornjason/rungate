@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5332-nuc-w581",
+      "paths": [
+        "REVIEW.md",
+        "test/prompt-audit-lens.test.ts"
+      ],
+      "issue": 5332
+    }
+  ]
+}
