@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5264-nuc-w577",
+      "paths": [
+        "evals/ai-review-control/release-control.ts",
+        "evals/ai-review-control/run.ts",
+        "test/release-control-check.test.ts"
+      ],
+      "issue": 5264
+    }
+  ]
+}
