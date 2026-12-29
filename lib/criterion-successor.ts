@@ -165,11 +165,13 @@ export type SuccessorMode = "close" | "sweep";
  * else today's "Not named yet" text, so a failed read never names a wrong file.
  */
 function filesCell(closed: number, closing: ClosingPr | null): string[] {
-  const files = closing === null ? [] : closing.files.filter(f => f.trim() !== "" && !f.includes("`")).slice(0, CLOSING_FILES_CAP);
+  const all = closing === null ? [] : closing.files.filter(f => f.trim() !== "" && !f.includes("`"));
+  const files = all.slice(0, CLOSING_FILES_CAP);
   if (closing === null || files.length === 0) {
     return [`Not named yet. Read #${closed} and what merged for it, then name the files before starting (AGENTS.md rule 2), and split this issue if it is more than one change.`];
   }
-  return [`From #${closed}'s merged PR #${closing.pr}; confirm or narrow before starting.`, "", ...files.map(f => `- \`${f}\``)];
+  const cut = all.length > files.length ? ` The PR changed ${all.length} files; these are the first ${files.length}.` : "";
+  return [`From #${closed}'s merged PR #${closing.pr}; confirm or narrow before starting.${cut}`, "", ...files.map(f => `- \`${f}\``)];
 }
 
 export function successorBody(
@@ -427,4 +429,43 @@ export function outOfFormCarriers(
     }
   }
   return out;
+}
+
+/** A claim file is one branch's own bookkeeping, written only by that branch (#5341): never a file to change. */
+const CLAIM_FILE = /^\.claude\/file-claims\/[^/]+\.json$/;
+
+/**
+ * The merged pull request that closed issue `n` and its changed files, or null (#5341).
+ * `run` is the REST reader (`gh api …` args to stdout), injected so a test can feed the readings.
+ * Null whenever the answer is not certain, so the cell says "Not named yet" and never a wrong file:
+ * the issue's LAST `closed` event must carry a commit (an issue reopened and closed by hand is not
+ * that PR's), exactly one merged PR must have that commit as its merge commit (a rebase merge's
+ * merge_commit_sha is usually not the commit that says "Fixes #N", so it falls back too), and any
+ * failed read is null. Claim files and removed files are dropped from the list.
+ */
+export function readClosingPr(run: (args: readonly string[]) => string, repo: string, n: number): ClosingPr | null {
+  try {
+    const events = run(["api", "--paginate", `repos/${repo}/issues/${n}/timeline?per_page=100`, "--jq", '.[] | select(.event == "closed") | {commit_id} | @json'])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => JSON.parse(l) as { commit_id: string | null });
+    const sha = events.at(-1)?.commit_id;
+    if (typeof sha !== "string" || !/^[0-9a-f]{40}$/.test(sha)) return null;
+    const prs = run(["api", `repos/${repo}/commits/${sha}/pulls`, "--jq", ".[] | {number, merged_at, merge_commit_sha} | @json"])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => JSON.parse(l) as { number: number; merged_at: string | null; merge_commit_sha: string | null })
+      .filter(p => p.merged_at !== null && p.merge_commit_sha === sha);
+    if (prs.length !== 1) return null;
+    const pr = prs[0]!.number;
+    const files = run(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[] | {filename, status} | @json"])
+      .split("\n")
+      .filter(l => l.trim() !== "")
+      .map(l => JSON.parse(l) as { filename: string; status: string })
+      .filter(f => f.status !== "removed" && !CLAIM_FILE.test(f.filename))
+      .map(f => f.filename);
+    return files.length === 0 ? null : { pr, files };
+  } catch {
+    return null;
+  }
 }

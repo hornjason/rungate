@@ -51,7 +51,7 @@ import { join, resolve } from "path";
 
 import { boardProjectFor, liveBoardMembership, putOnBoard, reportMembership, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { confirmOnDefaultBranch, decideCloses, outOfFormCarriers, planSuccessors, sweepSuccessors, unfiledReasons, type ClosingPr, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
+import { confirmOnDefaultBranch, decideCloses, outOfFormCarriers, planSuccessors, readClosingPr, sweepSuccessors, unfiledReasons, type ClosingPr, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
@@ -146,29 +146,7 @@ export const LIVE_GITHUB: SuccessorGitHub = {
       .split("\n")
       .filter(l => l.trim() !== "")
       .map(l => JSON.parse(l) as ClosedRecord),
-  closingPr: async (repo, n) => {
-    try {
-      // The issue's own `closed` event carries the commit that closed it; a squash merge is that PR's merge commit.
-      const sha = gh(["api", "--paginate", `repos/${repo}/issues/${n}/timeline?per_page=100`, "--jq", '.[] | select(.event == "closed" and .commit_id != null) | .commit_id'])
-        .split("\n")
-        .map(l => l.trim())
-        .filter(l => l !== "")
-        .pop();
-      if (sha === undefined) return null;
-      const prs = gh(["api", `repos/${repo}/commits/${sha}/pulls`, "--jq", ".[] | select(.merged_at != null and .merge_commit_sha == \"" + sha + "\") | .number"])
-        .split("\n")
-        .map(l => l.trim())
-        .filter(l => l !== "");
-      if (prs.length !== 1) return null;
-      const pr = Number(prs[0]);
-      const files = gh(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[].filename"])
-        .split("\n")
-        .filter(l => l.trim() !== "");
-      return files.length === 0 ? null : { pr, files };
-    } catch {
-      return null;
-    }
-  },
+  closingPr: async (repo, n) => readClosingPr(gh, repo, n),
   createIssue: async (repo, i) =>
     Number(
       gh([
