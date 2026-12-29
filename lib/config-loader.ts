@@ -132,7 +132,7 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
         sessionProfiles: z.array(SessionProfileSchema).superRefine(uniqueProfileNames).optional(),
         // #5331: the `paths:` a consumer puts on alignment-process.md so `scaffold --fix`
         // keeps the rule off its launch surface. A non-string or empty path is unreadable.
-        alignmentProcessPaths: z.array(z.string().min(1)).optional(),
+        alignmentProcessPaths: z.array(z.string().refine(s => s.trim().length > 0, "a path is not blank")).optional(),
       })
       .passthrough()
       .optional(),
