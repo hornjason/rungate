@@ -3795,11 +3795,10 @@ function scanPositions(src: string): PositionStage[] | null {
       dropNext = true; dropOut = ch === ">" && src[i] !== "&"; continue;
     }
     const wd = w();
-    if ((ch === "*" || ch === "?") || (ch === "[" && wd.val !== "") || (ch === "{" && src[i + 1] !== "}" && src[i + 1] !== " " && src[i + 1] !== "\n" && wd.val !== "" || ch === "{" && /^\{[^\s}]*[,.][^\s}]*\}/.test(src.slice(i)))) wd.exp = true;
+    if ((ch === "*" || ch === "?") || (ch === "[" && (wd.val !== "" || /^\[[^\s\]]*\]/.test(src.slice(i, i + 200)))) || (ch === "{" && src[i + 1] !== "}" && src[i + 1] !== " " && src[i + 1] !== "\n" && wd.val !== "" || ch === "{" && /^\{[^\s}]*[,.][^\s}]*\}/.test(src.slice(i, i + 200)))) wd.exp = true;
     wd.val += ch;
   }
   endStage(false);
-  if (heredocWait || dropNext) return stages;
   return stages;
 }
 
@@ -3808,7 +3807,6 @@ const POSITION_KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "do
 const POSITION_WRAPPERS = new Set(["sudo", "doas", "env", "timeout", "nice", "ionice", "nohup", "setsid", "stdbuf", "time", "command", "xargs", "flock", "chrt", "taskset", "caffeinate", "unbuffer"]);
 const POSITION_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash"]);
 const POSITION_INTERPRETERS = new Set(["python", "python2", "python3", "perl", "ruby", "node", "nodejs", "bun", "deno", "php", "lua", "awk", "gawk", "mawk", "nawk", "sed", "osascript", "tclsh", "julia", "Rscript"]);
-/** Programs that hand a word to another program or a remote shell: any expansion among their words is refused. */
 /** #5313: programs that only read or move their arguments as data, so an expansion among them runs nothing. */
 const POSITION_DATA_HEADS = new Set(["cat", "ls", "wc", "grep", "egrep", "fgrep", "head", "tail", "cut", "tr", "uniq", "echo", "printf", "cd", "rm", "mkdir", "touch", "cp", "mv", "stat", "diff", "cmp", "test", "[", "[[", ":", "true", "false", "date", "mktemp", "seq", "sleep", "export", "unset", "local", "readonly", "declare", "shift", "basename", "dirname", "readlink", "realpath", "pwd", "ln", "chmod", "tee", "jq", "case", "for", "select", "return", "exit", "wait", "kill", "tput", "read", "set", "pushd", "popd", "type", "which", "file", "du", "df", "id", "whoami", "hostname", "uname", "nl", "paste", "rmdir", "open", "pbcopy", "bats"]);
 const POSITION_REMOTE = new Set(["ssh", "scp", "parallel", "watch", "docker", "podman", "kubectl", "nsenter", "chroot", "su", "runuser", "script", "at", "batch", "screen", "tmux", "busybox", "trap", "coproc", "nsjail", "firejail", "lima", "limactl", "multipass", "vagrant", "sshpass", "mosh", "gdb", "strace", "ltrace", "valgrind"]);
@@ -3993,10 +3991,11 @@ function commandLineIsInert(text: string, defs: Set<string>, depth: number): boo
  * issue or pull request. An expansion in a data argument, an assignment, a `gh api` path or a file operand is not such a place.
  */
 export function cannotSpellClose(command: string): boolean {
-  const flat = command.replace(/["'\\]/g, "");
+  if (command.length > 20000) return false;
+  const flat = command.replace(/\\\n/g, "").replace(/["'\\]/g, "");
   const bare = flat.replace(/\$\([^()]*\)|\$\{[^}]*\}|\$[A-Za-z_?@*#!$0-9]\w*|`[^`]*`/g, "");
   if (/clos|fix|resolv/i.test(flat) || /clos|fix|resolv/i.test(bare)) return false;
-  if (/\$['"]|\\x[0-9a-fA-F]|\\u[0-9a-fA-F]|\\[0-7]{3}|\+=|printf\s+-v|\bdeclare\s+-n|\bread\b.*<<</.test(command)) return false;
+  if (/\$['"]|\\x[0-9a-fA-F]|\\[uU][0-9a-fA-F]|\\[0-7]{3}|\+=|printf\s+-v|\bdeclare\s+-n|\bread\b.*<<</.test(command)) return false;
   if (runsWrittenFile(flat)) return false;
   if (/`[^`]*\$\([^`]*`/.test(command)) return false;
   if (/\bprintf\b[^|;&\n]*(?:[A-Za-z]%[-0-9.]*[sbqdc]|%[-0-9.]*[sbqdc][A-Za-z])/.test(command)) return false;
