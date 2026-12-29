@@ -1,5 +1,5 @@
 /**
- * SC-1931 (RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md, #5300): baseline rule
+ * Part of SC-1931, which this does not complete (RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md, #5300): baseline rule
  * bodies contain no repo-specific identifier.
  *
  * The baseline is what `scaffold` writes into every consumer, before any
@@ -85,7 +85,7 @@ beforeAll(() => {
 afterAll(() => rmSync(root, { recursive: true, force: true }));
 
 describe("baseline rule bodies carry no repo-specific identifier", () => {
-  test("SC-1931: no baseline rule body names an issue, ADR, date, criterion or one project's spec path", () => {
+  test("no baseline rule body names an issue, ADR, date, criterion or one project's spec path", () => {
     const rules = generateScopedRules(scanProject(root));
     const names = rules.map(r => r.filename);
     for (const expected of EXPECTED_RULES) {
