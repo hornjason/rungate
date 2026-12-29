@@ -13,7 +13,7 @@
  * that), so "no rule outside the baseline loads at launch" holds here by construction: it is the
  * forward guard for the day a scaffold run writes one, and its probe shows it can fail.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -25,6 +25,9 @@ import { isPathScoped, measureSurface, rulePaths, SURFACE_BUDGET_BYTES } from ".
 
 const ROOT = join(import.meta.dir, "..");
 const BASELINE_FLOOR = 5;
+
+// The scaffold child may run for up to 120 s; the file budget must strictly exceed that bound (#4901).
+setDefaultTimeout(150_000);
 
 let dir = "";
 let home = "";
