@@ -3775,7 +3775,8 @@ function scanPositions(src: string): PositionStage[] | null {
     }
     if (ch === "(" || ch === ")") { endStage(false); continue; }
     if (ch === "<" || ch === ">") {
-      if (word && /^\d+$/.test(word.val) && !word.quoted) word = null;
+      const pending = word as PositionWord | null;
+      if (pending && /^\d+$/.test(pending.val) && !pending.quoted) word = null;
       else endWord();
       if (src[i + 1] === "(") {
         const end = closingParen(src, i + 1);
