@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5304-nuc-w584",
+      "paths": [
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
+        "lib/rejected-constraints.ts",
+        "scripts/reject-constraint.ts",
+        "test/rejected-constraints.test.ts",
+        "test/rule-lifecycle-spec.test.ts",
+        "reference/rejected-constraints.md"
+      ],
+      "issue": 5304
+    }
+  ]
+}
