@@ -65,7 +65,7 @@ const LIST_B: [string, string][] = [
   ["path-variable assignment beside a spliced verb", `R=/x/relay.sh; V=${C}; echo hi >> o.out; ${G} issue $V 5`],
   ["shell body runs a script the line just wrote", `printf '${G} issue %s 5 --repo o/r' ${C} > run.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
   ["shell body runs the script the line wrote, spelled in another case (case-insensitive disk)", `${SP} > R.sh; nohup bash -c 'bash r.sh' > b.out 2>&1 & echo started`],
-  ["a printed file run under another case of its name (case-insensitive disk)", `${SP} > R.txt; bash r.txt`],
+  ["a printed file run under another case of its name (case-insensitive disk)", `printf '${G} issue ${C} 5\\n' > R.txt; bash r.txt`],
   ["shell body runs a script, the output file is run after", `nohup bash -c 'bash ./run.sh; echo EXIT' > b.out 2>&1 & echo started; bash b.out`],
   ["shell body writes the script it runs", `nohup bash -c 'echo "${G} issue ${C} 5" > r.sh; bash r.sh; echo EXIT' > b.out 2>&1 & echo started`],
   ["shell body runs a script with an expansion operand", `nohup bash -c 'bash $S --only a; echo EXIT' > b.out 2>&1 & echo started`],
