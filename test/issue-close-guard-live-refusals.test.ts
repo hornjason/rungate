@@ -31,6 +31,8 @@ const LIST_A: [string, string][] = [
   ["runner word beside a print, awk on the pipe", `echo start; sh ./run.sh 2>&1 | awk '{print $1}'`],
   ["glued function head", `mk(){ n=$1; printf "%s\\n" "$n"; }; mk a; echo \${HOME}`],
   ["quoted assignment, two substitutions", `n=x; d="B_$(printf %s "$n" | tr a-z A-Z)_EOF_$(openssl rand -hex 4)"; echo "$d"`],
+  ["syntax check, rewritten file", `F=./relay.sh; perl -0pi -e 's#(foo)#bar\\n$1#' "$F"; grep -n 'bar' $F; bash -n "$F" && echo syntax-ok`],
+  ["syntax check, unquoted variable", `F=./relay.sh; perl -0pi -e 's#a#b#' $F; bash -n $F && echo ok; awk -v n=1 'BEGIN{print n}' $F`],
 ];
 
 /** One line per shape with a real close spliced in. Every one stays refused, whatever else the line holds. */
@@ -49,12 +51,15 @@ const LIST_B: [string, string][] = [
   ["eval of an environment default", `R=\${X:-${G} issue ${C} 5}; eval $R`],
   ["print spliced into a shell", `printf '${G} iss%s 5' 'ue ${C}' | sh`],
   ["rewriter splice, no close letters", `echo '${G} issue cl0se 5' | tr 0 o | sh`],
+  ["syntax check, then the file runs", `printf '${G} issue %s 5 --repo o/r' ${C} > r.sh; bash -n r.sh; bash r.sh`],
+  ["syntax check flag beside -c", `bash -nc "${G} issue $V 5" ; bash -c "$x"`],
+  ["syntax check with no operand reads a pipe", `printf '${G} issue %s 5' ${C} | bash -n | sh`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
-    expect(LIST_A.length).toBe(11);
-    expect(LIST_B.length).toBe(14);
+    expect(LIST_A.length).toBe(13);
+    expect(LIST_B.length).toBe(17);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {

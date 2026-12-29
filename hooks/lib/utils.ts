@@ -3709,8 +3709,17 @@ function withoutLongTimeoutWrapper(command: string): string {
   return command.replace(LONG_TIMEOUT_WRAPPER, "timeout $1");
 }
 
+/**
+ * #5313: `bash -n <one word>` reads the script and runs nothing (noexec), so the stage is read as `:`. Only the bare `-n` flag and
+ * one operand word match: `-n` beside `-c` or any other flag, or a shell with no operand (it reads stdin), is left as typed.
+ */
+const SYNTAX_CHECK = /(^|[\s;&|(])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh) -n (?:"?\$\w+"?|\$\{\w+\}|[\w.\/~-]+)(?=[\s;&|)]|$)/g;
+function withoutSyntaxChecks(command: string): string {
+  return command.replace(SYNTAX_CHECK, "$1:");
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
-  command = withoutLongTimeoutWrapper(command);
+  command = withoutSyntaxChecks(withoutLongTimeoutWrapper(command));
   command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
