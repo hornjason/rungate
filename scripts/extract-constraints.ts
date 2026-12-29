@@ -3,6 +3,7 @@ import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
 import { basename, join, relative } from "path";
 import { SIGNAL_PHRASE_PATTERNS } from "../lib/signal-phrases";
 import { planDocScan, type DocScanPlan } from "../lib/doc-scan-targets";
+import { ownedFileFor } from "../lib/scaffold/owned-files";
 import { lastCommitDates } from "../lib/git-dates";
 import { contentHash } from "../lib/content-hash";
 import {
@@ -212,7 +213,7 @@ export function configProseView(filePath: string, content: string): string {
     throw Object.assign(new Error("package.json scripts is not an object"), { name: "UnlocatableLines" });
   }
   const scripts = pkg.scripts ?? {};
-  let located = 0;
+  const located = new Set<string>();
   const view = lines
     .map((l) => {
       // Trim and drop a trailing comma first, so the pattern needs no
@@ -228,16 +229,21 @@ export function configProseView(filePath: string, content: string): string {
       } catch {
         return "";
       }
-      const isComment = key.startsWith("//");
+      const isComment = key.startsWith("//") && (pkg as Record<string, unknown>)[key] === value;
       const isScript = Object.prototype.hasOwnProperty.call(scripts, key) && scripts[key] === value;
-      if (isScript) located++;
+      if (isScript) located.add(`scripts:${key}`);
+      if (isComment) located.add(`top:${key}`);
       return isComment || isScript ? value : "";
     })
     .join("\n");
   // A file whose script values are not one per line (minified) would read as
   // empty and still count as read. Name it unread instead.
-  const stringScripts = Object.values(scripts).filter((v) => typeof v === "string").length;
-  if (located < stringScripts) {
+  // Per key, not a total: one repeated line must not stand in for a script that was never read.
+  const expected = [
+    ...Object.entries(scripts).filter(([, v]) => typeof v === "string").map(([k]) => `scripts:${k}`),
+    ...Object.entries(pkg as Record<string, unknown>).filter(([k, v]) => k.startsWith("//") && typeof v === "string").map(([k]) => `top:${k}`),
+  ];
+  if (expected.some((k) => !located.has(k))) {
     throw Object.assign(new Error("package.json scripts not one per line"), { name: "UnlocatableLines" });
   }
   return view;
@@ -447,6 +453,11 @@ export async function extractConstraints(
   // the plan is an input a caller may supply — which is also the race the
   // branch is about, a plan taken a moment before the tree moved.
   const scan = options?.plan ?? planDocScan(projectPath);
+  // A workflow rungate generates is rungate's text, not the project's: its comments
+  // would read as "your docs say" on every fresh scaffold, and a job-preserving
+  // file has no line-to-job map to pick out a consumer's own job. One the project
+  // wrote itself is read. Filtered here, not in the plan, which stays import-free.
+  const configSources = scan.configSources.filter(f => ownedFileFor(relative(projectPath, f).split("\\").join("/")) === null);
   const scanFiles = scan.files;
   const existingConstraints = loadExistingConstraints(projectPath);
   const rejectedHashes = loadRejectedHashes(projectPath);
@@ -469,7 +480,7 @@ export async function extractConstraints(
   // SC-1943: the build and CI files, read as prose. Counted in `planned`,
   // `read` and `unread` like any document, so one that cannot be read — or a
   // malformed package.json — is named, not dropped.
-  for (const filePath of scan.configSources) {
+  for (const filePath of configSources) {
     let prose: string;
     try {
       prose = configProseView(filePath, readFileSync(filePath, "utf-8"));
@@ -564,7 +575,7 @@ export async function extractConstraints(
       candidatesRemoved: existingRemoved + rejectedRemoved,
     },
     staleness,
-    coverage: { planned: scanFiles.length + scan.configSources.length, read, unread },
+    coverage: { planned: scanFiles.length + configSources.length, read, unread },
     unreadConstraints: unreadConstraintSection(projectPath),
     evidence,
     retirement,

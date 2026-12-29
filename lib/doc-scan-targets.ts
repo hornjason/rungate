@@ -473,8 +473,8 @@ const MAKEFILE_NAMES: readonly string[] = ["Makefile", "makefile", "GNUmakefile"
  * Makefile is ordinary and reports nothing: absence is not UNMEASURED here,
  * since no routing table promised one.
  *
- * Keyed on the RESOLVED path, so `Makefile` and `makefile` on a
- * case-insensitive filesystem are one file read once, not two sources
+ * Keyed on the file's identity (device and inode), so `Makefile` and `makefile`
+ * on a case-insensitive filesystem are one file read once, not two sources
  * agreeing with each other.
  */
 export function planConfigSources(projectPath: string): { files: string[]; refused: string[] } {

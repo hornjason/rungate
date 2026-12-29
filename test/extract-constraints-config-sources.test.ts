@@ -47,7 +47,7 @@ function project(): string {
     }, null, 2),
   );
   writeFileSync(
-    join(dir, ".github", "workflows", "ci.yml"),
+    join(dir, ".github", "workflows", "deploy.yml"),
     [
       "name: ci",
       "# Do not remove this job; it gates the merge.",
@@ -76,7 +76,7 @@ describe("SC-1943: build and CI files are read for constraints", () => {
       expect(bySource.get("Makefile:2"), "Makefile comment line 2").toContain("must run make check first");
       expect(bySource.get("package.json:5"), "the scripts.lint value, at its own line").toContain("only on staged files");
       expect(bySource.get("package.json:8"), "the // comment key, at its own line").toContain("Do not remove the prepack hook");
-      expect(bySource.get(".github/workflows/ci.yml:2"), "workflow comment").toContain("Do not remove this job");
+      expect(bySource.get(".github/workflows/deploy.yml:2"), "workflow comment").toContain("Do not remove this job");
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -96,7 +96,7 @@ describe("SC-1943: build and CI files are read for constraints", () => {
       const plan = planDocScan(dir);
       expect(plan.files, "config files leaked into the markdown list that feeds staleness").toEqual([]);
       expect(plan.configSources.map(f => f.slice(dir.length + 1)).sort())
-        .toEqual([".github/workflows/ci.yml", "Makefile", "package.json"]);
+        .toEqual([".github/workflows/deploy.yml", "Makefile", "package.json"]);
       const { coverage } = await extractConstraints(dir, { apply: false });
       expect(coverage.planned).toBe(3);
       expect(coverage.read).toBe(3);
@@ -175,6 +175,33 @@ describe("SC-1943: build and CI files are read for constraints", () => {
 
   test("SC-1943: a package.json whose root or scripts is not an object is named unread", async () => {
     for (const body of ["[]", '{"scripts":"echo hi"}', '{"scripts":null}']) {
+      const dir = project();
+      try {
+        writeFileSync(join(dir, "package.json"), body);
+        const { coverage } = await extractConstraints(dir, { apply: false });
+        expect(coverage.unread.map(u => `${u.file} ${u.reason}`), body).toEqual(["package.json UnlocatableLines"]);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
+  });
+
+  test("SC-1943: a workflow rungate generates is left out of the scan, one the project wrote is read", async () => {
+    const dir = project();
+    try {
+      writeFileSync(join(dir, ".github", "workflows", "ci.yml"), "# Never edit the test job, ever.\njobs: {}\n");
+      const { candidates, coverage } = await extractConstraints(dir, { apply: false });
+      const files = candidates.map(c => c.source.split(":")[0]);
+      expect(files).toContain(".github/workflows/deploy.yml");
+      expect(files).not.toContain(".github/workflows/ci.yml");
+      expect(coverage.planned, "the generated workflow is not counted as planned").toBe(3);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: a minified package.json with only // keys, or a repeated line hiding an unread script, is named unread", async () => {
+    const bodies = [
+      '{"//":"you must never skip the lint step, ever"}',
+      ['{', '  "scripts":{"a":"echo x","b":"echo y"},', '  "x": {', '  "a":"echo x"', '  }', '}'].join("\n"),
+    ];
+    for (const body of bodies) {
       const dir = project();
       try {
         writeFileSync(join(dir, "package.json"), body);
