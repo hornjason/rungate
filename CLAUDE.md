@@ -9,9 +9,11 @@ updated: 2026-09-22
 
 @AGENTS.md
 
-## MANDATORY GATE — steps 1 and 2 before any implementation, then 3 and 4 in order
+## MANDATORY GATE — do these steps IN ORDER before any implementation
 
-STOP. Do NOT read source code, edit files, or write code until steps 1 and 2 are done (steps 3 and 4 follow the work):
+**Steps 3 and 4 are SUSPENDED (ADR-051): read `.claude/rules/ship-workflow.md`, which says what to do instead. Steps 1 and 2 still apply.**
+
+STOP. Do NOT read source code, edit files, or write code until all 4 steps are done:
 
 1. Run the tests your change touches: `bun scripts/agent-test.ts` (it already
    runs the `bun test <files>` line `bun scripts/census-routing.ts` prints for your diff;
