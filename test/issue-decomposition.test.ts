@@ -25,6 +25,7 @@ import {
   ADR_STATUSES,
   MAX_FILES,
   MIN_OUTCOME,
+  namesOnlySpecFiles,
   type AdrStatusName,
   type DecompositionRow,
   type LiveTracker,
@@ -173,6 +174,27 @@ describe("parseDecompositionPlan reads a reviewed table", () => {
       expect(reading.rows, "a refused row still produced an issue to create").toEqual([]);
     });
   }
+
+  test("a row naming a spec file AND a code file is accepted as before (#5343)", () => {
+    const r = parseDecompositionPlan(
+      plan("| CRC-C2 | the spec and the code move together | specs/FOO-SPEC.md, lib/a.ts | — | — |"),
+    );
+    expect(r.reading).toBe("MEASURED");
+    expect(r.rows[0].files).toEqual(["specs/FOO-SPEC.md", "lib/a.ts"]);
+  });
+
+  test("every other reader still reads a spec-only row: only --decompose refuses it (#5343 review)", () => {
+    const r = parseDecompositionPlan(plan("| CRC-C2 | an outcome long enough to pass | specs/FOO-SPEC.md | — | — |"));
+    expect(r.reading).toBe("MEASURED");
+    for (const adr of ["ADR-051-retire-the-ship-pipeline.md", "ADR-050-engine-phase-12-a-consumer-runs-the-current-rungate.md"]) {
+      expect(parseDecompositionPlan(readFileSync(join(import.meta.dir, "..", "docs", "adr", adr), "utf8")).reading).toBe("MEASURED");
+    }
+  });
+
+  test("a file merely CONTAINING 'specs/' deeper in its path is not a spec file (#5343)", () => {
+    const r = parseDecompositionPlan(plan("| CRC-C2 | the outcome is long enough | lib/specs/a.ts | — | — |"));
+    expect(r.reading).toBe("MEASURED");
+  });
 
   test("one bad row makes the WHOLE reading unmeasured, not a partial plan", () => {
     // The control the rows above need: the good row is readable on its own,
@@ -854,6 +876,43 @@ describe("scripts/plan-issues --decompose: what reaches GitHub", () => {
   /** A plan row in the markdown the parser actually reads. */
   const planRow = (criterion: string, outcome: string) =>
     `| ${criterion} | ${outcome} | lib/spec-deps.ts | Phase 3 | — |`;
+
+  // #5343: --decompose refuses a row it is about to FILE that names only spec
+  // files, and leaves a row whose issue already exists alone (accepted ADR-050
+  // and ADR-051 carry such rows).
+  const specOnlyRow = (criterion: string, outcome: string) =>
+    `| ${criterion} | ${outcome} | specs/FIXTURE-SPEC.md | Phase 3 | — |`;
+
+  test("#5343: a spec-only row that would be filed is refused and nothing is created", async () => {
+    const { api, created } = recorder({ milestones: ["Phase 3"] });
+    const code = await runInProject(
+      [planRow("CRC-C2", "first outcome"), specOnlyRow("CRC-C3", "second outcome")],
+      api,
+      { project: "fixture", board: { queueLabel: "engine" } },
+      ["--write"],
+    );
+    expect(code).not.toBe(0);
+    expect(created, "the code row was filed beside a refused spec-only row").toEqual([]);
+  });
+
+  test("#5343: a spec-only row whose issue already exists is not refused", async () => {
+    const { api, created } = recorder({ milestones: ["Phase 3"], open: [["second outcome", 77]] });
+    const code = await runInProject(
+      [specOnlyRow("CRC-C3", "second outcome")],
+      api,
+      { project: "fixture", board: { queueLabel: "engine" } },
+      ["--write"],
+    );
+    expect(code).toBe(0);
+    expect(created).toEqual([]);
+  });
+
+  test("#5343: namesOnlySpecFiles reads case, backslashes and ./ , and a mixed row is not spec-only", () => {
+    expect(namesOnlySpecFiles(["specs/A.md", "./specs/B.md", ".\\Specs\\C.md"])).toBe(true);
+    expect(namesOnlySpecFiles(["specs/A.md", "lib/a.ts"])).toBe(false);
+    expect(namesOnlySpecFiles(["lib/specs/a.ts"])).toBe(false);
+    expect(namesOnlySpecFiles([])).toBe(false);
+  });
 
   test("#1727: the configured queue label reaches every created issue", async () => {
     const { api, created } = recorder({ milestones: ["Phase 3"] });
