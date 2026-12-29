@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5370-nuc-w603",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-built-text-printf-data.test.ts"
+      ],
+      "issue": 5370
+    }
+  ]
+}
