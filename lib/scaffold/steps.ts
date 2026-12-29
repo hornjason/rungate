@@ -112,6 +112,7 @@ import { ciSetupStep } from "../ci-setup-step";
 import { DEFAULT_PROFILE, isRuleIncluded, type ScaffoldProfile } from "./profiles";
 import { activeSpecReading, boardKeyRepairs, monolithSplits } from "./board-keys";
 import { referencedPaths } from "../agents-md-refs";
+import { MAX_SCAN_FILES } from "../doc-scan-targets";
 import { DOC_CATEGORIES, scanDocsDirectory } from "../doc-routing";
 import { agentTestCommand, inferredTestCommand, testCommandDecision } from "../test-command";
 import { declaredBunVersion, setupBunEnv, setupBunWith } from "../bun-version";
@@ -7231,6 +7232,21 @@ async function noMinedRules(
   candidateCount: number,
 ): Promise<boolean> {
   if (candidateCount > 0 || result.coverage.unread.length > 0 || result.unreadConstraints) return false;
+  // Rules the docs state that dedup dropped (already in Hard Constraints, or
+  // rejected or retired earlier) are rules, not an absence of them.
+  if (result.deduped.candidatesRemoved > 0) return false;
+  // A scan that refused, truncated, could not list or could not find part of
+  // what it was pointed at did not read the whole project.
+  const { scan } = result;
+  if (
+    scan.refused.length > 0 ||
+    scan.unmeasured.length > 0 ||
+    (scan.unreadDirs?.length ?? 0) > 0 ||
+    scan.files.length >= MAX_SCAN_FILES ||
+    scan.reason.includes("bounded at")
+  ) {
+    return false;
+  }
   const { loadExistingConstraints, hardConstraintsSection } = await import("../../scripts/extract-constraints");
   // `hardConstraintsSection` returns null both for "no such section" and for a
   // heading its pattern cannot locate (no blank line after it). The second is

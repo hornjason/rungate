@@ -15,6 +15,7 @@ import { join } from "path";
 import { spawnSync } from "child_process";
 
 import { reportDocRules, ZERO_MINED_RULES_LINE } from "../lib/scaffold/steps";
+import { MAX_SCAN_FILES } from "../lib/doc-scan-targets";
 
 function fixture(docs: Record<string, string>): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-5306-"));
@@ -118,6 +119,29 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
     });
     expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
   });
+
+  const PARTIAL_SCANS: Record<string, (real: import("../scripts/extract-constraints").ExtractResult) => import("../scripts/extract-constraints").ExtractResult> = {
+    "dedup dropped a rejected or retired candidate": r => ({ ...r, deduped: { ...r.deduped, rejectedPrior: 1, candidatesRemoved: 1 } }),
+    "the walk refused a path": r => ({ ...r, scan: { ...r.scan, refused: ["/x/docs/link"] } }),
+    "the walk could not list a directory": r => ({ ...r, scan: { ...r.scan, unreadDirs: ["/x/docs/locked"] } }),
+    "a routed directory is not on disk": r => ({ ...r, scan: { ...r.scan, unmeasured: ["docs/gone"] } }),
+    "the file cap stopped the walk": r => ({ ...r, scan: { ...r.scan, reason: `${r.scan.reason} — bounded at ${MAX_SCAN_FILES} files, 3 not read` } }),
+  };
+  for (const [why, mutate] of Object.entries(PARTIAL_SCANS)) {
+    test(`SC-1945: a scan where ${why} is never reported as zero`, async () => {
+      const dir = fixture({ "docs/guide.md": "# Guide\n\nprose\n" });
+      try {
+        const actions: string[] = [];
+        await reportDocRules(dir, actions, {
+          extract: async (root, o) => mutate(await (await import("../scripts/extract-constraints")).extractConstraints(root, o)),
+        });
+        expect(actions.some(a => a.startsWith("DOC-RULES:"))).toBe(true);
+        expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+      } finally {
+        rmSync(dir, { recursive: true, force: true });
+      }
+    });
+  }
 
   test("SC-1945: a planned doc that could not be read is UNMEASURED and never also ZERO", async () => {
     const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });

@@ -135,6 +135,12 @@ export interface DocScanPlan {
    */
   refused: string[];
   /**
+   * Directories the walk entered but could not list (EACCES and the like). A
+   * directory that contributed no file because it was unreadable is not one
+   * that held no doc, so a count over this plan is partial.
+   */
+  unreadDirs?: string[];
+  /**
    * How many directories the walk entered.
    *
    * On the plan so that the file cap stopping the WALK is checkable rather
@@ -244,6 +250,7 @@ interface WalkState {
   seen: Set<string>;
   files: string[];
   refused: string[];
+  unreadDirs: string[];
   truncatedFiles: number;
   walked: number;
 }
@@ -277,6 +284,7 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
   try {
     entries = readdirSync(dir);
   } catch {
+    st.unreadDirs.push(dir);
     return;
   }
   for (const entry of entries) {
@@ -370,6 +378,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
     seen: new Set<string>(),
     files: [],
     refused: [],
+    unreadDirs: [],
     truncatedFiles: 0,
     walked: 0,
   };
@@ -458,6 +467,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
     source, reason, roots, unmeasured,
     files: st.files, configSources: config.files, configLabels: config.labels,
     refused: st.refused, walked: st.walked,
+    unreadDirs: st.unreadDirs.sort(),
   };
 }
 
