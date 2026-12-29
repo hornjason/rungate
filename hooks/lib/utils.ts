@@ -1750,6 +1750,9 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     if (o === s) return true;
     const { head: h } = ctx.read(o);
     if (loopSyntax(o)) return true;
+    // #5313: `R=/x/run.sh` on a line of its own gives a name one literal path: it runs nothing and reads no file.
+    const ows = ctx.read(o).words;
+    if (!o.subst && ows.length > 0 && ows.every(w => !w.meta && /^[A-Za-z_]\w*=[~\/\w.@%+:,=-]*$/.test(w.text) && !EFFECTIVE_VARS.test(w.text.split("=")[0]) && !/^(?:IFS|PS\d|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|CDPATH)=/.test(w.text))) return true;
     if (!spells && runsLiteralScript(o, ctx, names, [...dirs])) return true;
     return !o.subst && !!h && !h.meta && !h.quoted && /^(?:echo|printf|print|true|false|test|\[|cat|head|tail|wc|ls|sort|uniq|date|pwd|basename|dirname|grep|egrep|fgrep|rg|stat|file|diff|cmp|tr|cut|cd)$/.test(h.text);
   });
@@ -2994,7 +2997,7 @@ function resolveScriptVars(command: string): string {
     const start = out.indexOf(m[0]);
     if (start < 0 || (quote && path.startsWith("~"))) continue;
     const at = start + m[0].length;
-    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=[^\\s;&|]*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
     const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
     // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
     // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.

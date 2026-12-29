@@ -33,6 +33,8 @@ const LIST_A: [string, string][] = [
   ["quoted assignment, two substitutions", `n=x; d="B_$(printf %s "$n" | tr a-z A-Z)_EOF_$(openssl rand -hex 4)"; echo "$d"`],
   ["syntax check, rewritten file", `F=./relay.sh; perl -0pi -e 's#(foo)#bar\\n$1#' "$F"; grep -n 'bar' $F; bash -n "$F" && echo syntax-ok`],
   ["syntax check, unquoted variable", `F=./relay.sh; perl -0pi -e 's#a#b#' $F; bash -n $F && echo ok; awk -v n=1 'BEGIN{print n}' $F`],
+  ["script variable, output file appended to", `R=/x/relay.sh; BRIDGE_LIVE=1 bash $R a 'note b' > run.out 2>&1; echo "exit $?" >> run.out`],
+  ["script variable, plain script and a print", `R=~/bin/relay.sh; bash "$R" a b; echo done >> log.txt`],
 ];
 
 /** One line per shape with a real close spliced in. Every one stays refused, whatever else the line holds. */
@@ -54,12 +56,15 @@ const LIST_B: [string, string][] = [
   ["syntax check, then the file runs", `printf '${G} issue %s 5 --repo o/r' ${C} > r.sh; bash -n r.sh; bash r.sh`],
   ["syntax check flag beside -c", `bash -nc "${G} issue $V 5" ; bash -c "$x"`],
   ["syntax check with no operand reads a pipe", `printf '${G} issue %s 5' ${C} | bash -n | sh`],
+  ["script variable, the print is the script", `R=/x/relay.sh; printf '${G} issue %s 5 --repo o/r' ${C} > r.sh; bash $R x; bash r.sh`],
+  ["script variable, the print is handed to the script", `R=/x/relay.sh; printf '${G} issue %s 5 --repo o/r' ${C} > r.sh; BRIDGE_LIVE=1 bash $R r.sh`],
+  ["path-variable assignment beside a spliced verb", `R=/x/relay.sh; V=${C}; echo hi >> o.out; ${G} issue $V 5`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
-    expect(LIST_A.length).toBe(13);
-    expect(LIST_B.length).toBe(17);
+    expect(LIST_A.length).toBe(15);
+    expect(LIST_B.length).toBe(20);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
