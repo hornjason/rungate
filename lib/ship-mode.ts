@@ -246,7 +246,7 @@ You do not need to escalate to ask whether the bypass is legitimate. ${answer}
    its findings in the PR body under the heading \`## Pre-PR review\` (what
    \`closing-references\` reads), or a line under that heading saying it
    found none; if you fix any, re-run step 4. Look for the regular expression
-   that backtracks super-linearly (\`bun scripts/agent-test.ts\` reports it): nested or
+   that backtracks super-linearly (the test run may report it): nested or
    adjacent quantifiers over overlapping classes (\`\\s*,\\s*\`, \`(a|a)*\`, \`\\s+$\`) on input the
    code does not control; the fix is a character walk. Then open the
    PR and enable auto-merge. Review continues there, where it is durable and
@@ -254,7 +254,7 @@ You do not need to escalate to ask whether the bypass is legitimate. ${answer}
 6. **Let the PR close the issue. Do not run \`gh issue close\` yourself.** Put
    \`Fixes #<N>\` in the PR BODY, naming the issue you claimed in step 1, and
    the merge closes it. A hand-typed close is attributed to nobody, so
-   \`issue-audit.yml\` records the issue as closed with no ship record — the
+   an issue audit records the issue as closed with no ship record — the
    lane's own output becomes the audit's finding.
 
 ## There is no harness mode
