@@ -692,6 +692,62 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(existsSync(join(root, "package.json"))).toBe(false);
   }, 60_000);
 
+  // #5354: GitHub's new-repository form can add exactly a README, a LICENSE and a .gitignore. A tree holding
+  // only those (plus .git) is as empty as one holding nothing, so it gets the manifest the empty tree gets.
+  test("a GitHub-seeded repository (README.md, LICENSE, .gitignore) reads code, gets the manifest, passes its suite and is a fixed point (#5354)", () => {
+    const root = bare();
+    writeFileSync(join(root, "README.md"), "# seeded\n");
+    writeFileSync(join(root, "LICENSE"), "MIT\n");
+    writeFileSync(join(root, ".gitignore"), "node_modules\n");
+    commit(root);
+    const out1 = scaffold(root, "--fix");
+    expect(out1).toContain("Detected project type: code");
+    const created = out1.split("\n").filter(l => l.trimStart().startsWith("CREATED:") && l.includes("package.json"));
+    expect(created.length).toBe(1);
+    expect(read(root).devDependencies.rungate).toMatch(/^\^?\d/);
+
+    commit(root);
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    for (const check of ["PKG-1", "PKG-2: required fields present"]) {
+      expect(xml).toContain(check);
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${check}[^"]*"[^>]*>\\s*<skipped`));
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+    assertContained();
+
+    rmSync(join(root, ".suite-junit.xml"), { force: true });
+    const out2 = scaffold(root, "--fix");
+    expect(out2).toContain("Detected project type: code");
+    expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
+  }, 240_000);
+
+  test("a docs tree with a file beyond the seed set (README.md and posts.md) keeps content and gets no manifest (#5354)", () => {
+    const root = bare();
+    writeFileSync(join(root, "README.md"), "# docs\n");
+    writeFileSync(join(root, "posts.md"), "# post\n");
+    commit(root);
+    const out = scaffold(root, "--fix");
+    expect(out).toContain("Detected project type: content");
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
+  test("a seed file does not hide a directory: README.md and docs/ keeps content and gets no manifest (#5354)", () => {
+    const root = bare();
+    writeFileSync(join(root, "README.md"), "# docs\n");
+    mkdirSync(join(root, "docs"));
+    writeFileSync(join(root, "docs", "a.md"), "# a\n");
+    commit(root);
+    const out = scaffold(root, "--fix");
+    expect(out).toContain("Detected project type: content");
+    expect(existsSync(join(root, "package.json"))).toBe(false);
+  }, 60_000);
+
   test("a dangling package.json symbolic link is refused, and nothing is written through it", () => {
     const root = bare();
     const target = join(dirname(root), "nowhere.json");
