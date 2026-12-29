@@ -522,13 +522,15 @@ export function planConfigSources(
     if (seen.has(id)) return;
     seen.add(id);
     if (files.length >= MAX_SCAN_FILES) return;
-    // The RESOLVED path, as the markdown walk stores it: a symlink retargeted
-    // after planning cannot redirect the read. The lexical path is kept in
+    // The RESOLVED path, anchored on the caller's spelling of the root as the
+    // markdown walk does (`/tmp` stays `/tmp` where it resolves to
+    // `/private/tmp`): a symlink retargeted after planning cannot redirect the read. The lexical path is kept in
     // `labels`, because the file's name decides how it is read (`package.json`
     // is JSON; a symlink's resolved `pkg.json` would not be) and what a
     // candidate cites.
-    files.push(real);
-    labels[real] = path;
+    const stored = anchored(projectPath, rootReal, real);
+    files.push(stored);
+    labels[stored] = path;
   };
 
   for (const name of MAKEFILE_NAMES) consider(join(projectPath, name));

@@ -623,3 +623,38 @@ describe("#5152: the upstream filing repository comes from rungate's package.jso
     expect(source.match(/hornjason\/rungate/g) ?? []).toEqual([]);
   });
 });
+
+describe("SC-2861: the spec routing rule's harness scope", () => {
+  const ruleFor = (name: string) => {
+    const root = mkdtempSync(join(tmpdir(), "sc2861-"));
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name }));
+    try {
+      const scan = mockProjectScan({
+        root,
+        specs: [{ file: "AUTH-SPEC.md", governs: "Authentication flow", testable: "true" }],
+      });
+      return generateScopedRules(scan).find(r => r.filename === "specs-routing.md")!.content;
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  };
+  const pathsOf = (content: string) =>
+    (content.match(/^paths:\n((?:  - ".*"\n)+)/m)?.[1] ?? "").split("\n").filter(Boolean).map(l => l.replace(/^  - "|"$/g, ""));
+
+  test("SC-2861: in this repository the spec routing rule loads only on specs/** and keeps its table, while a consumer's copy keeps its five globs", () => {
+    const harness = ruleFor("rungate");
+    expect(pathsOf(harness)).toEqual(["specs/**"]);
+    expect(harness).toContain("| Spec | Governs | Testable |");
+    expect(harness).toContain("| AUTH-SPEC.md | Authentication flow | true |");
+    expect(harness.match(/^paths:/gm)?.length).toBe(1);
+
+    const consumer = ruleFor("some-consumer");
+    expect(pathsOf(consumer)).toEqual(["specs/**", "lib/**", "gates/**", "hooks/**", "scripts/**"]);
+    expect(consumer).toContain("| AUTH-SPEC.md | Authentication flow | true |");
+
+    // The committed rule is what the harness scaffolds for itself.
+    const committed = readFileSync(join(import.meta.dir, "..", ".claude", "rules", "specs-routing.md"), "utf-8");
+    expect(pathsOf(committed)).toEqual(["specs/**"]);
+    expect(committed).toContain("| Spec | Governs | Testable |");
+  });
+});

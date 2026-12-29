@@ -6,7 +6,7 @@
   },
   "issueRepo": "hornjason/rungate",
   "instructionSurface": {
-    "budgetBytes": 43362
+    "budgetBytes": 37700
   },
   "board": {
     "holdLabels": ["board-reading", "helm-hold", "needs-run"],

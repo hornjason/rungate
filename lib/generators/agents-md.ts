@@ -390,13 +390,21 @@ export const HARNESS_RULE_SCOPES: Readonly<Record<string, readonly string[]>> = 
   "ship-workflow.md": [
     ".claude/commands/**",
   ],
+  // ADR-054 decision 2 (SC-2861): CLAUDE.md step 2 sends every session to the table before it
+  // writes code, so the harness loads it on specs only. A consumer has no such step and keeps
+  // the five globs its template writes.
+  "specs-routing.md": ["specs/**"],
 };
 
-/** Insert a `paths:` list after the frontmatter's `description:` line, for the harness only. */
+/**
+ * Give the harness its own `paths:` list, for the harness only: inserted after the frontmatter's
+ * `description:` line, or, when the template already wrote one (specs-routing.md), replacing it.
+ */
 export function withHarnessScope(root: string, filename: string, content: string): string {
   const paths = HARNESS_RULE_SCOPES[filename];
   if (!paths || !isHarnessItself(root)) return content;
   const block = `paths:\n${paths.map(p => `  - "${p}"`).join("\n")}\n`;
+  if (/^paths:\n(?:  - .*\n)+/m.test(content)) return content.replace(/^paths:\n(?:  - .*\n)+/m, block);
   return content.replace(/^(description: .*\n)/m, `$1${block}`);
 }
 

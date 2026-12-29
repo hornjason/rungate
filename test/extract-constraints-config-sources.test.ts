@@ -202,12 +202,28 @@ describe("SC-1943: build and CI files are read for constraints", () => {
       symlinkSync(join(dir, "mk", "real.mk"), join(dir, "Makefile"));
       const plan = planDocScan(dir);
       const mk = plan.configSources.find(f => f.endsWith("real.mk"));
-      expect(mk, "stored path is the resolved one, not the link").toBe(join(realpathSync(dir), "mk", "real.mk"));
+      expect(mk, "stored path is the resolved one, not the link").toBe(join(dir, "mk", "real.mk"));
       // The project's own spelling is kept as the label (kind, ownership, citation).
       expect(plan.configLabels[mk!]).toBe(join(dir, "Makefile"));
       const { candidates } = await extractConstraints(dir, { apply: false, plan });
       expect(candidates.map(c => c.source)).toContain("Makefile:2");
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: a project root reached through a symlink keeps its own spelling in sources, refused and labels", async () => {
+    const dir = project();
+    const link = join(mkdtempSync(join(tmpdir(), "rg-5305-ln-")), "proj");
+    try {
+      symlinkSync(dir, link);
+      const plan = planDocScan(link);
+      expect(plan.configSources.length).toBeGreaterThan(0);
+      for (const f of plan.configSources) {
+        expect(f.startsWith(link + "/"), f).toBe(true);
+        expect(plan.configLabels[f], f).toBeDefined();
+      }
+      const { candidates } = await extractConstraints(link, { apply: false, plan });
+      expect(candidates.map(c => c.source)).toContain("Makefile:2");
+    } finally { rmSync(link, { force: true }); rmSync(dir, { recursive: true, force: true }); }
   });
 
   test("SC-1943: a package.json whose root or scripts is not an object is named unread", async () => {
