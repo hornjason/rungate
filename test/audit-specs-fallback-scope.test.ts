@@ -128,8 +128,8 @@ describe("SC-2020: a filename a criterion mentions is not what the criterion is 
     // strings below are the subject of this file and a reworded spec would
     // leave every case green over a statement nothing declares.
     const spec = readFileSync(NAMED_SPEC, "utf-8");
-    expect(spec, "SC-1940 no longer reads as this file assumes").toContain(`- [ ] SC-1940: ${SC_1940}`);
-    // SC-1943 is ticked by its own test (#5305), so only the statement is pinned, not its box.
+    // SC-1940 and SC-1943 are ticked by their own tests (#5304, #5305), so only their wording is the premise here.
+    expect(spec, "SC-1940 no longer reads as this file assumes").toMatch(/^- \[[ x]\] SC-1940: Rejecting a promoted rule writes its hash/m);
     expect(spec, "SC-1943 no longer reads as this file assumes").toContain(`] SC-1943: ${SC_1943}`);
 
     for (const [id, statement] of MENTIONS) {
@@ -218,9 +218,8 @@ describe("SC-2022: no criterion across specs/ is rewritten to a file it only men
     // The two the last resort rewrote are still REACHED and declined — so
     // the zero below is about criteria the run looked at.
     const kept = new Map(rewrites.filter(r => r.kept).map(r => [r.scId, r.kept!]));
-    // SC-1943 is reached only while it is open: the run covers unticked criteria, and #5305 ticked it.
+    // A criterion is reached only while it is open: the run covers unticked ones, and #5304 and #5305 ticked these.
     const stillOpen = ["SC-1940", "SC-1943"].filter(id => isOpenInSpec(id));
-    expect(stillOpen, "SC-1940 is still open, so the run must reach at least it").toContain("SC-1940");
     for (const id of stillOpen) {
       expect(kept.get(id), `${id} is no longer reached, so the count below measures less`).toBeTruthy();
     }

@@ -233,10 +233,14 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `--help` and carries no command table, driven by `test/commands-routed.test.ts`
     // and its behavioral-ratchet entry.
     //
+    // SC-1940 joins them (#5304): rejecting a rule writes its hash to the veto
+    // table and the extractor and promoter never bring it back, driven by
+    // `test/rejected-constraints.test.ts` through the real extractor and promoter.
+    //
     // SC-2861 joins them (#5317): the harness spec routing rule loads only on
     // `specs/**`, driven by `test/gen-agents-md.test.ts`.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1943, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805, 2860, 2861,
+      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805, 2860, 2861,
     ]);
   });
 
@@ -276,11 +280,9 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // keep the id reading as unimplemented while tests for it ran green — two
   // positions disagreeing about one fact, with the wrong one winning.
   //
-  // The todo below stays. #544/#545 implement the half of it that refuses to
-  // re-promote a vetoed hash, and NOT the half that writes the hash to
-  // `reference/rejected-constraints.md` — a file this repository does not
-  // have. Half a criterion is not a criterion.
-  test.todo("SC-1940: a rejected rule's hash is recorded and never re-promoted");
+  // SC-1940 is implemented and covered in `test/rejected-constraints.test.ts`
+  // (#5304): `lib/rejected-constraints.ts` writes the veto table. Its todo is
+  // deleted for the reason SC-1941's was: a todo outranks the real claim (#810).
   // SC-1941 is implemented and covered in `test/rule-retirement.test.ts`
   // (#544). Its todo is deleted rather than left beside the real cases:
   // since #810 a todo declaration OUTRANKS a comment citing the same

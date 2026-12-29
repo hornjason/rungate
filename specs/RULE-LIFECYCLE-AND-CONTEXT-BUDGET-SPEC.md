@@ -347,10 +347,11 @@ The enforcement lives in `scripts/check-instruction-surface.ts`
 - [x] SC-1939: Promotion ranks on the mechanical evidence score — a candidate with no evidence never outranks one with evidence
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1940: Rejecting a promoted rule writes its hash to `reference/rejected-constraints.md` and it is never re-promoted
+- [x] SC-1940: Rejecting a promoted rule writes its hash to `reference/rejected-constraints.md` and it is never re-promoted
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rejected-constraints.test.ts "SC-1940: rejecting a rule writes its hash to the veto table"
 - [x] SC-1941: A rule whose cited `file:line` no longer resolves is auto-retired, not warned about
       placement: Done
 

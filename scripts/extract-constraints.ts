@@ -6,6 +6,7 @@ import { planDocScan, type DocScanPlan } from "../lib/doc-scan-targets";
 import { ownedFileFor } from "../lib/scaffold/owned-files";
 import { lastCommitDates } from "../lib/git-dates";
 import { contentHash } from "../lib/content-hash";
+import { normaliseRule } from "../lib/rejected-constraints";
 import {
   mineFixCommits,
   type EvidenceCandidate,
@@ -153,7 +154,7 @@ function extractSignalPhrases(content: string, filePath: string, projectPath: st
   for (const pattern of SIGNAL_PHRASE_PATTERNS) {
     const re = new RegExp(pattern.source, pattern.flags);
     for (const m of content.matchAll(re)) {
-      const rule = m[0].replace(/^[-*] /, "").trim().replace(/[.;]$/, "");
+      const rule = normaliseRule(m[0]);
       if (!rule || rule.length < 10) continue;
       const hash = contentHash(rule);
       if (seen.has(hash)) continue;
