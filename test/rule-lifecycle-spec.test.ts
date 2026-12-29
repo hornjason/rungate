@@ -45,6 +45,8 @@ const SC_RANGES = [
   { owner: "#2104 (ADR-015, #1553)", lo: 2769, hi: 2769 },
   // #2568: ADR-024's criteria, reserved in specs/sc-reservations.json.
   { owner: "#2568 (ADR-024)", lo: 2796, hi: 2805 },
+  // #5309: ADR-054's two criteria, allocated by create-sc in the pull request that places them.
+  { owner: "#5309 (ADR-054)", lo: 2860, hi: 2861 },
 ] as const;
 
 function specBody(): string {
@@ -76,7 +78,8 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // unchanged and the enumeration below is what moved. 27 -> 28 on
     // 2026-11-13: ADR-015's promotion of #1553 (#2104). 28 -> 38 on
     // 2026-11-20: ADR-024's ten, SC-2796..SC-2805 (#2568).
-    expect(scs.length).toBe(38);
+    // 38 -> 40 on 2026-12-28: ADR-054's two, SC-2860 and SC-2861 (#5309).
+    expect(scs.length).toBe(40);
   });
 
   test("SC ids are unique", () => {
