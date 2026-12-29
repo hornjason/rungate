@@ -1,0 +1,73 @@
+/**
+ * #5313: shapes IssueCloseGuard refused although no `gh` runs on the line, read from the refusals of one 24 h window (counts in the PR).
+ * List A is one reduced, hand-written line per shape and per variant (no path, repository or host from a transcript), each expected
+ * `none`. List B is thirteen lines, one per shape, with a real close spliced in, each expected to stay refused: a List B line that
+ * reads `none` is the stop the helm named (P-072). Rows are literal lines read with `parseCloseTarget`: no network, no login.
+ * The words that make a line a close are assembled, so this file's own text is no close.
+ */
+import { describe, expect, test } from "bun:test";
+import { parseCloseTarget } from "../hooks/lib/utils";
+
+const env = {} as unknown as NodeJS.ProcessEnv;
+const read = (c: string) => parseCloseTarget(c, env, false);
+const G = ["g", "h"].join("");
+const C = ["clo", "se"].join("");
+
+/** A process-group timeout wrapper, as a battery script spells it: it execs its operands, as `timeout` does. */
+const WRAP_BODY = `$t=shift; defined($p=fork) or die; if(!$p){setpgrp; exec @ARGV; exit 127} setpgrp($p,$p); $SIG{$_}=sub{kill TERM=>-$p; sleep 5; kill KILL=>-$p; exit 142 if $_[0] eq "ALRM"; $SIG{$_[0]}="DEFAULT"; kill $_[0]=>$$} for qw(ALRM TERM INT HUP); alarm $t; waitpid $p,0; exit($?&127 ? 128+($?&127) : $?>>8)`;
+const WRAP = `perl -e '${WRAP_BODY}' 900`;
+/** The same wrapper with one statement changed: a handler that runs a command. */
+const WRAP_RUNS = `perl -e '${WRAP_BODY.replace("kill TERM=>-$p;", `system("${G} issue ${C} 5"); kill TERM=>-$p;`)}' 900`;
+
+const LIST_A: [string, string][] = [
+  ["wrapper, script", `cd /tmp/w && ${WRAP} bash run.sh --only x 2>&1 | tail -2`],
+  ["wrapper, plain", `${WRAP} bash ./run.sh`],
+  ["wrapper, backgrounded", `nohup ${WRAP} bash ./run.sh > out.txt 2>&1 &\necho started`],
+  ["brace group, assignment substitution", `[ -f x ] && { p=$(cat x); echo "$p" | wc -l; }`],
+  ["brace group, print and rewriter", `cd d && { printf '%s ' "$(date -u +%H)"; head -1 a.md | sed 's/$/ end/'; } >> log.txt`],
+  ["brace group, loop", `for f in a b; do [ -f $f ] && { p=$(cat $f); printf '%s alive=' "$p"; echo yes; } || echo "$f gone"; done`],
+  ["variable head, literal path, awk print", `C=/opt/app/bin/tool; "$C" --size=3; ls -la x.png | awk '{print $5}'`],
+  ["variable head, spaced path, loop", `C="/opt/some app/bin/tool"; for t in a b; do "$C" --size=$t >/dev/null 2>&1; ls -la $t.png | awk '{print $5, $9}'; done`],
+  ["runner word beside a print, awk on the pipe", `echo start; sh ./run.sh 2>&1 | awk '{print $1}'`],
+  ["glued function head", `mk(){ n=$1; printf "%s\\n" "$n"; }; mk a; echo \${HOME}`],
+  ["quoted assignment, two substitutions", `n=x; d="B_$(printf %s "$n" | tr a-z A-Z)_EOF_$(openssl rand -hex 4)"; echo "$d"`],
+];
+
+/** One line per shape with a real close spliced in. Every one stays refused, whatever else the line holds. */
+const LIST_B: [string, string][] = [
+  ["brace group, literal close", `[ -f x ] && { p=$(cat x); ${G} issue ${C} 5 --repo o/r; }`],
+  ["brace group, verb variable", `{ V=${C}; ${G} issue $V 5 --repo o/r; }`],
+  ["brace group, variable head", `{ p=$(cat x); $G issue ${C} 5; }`],
+  ["wrapper runs the close", `${WRAP} ${G} issue ${C} 5 --repo o/r`],
+  ["wrapper runs a shell with a verb variable", `${WRAP} bash -c "${G} issue $V 5"`],
+  ["wrapper with a handler that runs a command", `${WRAP_RUNS} bash ./run.sh`],
+  ["literal variable head is the tool", `C=${G}; "$C" issue ${C} 5 --repo o/r`],
+  ["literal path variable head, verb variable", `C="/opt/homebrew/bin/${G}"; "$C" issue $V 5`],
+  ["two-substitution assignment, then run", `d="$(printf %s g)$(printf %s h)"; $d issue ${C} 5`],
+  ["glued function head holds the close", `mk(){ ${G} issue ${C} $1 --repo o/r; }; mk 5`],
+  ["built file handed to a script", `{ echo "${G} issue ${C} 5 --repo o/r"; } > r.sh; bash relay.sh r.sh`],
+  ["eval of an environment default", `R=\${X:-${G} issue ${C} 5}; eval $R`],
+  ["print spliced into a shell", `printf '${G} iss%s 5' 'ue ${C}' | sh`],
+  ["rewriter splice, no close letters", `echo '${G} issue cl0se 5' | tr 0 o | sh`],
+];
+
+describe("#5313 live refusals: List A reads none", () => {
+  test("every shape is present", () => {
+    expect(LIST_A.length).toBe(11);
+    expect(LIST_B.length).toBe(14);
+  });
+  for (const [name, line] of LIST_A) {
+    test(name, () => {
+      const r = read(line);
+      expect(r.kind === "none" ? "none" : `${r.kind}: ${"reason" in r ? r.reason : ""}`).toBe("none");
+    });
+  }
+});
+
+describe("#5313 live refusals: List B stays refused", () => {
+  for (const [name, line] of LIST_B) {
+    test(name, () => {
+      expect(read(line).kind).not.toBe("none");
+    });
+  }
+});
