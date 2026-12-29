@@ -196,15 +196,22 @@ export function configProseView(filePath: string, content: string): string {
   if (basename(filePath) !== "package.json") {
     return lines
       .map((l) => {
-        const m = l.match(/^\s*#+\s?(.*)$/);
-        return m ? m[1]! : "";
+        const t = l.trimStart();
+        if (!t.startsWith("#")) return "";
+        let i = 0;
+        while (t[i] === "#") i++;
+        return t.slice(i).replace(/^[ \t]/, "");
       })
       .join("\n");
   }
   const pkg = JSON.parse(text) as { scripts?: Record<string, unknown> };
-  const scripts = pkg && typeof pkg === "object" && pkg.scripts && typeof pkg.scripts === "object"
-    ? pkg.scripts
-    : {};
+  if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) {
+    throw Object.assign(new Error("package.json root is not an object"), { name: "UnlocatableLines" });
+  }
+  if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
+    throw Object.assign(new Error("package.json scripts is not an object"), { name: "UnlocatableLines" });
+  }
+  const scripts = pkg.scripts ?? {};
   let located = 0;
   const view = lines
     .map((l) => {

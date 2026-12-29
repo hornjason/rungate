@@ -26,7 +26,7 @@
  * someone has to remember to update.
  */
 
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "fs";
+import { existsSync, readdirSync, readFileSync, lstatSync, realpathSync, statSync } from "fs";
 import { basename, isAbsolute, join, relative, resolve } from "path";
 
 /**
@@ -489,13 +489,20 @@ export function planConfigSources(projectPath: string): { files: string[]; refus
   const seen = new Set<string>();
 
   const consider = (path: string): void => {
-    let isFile: boolean;
-    try { isFile = statSync(path).isFile(); } catch { return; }
-    if (!isFile) return;
+    let st: ReturnType<typeof statSync>;
+    try { st = statSync(path); } catch {
+      // A dangling symlink is present but unreadable: report it, never read it as absent.
+      try { if (lstatSync(path).isSymbolicLink()) refused.push(path); } catch { /* absent: ordinary */ }
+      return;
+    }
+    if (!st.isFile()) return;
     const real = containedReal(rootReal, path);
     if (real === null) { refused.push(path); return; }
-    if (seen.has(real)) return;
-    seen.add(real);
+    // dev:ino, not the path: realpath keeps the spelling it was given, so on a
+    // case-insensitive filesystem `Makefile` and `makefile` differ as strings.
+    const id = `${st.dev}:${st.ino}`;
+    if (seen.has(id)) return;
+    seen.add(id);
     if (files.length >= MAX_SCAN_FILES) return;
     // The LEXICAL path, checked for containment a line above: the file name
     // decides how it is read (`package.json` is JSON), and the resolved name

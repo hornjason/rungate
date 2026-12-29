@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-  mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -160,6 +160,28 @@ describe("SC-1943: build and CI files are read for constraints", () => {
       expect(result.candidates.map(c => c.source)).toContain("package.json:5");
       expect(result.coverage.unread).toEqual([]);
     } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: one Makefile under two spellings is listed once (same inode), and a dangling symlink is reported", () => {
+    const dir = project();
+    try {
+      linkSync(join(dir, "Makefile"), join(dir, "GNUmakefile"));
+      symlinkSync(join(dir, "nowhere"), join(dir, "makefile"));
+      const plan = planConfigSources(dir);
+      expect(plan.files.filter(f => /makefile$/i.test(f))).toHaveLength(1);
+      expect(plan.refused.map(f => f.slice(dir.length + 1))).toEqual(["makefile"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: a package.json whose root or scripts is not an object is named unread", async () => {
+    for (const body of ["[]", '{"scripts":"echo hi"}', '{"scripts":null}']) {
+      const dir = project();
+      try {
+        writeFileSync(join(dir, "package.json"), body);
+        const { coverage } = await extractConstraints(dir, { apply: false });
+        expect(coverage.unread.map(u => `${u.file} ${u.reason}`), body).toEqual(["package.json UnlocatableLines"]);
+      } finally { rmSync(dir, { recursive: true, force: true }); }
+    }
   });
 
   test("SC-1943: a Makefile or workflow that resolves outside the project is refused, not read", async () => {
