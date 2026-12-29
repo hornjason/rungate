@@ -3013,7 +3013,7 @@ function resolveScriptVars(command: string): string {
  */
 function resolveHeadVars(command: string): string {
   let out = command;
-  for (const m of command.matchAll(/(?:^|[;&\n])[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(?:"([~\/\w.@%+:,= -]+)"|([~\/\w.@%+:,=-]+))[ \t]*(?=$|[;&\n])/g)) {
+  for (const m of command.matchAll(/(?:^|[;&\n])[ \t]{0,16}([A-Za-z_][A-Za-z0-9_]*)=(?:"([~\/\w.@%+:,= -]+)"|([~\/\w.@%+:,=-]+))[ \t]*(?=$|[;&\n])/g)) {
     const [, name, quotedPath, barePath] = m;
     const path = quotedPath ?? barePath;
     if (EFFECTIVE_VARS.test(name) || (quotedPath !== undefined && path.startsWith("~"))) continue;
