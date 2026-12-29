@@ -1870,6 +1870,7 @@ test/helpers/incident-case-records.ts
 lib/scaffold/setup-repo-settings.ts
 lib/scaffold/setup-token-reach.ts
 lib/scaffold/setup-trust.ts
+lib/rejected-constraints.ts
 [described-defect]
 [intent-gap]
 specs/CODE-REVIEW-CONVERGENCE-SPEC.md

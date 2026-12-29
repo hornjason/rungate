@@ -1565,3 +1565,19 @@ export function unreadablePlanHeader(text: string): string | null {
   }
   return null;
 }
+
+/**
+ * #5343: a row whose every file is a spec reaches a worker with nothing it
+ * edits by hand named; the criterion's own spec row is written by
+ * sync-sc-status. NOT checked by `parseDecompositionPlan`: accepted ADR-050
+ * and ADR-051 carry such rows, and the merge gate, plan-deps and
+ * board-snapshot must keep reading them. `plan-issues --decompose` applies it
+ * to the rows it is about to FILE.
+ */
+export const SPEC_ONLY_REASON =
+  "names only spec files; name the code and test files the work changes " +
+  "(the spec row is written by sync-sc-status)";
+
+export function namesOnlySpecFiles(files: readonly string[]): boolean {
+  return files.length > 0 && files.every(f => f.replaceAll("\\", "/").replace(/^(\.\/)+/, "").toLowerCase().startsWith("specs/"));
+}

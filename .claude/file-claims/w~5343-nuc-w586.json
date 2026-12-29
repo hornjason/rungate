@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5343-nuc-w586",
+      "paths": [
+        "lib/issue-decomposition.ts",
+        "test/issue-decomposition.test.ts"
+      ],
+      "issue": 5343
+    }
+  ]
+}
