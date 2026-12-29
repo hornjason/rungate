@@ -554,10 +554,15 @@ function linkedWorktree(cwd: string): { branch: string; root: string } | null {
 }
 
 /** One refusal for every unset variable, with the line that sets them: a fresh shell per command drops both after step 1b. */
-function unsetRefusal(unset: string[], cwd: string): string {
+function unsetRefusal(unset: string[], cwd: string, version: string): string {
   const here = linkedWorktree(cwd);
   const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
-  const line = `BRANCH=${here ? quote(here.branch) : "<name>"}; WT=${here ? quote(here.root) : "<absolute worktree path>"}; export BRANCH WT`;
+  // a final keeps rg/release-<XYZ>, never the lane's w/ branch (RELEASING.md step 1b); a candidate takes the worktree's own branch
+  const finalBranch = `rg/release-${version.replace(/[^0-9a-z]/gi, "")}`;
+  const branch = /-rc\.\d+$/.test(version) ? (here ? quote(here.branch) : "<name>") : finalBranch;
+  const sets: Record<string, string> = { BRANCH: `BRANCH=${branch}`, WT: `WT=${here ? quote(here.root) : "<absolute worktree path>"}` };
+  // only the unset ones: pasting the line must never overwrite a variable that is already set
+  const line = `${unset.map((n) => sets[n]).join("; ")}; export ${unset.join(" ")}`;
   return `${unset.map((n) => `${n} is unset`).join(" and ")}: set ${unset.length > 1 ? "them" : "it"} as step 1b says. A fresh shell per command drops both, so set both at the top of every step: ${line}`;
 }
 
@@ -592,7 +597,7 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   const branch = env.BRANCH ?? "";
   const wt = env.WT ?? "";
   const unset = [!branch && "BRANCH", !wt && "WT"].filter(Boolean) as string[];
-  if (unset.length) throw new Refused(unsetRefusal(unset, process.cwd()));
+  if (unset.length) throw new Refused(unsetRefusal(unset, process.cwd(), version));
   // step 2 makes WT when it is not there (a lone cutter); every other step needs it
   if (!isAbsolute(wt) || (existsSync(wt) ? !statSync(wt).isDirectory() : step !== "2")) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
   return { step: step as Step, ctx: { branch, wt, version, issue, review, pr, resume } };

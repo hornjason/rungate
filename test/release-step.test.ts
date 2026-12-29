@@ -183,7 +183,7 @@ describe("argument and environment refusals come before any git or gh call", () 
 });
 
 describe("an unset BRANCH or WT is refused once, naming every unset one and the line that sets them (#5374)", () => {
-  const args = ["4b", "--version", "7.7.7"];
+  const args = ["4b", "--version", "7.7.7-rc.0"];
   const LINE = "BRANCH=<name>; WT=<absolute worktree path>; export BRANCH WT";
 
   test("both unset: one refusal names both and gives the line, nothing called", () => {
@@ -203,7 +203,8 @@ describe("an unset BRANCH or WT is refused once, naming every unset one and the 
     expect(r.code).toBe(1);
     expect(r.err).toContain("WT is unset");
     expect(r.err).not.toContain("BRANCH is unset");
-    expect(r.err).toContain("export BRANCH WT");
+    expect(r.err).toContain("WT=<absolute worktree path>; export WT");
+    expect(r.err).not.toContain("BRANCH=");
     expect(f.lines()).toEqual([]);
   });
 
@@ -216,6 +217,35 @@ describe("an unset BRANCH or WT is refused once, naming every unset one and the 
     expect(r.err).toContain(`BRANCH=w/2-y; WT=${realpathSync(lw)}; export BRANCH WT`);
     expect(r.err).not.toContain("<name>");
     expect(f.lines().filter((l) => l.startsWith("git "))).toEqual([]);
+  });
+
+  test("a final suggests rg/release-<XYZ>, never the lane's w/ branch", () => {
+    const f = fixture();
+    const lw = join(f.root, "linked-final");
+    git(f.wt, "worktree", "add", "-q", "-b", "w/2-z", lw);
+    const r = run(f, ["4b", "--version", "7.7.7"], { BRANCH: "", WT: "" }, SCRIPT, lw);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`BRANCH=rg/release-777; WT=${realpathSync(lw)}; export BRANCH WT`);
+    expect(r.err).not.toContain("w/2-z");
+  });
+
+  test("a root with a space is shell-quoted, so the pasted line is one word", () => {
+    const f = fixture();
+    const lw = join(f.root, "my lane");
+    git(f.wt, "worktree", "add", "-q", "-b", "w/2-q", lw);
+    const r = run(f, args, { BRANCH: "", WT: "" }, SCRIPT, lw);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain(`BRANCH=w/2-q; WT='${realpathSync(lw)}'; export BRANCH WT`);
+  });
+
+  test("the line sets only what is unset: a set WT is never restated", () => {
+    const f = fixture();
+    const lw = join(f.root, "linked-b");
+    git(f.wt, "worktree", "add", "-q", "-b", "w/2-b", lw);
+    const r = run(f, args, { BRANCH: "" }, SCRIPT, lw);
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("BRANCH=w/2-b; export BRANCH");
+    expect(r.err).not.toContain("WT=");
   });
 
   test("a set but wrong WT is still refused as it was", () => {
