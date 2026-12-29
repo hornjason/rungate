@@ -396,10 +396,11 @@ retire.
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/doc-scan-code-map-excluded.test.ts "SC-1944: CODE-MAP.md is excluded from constraint sources"
-- [ ] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
+- [x] SC-1945: A consumer scaffolded with zero mined rules is reported as such, not as a complete rule set
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/scaffold-zero-mined-rules.test.ts "SC-1945: zero mined rules is reported as such"
 
 ### Idempotency
 
