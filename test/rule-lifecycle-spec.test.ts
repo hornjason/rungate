@@ -202,6 +202,12 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `scaffold-project.ts --fix`, with a two-mutation battery recorded on its
     // pull request.
     //
+    // SC-1943 joins them (#5305): the root Makefile's and each workflow's
+    // comment lines, `package.json`'s script values and `"//"` keys reach the
+    // candidate list and the coverage count, driven by
+    // `test/extract-constraints-config-sources.test.ts` over planted projects
+    // and a copy of `lib/doc-scan-targets.ts` with the listing disabled.
+    //
     // SC-1948 joins them (#4762): a hand-edited rule file survives a re-scaffold
     // and an `extract-constraints --apply` run byte for byte, and the re-scaffold
     // names it once with its reason, driven by `test/rule-hand-edits-preserved.test.ts`
@@ -223,7 +229,7 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // over the guard's table of starting states, with a failing run recorded
     // before the guard moved.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
+      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1943, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805,
     ]);
   });
 
