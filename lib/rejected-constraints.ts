@@ -5,9 +5,10 @@
  * `scripts/promote-review-repeats.ts` withhold a candidate whose hash is a row
  * of it. Nothing wrote it, so rejecting a promoted rule recorded nothing and
  * the rule came back on the next scan. `rejectConstraint` is the writer, and
- * `parseRejectedHashes` is the ONE reader's grammar, so the writer and every
- * reader agree on what a row is (`.claude/rules/checks-must-be-able-to-fail.md`,
- * fourth shape: two deciders that agree).
+ * `parseRejectedHashes` is the reader's grammar. `promote-review-repeats` uses
+ * it; `extract-constraints` still keeps its own identical copy of that regex,
+ * and `test/rejected-constraints.test.ts` runs the real extractor over a table
+ * this module wrote, so the two cannot drift apart unseen.
  *
  * The hash is `contentHash` of the rule as `extractSignalPhrases` normalises
  * it — bullet stripped, trimmed, trailing `.` or `;` dropped — so a rule
