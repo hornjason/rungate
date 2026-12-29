@@ -215,10 +215,11 @@ does. See `.claude/rules/claiming-sc-coverage.md`.
 - [x] SC-1930: SUPERSEDED by SC-1932 and SC-1936 (#4772) - was "Baseline rules carry no `paths:` key in frontmatter". Retired by Jason, 2026-12-16: "Retire it (Recommended)" (https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078). #4266 cut workers' start context by scoping the template rules, so 10 of the 11 now carry `paths:`; as written the criterion could not pass, and SC-1932 and SC-1936 already say which rules are scoped
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier — no issue number, date, file path or incident from a single project
+- [x] SC-1931: Baseline rule bodies contain no repo-specific identifier — no issue number, date, file path or incident from a single project
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/baseline-rule-identifiers.test.ts "SC-1931: the scan finds a path only one project has, and lets a consumer's own path through"
 - [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
