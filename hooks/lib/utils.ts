@@ -3651,10 +3651,362 @@ function withoutQuietShellBodies(command: string): string {
     });
 }
 
+/** #5313: one word of a command line: its text with quotes gone, whether an expansion or glob stands in it, and the command lines inside its substitutions. */
+interface PositionWord { val: string; exp: boolean; subs: string[]; quoted: boolean }
+/** #5313: one simple command: its words (redirections taken out), whether a pipe feeds it, and what else feeds it text. */
+interface PositionStage { words: PositionWord[]; piped: boolean; heredoc: string | null; fed: boolean; writes: PositionWord[] }
+
+/** #5313: scan a command line into stages for `cannotSpellClose`. Null when a quote or parenthesis is left open. */
+function scanPositions(src: string): PositionStage[] | null {
+  const stages: PositionStage[] = [];
+  let stage: PositionStage = { words: [], piped: false, heredoc: null, fed: false, writes: [] };
+  let word: PositionWord | null = null;
+  let dropNext = false;
+  let dropOut = false;
+  const heredocs: { stage: PositionStage; tag: string; strip: boolean; pending: boolean; quoted: boolean }[] = [];
+  let heredocWait: { stage: PositionStage; strip: boolean } | null = null;
+  const endWord = () => {
+    if (!word) return;
+    if (heredocWait) { heredocs.push({ stage: heredocWait.stage, tag: word.val, strip: heredocWait.strip, pending: true, quoted: word.quoted }); heredocWait = null; dropNext = false; }
+    // A redirection target is data; only the commands inside its substitutions are still read.
+    else if (dropNext) {
+      dropNext = false;
+      if (dropOut) stage.writes.push(word);
+      dropOut = false;
+      if (word.subs.length) stage.words.push({ val: "", exp: false, subs: word.subs, quoted: false });
+    }
+    else stage.words.push(word);
+    word = null;
+  };
+  const endStage = (piped: boolean) => {
+    endWord();
+    if (stage.words.length || stage.heredoc !== null || stage.fed) stages.push(stage);
+    stage = { words: [], piped, heredoc: null, fed: false, writes: [] };
+  };
+  const w = (): PositionWord => (word ??= { val: "", exp: false, subs: [], quoted: false });
+  for (let i = 0; i < src.length; i++) {
+    const ch = src[i];
+    if (ch === "\\") { if (src[i + 1] === "\n") { i++; continue; } w().quoted = true; w().val += src[i + 1] ?? ""; i++; continue; }
+    if (ch === "'") {
+      const end = src.indexOf("'", i + 1);
+      if (end < 0) return null;
+      w().quoted = true; w().val += src.slice(i + 1, end); i = end; continue;
+    }
+    if (ch === '"') {
+      w().quoted = true;
+      let j = i + 1;
+      for (; j < src.length && src[j] !== '"'; j++) {
+        const c = src[j];
+        if (c === "\\") { w().val += src[j + 1] ?? ""; j++; continue; }
+        if (c === "$" && src[j + 1] === "(") {
+          const end = closingParen(src, j + 1);
+          if (end < 0) return null;
+          w().exp = true; if (src[j + 2] !== "(") w().subs.push(src.slice(j + 2, end)); else w().subs.push(...(nestedSubs(src.slice(j + 3, end - 1)) ?? ["\u0000"])); w().val += "\u0001"; j = end; continue;
+        }
+        if (c === "`") {
+          const end = src.indexOf("`", j + 1);
+          if (end < 0) return null;
+          w().exp = true; w().subs.push(src.slice(j + 1, end)); w().val += "\u0001"; j = end; continue;
+        }
+        if (c === "$" && /[A-Za-z_0-9@*#?!${-]/.test(src[j + 1] ?? "")) {
+          w().exp = true;
+          if (src[j + 1] === "{") { const end = src.indexOf("}", j); if (end < 0) return null; w().val += src.slice(j, end + 1); j = end; continue; }
+        }
+        w().val += c;
+      }
+      if (j >= src.length) return null;
+      i = j; continue;
+    }
+    if (ch === "$" && src[i + 1] === "(") {
+      const end = closingParen(src, i + 1);
+      if (end < 0) return null;
+      w().exp = true; if (src[i + 2] !== "(") w().subs.push(src.slice(i + 2, end)); else w().subs.push(...(nestedSubs(src.slice(i + 3, end - 1)) ?? ["\u0000"])); w().val += "\u0001"; i = end; continue;
+    }
+    if (ch === "`") {
+      const end = src.indexOf("`", i + 1);
+      if (end < 0) return null;
+      w().exp = true; w().subs.push(src.slice(i + 1, end)); w().val += "\u0001"; i = end; continue;
+    }
+    if (ch === "$") {
+      w().exp = w().exp || /[A-Za-z_0-9@*#?!${-]/.test(src[i + 1] ?? "");
+      if (src[i + 1] === "{") { const end = src.indexOf("}", i); if (end < 0) return null; w().val += src.slice(i, end + 1); i = end; continue; }
+      w().val += ch; continue;
+    }
+    if (ch === " " || ch === "\t") { endWord(); continue; }
+    if (ch === "#" && !word) { const nl = src.indexOf("\n", i); if (/[$`]/.test(src.slice(i, nl < 0 ? src.length : nl))) return null; if (nl < 0) break; i = nl - 1; continue; }
+    if (ch === "\n") {
+      endStage(false);
+      for (const h of heredocs) {
+        if (!h.pending) continue;
+        h.pending = false;
+        const lines: string[] = [];
+        for (i++; i < src.length; i++) {
+          const nl = src.indexOf("\n", i);
+          const line = src.slice(i, nl < 0 ? src.length : nl);
+          i = nl < 0 ? src.length : nl;
+          if ((h.strip ? line.replace(/^\t+/, "") : line) === h.tag) break;
+          lines.push(line);
+        }
+        h.stage.heredoc = lines.join("\n");
+        // An unquoted delimiter lets the shell run each substitution in the body; the rest is data.
+        if (!h.quoted) {
+          const body = h.stage.heredoc;
+          const subs: string[] = [];
+          for (let k = 0; k < body.length; k++) {
+            if (body[k] === "\\") { k++; continue; }
+            if (body[k] === "$" && body[k + 1] === "(" && body[k + 2] !== "(") { const end = closingParen(body, k + 1); if (end < 0) return null; subs.push(body.slice(k + 2, end)); k = end; }
+            else if (body[k] === "`") { const end = body.indexOf("`", k + 1); if (end < 0) return null; subs.push(body.slice(k + 1, end)); k = end; }
+          }
+          if (subs.length) h.stage.words.push({ val: "", exp: false, subs, quoted: false });
+        }
+      }
+      continue;
+    }
+    if (ch === ";") { endStage(false); continue; }
+    if (ch === "&") {
+      if (src[i + 1] === ">") { i += src[i + 2] === ">" ? 2 : 1; endWord(); dropNext = true; dropOut = true; continue; }
+      if (src[i + 1] === "&") i++;
+      endStage(false); continue;
+    }
+    if (ch === "|") {
+      const piped = src[i + 1] !== "|";
+      if (src[i + 1] === "|" || src[i + 1] === "&") i++;
+      endStage(piped); continue;
+    }
+    if (ch === "(" || ch === ")") { endStage(false); continue; }
+    if (ch === "<" || ch === ">") {
+      if (word && /^\d+$/.test(word.val) && !word.quoted) word = null;
+      else endWord();
+      if (src[i + 1] === "(") {
+        const end = closingParen(src, i + 1);
+        if (end < 0) return null;
+        stage.fed = true; stage.words.push({ val: "\u0001", exp: true, subs: [src.slice(i + 2, end)], quoted: false }); i = end; continue;
+      }
+      if (ch === "<" && src[i + 1] === "<" && src[i + 2] === "<") { stage.fed = true; i += 2; dropNext = true; continue; }
+      if (ch === "<" && src[i + 1] === "<") {
+        const strip = src[i + 2] === "-";
+        i += strip ? 2 : 1;
+        stage.fed = true;
+        heredocWait = { stage, strip };
+        continue;
+      }
+      if (ch === "<") stage.fed = true;
+      if (src[i + 1] === ">" || src[i + 1] === "&" || src[i + 1] === "|" || src[i + 1] === "<") i++;
+      dropNext = true; dropOut = ch === ">" && src[i] !== "&"; continue;
+    }
+    const wd = w();
+    if ((ch === "*" || ch === "?") || (ch === "[" && wd.val !== "") || (ch === "{" && src[i + 1] !== "}" && src[i + 1] !== " " && src[i + 1] !== "\n" && wd.val !== "" || ch === "{" && /^\{[^\s}]*[,.][^\s}]*\}/.test(src.slice(i)))) wd.exp = true;
+    wd.val += ch;
+  }
+  endStage(false);
+  if (heredocWait || dropNext) return stages;
+  return stages;
+}
+
+const POSITION_KEYWORDS = new Set(["if", "then", "else", "elif", "fi", "do", "done", "while", "until", "!", "{", "}", "esac", "in"]);
+/** #5313: programs that run the command that follows them. The word after them is read as the command. */
+const POSITION_WRAPPERS = new Set(["sudo", "doas", "env", "timeout", "nice", "ionice", "nohup", "setsid", "stdbuf", "time", "command", "xargs", "flock", "chrt", "taskset", "caffeinate", "unbuffer"]);
+const POSITION_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash"]);
+const POSITION_INTERPRETERS = new Set(["python", "python2", "python3", "perl", "ruby", "node", "nodejs", "bun", "deno", "php", "lua", "awk", "gawk", "mawk", "nawk", "sed", "osascript", "tclsh", "julia", "Rscript"]);
+/** Programs that hand a word to another program or a remote shell: any expansion among their words is refused. */
+/** #5313: programs that only read or move their arguments as data, so an expansion among them runs nothing. */
+const POSITION_DATA_HEADS = new Set(["cat", "ls", "wc", "grep", "egrep", "fgrep", "head", "tail", "cut", "tr", "uniq", "echo", "printf", "cd", "rm", "mkdir", "touch", "cp", "mv", "stat", "diff", "cmp", "test", "[", "[[", ":", "true", "false", "date", "mktemp", "seq", "sleep", "export", "unset", "local", "readonly", "declare", "shift", "basename", "dirname", "readlink", "realpath", "pwd", "ln", "chmod", "tee", "jq", "case", "for", "select", "return", "exit", "wait", "kill", "tput", "read", "set", "pushd", "popd", "type", "which", "file", "du", "df", "id", "whoami", "hostname", "uname", "nl", "paste", "rmdir", "open", "pbcopy", "bats"]);
+const POSITION_REMOTE = new Set(["ssh", "scp", "parallel", "watch", "docker", "podman", "kubectl", "nsenter", "chroot", "su", "runuser", "script", "at", "batch", "screen", "tmux", "busybox", "trap", "coproc", "nsjail", "firejail", "lima", "limactl", "multipass", "vagrant", "sshpass", "mosh", "gdb", "strace", "ltrace", "valgrind"]);
+
+/** #5313: the command lines of every `$( )` and backtick span in `body`, or null when one is left open. */
+function nestedSubs(body: string): string[] | null {
+  const subs: string[] = [];
+  for (let k = 0; k < body.length; k++) {
+    if (body[k] === "\\") { k++; continue; }
+    if (body[k] === "$" && body[k + 1] === "(") {
+      const end = closingParen(body, k + 1);
+      if (end < 0) return null;
+      subs.push(body[k + 2] === "(" ? "" : body.slice(k + 2, end));
+      if (body[k + 2] === "(") { const inner = nestedSubs(body.slice(k + 3, end - 1)); if (!inner) return null; subs.push(...inner); }
+      k = end;
+    } else if (body[k] === "`") {
+      const end = body.indexOf("`", k + 1);
+      if (end < 0) return null;
+      subs.push(body.slice(k + 1, end)); k = end;
+    }
+  }
+  return subs;
+}
+
+/** #5313: a word that names a program the position rule reads on its own (a wrapper, a shell, an interpreter, gh, git, a remote runner). */
+function positionKnownProgram(val: string): boolean {
+  const n = val.split("/").pop() ?? "";
+  return n === "gh" || n === "git" || n === "eval" || POSITION_WRAPPERS.has(n) || POSITION_SHELLS.has(n) || POSITION_INTERPRETERS.has(n) || POSITION_REMOTE.has(n);
+}
+
+/** #5313: state one line's stages share: variables assigned a literal, every name already on the line, and whether a print or heredoc writes a file. */
+const positionState = { assigned: new Map<string, { val: string; quoted: boolean }>(), seen: new Set<string>(), printWrites: false };
+
+/** #5313: a shell given a script file (not `-c`, not stdin): the file is a literal not named earlier on the line, or a variable assigned a literal path. */
+function shellOperandIsPlain(rest: PositionWord[]): boolean {
+  const ops = rest.filter(x => !x.val.startsWith("-"));
+  const op = ops[0];
+  if (!op) return false;
+  if (positionState.seen.has(op.val.replace(/^\.\//, ""))) return false;
+  if (op.exp) {
+    const m = /^\$\{?([A-Za-z_]\w*)\}?(?![\w$])/.exec(op.val);
+    const a = m ? positionState.assigned.get(m[1]) : undefined;
+    if (!a || !a.val.includes("/") || (a.quoted && a.val.startsWith("~"))) return false;
+  }
+  return !(positionState.printWrites && ops.slice(1).some(x => x.exp));
+}
+
+function positionHead(stage: PositionStage): number {
+  let i = 0;
+  while (i < stage.words.length && (POSITION_KEYWORDS.has(stage.words[i].val) && !stage.words[i].quoted || ASSIGNMENT.test(stage.words[i].val) && !stage.words[i].quoted)) i++;
+  return i;
+}
+
+/** #5313: whether the stage's words from `from` run nothing that could spell a close, given that no close word is on the line. */
+function stageIsInert(stage: PositionStage, from: number, defs: Set<string>, depth: number): boolean {
+  const words = stage.words;
+  const head = words[from];
+  if (!head) return true;
+  if (head.exp || head.val.includes("\u0001")) return false;
+  const name = head.val.split("/").pop() ?? "";
+  const rest = words.slice(from + 1);
+  const hasExp = rest.some(x => x.exp);
+  if (defs.has(name) && hasExp) return false;
+  if (name === "gh") {
+    const [group, verb] = rest;
+    if (!group || !verb || group.exp || verb.exp || group.val.startsWith("-") || verb.val.startsWith("-")) return false;
+    const textFlag = /^(?:-b|-t|-m|-n|-F|--body|--title|--message|--notes|--comment|--body-file|--notes-file|--subject|--reason|--description|-d)(?:=|$)/;
+    for (let k = 2; k < rest.length; k++) {
+      const x = rest[k];
+      if (!x.exp) continue;
+      if (group.val === "api") {
+        const prev = rest[k - 1]?.val ?? "";
+        if (k === 2 && !x.val.startsWith("-")) continue;
+        if (/^(?:-q|--jq|-H|--header|-t|--template|--hostname)$/.test(prev)) continue;
+        return false;
+      }
+      const flagWord = x.val.startsWith("-") && x.val.includes("=") ? x.val.split("=")[0] : rest[k - 1]?.val ?? "";
+      if (textFlag.test(flagWord) && !x.subs.every(s => idleReadLine(s))) return false;
+      if (textFlag.test(flagWord) && x.subs.length === 0) return false;
+    }
+    return true;
+  }
+  if (POSITION_SHELLS.has(name)) {
+    if (stage.piped || stage.fed || stage.heredoc !== null) return false;
+    const c = rest.findIndex(x => /^-[A-Za-z]*c[A-Za-z]*$/.test(x.val) && !x.exp);
+    if (c < 0) return shellOperandIsPlain(rest);
+    const body = rest[c + 1];
+    if (!body || body.exp) return false;
+    return commandLineIsInert(body.val, defs, depth + 1);
+  }
+  if (name === "eval") return false;
+  if (POSITION_WRAPPERS.has(name)) {
+    if (name === "xargs" && rest.some(x => x.val.includes("{}"))) return false;
+    let k = 0;
+    let afterFlag = false;
+    for (; k < rest.length; k++) {
+      const x = rest[k];
+      if (x.val.startsWith("-") && !x.quoted && x.val.length > 1) { afterFlag = true; continue; }
+      if (ASSIGNMENT.test(x.val) || /^\d+[smhd]?$/.test(x.val)) { afterFlag = false; continue; }
+      if (x.exp && afterFlag) { afterFlag = false; continue; }
+      // A flag's value may stand where the program does (`sudo -u root bash`): the first word that names a program decides.
+      if (afterFlag && !x.exp && !positionKnownProgram(x.val)) { afterFlag = false; continue; }
+      break;
+    }
+    afterFlag = false;
+    if (k >= rest.length) return true;
+    if (rest[k].exp) return false;
+    return stageIsInert({ ...stage, words: rest.slice(k) }, 0, defs, depth);
+  }
+  if (POSITION_REMOTE.has(name) || name === "source" || name === "." || name === "builtin" || name === "exec" || name === "coproc") return false;
+  if (name === "find" && rest.some(x => /^-(?:exec|execdir|ok|okdir)$/.test(x.val))) return !hasExp;
+  if (name === "git" && (rest[0] === undefined || rest[0].exp || rest[0].val.startsWith("-") || rest.some(x => /^-[A-Za-z]*[uOcC]|^--(?:upload-pack|receive-pack|exec|pager|open-files|ssh-command|ext)/.test(x.val)))) return false;
+  if (name === "github-op.ts" || rest.some(x => x.val.includes("github-op"))) return false;
+  if (hasExp && !POSITION_DATA_HEADS.has(name) && !POSITION_INTERPRETERS.has(name) && !POSITION_SHELLS.has(name)) return false;
+  if (POSITION_INTERPRETERS.has(name)) {
+    const inline = name === "sed" || name === "awk" || name === "gawk" || name === "mawk" || name === "nawk"
+      || stage.heredoc !== null || rest.some(x => x.val === "-" || /^-[A-Za-z]*[ecEpP][A-Za-z]*$/.test(x.val) || /^--(?:eval|print|exec)$/.test(x.val));
+    if (!inline) return !stage.piped && (!hasExp || name === "bun" && rest[0]?.val === "test");
+    if (stage.piped && stage.heredoc === null && !rest.some(x => !x.val.startsWith("-"))) return false;
+    const text = rest.map(x => x.val).join(" ") + "\n" + (stage.heredoc ?? "");
+    if (/gh|github|chr\b|pack|sprintf|\bjoin\b|reverse|decode|fromCharCode|atob|base64|\beval\b|\b(?:sh|bash|zsh|dash|ksh|source)\b|s\/[^\/]*\/[^\/]*\/[a-z]*e/i.test(text)) return false;
+    const wrapper = /alarm shift;\s*exec @ARGV/.test(text);
+    if (!wrapper && /\b(?:system|exec|spawn|spawnSync|popen|subprocess|child_process|execSync|Bun|Deno|os\.system|shell_exec|passthru|proc_open|IO\.popen|Open3)\b|`/.test(text)) return false;
+    if (rest.some(x => x.exp && x.val === "\u0001") && !wrapper) return false;
+    if (wrapper) {
+      const at = rest.findIndex(x => x.val.includes("alarm shift"));
+      let k = at + 1;
+      while (k < rest.length && /^\d+$/.test(rest[k].val)) k++;
+      if (k >= rest.length) return true;
+      if (rest[k].exp) return false;
+      return stageIsInert({ ...stage, words: rest.slice(k) }, 0, defs, depth);
+    }
+    return true;
+  }
+  return true;
+}
+
+/** #5313: whether every command of a command line, at every depth of substitution, runs nothing that could spell a close. */
+function commandLineIsInert(text: string, defs: Set<string>, depth: number): boolean {
+  if (depth > 6) return false;
+  const stages = scanPositions(text);
+  if (!stages) return false;
+  if (stages.some(s => s.writes.length > 0 && (s.heredoc !== null || s.words.some(x => /^(?:echo|printf|cat)$/.test(x.val))))) positionState.printWrites = true;
+  for (const stage of stages) {
+    for (const word of stage.words) for (const sub of word.subs) if (!commandLineIsInert(sub, defs, depth + 1)) return false;
+    const headAt = positionHead(stage);
+    // A shell word in a string that also holds an expansion, or after a separator beside one, is text a shell may be handed.
+    for (const x of stage.words) {
+      if (x.val.includes("\u0001") && /\b(?:sh|bash|zsh|dash|ksh|eval|source)\b/.test(x.val)) return false;
+      if (/[;&|(]\s*(?:sh|bash|zsh|dash|ksh|eval|source)\b/.test(x.val) && (stage.piped || stage.words.some(y => y.exp || y.subs.length))) return false;
+    }
+    // Leading assignments: a path-like name changes which program runs; a literal value is remembered.
+    for (let k = 0; k < headAt; k++) {
+      const m = /^([A-Za-z_]\w*)=(.*)$/.exec(stage.words[k].val);
+      if (!m) continue;
+      if (headAt < stage.words.length && /^(?:PATH|LD_\w+|DYLD_\w+|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|BASHOPTS|GIT_\w+|PAGER|EDITOR|VISUAL|NODE_OPTIONS|PERL5OPT|PYTHONSTARTUP|RUBYOPT|BUN_\w+)$/.test(m[1]) && positionHead(stage) === k + 1 + stage.words.slice(k + 1, headAt).length && !/^GIT_(?:DIR|WORK_TREE|INDEX_FILE)$/.test(m[1])) return false;
+      if (stage.words[k].exp) positionState.assigned.delete(m[1]);
+      else positionState.assigned.set(m[1], { val: m[2], quoted: stage.words[k].quoted });
+    }
+    if (positionState.printWrites && headAt < stage.words.length && /^(?:mv|cp|ln|install|dd)$/.test(stage.words[headAt].val) && stage.words.slice(headAt).some(x => x.exp)) return false;
+    const after = () => { for (const x of stage.words) positionState.seen.add(x.val.replace(/^\.\//, "")); for (const x of stage.writes) positionState.seen.add(x.val.replace(/^\.\//, "")); };
+    // A print or heredoc whose output lands in a file named by an expansion, or in a script-like file, may be run later.
+    if (stage.writes.some(t => t.exp || /\.(?:sh|bash|zsh|ksh|dash|command|js|mjs|ts|py|rb|pl)$|(?:^|\/)(?:Makefile|package\.json|\.[\w.]*rc|\.profile|\.zshenv|\.bash_profile)$|\/(?:\.git|hooks|bin)\//.test(t.val)) && (stage.heredoc !== null || stage.words.some(x => /^(?:echo|printf|cat)$/.test(x.val)))) return false;
+    if (defs.size && stage.words.some((x, k) => k > headAt && defs.has(x.val))) return false;
+    if (!stageIsInert(stage, headAt, defs, depth)) return false;
+    after();
+  }
+  return true;
+}
+
+/**
+ * #5313: a line that cannot spell a close passes before any of the ambiguity returns. Three things hold. No close word
+ * (`clos`, `fix`, `resolv`) is on the line, read with its quotes and backslashes removed and again with each expansion taken
+ * out, so a close spliced from quotes, escapes or an expansion is still seen; the line builds no word from pieces (`+=`,
+ * `printf -v`, a hex or octal escape, `$'…'`); and no expansion stands where something runs: a command head, the verb of a
+ * `gh`, the body of `eval` or `bash -c`, a wrapper's operand, a program that hands its words to another (`ssh`, `docker`), a
+ * piped or here-document shell, a function that forwards its arguments, the code of an interpreter, or the text of a `gh`
+ * issue or pull request. An expansion in a data argument, an assignment, a `gh api` path or a file operand is not such a place.
+ */
+export function cannotSpellClose(command: string): boolean {
+  const flat = command.replace(/["'\\]/g, "");
+  const bare = flat.replace(/\$\([^()]*\)|\$\{[^}]*\}|\$[A-Za-z_?@*#!$0-9]\w*|`[^`]*`/g, "");
+  if (/clos|fix|resolv/i.test(flat) || /clos|fix|resolv/i.test(bare)) return false;
+  if (/\$['"]|\\x[0-9a-fA-F]|\\u[0-9a-fA-F]|\\[0-7]{3}|\+=|printf\s+-v|\bdeclare\s+-n|\bread\b.*<<</.test(command)) return false;
+  if (runsWrittenFile(flat)) return false;
+  if (/\bprintf\b[^|;&\n]*(?:[A-Za-z]%[-0-9.]*[sbqdc]|%[-0-9.]*[sbqdc][A-Za-z])/.test(command)) return false;
+  const defs = new Set([...command.matchAll(/(?:^|[;&|{(\n]\s*)(?:function\s+)?([A-Za-z_][\w.:-]*)\s*\(\s*\)/g)].map(m => m[1]));
+  for (const m of command.matchAll(/(?:^|[;&|{(\n]\s*)function\s+([A-Za-z_][\w.:-]*)/g)) defs.add(m[1]);
+  if (defs.size && /\$[@*1-9]|\$\{[@*1-9]/.test(command)) return false;
+  positionState.assigned.clear(); positionState.seen.clear(); positionState.printWrites = false;
+  return commandLineIsInert(command, defs, 0);
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
   command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
+  if (cannotSpellClose(command)) return { kind: "none" };
   // A close built as text and run holds no close to detect (#4716).
   // #5162: text built on a line that names no gh, no close word (read with its quotes removed, as the shell will) and no expansion or glob (bar `$?`) cannot spell a close: it closes nothing, run or not.
   const runs = runsBuiltText(command);
