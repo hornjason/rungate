@@ -1,0 +1,87 @@
+/**
+ * #5355: a line that spells no close word is never refused for a command substitution it holds.
+ *
+ * After #5323 six correct commands were still refused "a command substitution makes the target unreadable":
+ * none spells `clos`, `fix` or `resolv` once quotes are gone, and none runs `gh issue close`. A real close
+ * whose target sits in a `$( )` or behind a `$(( ))` page number is still refused.
+ *
+ * Bears on SUCCESS.md claim 1 (a gate that refuses correct actions); serves no criterion.
+ */
+import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { parseCloseTarget } from "../hooks/lib/utils";
+
+setDefaultTimeout(30_000);
+
+const read = (line: string) => parseCloseTarget(line, {} as NodeJS.ProcessEnv, false).kind;
+
+// The lines refused on 2026-12-29, byte for byte (issue #5355, "Kept data").
+const REFUSAL_1 = String.raw`mkdir -p /tmp/fb476-fx && cd /tmp/fb476-fx && python3 - <<'EOF'
+import json
+def rows(name, n):
+    out=[{"type":"last-prompt","leafUuid":"x","sessionId":"s"},{"type":"custom-title","customTitle":name,"sessionId":"s"},{"type":"agent-name","agentName":name,"sessionId":"s"},{"type":"user","message":{"role":"user","content":"brief"}}]
+    for i in range(n):
+        out.append({"type":"assistant","message":{"role":"assistant","content":[{"type":"tool_use","id":f"t{i}","name":"Bash","input":{"command":"echo "+"x"*400}}]}})
+        out.append({"type":"user","message":{"role":"user","content":[{"tool_use_id":f"t{i}","type":"tool_result","content":"y"*1500}]},"toolUseResult":{"stdout":"y"}})
+        if i%50==49: out += [{"type":"system","subtype":"stop_hook_summary"},{"type":"system","subtype":"turn_duration"}]
+    out.append({"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"done"}]}})
+    return out
+for name,f in (("coord-fleetglass-154","worker.jsonl"),("fg-w1-shepherd","shep.jsonl")):
+    open(f,"w").write("\n".join(json.dumps(r) for r in rows(name,2500))+"\n")
+EOF
+ls -la /tmp/fb476-fx/*.jsonl | awk '{print $5, $9}'; H=/tmp/fb476-2656/plugins/fleetglass/hooks/shepherd-stop.ts
+for f in worker shep; do for k in 1 2 3; do s=$(perl -MTime::HiRes=time -e 'print time'); printf '{"hook_event_name":"Stop","stop_hook_active":false,"transcript_path":"/tmp/fb476-fx/%s.jsonl"}' $f | bun $H > /tmp/fb476-fx/$f.out; e=$(perl -MTime::HiRes=time -e 'print time'); printf '%s run%s %.0f ms out=%s bytes\n' $f $k $(echo "($e-$s)*1000" | bc) $(wc -c < /tmp/fb476-fx/$f.out); done; done
+s=$(perl -MTime::HiRes=time -e 'print time'); echo '{}' | bun -e 'await Bun.stdin.text()'; e=$(perl -MTime::HiRes=time -e 'print time'); printf 'bare bun start: %.0f ms\n' $(echo "($e-$s)*1000" | bc)`;
+
+const REFUSAL_2 = String.raw`cd ~ && ls -d /tmp/ops356-tmp/acc && git -C /tmp/ops356-tmp/acc remote get-url origin && git -C /tmp/ops356-tmp/acc status -sb | head -2; D=~/.rungate/coord/filings/decisions; F=$D/asaCommandCenter-sc-149-architecture-project-state-and-five-docs-name-customers-by-role-and-carry-a-made-up-account-number; cd ~ && timeout 60 bun ~/.claude/plugins/cache/fleetglass/fleetglass/0.0.54/src/steward/helm-file.ts prep hornjason/asaCommandCenter $F.md --title "$(cat $F.title)" --label engine 2>&1 | tail -8`;
+
+const REFUSAL_3 = String.raw`cd ~ && n=$(gh api repos/hornjason/fleetglass/issues/2550 --jq .comments 2>/dev/null); U=$(gh api "repos/hornjason/fleetglass/issues/2550/comments?per_page=100&page=$(( (n-1)/100 + 1 ))" --jq '[.[]|select(.body|startswith("coord-ops-359 hands off"))][-1].html_url' 2>/dev/null); echo "$U"`;
+
+const REFUSAL_4 = String.raw`D=~/.rungate/coord/scorecard/done.json; q() { jq -r --argjson from $(( $(date -j -u -f %Y-%m-%dT%H:%M:%SZ $1 +%s)*1000 )) --argjson to $(( $(date -j -u -f %Y-%m-%dT%H:%M:%SZ $2 +%s)*1000 )) '
+[to_entries[]|select(.key|startswith("jobs2:hornjason/fleetglass:"))|.value[]|select(.self==true and .created>=$from and .created<=$to)] as $j
+| "jobs \($j|length) q \(([$j[]|(.started-.created)]|add)/60000|floor)m w \(([$j[]|(.completed-.started)]|add)/60000|floor)m runners \([$j[].runner]|unique|join(","))",
+($j|group_by(.workflow)|sort_by(-([.[]|(.started-.created)]|add))|.[0:6][]|"  \(.[0].workflow): jobs \(length) q \(([.[]|(.started-.created)]|add)/60000|floor)m w \(([.[]|(.completed-.started)]|add)/60000|floor)m")' $D; }; echo "== 12-27..12-28"; q 2026-12-27T12:40:00Z 2026-12-28T12:40:00Z; echo "== 12-28..12-29"; q 2026-12-28T12:40:00Z 2026-12-29T12:40:00Z`;
+
+const REFUSAL_5 = String.raw`S=~/.claude/plugins/cache/fleetglass/fleetglass/0.0.54/src; F=~/.rungate/coord/filings/decisions/asaCommandCenter-sc-149-architecture-project-state-and-five-docs-name-customers-by-role-and-carry-a-made-up-account-number; (cd ~ && timeout 120 bun $S/steward/helm-file.ts prep hornjason/asaCommandCenter $F.md --title "$(cat $F.title)" --label engine 2>&1 | tail -4); echo "exit=$?"`;
+
+const REFUSAL_6 = String.raw`cd /tmp; U=$(env -u GH_TOKEN gh api "repos/hornjason/fleetglass/issues/2550/comments?per_page=100&page=$(( ($(env -u GH_TOKEN gh api repos/hornjason/fleetglass/issues/2550 --jq .comments)-1)/100+1 ))" --jq '[.[]|select(.body|startswith("coord-ops-358 hands off"))][-1].html_url'); echo $U`;
+
+describe("#5355: lines that spell no close word read none", () => {
+  test.each([
+    ["refusal 1 (a builder lane)", REFUSAL_1],
+    ["refusal 2 (shape B)", REFUSAL_2],
+    ["refusal 3 (shape A)", REFUSAL_3],
+    ["refusal 4 (the Ops lane)", REFUSAL_4],
+    ["refusal 5 (shape B)", REFUSAL_5],
+    ["refusal 6 (shape A)", REFUSAL_6],
+    ["the smallest shape A line", String.raw`U=$(curl "http://x/?page=$((2+1))"); echo "$U"`],
+    ["the smallest shape B line", String.raw`timeout 60 bun /a/h.ts $F --title "$(cat x)"`],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+});
+
+describe("#5355: a close is still refused behind the same shapes", () => {
+  test.each([
+    ["a close target in a substitution", "gh issue close $(cat n) --repo a/b"],
+    ["a close of a $(( )) page number", "gh issue close $(( (n-1)/100 + 1 )) --repo a/b"],
+    ["an issue close with a gh api substitution target", 'gh issue close "$(gh api repos/a/b/issues --jq .[0].number)" --repo a/b'],
+    ["a close after a nested gh api read in $(( ))", 'U=$(gh api "r/c?page=$(( ($(gh api r2 --jq .c)-1)/100+1 ))"); gh issue close $U --repo a/b'],
+    ["a close of an issue named by a pipe-closed substitution argument", 'echo $(echo a | bc) $(wc x); gh issue close $(cat n) --repo a/b'],
+    ["a close behind timeout bun with an expansion head after the script", 'timeout 60 bun /a/h.ts; timeout 60 $G issue close 5'],
+    ["a function whose jq-style text hides a runner", `q() { jq '.|x'; }; bash -c "$(cat n)"`],
+    ["a bun script run by find under timeout, then an expansion gh verb", 'timeout 60 find . -exec bun x.ts {} \\; -exec gh issue $(cat v) {} \\;'],
+    ["a close behind timeout with a variable","timeout 60 gh issue close $N"],
+    ["a close behind timeout and a substitution", 'timeout 60 gh issue close "$(cat n)" --repo a/b'],
+    ["a spliced close", 'gh issue cl""ose $(cat n)'],
+    ["a backslash-spliced close", 'gh issue c\\lose $(cat n)'],
+    ["a close built from variable pieces", 'a=cl; b=ose; gh issue $a$b $(cat n)'],
+    ["a backtick close inside $(( )) in an assignment body", 'V=close; X=$(echo $(( `gh issue $V 5` )) x)'],
+    ["a gh substitution word after a timeout bun script", 'V=close; timeout 60 bun x.ts $(gh issue $V 5)'],
+    ["a quoted gh substitution after a timeout bun script", 'V=close; timeout 60 bun x.ts --t "$(gh issue $V 5)"'],
+    ["a quoted expansion-head substitution after a timeout bun script", 'V=close; timeout 60 bun x.ts --t "$($G issue $V 5)"'],
+    ["an expansion closing a pipeline tail inside an echo argument", 'echo $(cat n | $G) close 5'],
+    ["a close after a shape A line",'U=$(curl "http://x/?page=$((2+1))"); gh issue close $(cat n)'],
+  ])("%s", (_label, line) => {
+    expect(read(line)).not.toBe("none");
+  });
+});
