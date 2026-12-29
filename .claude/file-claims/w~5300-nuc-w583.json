@@ -12,7 +12,8 @@
         "test/sc-todo-credit.test.ts",
         "test/baseline-rule-identifiers.test.ts",
         "lib/ship-mode.ts",
-        "lib/project-state-derivation.ts"
+        "lib/project-state-derivation.ts",
+        "test/generators.test.ts"
       ],
       "issue": 5300
     }
