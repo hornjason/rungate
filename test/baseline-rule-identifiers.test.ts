@@ -7,7 +7,8 @@
  * unclaimed" tells DailyBriefDashboard about an afternoon in a repository it
  * has never seen — the defect the spec's "The baseline template carries another
  * repository's data" section names. This test renders the whole baseline for a
- * bare project and refuses, in any rule body (frontmatter is not read):
+ * bare project and refuses, in any rule body (frontmatter is read too, for the
+ * identifier forms only; see below):
  *
  *   - an issue number (`#208`)
  *   - an ADR number (`ADR-031`)
