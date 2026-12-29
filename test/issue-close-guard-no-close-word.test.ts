@@ -76,6 +76,10 @@ describe("#5355: a close is still refused behind the same shapes", () => {
     ["a backslash-spliced close", 'gh issue c\\lose $(cat n)'],
     ["a close built from variable pieces", 'a=cl; b=ose; gh issue $a$b $(cat n)'],
     ["a backtick close inside $(( )) in an assignment body", 'V=close; X=$(echo $(( `gh issue $V 5` )) x)'],
+    ["a gh substitution word after a timeout bun script", 'V=close; timeout 60 bun x.ts $(gh issue $V 5)'],
+    ["a quoted gh substitution after a timeout bun script", 'V=close; timeout 60 bun x.ts --t "$(gh issue $V 5)"'],
+    ["a quoted expansion-head substitution after a timeout bun script", 'V=close; timeout 60 bun x.ts --t "$($G issue $V 5)"'],
+    ["an expansion closing a pipeline tail inside an echo argument", 'echo $(cat n | $G) close 5'],
     ["a close after a shape A line",'U=$(curl "http://x/?page=$((2+1))"); gh issue close $(cat n)'],
   ])("%s", (_label, line) => {
     expect(read(line)).not.toBe("none");
