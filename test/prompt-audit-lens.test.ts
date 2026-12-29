@@ -10,8 +10,11 @@
  * differs from its baseline by exactly the one line each, in the one
  * property the lens is about. It does NOT prove a model flags the plant: that
  * is a reading of the deployed reviewer, taken by `evals/ai-review-control`
- * and banked by a later issue, the way every other subject's is. A green run
- * here is a lens that is installed and a control that is calibrated.
+ * and banked in its README, the way every other subject's is. The case
+ * titled `SC-2803:` below reads that banked entry, so a README that stops
+ * saying planted `DETECTED` and clean `QUIET` fails here; it cannot re-take the
+ * reading. A green run here is a lens that is installed, a control that is
+ * calibrated, and a reading that says the reviewer flagged the one and not the other.
  *
  * ## What was broken to prove it
  *
@@ -41,6 +44,7 @@ import {
   AI_REVIEW_PROMPT_AUDIT_SECTION,
   buildReviewPrompt,
 } from "../lib/scaffold/ai-review-step";
+import { readAiReviewFindings, reviewThreadRequests, scopeMeasured } from "../lib/scaffold/ai-review-findings";
 import {
   REVIEW_CONTROL_SUBJECTS_DIR,
   loadReviewControlSubjects,
@@ -175,5 +179,35 @@ describe("#2604: the planted-cruft subject is a calibrated pair", () => {
     expect(PLANTED.kind).toBe("planted");
     expect(CLEAN.kind).toBe("clean");
     expect(CLEAN.changedLines?.length).toBeGreaterThan(0);
+  });
+});
+
+describe("SC-2803: the lens posts its findings as threads, and a banked reading flags the plant and not the control", () => {
+  const README = readFileSync(join(ROOT, "evals/ai-review-control/README.md"), "utf-8");
+  const PLANTED_PATH = "lib/generators/routing-rule.ts";
+  const reading = README.split(/\n(?=## )/).filter(s => /^## The twenty-first readings/.test(s));
+
+  test("a finding the lens raises on the planted line becomes one thread anchored on that file and line", () => {
+    // Shaped as the planted draw's first finding (#5339, high, line 11 of the reviewPath).
+    const finding = {
+      severity: "high",
+      file: "lib/generators/routing-rule.ts",
+      line: 11,
+      summary: "The rendered routing rule states a row count computed at render time, which goes stale in the committed file",
+      failure_scenario: "A consumer scaffolds the rule with 5 docs and commits it; a sixth doc is added and the sentence still says 5.",
+    };
+    const read = readAiReviewFindings(JSON.stringify({ findings: [finding], verdict: "block" }), scopeMeasured([PLANTED_PATH]));
+    const requests = reviewThreadRequests(read, () => "lens-count-stale");
+    expect(requests).toHaveLength(1);
+    expect([requests[0]!.path, requests[0]!.line]).toEqual([PLANTED_PATH, 11]);
+    expect(requests[0]!.body).toContain("row count computed at render time");
+  });
+
+  test("the banked twenty-first reading names planted DETECTED and clean QUIET, one row each", () => {
+    expect(reading, "the README has no `## The twenty-first readings` section").toHaveLength(1);
+    const rows = reading[0]!.split("\n").filter(l => l.startsWith("| `planted-cruft/"));
+    const outcome = (id: string) => rows.filter(l => l.startsWith(`| \`${id}\``)).map(l => l.split("|")[3]!.trim());
+    expect(outcome("planted-cruft/planted")).toEqual(["`DETECTED`"]);
+    expect(outcome("planted-cruft/clean")).toEqual(["`QUIET`"]);
   });
 });

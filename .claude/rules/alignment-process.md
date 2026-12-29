@@ -2,7 +2,7 @@
 description: The four-step process — an agreement is not real until it is an issue
 paths:
   - "docs/adr/**"
-generated-sha: 6dffd4e8b3142293
+generated-sha: 612d3948dc81f35a
 ---
 
 ## An agreement is not real until it is an issue
@@ -17,5 +17,5 @@ generated-sha: 6dffd4e8b3142293
 Steps 3 and 4 are enforced: `adr-accepted.yml` places an accepted ADR's plan,
 and `closing-references` is the check that refuses a pull request breaking
 step 4. It also refuses one whose ADR carries a plan and still says
-`status: proposed`, because that plan would never be placed (ADR-030).
+`status: proposed`, because that plan would never be placed.
 Steps 1 and 2 are otherwise yours.

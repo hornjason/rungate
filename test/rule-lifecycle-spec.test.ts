@@ -103,8 +103,8 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     for (const cite of ["#4266", "SC-1932", "SC-1936", "https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078"]) {
       expect(line, `the retirement must cite ${cite}`).toContain(cite);
     }
-    // No other criterion's text changed: SC-1931 and SC-1932 stay open and as written.
-    expect(specBody()).toContain("- [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier");
+    // No other criterion's text changed: SC-1932 stays open and as written; SC-1931 is checked by #5346.
+    expect(specBody()).toContain("- [x] SC-1931: Baseline rule bodies contain no repo-specific identifier");
     expect(specBody()).toContain("- [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs");
   });
 
@@ -202,6 +202,12 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `scaffold-project.ts --fix`, with a two-mutation battery recorded on its
     // pull request.
     //
+    // SC-1943 joins them (#5305): the root Makefile's and each workflow's
+    // comment lines, `package.json`'s script values and `"//"` keys reach the
+    // candidate list and the coverage count, driven by
+    // `test/extract-constraints-config-sources.test.ts` over planted projects
+    // and a copy of `lib/doc-scan-targets.ts` with the listing disabled.
+    //
     // SC-1948 joins them (#4762): a hand-edited rule file survives a re-scaffold
     // and an `extract-constraints --apply` run byte for byte, and the re-scaffold
     // names it once with its reason, driven by `test/rule-hand-edits-preserved.test.ts`
@@ -227,10 +233,21 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `--help` and carries no command table, driven by `test/commands-routed.test.ts`
     // and its behavioral-ratchet entry.
     //
+    // SC-1940 joins them (#5304): rejecting a rule writes its hash to the veto
+    // table and the extractor and promoter never bring it back, driven by
+    // `test/rejected-constraints.test.ts` through the real extractor and promoter.
+    //
+    // SC-2803 joins them (#5339): the prompt-audit review lens, driven by
+    // `test/prompt-audit-lens.test.ts` and the planted-cruft readings in
+    // `evals/ai-review-control/README.md`.
+    //
+    // SC-1931 joins them (#5346): no rendered baseline rule body names an identifier or a path only
+    // one project has, driven by `test/baseline-rule-identifiers.test.ts` over the real render.
+    //
     // SC-2861 joins them (#5317): the harness spec routing rule loads only on
     // `specs/**`, driven by `test/gen-agents-md.test.ts`.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805, 2860, 2861,
+      1930, 1931, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
     ]);
   });
 
@@ -255,7 +272,6 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
 describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", () => {
   // One todo per criterion. These become real tests in the implementation PR;
   // until then they are visible as outstanding rather than silently absent.
-  test.todo("SC-1931: baseline rule bodies contain no repo-specific identifier");
   test.todo("SC-1932: every mined rule carries a `paths:` list scoped to the code it governs");
   // SC-1933..SC-1937 are implemented and covered in
   // `test/instruction-surface-budget.test.ts` (#544). Their todos are
@@ -270,18 +286,18 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // keep the id reading as unimplemented while tests for it ran green — two
   // positions disagreeing about one fact, with the wrong one winning.
   //
-  // The todo below stays. #544/#545 implement the half of it that refuses to
-  // re-promote a vetoed hash, and NOT the half that writes the hash to
-  // `reference/rejected-constraints.md` — a file this repository does not
-  // have. Half a criterion is not a criterion.
-  test.todo("SC-1940: a rejected rule's hash is recorded and never re-promoted");
+  // SC-1940 is implemented and covered in `test/rejected-constraints.test.ts`
+  // (#5304): `lib/rejected-constraints.ts` writes the veto table. Its todo is
+  // deleted for the reason SC-1941's was: a todo outranks the real claim (#810).
   // SC-1941 is implemented and covered in `test/rule-retirement.test.ts`
   // (#544). Its todo is deleted rather than left beside the real cases:
   // since #810 a todo declaration OUTRANKS a comment citing the same
   // criterion.
   // SC-1942 is implemented and covered in `test/rule-retention-eval-disabled.test.ts`
   // (#4763). Its todo is deleted for the same reason (#810).
-  test.todo("SC-1943: Makefile, package.json scripts and CI workflows are scanned");
+  // SC-1943 is implemented and covered in
+  // `test/extract-constraints-config-sources.test.ts` (#5305). Its todo is
+  // deleted for the same reason (#810).
   test.todo("SC-1945: a consumer with zero mined rules is reported as such");
   // The extraction-runs-in-scaffold criterion is implemented and covered in
   // `test/scaffold-extract-constraints.test.ts` (#2274). Its todo is deleted

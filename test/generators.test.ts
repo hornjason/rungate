@@ -422,11 +422,12 @@ describe("checks-must-be-able-to-fail rule reaches every consumer project", () =
   });
 
   test("carries concrete evidence, not an abstract principle", async () => {
-    // The rule cites real incidents with real numbers. An abstract "write good
-    // tests" rule is ignorable; "this passed 48 tests while blind to 61% of
-    // the file" is not.
+    // The rule gives concrete worked shapes, not an abstract "write good
+    // tests". They carry no date, issue number or count from one project
+    // (`test/baseline-rule-identifiers.test.ts`): the shape is the evidence,
+    // a number from someone else's repository is not.
     const rule = (await load())!;
-    expect(rule.content).toContain("61%");
+    expect(rule.content).toContain("delete most of the file");
     expect(rule.content).toContain("parseInt");
   });
 

@@ -130,6 +130,9 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
       .object({
         budgetBytes: z.number().int().positive().optional(),
         sessionProfiles: z.array(SessionProfileSchema).superRefine(uniqueProfileNames).optional(),
+        // #5331: the `paths:` a consumer puts on alignment-process.md so `scaffold --fix`
+        // keeps the rule off its launch surface. A non-string or empty path is unreadable.
+        alignmentProcessPaths: z.array(z.string().trim().min(1)).optional(),
       })
       .passthrough()
       .optional(),
@@ -170,6 +173,17 @@ export function configuredSurfaceBudget(projectRoot: string): number | null {
   const resolved = resolveConfig(projectRoot);
   if (resolved.status === "absent") return null;
   return resolved.config.instructionSurface?.budgetBytes ?? null;
+}
+
+/**
+ * #5331: the `paths:` the consumer's config puts on `alignment-process.md`
+ * (`instructionSurface.alignmentProcessPaths`), or `[]` for none: an empty list
+ * is today's unscoped rule, which every agent reads at launch.
+ */
+export function configuredAlignmentProcessPaths(projectRoot: string): readonly string[] {
+  const resolved = resolveConfig(projectRoot);
+  if (resolved.status === "absent") return [];
+  return resolved.config.instructionSurface?.alignmentProcessPaths ?? [];
 }
 
 /**

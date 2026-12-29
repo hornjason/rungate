@@ -796,7 +796,15 @@ const UNCLAIMED_RATCHET = 150;
 // 269 -> 270 (#4037): CRC-F5 ticked by `sync-sc-status --only CRC-F5` — a decision over a recorded
 // guardrail-rates reading (ADR-049 decision 4, both windows MEASURED, verdict TRIPPED) that no registered
 // pattern expresses; test/review-circuit-breaker.test.ts names it.
-const CLAIMED_UNBINDABLE = 270;
+// 270 -> 271 (#5305): SC-1943 ticked by `sync-sc-status --only SC-1943` — a scan of build and CI files
+// that no registered pattern expresses; test/extract-constraints-config-sources.test.ts names it.
+// 271 -> 272 (#5304): SC-1940 ticked by `sync-sc-status --only SC-1940` — a write to the veto table and a
+// refusal to promote what it holds, which no registered pattern expresses; test/rejected-constraints.test.ts names it.
+// 272 -> 273 (#5339): SC-2803 ticked by `sync-sc-status --only SC-2803` — a review lens whose proof is a
+// banked reading of the deployed reviewer, which no registered pattern expresses; test/prompt-audit-lens.test.ts names it.
+// 273 -> 274 (#5346): SC-1931 ticked by `sync-sc-status --only SC-1931` — a scan of every rendered baseline rule body for
+// identifiers and project-only paths, which no registered pattern expresses; test/baseline-rule-identifiers.test.ts names it.
+const CLAIMED_UNBINDABLE = 274;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });

@@ -36,7 +36,7 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `.github/workflows/board-flow.yml` | job-preserving | Add jobs beside `write-the-lane` | Don't edit `write-the-lane` |
 | `.github/workflows/security-review.yml` | job-preserving | Only when `ci.codeql` is `true`; add jobs beside `analyze` | Don't edit `analyze` or add `paths` to its triggers |
 | `.github/workflows/rungate-upgrade.yml` | job-preserving | Only where `package.json` pins rungate; secret `RUNGATE_UPGRADE_TOKEN`; add jobs beside `complete-the-bump` | Don't edit `complete-the-bump` or push with `GITHUB_TOKEN` |
-| `.github/renovate.json` | regenerate | Nothing (ADR-031) | Don't edit |
+| `.github/renovate.json` | regenerate | Nothing | Don't edit |
 | `.claude/agents/*.md` | section-preserving | Put mined rules under `## Project Constraints`; the rest comes from `.claude/rungate/` | Don't edit generated sections |
 | `.claude/commands/dry-run.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
 | `.claude/commands/board.md` | provenance | Edit freely; kept and reported | Keep `generated-sha` |
@@ -48,7 +48,7 @@ Managed by rungate: **do not edit directly.** The Strategy column says what "man
 | `test/scaffold-conformity.test.ts` | regenerate | Runs automatically | Don't edit |
 | `CODE-MAP.md` | regenerate | Auto-generated from code scan | Don't edit |
 | `project-state.json` | create-only | DA-owned — seeded once, then yours | A worktree agent must never write it |
-| `PROJECT-STATE.md` | create-only | DA-owned (#296); derivation: `.claude/rules/key-files.md` | Don't edit directly |
+| `PROJECT-STATE.md` | create-only | DA-owned; derivation: `.claude/rules/key-files.md` | Don't edit directly |
 | `SUCCESS.md` | create-only | Seeded; `bunx rungate create-success` re-seeds | Replace the seed (SUCCESS-1) |
 
 More: `reference/harness-managed-worked-instances.md`.

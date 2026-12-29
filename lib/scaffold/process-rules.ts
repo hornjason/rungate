@@ -20,7 +20,8 @@
  *
  * ## Loaded at launch for a consumer, on demand here
  *
- * A consumer's copy carries no `paths:`, so every agent reads the process.
+ * A consumer's copy carries no `paths:` unless it sets
+ * `instructionSurface.alignmentProcessPaths` (#5331), so by default every agent reads the process.
  * This repository's copy is the same body scoped to `docs/adr/**`: AGENTS.md
  * already carries rule 9 at launch, and loading it twice costs every agent
  * here bytes the instruction-surface budget does not have.
@@ -84,8 +85,10 @@ export const PROCESS_EXEMPTIONS = {
 } as const;
 
 /** The rules file. `scoped` is this repository's copy — see the module comment. */
-export function alignmentProcessRule(opts: { scoped: boolean }): string {
-  const paths = opts.scoped ? 'paths:\n  - "docs/adr/**"\n' : "";
+export function alignmentProcessRule(opts: { scoped: boolean; paths?: readonly string[] }): string {
+  // #5331: a consumer's own `paths:` wins; `scoped` alone is this repository's.
+  const globs = opts.paths && opts.paths.length > 0 ? opts.paths : opts.scoped ? ["docs/adr/**"] : [];
+  const paths = globs.length > 0 ? `paths:\n${globs.map(g => `  - ${JSON.stringify(g)}`).join("\n")}\n` : "";
   const steps = PROCESS_STEPS.map(s => `${s.step}. ${s.text}`).join("\n");
   return `---
 description: The four-step process — an agreement is not real until it is an issue
@@ -100,7 +103,7 @@ ${steps}
 Steps 3 and 4 are enforced: \`adr-accepted.yml\` places an accepted ADR's plan,
 and \`closing-references\` is the check that refuses a pull request breaking
 step 4. It also refuses one whose ADR carries a plan and still says
-\`status: proposed\`, because that plan would never be placed (ADR-030).
+\`status: proposed\`, because that plan would never be placed.
 Steps 1 and 2 are otherwise yours.
 `;
 }

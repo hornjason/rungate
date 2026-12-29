@@ -215,10 +215,11 @@ does. See `.claude/rules/claiming-sc-coverage.md`.
 - [x] SC-1930: SUPERSEDED by SC-1932 and SC-1936 (#4772) - was "Baseline rules carry no `paths:` key in frontmatter". Retired by Jason, 2026-12-16: "Retire it (Recommended)" (https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078). #4266 cut workers' start context by scoping the template rules, so 10 of the 11 now carry `paths:`; as written the criterion could not pass, and SC-1932 and SC-1936 already say which rules are scoped
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier — no issue number, date, file path or incident from a single project
+- [x] SC-1931: Baseline rule bodies contain no repo-specific identifier — no issue number, date, file path or incident from a single project
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/baseline-rule-identifiers.test.ts "SC-1931: the scan finds a path only one project has, and lets a consumer's own path through"
 - [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
@@ -347,10 +348,11 @@ The enforcement lives in `scripts/check-instruction-surface.ts`
 - [x] SC-1939: Promotion ranks on the mechanical evidence score — a candidate with no evidence never outranks one with evidence
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
-- [ ] SC-1940: Rejecting a promoted rule writes its hash to `reference/rejected-constraints.md` and it is never re-promoted
+- [x] SC-1940: Rejecting a promoted rule writes its hash to `reference/rejected-constraints.md` and it is never re-promoted
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/rejected-constraints.test.ts "SC-1940: rejecting a rule writes its hash to the veto table"
 - [x] SC-1941: A rule whose cited `file:line` no longer resolves is auto-retired, not warned about
       placement: Done
 
@@ -386,10 +388,11 @@ retire.
 
 ### Sources
 
-- [ ] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
+- [x] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/extract-constraints-config-sources.test.ts "SC-1943: build and CI files are read for constraints"
 - [x] SC-1944: `CODE-MAP.md` is excluded from constraint sources
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
@@ -453,10 +456,11 @@ holds the decisions and the decomposition.
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rendered-surface.test.ts "SC-2802: no always-loaded rendered rule states a count of files that adding one file would change"
-- [ ] SC-2803: Pull requests touching `templates/`, `lib/generators/` or `lib/doc-routing.ts` get a prompt-audit review lens that posts findings as threads, proven by a planted-cruft subject it flags and a clean control it does not
+- [x] SC-2803: Pull requests touching `templates/`, `lib/generators/` or `lib/doc-routing.ts` get a prompt-audit review lens that posts findings as threads, proven by a planted-cruft subject it flags and a clean control it does not
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/prompt-audit-lens.test.ts "SC-2803: the lens posts its findings as threads, and a banked reading flags the plant and not the control"
 - [x] SC-2804: A pull request that removes a line from `templates/agent-briefs/<name>.md` runs that brief's evals, and aditi and discovery have at least one eval each
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->

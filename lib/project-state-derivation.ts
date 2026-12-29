@@ -62,7 +62,7 @@ import { existsSync, readFileSync, readdirSync, statSync } from "fs";
 import { join } from "path";
 
 /** The one spelling of the ownership fact, so no site states it twice. */
-export const PROJECT_STATE_OWNERSHIP = "DA-owned (#296)";
+export const PROJECT_STATE_OWNERSHIP = "DA-owned";
 
 /**
  * The DA-owned session state (#296, #1515), at the repo root and nowhere
