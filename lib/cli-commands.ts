@@ -829,45 +829,13 @@ export function helpText(): string {
 }
 
 /**
- * The routing table for `.claude/rules/commands-routing.md`, generated.
- *
- * #1309 in one function. The scaffold routed specs, docs, key files and
- * managed files and did not route COMMANDS, so a command reached an agent
- * only if somebody had hand-written a row for it in `AGENTS.md`'s Commands
- * table — four of ten, and the four were the four somebody happened to need
- * in 2026-09. Measured over the always-loaded surface on `11a60f67`, seven of
- * the ten were named in no file an agent loads, including `audit-specs`,
- * whose whole job is reporting spec status. An agent spent a day
- * hand-building a tracking mechanism that was already a subcommand.
- *
- * Generated from `CLI_COMMANDS` rather than written, because a hand-list is
- * precisely what failed: the generated table is present and plausible, reads
- * as complete, and nothing in it signals that six more commands exist.
- *
- * ## No usage strings here, deliberately
- *
- * `helpText()` carries them and `--help` prints them. This table is the
- * rule that loads when an agent edits the CLI (#3676: it left the launch
- * surface, which `SURFACE_BUDGET_BYTES` still bounds) — adding ten usage
- * lines would cost ~600 bytes to save one `--help`, and the thing
- * an agent cannot discover by running a command is that the command EXISTS.
- * The summary is what makes `audit-specs` findable by someone thinking "which
- * criteria are covered"; the arguments are one invocation away.
- */
-export function commandRoutingTable(): string {
-  const rows = Object.entries(CLI_COMMANDS).map(
-    ([name, c]) => `| \`${name}\` | ${c.summary} |`,
-  );
-  return ["| Command | What it does |", "|---------|--------------|", ...rows].join("\n");
-}
-
-/**
  * The files whose edit loads `commands-routing.md` (#3676).
  *
- * The rule is 4.9 KB and was in every session's launch surface. What an agent
- * must have BEFORE its first edit is that each command exists, which
- * `commandNamesLine()` carries in AGENTS.md; the summaries load when the agent
- * is working on the CLI, its package pin or the specs the commands read.
+ * What an agent must have BEFORE its first edit is that each command exists,
+ * which `commandNamesLine()` carries in AGENTS.md; the summaries are what
+ * `--help` prints, so the rule that loads when an agent works on the CLI, its
+ * package pin or the specs the commands read is a pointer to it, not a table
+ * (ADR-054, SC-2860).
  */
 export const COMMANDS_RULE_PATHS = ["bin/**", "lib/cli-commands.ts", "package.json", "specs/**"];
 
@@ -881,7 +849,7 @@ export const COMMANDS_RULE_PATHS = ["bin/**", "lib/cli-commands.ts", "package.js
  */
 export function commandNamesLine(): string {
   const names = Object.keys(CLI_COMMANDS).map(n => `\`${n}\``).join(", ");
-  return `${names}; each is described in the commands-routing rule, which loads when you edit bin/, lib/cli-commands.ts, package.json or specs/ (--help prints arguments)`;
+  return `${names}; \`--help\` prints each command's summary and arguments`;
 }
 
 /**

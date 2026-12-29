@@ -14,7 +14,7 @@ import type { ProjectScan } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
 import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
-import { COMMANDS_RULE_PATHS, commandNamesLine, commandRoutingTable } from "../cli-commands";
+import { COMMANDS_RULE_PATHS, commandNamesLine } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
 import { testRule } from "../test-command";
 import { typecheckDecision } from "../typescript-project";
@@ -548,10 +548,8 @@ ${COMMANDS_RULE_PATHS.map(p => `  - "${p}"`).join("\n")}
 
 ## Command Routing
 
-Generated from the CLI's command registry. Run one as
-\`${cliPrefix} <command>\`; \`--help\` prints its arguments.
-
-${commandRoutingTable()}
+Run a command as \`${cliPrefix} <command>\`. \`${cliPrefix} --help\` prints
+each command's summary and arguments; AGENTS.md names every command.
 `,
   });
 
