@@ -9,7 +9,7 @@ updated: 2026-09-22
 
 @AGENTS.md
 
-## MANDATORY GATE — do these steps IN ORDER before any implementation
+## MANDATORY GATE — steps 1 and 2 before any implementation, then 3 and 4 in order
 
 STOP. Do NOT read source code, edit files, or write code until steps 1 and 2 are done (steps 3 and 4 follow the work):
 
