@@ -482,6 +482,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
   st.files.sort();
   st.refused.sort();
   const complete =
+    truncated === 0 &&
     st.depthCut === 0 &&
     st.truncatedFiles === 0 &&
     st.unreadDirs.length === 0 &&

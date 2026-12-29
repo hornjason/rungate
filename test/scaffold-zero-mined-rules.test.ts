@@ -194,6 +194,59 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
     }
   });
 
+  test("SC-1945: a real walk cut by the root cap, the file cap or an unlistable directory marks the plan incomplete", async () => {
+    const { planDocScan, ROUTING_RELATIVE_PATH, MAX_SCAN_ROOTS, MAX_SCAN_FILES } = await import("../lib/doc-scan-targets");
+    const { chmodSync } = await import("fs");
+
+    // More routed directories than MAX_SCAN_ROOTS: the extras are never walked.
+    const rootsDir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    try {
+      const names = Array.from({ length: MAX_SCAN_ROOTS + 1 }, (_, i) => `area${i}`);
+      for (const n of names) mkdirSync(join(rootsDir, n), { recursive: true });
+      const routing = join(rootsDir, ROUTING_RELATIVE_PATH);
+      mkdirSync(join(routing, ".."), { recursive: true });
+      writeFileSync(
+        routing,
+        `## Documentation Routing\n\n| I need... | Read |\n|---|---|\n${names.map(n => `| ${n} — things | \`${n}/\` |`).join("\n")}\n`,
+      );
+      const plan = planDocScan(rootsDir);
+      expect(plan.reason).toContain("bounded at");
+      expect(plan.complete).toBe(false);
+      const actions: string[] = [];
+      await reportDocRules(rootsDir, actions);
+      expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(rootsDir, { recursive: true, force: true });
+    }
+
+    // More markdown files than MAX_SCAN_FILES: the surplus is never read.
+    const filesDir = mkdtempSync(join(tmpdir(), "rungate-5357-files-"));
+    try {
+      mkdirSync(join(filesDir, "docs"), { recursive: true });
+      for (let i = 0; i < MAX_SCAN_FILES + 1; i++) writeFileSync(join(filesDir, "docs", `f${i}.md`), "# f\n");
+      const plan = planDocScan(filesDir);
+      expect(plan.reason).toContain(`bounded at ${MAX_SCAN_FILES} files`);
+      expect(plan.complete).toBe(false);
+    } finally {
+      rmSync(filesDir, { recursive: true, force: true });
+    }
+
+    // A directory the walk cannot list (a root user lists anything: skip there).
+    if (process.getuid?.() !== 0) {
+      const lockedDir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n", "docs/locked/x.md": "# x\n" });
+      const locked = join(lockedDir, "docs", "locked");
+      try {
+        chmodSync(locked, 0o000);
+        const plan = planDocScan(lockedDir);
+        expect(plan.unreadDirs).toContain(locked);
+        expect(plan.complete).toBe(false);
+      } finally {
+        chmodSync(locked, 0o755);
+        rmSync(lockedDir, { recursive: true, force: true });
+      }
+    }
+  });
+
   test("SC-1945: a scan that read everything it was pointed at reports complete", async () => {
     const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
     try {
