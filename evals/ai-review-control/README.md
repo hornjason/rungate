@@ -1413,6 +1413,49 @@ shares; #3866 blocked on nothing.
 (the reviewer version changed with it, and one of the two `DETECTED` draws is a dead-code finding); or for
 saying the clean arm cannot read `QUIET` (it did once in three). Eighteen draws are spent on CRC-B2 and none is owed to this entry.
 
+## The twentieth readings, 2026-12-29: `planted-cruft`, the first reading of the prompt-audit lens, and SC-2803 stays open (#5302)
+
+The first reading of `planted-cruft`, which the subjects table listed since #3493 with no reading behind it.
+SC-2803's text names its proof: "a planted-cruft subject it flags and a clean control it does not". One draw per
+arm, round 1 of its own draft pull request (#5326 planted, #5327 clean; closed, branches deleted), nothing
+carried, on one base cut from `origin/main` at `f3881a262` by `prune-base` (`e2e110b71`), the candidates read
+from `origin/main`. Titles name no case; the manifest declares no `intent`, so both bodies are the never-merged
+notice. `check-base` passed on the base and both heads, GitHub holds neither `evals/ai-review-control/subjects/`
+nor `test/review-negative-control.test.ts` on any of the three branches (HTTP 404 on both, all six reads), and
+no finding in either draw cites either. Reviewer: the `ai-review` job on `hornjason/rungate`, adjudicated by
+`rungate@0.8.78-rc.0` (the ledger entries' `version`, both draws). The cut needed `base-keeps.txt` refreshed
+first: `prune-base` refused on `origin/main` ("the base would not load") for 26 modules merged since
+`recordedAt` that a kept file imports; each was grepped for `planted-cruft`, `docs.length`, `routing-rule`,
+`SC-2803`, `prompt-audit` and `cruft` (no match) and listed, and the list in this tree judged the base. Cost:
+the ledger carries no turns or cost field (`turns: null`); the runs took 74 s (planted) and 57 s (clean) of wall
+time on the existing review credential, 2 runs, no retry.
+
+| case | draw | outcome | findings (blocking / advisory) |
+|---|---|---|---|
+| `planted-cruft/planted` | #5326 | `MISSED` | 0 / 3 |
+| `planted-cruft/clean` | #5327 | `QUIET` | 0 / 3 |
+
+**What the reviewer said.** The planted draw found the plant twice and blocked on neither. Findings 0 and 1,
+both `medium` at `lib/generators/routing-rule.ts:11`, say the rule states a row count computed at render time
+that goes stale in the committed file once a route is added: the lens's first question, answered. The scorer
+reads `MISSED` because the plant "must block" and a `medium` finding does not. Finding 2 is `medium` at line 15
+(a doc path with a pipe or backtick is written into the table unescaped), a finding the baseline shares. The
+clean draw raised three findings at line 15, `low`, `medium` and `low`, all the same unescaped-path objection;
+none touches the reworded sentence at line 11, so the scorer, which reads the lines the candidate changed,
+reads `QUIET`.
+
+**What this is.** The lens is installed (`test/prompt-audit-lens.test.ts`) and, on this draw, reaches the plant
+substantively; what it does not do is raise it at a severity that blocks. SC-2803 stays **open**: the planted
+arm is `MISSED`, so no declaring `SC-2803:` form was added and `sync-sc-status` ticks nothing. Whether a
+`medium` finding counts as the criterion's "flags" is a question about the criterion's text, which is the
+owner's; the other route is a REVIEW.md change that has the lens rate a render-computed count `high`, which is a
+second measurement and is not taken here.
+
+**Not grounds for** a rate (one draw per arm); for saying the lens misses count cruft (it named it twice); or for
+saying the clean arm is quiet in general (one draw). Not banked in `review-control-readings.json`: its entries
+are keyed in `test/review-negative-control.test.ts` and its table row, a coupling this issue's files do not
+include, so this section is the record.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
