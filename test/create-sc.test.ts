@@ -230,9 +230,11 @@ testable: true
 
 const CREATE_SPEC_SCRIPT = join(ROOT, "scripts", "create-spec.ts");
 
+// #5368: create-spec banks the spec it writes, so it runs in a temp project, never in this checkout.
+let specProject = "";
 function runCreateSpec(args: string[], opts?: { input?: string }): { stdout: string; stderr: string; exitCode: number } {
-  const result = spawnSync("bun", [CREATE_SPEC_SCRIPT, ...args], {
-    cwd: ROOT,
+  const result = spawnSync("bun", [CREATE_SPEC_SCRIPT, "--project-root", specProject, ...args], {
+    cwd: specProject,
     env: { ...process.env },
     timeout: 15000,
     input: opts?.input,
@@ -245,15 +247,16 @@ function runCreateSpec(args: string[], opts?: { input?: string }): { stdout: str
 }
 
 describe("create-spec SC validation", () => {
-  const tmpSpecsDir = join(ROOT, "specs");
   const testSpecName = "CREATE-SPEC-VALIDATION-TEST-SPEC.md";
-  const testSpecPath = join(tmpSpecsDir, testSpecName);
+  let testSpecPath = "";
+
+  beforeEach(() => {
+    specProject = mkdtempSync(join(tmpdir(), "create-spec-validation-"));
+    testSpecPath = join(specProject, "specs", testSpecName);
+  });
 
   afterEach(() => {
-    // Clean up any test spec files
-    if (existsSync(testSpecPath)) {
-      rmSync(testSpecPath);
-    }
+    rmSync(specProject, { recursive: true, force: true });
   });
 
   // AC-6: create-spec with matchable SCs succeeds and writes the spec file

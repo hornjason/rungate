@@ -185,13 +185,13 @@ describe("Phase 1: Knowledge extraction + doc hygiene (custom checks)", () => {
   });
 
   test("SC-268: create-spec generates spec with governs in frontmatter", () => {
-    const output = execFileSync("bun", [join(HARNESS, "scripts/create-spec.ts"), "Test Governs", "Widget rendering pipeline"],
-      { encoding: "utf-8", cwd: HARNESS, timeout: 10000 });
+    const root = mkdtempSync(join(tmpdir(), "phase1-create-spec-")); // #5368: it banks the spec, so never in this checkout
+    const output = execFileSync("bun", [join(HARNESS, "scripts/create-spec.ts"), "--project-root", root, "Test Governs", "Widget rendering pipeline"],
+      { encoding: "utf-8", cwd: root, timeout: 10000 });
     expect(output).toContain("Created");
-    const specPath = join(HARNESS, "specs/TEST-GOVERNS-SPEC.md");
-    expect(existsSync(specPath)).toBe(true);
-    const content = readFileSync(specPath, "utf-8");
+    const content = readFileSync(join(root, "specs/TEST-GOVERNS-SPEC.md"), "utf-8");
     expect(content).toContain("governs: Widget rendering pipeline");
-    rmSync(specPath);
+    expect(existsSync(join(HARNESS, "specs/TEST-GOVERNS-SPEC.md"))).toBe(false);
+    rmSync(root, { recursive: true, force: true });
   });
 });
