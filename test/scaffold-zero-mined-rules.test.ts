@@ -100,3 +100,29 @@ describe("SC-1945: no docs to scan is also zero mined rules", () => {
     }
   });
 });
+
+describe("SC-1945: the zero reading counts the rules in force, and is never made over an unread doc", () => {
+  test("SC-1945: a Hard Constraints rule no scanned doc echoes still means not zero", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo rules here.\n",
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n- Use tabs.\n- Prefer small modules.\n",
+    });
+    expect(actions.join("\n")).toContain("DOC-RULES: 0 candidate rules");
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
+  test("SC-1945: a planned doc that could not be read is UNMEASURED and never also ZERO", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    try {
+      const { planDocScan } = await import("../lib/doc-scan-targets");
+      const plan = planDocScan(dir);
+      plan.files.push(join(dir, "docs", "vanished.md"));
+      const actions: string[] = [];
+      await reportDocRules(dir, actions, { plan });
+      expect(actions.join("\n")).toContain("DOC-RULES: UNMEASURED");
+      expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
