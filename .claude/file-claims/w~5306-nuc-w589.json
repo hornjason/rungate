@@ -3,7 +3,9 @@
     {
       "owner": "w/5306-nuc-w589",
       "paths": [
-        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md"
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
+        "lib/scaffold/steps.ts",
+        "test/scaffold-zero-mined-rules.test.ts"
       ],
       "issue": 5306
     }
