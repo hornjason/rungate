@@ -16,6 +16,7 @@ import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/p
 import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { COMMANDS_RULE_PATHS, commandNamesLine } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
+import { configuredAlignmentProcessPaths } from "../config-loader";
 import { testRule } from "../test-command";
 import { typecheckDecision } from "../typescript-project";
 import { localCalendarDay } from "../local-calendar-day";
@@ -562,11 +563,15 @@ each command's summary and arguments; AGENTS.md names every command.
   });
 
   // #2049, ADR-014 decision 4: the four-step process, from the one source
-  // this repository's own rule 9 is checked against. Scoped only here, where
-  // AGENTS.md already carries rule 9 at launch — `lib/scaffold/process-rules.ts`.
+  // this repository's own rule 9 is checked against. Scoped here, where
+  // AGENTS.md already carries rule 9 at launch, and for a consumer that chose
+  // `instructionSurface.alignmentProcessPaths` (#5331) — `lib/scaffold/process-rules.ts`.
   rules.push({
     filename: ALIGNMENT_PROCESS_RULE_FILE,
-    content: alignmentProcessRule({ scoped: isHarnessItself(scan.root) }),
+    content: alignmentProcessRule({
+      scoped: isHarnessItself(scan.root),
+      paths: configuredAlignmentProcessPaths(scan.root),
+    }),
   });
 
   // #2894, ADR-028, SC-2817: what a consumer's adapter owes the feature map.
