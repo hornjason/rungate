@@ -470,7 +470,7 @@ holds the decisions and the decomposition.
       proved-by: test/commands-routed.test.ts "SC-2860: the shipped rule names --help and carries no command table, and every command is still named at launch"
 - [x] SC-2861: In this repository the spec routing rule loads only on `specs/**` and keeps its Spec, Governs and Testable table, while a consumer's copy keeps its five globs. (behavioral)
       placement: Phase 1
-      proved-by: test/gen-agents-md.test.ts "SC-2861: the spec routing rule's harness scope"
+      proved-by: test/gen-agents-md.test.ts "SC-2861: in this repository the spec routing rule loads only on specs/** and keeps its table, while a consumer's copy keeps its five globs"
 
 ## Proving it
 
