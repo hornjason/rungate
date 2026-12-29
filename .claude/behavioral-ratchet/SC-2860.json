@@ -1,7 +1,0 @@
-{
-  "id": "SC-2860",
-  "issue": 5316,
-  "date": "2026-12-29",
-  "unmeasured": true,
-  "reason": "is ticked by test/commands-routed.test.ts, which reads the shipped commands-routing rule and finds `--help` in it and no table row, header or separator for any registered command, then reads the always-loaded surface and finds every registered command named there."
-}
