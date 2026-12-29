@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5374-nuc-w604",
+      "paths": [
+        "scripts/release-step.ts",
+        "test/release-step.test.ts"
+      ],
+      "issue": 5374
+    }
+  ]
+}

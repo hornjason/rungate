@@ -531,6 +531,16 @@ export function step9(c: Ctx): void {
   must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"], wt, true);
 }
 
+/** One refusal for every unset variable, with the line that sets them: a fresh shell per command drops both after step 1b. */
+function unsetRefusal(unset: string[], version: string): string {
+  // written out, never read from the current directory: a fresh shell starts in the launch directory (RELEASING.md step 1b)
+  const branch = /-rc\.\d+$/.test(version) ? "<name>" : `rg/release-${version.replace(/[^0-9a-z]/gi, "")}`;
+  const sets: Record<string, string> = { BRANCH: `BRANCH=${branch}`, WT: "WT=<absolute worktree path>" };
+  // only the unset ones: pasting the line must never overwrite a variable that is already set
+  const line = `${unset.map((n) => sets[n]).join("; ")}; export ${unset.join(" ")}`;
+  return `${unset.map((n) => `${n} is unset`).join(" and ")}: set ${unset.length > 1 ? "them" : "it"} as step 1b says. A fresh shell per command drops both, so set both at the top of every step: ${line}`;
+}
+
 /** Everything that can be refused is refused here, before any git or gh call. */
 export function parse(argv: string[], env: Record<string, string | undefined>): { step: Step; ctx: Ctx } {
   const step = argv[0];
@@ -561,8 +571,8 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   if (step === "2" && argv.includes("--resume") && !/^[0-9a-f]{7,40}$/i.test(resume)) throw new Refused(`--resume COMMIT (7 to 40 hex digits) is the DA entry's merge commit, got ${JSON.stringify(resume)}`);
   const branch = env.BRANCH ?? "";
   const wt = env.WT ?? "";
-  if (!branch) throw new Refused("BRANCH is unset: set it as step 1b says");
-  if (!wt) throw new Refused("WT is unset: set it as step 1b says");
+  const unset = [!branch && "BRANCH", !wt && "WT"].filter(Boolean) as string[];
+  if (unset.length) throw new Refused(unsetRefusal(unset, version));
   // step 2 makes WT when it is not there (a lone cutter); every other step needs it
   if (!isAbsolute(wt) || (existsSync(wt) ? !statSync(wt).isDirectory() : step !== "2")) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
   return { step: step as Step, ctx: { branch, wt, version, issue, review, pr, resume } };
