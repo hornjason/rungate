@@ -97,7 +97,7 @@ describe("#574: a criterion whose only test is a todo is not a covered criterion
     // can measure has to be said out loud.
     const reported = intendedOnly(join(REPO_ROOT, "test"));
     expect(reported.size, "the report went empty, so it is not reporting").toBeGreaterThan(10);
-    expect(reported.get("SC-1931"), "a criterion whose only test is a todo is not reported").toEqual([
+    expect(reported.get("SC-1932"), "a criterion whose only test is a todo is not reported").toEqual([
       "rule-lifecycle-spec.test.ts",
     ]);
 

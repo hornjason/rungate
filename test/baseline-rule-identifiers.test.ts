@@ -1,5 +1,5 @@
 /**
- * Part of SC-1931, which this does not complete (RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md, #5300): baseline rule
+ * Covers SC-1931 (RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md, #5300, #5346): baseline rule
  * bodies contain no repo-specific identifier.
  *
  * The baseline is what `scaffold` writes into every consumer, before any
@@ -7,13 +7,26 @@
  * unclaimed" tells DailyBriefDashboard about an afternoon in a repository it
  * has never seen — the defect the spec's "The baseline template carries another
  * repository's data" section names. This test renders the whole baseline for a
- * bare project and refuses, in any rule body (frontmatter is not read):
+ * bare project and refuses, in any rule body (frontmatter is read too, for the
+ * identifier forms only; see below):
  *
  *   - an issue number (`#208`)
  *   - an ADR number (`ADR-031`)
  *   - a calendar date (`2026-10-06`)
  *   - a success-criterion id (`SC-640`) — a spec id names one project's spec
  *   - a path into one project's own spec folder (`specs/bootstrap-data-flow/`)
+ *   - a file path that exists only in one project: a `scripts/…`, `lib/…`, `bin/…`
+ *     path, or a workflow file the scaffold does not write into a consumer
+ *     (`scripts/agent-test.ts`, `issue-audit.yml`). A path the scaffold owns
+ *     (OWNED_FILES) is a consumer's file too, so it is allowed.
+ *
+ * The scan also reads the frontmatter for the identifier forms (a date in a
+ * `description:` is as foreign as one in the body), and reads the spelled-out
+ * forms: `issue 208`, `owner/repo#5300`, `ADR 051`, `adr-051`, `SC 1931`,
+ * `2026/12/08`, `Dec 8, 2026`. The "incident" clause is not a pattern: a
+ * sentence about one afternoon carries a date or a number, which these catch;
+ * a prose-only incident is a reading a person makes, and no machine check
+ * claims it.
  *
  * The only ids allowed are the invented ones a worked example needs, listed in
  * EXAMPLE_IDS per rule file: each is a placeholder no repository owns, and it
@@ -28,6 +41,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
+import { OWNED_FILES } from "../lib/scaffold/owned-files";
 import { generateScopedRules } from "../lib/generators/agents-md";
 import { scanProject } from "../lib/scanner";
 
@@ -49,13 +63,32 @@ const EXPECTED_RULES = [
   "reporting-upstream.md",
 ];
 
+const MONTH = "(?:Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Sept|Oct|Nov|Dec)[a-z]*\\.?";
 const FORBIDDEN: { name: string; re: RegExp }[] = [
   { name: "an issue number", re: /(?<![\w&])#\d+\b/g },
-  { name: "an ADR number", re: /\bADR-\d+\b/g },
-  { name: "a calendar date", re: /\b\d{4}-\d{2}-\d{2}\b/g },
-  { name: "a success-criterion id", re: /\bSC-\d+\b/g },
+  { name: "an issue number", re: /\b(?:issue|pull request|PR)s? #?\d+\b/gi },
+  { name: "an issue number", re: /[\w.-]+\/[\w.-]+#\d+\b/g },
+  { name: "an ADR number", re: /\bADR[- ]\d+\b/gi },
+  { name: "a calendar date", re: /\b\d{4}[-/]\d{2}[-/]\d{2}\b/g },
+  { name: "a calendar date", re: new RegExp(`\\b${MONTH} \\d{1,2},? \\d{4}\\b`, "g") },
+  { name: "a success-criterion id", re: /\bSC[- ]\d+\b/g },
   { name: "a path into one project's spec folder", re: /specs\/bootstrap-data-flow\b/g },
 ];
+
+/** Identifier forms read in the frontmatter too; a `paths:` glob there is a consumer's own. */
+const FRONTMATTER_OK = new Set(["a calendar date", "an issue number", "an ADR number", "a success-criterion id"]);
+
+/** A file path that exists only in one project: `scripts/…`, `lib/…`, `bin/…`, or a workflow the scaffold does not write. */
+const PROJECT_PATH = /(?<![\w-])(?:(?:scripts|lib|bin)\/[\w.*{}-]+(?:\/[\w.*{}-]+)*|(?:\.github\/workflows\/)?[\w*-]+\.ya?ml)(?![\w-])/g;
+const OWNED_PATHS = new Set(OWNED_FILES.map(o => o.path));
+function isConsumerPath(p: string): boolean {
+  if (/^(?:scripts|lib|bin)\//.test(p)) return false;
+  return OWNED_PATHS.has(p.includes("/") ? p : `.github/workflows/${p}`);
+}
+
+function frontmatter(content: string): string {
+  return content.match(/^---\r?\n([\s\S]*?)\r?\n---\r?\n/)?.[1] ?? "";
+}
 
 function body(content: string): string {
   return content.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "");
@@ -65,14 +98,23 @@ function body(content: string): string {
 function scanRules(rules: { filename: string; content: string }[]): string[] {
   const found: string[] = [];
   for (const rule of rules) {
-    body(rule.content).split("\n").forEach((line, i) => {
+    const lines: { text: string; at: string; fm: boolean }[] = [];
+    frontmatter(rule.content).split("\n").forEach((text, i) => lines.push({ text, at: `frontmatter:${i + 1}`, fm: true }));
+    body(rule.content).split("\n").forEach((text, i) => lines.push({ text, at: String(i + 1), fm: false }));
+    for (const { text, at, fm } of lines) {
       for (const { name, re } of FORBIDDEN) {
-        for (const m of line.matchAll(re)) {
+        if (fm && !FRONTMATTER_OK.has(name)) continue;
+        for (const m of text.matchAll(re)) {
           if (EXAMPLE_IDS[rule.filename]?.has(m[0])) continue;
-          found.push(`${rule.filename}:${i + 1} ${name} ${m[0]}: ${line.trim().slice(0, 90)}`);
+          found.push(`${rule.filename}:${at} ${name} ${m[0]}: ${text.trim().slice(0, 90)}`);
         }
       }
-    });
+      if (fm) continue;
+      for (const m of text.matchAll(PROJECT_PATH)) {
+        if (isConsumerPath(m[0])) continue;
+        found.push(`${rule.filename}:${at} a path only one project has ${m[0]}: ${text.trim().slice(0, 90)}`);
+      }
+    }
   }
   return found;
 }
@@ -97,7 +139,7 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
 
   test("the scan can fail: a planted incident is found in every form, and a clean rule is not", () => {
     // Runs the real scan over planted rules, so a change to the loop, the
-    // frontmatter strip or the allowlist turns it red, not only a pattern edit.
+    // frontmatter read or the allowlist turns it red, not only a pattern edit.
     const planted = [
       "---\ndescription: x\n---\n",
       "On 2026-10-06 one session described #70 as unclaimed (ADR-031, SC-640),",
@@ -108,9 +150,35 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
       expect(found.some(f => f.includes(hit)), `the scan missed: ${hit}`).toBe(true);
     }
     expect(found.length).toBe(5);
-    // The frontmatter is not read; the example allowlist is per file.
-    expect(scanRules([{ filename: "planted.md", content: "---\ndescription: #70 2026-10-06\n---\nclean\n" }])).toEqual([]);
+    // The example allowlist is per file.
     expect(scanRules([{ filename: "claiming-sc-coverage.md", content: "an example #81 / SC-9012\n" }])).toEqual([]);
     expect(scanRules([{ filename: "planted.md", content: "an example #81\n" }]).length).toBe(1);
+  });
+
+  test("SC-1931: the scan finds a path only one project has, and lets a consumer's own path through", () => {
+    // The path half: rungate's own script and workflow are not a consumer's.
+    for (const path of ["scripts/agent-test.ts", "lib/cli-commands.ts", "bin/rungate.ts", "issue-audit.yml", ".github/workflows/issue-audit.yml", "scripts/*.ts", ".github/workflows/*.yml", "./scripts/a.ts", "$ROOT/scripts/a.ts"]) {
+      const found = scanRules([{ filename: "planted.md", content: `run \`bun ${path}\` now\n` }]);
+      expect(found.length, `the scan missed the path ${path}`).toBe(1);
+      expect(found[0]).toContain("a path only one project has");
+    }
+    // A file the scaffold writes into every consumer is the consumer's own.
+    for (const path of [".github/workflows/ci.yml", ".github/workflows/adr-accepted.yml", "adr-accepted.yml", "docs/adr/TEMPLATE.md", ".claude/rungate/config.json", "test/scaffold-conformity.test.ts"]) {
+      expect(scanRules([{ filename: "planted.md", content: `see \`${path}\`\n` }]), `${path} is a consumer's file`).toEqual([]);
+    }
+  });
+
+  test("the scan reads the spelled-out forms and the frontmatter", () => {
+    const spelled = [
+      "issue 208", "hornjason/rungate#5300", "ADR 051", "adr-051", "SC 1931", "2026/12/08", "Dec 8, 2026", "December 8 2026",
+    ];
+    for (const form of spelled) {
+      expect(scanRules([{ filename: "planted.md", content: `as in ${form} once\n` }]).length, `the scan missed: ${form}`).toBeGreaterThan(0);
+    }
+    // A date in a `description:` is as foreign as one in the body; a `paths:` glob is not an identifier.
+    const dated = scanRules([{ filename: "planted.md", content: "---\ndescription: set on 2026-10-06 (#70)\n---\nclean\n" }]);
+    expect(dated.some(f => f.includes("a calendar date 2026-10-06"))).toBe(true);
+    expect(dated.some(f => f.includes("an issue number #70"))).toBe(true);
+    expect(scanRules([{ filename: "planted.md", content: "---\npaths:\n  - \"lib/cli-commands.ts\"\n---\nclean\n" }])).toEqual([]);
   });
 });

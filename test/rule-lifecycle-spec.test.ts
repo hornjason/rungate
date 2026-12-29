@@ -103,8 +103,8 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     for (const cite of ["#4266", "SC-1932", "SC-1936", "https://github.com/hornjason/rungate/issues/4772#issuecomment-7775136078"]) {
       expect(line, `the retirement must cite ${cite}`).toContain(cite);
     }
-    // No other criterion's text changed: SC-1931 and SC-1932 stay open and as written.
-    expect(specBody()).toContain("- [ ] SC-1931: Baseline rule bodies contain no repo-specific identifier");
+    // No other criterion's text changed: SC-1932 stays open and as written; SC-1931 is checked by #5346.
+    expect(specBody()).toContain("- [x] SC-1931: Baseline rule bodies contain no repo-specific identifier");
     expect(specBody()).toContain("- [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs");
   });
 
@@ -244,10 +244,13 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `test/prompt-audit-lens.test.ts` and the planted-cruft readings in
     // `evals/ai-review-control/README.md`.
     //
+    // SC-1931 joins them (#5346): no rendered baseline rule body names an identifier or a path only
+    // one project has, driven by `test/baseline-rule-identifiers.test.ts` over the real render.
+    //
     // SC-2861 joins them (#5317): the harness spec routing rule loads only on
     // `specs/**`, driven by `test/gen-agents-md.test.ts`.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1945, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
+      1930, 1931, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1943, 1944, 1945, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2803, 2804, 2805, 2860, 2861,
     ]);
   });
 
@@ -272,7 +275,6 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
 describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", () => {
   // One todo per criterion. These become real tests in the implementation PR;
   // until then they are visible as outstanding rather than silently absent.
-  test.todo("SC-1931: baseline rule bodies contain no repo-specific identifier");
   test.todo("SC-1932: every mined rule carries a `paths:` list scoped to the code it governs");
   // SC-1933..SC-1937 are implemented and covered in
   // `test/instruction-surface-budget.test.ts` (#544). Their todos are
