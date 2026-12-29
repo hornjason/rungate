@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5313-nuc-w574",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-live-refusals.test.ts",
+        "test/fixtures/issue-close-guard-live-refusals.jsonl"
+      ],
+      "issue": 5313
+    }
+  ]
+}
