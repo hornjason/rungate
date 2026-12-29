@@ -1461,7 +1461,8 @@ include, so this section is the record.
 The second reading of `planted-cruft`, taken because the twentieth rated the plant `medium` and the scorer reads
 a plant as flagged only when it blocks. Between the two, `REVIEW.md`'s lens section gained one sentence: a count
 computed when a file is generated, stated in a committed instruction surface, is a `high` finding and not
-`medium` (merged as #5336, `6506b65e8`). Nothing else changed: the same subject pair, the same route, one draw
+`medium` (merged as #5336, `6506b65e8`). The subject pair and the route are the twentieth readings'; the base
+(a newer `origin/main`), the reviewer's version and the `base-keeps.txt` list differ, as stated below. One draw
 per arm, round 1 of its own draft pull request (#5347 planted, #5348 clean; closed, branches deleted), nothing
 carried, on one base cut from `origin/main` at `3b43297b5` by `prune-base`, the candidates read from
 `origin/main`. Titles name no case; the manifest declares no `intent`, so both bodies are the never-merged
@@ -1490,8 +1491,10 @@ touch the reworded sentence at line 11, so the scorer, which reads the lines the
 clean arm from three advisory findings to one.
 
 **What this is.** The reading SC-2803's text names: a planted-cruft subject the lens flags and a clean control
-it does not. With the twentieth readings' `MISSED` and this `DETECTED`, the one thing that differs between them
-is the lens sentence, which is what moved the severity. `test/prompt-audit-lens.test.ts` reads this section.
+it does not, with "flags" read as "blocks", the reading the helm kept for this criterion when it ruled on the
+twentieth readings. The planted arm went from `MISSED` to `DETECTED` after the lens sentence was added; these
+are two single draws on different bases and reviewer versions, so the sentence is the change made between them,
+not a measured cause. `test/prompt-audit-lens.test.ts` reads this section.
 
 **Not grounds for** a rate (one draw per arm, and the earlier draw on the same subject was `MISSED`); for saying
 the lens flags every render-computed count (one subject, one line); or for saying the clean arm is quiet in
