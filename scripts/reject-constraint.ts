@@ -7,7 +7,7 @@
  * ```
  *
  * A rule promoted by `promote-review-repeats` is keyed by its class hash, not by its text: pass
- * that key as `--hash <12 hex>` and `--rule` is only the label shown in the table.
+ * that key as `--hash <8 to 12 hex>` and `--rule` is only the label shown in the table.
  *
  * Writes the rule's hash to `reference/rejected-constraints.md` under the
  * project, the table `extract-constraints` and `promote-review-repeats` read,
@@ -16,7 +16,7 @@
  *
  * Exit 0: recorded, or already recorded. Exit 2: a missing or empty argument.
  */
-import { rejectConstraint } from "../lib/rejected-constraints";
+import { KEY_PATTERN, rejectConstraint } from "../lib/rejected-constraints";
 
 const REFUSED = 2;
 
@@ -40,7 +40,7 @@ if (rule === null || rule.trim() === "") fail("usage: reject-constraint.ts --rul
 if (source === null || source.trim() === "") fail("--source <file:line> names where the rule was promoted from");
 
 const hash = flag("--hash") ?? undefined;
-if (hash !== undefined && !/^[a-f0-9]{12}$/.test(hash)) fail(`--hash "${hash}" is not a 12-character content hash`);
+if (hash !== undefined && !KEY_PATTERN.test(hash)) fail(`--hash "${hash}" is not an 8 to 12 character hex key`);
 const result = rejectConstraint(flag("--project") ?? process.cwd(), { rule, source, hash });
 console.log(
   result.written

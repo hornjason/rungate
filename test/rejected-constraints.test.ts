@@ -16,6 +16,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync
 import { tmpdir } from "os";
 import { join } from "path";
 import { contentHash } from "../lib/content-hash";
+import { classHash } from "../lib/finding-recurrence";
 import { promoteCandidates } from "../lib/rule-promotion";
 import { parseRejectedHashes, rejectConstraint, ruleHash } from "../lib/rejected-constraints";
 import { extractConstraints } from "../scripts/extract-constraints";
@@ -88,6 +89,18 @@ describe("SC-1940: rejecting a rule writes its hash to the veto table", () => {
 });
 
 describe("SC-1940: a rejected rule is never promoted again", () => {
+  test("a prose rule the extractor mines after a sentence break is vetoed by its bare text", async () => {
+    const d = project();
+    writeFileSync(join(d, "docs", "RULES.md"), `# Rules\n\nThe adapter stays. ${RULE}.\n`);
+    const mined = (await extractConstraints(d)).candidates.find(c => c.rule.endsWith(RULE))!;
+    expect(mined.rule.startsWith(". ")).toBe(true);
+
+    rejectConstraint(d, { rule: RULE, source: "docs/RULES.md:3", date: "2026-12-29" });
+
+    const after = await extractConstraints(d);
+    expect(after.candidates.some(c => c.rule.endsWith(RULE))).toBe(false);
+  });
+
   test("the extractor mines the rule before rejection and not after", async () => {
     const d = project();
     const before = await extractConstraints(d);
@@ -146,7 +159,8 @@ describe("SC-1940: a candidate keyed by something other than its text can be rej
 
   test("--hash writes the named key, not the hash of the label, and the reader sees it", () => {
     const d = project();
-    const key = "0123456789ab"; // a review-repeat class key: it is not the hash of any rule text
+    const key = classHash("approach"); // what promote-review-repeats emits: 8 hex, not the hash of any rule text
+    expect(key).toHaveLength(8);
     const p = run("--rule", "review class: approach (3 PRs)", "--hash", key, "--source", "review-repeats", "--project", d);
     expect(p.exitCode).toBe(0);
     const hashes = parseRejectedHashes(readFileSync(tablePath(d), "utf-8"));
@@ -154,7 +168,7 @@ describe("SC-1940: a candidate keyed by something other than its text can be rej
     expect(hashes.has(ruleHash("review class: approach (3 PRs)"))).toBe(false);
   });
 
-  test("a --hash that is not 12 hex characters is refused with exit 2 and writes nothing", () => {
+  test("a --hash that is not 8 to 12 hex characters is refused with exit 2 and writes nothing", () => {
     const d = project();
     const p = run("--rule", RULE, "--hash", "not-a-hash", "--source", "x:1", "--project", d);
     expect(p.exitCode).toBe(2);

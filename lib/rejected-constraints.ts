@@ -21,6 +21,9 @@ import { localCalendarDay } from "./local-calendar-day";
 
 export const REJECTED_CONSTRAINTS_PATH = join("reference", "rejected-constraints.md");
 
+/** A key a candidate can carry: `contentHash` is 12 hex, a review-repeat `classHash` is 8. */
+export const KEY_PATTERN = /^[a-f0-9]{8,12}$/;
+
 const HEADER =
   "# Rejected Constraints\n\n" +
   "A rule whose hash is a row here is never promoted again. Written by `bun scripts/reject-constraint.ts`.\n\n" +
@@ -62,8 +65,8 @@ export function rejectConstraint(
 ): RejectResult {
   const normalised = normaliseRule(input.rule);
   if (normalised === "") throw new Error("rejectConstraint: refusing to reject an empty rule");
-  if (input.hash !== undefined && !/^[a-f0-9]{12}$/.test(input.hash)) {
-    throw new Error(`rejectConstraint: "${input.hash}" is not a 12-character content hash`);
+  if (input.hash !== undefined && !KEY_PATTERN.test(input.hash)) {
+    throw new Error(`rejectConstraint: "${input.hash}" is not an 8 to 12 character hex key`);
   }
   // A candidate that is not mined by `extract-constraints` carries its own key (a review-repeat class
   // is keyed by `classHash`, not by its rule text), so the caller may name the hash directly.
@@ -74,7 +77,11 @@ export function rejectConstraint(
 
   const date = input.date ?? localCalendarDay();
   const shown = normalised.length > 80 ? `${normalised.slice(0, 77)}...` : normalised;
-  const row = `| ${hash} | ${cell(shown)} | ${cell(input.source)} | ${date} |\n`;
+  const rowFor = (h: string, label: string) => `| ${h} | ${cell(label)} | ${cell(input.source)} | ${date} |\n`;
+  // `extract-constraints` keeps the sentence break its second pattern matches after (". Never …"), so the
+  // same prose rule is mined under three hashes. A text-keyed rejection records each; a keyed one only its key.
+  const aliases = input.hash === undefined ? [". ", "; "].map(b => contentHash(b + normalised)) : [];
+  const row = rowFor(hash, shown) + aliases.filter(h => existing === null || !parseRejectedHashes(existing).has(h)).map(h => rowFor(h, `${shown} (after a sentence break)`)).join("");
   const base = existing === null ? HEADER : existing.endsWith("\n") ? existing : `${existing}\n`;
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, base + row);
