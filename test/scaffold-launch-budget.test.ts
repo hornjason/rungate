@@ -56,6 +56,7 @@ describe("#5331: a consumer's `paths:` on alignment-process.md", () => {
   test("a path that is not a non-empty string is refused", () => {
     expect(() => processRule(consumer({ alignmentProcessPaths: [""] }))).toThrow(/alignmentProcessPaths/);
     expect(() => processRule(consumer({ alignmentProcessPaths: ["  "] }))).toThrow(/alignmentProcessPaths/);
+    expect(processRule(consumer({ alignmentProcessPaths: [" docs/adr/** "] }))).toContain('paths:\n  - "docs/adr/**"\n---');
     expect(() => processRule(consumer({ alignmentProcessPaths: [1] }))).toThrow(/alignmentProcessPaths/);
     expect(() => processRule(consumer({ alignmentProcessPaths: "docs/**" }))).toThrow(/alignmentProcessPaths/);
   });
