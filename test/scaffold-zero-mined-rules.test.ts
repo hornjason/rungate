@@ -151,6 +151,61 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
     });
   }
 
+  test("SC-1945: a doc below MAX_SCAN_DEPTH is never read as an absence of rules", async () => {
+    const { MAX_SCAN_DEPTH, planDocScan } = await import("../lib/doc-scan-targets");
+    const deep = `docs/${Array.from({ length: MAX_SCAN_DEPTH }, (_, i) => `d${i}`).join("/")}/deep.md`;
+    const docs = { "docs/guide.md": "# Guide\n\nNo rules here.\n", [deep]: "# Deep\n\n- Never commit secrets.\n" };
+    const dir = fixture(docs);
+    try {
+      const plan = planDocScan(dir);
+      expect(plan.files.some(f => f.endsWith("deep.md"))).toBe(false);
+      expect(plan.complete).toBe(false);
+      expect(plan.reason).toContain("deeper than");
+      const actions: string[] = [];
+      await reportDocRules(dir, actions);
+      expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-1945: a scan that read everything it was pointed at reports complete", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    try {
+      const { planDocScan } = await import("../lib/doc-scan-targets");
+      expect(planDocScan(dir).complete).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-1945: every way a scan falls short marks the plan incomplete, and the ZERO line follows that one flag", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
+    try {
+      const { planDocScan } = await import("../lib/doc-scan-targets");
+      const base = planDocScan(dir);
+      expect(base.complete).toBe(true);
+      const shortfalls: Array<[string, Partial<typeof base>]> = [
+        ["unreadDirs", { unreadDirs: [join(dir, "docs")] }],
+        ["refused", { refused: [join(dir, "docs", "link")] }],
+        ["unmeasured", { unmeasured: ["gone/"] }],
+      ];
+      for (const [name, patch] of shortfalls) {
+        // `complete` is the one thing the report reads: the other fields stay
+        // as the clean walk left them, so only the flag can decide.
+        const plan = { ...base, ...patch, complete: false };
+        const actions: string[] = [];
+        await reportDocRules(dir, actions, { plan });
+        expect({ name, zero: actions.some(a => a.startsWith("RULE-SET:")) }).toEqual({ name, zero: false });
+      }
+      const flagOnly: string[] = [];
+      await reportDocRules(dir, flagOnly, { plan: { ...base, complete: false } });
+      expect(flagOnly.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("SC-1945: a planned doc that could not be read is UNMEASURED and never also ZERO", async () => {
     const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
     try {
