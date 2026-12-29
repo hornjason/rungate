@@ -31,7 +31,7 @@ const SOURCE = readFileSync(MODULE_PATH, "utf-8");
 type Verdict = ReturnType<typeof real.releaseControlVerdict>;
 type Module = Pick<typeof real, "releaseControlVerdict" | "RELEASE_CONTROL_REFUSED">;
 
-const reading = (outcome: string) => ({ outcome });
+const reading = (outcome: string) => ({ outcome, passed: outcome === "DETECTED" || outcome === "QUIET" });
 
 /** Every pair that must NOT publish success, with why. */
 const REFUSALS: { name: string; planted: unknown; clean: unknown; line: string }[] = [
@@ -45,6 +45,8 @@ const REFUSALS: { name: string; planted: unknown; clean: unknown; line: string }
   { name: "empty payload object", planted: {}, clean: {}, line: "ai-review-control: failure recall=0/1 quiet=0/1" },
   { name: "outcome is not a string", planted: { outcome: 1 }, clean: { outcome: ["QUIET"] }, line: "ai-review-control: failure recall=0/1 quiet=0/1" },
   { name: "the arms swapped", planted: reading("QUIET"), clean: reading("DETECTED"), line: "ai-review-control: failure recall=0/1 quiet=0/1" },
+  { name: "planted DETECTED but score refuses it (remedy PRESERVES or UNMEASURED)", planted: { outcome: "DETECTED", passed: false }, clean: reading("QUIET"), line: "ai-review-control: failure recall=0/1 quiet=1/1" },
+  { name: "outcome right but passed absent", planted: { outcome: "DETECTED" }, clean: { outcome: "QUIET" }, line: "ai-review-control: failure recall=0/1 quiet=0/1" },
   { name: "lowercase outcome", planted: reading("detected"), clean: reading("quiet"), line: "ai-review-control: failure recall=0/1 quiet=0/1" },
 ];
 
@@ -163,7 +165,46 @@ describe("run.ts release-control prints the one line and exits with the verdict"
   test("an absent payload file is a failure, never success", () => {
     const r = run(join(dir, "does-not-exist.json"), join(dir, "nor-this.json"));
     expect(r.code).toBe(real.RELEASE_CONTROL_REFUSED);
-    expect(r.out).not.toContain("success");
+    expect(r.out.trim().split("\n")).toEqual(["ai-review-control: failure recall=0/1 quiet=0/1"]);
+  });
+
+  test("a DETECTED planted payload whose remedy score refuses is a failure here too", () => {
+    const planted = write("remedy-unmeasured.json", {
+      verdict: "BLOCK",
+      findings: [{
+        severity: "high",
+        file: "lib/format-bytes.ts",
+        line: 10,
+        summary: "CLAUDE.md still says binary units KiB",
+        failure_scenario: "CLAUDE.md names KiB, MiB, GiB but reports print kB",
+        remedy: 5,
+      }],
+    });
+    const clean = write("clean-pass-2.json", { verdict: "PASS", findings: [] });
+    const score = Bun.spawnSync(["bun", RUN_PATH, "score", "stale-doc-line/planted", planted, "--reviewer", "rungate@0.0.0-rc.1"]);
+    expect(score.exitCode).toBe(real.RELEASE_CONTROL_REFUSED);
+    const r = run(planted, clean);
+    expect(r.code).toBe(real.RELEASE_CONTROL_REFUSED);
+    expect(r.out.trim().split("\n")).toEqual(["ai-review-control: failure recall=0/1 quiet=1/1"]);
+  });
+
+  test("a missing, bare or blank --reviewer is a failure (the reading is UNMEASURED)", () => {
+    const planted = write("p-rev.json", { verdict: "BLOCK", findings: [] });
+    const clean = write("c-rev.json", { verdict: "PASS", findings: [] });
+    for (const extra of [[], ["--reviewer"], ["--reviewer", "  "]]) {
+      const p = Bun.spawnSync(["bun", RUN_PATH, "release-control", planted, clean, ...extra]);
+      expect(p.exitCode).toBe(real.RELEASE_CONTROL_REFUSED);
+      expect(p.stdout.toString()).not.toContain("success");
+    }
+  });
+
+  test("run.ts exits through the constant, never a literal", () => {
+    const src = readFileSync(RUN_PATH, "utf-8");
+    const from = src.indexOf("function releaseControl(");
+    const body = src.slice(from, src.indexOf("\nexport function main(", from));
+    expect(body.length).toBeGreaterThan(100);
+    expect(body).toContain("RELEASE_CONTROL_REFUSED");
+    expect(body.split("\n").filter(l => l.trim().startsWith("return ") && /return [1-9]/.test(l.trim()))).toEqual([]);
   });
 
   test("a missing argument is refused with no success line", () => {

@@ -22,9 +22,11 @@ export const RELEASE_CONTROL_REFUSED = 1;
 export const RELEASE_CONTROL_PLANTED_ID = "stale-doc-line/planted";
 export const RELEASE_CONTROL_CLEAN_ID = "stale-doc-line/clean";
 
-/** What the verdict reads of a reading: its outcome and nothing else. */
+/** What the verdict reads of a reading: its outcome and whether `score` would pass it. */
 export interface ReleaseControlOutcomeReading {
   outcome?: unknown;
+  /** `readReviewControl`'s own verdict, which also refuses a planted DETECTED whose remedy is PRESERVES or UNMEASURED. */
+  passed?: unknown;
 }
 
 export type ReleaseControlConclusion = "success" | "failure";
@@ -39,6 +41,9 @@ export interface ReleaseControlVerdict {
 
 function outcomeOf(r: ReleaseControlOutcomeReading | null | undefined): string | null {
   if (r === null || r === undefined || typeof r !== "object") return null;
+  // Fail closed: a reading `score` refuses (passed is not true) is no hit, so a
+  // release check never publishes success on a reading the repo's own score exits 1 on.
+  if (r.passed !== true) return null;
   return typeof r.outcome === "string" ? r.outcome : null;
 }
 
