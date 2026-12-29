@@ -11,7 +11,8 @@
  * this module wrote, so the two cannot drift apart unseen.
  *
  * The hash is `contentHash` of the rule as `extractSignalPhrases` normalises
- * it — bullet stripped, trimmed, trailing `.` or `;` dropped — so a rule
+ * it — bullet and leading sentence break stripped, trimmed, trailing `.` or `;`
+ * dropped — and `extract-constraints` calls the same `normaliseRule`, so a rule
  * rejected here is the same string the extractor later mines.
  */
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
@@ -30,9 +31,10 @@ const HEADER =
   "| Hash | Rule | Source | Rejected |\n" +
   "|------|------|--------|----------|\n";
 
-/** The rule as `extractSignalPhrases` normalises it: bullet off, trailing `.` or `;` off. */
-function normaliseRule(rule: string): string {
-  return rule.trim().replace(/^[-*] /, "").trim().replace(/[.;]$/, "");
+/** The rule as `extractSignalPhrases` normalises it, through this one function: bullet off, leading sentence break off, trailing `.` or `;` off. */
+export function normaliseRule(rule: string): string {
+  // Pattern 2 of `SIGNAL_PHRASE_PATTERNS` matches from the `[.;]\s*` that opens the rule; that break is not part of it.
+  return rule.trim().replace(/^[-*] /, "").replace(/^[.;]\s*/, "").trim().replace(/[.;]$/, "");
 }
 
 /** The hash a mined candidate for `rule` carries. */
@@ -77,11 +79,7 @@ export function rejectConstraint(
 
   const date = input.date ?? localCalendarDay();
   const shown = normalised.length > 80 ? `${normalised.slice(0, 77)}...` : normalised;
-  const rowFor = (h: string, label: string) => `| ${h} | ${cell(label)} | ${cell(input.source)} | ${date} |\n`;
-  // `extract-constraints` keeps the sentence break its second pattern matches after (". Never …"), so the
-  // same prose rule is mined under three hashes. A text-keyed rejection records each; a keyed one only its key.
-  const aliases = input.hash === undefined ? [". ", "; "].map(b => contentHash(b + normalised)) : [];
-  const row = rowFor(hash, shown) + aliases.filter(h => existing === null || !parseRejectedHashes(existing).has(h)).map(h => rowFor(h, `${shown} (after a sentence break)`)).join("");
+  const row = `| ${hash} | ${cell(shown)} | ${cell(input.source)} | ${date} |\n`;
   const base = existing === null ? HEADER : existing.endsWith("\n") ? existing : `${existing}\n`;
   mkdirSync(dirname(path), { recursive: true });
   writeFileSync(path, base + row);

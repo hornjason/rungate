@@ -93,7 +93,7 @@ describe("SC-1940: a rejected rule is never promoted again", () => {
     const d = project();
     writeFileSync(join(d, "docs", "RULES.md"), `# Rules\n\nThe adapter stays. ${RULE}.\n`);
     const mined = (await extractConstraints(d)).candidates.find(c => c.rule.endsWith(RULE))!;
-    expect(mined.rule.startsWith(". ")).toBe(true);
+    expect(mined.rule).toBe(RULE);
 
     rejectConstraint(d, { rule: RULE, source: "docs/RULES.md:3", date: "2026-12-29" });
 
