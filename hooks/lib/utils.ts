@@ -1076,7 +1076,8 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       for (let at = w.open; at >= 0;) {
         const end = closingParen(w.text, at + 1);
         const inner = (end < 0 ? w.text.slice(at + 2) : w.text.slice(at + 2, end)).replace(/\)\s*$/, "");
-        if (/`|\$\(/.test(withoutRevisionSubstitutions(withoutArithmetic(inner))) && !ghApiRead(withoutArithmetic(inner))) unreadable = true; // #5207, #5355
+        // A backtick inside `$(( ))` still runs, so it is read on the text before the arithmetic is cut.
+        if ((inner.includes("`") || /\$\(/.test(withoutRevisionSubstitutions(withoutArithmetic(inner)))) && !ghApiRead(withoutArithmetic(inner))) unreadable = true; // #5207, #5355
         for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
         at = end < 0 ? -1 : w.text.indexOf("$(", end + 1);
       }
@@ -1089,12 +1090,13 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       const before = depth;
       depth += cur.parens;
       // #5355: a word that closes the substitution at exactly zero gives up only the parentheses it owed (`"…$((2+1)))"` keeps its own `))`).
-      if (depth <= 0) { body.push(unparen(cur, depth === 0 && before > 0 ? new RegExp(`\\){${before}}\$`) : /\)+$/)); break; }
+      if (depth <= 0) { body.push(unparen(cur, depth === 0 && before > 0 ? new RegExp(`\\){${before}}$`) : /\)+$/)); break; }
       body.push(cur);
     }
     // A quoted word keeps its quotes (the tokenizer took them off), so a `&`, `|` or `?` inside one is not read as an operator or a glob by `ghApiRead`.
-    const bodyText = withoutArithmetic(body.map(b => b.quoted ? `"${b.text.replace(/(["\\])/g, "\\$1")}"` : b.text).join(" "));
-    if (/`|\$\(/.test(withoutRevisionSubstitutions(bodyText)) && !ghApiRead(bodyText)) unreadable = true; // #5207, #5355
+    const rawBodyText = body.map(b => b.quoted ? `"${b.text.replace(/(["\\])/g, "\\$1")}"` : b.text).join(" ");
+    const bodyText = withoutArithmetic(rawBodyText);
+    if ((rawBodyText.includes("`") || /\$\(/.test(withoutRevisionSubstitutions(bodyText))) && !ghApiRead(bodyText)) unreadable = true; // #5207, #5355
     bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
   // Two expansion words read as an expansion head and noun: the caller refuses.
