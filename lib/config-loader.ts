@@ -130,6 +130,11 @@ export const ResolvedConfigSchema = ProjectHarnessSchema.partial()
       .object({
         budgetBytes: z.number().int().positive().optional(),
         sessionProfiles: z.array(SessionProfileSchema).superRefine(uniqueProfileNames).optional(),
+        // #5331: what a consumer chooses so `scaffold --fix` keeps its launch
+        // budget. Strict on the value: a word that is not `short` or `full`
+        // is a config nothing can read, never read as `full`.
+        agentsMdSections: z.enum(["short", "full"]).optional(),
+        alignmentProcessPaths: z.array(z.string().min(1)).optional(),
       })
       .passthrough()
       .optional(),
@@ -170,6 +175,28 @@ export function configuredSurfaceBudget(projectRoot: string): number | null {
   const resolved = resolveConfig(projectRoot);
   if (resolved.status === "absent") return null;
   return resolved.config.instructionSurface?.budgetBytes ?? null;
+}
+
+/**
+ * #5331: `"short"` when the consumer's config chooses short generated AGENTS.md
+ * sections (`instructionSurface.agentsMdSections`), `"full"` otherwise, which
+ * includes no config at all: nothing changes for a consumer that chose nothing.
+ */
+export function configuredAgentsMdSections(projectRoot: string): "short" | "full" {
+  const resolved = resolveConfig(projectRoot);
+  if (resolved.status === "absent") return "full";
+  return resolved.config.instructionSurface?.agentsMdSections ?? "full";
+}
+
+/**
+ * #5331: the `paths:` the consumer's config puts on `alignment-process.md`
+ * (`instructionSurface.alignmentProcessPaths`), or `[]` for none: an empty list
+ * is today's unscoped rule, which every agent reads at launch.
+ */
+export function configuredAlignmentProcessPaths(projectRoot: string): readonly string[] {
+  const resolved = resolveConfig(projectRoot);
+  if (resolved.status === "absent") return [];
+  return resolved.config.instructionSurface?.alignmentProcessPaths ?? [];
 }
 
 /**

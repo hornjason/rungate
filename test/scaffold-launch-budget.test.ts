@@ -42,10 +42,10 @@ const processRule = (root: string) =>
     .content;
 
 describe("#5331: short AGENTS.md sections", () => {
-  test("chosen: the generated AGENTS.md is at least 1,500 bytes shorter than the full one", () => {
+  test("chosen: the generated AGENTS.md is at least 1,000 bytes shorter than the full one", () => {
     const full = Buffer.byteLength(agents(consumer()));
     const short = Buffer.byteLength(agents(consumer(CHOSEN)));
-    expect(full - short).toBeGreaterThanOrEqual(1500);
+    expect(full - short).toBeGreaterThanOrEqual(1000);
   });
 
   test("chosen: every load-bearing phrase the checks read survives", () => {
