@@ -33,6 +33,11 @@ const ROOT = join(import.meta.dir, "..");
 const WORKFLOW = readFileSync(join(ROOT, ".github", "workflows", "release-control.yml"), "utf-8");
 const RELEASE_YML = readFileSync(join(ROOT, ".github", "workflows", "release.yml"), "utf-8");
 
+/** Lines that read `checks: write`, counted by a walk over the lines (no pattern to backtrack). */
+function checksWriteLines(text: string): number {
+  return text.split("\n").filter((l) => l.trim().replace(/ +/g, " ") === "checks: write").length;
+}
+
 const WRITE_SCOPES = { contents: "write", "pull-requests": "write", checks: "write" };
 
 /** `jobs.<one>.steps`, parsed; a throw here is a problem the caller reports. */
@@ -148,14 +153,14 @@ describe("release-control.yml (#5325)", () => {
   });
 
   test("release.yml gains no checks: write", () => {
-    expect(RELEASE_YML).not.toMatch(/^\s*checks:\s*write/m);
+    expect(checksWriteLines(RELEASE_YML)).toBe(0);
   });
 
   test("checks: write appears once in the file, on the job", () => {
     const doc = parse(WORKFLOW);
     const job = doc.jobs[Object.keys(doc.jobs)[0]!];
     expect(job.permissions.checks).toBe("write");
-    expect((WORKFLOW.match(/^\s*checks:\s*write/gm) ?? []).length).toBe(1);
+    expect(checksWriteLines(WORKFLOW)).toBe(1);
   });
 
   describe("mutants: each edit applies, and the shape check names it", () => {
