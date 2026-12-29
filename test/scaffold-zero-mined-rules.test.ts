@@ -262,6 +262,18 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
     }
   });
 
+  test("SC-1945: a directory SCAN_EXCLUDE_DIRS names on purpose does not make the plan incomplete", async () => {
+    const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n", "docs/archive/old.md": "# Old\n" });
+    try {
+      const { planDocScan } = await import("../lib/doc-scan-targets");
+      const plan = planDocScan(dir);
+      expect(plan.refused.length).toBeGreaterThan(0);
+      expect(plan.complete).toBe(true);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
   test("SC-1945: a scan that read everything it was pointed at reports complete", async () => {
     const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
     try {
