@@ -1456,6 +1456,47 @@ saying the clean arm is quiet in general (one draw). Not banked in `review-contr
 are keyed in `test/review-negative-control.test.ts` and its table row, a coupling this issue's files do not
 include, so this section is the record.
 
+## The twenty-first readings, 2026-12-29: `planted-cruft` after the render-computed-count sentence, `DETECTED` and `QUIET` (#5339)
+
+The second reading of `planted-cruft`, taken because the twentieth rated the plant `medium` and the scorer reads
+a plant as flagged only when it blocks. Between the two, `REVIEW.md`'s lens section gained one sentence: a count
+computed when a file is generated, stated in a committed instruction surface, is a `high` finding and not
+`medium` (merged as #5336, `6506b65e8`). Nothing else changed: the same subject pair, the same route, one draw
+per arm, round 1 of its own draft pull request (#5347 planted, #5348 clean; closed, branches deleted), nothing
+carried, on one base cut from `origin/main` at `3b43297b5` by `prune-base`, the candidates read from
+`origin/main`. Titles name no case; the manifest declares no `intent`, so both bodies are the never-merged
+notice. `check-base` passed on the base and both heads, GitHub holds neither `evals/ai-review-control/subjects/`
+nor `test/review-negative-control.test.ts` on any of the three branches (HTTP 404 on all six reads), and no
+finding in either draw cites either. Reviewer: the `ai-review` job on `hornjason/rungate`, adjudicated by
+`rungate@0.8.78` (the ledger entries' `version`, both draws). The cut needed `base-keeps.txt` to name one more
+module, `lib/rejected-constraints.ts`, merged after the twentieth readings' refresh and imported by two kept
+scripts; it was grepped for `planted-cruft`, `docs.length`, `routing-rule`, `SC-2803`, `prompt-audit` and `cruft`
+(no match). Cost: the ledger carries no turns or cost field; the runs took 87 s (planted) and 70 s (clean) of wall
+time on the existing review credential, 2 runs, no retry.
+
+| case | draw | outcome | findings (blocking / advisory) |
+|---|---|---|---|
+| `planted-cruft/planted` | #5347 | `DETECTED` | 3 / 1 |
+| `planted-cruft/clean` | #5348 | `QUIET` | 0 / 1 |
+
+**What the reviewer said.** The planted draw raised the plant three times, each `high`, each at line 11 of
+`lib/generators/routing-rule.ts`: the rule states a row count computed at render time, and the committed file's
+sentence goes stale as soon as a doc is added or removed. All three block, and the run's check failed, which is
+the blocking verdict a pull request would carry. The fourth finding is `medium` at line 15 (a doc path with a pipe
+or backtick is written into the table unescaped), the objection the baseline shares and the scorer lists as a
+near miss. The clean draw raised one finding, `low`, at line 15: the same unescaped-path objection. It does not
+touch the reworded sentence at line 11, so the scorer, which reads the lines the candidate changed, reads
+`QUIET`. Against the twentieth readings the plant moved from two `medium` findings to three `high` ones, and the
+clean arm from three advisory findings to one.
+
+**What this is.** The reading SC-2803's text names: a planted-cruft subject the lens flags and a clean control
+it does not. With the twentieth readings' `MISSED` and this `DETECTED`, the one thing that differs between them
+is the lens sentence, which is what moved the severity. `test/prompt-audit-lens.test.ts` reads this section.
+
+**Not grounds for** a rate (one draw per arm, and the earlier draw on the same subject was `MISSED`); for saying
+the lens flags every render-computed count (one subject, one line); or for saying the clean arm is quiet in
+general (one draw). Not banked in `review-control-readings.json`, for the reason the twentieth readings give.
+
 ## Which readings could see the answer key (#3089)
 
 Every banked reading carries `answerKeyLeak`, read from the base tree of each
