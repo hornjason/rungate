@@ -2478,12 +2478,38 @@ function writtenFileRunsNowhere(raw: string, flat: string, from: number, end: nu
 }
 
 
+/**
+ * #5370: the `[from, to]` offsets of every `$( )` and backtick substitution in the body of a double-quoted print argument, or null when one cannot be
+ * placed exactly: it is not closed, or it holds a quote, a backslash, a comment, a `${ }`, a heredoc or a `case` (each hides where it ends, as in
+ * `withoutInertPrints`). Everything outside them is data the print writes; a substitution is code, and the caller reads it as code.
+ */
+function printDataSubstitutions(body: string): Array<[number, number]> | null {
+  const out: Array<[number, number]> = [];
+  for (let k = 0; k < body.length; k++) {
+    let end = -1;
+    if (body[k] === "`") end = body.indexOf("`", k + 1);
+    else if (body[k] === "$" && body[k + 1] === "(") end = closingParen(body, k + 1);
+    else continue;
+    if (end < 0) return null;
+    if (/["'\\#]|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(body.slice(k + 1, end))) return null;
+    out.push([k, end]);
+    k = end;
+  }
+  return out;
+}
+
 function holdsRunner(raw: string, flat: string): boolean {
   // Walk `raw` as `.replace(/["'\\]/g, "")` does, noting for each kept character the flat index where its prose quote began (-1: not prose).
   const seg: number[] = [];
   const ghText = new Set<number>();
+  // #5370: a double-quoted argument of a print that holds `$( )` is data around its substitutions: only the substitutions are code.
+  // `printData` maps the flat start of each such string to its flat end; `dataMask` marks every flat index inside one; `substAt` the raw indexes of its substitutions.
+  const printData = new Map<number, number>();
+  const dataMask: boolean[] = [];
+  const substAt = new Set<number>();
   let q = "";
   let proseFrom = -1;
+  let printStart = -1;
   for (let i = 0; i < raw.length; i++) {
     const c = raw[i];
     // A backslash outside single quotes escapes the next character (a quote or another backslash included); flat drops both.
@@ -2497,15 +2523,27 @@ function holdsRunner(raw: string, flat: string): boolean {
       // #4968: the value of gh's own comment/body/title flag is a note gh posts: a double-quoted one holding `$(` or a backtick is still built text.
       const ghNote = isGhTextArgument(before);
       const built = q === '"' && /\$\(|`/.test(body);
-      const code = built || (!ghNote && /(?:^|\s)-[A-Za-z]*c\s+$/.test(before))
+      const otherCode = (!ghNote && /(?:^|\s)-[A-Za-z]*c\s+$/.test(before))
         || /(?:^|[;&|(`\n]\s*)(?:\S*\/)?ssh\s[^;&|`\n]*$/.test(before);
-      proseFrom = code ? -1 : seg.length;
+      // #5370: the data of a print argument is read as data around its substitutions, when every substitution can be placed exactly.
+      const stmt = lastStatementWords(before);
+      const substitutions = built && !otherCode && !ghNote && j < raw.length && /^(?:echo|printf|print)$/.test((stmt.find(w => !ASSIGNMENT.test(w)) ?? "").split("/").pop() ?? "") ? printDataSubstitutions(body) : null;
+      const printData0 = substitutions !== null;
+      if (substitutions) {
+        for (const [from, to] of substitutions) for (let m = from; m <= to; m++) substAt.add(i + 1 + m);
+        printStart = seg.length;
+      }
+      const code = built || otherCode;
+      proseFrom = code && !printData0 ? -1 : seg.length;
       if (ghNote && !code) ghText.add(seg.length);
       continue;
     }
-    if (c === q) { q = ""; proseFrom = -1; continue; }
+    if (c === q) {
+      if (printStart >= 0) { printData.set(printStart, seg.length); for (let m = printStart; m < seg.length; m++) dataMask[m] = true; printStart = -1; }
+      q = ""; proseFrom = -1; continue;
+    }
     if (c === '"' || c === "'") continue; // the other quote inside a quote: flat drops it too
-    seg.push(q === "" ? -1 : proseFrom);
+    seg.push(q === "" ? -1 : printStart >= 0 && substAt.has(i) ? -1 : proseFrom);
   }
   if (seg.length !== flat.length) return TEXT_RUNNER.test(flat);
   TEXT_RUNNER_NAMED.lastIndex = 0;
@@ -2518,7 +2556,13 @@ function holdsRunner(raw: string, flat: string): boolean {
     // Text that is an argument of a print command is printed, never run: a separator inside it is literal (`echo "Done; bash x.sh"`).
     // Not when the line writes a file (`echo 'cd x\nbash y' > r.sh; ./r.sh`): the text may be a script that a later command runs.
     // #4968: a file-writing line keeps the exemption when no later command can run what it wrote (`echo "Done; bash x.sh" > log`).
-    if (printsText(flat.slice(0, from)) && (!flat.includes(">") || writtenFileRunsNowhere(raw, flat, from, seg.lastIndexOf(from) + 1))) continue;
+    // #5370: the other quoted print arguments that hold a substitution are blanked for that reading: their `$( )` is read above, as code.
+    const end = printData.get(from) ?? seg.lastIndexOf(from) + 1;
+    const unmasked = dataMask.length === 0 ? flat : flat.split("").map((ch, k) => (dataMask[k] && (k < from || k >= end) ? " " : ch)).join("");
+    if ((printData.has(from) || printsText(flat.slice(0, from))) && (!flat.includes(">") || writtenFileRunsNowhere(raw, unmasked, from, end))) continue;
+    // #5370 review: a print's data with a substitution, on a line that writes a file a later command may run, is read as main reads it: a name in it is code.
+    // Only a later command that runs a path (`./r.sh`, `/tmp/r.sh`, `~/r.sh`) is read so: `bash -n r.sh` runs nothing, and the tokenizer reads it on its own.
+    if (printData.has(from) && flat.includes(">") && /[;&|\n]\s*(?:\.{1,2}\/|\/|~\/)[^\s;&|]/.test(flat.slice(end))) return true;
     // The word the name ends (`/bin/sh` is the command word `/bin/sh`), then what stands before it.
     let w = nameStart;
     while (w > from && !/[\s;&|(`{]/.test(flat[w - 1])) w--;
@@ -2637,8 +2681,54 @@ function withoutFieldPrintAwk(text: string): string {
   return text.replace(/\b((?:g|m|n)?awk\s+(?:-F\s*\S+\s+)?)'\{\s*print(?:\s+\$(?:\d+|NF)(?:\s*,\s*\$(?:\d+|NF))*)?\s*\}'/g, "$1'{ }'");
 }
 
+/**
+ * #5370: the text without its comment lines: a line whose first word starts with `#`, outside any quote. A comment runs nothing, yet its `#`
+ * reads as a command head the guard cannot place, and an apostrophe in it (`# the row's perl`) opens a quote that swallows the lines after it.
+ * A `#` inside quotes (a multi-line string) and a trailing comment after a command are left as they are.
+ */
+function withoutCommentLines(text: string): string {
+  // A `$'..'` string follows quoting rules this walk does not model: such a line is read as it was.
+  if (!text.includes("#") || text.includes("$'")) return text;
+  // A heredoc body is data: it is copied as it is, whatever it holds, up to its delimiter line.
+  const pending: Array<{ delim: string; dash: boolean }> = [];
+  let out = "";
+  let q = "";
+  let lineStart = true;
+  for (let i = 0; i < text.length; i++) {
+    const c = text[i];
+    if (q === "'") { out += c; if (c === "'") q = ""; lineStart = false; continue; }
+    if (c === "\\") { out += c + (text[i + 1] ?? ""); i++; lineStart = false; continue; }
+    if (q === '"') { out += c; if (c === '"') q = ""; lineStart = false; continue; }
+    if (c === "<" && text[i + 1] === "<") {
+      if (text[i + 2] === "<") { out += "<<<"; i += 2; lineStart = false; continue; }
+      const m = /^<<(-?)[ \t]*(['"]?)([A-Za-z_]\w*)\2/.exec(text.slice(i, i + 200));
+      if (m) { pending.push({ delim: m[3], dash: m[1] === "-" }); out += m[0]; i += m[0].length - 1; lineStart = false; continue; }
+    }
+    if (c === "\n" && pending.length > 0) {
+      out += c;
+      while (pending.length > 0 && i + 1 < text.length) {
+        let e = text.indexOf("\n", i + 1);
+        if (e < 0) e = text.length;
+        const line = text.slice(i + 1, e);
+        out += text.slice(i + 1, Math.min(e + 1, text.length));
+        i = e;
+        const { delim, dash } = pending[0];
+        if ((dash ? line.replace(/^\t+/, "") : line) === delim) pending.shift();
+      }
+      lineStart = true;
+      continue;
+    }
+    if (lineStart && c === "#") { while (i + 1 < text.length && text[i + 1] !== "\n") i++; continue; }
+    if (c === "\n") lineStart = true;
+    else if (c !== " " && c !== "\t") lineStart = false;
+    if (c === "'" || c === '"') q = c;
+    out += c;
+  }
+  return out;
+}
+
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(text)))))));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(withoutCommentLines(text))))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
