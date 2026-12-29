@@ -17,6 +17,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { contentHash } from "./content-hash";
+import { localCalendarDay } from "./local-calendar-day";
 
 export const REJECTED_CONSTRAINTS_PATH = join("reference", "rejected-constraints.md");
 
@@ -61,7 +62,7 @@ export function rejectConstraint(
   const existing = existsSync(path) ? readFileSync(path, "utf-8") : null;
   if (existing !== null && parseRejectedHashes(existing).has(hash)) return { hash, written: false, path };
 
-  const date = input.date ?? new Date().toISOString().slice(0, 10);
+  const date = input.date ?? localCalendarDay();
   const shown = normalised.length > 80 ? `${normalised.slice(0, 77)}...` : normalised;
   const row = `| ${hash} | ${cell(shown)} | ${cell(input.source)} | ${date} |\n`;
   const base = existing === null ? HEADER : existing.endsWith("\n") ? existing : `${existing}\n`;

@@ -227,10 +227,14 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: document integrity", () => {
     // `--help` and carries no command table, driven by `test/commands-routed.test.ts`
     // and its behavioral-ratchet entry.
     //
+    // SC-1940 joins them (#5304): rejecting a rule writes its hash to the veto
+    // table and the extractor and promoter never bring it back, driven by
+    // `test/rejected-constraints.test.ts` through the real extractor and promoter.
+    //
     // SC-2861 joins them (#5317): the harness spec routing rule loads only on
     // `specs/**`, driven by `test/gen-agents-md.test.ts`.
     expect(checked.sort((a, b) => a - b)).toEqual([
-      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1941, 1942, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805, 2860, 2861,
+      1930, 1933, 1934, 1935, 1936, 1937, 1939, 1940, 1941, 1942, 1944, 1946, 1947, 1948, 2440, 2441, 2442, 2443, 2444, 2445, 2446, 2447, 2769, 2796, 2797, 2798, 2799, 2800, 2801, 2802, 2804, 2805, 2860, 2861,
     ]);
   });
 
