@@ -124,6 +124,8 @@ export interface DocScanPlan {
    * which asks git how old a *guide* is, and a workflow is not one.
    */
   configSources: string[];
+  /** Each `configSources` entry (resolved) -> the path the project spells it with. */
+  configLabels: Record<string, string>;
   /**
    * Paths refused because they resolve outside the project (BUG-440-A).
    *
@@ -454,7 +456,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
   st.refused.sort();
   return {
     source, reason, roots, unmeasured,
-    files: st.files, configSources: config.files,
+    files: st.files, configSources: config.files, configLabels: config.labels,
     refused: st.refused, walked: st.walked,
   };
 }
@@ -477,7 +479,9 @@ const MAKEFILE_NAMES: readonly string[] = ["Makefile", "makefile", "GNUmakefile"
  * on a case-insensitive filesystem are one file read once, not two sources
  * agreeing with each other.
  */
-export function planConfigSources(projectPath: string): { files: string[]; refused: string[] } {
+export function planConfigSources(
+  projectPath: string,
+): { files: string[]; refused: string[]; labels: Record<string, string> } {
   let rootReal: string;
   try {
     rootReal = realpathSync(resolve(projectPath));
@@ -486,28 +490,45 @@ export function planConfigSources(projectPath: string): { files: string[]; refus
   }
   const files: string[] = [];
   const refused: string[] = [];
+  // resolved path -> the lexical path the project spells it with.
+  const labels: Record<string, string> = {};
   const seen = new Set<string>();
+  const seenRefused = new Set<string>();
+
+  // Refused and dangling entries are deduped on the link's own identity, so on
+  // a case-insensitive disk one `Makefile` symlink is not refused once per
+  // spelling the planner tries.
+  const refuse = (path: string): void => {
+    let id = path;
+    try { const l = lstatSync(path); id = `L${l.dev}:${l.ino}`; } catch { /* keep the path */ }
+    if (seenRefused.has(id)) return;
+    seenRefused.add(id);
+    refused.push(path);
+  };
 
   const consider = (path: string): void => {
     let st: ReturnType<typeof statSync>;
     try { st = statSync(path); } catch {
       // A dangling symlink is present but unreadable: report it, never read it as absent.
-      try { if (lstatSync(path).isSymbolicLink()) refused.push(path); } catch { /* absent: ordinary */ }
+      try { if (lstatSync(path).isSymbolicLink()) refuse(path); } catch { /* absent: ordinary */ }
       return;
     }
     if (!st.isFile()) return;
     const real = containedReal(rootReal, path);
-    if (real === null) { refused.push(path); return; }
-    // dev:ino, not the path: realpath keeps the spelling it was given, so on a
-    // case-insensitive filesystem `Makefile` and `makefile` differ as strings.
+    if (real === null) { refuse(path); return; }
+    // dev:ino, not the path: on a case-insensitive filesystem `Makefile` and
+    // `makefile` are one file under two spellings.
     const id = `${st.dev}:${st.ino}`;
     if (seen.has(id)) return;
     seen.add(id);
     if (files.length >= MAX_SCAN_FILES) return;
-    // The LEXICAL path, checked for containment a line above: the file name
-    // decides how it is read (`package.json` is JSON), and the resolved name
-    // of a symlinked one (`pkg.json`) would read it as a comment file.
-    files.push(path);
+    // The RESOLVED path, as the markdown walk stores it: a symlink retargeted
+    // after planning cannot redirect the read. The lexical path is kept in
+    // `labels`, because the file's name decides how it is read (`package.json`
+    // is JSON; a symlink's resolved `pkg.json` would not be) and what a
+    // candidate cites.
+    files.push(real);
+    labels[real] = path;
   };
 
   for (const name of MAKEFILE_NAMES) consider(join(projectPath, name));
@@ -522,7 +543,7 @@ export function planConfigSources(projectPath: string): { files: string[]; refus
   }
   files.sort();
   refused.sort();
-  return { files, refused };
+  return { files, refused, labels };
 }
 
 /** Relative paths, for a report that a human reads. */

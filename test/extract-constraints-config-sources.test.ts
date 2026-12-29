@@ -11,7 +11,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import {
-  linkSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync,
+  linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync,
 } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -166,10 +166,41 @@ describe("SC-1943: build and CI files are read for constraints", () => {
     const dir = project();
     try {
       linkSync(join(dir, "Makefile"), join(dir, "GNUmakefile"));
-      symlinkSync(join(dir, "nowhere"), join(dir, "makefile"));
+      // A dangling symlink under a name no other fixture file shares, so the
+      // fixture is valid on a case-insensitive disk too.
+      symlinkSync(join(dir, "nowhere"), join(dir, ".github", "workflows", "dangling.yml"));
       const plan = planConfigSources(dir);
       expect(plan.files.filter(f => /makefile$/i.test(f))).toHaveLength(1);
-      expect(plan.refused.map(f => f.slice(dir.length + 1))).toEqual(["makefile"]);
+      expect(plan.refused.map(f => f.slice(dir.length + 1))).toEqual([".github/workflows/dangling.yml"]);
+    } finally { rmSync(dir, { recursive: true, force: true }); }
+  });
+
+  test("SC-1943: an out-of-root Makefile symlink under two spellings (one link, same inode) is refused once", () => {
+    const dir = project();
+    const outside = mkdtempSync(join(tmpdir(), "rg-5305-outside-"));
+    try {
+      writeFileSync(join(outside, "elsewhere"), "# Never read this file from another tree, ever.\n");
+      rmSync(join(dir, "Makefile"));
+      symlinkSync(join(outside, "elsewhere"), join(dir, "Makefile"));
+      // A hard link to the symlink itself: two names, one inode, on either kind
+      // of disk (on a case-insensitive one the second name already exists).
+      try { linkSync(join(dir, "Makefile"), join(dir, "makefile")); } catch { /* same name on this disk */ }
+      const plan = planConfigSources(dir);
+      expect(plan.refused.map(f => f.slice(dir.length + 1).toLowerCase())).toEqual(["makefile"]);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+      rmSync(outside, { recursive: true, force: true });
+    }
+  });
+
+  test("SC-1943: the plan stores resolved paths, so a link retargeted after planning is not followed", async () => {
+    const dir = project();
+    try {
+      const plan = planDocScan(dir);
+      const mk = plan.configSources.find(f => /makefile$/i.test(f))!;
+      expect(mk.startsWith(realpathSync(dir)), "stored path is the resolved one").toBe(true);
+      // The project's own spelling of a symlinked file is kept for its label.
+      expect(plan.configLabels[mk]).toBe(join(dir, "Makefile"));
     } finally { rmSync(dir, { recursive: true, force: true }); }
   });
 
@@ -241,13 +272,13 @@ describe("SC-1943: build and CI files are read for constraints", () => {
     // real module reaches the candidates above; this one must not, or the
     // assertions there certify something other than the listing.
     const src = readFileSync(join(REPO_ROOT, "lib", "doc-scan-targets.ts"), "utf-8");
-    const marker = "export function planConfigSources(projectPath: string): { files: string[]; refused: string[] } {";
+    const marker = "export function planConfigSources(\n  projectPath: string,\n): { files: string[]; refused: string[]; labels: Record<string, string> } {";
     expect(src.split(marker).length - 1, "the binding must appear exactly once").toBe(1);
     expect(src, "the module must stay import-free of the repo for the copy to load").not.toMatch(/from "\.\.?\//);
     const mutantDir = mkdtempSync(join(tmpdir(), "rg-5305-mutant-"));
     const dir = project();
     try {
-      writeFileSync(join(mutantDir, "mutant.ts"), src.replace(marker, `${marker}\n  return { files: [], refused: [] };`));
+      writeFileSync(join(mutantDir, "mutant.ts"), src.replace(marker, `${marker}\n  return { files: [], refused: [], labels: {} };`));
       const mutant = await import(join(mutantDir, "mutant.ts"));
       const plan = mutant.planDocScan(dir);
       expect(plan.configSources).toEqual([]);

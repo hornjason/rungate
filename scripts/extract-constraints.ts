@@ -457,7 +457,10 @@ export async function extractConstraints(
   // would read as "your docs say" on every fresh scaffold, and a job-preserving
   // file has no line-to-job map to pick out a consumer's own job. One the project
   // wrote itself is read. Filtered here, not in the plan, which stays import-free.
-  const configSources = scan.configSources.filter(f => ownedFileFor(relative(projectPath, f).split("\\").join("/")) === null);
+  // `configSources` holds resolved paths (read as planned); the label is the
+  // path the project spells it with, which decides the kind, ownership and citation.
+  const labelOf = (f: string): string => scan.configLabels?.[f] ?? f;
+  const configSources = scan.configSources.filter(f => ownedFileFor(relative(projectPath, labelOf(f)).split("\\").join("/")) === null);
   const scanFiles = scan.files;
   const existingConstraints = loadExistingConstraints(projectPath);
   const rejectedHashes = loadRejectedHashes(projectPath);
@@ -483,14 +486,14 @@ export async function extractConstraints(
   for (const filePath of configSources) {
     let prose: string;
     try {
-      prose = configProseView(filePath, readFileSync(filePath, "utf-8"));
+      prose = configProseView(labelOf(filePath), readFileSync(filePath, "utf-8"));
     } catch (err) {
       const e = err as NodeJS.ErrnoException;
-      unread.push({ file: relative(projectPath, filePath), reason: e.code ?? e.name });
+      unread.push({ file: relative(projectPath, labelOf(filePath)), reason: e.code ?? e.name });
       continue;
     }
     read++;
-    allCandidates.push(...extractSignalPhrases(prose, filePath, projectPath));
+    allCandidates.push(...extractSignalPhrases(prose, labelOf(filePath), projectPath));
   }
 
   const beforeCount = allCandidates.length;
