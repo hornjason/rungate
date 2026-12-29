@@ -52,6 +52,8 @@
  * nothing but what this run wrote.
  *
  * `--check` (SC-2856) is `checkUpgrade`, below: it reads, and changes nothing.
+ * When package.json holds a range rather than one version (what `scaffold --fix`
+ * writes), the pin it compares is the version the root `bun.lock` resolves.
  */
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -328,14 +330,40 @@ export function readPin(root: string): string | null {
   } catch {
     return null;
   }
+  const raw = readPinSpec(pkg);
+  if (raw === null) return null;
+  const bare = raw.replace(/^[\^~]/, "");
+  return EXACT_VERSION.test(bare) ? bare : null;
+}
+
+/** The raw rungate spec in a parsed package.json: the first section naming it; `null` when none does. */
+function readPinSpec(pkg: Record<string, Record<string, unknown> | undefined> | null | undefined): string | null {
   for (const section of DEP_SECTIONS) {
     const raw = pkg?.[section]?.[PINNED_PACKAGE];
-    if (typeof raw === "string") {
-      const bare = raw.replace(/^[\^~]/, "");
-      return EXACT_VERSION.test(bare) ? bare : null;
-    }
+    if (typeof raw === "string") return raw;
   }
   return null;
+}
+
+/** The raw rungate spec in a consumer's package.json, or `null` when the file or the entry is absent or unparseable. */
+function readSpec(root: string): string | null {
+  try {
+    return readPinSpec(JSON.parse(readFileSync(join(root, "package.json"), "utf-8")));
+  } catch {
+    return null;
+  }
+}
+
+/** The version a consumer's `bun.lock` resolves rungate to, read by text (the file is not strict JSON); `null` when absent, unreadable or without a rungate entry. */
+export function readLockedPin(root: string): string | null {
+  let text: string;
+  try {
+    text = readFileSync(join(root, "bun.lock"), "utf-8");
+  } catch {
+    return null;
+  }
+  const m = /"rungate":\s*\[\s*"rungate@([^"]+)"/.exec(text);
+  return m && EXACT_VERSION.test(m[1]) ? m[1] : null;
 }
 
 /**
@@ -354,8 +382,17 @@ export async function checkUpgrade(opts: { root: string; registry: string }, dep
     out(`UNMEASURED — ${why}`);
     return EXIT_UNMEASURED;
   };
-  const pin = readPin(opts.root);
-  if (pin === null) return unmeasured(`no exact ${PINNED_PACKAGE} pin could be read from ${join(opts.root, "package.json")}, so there is nothing to compare.`);
+  let pin = readPin(opts.root);
+  if (pin === null) {
+    const spec = readSpec(opts.root);
+    if (spec === null) return unmeasured(`no exact ${PINNED_PACKAGE} pin could be read from ${join(opts.root, "package.json")}, so there is nothing to compare.`);
+    // A range (the scaffold writes one): the pin is the version the lockfile installs, never the range itself.
+    pin = readLockedPin(opts.root);
+    if (pin === null) {
+      return unmeasured(`${join(opts.root, "package.json")} names ${PINNED_PACKAGE} as \`${spec}\`, not one version, and no ${PINNED_PACKAGE} version could be read from ${join(opts.root, "bun.lock")}, so there is nothing to compare.`);
+    }
+    out(`${PINNED_PACKAGE} is \`${spec}\` in package.json, a range; bun.lock installs ${PINNED_PACKAGE}@${pin}, so that is the pin.`);
+  }
 
   let reading;
   try {
