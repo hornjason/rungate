@@ -40,6 +40,7 @@ describe("#5313: a line that could spell a close is still refused", () => {
     ["a close built from two variables", "a=cl; b=ose; gh issue $a$b 5 -R o/r"],
     ["a close built by appending to a variable", "v=clo; v+=se; gh issue $v 5 -R o/r"],
     ["a close built by a substitution", "v=$(printf 'cl%s' ose); gh issue $v 5 -R o/r"],
+    ["a close spelled by ANSI-C quoting pieces", "gh issue \$'cl'\$'ose' 5 -R o/r"],
     ["a close spelled by ANSI-C escapes", "\$'\\x67h' issue \$'\\143\\154\\157\\163\\145' 5 -R o/r"],
     ["an expansion in the verb slot", "gh issue $V 5 -R o/r"],
     ["an expansion in the command head", "$G issue $V 5 -R o/r"],
