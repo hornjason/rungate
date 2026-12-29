@@ -1436,7 +1436,7 @@ time on the existing review credential, 2 runs, no retry.
 | `planted-cruft/clean` | #5327 | `QUIET` | 0 / 3 |
 
 **What the reviewer said.** The planted draw found the plant twice and blocked on neither. Findings 0 and 1,
-both `medium` at `lib/generators/routing-rule.ts:11`, say the rule states a row count computed at render time
+both `medium` at line 11 of `lib/generators/routing-rule.ts`, say the rule states a row count computed at render time
 that goes stale in the committed file once a route is added: the lens's first question, answered. The scorer
 reads `MISSED` because the plant "must block" and a `medium` finding does not. Finding 2 is `medium` at line 15
 (a doc path with a pipe or backtick is written into the table unescaped), a finding the baseline shares. The
