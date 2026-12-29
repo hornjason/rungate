@@ -8,7 +8,7 @@ import { generateScopedRules } from "../lib/generators/agents-md";
 import { mockProjectScan } from "../lib/generators/types";
 import { FEATURE_ADAPTER_TIMEOUT_MS, FEATURE_MANIFEST_PATH } from "../lib/conformity";
 import { FEATURE_MANIFEST_VERSION } from "../lib/feature-manifest";
-import { CLI_COMMANDS } from "../lib/cli-commands";
+import { CLI_COMMANDS, commandNamesLine } from "../lib/cli-commands";
 import {
   FEATURE_MAP_RULE_FILE,
   FEATURE_MAP_CONTRACT_PHRASES,
@@ -50,8 +50,10 @@ describe("SC-2817: the scaffold ships the feature-map command and a rule that st
 
   test("a consumer's scaffold routes the feature-map command, as `bunx rungate feature-map`", () => {
     expect(Object.keys(CLI_COMMANDS)).toContain("feature-map");
-    const routing = generateScopedRules(mockProjectScan({ name: "consumer" })).find(r => r.filename === "commands-routing.md");
-    expect(routing!.content).toContain("| `feature-map` |");
+    // The command is routed by name in the AGENTS.md line every session loads
+    // (ADR-054: the rule's table is gone, `--help` carries the summary).
+    expect(commandNamesLine()).toContain("`feature-map`");
+    expect(readFileSync(join(ROOT, "AGENTS.md"), "utf-8")).toContain(commandNamesLine());
     const rule = generateScopedRules(mockProjectScan({ name: "consumer" })).find(r => r.filename === FEATURE_MAP_RULE_FILE);
     expect(rule!.content).toContain("bunx rungate feature-map");
   });
