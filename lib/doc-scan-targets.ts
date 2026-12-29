@@ -260,6 +260,8 @@ interface WalkState {
   seen: Set<string>;
   files: string[];
   refused: string[];
+  /** Entries of `refused` that are in `refused` only because SCAN_EXCLUDE_DIRS names them: left unread on purpose, so they do not make the plan incomplete. */
+  excludedCount: number;
   unreadDirs: string[];
   truncatedFiles: number;
   /** Directories not entered because they sit below `MAX_SCAN_DEPTH`. */
@@ -321,6 +323,7 @@ function walkMarkdown(dir: string, depth: number, st: WalkState): void {
       continue;
     }
     if (excludedByPath(st.rootReal, real)) {
+      st.excludedCount++;
       st.refused.push(real);
       continue;
     }
@@ -394,6 +397,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
     seen: new Set<string>(),
     files: [],
     refused: [],
+    excludedCount: 0,
     unreadDirs: [],
     truncatedFiles: 0,
     depthCut: 0,
@@ -411,6 +415,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
     const abs = join(projectPath, dir);
     const declaredReal = containedReal(st.rootReal, abs);
     if (declaredReal !== null && excludedByPath(st.rootReal, declaredReal)) {
+      st.excludedCount++;
       st.refused.push(abs);
       continue;
     }
@@ -489,7 +494,7 @@ export function planDocScan(projectPath: string): DocScanPlan {
     st.depthCut === 0 &&
     st.truncatedFiles === 0 &&
     st.unreadDirs.length === 0 &&
-    st.refused.length === 0 &&
+    st.refused.length === st.excludedCount &&
     unmeasured.length === 0;
   return {
     source, reason, roots, unmeasured,
