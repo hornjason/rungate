@@ -3,12 +3,15 @@
  * with zero human interaction produces a populated, scoped rule set.
  *
  * "Zero human interaction" is executed, not described: `rungate scaffold --fix` runs as a
- * child process whose stdin is closed, in a fresh git tree whose docs state two rules, with
- * a timeout, so a prompt would hang or end the run non-zero. "Populated" is a rule set read
+ * child process with stdin at /dev/null, in a fresh git tree and a scratch HOME, under a
+ * timeout. Nothing in `bin/` or `lib/scaffold/` reads stdin today, so this is a regression
+ * guard: a step that waited on input would hang to the timeout or end the run non-zero. "Populated" is a rule set read
  * off disk: more than the baseline floor, the baseline render's every file present.
  * "Scoped" is two readings of that same set: the launch surface (the rules that load at
- * start) is a strict subset of the rules written and measures under budget, and no rule the
- * baseline render does not write loads at launch (a mined rule is path-scoped, SC-1932).
+ * start) is a strict subset of the rules written and measures under budget, and its members are
+ * exactly the named always-on set. The run mines no rule from the tree's docs (SC-1945 reports
+ * that), so "no rule outside the baseline loads at launch" holds here by construction: it is the
+ * forward guard for the day a scaffold run writes one, and its probe shows it can fail.
  */
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
@@ -24,6 +27,7 @@ const ROOT = join(import.meta.dir, "..");
 const BASELINE_FLOOR = 5;
 
 let dir = "";
+let home = "";
 let run: ReturnType<typeof spawnSync>;
 let written: string[] = [];
 let baseline = new Set<string>();
@@ -49,12 +53,12 @@ function minedRulesLoadingAtLaunch(root: string, base: ReadonlySet<string>): str
 
 beforeAll(() => {
   dir = mkdtempSync(join(tmpdir(), "rungate-5303-"));
+  home = mkdtempSync(join(tmpdir(), "rungate-5303-home-"));
   mkdirSync(join(dir, "docs"), { recursive: true });
   mkdirSync(join(dir, "src"), { recursive: true });
   writeFileSync(join(dir, "README.md"), "# Probe\n\nA project.\n");
   writeFileSync(join(dir, "package.json"), JSON.stringify({ name: "probe", scripts: { test: "bun test" } }));
   writeFileSync(join(dir, "src", "a.ts"), "export const a = 1;\n");
-  writeFileSync(join(dir, "docs", "guide.md"), "# Guide\n\n- Never commit secrets to the repository.\n- Always run the tests before you push.\n");
   const git = (...a: string[]) => spawnSync("git", ["-c", "user.email=t@t", "-c", "user.name=t", ...a], { cwd: dir });
   git("init", "-q");
   git("add", "-A");
@@ -65,11 +69,14 @@ beforeAll(() => {
     stdio: ["ignore", "pipe", "pipe"],
     timeout: 120_000,
     encoding: "utf-8",
-    env: { ...process.env, CI: "" },
+    env: { ...process.env, CI: "", HOME: home },
   });
   written = ruleFiles(dir);
 }, 150_000);
-afterAll(() => rmSync(dir, { recursive: true, force: true }));
+afterAll(() => {
+  rmSync(dir, { recursive: true, force: true });
+  rmSync(home, { recursive: true, force: true });
+});
 
 describe("SC-1938: a zero-interaction scaffold run produces a populated, scoped rule set", () => {
   test("SC-1938: the run finishes with stdin closed, and not by timeout or signal", () => {
@@ -94,7 +101,7 @@ describe("SC-1938: a zero-interaction scaffold run produces a populated, scoped 
     expect(surface.totalBytes).toBeLessThan(SURFACE_BUDGET_BYTES);
   });
 
-  test("SC-1938: no rule outside the baseline loads at launch", () => {
+  test("SC-1938: no rule outside the baseline loads at launch (forward guard: the run mines none today)", () => {
     expect(minedRulesLoadingAtLaunch(dir, baseline)).toEqual([]);
   });
 
