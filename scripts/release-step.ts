@@ -531,36 +531,11 @@ export function step9(c: Ctx): void {
   must("bun", ["scripts/verify-merge-ref.ts", "--pr", pr, "--after-merge"], wt, true);
 }
 
-/** The branch and root of the linked worktree `cwd` sits in, read from the files git keeps (no git call); null for the shared checkout, a main branch, a detached HEAD or no repository. */
-function linkedWorktree(cwd: string): { branch: string; root: string } | null {
-  try {
-    let dir = realpathSync(cwd);
-    for (;;) {
-      const dotGit = join(dir, ".git");
-      if (existsSync(dotGit)) {
-        if (!statSync(dotGit).isFile()) return null;
-        const gitdir = /^gitdir:\s*(.+)$/m.exec(readFileSync(dotGit, "utf-8"))?.[1]?.trim();
-        if (!gitdir || !/[\\/]worktrees[\\/]/.test(gitdir)) return null; // a submodule's .git file points under modules/
-        const head = /^ref: refs\/heads\/(.+)$/m.exec(readFileSync(join(resolve(dir, gitdir), "HEAD"), "utf-8"))?.[1]?.trim();
-        return head && head !== "main" ? { branch: head, root: dir } : null;
-      }
-      const up = resolve(dir, "..");
-      if (up === dir) return null;
-      dir = up;
-    }
-  } catch {
-    return null;
-  }
-}
-
 /** One refusal for every unset variable, with the line that sets them: a fresh shell per command drops both after step 1b. */
-function unsetRefusal(unset: string[], cwd: string, version: string): string {
-  const here = linkedWorktree(cwd);
-  const quote = (s: string): string => (/^[\w@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
-  // a final keeps rg/release-<XYZ>, never the lane's w/ branch (RELEASING.md step 1b); a candidate takes the worktree's own branch
-  const finalBranch = `rg/release-${version.replace(/[^0-9a-z]/gi, "")}`;
-  const branch = /-rc\.\d+$/.test(version) ? (here ? quote(here.branch) : "<name>") : finalBranch;
-  const sets: Record<string, string> = { BRANCH: `BRANCH=${branch}`, WT: `WT=${here ? quote(here.root) : "<absolute worktree path>"}` };
+function unsetRefusal(unset: string[], version: string): string {
+  // written out, never read from the current directory: a fresh shell starts in the launch directory (RELEASING.md step 1b)
+  const branch = /-rc\.\d+$/.test(version) ? "<name>" : `rg/release-${version.replace(/[^0-9a-z]/gi, "")}`;
+  const sets: Record<string, string> = { BRANCH: `BRANCH=${branch}`, WT: "WT=<absolute worktree path>" };
   // only the unset ones: pasting the line must never overwrite a variable that is already set
   const line = `${unset.map((n) => sets[n]).join("; ")}; export ${unset.join(" ")}`;
   return `${unset.map((n) => `${n} is unset`).join(" and ")}: set ${unset.length > 1 ? "them" : "it"} as step 1b says. A fresh shell per command drops both, so set both at the top of every step: ${line}`;
@@ -597,7 +572,7 @@ export function parse(argv: string[], env: Record<string, string | undefined>): 
   const branch = env.BRANCH ?? "";
   const wt = env.WT ?? "";
   const unset = [!branch && "BRANCH", !wt && "WT"].filter(Boolean) as string[];
-  if (unset.length) throw new Refused(unsetRefusal(unset, process.cwd(), version));
+  if (unset.length) throw new Refused(unsetRefusal(unset, version));
   // step 2 makes WT when it is not there (a lone cutter); every other step needs it
   if (!isAbsolute(wt) || (existsSync(wt) ? !statSync(wt).isDirectory() : step !== "2")) throw new Refused(`WT is not an absolute path to a directory: ${wt}`);
   return { step: step as Step, ctx: { branch, wt, version, issue, review, pr, resume } };
