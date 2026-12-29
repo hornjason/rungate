@@ -504,6 +504,8 @@ function wrappedViaExpansion(words: ShellWord[]): ShellWord[][] {
   const out: ShellWord[][] = [];
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
+    // #5355: `timeout 60 bun <script>.ts …` runs the script, and every word after it is that script's argument, as it is without the wrapper (#5308): none is a command head.
+    if (!w.meta && baseOf(w) === "bun" && /\.(?:ts|js|mjs)$/.test(words[i + 1]?.text ?? "")) break;
     if ((!w.meta && baseOf(w) === "gh") || (couldSpellCommandName(w) && !w.text.includes("/"))) out.push(words.slice(i));
     // Past the first literal gh the words are its arguments (`xargs gh issue edit {} --add-label $L`), no command.
     if (!w.meta && baseOf(w) === "gh") break;
@@ -752,10 +754,12 @@ function definitionsAllowed(src: string, commands: ShellWord[][], substitutions 
   if (flatSrc === null) return false;
   // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
   // `<( … )` / `>( … )` (no nesting) are read like any command's: `norm() { grep x "$1" | sort; }; diff <(norm a) <(norm b)`.
-  const words = src.split(/[^\w.\/-]+/);
+  // #5355: single-quoted text is data here: a jq program `'.|x'` holds the word `.` and a pipe, and is neither a sourcing dot nor a pipeline. Whatever runs text (`sh -c`, `eval`, a runner) is a word outside the quotes and is still read.
+  const unquoted = blankSingleQuoted(src);
+  const words = unquoted.split(/[^\w.\/-]+/);
   const inert = !words.some(w => RUNNERS.has(w) || WRAPPERS.has(w) || w === "gh" || w === "exec" || w === "eval");
   // An unread header would make a function name the head of an expansion, which reads as an unreadable word.
-  if (!inert && /(^|[^|])\|(?!\|)/.test(src)) return false;
+  if (!inert && /(^|[^|])\|(?!\|)/.test(unquoted)) return false;
   // A body that runs an expansion (`f() { $1; }; cat <(f $X)`) runs what its caller passes: a call inside `<( )` is not followed, so that line stays unread.
   if (inert && commands.some(ws => { for (let d = functionDefinition(ws); d; d = functionDefinition(d.body)) { if (d.body[callHead(d.body)]?.meta) return true; } return false; })) return false;
   // Parentheses other than the empty pair a definition spells are a subshell or a grouping.
@@ -855,10 +859,30 @@ function readsAsOneWord(text: string): boolean {
   return read?.length === 1 && read[0].length === 1 && read[0][0].text === text;
 }
 
+/**
+ * #5355: the tokenizer cuts a command at a pipe inside a `$( )`, so `echo $(echo a | bc) $(wc x)` reads as `echo $(echo a` and `bc) $(wc x)`: the second begins with the
+ * word that closes the substitution (`bc)`), which reads as a command head that could spell gh, followed by an expansion. When the substitution was opened in
+ * an argument of a plain print or read command (`PLAIN_HEADS`), that word is the end of the inner pipeline and the words after it are the plain command's own arguments:
+ * the closing word is read as the plain name it spells. A substitution opened as the head, in an assignment, or under a wrapper or runner is left as it was.
+ */
+function withoutPipeClosers(commands: ShellWord[][]): ShellWord[][] {
+  const open: boolean[] = [];
+  return commands.map(words => {
+    const headAt = words.findIndex(w => !ASSIGNMENT.test(w.text));
+    const plain = headAt >= 0 && !words[headAt].meta && !words[headAt].quoted && PLAIN_HEADS.test(words[headAt].text);
+    let neutral = false;
+    words.forEach((w, i) => {
+      for (let p = w.parens; p > 0; p--) open.push(plain && i > headAt);
+      for (let p = w.parens; p < 0; p++) { const argument = open.pop(); if (i === 0 && p === w.parens && argument) neutral = true; }
+    });
+    return neutral && /^[^()\s]*\)$/.test(words[0].text) ? [{ ...words[0], text: words[0].text.replace(/\)$/, ""), meta: false }, ...words.slice(1)] : words;
+  });
+}
+
 /** Whether any command, or any multi-word string argument inside one, spells a close once its quotes are gone. */
 function wordsMentionClose(src: string, depth: number, runs = true, skip?: (words: ShellWord[]) => boolean, outer?: Map<string, ShellWord[]>): boolean {
   src = withoutFormatTemplates(src);
-  const commands = tokenizeShell(src, true) ?? [];
+  const commands = withoutPipeClosers(tokenizeShell(src, true) ?? []);
   const readDefs = definitionsAllowed(src, commands, true);
   const funcs = new Map([...(outer ?? []), ...(readDefs ? definedFunctions(commands) : [])]);
   for (const raw of commands) {
@@ -1050,7 +1074,7 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
       for (let at = w.open; at >= 0;) {
         const end = closingParen(w.text, at + 1);
         const inner = (end < 0 ? w.text.slice(at + 2) : w.text.slice(at + 2, end)).replace(/\)\s*$/, "");
-        if (/`|\$\(/.test(withoutRevisionSubstitutions(inner)) && !ghApiRead(inner)) unreadable = true; // #5207
+        if (/`|\$\(/.test(withoutRevisionSubstitutions(withoutArithmetic(inner))) && !ghApiRead(withoutArithmetic(inner))) unreadable = true; // #5207, #5355
         for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
         at = end < 0 ? -1 : w.text.indexOf("$(", end + 1);
       }
@@ -1060,11 +1084,15 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
     const body: ShellWord[] = [withText(w, w.text.slice(w.open + 2))];
     let cur: ShellWord | undefined;
     while ((cur = words[i++])) {
+      const before = depth;
       depth += cur.parens;
-      if (depth <= 0) { body.push(unparen(cur, /\)+$/)); break; }
+      // #5355: a word that closes the substitution at exactly zero gives up only the parentheses it owed (`"…$((2+1)))"` keeps its own `))`).
+      if (depth <= 0) { body.push(unparen(cur, depth === 0 && before > 0 ? new RegExp(`\\){${before}}\$`) : /\)+$/)); break; }
       body.push(cur);
     }
-    if (/`|\$\(/.test(withoutRevisionSubstitutions(body.map(b => b.text).join(" "))) && !ghApiRead(body.map(b => b.text).join(" "))) unreadable = true; // #5207
+    // A quoted word keeps its quotes (the tokenizer took them off), so a `&`, `|` or `?` inside one is not read as an operator or a glob by `ghApiRead`.
+    const bodyText = withoutArithmetic(body.map(b => b.quoted ? `"${b.text.replace(/(["\\])/g, "\\$1")}"` : b.text).join(" "));
+    if (/`|\$\(/.test(withoutRevisionSubstitutions(bodyText)) && !ghApiRead(bodyText)) unreadable = true; // #5207, #5355
     bodies.push(body.filter(b => b.text !== "" || b.quoted));
   }
   // Two expansion words read as an expansion head and noun: the caller refuses.
@@ -1095,7 +1123,8 @@ function ghApiRead(text: string): boolean {
     // One unquoted in a path still word-splits, as an unquoted `$VAR` mid-word already does here: this guard stops accidents, not a file built to carry flags.
     if (end < 0 || i === 0 || /[\s"'=]/.test(text[i - 1])) return false;
     const body = text.slice(i + 2, end);
-    if (!onlyReadCommands(body) || CLOSE_INVOCATION.test(body) || wordsMentionClose(body, 0)) return false;
+    // #5355: a nested `gh api` read (`page=$(( ($(gh api …/issues/N --jq .comments)-1)/100+1 ))`) is as plain a read as `cat`.
+    if (!(onlyReadCommands(body) || ghApiRead(body)) || CLOSE_INVOCATION.test(body) || wordsMentionClose(body, 0)) return false;
     flat += "X";
     i = end;
   }
@@ -1163,7 +1192,10 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
     if (!w.meta) continue;
     const at = w.open >= 0 ? w.open + 2 : w.text.indexOf("`") + 1;
     if (at <= 0 || !/\$\(|`/.test(w.text)) continue;
-    const body = w.open >= 0 ? w.text.slice(at).replace(/\)\s*$/, "") : w.text.slice(at).replace(/`.*$/s, "");
+    // #5355: an arithmetic `$(( … ))` is read as its expression, cut at its own `))`: the word's last `)` may close an outer `$( )` instead.
+    const arithEnd = w.open >= 0 && w.text.startsWith("$((", w.open) ? closingParen(w.text, w.open + 1) : -1;
+    const arith = arithEnd > 0 && w.text[arithEnd - 1] === ")" && closingParen(w.text, w.open + 2) === arithEnd - 1;
+    const body = arith ? w.text.slice(w.open + 3, arithEnd - 1) : w.open >= 0 ? w.text.slice(at).replace(/\)\s*$/, "") : w.text.slice(at).replace(/`.*$/s, "");
     if (depth >= 4 || wordsMentionClose(body, depth + 1, true, undefined, funcs)) return true;
   }
   if (words.some(w => w.meta) && texts.includes("issue") && texts.includes("close")) return true;
