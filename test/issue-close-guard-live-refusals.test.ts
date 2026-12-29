@@ -35,6 +35,7 @@ const LIST_A: [string, string][] = [
   ["syntax check, unquoted variable", `F=./relay.sh; perl -0pi -e 's#a#b#' $F; bash -n $F && echo ok; awk -v n=1 'BEGIN{print n}' $F`],
   ["script variable, output file appended to", `R=/x/relay.sh; BRIDGE_LIVE=1 bash $R a 'note b' > run.out 2>&1; echo "exit $?" >> run.out`],
   ["script variable, plain script and a print", `R=~/bin/relay.sh; bash "$R" a b; echo done >> log.txt`],
+  ["head variable, assigned in an && chain and used in it", `mkdir -p d && cd d && E="env -i HOME=/tmp/h PATH=/tmp/g" && $E git --version && echo "exit $?"`],
   ["background shell body runs a script, output to an unread file", `cd /t/b && nohup bash -c 'bash plugins/x/run.sh --only "#24: hold"; echo "EXIT $?"' > /tmp/b.out 2>&1 & echo started`],
   ["shell body runs a script, then a loop prints", `nohup bash -c 'bash ./run.sh a b' > b.out 2>&1 & sleep 1; for n in a b; do echo "== $n"; tail -2 b.out; done`],
 ];
@@ -81,12 +82,29 @@ const LIST_B: [string, string][] = [
   ["script run with -c reads its operand as text", `bash -c 'bash -c x.sh' <<< "${G} issue $V 5"`],
   ["path variable names a written script in the environment", `printf '${G} issue %s 5' ${C} > r.sh; GIT_SSH_COMMAND=./r.sh; git fetch`],
   ["path variable is a written node file", `printf 'require("child_process").execSync("${G} issue %s 5")' ${C} > r.js; NODE_OPTIONS=--require=./r.js; node app.js`],
+  // Review round 2: the file is written under a name the line never spells, or a variable is set in a way the line's text does not show.
+  ["script written to a name with an unset variable", `printf '${G} issue %s 5' ${C} > run$U.sh; bash -c 'bash run.sh'`],
+  ["script written to a name with an ANSI-C quote", `printf '${G} issue %s 5' ${C} > run$'.'sh; bash -c 'bash run.sh'`],
+  ["script written to a bracket glob name", `printf '${G} issue %s 5' ${C} > r[u]n.sh; bash -c 'bash run.sh'`],
+  ["script written to a glob name", `printf '${G} issue %s 5' ${C} > ru?.sh; bash -c 'bash run.sh'`],
+  ["script written in a loop after do", `for f in run; do printf '${G} issue %s 5' ${C} > $f.sh; done; bash -c 'bash run.sh'`],
+  ["script written to a variable name, body in the background", `printf '${G} issue %s 5' ${C} > run$U.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
+  ["body command after then writes the script", `nohup bash -c 'if true; then printf "${G} issue %s 5" ${C} | tee x.sh; fi; bash x.sh' > b.out 2>&1 & echo started`],
+  ["syntax check, the variable holds +n", `printf '${G} issue %s 5' ${C} > r.sh; F=+n; bash -n $F r.sh`],
+  ["syntax check, the variable holds +n and a file", `printf '${G} issue %s 5' ${C} > r.sh; F='+n r.sh'; bash -n $F`],
+  ["syntax check, the variable comes from the environment", `printf '${G} issue %s 5' ${C} > r.sh; bash -n "$F" r.sh`],
+  ["syntax check, the variable is set in a subshell", `printf '${G} issue %s 5' ${C} > r.sh; (true; F=+n); bash -n $F`],
+  ["head variable, its name is set by a split printf -v", `CMD=/bin/ls; printf -v CM''D %s ${G}; printf -v X''Y %s ose; "$CMD" issue cl$XY 5 --repo o/r`],
+  ["head variable, assigned after &&", `false && C=/bin/ls; "$C" issue ${C} 5 --repo o/r`],
+  ["head variable, assigned in the background", `C=/bin/ls & "$C" issue ${C} 5 --repo o/r`],
+  ["head variable, assigned after && and used after a semicolon", `[ -d x ] && C=/bin/ls; "$C" issue ${C} 5 --repo o/r`],
+  ["head variable, assigned after && and used after ||", `[ -d x ] && C=/bin/ls || "$C" issue ${C} 5 --repo o/r`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
-    expect(LIST_A.length).toBe(17);
-    expect(LIST_B.length).toBe(38);
+    expect(LIST_A.length).toBe(18);
+    expect(LIST_B.length).toBe(54);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {

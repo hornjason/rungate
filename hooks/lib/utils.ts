@@ -3023,8 +3023,11 @@ function resolveHeadVars(command: string): string {
     if (start < 0) continue;
     const at = start + m[0].length;
     const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
-    const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${/\s/.test(path) ? `"${path}"` : path}` : whole);
-    if (next !== out && (next.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length === 1) out = next;
+    const how = nameFixedOnce(command, name, path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), true);
+    if (!how) continue;
+    // An assignment joined by `&&` runs only when the commands before it succeed: a use is read only inside that same `&&` chain.
+    const next = out.replace(use, (whole, head: string, offset: number) => offset >= at && (how === "plain" || !/[;\n|]|(?<!&)&(?!&)/.test(out.slice(at, offset + head.length))) ? `${head}${/\s/.test(path) ? `"${path}"` : path}` : whole);
+    if (next !== out) out = next;
   }
   return out;
 }
@@ -3698,15 +3701,22 @@ function outerOnlyPlain(line: string): boolean {
   // A bare `(` or `)` word groups commands in a subshell: the commands inside are read as the rest are. Any other parenthesis refuses.
   const ungrouped = unquoted.replace(/(^|[\s;&|])[()](?=[\s;&|]|$)/g, "$1 ");
   if (/[()]|\\/.test(ungrouped)) return false;
+  // A redirect target is a literal name: `> run$U.sh`, `> r[u]n.sh` and `> $f.sh` write a file whose name the line never spells.
+  for (const r of ungrouped.matchAll(/&>([^\s]*)|\d*>>?[|&]?[ \t]*([^\s<>&|;()]*)/g)) if (!/^[\w.\/-]+$/.test(r[1] ?? r[2] ?? "")) return false;
   // The redirects go first: `2>&1` holds an `&` that would otherwise split the line.
   const bare = ungrouped.replace(/\d*>&\d+|&>[^\s]*|\d*>>?[|&]?[ \t]*[^\s<>&|;()]*/g, " ");
-  return bare.split(/&&|\|\||[;&|\n]+/).every(seg => {
-    const words = seg.trim().split(/\s+/).filter(Boolean);
-    if (words[0] === "nohup") words.shift();
-    // `git <read subcommand>` prints from the repository, as idleReadLine reads it; an option before the subcommand (`-c`, `--exec-path`) is not read.
-    if (words[0] === "git") return !!words[1] && GIT_READ.has(words[1]);
-    return words.length === 0 || PLAIN_HEADS.test(words[0].replace(/["']/g, ""));
-  });
+  return bare.split(/&&|\|\||[;&|\n]+/).every(seg => segmentIsPlain(seg, false));
+}
+
+/** #5313: one command of a line is plain: a keyword (`do`, `then`, `if`, `!`) is stepped over, so the command after it is the one read. */
+function segmentIsPlain(seg: string, allowShells: boolean): boolean {
+  const words = seg.trim().split(/\s+/).filter(Boolean);
+  while (words.length > 0 && /^(?:do|then|else|elif|if|while|until|!|time)$/.test(words[0])) words.shift();
+  if (words[0] === "nohup") words.shift();
+  // `git <read subcommand>` prints from the repository, as idleReadLine reads it; an option before the subcommand (`-c`, `--exec-path`) is not read.
+  if (words[0] === "git") return !!words[1] && GIT_READ.has(words[1]);
+  const head = (words[0] ?? "").replace(/["']/g, "");
+  return words.length === 0 || (allowShells && (head === "bash" || head === "sh")) || PLAIN_HEADS.test(head);
 }
 
 /**
@@ -3724,7 +3734,7 @@ function withoutQuietShellBodies(command: string): string {
       const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
       // #5313: a body's `bash x.sh a b` on a literal script is read as `true` when the rest of the line holds only plain commands (outerOnlyPlain),
       // never names that script, and the body's other commands are plain too: nothing written by either can be the file that runs. Only `-e`, `-u`, `-x` flags are read.
-      const bodyPlain = !/[>`<]|\$\(/.test(body) && body.split(/[;&|\n]+/).every(seg => { const w = seg.trim().split(/\s+/)[0] ?? ""; return w === "" || w === "bash" || w === "sh" || PLAIN_HEADS.test(w.replace(/["']/g, "")); });
+      const bodyPlain = !/[>`<]|\$\(/.test(body) && body.split(/[;&|\n]+/).every(seg => segmentIsPlain(seg, true));
       const flat = outer.replace(/["'\\]/g, "");
       const scrubbed = !bodyPlain || !outerOnlyPlain(outer) ? body : body.replace(/(^|[;&|\n]\s*)(?:bash|sh) (?:-[eux]+ )*([\w.\/-]+\.sh)((?: (?:[\w.\/:=#,+-]+|"[^"$`\\]*"))*)(?=\s*(?:[;&|\n]|$))/g,
         (w: string, pre: string, script: string) => flat.includes(script.split("/").pop() ?? script) ? w : `${pre}true`);
@@ -3752,9 +3762,33 @@ function withoutLongTimeoutWrapper(command: string): string {
  * #5313: `bash -n <one word>` reads the script and runs nothing (noexec), so the stage is read as `:`. Only the bare `-n` flag and
  * one operand word match: `-n` beside `-c` or any other flag, or a shell with no operand (it reads stdin), is left as typed.
  */
-const SYNTAX_CHECK = /(^|[\s;&|(])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh) -n (?:"?\$\w+"?|\$\{\w+\}|[\w.\/~-]+)(?=[\s;&|)]|$)/g;
+const SYNTAX_CHECK = /(^|[\s;&|(])(?:\S*\/)?(?:bash|sh|zsh|dash|ksh) -n (?:"?\$(\w+)"?|"?\$\{(\w+)\}"?|([\w.\/~-]+))(?=(?:[ \t]+\d*>[&>]?\S*)*[ \t]*(?:[;&|)\n]|$))/g;
 function withoutSyntaxChecks(command: string): string {
-  return command.replace(SYNTAX_CHECK, "$1:");
+  // An operand variable is read only when this line gives it one literal path and spells its name nowhere else: `F=+n; bash -n $F x.sh` runs x.sh.
+  return command.replace(SYNTAX_CHECK, (whole: string, lead: string, v1?: string, v2?: string) => {
+    const name = v1 ?? v2;
+    return name === undefined || nameFixedOnce(command, name, /[\w.\/~][\w.\/~-]*/.source) ? `${lead}:` : whole;
+  });
+}
+
+/**
+ * #5313: `name` is assigned one literal value (`valueSource` a regex source) by a statement of its own that always runs, and its name is spelled
+ * nowhere else but behind a `$`. Quotes and backslashes are taken out first, so `printf -v CM''D` and `for F'' in` count as the name spelled.
+ */
+function nameFixedOnce(command: string, name: string, valueSource: string, chain = false): false | "plain" | "chained" {
+  const flat = command.replace(/["'\\]/g, "");
+  // With `chain`, an assignment joined by `&&` is read too: it runs only when the commands before it succeed, so a use is safe only within that same chain.
+  const assign = new RegExp(`(?:^|[;\\n]${chain ? "|&&" : ""})[ \\t]*${name}=${valueSource}[ \\t]*(?=$|[;\\n]${chain ? "|&&" : ""})`, "g");
+  const found = [...flat.matchAll(assign)];
+  if (found.length !== 1) return false;
+  // A conditional (`a && N=x`, `then N=x`), a group or a function body (`{`, `(`) may never run the assignment.
+  const before = flat.slice(0, found[0].index).trimEnd();
+  if (/(?:[&|({]|\b(?:then|do|else|elif))$/.test(before)) return false;
+  // Inside an open subshell or group the assignment may not reach a later use (`( F=x ); use $F`), nor the use outside it the assignment.
+  const count = (ch: string) => before.split(ch).length - 1;
+  if (count("(") !== count(")") || count("{") !== count("}")) return false;
+  if ((flat.replace(new RegExp(`\\$\\{?${name}\\}?`, "g"), "").match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length !== 1) return false;
+  return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";
 }
 
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
