@@ -353,7 +353,9 @@ describe("#990: the rule file points at the router's table, and carries no copy 
     });
     expect(run.exitCode, run.stderr.toString()).toBe(0);
     const out = run.stdout.toString();
-    expect(CENSUS_TRIGGERS.length, "no rows, so nothing below was compared").toBeGreaterThan(10);
+    // Pinned to the 20 rows the rule's table held before #5307, not read from the
+    // array under test: a row deleted from CENSUS_TRIGGERS cannot hide below.
+    expect(CENSUS_TRIGGERS.length, "a row the table held is gone from CENSUS_TRIGGERS").toBeGreaterThanOrEqual(20);
     for (const t of CENSUS_TRIGGERS) {
       expect(out, `--all prints no row for ${t.id}`).toContain(t.id);
       expect(out, `--all prints no event text for ${t.id}`).toContain(t.event);
@@ -1814,8 +1816,8 @@ describe("#1547: the routed set is complete over the census of the test populati
       "these suites read the test/ population from the tree, so adding a test file can " +
         "redden them, and no CENSUS_TRIGGERS row routes them for that event — which is " +
         "#1286 exactly. Either add the suite to the `new-test-file` row in " +
-        "scripts/census-routing.ts (and regenerate the table in " +
-        ".claude/rules/self-referential-tests.md), or — if adding a file cannot redden it — " +
+        "scripts/census-routing.ts (the rule file carries no table to " +
+        "regenerate), or — if adding a file cannot redden it — " +
         "add it to MONOTONE_OVER_TEST_POPULATION here with the assertion that makes it " +
         `monotone:\n${unrouted.join("\n")}`,
     ).toEqual([]);
