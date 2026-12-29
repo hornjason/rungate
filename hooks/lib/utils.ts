@@ -3687,7 +3687,7 @@ function shellBodyCloseless(body: string): boolean {
 }
 
 /** #5313: the heads whose commands only print, read or wait: none of them runs a file or text it is handed. */
-const PLAIN_HEADS = /^(?:echo|printf|sleep|true|false|cd|ls|cat|head|tail|wc|grep|egrep|fgrep|date|pwd|test|\[|basename|dirname|sort|uniq|tr|cut|stat|file|diff|cmp|:|for|do|done|then|fi|if|while|until|!)$/;
+const PLAIN_HEADS = /^(?:echo|printf|sleep|true|false|cd|ls|cat|head|tail|wc|grep|egrep|fgrep|date|pwd|test|\[|basename|dirname|tr|cut|stat|file|diff|cmp|:|for|do|done|then|fi|if|while|until|!)$/;
 
 /**
  * #5313: every command of the line (the shell body already cut out) is a plain head from PLAIN_HEADS, with `nohup` stepped over, and
@@ -3786,6 +3786,9 @@ function nameFixedOnce(command: string, name: string, valueSource: string, chain
   if (/(?:[&|({]|\b(?:then|do|else|elif))$/.test(before)) return false;
   // Inside an open compound command (`if false; then true; N=x; fi`, a loop) the assignment may never run: the words that open and close one must balance before it.
   const words = (re: RegExp) => before.match(re)?.length ?? 0;
+  if (words(/\(/g) !== words(/\)/g) || words(/\{/g) !== words(/\}/g)) return false;
+  // A name can be set through a name spelled in pieces (`printf -v "$a$b"`, `declare "$a$b=x"`, `read "$a$b"`): any command that sets a variable by name refuses the line.
+  if (/(?:^|[;&|\n({]|\b(?:then|do|else))[ \t]*(?:printf[ \t]+-v|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|eval|source|\.)(?=[\s;&|)]|$)/.test(flat)) return false;
   if (words(/\b(?:if|for|while|until|case|select)\b/g) !== words(/\b(?:fi|done|esac)\b/g)) return false;
   if ((flat.replace(new RegExp(`\\$\\{?${name}\\}?`, "g"), "").match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length !== 1) return false;
   return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";

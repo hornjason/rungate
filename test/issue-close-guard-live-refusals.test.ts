@@ -101,6 +101,13 @@ const LIST_B: [string, string][] = [
   ["head variable, its name is set by a split printf -v", `CMD=/bin/ls; printf -v CM''D %s ${G}; printf -v X''Y %s ose; "$CMD" issue cl$XY 5 --repo o/r`],
   ["head variable, assigned after &&", `false && C=/bin/ls; "$C" issue clo$Z 5 --repo o/r`],
   ["head variable, assigned in the background", `C=/bin/ls & "$C" issue clo$Z 5 --repo o/r`],
+  ["head variable, renamed through a name built from pieces", `p=C; q=M; CM=/bin/ls; printf -v "$p$q" %s gh; printf -v "$p$q$q" %s ose; "$CM" issue cl$CMM 5 --repo o/r`],
+  ["head variable, renamed by declare on a built name", `CM=/bin/ls; p=C; q=M; declare "$p$q=gh"; "$CM" issue clo$Z 5 --repo o/r`],
+  ["head variable, assigned in a subshell", `( true; C=/bin/ls; ); "$C" issue clo$Z 5 --repo o/r`],
+  ["syntax check, the variable is set through a built name", `FN=./r.sh; ${SP} > r.sh; a=F; b=N; printf -v "$a$b" %s +n; bash -n $FN r.sh`],
+  ["script written by sort -o to a built name", `${SP} > l.txt; sort -o run$U.sh l.txt; bash -c 'bash run.sh'`],
+  ["script written by uniq to a built name", `${SP} > l.txt; uniq l.txt run$U.sh; bash -c 'bash run.sh'`],
+  ["script written by sort -o in the shell body", `${SP} > l.txt; bash -c 'sort -o run.sh l.txt; bash run.sh'`],
   ["head variable, assigned after && and used after a semicolon", `[ -d x ] && C=/bin/ls; "$C" issue clo$Z 5 --repo o/r`],
   ["head variable, assigned after && and used after ||", `[ -d x ] && C=/bin/ls || "$C" issue clo$Z 5 --repo o/r`],
 ];
@@ -108,7 +115,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(18);
-    expect(LIST_B.length).toBe(57);
+    expect(LIST_B.length).toBe(64);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
