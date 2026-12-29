@@ -34,10 +34,10 @@
  *
  * Recorded in the PR with its counts. The short version: the population case
  * below is RED on the tree this file was added to, naming those seven, and it
- * is red again if the generated rule is deleted or if a command is added to
- * `CLI_COMMANDS` without regenerating. #3676 scoped the rule with `paths:`
- * and moved the names to AGENTS.md; the population case is the one that goes
- * red if that line is dropped.
+ * is red again if a command is added to `CLI_COMMANDS` without regenerating.
+ * #3676 scoped the rule with `paths:` and moved the names to AGENTS.md; the
+ * population case is the one that goes red if that line is dropped. ADR-054
+ * (SC-2860) then removed the rule's table, so the rule carries no names.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "fs";
@@ -48,10 +48,11 @@ import {
   commandNamed,
   commandNamesLine,
   commandRoutingReading,
-  commandRoutingTable,
   publishedCommands,
   type SurfaceDoc,
 } from "../lib/cli-commands";
+import { generateScopedRules } from "../lib/generators/agents-md";
+import { mockProjectScan } from "../lib/generators/types";
 import { isPathScoped, measureSurface } from "../scripts/check-instruction-surface";
 
 const ROOT = join(import.meta.dir, "..");
@@ -99,7 +100,7 @@ describe("#1309: every command the CLI exposes is named where an agent loads it"
         `reads its issue. A command an agent cannot find is a command it rebuilds by hand ` +
         `(#1309). Do not hand-write a row: add the command to CLI_COMMANDS in ` +
         `lib/cli-commands.ts and re-run \`bun bin/rungate.ts scaffold .\`, which regenerates ` +
-        `.claude/rules/commands-routing.md from the registry.`,
+        `AGENTS.md's names line (\`commandNamesLine()\`) from the registry.`,
     ).toEqual([]);
   });
 
@@ -120,23 +121,36 @@ describe("#1309: every command the CLI exposes is named where an agent loads it"
   });
 });
 
-describe("#1309: the routing is derived from the registry, not hand-listed", () => {
-  test("the shipped rule carries the generator's table verbatim", () => {
-    // Without this, the population case above is satisfiable by typing a
-    // command name into any always-loaded file — which is the hand-list that
-    // went stale and is the defect, re-arriving as the repair for itself.
-    expect(readFileSync(RULE, "utf-8")).toContain(commandRoutingTable());
-  });
-
-  test("the table names every command and its summary, and invents none", () => {
-    const table = commandRoutingTable();
-    for (const [name, cmd] of Object.entries(CLI_COMMANDS)) {
-      expect(table).toContain(`| \`${name}\` |`);
-      expect(table).toContain(cmd.summary);
+describe("SC-2860: the routing rule points to --help and carries no table", () => {
+  test("SC-2860: the shipped rule names --help and carries no command table, and every command is still named at launch", () => {
+    // ADR-054 decision 1: the summaries a table repeated are one `--help` away
+    // and cost every session that edits the CLI ~5.7 KB. What the rule must
+    // NOT lose is the other half — each name in the launch surface, which the
+    // population case above reads — so both halves are asserted here.
+    const rule = readFileSync(RULE, "utf-8");
+    expect(rule).toContain("--help");
+    // No row for any registered command, and no table header or separator:
+    // a table that came back under another name would carry at least one.
+    for (const name of Object.keys(CLI_COMMANDS)) {
+      expect(rule, `the rule has a table row for \`${name}\``).not.toContain(`| \`${name}\` |`);
     }
-    // Rows, not counting the header and separator. A table that grew a row
-    // from somewhere other than the registry is as wrong as one that lost one.
-    expect(table.split("\n").length - 2).toBe(publishedCommands().length);
+    expect(rule).not.toContain("| Command |");
+    expect(rule).not.toContain("|---------|");
+    // A consumer gets the generator's output, not this repository's copy.
+    const consumer = generateScopedRules(mockProjectScan({ name: "consumer" })).find(r => r.filename === "commands-routing.md");
+    expect(consumer, "the generator emits no commands-routing.md").toBeDefined();
+    expect(consumer!.content).toContain("bunx rungate --help");
+    expect(consumer!.content).not.toContain("| Command |");
+    for (const name of Object.keys(CLI_COMMANDS)) {
+      expect(consumer!.content, `the generated rule has a row for \`${name}\``).not.toContain(`| \`${name}\` |`);
+    }
+    // The always-loaded surface still names every command (SC-2860's second
+    // half), and the line that does so says where the summaries went.
+    const reading = commandRoutingReading(surface());
+    expect(reading.reading, reading.unmeasuredReasons.join(" | ")).toBe("MEASURED");
+    expect(reading.unrouted).toEqual([]);
+    expect(commandNamesLine()).toContain("`--help` prints each command's summary and arguments");
+    expect(Object.keys(CLI_COMMANDS).length).toBeGreaterThan(0);
   });
 });
 

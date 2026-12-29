@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5307-nuc-w569",
+      "paths": [
+        ".claude/rules/self-referential-tests.md",
+        ".claude/rules/config-access.md",
+        "reference/config-access-worked-instances.md",
+        ".claude/line-citation-ratchet.json",
+        ".claude/rungate/config.json",
+        "test/census-routing.test.ts",        "scripts/census-routing.ts",
+        "test/instruction-surface-budget.test.ts"
+      ],
+      "issue": 5307
+    }
+  ]
+}

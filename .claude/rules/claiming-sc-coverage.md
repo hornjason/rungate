@@ -48,14 +48,10 @@ Just do not expect prose to tick a checkbox.
 ## Why
 
 `scripts/sync-sc-status.ts` ticks a spec's checkbox when a test file mentions
-the id in a comment. #149 chose that position deliberately and was right about
-it — a comment is where a project declares intent. What the position cannot do
-is tell a claim from a citation, and they are the same shape.
-
-Measured at #360: of 220 comment-position credits the population separates
-almost perfectly **by structural position** — every citation sat mid-sentence
-in running prose. This is the convention the repo already followed, made
-checkable. The audit, and the three times this rule caught itself:
+the id in a comment. What that position cannot do is tell a claim from a
+citation, and they are the same shape. The population separates **by
+structural position**: a citation sits mid-sentence in running prose. The audit
+and the three times this rule caught itself:
 `reference/check-failure-worked-instances.md`.
 
 ## The direction this is allowed to be wrong in
