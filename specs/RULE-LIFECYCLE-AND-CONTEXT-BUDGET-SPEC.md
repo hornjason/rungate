@@ -387,10 +387,11 @@ retire.
 
 ### Sources
 
-- [ ] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
+- [x] SC-1943: Makefile targets, `package.json` scripts and CI workflow files are scanned for constraints alongside markdown
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 2
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/extract-constraints-config-sources.test.ts "SC-1943: build and CI files are read for constraints"
 - [x] SC-1944: `CODE-MAP.md` is excluded from constraint sources
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->

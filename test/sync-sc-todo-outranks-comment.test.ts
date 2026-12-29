@@ -125,8 +125,8 @@ setDefaultTimeout(scScanTestTimeout());
 const REPO_ROOT = join(import.meta.dir, "..");
 const SYNC_SOURCE = join(REPO_ROOT, "scripts", "sync-sc-status.ts");
 
-/** The #810 names still todo-declared: two, both unticked on `main`. SC-1944 left when #4748 ticked it, and SC-1930 when #4772 retired it. */
-const CITED = ["SC-1940", "SC-1943"] as const;
+/** The #810 name still todo-declared: one, unticked on `main`. SC-1944 left when #4748 ticked it, SC-1930 when #4772 retired it, and SC-1943 when #5305 ticked it. */
+const CITED = ["SC-1940"] as const;
 const SPEC = "RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md";
 
 /** Above the `SC-9000` fixture floor, so no real criterion is shadowed. */
@@ -254,7 +254,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     ).toContain("intendedFrom(");
   });
 
-  test("AC-4: the live tree — the two are reported as intent, and flipped by nothing", () => {
+  test("AC-4: the live tree — the cited one is reported as intent, and flipped by nothing", () => {
     // The regression, end to end, through the real command. Reading the
     // binding would assert that a function can refuse; only a run asserts the
     // tree this repository ships is one the command leaves alone.
@@ -282,7 +282,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     expect(
       out,
       "the sync did not reach its refusal — this is not a reading",
-    ).toContain(`--only: ${CITED.join(", ")} are not among the criteria a passing test claims, so nothing was flipped`);
+    ).toContain(`--only: ${CITED.join(", ")} ${CITED.length === 1 ? "is" : "are"} not among the criteria a passing test claims, so nothing was flipped`);
 
     const flipped = out.split("\n").filter(l => l.startsWith("Would flip ") && l.includes(" in "));
     expect(flipped.filter(l => l.includes(SPEC)), `the sync still flips criteria in ${SPEC}`).toEqual([]);
@@ -297,7 +297,7 @@ describe("#810: a todo declaration outranks a comment that cites the id", () => 
     }
   }, 240_000);
 
-  test("AC-5: the two are unticked in the spec, which is what the sync must leave alone", () => {
+  test("AC-5: the cited one is unticked in the spec, which is what the sync must leave alone", () => {
     // The premise of all of the above, read off the tree rather than assumed.
     // If someone ticks one of these by hand, AC-4 would be asserting that a
     // tick the sync cannot make is a tick nobody made.

@@ -1,8 +1,9 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
-import { join, relative } from "path";
+import { basename, join, relative } from "path";
 import { SIGNAL_PHRASE_PATTERNS } from "../lib/signal-phrases";
 import { planDocScan, type DocScanPlan } from "../lib/doc-scan-targets";
+import { ownedFileFor } from "../lib/scaffold/owned-files";
 import { lastCommitDates } from "../lib/git-dates";
 import { contentHash } from "../lib/content-hash";
 import {
@@ -172,6 +173,80 @@ function extractSignalPhrases(content: string, filePath: string, projectPath: st
   }
 
   return candidates;
+}
+
+/**
+ * The prose a build or CI file states, with every other line blanked (SC-1943).
+ *
+ * Blanked, not removed, so a phrase found in the view keeps the line number it
+ * has in the file and `Makefile:12` points at line 12.
+ *
+ * - Makefile and workflow YAML: comment lines only (`# MUST run before
+ *   release`). A recipe line or a `run:` step is a command, not a stated
+ *   constraint, and reading it would flood the backlog HYGIENE-6 counts. So
+ *   SC-1943's "Makefile targets" is read as the comments on them.
+ * - `package.json`: the string values under `scripts`, plus npm-convention
+ *   `"//"` comment keys. Throws on malformed JSON; the caller records that as
+ *   unread rather than reading it as empty.
+ */
+export function configProseView(filePath: string, content: string): string {
+  // A BOM or CRLF line endings must not hide a file: `.` stops at `\r`, so a
+  // CRLF comment line matched nothing and the file still counted as read.
+  const text = content.replace(/^\uFEFF/, "");
+  const lines = text.split("\n").map((l) => l.replace(/\r$/, ""));
+  if (basename(filePath) !== "package.json") {
+    return lines
+      .map((l) => {
+        const t = l.trimStart();
+        if (!t.startsWith("#")) return "";
+        let i = 0;
+        while (t[i] === "#") i++;
+        return t.slice(i).replace(/^[ \t]/, "");
+      })
+      .join("\n");
+  }
+  const pkg = JSON.parse(text) as { scripts?: Record<string, unknown> };
+  if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) {
+    throw Object.assign(new Error("package.json root is not an object"), { name: "UnlocatableLines" });
+  }
+  if (pkg.scripts !== undefined && (pkg.scripts === null || typeof pkg.scripts !== "object" || Array.isArray(pkg.scripts))) {
+    throw Object.assign(new Error("package.json scripts is not an object"), { name: "UnlocatableLines" });
+  }
+  const scripts = pkg.scripts ?? {};
+  const located = new Set<string>();
+  const view = lines
+    .map((l) => {
+      // Trim and drop a trailing comma first, so the pattern needs no
+      // `\s*,?\s*` run (adjacent repeats over overlapping characters).
+      const bare = l.trim().replace(/,$/, "");
+      const m = bare.match(/^"((?:[^"\\]|\\.)*)"\s*:\s*("(?:[^"\\]|\\.)*")$/);
+      if (!m) return "";
+      let key: string;
+      let value: string;
+      try {
+        key = JSON.parse(`"${m[1]}"`) as string;
+        value = JSON.parse(m[2]!) as string;
+      } catch {
+        return "";
+      }
+      const isComment = key.startsWith("//") && (pkg as Record<string, unknown>)[key] === value;
+      const isScript = Object.prototype.hasOwnProperty.call(scripts, key) && scripts[key] === value;
+      if (isScript) located.add(`scripts:${key}`);
+      if (isComment) located.add(`top:${key}`);
+      return isComment || isScript ? value : "";
+    })
+    .join("\n");
+  // A file whose script values are not one per line (minified) would read as
+  // empty and still count as read. Name it unread instead.
+  // Per key, not a total: one repeated line must not stand in for a script that was never read.
+  const expected = [
+    ...Object.entries(scripts).filter(([, v]) => typeof v === "string").map(([k]) => `scripts:${k}`),
+    ...Object.entries(pkg as Record<string, unknown>).filter(([k, v]) => k.startsWith("//") && typeof v === "string").map(([k]) => `top:${k}`),
+  ];
+  if (expected.some((k) => !located.has(k))) {
+    throw Object.assign(new Error("package.json scripts not one per line"), { name: "UnlocatableLines" });
+  }
+  return view;
 }
 
 /**
@@ -378,6 +453,14 @@ export async function extractConstraints(
   // the plan is an input a caller may supply — which is also the race the
   // branch is about, a plan taken a moment before the tree moved.
   const scan = options?.plan ?? planDocScan(projectPath);
+  // A workflow rungate generates is rungate's text, not the project's: its comments
+  // would read as "your docs say" on every fresh scaffold, and a job-preserving
+  // file has no line-to-job map to pick out a consumer's own job. One the project
+  // wrote itself is read. Filtered here, not in the plan, which stays import-free.
+  // `configSources` holds resolved paths (read as planned); the label is the
+  // path the project spells it with, which decides the kind, ownership and citation.
+  const labelOf = (f: string): string => scan.configLabels?.[f] ?? f;
+  const configSources = scan.configSources.filter(f => ownedFileFor(relative(projectPath, labelOf(f)).split("\\").join("/")) === null);
   const scanFiles = scan.files;
   const existingConstraints = loadExistingConstraints(projectPath);
   const rejectedHashes = loadRejectedHashes(projectPath);
@@ -396,6 +479,21 @@ export async function extractConstraints(
     }
     read++;
     allCandidates.push(...extractSignalPhrases(content, filePath, projectPath));
+  }
+  // SC-1943: the build and CI files, read as prose. Counted in `planned`,
+  // `read` and `unread` like any document, so one that cannot be read — or a
+  // malformed package.json — is named, not dropped.
+  for (const filePath of configSources) {
+    let prose: string;
+    try {
+      prose = configProseView(labelOf(filePath), readFileSync(filePath, "utf-8"));
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      unread.push({ file: relative(projectPath, labelOf(filePath)), reason: e.code ?? e.name });
+      continue;
+    }
+    read++;
+    allCandidates.push(...extractSignalPhrases(prose, labelOf(filePath), projectPath));
   }
 
   const beforeCount = allCandidates.length;
@@ -480,7 +578,7 @@ export async function extractConstraints(
       candidatesRemoved: existingRemoved + rejectedRemoved,
     },
     staleness,
-    coverage: { planned: scanFiles.length, read, unread },
+    coverage: { planned: scanFiles.length + configSources.length, read, unread },
     unreadConstraints: unreadConstraintSection(projectPath),
     evidence,
     retirement,
