@@ -1415,7 +1415,7 @@ saying the clean arm cannot read `QUIET` (it did once in three). Eighteen draws 
 
 ## The twentieth readings, 2026-12-29: `planted-cruft`, the first reading of the prompt-audit lens, and SC-2803 stays open (#5302)
 
-The first reading of `planted-cruft`, which the subjects table listed since #3493 with no reading behind it.
+The first reading of `planted-cruft`, which the subjects table listed with no reading behind it.
 SC-2803's text names its proof: "a planted-cruft subject it flags and a clean control it does not". One draw per
 arm, round 1 of its own draft pull request (#5326 planted, #5327 clean; closed, branches deleted), nothing
 carried, on one base cut from `origin/main` at `f3881a262` by `prune-base` (`e2e110b71`), the candidates read
