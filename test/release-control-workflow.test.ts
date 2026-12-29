@@ -152,6 +152,9 @@ export function shapeProblems(yml: string): string[] {
   }
   // The token must not reach .git/config: later steps (score runs the candidate's code) read the workspace.
   if (/remote set-url|git config[^\n]*(url\.|token)|x-access-token:\$\{?GH_TOKEN[^\n]*@github/.test(cutRun)) problems.push("the cut step writes the token into the remote URL or git config");
+  // The candidate's own run.ts commands run in this step: none may inherit the token through the environment.
+  if ("GH_TOKEN" in (steps[cut].env ?? {}) || "GITHUB_TOKEN" in (steps[cut].env ?? {})) problems.push("the cut step exports the token to every command in it");
+  if (!/unset PR_TOKEN/.test(cutRun)) problems.push("the cut step leaves the token in the environment of the candidate's own commands");
   if (!/-c "http\.[^\n]*extraheader=/.test(cutRun)) problems.push("the cut step does not authenticate a push by a per-command header");
   if (/git [^\n]*\bpush\b/.test(cutRun.replace(/^\s*push\(\) \{[^\n]*\}$/m, ""))) problems.push("the cut step pushes without the per-command header");
   if (/--add-label|gh pr merge|--auto/.test(cutRun)) problems.push("the cut step labels or merges a measurement pull request");
@@ -246,6 +249,16 @@ describe("release-control.yml (#5325)", () => {
         "the token goes into the remote URL",
         (s) => s.replace('AUTH="$(printf', 'git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/x.git"\n          AUTH="$(printf'),
         /remote URL or git config/,
+      ],
+      [
+        "the cut step exports the token as GH_TOKEN",
+        (s) => s.replace("          PR_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}\n        run: |\n          set -euo pipefail\n          git config", "          GH_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}\n        run: |\n          set -euo pipefail\n          git config"),
+        /exports the token to every command/,
+      ],
+      [
+        "the cut step keeps the token in the environment",
+        (s) => s.replace('; unset PR_TOKEN', ""),
+        /leaves the token in the environment/,
       ],
       [
         "a push goes out without the header",

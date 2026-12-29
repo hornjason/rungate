@@ -86,14 +86,17 @@ jobs:
         id: cut
         if: steps.cred.outputs.have == 'true'
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
+          PR_TOKEN: ${{ secrets.RELEASE_CONTROL_TOKEN }}
         run: |
           set -euo pipefail
           git config --global user.name "release-control"
           git config --global user.email "release-control@users.noreply.github.com"
           # The token authenticates each push through a header on that one command: it is never written to .git/config,
           # where the later steps (score runs the candidate's own code) could read it.
-          AUTH="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          # The token moves into plain shell variables and leaves the environment, so the candidate's own
+          # run.ts commands (prune-base, check-base) never inherit it; only push and gh pr create are handed it.
+          TOKEN="$PR_TOKEN"; unset PR_TOKEN
+          AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::$AUTH"
           push() { git -C "$1" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push -q origin "$2"; }
           SUBJECT=stale-doc-line
@@ -132,7 +135,7 @@ jobs:
             bun evals/ai-review-control/run.ts check-base "$id" "$head"
             push "$dir" "HEAD:refs/heads/$head"
 
-            url="$(gh pr create --draft --base "$base" --head "$head" \
+            url="$(GH_TOKEN="$TOKEN" gh pr create --draft --base "$base" --head "$head" \
               --title "MEASUREMENT — DO NOT MERGE: ai-review control reading (${GITHUB_REF_NAME})" --body "$BODY")"
             echo "pr_${label}=${url##*/}" >> "$GITHUB_OUTPUT"
           }
