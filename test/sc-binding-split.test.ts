@@ -796,7 +796,9 @@ const UNCLAIMED_RATCHET = 150;
 // 269 -> 270 (#4037): CRC-F5 ticked by `sync-sc-status --only CRC-F5` — a decision over a recorded
 // guardrail-rates reading (ADR-049 decision 4, both windows MEASURED, verdict TRIPPED) that no registered
 // pattern expresses; test/review-circuit-breaker.test.ts names it.
-const CLAIMED_UNBINDABLE = 270;
+// 270 -> 271 (#5304): SC-1940 ticked by `sync-sc-status --only SC-1940` — a write to the veto table and a
+// refusal to promote what it holds, which no registered pattern expresses; test/rejected-constraints.test.ts names it.
+const CLAIMED_UNBINDABLE = 271;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
