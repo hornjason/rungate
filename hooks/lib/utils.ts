@@ -2986,6 +2986,29 @@ function resolveScriptVars(command: string): string {
     // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.
     if (next !== out && (next.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length === 1) out = next;
   }
+  return resolveHeadVars(out);
+}
+
+/**
+ * #5313: a command head spelled `$C` or `"$C"`, where `C` was given one literal path earlier in the line (`C="/opt/app/bin/tool"; "$C" --size 3`),
+ * is that path. The path may hold spaces when it is quoted. A program that runs text it is handed, a wrapper, an interpreter or gh is left as
+ * typed, as is a name assigned twice or spelled any other way, so only a head that names an ordinary program is rewritten into the line.
+ */
+function resolveHeadVars(command: string): string {
+  let out = command;
+  for (const m of command.matchAll(/(?:^|[;&\n])[ \t]*([A-Za-z_][A-Za-z0-9_]*)=(?:"([~\/\w.@%+:,= -]+)"|([~\/\w.@%+:,=-]+))[ \t]*(?=$|[;&\n])/g)) {
+    const [, name, quotedPath, barePath] = m;
+    const path = quotedPath ?? barePath;
+    if (EFFECTIVE_VARS.test(name) || (quotedPath !== undefined && path.startsWith("~"))) continue;
+    const base = path.split("/").pop() ?? "";
+    if (base === "" || base === "gh" || TEXT_RUNNERS.has(base) || WRAPPERS.has(base) || path.trim() !== path) continue;
+    const start = out.indexOf(m[0]);
+    if (start < 0) continue;
+    const at = start + m[0].length;
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${/\s/.test(path) ? `"${path}"` : path}` : whole);
+    if (next !== out && (next.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length === 1) out = next;
+  }
   return out;
 }
 
