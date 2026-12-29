@@ -109,13 +109,16 @@ export function shapeProblems(yml: string): string[] {
 
   // 6. the scoring step: capture, score and release-control, the reviewer named, the exit kept
   const scoreRun: string = steps[score].run;
-  for (const needle of ["run.ts capture", "run.ts score stale-doc-line/planted", "run.ts score stale-doc-line/clean", "run.ts release-control", '--reviewer "rungate@']) {
+  for (const needle of ["ctl capture", "ctl score stale-doc-line/planted", "ctl score stale-doc-line/clean", "ctl release-control", '--reviewer "rungate@']) {
     if (!scoreRun.includes(needle)) problems.push(`the scoring step lacks: ${needle}`);
   }
+  // The verdict is main's scorer, not the candidate's own: nothing in this step runs run.ts from the checkout.
+  if (/^\s*(line="\$\()?bun [^\n]*run\.ts /m.test(scoreRun)) problems.push("the scoring step runs the candidate's own scorer");
+  if (!/ctl\(\) \{ \(cd "\$TOOLS" && bun /.test(scoreRun)) problems.push("the scoring step does not run from the origin/main worktree");
   if (!/exit "\$rc"/.test(scoreRun)) problems.push("the scoring step does not exit with release-control's code");
   if (!/GITHUB_OUTPUT/.test(scoreRun)) problems.push("the scoring step does not hand its line on");
   // a bare line="$(...)" under the default bash -e aborts before the reading is kept
-  if (/^\s*line="\$\(bun [^\n]*\)"\s*$/m.test(scoreRun)) problems.push("the scoring step assigns release-control output with a bare substitution (bash -e aborts it)");
+  if (/^\s*line="\$\((?:bun|ctl) [^\n]*\)"\s*$/m.test(scoreRun)) problems.push("the scoring step assigns release-control output with a bare substitution (bash -e aborts it)");
 
   // 7. the publish step: always() but never for a skipped or cancelled score; conclusion from the score alone
   const pub = steps[publish];
@@ -273,6 +276,11 @@ describe("release-control.yml (#5325)", () => {
         "the tooling worktree is cut from the candidate, not main",
         (s) => s.replace('"$TOOLS" origin/main', '"$TOOLS" "$CANDIDATE_SHA"'),
         /no worktree of origin\/main/,
+      ],
+      [
+        "the verdict is computed by the candidate's own scorer",
+        (s) => s.replace('line="$(ctl release-control', 'line="$(bun evals/ai-review-control/run.ts release-control'),
+        /candidate's own scorer/,
       ],
       [
         "a push goes out without the header",

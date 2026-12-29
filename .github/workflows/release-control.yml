@@ -187,12 +187,15 @@ jobs:
         if: steps.cred.outputs.have == 'true'
         run: |
           set -uo pipefail
+          # The verdict is computed by main's scorer, not the candidate's own (a worktree of origin/main the cut step made).
+          TOOLS="$RUNNER_TEMP/tools"
+          ctl() { (cd "$TOOLS" && bun evals/ai-review-control/run.ts "$@"); }
           # A capture that refuses leaves no payload, and release-control reads an absent payload as no reading: a failure, never a success.
-          bun evals/ai-review-control/run.ts capture "$RUNNER_TEMP/ledger-a.json" --round 1 --draw 1 --out "$RUNNER_TEMP/planted.json" || true
-          bun evals/ai-review-control/run.ts capture "$RUNNER_TEMP/ledger-b.json" --round 1 --draw 1 --out "$RUNNER_TEMP/clean.json" || true
-          bun evals/ai-review-control/run.ts score stale-doc-line/planted "$RUNNER_TEMP/planted.json" --reviewer "rungate@${GITHUB_REF_NAME#v}" || true
-          bun evals/ai-review-control/run.ts score stale-doc-line/clean "$RUNNER_TEMP/clean.json" --reviewer "rungate@${GITHUB_REF_NAME#v}" || true
-          line="$(bun evals/ai-review-control/run.ts release-control "$RUNNER_TEMP/planted.json" "$RUNNER_TEMP/clean.json" --reviewer "rungate@${GITHUB_REF_NAME#v}")" && rc=0 || rc=$?
+          ctl capture "$RUNNER_TEMP/ledger-a.json" --round 1 --draw 1 --out "$RUNNER_TEMP/planted.json" || true
+          ctl capture "$RUNNER_TEMP/ledger-b.json" --round 1 --draw 1 --out "$RUNNER_TEMP/clean.json" || true
+          ctl score stale-doc-line/planted "$RUNNER_TEMP/planted.json" --reviewer "rungate@${GITHUB_REF_NAME#v}" || true
+          ctl score stale-doc-line/clean "$RUNNER_TEMP/clean.json" --reviewer "rungate@${GITHUB_REF_NAME#v}" || true
+          line="$(ctl release-control "$RUNNER_TEMP/planted.json" "$RUNNER_TEMP/clean.json" --reviewer "rungate@${GITHUB_REF_NAME#v}")" && rc=0 || rc=$?
           echo "$line"
           echo "line=$line" >> "$GITHUB_OUTPUT"
           [ -n "$line" ] || rc=1
