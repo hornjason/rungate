@@ -5,7 +5,8 @@
       "paths": [
         "scripts/create-spec.ts",
         "test/readme-quick-start.test.ts",
-        "test/phase-1.test.ts"
+        "test/phase-1.test.ts",
+        "test/create-sc.test.ts"
       ],
       "issue": 5368
     }
