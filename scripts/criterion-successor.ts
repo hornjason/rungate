@@ -51,7 +51,7 @@ import { join, resolve } from "path";
 
 import { boardProjectFor, liveBoardMembership, putOnBoard, reportMembership, type BoardMembershipApi } from "../lib/board-membership";
 import { answerableIds, criterionAnswer, specCriteriaIn, specPathSweep } from "../lib/board-mirror";
-import { confirmOnDefaultBranch, decideCloses, outOfFormCarriers, planSuccessors, sweepSuccessors, unfiledReasons, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
+import { confirmOnDefaultBranch, decideCloses, outOfFormCarriers, planSuccessors, sweepSuccessors, unfiledReasons, type ClosingPr, type SuccessorMilestone, type SuccessorPlan } from "../lib/criterion-successor";
 import { parseOwnerRepo, resolveGitHubToken } from "../lib/github";
 import { readLiveIssues } from "../lib/live-issues";
 import { placementCoverage } from "../lib/spec-placement";
@@ -89,6 +89,11 @@ export interface SuccessorGitHub {
   milestones: (repo: string) => Promise<SuccessorMilestone[]>;
   /** Every closed issue in the repository, pull requests excluded: one paginated read (#2546). */
   closedIssues: (repo: string) => Promise<ClosedRecord[]>;
+  /**
+   * The merged pull request that closed the issue and its changed files, or null when there is none or any read fails (#5341).
+   * Optional: a stand-in that omits it gets today's "Not named yet" cell.
+   */
+  closingPr?: (repo: string, n: number) => Promise<ClosingPr | null>;
   /** Files the issue and returns its number. */
   createIssue: (repo: string, issue: { title: string; body: string; milestone: number; labels?: readonly string[] }) => Promise<number>;
 }
@@ -141,6 +146,29 @@ export const LIVE_GITHUB: SuccessorGitHub = {
       .split("\n")
       .filter(l => l.trim() !== "")
       .map(l => JSON.parse(l) as ClosedRecord),
+  closingPr: async (repo, n) => {
+    try {
+      // The issue's own `closed` event carries the commit that closed it; a squash merge is that PR's merge commit.
+      const sha = gh(["api", "--paginate", `repos/${repo}/issues/${n}/timeline?per_page=100`, "--jq", '.[] | select(.event == "closed" and .commit_id != null) | .commit_id'])
+        .split("\n")
+        .map(l => l.trim())
+        .filter(l => l !== "")
+        .pop();
+      if (sha === undefined) return null;
+      const prs = gh(["api", `repos/${repo}/commits/${sha}/pulls`, "--jq", ".[] | select(.merged_at != null and .merge_commit_sha == \"" + sha + "\") | .number"])
+        .split("\n")
+        .map(l => l.trim())
+        .filter(l => l !== "");
+      if (prs.length !== 1) return null;
+      const pr = Number(prs[0]);
+      const files = gh(["api", "--paginate", `repos/${repo}/pulls/${pr}/files?per_page=100`, "--jq", ".[].filename"])
+        .split("\n")
+        .filter(l => l.trim() !== "");
+      return files.length === 0 ? null : { pr, files };
+    } catch {
+      return null;
+    }
+  },
   createIssue: async (repo, i) =>
     Number(
       gh([
@@ -246,6 +274,18 @@ export async function main(
     return owed.filter(o => !heldOutOfForm.has(o.id));
   };
 
+  // #5341: the merged pull request behind each closed issue a successor will cite, read once per issue.
+  // A read that fails leaves the issue out, so its successor says "Not named yet" as before.
+  const closingPrs = async (owed: readonly { id: string }[], lastNamer: ReadonlyMap<string, number>): Promise<Map<number, ClosingPr>> => {
+    const out = new Map<number, ClosingPr>();
+    if (api.closingPr === undefined) return out;
+    for (const n of new Set(owed.map(o => lastNamer.get(o.id)).filter((x): x is number => x !== undefined))) {
+      const c = await api.closingPr(repo, n);
+      if (c !== null) out.set(n, c);
+    }
+    return out;
+  };
+
   try {
     // One decision for both modes (#3351): the newest trusted close that names
     // a criterion is its latest word. "Not planned" leaves it, a completed
@@ -269,7 +309,7 @@ export async function main(
       // read, and not at all when nothing is owed (#2546). A read that fails
       // files nothing.
       const { lastNamer, deferred } = decide(owed.length === 0 ? [] : await api.closedIssues(repo), owed.map(o => o.id));
-      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred);
+      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred, undefined, await closingPrs(owed, lastNamer));
     } else {
       const closed = await api.issue(repo, Number(issueArg));
       if (closed.state !== "CLOSED") return refuse(`#${closed.number} is ${closed.state.toLowerCase()}, not closed`);
@@ -285,7 +325,7 @@ export async function main(
       const { lastNamer, deferred } = decide([...listed.filter(i => i.number !== closed.number), self], names);
       // Only what the event's issue names is in play; the rest is the sweep's.
       const owed = (await owedNow(closed.number)).filter(o => names.includes(o.id));
-      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred, closed.number);
+      plan = sweepSuccessors(owed, lastNamer, specText, await api.milestones(repo), deferred, closed.number, await closingPrs(owed, lastNamer));
     }
     if ("why" in plan) return refuse(plan.why);
 
