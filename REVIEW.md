@@ -148,7 +148,9 @@ failure scenario that names a concrete consumer input. Rewording that removes
 none of the four is not a finding, and neither is a count a test pins to the
 thing it counts, so that adding one without the other fails the suite. A count
 computed when a file is generated is not that: the file is committed, and the
-count outlives the render. Say what makes a count stale or do not raise it.
+count outlives the render, and a committed instruction surface that states one
+is a `high` finding, not `medium`: every consumer session reads a number that
+the next added row makes false. Say what makes a count stale or do not raise it.
 
 ## Do not flag
 

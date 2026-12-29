@@ -91,6 +91,16 @@ describe("#2604: the lens is installed in the file the reviewer is told to read 
     expect(section).toMatch(/ordinary findings/);
   });
 
+  test("a count computed at render in a committed instruction surface is rated `high`, the severity that blocks (#5332)", () => {
+    // #5302's first reading drew the plant twice at `medium` and blocked on neither (MISSED).
+    const flat = section.replace(/\s+/g, " ");
+    // One sentence holds the count, its commitment and its severity, so a `high` elsewhere cannot stand in for it.
+    const sentence = flat.split(/(?<=\.) /).filter(s => /count outlives the render/.test(s));
+    expect(sentence).toHaveLength(1);
+    expect(sentence[0]).toMatch(/committed instruction surface/);
+    expect(sentence[0]).toMatch(/`high` finding, not `medium`/);
+  });
+
   test("the prompt sends the reviewer to REVIEW.md first and to apply it, which is how the section is reached", () => {
     const prompt = buildReviewPrompt().replace(/\s+/g, " ");
     expect(prompt).toContain(`\`${AI_REVIEW_CONVENTIONS_FILE}\``);
