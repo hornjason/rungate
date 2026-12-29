@@ -10,7 +10,8 @@
         "test/commands-routed.test.ts",
         "test/scaffold-feature-map.test.ts",
         ".claude/rungate/config.json",
-        "test/instruction-surface-budget.test.ts"
+        "test/instruction-surface-budget.test.ts",
+        "test/rule-lifecycle-spec.test.ts"
       ],
       "issue": 5316
     }
