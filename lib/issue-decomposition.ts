@@ -374,6 +374,16 @@ export function parseDecompositionPlan(content: string): DecompositionReading {
       reject(`names ${files.length} files and the limit is ${MAX_FILES} — AGENTS.md rule 3`);
       continue;
     }
+    // #5343: a row whose every file is a spec reaches a worker with nothing it
+    // edits by hand named. The criterion's own spec row is written by
+    // sync-sc-status, so a spec-only cell names no work.
+    if (files.every(f => f.replace(/^\.\//, "").startsWith("specs/"))) {
+      reject(
+        "names only spec files; name the code and test files the work changes " +
+          "(the spec row is written by sync-sc-status)",
+      );
+      continue;
+    }
     // THIRD normalisation site, and it was doing none. The fix for "two
     // normalisations that agree on most inputs" collapsed the outcome and
     // the cell entries onto `plain()` and left this one doing a bare trim,

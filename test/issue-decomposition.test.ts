@@ -1306,6 +1306,9 @@ const PREDICTED_RED = [
   "REFUSED: an outcome containing a comma — nothing could ever reference it",
   "REFUSED: names no file — AGENTS.md rule 2 says it is not ready",
   "REFUSED: names more than 9 files — AGENTS.md rule 3",
+  // #5343: the spec-only refusal, one site and two cases.
+  "REFUSED: names only spec files — the worker would find the code files one at a time",
+  "REFUSED: names several spec files and nothing else",
   "REFUSED: too few cells to be a row at all",
   "REFUSED: TOO MANY cells — an unescaped `|` leaked into a cell",
   "SIX values and no trailing pipe is REFUSED, not quietly trimmed to five",
