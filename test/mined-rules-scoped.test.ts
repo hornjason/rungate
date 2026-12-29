@@ -28,7 +28,8 @@ const ROOT = join(import.meta.dir, "..");
  * every segment is only stars.
  */
 function matchesEverything(glob: string): boolean {
-  const bare = glob.replace(/\s+#.*$/, "").replace(/^["']|["']$/g, "").trim();
+  const hash = glob.search(/[ \t]#/);
+  const bare = (hash < 0 ? glob : glob.slice(0, hash)).trim().replace(/^["']|["']$/g, "");
   return expandBraces(bare).some(g => {
     const segs = g.replace(/^\.?\//, "").split("/").filter(Boolean);
     return segs.length > 0 && segs.every(s => /^\*+$/.test(s));
