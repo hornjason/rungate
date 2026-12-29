@@ -2433,12 +2433,12 @@ function writtenFileRunsNowhere(raw: string, flat: string, from: number, end: nu
   if (/>/.test(others) || /</.test(others)) return false;
   const files = targets.filter(t => !/^\/dev\/(?:null|stdout|stderr|fd\/\d+)$/.test(t));
   const base = (t: string) => t.split("/").pop()!;
-  if (files.some(t => base(t) === "" || base(t).startsWith(".") || /\.(?:sh|bash|zsh|ksh|dash|command)$/.test(t) || /(?:^|\/)(?:\.git|hooks|bin|sbin|etc|cron[^/]*)\//.test(t))) return false;
+  if (files.some(t => base(t) === "" || base(t).startsWith(".") || /\.(?:sh|bash|zsh|ksh|dash|command)$/i.test(t) || /(?:^|\/)(?:\.git|hooks|bin|sbin|etc|cron[^/]*)\//.test(t))) return false;
   // A pipeline that names the file may only read it: every command of it is a reader, never a runner or an unknown program.
   const parts = others.split(/&&|\|\||[;&\n]/);
   const heads = parts.map(ch => ch.split("|").map(c => c.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
   const readers = /^(?:cat|tail|head|wc|grep|cut|uniq|ls|stat|rm|diff|cmp|file|test|tr|jq|echo|printf)$/;
-  return files.every(t => parts.every((chunk, i) => !chunk.includes(base(t)) || heads[i].every(h => readers.test(h))));
+  return files.every(t => parts.every((chunk, i) => !chunk.toLowerCase().includes(base(t).toLowerCase()) || heads[i].every(h => readers.test(h))));
 }
 
 
@@ -3737,7 +3737,7 @@ function withoutQuietShellBodies(command: string): string {
       const bodyPlain = !/[>`<]|\$\(/.test(body) && body.split(/[;&|\n]+/).every(seg => segmentIsPlain(seg, true));
       const flat = outer.replace(/["'\\]/g, "");
       const scrubbed = !bodyPlain || !outerOnlyPlain(outer) ? body : body.replace(/(^|[;&|\n]\s*)(?:bash|sh) (?:-[eux]+ )*([\w.\/-]+\.sh)((?: (?:[\w.\/:=#,+-]+|"[^"$`\\]*"))*)(?=\s*(?:[;&|\n]|$))/g,
-        (w: string, pre: string, script: string) => flat.includes(script.split("/").pop() ?? script) ? w : `${pre}true`);
+        (w: string, pre: string, script: string) => flat.toLowerCase().includes((script.split("/").pop() ?? script).toLowerCase()) ? w : `${pre}true`);
       if (!shellBodyCloseless(scrubbed)) return whole;
       if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
       // A body that prints, when the line redirects or substitutes its stdout: what it prints may be run by the rest of the line.
