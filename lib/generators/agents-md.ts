@@ -565,6 +565,11 @@ ${createRows.join("\n")}
   // so AGENTS.md's Commands section carries `commandNamesLine()` and
   // `test/commands-routed.test.ts` reads the launch surface for every name.
   const cliPrefix = isHarnessItself(scan.root) ? "bun bin/rungate.ts" : "bunx rungate";
+  // #5331: a consumer that chose short AGENTS.md sections leaves the names out of
+  // AGENTS.md, so this path-scoped rule (no launch cost) carries them and says so.
+  const namesNote = configuredAgentsMdSections(scan.root) === "short"
+    ? `this project's AGENTS.md is short, so the names are here: ${commandNamesLine()}`
+    : "AGENTS.md names every command.";
   rules.push({
     filename: "commands-routing.md",
     content: `---
@@ -576,7 +581,7 @@ ${COMMANDS_RULE_PATHS.map(p => `  - "${p}"`).join("\n")}
 ## Command Routing
 
 Run a command as \`${cliPrefix} <command>\`. \`${cliPrefix} --help\` prints
-each command's summary and arguments; AGENTS.md names every command.
+each command's summary and arguments; ${namesNote}
 `,
   });
 

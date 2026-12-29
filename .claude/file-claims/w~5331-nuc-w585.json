@@ -6,8 +6,7 @@
         "lib/generators/agents-md.ts",
         "lib/scaffold/process-rules.ts",
         "lib/config-loader.ts",
-        "test/generators.test.ts",
-        "test/process-rules.test.ts"
+        "test/scaffold-launch-budget.test.ts"
       ],
       "issue": 5331
     }

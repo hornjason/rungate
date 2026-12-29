@@ -17,6 +17,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 import { generateAgentsMd, generateScopedRules } from "../lib/generators/agents-md";
 import { mockProjectScan } from "../lib/generators/types";
+import { commandNamesLine } from "../lib/cli-commands";
 import { alignmentProcessRule, ALIGNMENT_PROCESS_RULE_FILE } from "../lib/scaffold/process-rules";
 import { PROCESS_STEPS } from "../lib/scaffold/process-rules";
 
@@ -75,7 +76,7 @@ describe("#5331: short AGENTS.md sections", () => {
   });
 
   test("an unknown value is refused, never read as full", () => {
-    expect(() => agents(consumer({ agentsMdSections: "tiny" }))).toThrow();
+    expect(() => agents(consumer({ agentsMdSections: "tiny" }))).toThrow(/agentsMdSections/);
   });
 
   test("the generator is a fixed point: a second render is the same bytes", () => {
@@ -97,11 +98,37 @@ describe("#5331: a consumer's `paths:` on alignment-process.md", () => {
   });
 
   test("a path that is not a non-empty string is refused", () => {
-    expect(() => processRule(consumer({ alignmentProcessPaths: [""] }))).toThrow();
+    expect(() => processRule(consumer({ alignmentProcessPaths: [""] }))).toThrow(/alignmentProcessPaths/);
   });
 
   test("alignmentProcessRule renders several paths in order", () => {
     const rule = alignmentProcessRule({ scoped: false, paths: ["docs/adr/**", "specs/**"] });
     expect(rule).toContain('paths:\n  - "docs/adr/**"\n  - "specs/**"\n---');
+  });
+});
+
+describe("#5331: the command names stay findable under short sections", () => {
+  const routing = (root: string) =>
+    generateScopedRules(mockProjectScan({ root, name: "consumer" })).find(r => r.filename === "commands-routing.md")!
+      .content;
+
+  test("chosen: AGENTS.md drops the names line and the path-scoped routing rule carries it, saying so", () => {
+    const root = consumer(CHOSEN);
+    expect(agents(root)).not.toContain(commandNamesLine());
+    expect(routing(root)).toContain(commandNamesLine());
+    expect(routing(root)).not.toContain("AGENTS.md names every command");
+  });
+
+  test("unchosen: AGENTS.md names every command and the rule says so", () => {
+    const root = consumer();
+    expect(agents(root)).toContain(commandNamesLine());
+    expect(routing(root)).toContain("AGENTS.md names every command");
+    expect(routing(root)).not.toContain(commandNamesLine());
+  });
+
+  test("chosen: the short Install section still carries the install and scaffold commands", () => {
+    const md = agents(consumer(CHOSEN));
+    expect(md).toContain("`bun add -d rungate`");
+    expect(md).toContain("`bunx rungate scaffold .`");
   });
 });
