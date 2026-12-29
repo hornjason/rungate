@@ -1,6 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync, readFileSync, writeFileSync, readdirSync } from "fs";
-import { join, relative } from "path";
+import { basename, join, relative } from "path";
 import { SIGNAL_PHRASE_PATTERNS } from "../lib/signal-phrases";
 import { planDocScan, type DocScanPlan } from "../lib/doc-scan-targets";
 import { lastCommitDates } from "../lib/git-dates";
@@ -172,6 +172,53 @@ function extractSignalPhrases(content: string, filePath: string, projectPath: st
   }
 
   return candidates;
+}
+
+/**
+ * The prose a build or CI file states, with every other line blanked (SC-1943).
+ *
+ * Blanked, not removed, so a phrase found in the view keeps the line number it
+ * has in the file and `Makefile:12` points at line 12.
+ *
+ * - Makefile and workflow YAML: comment lines only (`# MUST run before
+ *   release`). A recipe line or a `run:` step is a command, not a stated
+ *   constraint, and reading it would flood the backlog HYGIENE-6 counts. So
+ *   SC-1943's "Makefile targets" is read as the comments on them.
+ * - `package.json`: the string values under `scripts`, plus npm-convention
+ *   `"//"` comment keys. Throws on malformed JSON; the caller records that as
+ *   unread rather than reading it as empty.
+ */
+export function configProseView(filePath: string, content: string): string {
+  const lines = content.split("\n");
+  if (basename(filePath) !== "package.json") {
+    return lines
+      .map((l) => {
+        const m = l.match(/^\s*#+\s?(.*)$/);
+        return m ? m[1]! : "";
+      })
+      .join("\n");
+  }
+  const pkg = JSON.parse(content) as { scripts?: Record<string, unknown> };
+  const scripts = pkg && typeof pkg === "object" && pkg.scripts && typeof pkg.scripts === "object"
+    ? pkg.scripts
+    : {};
+  return lines
+    .map((l) => {
+      const m = l.match(/^\s*"((?:[^"\\]|\\.)*)"\s*:\s*("(?:[^"\\]|\\.)*")\s*,?\s*$/);
+      if (!m) return "";
+      let key: string;
+      let value: string;
+      try {
+        key = JSON.parse(`"${m[1]}"`) as string;
+        value = JSON.parse(m[2]!) as string;
+      } catch {
+        return "";
+      }
+      const isComment = key.startsWith("//");
+      const isScript = Object.prototype.hasOwnProperty.call(scripts, key) && scripts[key] === value;
+      return isComment || isScript ? value : "";
+    })
+    .join("\n");
 }
 
 /**
@@ -397,6 +444,21 @@ export async function extractConstraints(
     read++;
     allCandidates.push(...extractSignalPhrases(content, filePath, projectPath));
   }
+  // SC-1943: the build and CI files, read as prose. Counted in `planned`,
+  // `read` and `unread` like any document, so one that cannot be read — or a
+  // malformed package.json — is named, not dropped.
+  for (const filePath of scan.configSources) {
+    let prose: string;
+    try {
+      prose = configProseView(filePath, readFileSync(filePath, "utf-8"));
+    } catch (err) {
+      const e = err as NodeJS.ErrnoException;
+      unread.push({ file: relative(projectPath, filePath), reason: e.code ?? e.name });
+      continue;
+    }
+    read++;
+    allCandidates.push(...extractSignalPhrases(prose, filePath, projectPath));
+  }
 
   const beforeCount = allCandidates.length;
   let existingRemoved = 0;
@@ -480,7 +542,7 @@ export async function extractConstraints(
       candidatesRemoved: existingRemoved + rejectedRemoved,
     },
     staleness,
-    coverage: { planned: scanFiles.length, read, unread },
+    coverage: { planned: scanFiles.length + scan.configSources.length, read, unread },
     unreadConstraints: unreadConstraintSection(projectPath),
     evidence,
     retirement,

@@ -117,6 +117,14 @@ export interface DocScanPlan {
   /** Absolute paths, root-level flat plus each root walked. */
   files: string[];
   /**
+   * Build and CI files read for constraints beside the markdown (SC-1943):
+   * the root Makefile, `package.json` and `.github/workflows/*.{yml,yaml}`.
+   *
+   * A field of its own, not more `files`: `files` feeds `computeStaleness`,
+   * which asks git how old a *guide* is, and a workflow is not one.
+   */
+  configSources: string[];
+  /**
    * Paths refused because they resolve outside the project (BUG-440-A).
    *
    * Reported rather than dropped, for the same reason `unmeasured` is: a
@@ -439,12 +447,72 @@ export function planDocScan(projectPath: string): DocScanPlan {
     reason += ` — bounded at ${MAX_SCAN_FILES} files, ${st.truncatedFiles} not read`;
   }
 
+  const config = planConfigSources(projectPath);
+  st.refused.push(...config.refused);
+
   st.files.sort();
   st.refused.sort();
   return {
     source, reason, roots, unmeasured,
-    files: st.files, refused: st.refused, walked: st.walked,
+    files: st.files, configSources: config.files,
+    refused: st.refused, walked: st.walked,
   };
+}
+
+/** Root build-file names, in the spellings `make` itself looks for. */
+const MAKEFILE_NAMES: readonly string[] = ["Makefile", "makefile", "GNUmakefile"];
+
+/**
+ * The build and CI files that state constraints outside markdown (SC-1943).
+ *
+ * Read-only: it lists a root Makefile, the root `package.json` and
+ * `.github/workflows/*.yml|yaml`, and never changes one. Same containment as
+ * the markdown walk — a symlink that resolves outside the project is
+ * `refused`, reported and not followed, because `extract-constraints` turns
+ * what it reads into candidate rules written to AGENTS.md. A project with no
+ * Makefile is ordinary and reports nothing: absence is not UNMEASURED here,
+ * since no routing table promised one.
+ *
+ * Keyed on the RESOLVED path, so `Makefile` and `makefile` on a
+ * case-insensitive filesystem are one file read once, not two sources
+ * agreeing with each other.
+ */
+export function planConfigSources(projectPath: string): { files: string[]; refused: string[] } {
+  let rootReal: string;
+  try {
+    rootReal = realpathSync(resolve(projectPath));
+  } catch {
+    throw new Error(`cannot scan build files: ${projectPath} does not resolve to a directory`);
+  }
+  const files: string[] = [];
+  const refused: string[] = [];
+  const seen = new Set<string>();
+
+  const consider = (path: string): void => {
+    let isFile: boolean;
+    try { isFile = statSync(path).isFile(); } catch { return; }
+    if (!isFile) return;
+    const real = containedReal(rootReal, path);
+    if (real === null) { refused.push(path); return; }
+    if (seen.has(real)) return;
+    seen.add(real);
+    if (files.length >= MAX_SCAN_FILES) return;
+    files.push(anchored(projectPath, rootReal, real));
+  };
+
+  for (const name of MAKEFILE_NAMES) consider(join(projectPath, name));
+  consider(join(projectPath, "package.json"));
+
+  const workflows = join(projectPath, ".github", "workflows");
+  let entries: string[] = [];
+  try { entries = readdirSync(workflows); } catch { /* no workflows directory: ordinary */ }
+  for (const entry of entries.sort()) {
+    if (!/\.ya?ml$/i.test(entry)) continue;
+    consider(join(workflows, entry));
+  }
+  files.sort();
+  refused.sort();
+  return { files, refused };
 }
 
 /** Relative paths, for a report that a human reads. */
