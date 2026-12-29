@@ -5,7 +5,6 @@ import { SIGNAL_PHRASE_PATTERNS } from "../lib/signal-phrases";
 import { planDocScan, type DocScanPlan } from "../lib/doc-scan-targets";
 import { lastCommitDates } from "../lib/git-dates";
 import { contentHash } from "../lib/content-hash";
-import { parseRejectedHashes } from "../lib/rejected-constraints";
 import {
   mineFixCommits,
   type EvidenceCandidate,
@@ -281,7 +280,13 @@ export function unreadConstraintSection(projectPath: string): string | null {
 function loadRejectedHashes(projectPath: string): Set<string> {
   const rejectedPath = join(projectPath, "reference", "rejected-constraints.md");
   if (!existsSync(rejectedPath)) return new Set();
-  return parseRejectedHashes(readFileSync(rejectedPath, "utf-8"));
+  const content = readFileSync(rejectedPath, "utf-8");
+  const hashes = new Set<string>();
+  for (const line of content.split("\n")) {
+    const m = line.match(/^\|\s*([a-f0-9]+)\s*\|/);
+    if (m) hashes.add(m[1]);
+  }
+  return hashes;
 }
 
 /**
