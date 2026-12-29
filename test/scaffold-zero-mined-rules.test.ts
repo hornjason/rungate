@@ -111,6 +111,14 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
     expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
   });
 
+  test("SC-1945: a Hard Constraints heading the section reader cannot locate is unread, never zero", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo rules here.\n",
+      "AGENTS.md": "# P\n\n## Hard Constraints\n- Use tabs.\n- Prefer small modules.\n",
+    });
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
   test("SC-1945: a planned doc that could not be read is UNMEASURED and never also ZERO", async () => {
     const dir = fixture({ "docs/guide.md": "# Guide\n\nNo rules here.\n" });
     try {

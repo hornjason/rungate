@@ -7231,7 +7231,18 @@ async function noMinedRules(
   candidateCount: number,
 ): Promise<boolean> {
   if (candidateCount > 0 || result.coverage.unread.length > 0 || result.unreadConstraints) return false;
-  const { loadExistingConstraints } = await import("../../scripts/extract-constraints");
+  const { loadExistingConstraints, hardConstraintsSection } = await import("../../scripts/extract-constraints");
+  // `hardConstraintsSection` returns null both for "no such section" and for a
+  // heading its pattern cannot locate (no blank line after it). The second is
+  // an unread section, never an empty one.
+  const agentsPath = join(projectPath, "AGENTS.md");
+  if (
+    hardConstraintsSection(projectPath) === null &&
+    existsSync(agentsPath) &&
+    /^## Hard Constraints/m.test(readFileSync(agentsPath, "utf-8"))
+  ) {
+    return false;
+  }
   return loadExistingConstraints(projectPath).length === 0;
 }
 
