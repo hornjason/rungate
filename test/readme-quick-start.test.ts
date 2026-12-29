@@ -137,7 +137,7 @@ describe("README's Quick start runs as written (#5272)", () => {
     expect(out).not.toContain("update it before scaffolding");
   });
 
-  // #5368 (covers SC-77): the spec create-spec writes is born the way the next
+  // #5368: the spec create-spec writes is born the way the next
   // scaffold would leave it, so a first re-scaffold writes no consumer-owned file.
   const BANK = ".claude/spec-deferral-ratchet.json";
   const createSpecLine = (root: string) =>
