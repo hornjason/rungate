@@ -220,10 +220,11 @@ does. See `.claude/rules/claiming-sc-coverage.md`.
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/baseline-rule-identifiers.test.ts "SC-1931: the scan finds a path only one project has, and lets a consumer's own path through"
-- [ ] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
+- [x] SC-1932: Every mined rule carries a `paths:` list scoped to the code it governs
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/mined-rules-scoped.test.ts "SC-1932: every mined rule carries a paths list scoped to the code it governs"
 
 ### Budget
 
