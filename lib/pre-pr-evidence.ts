@@ -54,6 +54,12 @@ export interface PrePrEvidenceInput {
    */
   readonly testCommand: string | null;
   /**
+   * The base branch's committed `dev.agentTestCmd` (#5320), or absent / `null` when it declares none or
+   * could not be read. A wrapper that runs `testCommand` without printing it is shown by its own command
+   * line, so the text before its first `<` is accepted beside `testCommand` in CRC-A1's fenced block.
+   */
+  readonly agentTestCommand?: string | null;
+  /**
    * How many files the pull request changes, as GitHub counts them, or `null`
    * when the payload did not say. GitHub sends at most 100 paths, so the
    * docs/adr/ exemption, a claim about every changed file, is granted only
@@ -254,10 +260,21 @@ function fencedContents(seen: readonly Reading[]): string[][] {
   return seen.flatMap(r => (r.kind === "code" ? [r.text.split("\n")] : []));
 }
 
-/** One block holding a line with the command and another non-empty line beside it. */
-function showsTestOutput(seen: readonly Reading[], command: string): boolean {
+/**
+ * The part of `dev.agentTestCmd` that is the command itself: the text before its first `<`, which opens
+ * a placeholder such as `<changed test files>` (#5320). Null when nothing is left, so a value that opens
+ * with a placeholder or is blank names no command, and a `prose:` value is a sentence, not one.
+ */
+export function agentCommandHead(agentTestCommand: string | null | undefined): string | null {
+  if (typeof agentTestCommand !== "string" || agentTestCommand.trim().startsWith("prose:")) return null;
+  const head = agentTestCommand.split("<")[0]!.trim();
+  return head === "" ? null : head;
+}
+
+/** One block holding a line with a command and another non-empty line beside it. */
+function showsTestOutput(seen: readonly Reading[], commands: readonly string[]): boolean {
   return fencedContents(seen).some(block => {
-    const at = block.findIndex(line => line.includes(command));
+    const at = block.findIndex(line => commands.some(command => line.includes(command)));
     return at !== -1 && block.some((line, i) => i !== at && line.trim() !== "");
   });
 }
@@ -332,11 +349,16 @@ const RULES: readonly PrePrEvidenceRule[] = [
   {
     criterion: "CRC-A1",
     refuses: () => false,
-    missing: pr =>
-      pr.testCommand === null || showsTestOutput(pr.lines, pr.testCommand)
-        ? null
-        : `no fenced block holds the test command \`${pr.testCommand}\` and its output. Paste the command ` +
-          `you ran and what it printed into one fenced block (ADR-033 decision 3).`,
+    missing: pr => {
+      if (pr.testCommand === null) return null;
+      const wrapper = agentCommandHead(pr.agentTestCommand);
+      if (showsTestOutput(pr.lines, wrapper === null ? [pr.testCommand] : [pr.testCommand, wrapper])) return null;
+      return (
+        `no fenced block holds the test command \`${pr.testCommand}\`` +
+        (wrapper === null ? "" : ` or the agent test command \`${wrapper}\``) +
+        ` and its output. Paste the command you ran and what it printed into one fenced block (ADR-033 decision 3).`
+      );
+    },
   },
   {
     criterion: "CRC-A2",

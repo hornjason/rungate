@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5320-nuc-w582",
+      "paths": [
+        "lib/pre-pr-evidence.ts",
+        "test/pre-pr-evidence.test.ts"
+      ],
+      "issue": 5320
+    }
+  ]
+}

@@ -91,6 +91,26 @@ describe("the test command and its output, in one fenced block", () => {
     expect(named({ testCommand: "npm test" })).toEqual([A1]);
   });
 
+  // #5320: a consumer whose `dev.agentTestCmd` wraps `testCmd` pastes the wrapper's line, and the wrapper's
+  // output never names `testCmd`. The wrapper's head (the text before its first `<`) counts beside it.
+  const WRAPPER = "scripts/check-unit-suite.sh <changed test files> --quiet";
+  test("a block holding the agentTestCmd wrapper's command and its output passes, as one holding testCommand does", () => {
+    const wrapped = fenced("$ scripts/check-unit-suite.sh test/a.test.ts test/b.test.ts", " 12 pass", " 0 fail");
+    expect(named({ body: wrapped, testCommand: "bun test --isolate" })).toEqual([A1]);
+    expect(named({ body: wrapped, testCommand: "bun test --isolate", agentTestCommand: WRAPPER })).toEqual([]);
+  });
+
+  test("a block holding neither testCommand nor the agentTestCmd wrapper still fails, and so does a wrapper with no output", () => {
+    const other = fenced("$ scripts/other.sh test/a.test.ts", " 12 pass");
+    expect(named({ body: other, testCommand: "bun test --isolate", agentTestCommand: WRAPPER })).toEqual([A1]);
+    const bare = fenced("$ scripts/check-unit-suite.sh test/a.test.ts");
+    expect(named({ body: bare, testCommand: "bun test --isolate", agentTestCommand: WRAPPER })).toEqual([A1]);
+    // A head that is empty or blank names nothing: every line would contain it.
+    const any = fenced("$ anything", " 12 pass");
+    expect(named({ body: any, testCommand: "bun test --isolate", agentTestCommand: "<changed test files>" })).toEqual([A1]);
+    expect(named({ body: any, testCommand: "bun test --isolate", agentTestCommand: "   " })).toEqual([A1]);
+  });
+
   test("the command in one block and output that does not name it in another is not one block that shows both", () => {
     // Bun's own first output line, `bun test v1.3.14`, names the command, so a
     // block of bun's raw output does count: it holds the command and more.

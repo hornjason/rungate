@@ -2294,6 +2294,20 @@ describe("#3193, #3129, ADR-053: a body missing its test output is annotated, on
     expect(npm.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
   });
 
+  test("#5320: the base config's dev.agentTestCmd wrapper line passes the test-output check beside dev.testCmd; without the key the same block is annotated", () => {
+    const wrapped = SHOWN.replace("bun test", "scripts/check-unit-suite.sh");
+    const head = checkout({});
+    const config = (dev: object) => JSON.stringify({ dev });
+    const withKey = treeWith(config({ testCmd: "bun test --isolate", agentTestCmd: "scripts/check-unit-suite.sh <changed test files>" }));
+    const ok = run(SCRIPT, pr(wrapped), THIS_REPO, ON, head, ["--base-tree", withKey]);
+    expect(ok.code, ok.err).toBe(0);
+    expect(ok.out).not.toContain(PRE_PR_EVIDENCE_PREFIX);
+    const without = treeWith(config({ testCmd: "bun test --isolate" }));
+    const bare = run(SCRIPT, pr(wrapped), THIS_REPO, ON, head, ["--base-tree", without]);
+    expect(warnings(bare.out), bare.out).toHaveLength(1);
+    expect(warnings(bare.out)[0]).toContain("CRC-A1");
+  });
+
   test("a session record and a pull request changing only docs/adr/ carry no warning and no refusal", () => {
     const record = run(SCRIPT, pr("State update.\n", [{ path: "project-state.json" }], []), THIS_REPO, ON);
     expect(record.code, record.err).toBe(0);
