@@ -505,7 +505,8 @@ function wrappedViaExpansion(words: ShellWord[]): ShellWord[][] {
   for (let i = 1; i < words.length; i++) {
     const w = words[i];
     // #5355: `timeout 60 bun <script>.ts …` runs the script, and every word after it is that script's argument, as it is without the wrapper (#5308): none is a command head.
-    if (!w.meta && baseOf(w) === "bun" && /\.(?:ts|js|mjs)$/.test(words[i + 1]?.text ?? "")) break;
+    // Only when `bun` is the command the wrapper runs (nothing but its options and its duration before it): `timeout 60 find . -exec bun x.ts {} \; -exec gh …` keeps reading what follows.
+    if (!w.meta && baseOf(w) === "bun" && /\.(?:ts|js|mjs)$/.test(words[i + 1]?.text ?? "") && words.slice(1, i).every(p => !p.meta && /^(?:-\S*|\d+(?:\.\d+)?[smhd]?)$/.test(p.text))) break;
     if ((!w.meta && baseOf(w) === "gh") || (couldSpellCommandName(w) && !w.text.includes("/"))) out.push(words.slice(i));
     // Past the first literal gh the words are its arguments (`xargs gh issue edit {} --add-label $L`), no command.
     if (!w.meta && baseOf(w) === "gh") break;
@@ -875,7 +876,8 @@ function withoutPipeClosers(commands: ShellWord[][]): ShellWord[][] {
       for (let p = w.parens; p > 0; p--) open.push(plain && i > headAt);
       for (let p = w.parens; p < 0; p++) { const argument = open.pop(); if (i === 0 && p === w.parens && argument) neutral = true; }
     });
-    return neutral && /^[^()\s]*\)$/.test(words[0].text) ? [{ ...words[0], text: words[0].text.replace(/\)$/, ""), meta: false }, ...words.slice(1)] : words;
+    // A bare `$name` after the closer stays read as a possible command head (#5297 pins `echo $(a | sort) $G $V 5`): only substitutions and literals follow a neutral closer.
+    return neutral && /^[^()\s]*\)$/.test(words[0].text) && !words.slice(1).some(w => !w.quoted && /^\$[\w{@*#?!$-]/.test(w.text)) ? [{ ...words[0], text: words[0].text.replace(/\)$/, ""), meta: false }, ...words.slice(1)] : words;
   });
 }
 
