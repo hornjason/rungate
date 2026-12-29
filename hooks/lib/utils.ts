@@ -3651,7 +3651,19 @@ function withoutQuietShellBodies(command: string): string {
     });
 }
 
+/**
+ * #5313: the process-group timeout wrapper the fleet's battery scripts spell as one `perl -e '…' <seconds>`. Its program is fixed
+ * text that forks, arms an alarm and execs its operands: it runs what it is handed as `timeout` does, and nothing else. Read as a
+ * shell, its `$SIG{$_}=sub{…}` looked like an expansion head and refused every line that ran a shell under it. The match is the whole
+ * program, statement by statement, so a program with one more statement (a `system`, a backtick) is no match and stays a runner.
+ */
+const LONG_TIMEOUT_WRAPPER = new RegExp(String.raw`\bperl -e '\$t=shift; defined\(\$p=fork\) or die; if\(!\$p\)\{setpgrp; exec @ARGV; exit 127\} setpgrp\(\$p,\$p\); \$SIG\{\$_\}=sub\{kill TERM=>-\$p;(?: sleep \d+; kill KILL=>-\$p;)? exit 142 if \$_\[0\] eq "ALRM"; \$SIG\{\$_\[0\]\}="DEFAULT"; kill \$_\[0\]=>\$\$\} for qw\([A-Z ]+\); alarm \$t; waitpid \$p,0(?:; exit\(\$\?&127 \? 128\+\(\$\?&127\) : \$\?>>8\))?' (\d+)(?=\s)`, "g");
+function withoutLongTimeoutWrapper(command: string): string {
+  return command.replace(LONG_TIMEOUT_WRAPPER, "timeout $1");
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
+  command = withoutLongTimeoutWrapper(command);
   command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
   command = resolveScriptVars(withoutSearches(command));
