@@ -7247,7 +7247,7 @@ async function noMinedRules(
   ) {
     return false;
   }
-  const { loadExistingConstraints, hardConstraintsSection } = await import("../../scripts/extract-constraints");
+  const { loadExistingConstraints, hardConstraintsSection, HARD_CONSTRAINTS_HEADING } = await import("../../scripts/extract-constraints");
   // `hardConstraintsSection` returns null both for "no such section" and for a
   // heading its pattern cannot locate (no blank line after it). The second is
   // an unread section, never an empty one.
@@ -7255,7 +7255,7 @@ async function noMinedRules(
   if (
     hardConstraintsSection(projectPath) === null &&
     existsSync(agentsPath) &&
-    /^## Hard Constraints/m.test(readFileSync(agentsPath, "utf-8"))
+    HARD_CONSTRAINTS_HEADING.test(readFileSync(agentsPath, "utf-8"))
   ) {
     return false;
   }

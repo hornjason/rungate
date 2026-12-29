@@ -120,6 +120,14 @@ describe("SC-1945: the zero reading counts the rules in force, and is never made
     expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
   });
 
+  test("SC-1945: a heading variant the section reader matches but a line-anchored guard misses is unread, never zero", async () => {
+    const actions = await report({
+      "docs/guide.md": "# Guide\n\nNo rules here.\n",
+      "AGENTS.md": "# P\n\n### Hard Constraints\n- Use tabs.\n",
+    });
+    expect(actions.some(a => a.startsWith("RULE-SET:"))).toBe(false);
+  });
+
   const PARTIAL_SCANS: Record<string, (real: import("../scripts/extract-constraints").ExtractResult) => import("../scripts/extract-constraints").ExtractResult> = {
     "dedup dropped a rejected or retired candidate": r => ({ ...r, deduped: { ...r.deduped, rejectedPrior: 1, candidatesRemoved: 1 } }),
     "the walk refused a path": r => ({ ...r, scan: { ...r.scan, refused: ["/x/docs/link"] } }),

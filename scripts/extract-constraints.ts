@@ -250,6 +250,9 @@ export function configProseView(filePath: string, content: string): string {
   return view;
 }
 
+/** The heading text `hardConstraintsSection` locates; shared so a guard cannot disagree with the reader. */
+export const HARD_CONSTRAINTS_HEADING = /## Hard Constraints/;
+
 /**
  * The body of `AGENTS.md`'s `## Hard Constraints` section, or null when the
  * file or the section is absent.
@@ -267,7 +270,7 @@ export function hardConstraintsSection(projectPath: string): string | null {
   const agentsPath = join(projectPath, "AGENTS.md");
   if (!existsSync(agentsPath)) return null;
   const m = readFileSync(agentsPath, "utf-8")
-    .match(/## Hard Constraints[^\n]*\n\n([\s\S]*?)(?=\n## |\s*$)/);
+    .match(new RegExp(`${HARD_CONSTRAINTS_HEADING.source}[^\\n]*\\n\\n([\\s\\S]*?)(?=\\n## |\\s*$)`));
   return m ? m[1] : null;
 }
 
