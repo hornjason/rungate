@@ -78,7 +78,7 @@ const FORBIDDEN: { name: string; re: RegExp }[] = [
 const FRONTMATTER_OK = new Set(["a calendar date", "an issue number", "an ADR number", "a success-criterion id"]);
 
 /** A file path that exists only in one project: `scripts/…`, `lib/…`, `bin/…`, or a workflow the scaffold does not write. */
-const PROJECT_PATH = /(?<![\w./-])(?:(?:scripts|lib|bin)\/[\w.-]+(?:\/[\w.-]+)*|(?:\.github\/workflows\/)?[\w-]+\.ya?ml)(?![\w-])/g;
+const PROJECT_PATH = /(?<![\w-])(?:(?:scripts|lib|bin)\/[\w.*{}-]+(?:\/[\w.*{}-]+)*|(?:\.github\/workflows\/)?[\w*-]+\.ya?ml)(?![\w-])/g;
 const OWNED_PATHS = new Set(OWNED_FILES.map(o => o.path));
 function isConsumerPath(p: string): boolean {
   if (/^(?:scripts|lib|bin)\//.test(p)) return false;
@@ -156,7 +156,7 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
 
   test("SC-1931: the scan finds a path only one project has, and lets a consumer's own path through", () => {
     // The path half: rungate's own script and workflow are not a consumer's.
-    for (const path of ["scripts/agent-test.ts", "lib/cli-commands.ts", "bin/rungate.ts", "issue-audit.yml", ".github/workflows/issue-audit.yml"]) {
+    for (const path of ["scripts/agent-test.ts", "lib/cli-commands.ts", "bin/rungate.ts", "issue-audit.yml", ".github/workflows/issue-audit.yml", "scripts/*.ts", ".github/workflows/*.yml", "./scripts/a.ts", "$ROOT/scripts/a.ts"]) {
       const found = scanRules([{ filename: "planted.md", content: `run \`bun ${path}\` now\n` }]);
       expect(found.length, `the scan missed the path ${path}`).toBe(1);
       expect(found[0]).toContain("a path only one project has");
