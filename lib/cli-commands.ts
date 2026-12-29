@@ -842,9 +842,9 @@ export const COMMANDS_RULE_PATHS = ["bin/**", "lib/cli-commands.ts", "package.js
 /**
  * The Commands-table cell naming every command, for AGENTS.md (#3676).
  *
- * #1309's defect was a command no always-loaded file names. Scoping the rule
- * with the table moves the table out of launch, so this line keeps the names
- * there; `commandRoutingReading` over the launch surface reads this line, so a
+ * #1309's defect was a command no always-loaded file names. The scoped rule
+ * carries no names (ADR-054: it points to `--help`), so this line is where
+ * they live at launch; `commandRoutingReading` over the launch surface reads this line, so a
  * command added to `CLI_COMMANDS` and not regenerated is still refused.
  */
 export function commandNamesLine(): string {

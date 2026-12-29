@@ -1,5 +1,5 @@
 ---
-description: Every command the rungate CLI exposes in this project, generated from its command registry
+description: How to run the rungate CLI in this project; its --help prints each command
 paths:
   - "bin/**"
   - "lib/cli-commands.ts"

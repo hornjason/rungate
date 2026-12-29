@@ -541,7 +541,7 @@ ${createRows.join("\n")}
   rules.push({
     filename: "commands-routing.md",
     content: `---
-description: Every command the rungate CLI exposes in this project, generated from its command registry
+description: How to run the rungate CLI in this project; its --help prints each command
 paths:
 ${COMMANDS_RULE_PATHS.map(p => `  - "${p}"`).join("\n")}
 ---
