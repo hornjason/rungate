@@ -292,7 +292,8 @@ describe("RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC: behaviour (unimplemented)", ()
   // SC-1943 is implemented and covered in
   // `test/extract-constraints-config-sources.test.ts` (#5305). Its todo is
   // deleted for the same reason (#810).
-  test.todo("SC-1945: a consumer with zero mined rules is reported as such");
+  // SC-1945 is implemented and covered in `test/scaffold-zero-mined-rules.test.ts`
+  // (#5306). Its todo is deleted for the same reason (#810).
   // The extraction-runs-in-scaffold criterion is implemented and covered in
   // `test/scaffold-extract-constraints.test.ts` (#2274). Its todo is deleted
   // for the reason SC-1941's was: a todo outranks the real claim (#810).

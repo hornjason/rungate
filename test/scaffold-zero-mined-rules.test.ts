@@ -81,3 +81,22 @@ describe("SC-1945: zero mined rules is reported as such", () => {
     }
   });
 });
+
+describe("SC-1945: no docs to scan is also zero mined rules", () => {
+  test("SC-1945: a tree with nothing to scan still says ZERO MINED RULES", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "rungate-5306-empty-"));
+    try {
+      const actions: string[] = [];
+      await reportDocRules(dir, actions, {
+        extract: async (root, o) => {
+          const real = await (await import("../scripts/extract-constraints")).extractConstraints(root, o);
+          return { ...real, coverage: { ...real.coverage, planned: 0 } };
+        },
+      });
+      expect(actions.some(a => a.startsWith("DOC-RULES: no docs to scan"))).toBe(true);
+      expect(actions).toContain(ZERO_MINED_RULES_LINE);
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
