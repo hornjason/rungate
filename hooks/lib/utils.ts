@@ -747,7 +747,7 @@ function definitionsAllowed(src: string, commands: ShellWord[][], substitutions 
   }
   if (defs.size === 0) return true;
   // #4993: only wordsMentionClose (`substitutions`) follows a call inside `$( )` into its body; the other readers do not, so for them a `$(` leaves the definitions unread.
-  if (/`|\$\{/.test(src) || /\beval\b/.test(src) || (!substitutions && /\$\(/.test(src))) return false;
+  if (BACKTICK_OR_OPERATOR_BRACE.test(src) || /\beval\b/.test(src) || (!substitutions && /\$\(/.test(src))) return false;
   const flatSrc = withoutSubstitutions(src);
   if (flatSrc === null) return false;
   // #4810 (row I): a line with no runner, wrapper, gh or eval word runs nothing a function could hide, so a pipe and a plain
@@ -3134,8 +3134,14 @@ function idleAssignmentName(lead: string, tail: string): string | undefined {
   return tailOk ? name : undefined;
 }
 
+/**
+ * #5313: a backtick, or a `${` that is not a plain `${name}`. A plain braced name (`${tag}`, `${1}`) expands exactly as `$tag` does, and `$name` was never
+ * refused here, so it is no reason to refuse; `${x:-text}`, `${!x}`, `${x#p}` and every other operator form stay refused.
+ */
+const BACKTICK_OR_OPERATOR_BRACE = /`|\$\{(?!(?:[A-Za-z_]\w*|\d+)\})/;
+
 function onlyIdleAssignments(command: string): boolean {
-  if (/`|\$\{/.test(withoutSingleQuoted(command))) return false;
+  if (BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) return false;
   command = withoutArithmetic(command);
   let from = 0;
   for (;;) {
@@ -3735,7 +3741,7 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
   // #5062: a backtick or `${` in single quotes is text; a `$(` there still refuses, since `bash -c '...'` runs it.
-  if ((/\$\(/.test(command) || /`|\$\{/.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  if ((/\$\(/.test(command) || BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary
