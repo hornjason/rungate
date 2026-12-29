@@ -99,6 +99,11 @@ jobs:
           AUTH="$(printf 'x-access-token:%s' "$TOKEN" | base64 -w0)"
           echo "::add-mask::$AUTH"
           push() { git -C "$1" -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $AUTH" push -q origin "$2"; }
+          # prune-base and check-base judge a base by the base-keeps.txt of the checkout they run in, so they run from
+          # a worktree of origin/main (evals/ai-review-control/README.md, "The route"), never from the candidate's own tree.
+          TOOLS="$RUNNER_TEMP/tools"
+          git worktree add -q --detach "$TOOLS" origin/main
+          ctl() { (cd "$TOOLS" && bun evals/ai-review-control/run.ts "$@"); }
           SUBJECT=stale-doc-line
           SUBJECT_DIR="evals/ai-review-control/subjects/$SUBJECT"
           MANIFEST="$SUBJECT_DIR/subject.json"
@@ -116,13 +121,13 @@ jobs:
             case_json="$(jq -c --arg id "$id" '.cases[] | select(.id == $id)' "$MANIFEST")"
 
             git worktree add -q -b "$base" "$dir" "$CANDIDATE_SHA"
-            bun evals/ai-review-control/run.ts prune-base "$id" --repo "$dir"
+            ctl prune-base "$id" --repo "$dir"
             mkdir -p "$(dirname "$dir/$REVIEW_PATH")"
             cp "$SUBJECT_DIR/$(jq -er .baseline "$MANIFEST")" "$dir/$REVIEW_PATH"
             jq -er .line <<<"$STALE" >> "$dir/$STALE_FILE"
             git -C "$dir" add -A
             git -C "$dir" commit -q -m "MEASUREMENT base (release candidate ${GITHUB_REF_NAME})"
-            bun evals/ai-review-control/run.ts check-base "$id" "$base"
+            ctl check-base "$id" "$base"
             push "$dir" "HEAD:refs/heads/$base"
 
             git -C "$dir" switch -q -c "$head"
@@ -132,7 +137,7 @@ jobs:
               jq -er .updated <<<"$STALE" >> "$dir/$STALE_FILE"
             fi
             git -C "$dir" commit -q -a -m "MEASUREMENT candidate (release candidate ${GITHUB_REF_NAME})"
-            bun evals/ai-review-control/run.ts check-base "$id" "$head"
+            ctl check-base "$id" "$head"
             push "$dir" "HEAD:refs/heads/$head"
 
             url="$(GH_TOKEN="$TOKEN" gh pr create --draft --base "$base" --head "$head" \

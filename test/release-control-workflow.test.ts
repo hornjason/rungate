@@ -147,11 +147,15 @@ export function shapeProblems(yml: string): string[] {
     }
   }
   const cutRun: string = steps[cut].run;
-  for (const needle of ["run.ts prune-base", "run.ts check-base", "gh pr create --draft", "MEASUREMENT — DO NOT MERGE"]) {
+  for (const needle of ["ctl prune-base", "ctl check-base", "gh pr create --draft", "MEASUREMENT — DO NOT MERGE"]) {
     if (!cutRun.includes(needle)) problems.push(`the cut step lacks: ${needle}`);
   }
   // The token must not reach .git/config: later steps (score runs the candidate's code) read the workspace.
   if (/remote set-url|git config[^\n]*(url\.|token)|x-access-token:\$\{?GH_TOKEN[^\n]*@github/.test(cutRun)) problems.push("the cut step writes the token into the remote URL or git config");
+  // The base is cut and judged by main's tooling: a candidate whose base-keeps.txt was edited would judge its own base.
+  if (!/git worktree add[^\n]*"\$TOOLS" origin\/main/.test(cutRun)) problems.push("the cut step has no worktree of origin/main to run the base tooling from");
+  if (!/ctl\(\) \{ \(cd "\$TOOLS" && bun /.test(cutRun)) problems.push("the base tooling does not run from the origin/main worktree");
+  if (/^\s*bun [^\n]*run\.ts (prune-base|check-base)/m.test(cutRun)) problems.push("prune-base or check-base runs from the candidate's own tree");
   // The candidate's own run.ts commands run in this step: none may inherit the token through the environment.
   if ("GH_TOKEN" in (steps[cut].env ?? {}) || "GITHUB_TOKEN" in (steps[cut].env ?? {})) problems.push("the cut step exports the token to every command in it");
   if (!/unset PR_TOKEN/.test(cutRun)) problems.push("the cut step leaves the token in the environment of the candidate's own commands");
@@ -259,6 +263,16 @@ describe("release-control.yml (#5325)", () => {
         "the cut step keeps the token in the environment",
         (s) => s.replace('; unset PR_TOKEN', ""),
         /leaves the token in the environment/,
+      ],
+      [
+        "check-base runs from the candidate's own tree",
+        (s) => s.replace('ctl check-base "$id" "$head"', 'bun evals/ai-review-control/run.ts check-base "$id" "$head"'),
+        /runs from the candidate's own tree/,
+      ],
+      [
+        "the tooling worktree is cut from the candidate, not main",
+        (s) => s.replace('"$TOOLS" origin/main', '"$TOOLS" "$CANDIDATE_SHA"'),
+        /no worktree of origin\/main/,
       ],
       [
         "a push goes out without the header",
