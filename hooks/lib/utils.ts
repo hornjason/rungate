@@ -3788,7 +3788,8 @@ function nameFixedOnce(command: string, name: string, valueSource: string, chain
   const words = (re: RegExp) => before.match(re)?.length ?? 0;
   if (words(/\(/g) !== words(/\)/g) || words(/\{/g) !== words(/\}/g)) return false;
   // A name can be set through a name spelled in pieces (`printf -v "$a$b"`, `declare "$a$b=x"`, `read "$a$b"`): any command that sets a variable by name refuses the line.
-  if (/(?:^|[;&|\n({]|\b(?:then|do|else))[ \t]*(?:printf[ \t]+-v|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts|eval|source|\.)(?=[\s;&|)]|$)/.test(flat)) return false;
+  const LEAD = String.raw`(?:^|[;&|\n({]|\b(?:then|do|else))[ \t]*`;
+  if (new RegExp(`${LEAD}(?:printf[ \\t]+-v|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts)(?=[\\s;&|)]|$)[^;&|\\n]*\\$`).test(flat) || new RegExp(`${LEAD}(?:eval|source|\\.)(?=[\\s;&|)]|$)`).test(flat)) return false;
   if (words(/\b(?:if|for|while|until|case|select)\b/g) !== words(/\b(?:fi|done|esac)\b/g)) return false;
   if ((flat.replace(new RegExp(`\\$\\{?${name}\\}?`, "g"), "").match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length !== 1) return false;
   return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";
