@@ -455,10 +455,11 @@ holds the decisions and the decomposition.
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       proved-by: test/rendered-surface.test.ts "SC-2802: no always-loaded rendered rule states a count of files that adding one file would change"
-- [ ] SC-2803: Pull requests touching `templates/`, `lib/generators/` or `lib/doc-routing.ts` get a prompt-audit review lens that posts findings as threads, proven by a planted-cruft subject it flags and a clean control it does not
+- [x] SC-2803: Pull requests touching `templates/`, `lib/generators/` or `lib/doc-routing.ts` get a prompt-audit review lens that posts findings as threads, proven by a planted-cruft subject it flags and a clean control it does not
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
       placement: Phase 1
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->
+      proved-by: test/prompt-audit-lens.test.ts "SC-2803: the lens posts its findings as threads, and a banked reading flags the plant and not the control"
 - [x] SC-2804: A pull request that removes a line from `templates/agent-briefs/<name>.md` runs that brief's evals, and aditi and discovery have at least one eval each
       placement: Done
 <!-- REVIEW: unmatched (no registry pattern was close enough) -->

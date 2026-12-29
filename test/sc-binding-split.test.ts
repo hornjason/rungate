@@ -800,7 +800,9 @@ const UNCLAIMED_RATCHET = 150;
 // that no registered pattern expresses; test/extract-constraints-config-sources.test.ts names it.
 // 271 -> 272 (#5304): SC-1940 ticked by `sync-sc-status --only SC-1940` — a write to the veto table and a
 // refusal to promote what it holds, which no registered pattern expresses; test/rejected-constraints.test.ts names it.
-const CLAIMED_UNBINDABLE = 272;
+// 272 -> 273 (#5339): SC-2803 ticked by `sync-sc-status --only SC-2803` — a review lens whose proof is a
+// banked reading of the deployed reviewer, which no registered pattern expresses; test/prompt-audit-lens.test.ts names it.
+const CLAIMED_UNBINDABLE = 273;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
