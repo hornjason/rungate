@@ -9,7 +9,7 @@ updated: 2026-12-28
 
 ## Status
 
-**Accepted, 2026-12-28.** Jason, 2026-12-28: "A" (https://github.com/hornjason/rungate/pull/5311#issuecomment-8167108012), on the helm's decision post; his merge of this pull request places the plan. The Decisions agent drafted this for the helm's outcome 2 on https://github.com/hornjason/fleetglass/issues/1979 ("Every session starts within its context budget, and each rule sits in the file it binds"). Decisions 1 to 3 stand as written, and everything under "Not decided here" stays open. ADR-054 was the next free number at rungate origin/main 044751170, and whoever opens the pull request re-checks it. The pull request opens as a draft. Jason worded both criteria on 2026-12-28 ("D2 A"); their ids are SC-2860 and SC-2861.
+**Accepted, 2026-12-28.** Jason, 2026-12-28: "A" (https://github.com/hornjason/rungate/pull/5311#issuecomment-8167108012), on the helm's decision post; his merge of this pull request places the plan. The Decisions agent drafted this for the helm's outcome 2 on https://github.com/hornjason/fleetglass/issues/1979 ("Every session starts within its context budget, and each rule sits in the file it binds"). Decisions 1 to 3 stand as written, and everything under "Not decided here" stays open. Jason worded both criteria on 2026-12-28 ("D2 A"); their ids are SC-2860 and SC-2861.
 
 ## Context
 
@@ -68,7 +68,6 @@ The command routing rule stops carrying the command table, in every consumer. It
 - Whether the size check should bill a session's union (28,701 after both stages) rather than the worst single file.
 - Narrowing a consumer's spec routing rule (the alternative under decision 2).
 - How #5301 (every mined rule scoped to the code it governs) applies to generated baseline rules.
-- The criterion text, which is the owner's to word, and its placement in RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC once #5291 makes that spec active.
 
 ## Criteria
 
