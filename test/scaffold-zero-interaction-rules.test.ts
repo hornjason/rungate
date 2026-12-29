@@ -98,6 +98,13 @@ describe("SC-1938: a zero-interaction scaffold run produces a populated, scoped 
     expect(minedRulesLoadingAtLaunch(dir, baseline)).toEqual([]);
   });
 
+  test("SC-1938: only the named always-on rules load at launch: a rule that loses its paths list is found by name", () => {
+    // Membership, not a count: a rule that silently drops `paths:` joins the launch surface and
+    // is named here. A new always-on rule is a launch-context cost, so it is added to this list on purpose.
+    const ALWAYS_ON = ["agent-principles.md", "alignment-process.md", "docs-routing.md", "key-files.md", "parallel-sessions.md", "ship-workflow.md"];
+    expect(launchRules(dir).sort()).toEqual(ALWAYS_ON);
+  });
+
   test("SC-1938: the check can fail: an unscoped rule outside the baseline is found, and the same rule with paths is not", () => {
     const probe = mkdtempSync(join(tmpdir(), "rungate-5303-probe-"));
     try {
