@@ -3680,6 +3680,18 @@ function shellBodyCloseless(body: string): boolean {
   return true;
 }
 
+/** #5313: the plain files the line redirects into (`> f`, `>> f`, `2> f`), as typed; `2>&1` and the like name none. */
+function outerWrites(line: string): string[] {
+  return [...line.matchAll(/\d*>>?[ \t]*([^\s<>&|;()]+)/g)].map(m => m[1]);
+}
+
+/** #5313: every redirect of the line writes a literal file that no other word of it names, and no substitution, tee or `<` reads any. */
+function writesOnlyUnreadFiles(line: string): boolean {
+  if (/[`<]|\$\(|\btee\b/.test(line)) return false;
+  const targets = outerWrites(line);
+  return targets.every(t => !/[$*?[{~]/.test(t) && t !== "" && line.split(t).length - 1 === targets.filter(x => x === t).length);
+}
+
 /**
  * #5285: the command with each `bash -c '<literal body>'` whose body closes nothing (`shellBodyCloseless`) read as `bash -c ':'`.
  * Only a body in one pair of single quotes is read: a double-quoted one is expanded by this shell first. A shell on either end of a
@@ -3689,15 +3701,19 @@ function shellBodyCloseless(body: string): boolean {
 function withoutQuietShellBodies(command: string): string {
   return command.replace(/(^|[\s;&|(])((?:\S*\/)?(?:bash|sh|zsh|dash|ksh)(?:\s+-[A-Za-z]+)*?\s+-[A-Za-z]*c[A-Za-z]*\s+)'([^']*)'(?=[\s;&|)]|$)/g,
     (whole: string, lead: string, head: string, body: string, offset: number, all: string) => {
-      if (!shellBodyCloseless(body)) return whole;
       const before = all.slice(0, offset + lead.length).trimEnd();
       const after = all.slice(offset + whole.length).trimStart();
       if (/(?:^|[^|])\|$/.test(before) || /^\|(?!\|)/.test(after)) return whole;
       const outer = all.slice(0, offset + lead.length) + all.slice(offset + whole.length);
+      // #5313: a body's `bash x.sh a b` on a literal script, when neither the body nor the rest of the line writes that file, is read as `:`.
+      const scrubbed = body.includes(">") ? body : body.replace(/(^|[;&|\n]\s*)(?:bash|sh) (?:-[A-Za-z]+ )*([\w.\/-]+\.sh)((?: (?:[\w.\/:=#,+-]+|"[^"$`\\]*"))*)(?=\s*(?:[;&|\n]|$))/g,
+        (w: string, pre: string, script: string) => outerWrites(outer).some(t => t === script || t.split("/").pop() === script.split("/").pop()) ? w : `${pre}true`);
+      if (!shellBodyCloseless(scrubbed)) return whole;
       if (/(?:^|[;&|(\s])(?:source|\.)\s/.test(body) && /[<>]|\btee\b/.test(outer)) return whole;
       // A body that prints, when the line redirects or substitutes its stdout: what it prints may be run by the rest of the line.
-      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer)) return whole;
-      return `${lead}${head}':'`;
+      // #5313: unless the only redirects are writes to files that nothing else on the line names (`> run.out 2>&1`): a file no one reads runs nothing.
+      if (/\b(?:printf|echo)\b/.test(body) && /[<>`]|\$\(|\btee\b/.test(outer) && !writesOnlyUnreadFiles(outer)) return whole;
+      return `${lead}true`;
     });
 }
 

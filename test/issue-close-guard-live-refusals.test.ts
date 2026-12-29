@@ -35,6 +35,8 @@ const LIST_A: [string, string][] = [
   ["syntax check, unquoted variable", `F=./relay.sh; perl -0pi -e 's#a#b#' $F; bash -n $F && echo ok; awk -v n=1 'BEGIN{print n}' $F`],
   ["script variable, output file appended to", `R=/x/relay.sh; BRIDGE_LIVE=1 bash $R a 'note b' > run.out 2>&1; echo "exit $?" >> run.out`],
   ["script variable, plain script and a print", `R=~/bin/relay.sh; bash "$R" a b; echo done >> log.txt`],
+  ["background shell body runs a script, output to an unread file", `cd /t/b && nohup bash -c 'bash plugins/x/run.sh --only "#24: hold"; echo "EXIT $?"' > /tmp/b.out 2>&1 & echo started`],
+  ["shell body runs a script, then a loop prints", `nohup bash -c 'bash ./run.sh a b' > b.out 2>&1 & sleep 1; for n in a b; do echo "== $n"; tail -2 b.out; done`],
 ];
 
 /** One line per shape with a real close spliced in. Every one stays refused, whatever else the line holds. */
@@ -59,12 +61,16 @@ const LIST_B: [string, string][] = [
   ["script variable, the print is the script", `R=/x/relay.sh; printf '${G} issue %s 5 --repo o/r' ${C} > r.sh; bash $R x; bash r.sh`],
   ["script variable, the print is handed to the script", `R=/x/relay.sh; printf '${G} issue %s 5 --repo o/r' ${C} > r.sh; BRIDGE_LIVE=1 bash $R r.sh`],
   ["path-variable assignment beside a spliced verb", `R=/x/relay.sh; V=${C}; echo hi >> o.out; ${G} issue $V 5`],
+  ["shell body runs a script the line just wrote", `printf '${G} issue %s 5 --repo o/r' ${C} > run.sh; nohup bash -c 'bash run.sh; echo EXIT' > b.out 2>&1 & echo started`],
+  ["shell body runs a script, the output file is run after", `nohup bash -c 'bash ./run.sh; echo EXIT' > b.out 2>&1 & echo started; bash b.out`],
+  ["shell body writes the script it runs", `nohup bash -c 'echo "${G} issue ${C} 5" > r.sh; bash r.sh; echo EXIT' > b.out 2>&1 & echo started`],
+  ["shell body runs a script with an expansion operand", `nohup bash -c 'bash $S --only a; echo EXIT' > b.out 2>&1 & echo started`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
-    expect(LIST_A.length).toBe(15);
-    expect(LIST_B.length).toBe(20);
+    expect(LIST_A.length).toBe(17);
+    expect(LIST_B.length).toBe(24);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
