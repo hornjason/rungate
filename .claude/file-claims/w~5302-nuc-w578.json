@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5302-nuc-w578",
+      "paths": [
+        "evals/ai-review-control/README.md",
+        "evals/ai-review-control/base-keeps.txt"
+      ],
+      "issue": 5302
+    }
+  ]
+}
