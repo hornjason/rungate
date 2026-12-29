@@ -162,7 +162,7 @@ describe("release-control.yml (#5325)", () => {
     const mutants: Array<[string, (s: string) => string, RegExp]> = [
       [
         "publishes success unconditionally",
-        (s) => s.replace(/CONCLUSION: \$\{\{[^\n]*\}\}/, "CONCLUSION: success"),
+        (s) => s.replace(/CONCLUSION: "\$\{\{[^\n]*\}\}"/, "CONCLUSION: success"),
         /publish conclusion/,
       ],
       [
