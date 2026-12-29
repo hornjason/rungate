@@ -2994,7 +2994,7 @@ function resolveScriptVars(command: string): string {
     const start = out.indexOf(m[0]);
     if (start < 0 || (quote && path.startsWith("~"))) continue;
     const at = start + m[0].length;
-    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=\\S*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
     const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
     // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
     // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.
