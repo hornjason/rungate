@@ -355,7 +355,7 @@ function tokenizeShell(src: string, lenient = false): ShellWord[][] | null {
       let j = i + 1;
       let buf = "";
       let inner = 0;
-      while (j < src.length && src[j] !== '"') {
+      while (j < src.length && (src[j] !== '"' || inner > 0)) {
         if (src[j] === "\\" && j + 1 < src.length && '"\\$`'.includes(src[j + 1])) {
           buf += src[j + 1];
           j += 2;
@@ -1042,16 +1042,21 @@ function headCommands(words: ShellWord[]): ShellWord[][] {
         continue;
       }
     }
-    if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     let depth = w.parens;
     if (depth <= 0) {
       // The whole substitution sits in this one word (`L="$(gh issue $V 23)"`):
       // its text is a command line, read as one.
-      const inner = w.text.slice(w.open + 2).replace(/\)\s*$/, "");
-      if (/`|\$\(/.test(withoutRevisionSubstitutions(inner)) && !ghApiRead(inner)) unreadable = true; // #5207
-      for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
+      // #5313: a word may hold several in a row (`d="B_$(a)_$(b)"`): each body is a command of its own, and a body that holds another substitution is unreadable.
+      for (let at = w.open; at >= 0;) {
+        const end = closingParen(w.text, at + 1);
+        const inner = (end < 0 ? w.text.slice(at + 2) : w.text.slice(at + 2, end)).replace(/\)\s*$/, "");
+        if (/`|\$\(/.test(withoutRevisionSubstitutions(inner)) && !ghApiRead(inner)) unreadable = true; // #5207
+        for (const cmd of tokenizeShell(inner, true) ?? []) bodies.push(cmd);
+        at = end < 0 ? -1 : w.text.indexOf("$(", end + 1);
+      }
       continue;
     }
+    if (w.text.indexOf("$(", w.open + 2) >= 0) unreadable = true;
     const body: ShellWord[] = [withText(w, w.text.slice(w.open + 2))];
     let cur: ShellWord | undefined;
     while ((cur = words[i++])) {
