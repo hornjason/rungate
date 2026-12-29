@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5314-nuc-w573",
+      "paths": [
+        "CLAUDE.md",
+        ".claude/rules/claiming-sc-coverage.md",
+        ".claude/rungate/config.json",
+        "test/instruction-surface-budget.test.ts"
+      ],
+      "issue": 5314
+    }
+  ]
+}
