@@ -85,3 +85,34 @@ describe("#5355: a close is still refused behind the same shapes", () => {
     expect(read(line)).not.toBe("none");
   });
 });
+
+// The two lines refused on 2026-12-29 (issue #5364, "Kept data"), byte for byte.
+const OPS_1 = String.raw`R=~/Projects/rungate; git -C $R fetch -q origin pull/5323/head:refs/ops351/pr5323 main 2>&1 | tail -2; git -C $R log --format='%h %p %s' -3 refs/ops351/pr5323; echo; a=$(git -C $R diff $(git -C $R merge-base 41c8f24f origin/main~0 2>/dev/null || echo x)..41c8f24f 2>/dev/null | git -C $R patch-id --stable); echo "approved(mb..41c8f24f via old base):"; git -C $R diff 41c8f24f^1..41c8f24f >/dev/null 2>&1; H=refs/ops351/pr5323; echo "head^2=$(git -C $R rev-parse --short $H^2) head^1=$(git -C $R rev-parse --short $H^1)"; p1=$(git -C $R diff $H^2..$H | git -C $R patch-id --stable | cut -d' ' -f1); mb=$(git -C $R merge-base 41c8f24f $H^2); p0=$(git -C $R diff $(git -C $R merge-base 41c8f24f b0986d69^1)..41c8f24f | git -C $R patch-id --stable | cut -d' ' -f1); echo "new=$p1 approved=$p0"; git -C $R diff --stat $H^2..$H | tail -3`;
+
+const OPS_2 = String.raw`cd /tmp/ops356-tmp/acc && git fetch -q origin main pull/3442/head 2>&1 | tail -1; H=$(git rev-parse FETCH_HEAD); echo "head=$H"; git log --format='%P' -1 $H; m=$(git merge-base origin/main $H); echo "mb=@{m:0:8} main=$(git rev-parse --short=8 origin/main)"; a=$(git diff $(git merge-base 64bd0bbf f81c9097~6 2>/dev/null || git merge-base 64bd0bbf origin/main) 64bd0bbf | git patch-id --stable); a=$(git diff $(git merge-base 64bd0bbf99916ee9658b1561d38369df6a00f30f $H^2)~0 64bd0bbf99916ee9658b1561d38369df6a00f30f >/dev/null 2>&1; git diff $(git merge-base 64bd0bbf99916ee9658b1561d38369df6a00f30f 0a2d16b4 2>/dev/null) 64bd0bbf99916ee9658b1561d38369df6a00f30f 2>/dev/null | git patch-id --stable); b=$(git diff $m $H | git patch-id --stable); echo "old=@{a:0:12} new=@{b:0:12}"; git diff --stat 64bd0bbf99916ee9658b1561d38369df6a00f30f $H -- src/lib/pipeline-partner-extractor.ts reference/mutations/partner-name-extraction.md | tail -1`.replaceAll("@{", "${");
+
+describe("#5364: a nested $( ) inside an assigned $( ) that reads only is no refusal", () => {
+  test.each([
+    ["C1: a || fallback", String.raw`a=$(git diff $(git merge-base 64bd0bbf origin/main 2>/dev/null || git merge-base 64bd0bbf main) 64bd0bbf | git patch-id --stable); echo $a`],
+    ["C2: an expansion argument", String.raw`H=refs/x; a=$(git diff $(git merge-base 64bd0bbf $H^2) 64bd0bbf | git patch-id --stable); echo $a`],
+    ["C3: an echo fallback", String.raw`a=$(git diff $(git merge-base 41c8f24f origin/main~0 2>/dev/null || echo x)..41c8f24f | git patch-id --stable); echo $a`],
+    ["C4: git -C $R", String.raw`R=~/Projects/rungate; p0=$(git -C $R diff $(git -C $R merge-base 41c8f24f main)..41c8f24f | git -C $R patch-id --stable); echo $p0`],
+    ["real line 1 (Ops, 05:38Z)", OPS_1],
+    ["real line 2 (Ops, 19:32Z)", OPS_2],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+});
+
+describe("#5364: a close target in a nested $( ) is still refused", () => {
+  test.each([
+    ["a || fallback after a rev-parse", "gh issue close $(git rev-parse --short HEAD || echo 5)"],
+    ["an assigned nested substitution that runs gh", 'a=$(git diff $(gh issue close 5 || echo x) | git patch-id)'],
+    ["an assigned nested substitution that runs gh through an expansion", 'a=$(git diff $(git merge-base x $H^2 || $G issue close 5))'],
+    ["a close behind a nested || fallback with a variable", 'H=x; a=$(git diff $(git merge-base y $H^2 || echo z)); gh issue close $N'],
+    ["a nested fallback that holds its own substitution, then a close", 'a=$(git diff $(git merge-base x y || echo $(cat n))); gh issue close $(cat n)'],
+    ["a close after a nested fallback assignment", 'a=$(git diff $(git merge-base x y 2>/dev/null || echo x)..z); gh issue close $(cat n)'],
+  ])("%s", (_label, line) => {
+    expect(read(line)).not.toBe("none");
+  });
+});

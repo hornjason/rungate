@@ -2939,17 +2939,35 @@ function closingParen(text: string, open: number): number {
 
 /** #5207: `inner` with each innermost `$( )` that can only print a revision id (printsOnlyARevision) written as the word REV. */
 function withoutRevisionSubstitutions(inner: string): string {
-  return inner.replace(/\$\(([^()`$]*)\)/g, (whole, body: string) => (printsOnlyARevision(body) ? "REV" : whole));
+  // #5364: a body may hold a plain `$NAME` word (not a `$(`): printsOnlyARevision reads each such word.
+  // A `||`, `;` or `|` ends the words headCommands is handed, so a substitution cut off there has no `)`: what it printed so far is read as the
+  // revision print it is, and the commands after the separator are read on their own as commands of the line (a `gh` among them refuses there).
+  const plain = (whole: string, body: string) => (printsOnlyARevision(body) ? "REV" : whole);
+  return inner.replace(/\$\(((?:[^()`$]|\$(?!\())*)\)/g, (whole, body: string) => plain(whole, body))
+    .replace(/\$\(((?:[^()`$]|\$(?!\())*)$/, (whole, body: string) => plain(whole, body));
 }
 
-/** #5207: whether a `$( )` body can only print a revision id: `git merge-base` or `git rev-parse` on literal refs. */
+/**
+ * #5207, #5364: whether a `$( )` body can only print a revision id or a literal word: each command in it (a `||` fallback
+ * included) is `git [-C <dir>] merge-base|rev-parse <refs>` or `echo <literal words>`. A ref may be a plain `$NAME` with a
+ * suffix (`$H^2`), as a directory after `-C` may: neither runs a program, and neither may be spelled as an option.
+ */
 function printsOnlyARevision(body: string): boolean {
   const commands = tokenizeShell(body);
-  if (!commands || commands.length !== 1) return false;
-  const [head, sub, ...args] = commands[0];
-  // Literal ref arguments only: one starting with `-` is an option (`rev-parse --flags` prints options back), one holding an expansion is unread.
-  return head?.text === "git" && !head.quoted && !head.meta && !!sub && !sub.quoted && !sub.meta && (sub.text === "merge-base" || sub.text === "rev-parse")
-    && args.length > 0 && args.every(w => !w.meta && !/^-|[$`]/.test(w.text));
+  if (!commands || commands.length === 0) return false;
+  const plainVar = /^\$\{?[A-Za-z_][A-Za-z0-9_]*\}?[\^~\w.:\/@-]*$/;
+  // A literal ref: one starting with `-` is an option (`rev-parse --flags` prints options back); an expansion or backtick is unread unless it is a plain `$NAME` word.
+  const ref = (w: ShellWord) => !w.quoted && (!w.meta || plainVar.test(w.text)) && !/^-|`/.test(w.text) && (!/\$/.test(w.text) || plainVar.test(w.text)) && !/\$\(|\$\{[^}]*[^\w}]/.test(w.text);
+  return commands.every(words => {
+    const [head, ...rest] = words;
+    if (!head || head.quoted || head.meta) return false;
+    if (head.text === "echo") return rest.length > 0 && rest.every(w => !w.meta && !/^-|[$`]/.test(w.text));
+    if (head.text !== "git") return false;
+    let s = 0;
+    while (rest[s] && !rest[s].quoted && rest[s].text === "-C" && rest[s + 1] && ref(rest[s + 1])) s += 2;
+    const [sub, ...args] = rest.slice(s);
+    return !!sub && !sub.quoted && !sub.meta && (sub.text === "merge-base" || sub.text === "rev-parse") && args.length > 0 && args.every(ref);
+  });
 }
 
 /**
