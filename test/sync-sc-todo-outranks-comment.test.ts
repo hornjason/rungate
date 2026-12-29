@@ -125,8 +125,8 @@ setDefaultTimeout(scScanTestTimeout());
 const REPO_ROOT = join(import.meta.dir, "..");
 const SYNC_SOURCE = join(REPO_ROOT, "scripts", "sync-sc-status.ts");
 
-/** The #810 name still todo-declared: one, unticked on `main`. SC-1944 left when #4748 ticked it, SC-1930 when #4772 retired it, and SC-1943 when #5305 ticked it. */
-const CITED = ["SC-1940"] as const;
+/** The #810 name still todo-declared: one, unticked on `main`. SC-1940 left when #5304 ticked it, SC-1943 when #5305 did, SC-1944 when #4748 did, and SC-1930 when #4772 retired it. */
+const CITED = ["SC-1945"] as const;
 const SPEC = "RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md";
 
 /** Above the `SC-9000` fixture floor, so no real criterion is shadowed. */

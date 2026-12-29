@@ -1,0 +1,21 @@
+{
+  "claims": [
+    {
+      "owner": "w/5304-nuc-w584",
+      "paths": [
+        "specs/RULE-LIFECYCLE-AND-CONTEXT-BUDGET-SPEC.md",
+        "lib/rejected-constraints.ts",
+        "scripts/reject-constraint.ts",
+        "test/rejected-constraints.test.ts",
+        "test/rule-lifecycle-spec.test.ts",
+        "scripts/promote-review-repeats.ts",
+        "test/audit-specs-fallback-scope.test.ts",
+        "test/sc-binding-split.test.ts",
+        "test/sync-sc-todo-outranks-comment.test.ts",
+        "CODE-MAP.md",
+        ".claude/spec-write-opaque-ratchet.json"
+      ],
+      "issue": 5304
+    }
+  ]
+}
