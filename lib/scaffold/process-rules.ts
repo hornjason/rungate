@@ -20,7 +20,8 @@
  *
  * ## Loaded at launch for a consumer, on demand here
  *
- * A consumer's copy carries no `paths:`, so every agent reads the process.
+ * A consumer's copy carries no `paths:` unless it sets
+ * `instructionSurface.alignmentProcessPaths` (#5331), so by default every agent reads the process.
  * This repository's copy is the same body scoped to `docs/adr/**`: AGENTS.md
  * already carries rule 9 at launch, and loading it twice costs every agent
  * here bytes the instruction-surface budget does not have.

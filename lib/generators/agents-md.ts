@@ -16,7 +16,7 @@ import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/p
 import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
 import { COMMANDS_RULE_PATHS, commandNamesLine } from "../cli-commands";
 import { isHarnessItself } from "../harness-identity";
-import { configuredAgentsMdSections, configuredAlignmentProcessPaths } from "../config-loader";
+import { configuredAlignmentProcessPaths } from "../config-loader";
 import { testRule } from "../test-command";
 import { typecheckDecision } from "../typescript-project";
 import { localCalendarDay } from "../local-calendar-day";
@@ -274,18 +274,8 @@ export function generateAgentsMd(scan: ProjectScan, today: string = localCalenda
   // the one file that always loads. SC-139 caps this file's generated prose
   // at 200 words and the consumer fixture sat at exactly 200, so the pin line
   // was shortened by the three words the pointer costs.
-  // #5331: a consumer that chose `short` keeps the heading, the install command
-  // and the two pointers; the full text is one `--help` away.
-  const short = configuredAgentsMdSections(scan.root) === "short";
   const installSection = isHarnessItself(scan.root)
     ? ""
-    : short
-    ? `
-
-## Install / Consume
-
-Published to npm as \`rungate\`: \`bun add -d rungate\`, then \`bunx rungate scaffold .\`; \`bunx rungate --help\` lists every command.
-Pin the version (newer releases rewrite generated files). rungate bugs: \`.claude/rules/reporting-upstream.md\`.`
     : `
 
 ## Install / Consume
@@ -311,20 +301,6 @@ rungate bugs: \`.claude/rules/reporting-upstream.md\`.`;
     ? readFileSync(join(scan.root, "AGENTS.md"), "utf-8")
     : null, NON_GOALS_SECTION);
   const nonGoalsSection = existingNonGoals === null ? "" : `\n${existingNonGoals.text}\n`;
-
-  const commandRows = short
-    ? `
-| Create spec / SC | \`${cli("create-spec", ' "title"')}\` · \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold / hooks | \`${cli("scaffold", " .")}\` · \`${cli("install-hooks", "")}\` (a fresh clone has none) |
-| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`--only SC-<N>\` (the proving test carries the id) |${convertSpecRow}
-| Every other CLI command | \`${cli("--help", "")}\` prints each command's summary and arguments |`
-    : `
-| Create spec | \`${cli("create-spec", ' "title"')}\` |
-| Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
-| Re-scaffold | \`${cli("scaffold", " .")}\` |
-| Install git hooks (a fresh clone has none) | \`${cli("install-hooks", "")}\` |
-| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}
-| Every CLI command | ${commandNamesLine()} |`;
 
   // Re-scaffolding used to strip AGENTS.md's frontmatter, because the
   // generator never emitted any. Carry the existing block forward so
@@ -353,7 +329,13 @@ ${testRuleLine}
 | Action | Command |
 |--------|---------|
 | Test | \`${testCmd}\` |${typecheckRow}${cleanEnvRow}
-| Conformity | \`bun test test/scaffold-conformity.test.ts\` |${commandRows}${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
+| Conformity | \`bun test test/scaffold-conformity.test.ts\` |
+| Create spec | \`${cli("create-spec", ' "title"')}\` |
+| Create SC | \`${cli("create-sc", " --pattern <name> --params '<json>'")}\` |
+| Re-scaffold | \`${cli("scaffold", " .")}\` |
+| Install git hooks (a fresh clone has none) | \`${cli("install-hooks", "")}\` |
+| Tick a criterion | \`${cli("sync-sc-status", " --dry-run")}\`, then \`${cli("sync-sc-status", " --only SC-<N>")}\` (the proving test carries the id) |${convertSpecRow}
+| Every CLI command | ${commandNamesLine()} |${installSection}${consumerSection === "" ? "" : `\n${consumerSection}`}
 
 ## Workflow
 ${repoLine}${makeTargets}
@@ -565,11 +547,6 @@ ${createRows.join("\n")}
   // so AGENTS.md's Commands section carries `commandNamesLine()` and
   // `test/commands-routed.test.ts` reads the launch surface for every name.
   const cliPrefix = isHarnessItself(scan.root) ? "bun bin/rungate.ts" : "bunx rungate";
-  // #5331: a consumer that chose short AGENTS.md sections leaves the names out of
-  // AGENTS.md, so this path-scoped rule (no launch cost) carries them and says so.
-  const namesNote = configuredAgentsMdSections(scan.root) === "short"
-    ? `this project's AGENTS.md is short, so the names are here: ${commandNamesLine()}`
-    : "AGENTS.md names every command.";
   rules.push({
     filename: "commands-routing.md",
     content: `---
@@ -581,7 +558,7 @@ ${COMMANDS_RULE_PATHS.map(p => `  - "${p}"`).join("\n")}
 ## Command Routing
 
 Run a command as \`${cliPrefix} <command>\`. \`${cliPrefix} --help\` prints
-each command's summary and arguments; ${namesNote}
+each command's summary and arguments; AGENTS.md names every command.
 `,
   });
 
