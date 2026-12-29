@@ -205,6 +205,19 @@ export function committedTestCommandDecision(files: CommittedFiles): CommittedTe
 }
 
 /**
+ * `dev.agentTestCmd` as the BASE branch's committed config declares it (#5320), or null when it declares
+ * none, a blank one, or the config could not be read: CRC-A1 then accepts only `dev.testCmd`'s line, which
+ * is what it did before the key was read. The unreadable case is already reported by
+ * {@link committedTestCommandDecision}, so this does not report it twice.
+ */
+export function committedAgentTestCommand(files: CommittedFiles): string | null {
+  const reading = readCommittedConfig(files);
+  if (reading.status !== "resolved") return null;
+  const declared = (reading.config as { dev?: { agentTestCmd?: unknown } }).dev?.agentTestCmd;
+  return typeof declared === "string" && declared.trim() !== "" ? declared.trim() : null;
+}
+
+/**
  * `text` as one inline code span, exactly (CommonMark): fenced by a run of
  * backticks longer than any run inside it, and padded with a space on each
  * side when it starts or ends with a backtick, or starts and ends with a

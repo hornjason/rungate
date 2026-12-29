@@ -146,7 +146,7 @@ import { criterionMentionsOutsideForms, outOfFormLine, specFilesIn } from "../li
 import { adrStatusRefusal, hasPlanTable, matchAdrStatus, proposedWithPlan, unreadablePlanHeader } from "../lib/issue-decomposition";
 import { ADR_TEMPLATE_PATH } from "../lib/scaffold/process-files";
 import { PRE_PR_EVIDENCE_PREFIX, PRE_PR_REVIEW_SETTING, type PrePrEvidenceInput, prePrEvidenceRefusals, prePrEvidenceViolations, prePrReviewOff } from "../lib/pre-pr-evidence";
-import { committedTestCommandDecision } from "../lib/test-command";
+import { committedAgentTestCommand, committedTestCommandDecision } from "../lib/test-command";
 import { type CommittedFiles, readCommittedConfig } from "../lib/config-loader";
 
 /** The one exit code every refusal travels through. */
@@ -322,8 +322,10 @@ interface PrePrEvidenceSource {
 function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
   const { body, changedPaths, author, filesTotal, closedIssues, baseFiles, evidenceWarning } = source;
   let testCommand: string | null = null;
+  let agentTestCommand: string | null = null;
   const commandProblems: string[] = [];
-  const committed = committedTestCommandDecision(baseFiles(commandProblems));
+  const commandFiles = baseFiles(commandProblems);
+  const committed = committedTestCommandDecision(commandFiles);
   if (committed.status === "unreadable") {
     evidenceWarning(
       `${PRE_PR_EVIDENCE_PREFIX} UNMEASURED: CRC-A1's test command could not be read from the base branch's ` +
@@ -336,6 +338,7 @@ function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
     );
   } else {
     testCommand = committed.decision.command;
+    agentTestCommand = committedAgentTestCommand(commandFiles);
   }
   // #5031: whether CRC-A2 refuses is the consumer's setting in the BASE branch's committed config. Read
   // once, and only if the body is missing its review section (the rule asks), so a clean body costs no read.
@@ -367,6 +370,7 @@ function readPrePrEvidence(source: PrePrEvidenceSource): PrePrEvidenceInput {
     changedPaths,
     author,
     testCommand,
+    agentTestCommand,
     filesTotal,
     closedIssues,
     prePrReviewRefuses: readPrePrReviewRefuses,
