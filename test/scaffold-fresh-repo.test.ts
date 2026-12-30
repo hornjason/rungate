@@ -643,6 +643,69 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     assertContained();
   }, 240_000);
 
+  // #5378 / SC-1945: HYGIENE-6 asks a person to review only what the project wrote. The three lines a fresh
+  // scaffold holds (AGENTS.md rule, ADR template placeholder, spec template placeholder) are rungate's text.
+  function runSuite(root: string): string {
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts"], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    const out = `${suite.stdout}\n${suite.stderr}`;
+    expect(out, "the suite reads no failure").not.toMatch(/\b[1-9]\d* fail\b/);
+    expect(suite.status, out).toBe(0);
+    expect(out, "HYGIENE-6 coverage still reads every planned document as read").toMatch(/HYGIENE-6 coverage: read (\d+) of \1 planned documents/);
+    assertContained();
+    return out;
+  }
+  const findings = (root: string) => JSON.parse(readFileSync(join(root, ".rungate/conformity-findings.json"), "utf-8"));
+
+  test("a fresh scaffold (#5378): HYGIENE-6 counts rungate's three lines as left out and asks for no review", () => {
+    const root = bare();
+    scaffold(root, "--fix");
+    const out = runSuite(root);
+    expect(out).not.toContain("unreviewed constraint candidates found");
+    expect(out).not.toContain("Constraint candidates:");
+    const left = out.split("\n").filter(l => l.includes("HYGIENE-6") && /^HYGIENE-6 left out 3 constraint candidates as rungate's text/.test(l));
+    expect(left.length, out).toBe(1);
+    expect(findings(root).candidateCount).toBe(0);
+  }, 240_000);
+
+  test("a fresh scaffold plus a project rule (#5378): only the project's line is recorded, counted and printed", () => {
+    const root = bare();
+    scaffold(root, "--fix");
+    mkdirSync(join(root, "docs"), { recursive: true });
+    writeFileSync(join(root, "docs/CONVENTIONS.md"), "# Conventions\n\n- Never deploy on a Friday.\n");
+    const out = runSuite(root);
+    expect(out).toMatch(/^1 unreviewed constraint candidates found/m);
+    expect(out).toContain("Constraint candidates: 1 pending review");
+    const f = findings(root);
+    expect(f.candidateCount).toBe(1);
+    expect(JSON.stringify(f)).toMatch(/docs\/CONVENTIONS\.md:3\b(?!\d)/);
+    expect(out).toMatch(/^HYGIENE-6 left out 3 constraint candidates as rungate's text/m);
+  }, 240_000);
+
+  test("a fresh scaffold plus a project line in AGENTS.md under another heading (#5378 review): it stays a candidate", () => {
+    const root = bare();
+    scaffold(root, "--fix");
+    const agents = join(root, "AGENTS.md");
+    writeFileSync(agents, `${readFileSync(agents, "utf-8")}\n## Release notes\n\n- Never deploy on a Friday.\n`);
+    const out = runSuite(root);
+    expect(out).toMatch(/^1 unreviewed constraint candidates found/m);
+    expect(out).toMatch(/^HYGIENE-6 left out 3 constraint candidates as rungate's text/m);
+    const f = findings(root);
+    expect(f.candidateCount).toBe(1);
+    expect(JSON.stringify(f)).toMatch(/AGENTS\.md:\d+/);
+  }, 240_000);
+
+  test("a project line below a carried ## Hard Constraints section in AGENTS.md (#5378 review round 3): it stays a candidate", () => {
+    const root = bare();
+    scaffold(root, "--fix");
+    const agents = join(root, "AGENTS.md");
+    writeFileSync(agents, `${readFileSync(agents, "utf-8")}\n## Hard Constraints\n\n- Keep it small.\n\n## Release notes\n\n- Never deploy on a Friday.\n`);
+    const out = runSuite(root);
+    expect(out).toMatch(/^HYGIENE-6 left out 3 constraint candidates as rungate's text/m);
+    expect(JSON.stringify(findings(root))).toContain("Never deploy on a Friday");
+  }, 240_000);
+
   test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
     const root = bare();
     writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");

@@ -23,6 +23,7 @@ import { localCalendarDay } from "../local-calendar-day";
 import { resolveShipPolicy, shipWorkflowRule } from "../ship-mode";
 import { CONSUMER_LABEL } from "../consumer-triage";
 import { readPreservedSection } from "../agents-md-sections";
+import { BASELINE_RULES_AFTER_TEST, BASELINE_RULES_BEFORE_TEST } from "../scaffold/baseline-rules";
 import { NON_GOALS_SECTION } from "../claude-md-contract";
 import { renderNewSCRules } from "../new-sc-rules";
 
@@ -316,13 +317,9 @@ ${repoLine}
 ${nonGoalsSection}
 ## Rules
 
-- Verify before asserting — try it first, report what actually happened
-- Never fake results or hide failures — if it fails, report it honestly
-- Fix all test failures before reporting done — a green suite is the minimum bar
+${BASELINE_RULES_BEFORE_TEST.join("\n")}
 ${testRuleLine}
-- Fix the source, not the output — fix generator, not generated files
-- Commit all changes before reporting done — uncommitted work is lost work
-- Read PROJECT-STATE.md first on session start — it's the session bridge
+${BASELINE_RULES_AFTER_TEST.join("\n")}
 
 ## Commands
 
