@@ -94,7 +94,7 @@ export async function shipGateDecision(command: string, issueNum: string, repo: 
 type Target = { kind: "none" } | { kind: "ambiguous"; reason: string } | { kind: "one"; issue: string; repo?: string };
 
 const PLAIN = /^[A-Za-z0-9_.\/:=@%+,-]+$/;
-/** argv as one shell line `gh a b 'c d'`: a word that is plain stays bare so the literal reader sees `gh issue close 5`. */
+/** argv as one shell line `gh a b 'c d'`: a word that is plain stays bare so the literal reader sees `issue close 5`. */
 export function quoteArgv(argv: string[]): string {
   return ["gh", ...argv].map(w => PLAIN.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`).join(" ");
 }
@@ -148,7 +148,7 @@ function apiTarget(argv: string[], stdinText: string | undefined): Target {
     const queries = [body, ...fields.filter(f => f.key === "query").map(f => f.value)];
     if (!queries.some(q => GRAPHQL_CLOSE.test(q))) return { kind: "none" };
     const id = queries.map(q => /issueId\s*:\s*"?([^",)\s}]+)/.exec(q)?.[1]).find(Boolean);
-    return { kind: "ambiguous", reason: `a GraphQL close mutation names its issue by node id${id ? ` (${id})` : ""}, not by number, so the wrapper cannot vet which issue it closes — close it by \`gh issue close <number> --repo <owner/name>\`` };
+    return { kind: "ambiguous", reason: `a GraphQL close mutation names its issue by node id${id ? ` (${id})` : ""}, not by number, so the wrapper cannot vet which issue it closes — close it with \`issue close <number> --repo <owner/name>\` instead` };
   }
   const unreadable = fields.find(f => f.key === "state" && f.unreadable);
   const closes = fields.some(f => f.key === "state" && CLOSED.test(f.value)) || BODY_CLOSES.test(body) || !!unreadable;
@@ -162,7 +162,7 @@ function apiTarget(argv: string[], stdinText: string | undefined): Target {
 export function closeTarget(argv: string[], env: NodeJS.ProcessEnv, stdinText?: string): Target {
   if (argv[0] === "api") return apiTarget(argv, stdinText);
   if (argv[0] === "issue") {
-    // cobra takes a flag between `issue` and its subcommand (`gh issue -R o/r close 5`): find the subcommand past them.
+    // cobra takes a flag between `issue` and its subcommand (`issue -R o/r close 5`): find the subcommand past them.
     let sub = 1;
     while (sub < argv.length && argv[sub].startsWith("-")) sub += /^(-R|--repo)$/.test(argv[sub]) ? 2 : 1;
     if (argv[sub] !== "close") return { kind: "none" };
