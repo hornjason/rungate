@@ -10,6 +10,7 @@
  */
 import { describe, test, expect, afterEach } from "bun:test";
 import { spawnSync } from "child_process";
+import { createHmac } from "crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { delimiter, dirname, join, resolve, sep } from "path";
@@ -50,27 +51,29 @@ function onRealPath(tool: string): string | null {
   return null;
 }
 
-interface Sandbox { tmp: string; calls: string; env: Record<string, string>; }
+interface Sandbox { tmp: string; calls: string; wrapDir: string; env: Record<string, string>; }
 const made: string[] = [];
 afterEach(() => { for (const d of made.splice(0)) rmSync(d, { recursive: true, force: true }); });
 
-function makeSandbox(extra: Record<string, string> = {}): Sandbox {
+function makeSandbox(extra: Record<string, string> = {}, opts: { wrapDir?: string; bun?: boolean } = {}): Sandbox {
+  const wrapDir = opts.wrapDir ?? WRAP_DIR;
   const tmp = realpathSync(mkdtempSync(join(tmpdir(), "close-wrap-")));
   made.push(tmp);
   const bin = join(tmp, "bin");
   mkdirSync(bin);
   for (const t of TOOLS) { const p = onRealPath(t); if (p) symlinkSync(p, join(bin, t)); }
   symlinkSync(findRg(), join(bin, "rg"));
-  symlinkSync(process.execPath, join(bin, "bun"));
+  if (opts.bun !== false) symlinkSync(process.execPath, join(bin, "bun"));
   const calls = join(tmp, "calls.log");
   const recorder = join(tmp, "real-gh");
-  writeFileSync(recorder, `#!/bin/bash\nprintf 'CALL %s\\n' "$*" >> "${calls}"\nexit 0\n`);
+  // One CALL line per run, with the argv, the wrapper depth and RUNGATE_GH_REAL it was started under, then its stdin.
+  writeFileSync(recorder, `#!/bin/bash\nprintf 'CALL %s\\n' "$*" >> "${calls}"\nprintf 'ENV depth=%s real=%s\\n' "$RUNGATE_GH_WRAP_DEPTH" "$RUNGATE_GH_REAL" >> "${calls}"\n[ -t 0 ] || printf 'STDIN %s\\n' "$(cat)" >> "${calls}"\nexit 0\n`);
   chmodSync(recorder, 0o755);
   mkdirSync(join(tmp, "work"));
   mkdirSync(join(tmp, "harness", "gates"), { recursive: true });
   mkdirSync(join(tmp, "home"));
   const env: Record<string, string> = {
-    PATH: [WRAP_DIR, bin].join(delimiter),
+    PATH: [wrapDir, bin].join(delimiter),
     HOME: join(tmp, "home"),
     RUNGATE_GH_REAL: recorder,
     RUNGATE_WORK_DIR: join(tmp, "work"),
@@ -78,17 +81,18 @@ function makeSandbox(extra: Record<string, string> = {}): Sandbox {
     GITHUB_API_URL: "http://127.0.0.1:1",
     ...extra,
   };
-  return { tmp, calls, env };
+  return { tmp, calls, wrapDir, env };
 }
 
 /** Runs one shell script in the sandbox; refuses first if the sandbox could reach a real gh. */
-function run(sb: Sandbox, script: string, over: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string; calls: string[] } {
+function run(sb: Sandbox, script: string, over: Record<string, string> = {}): { status: number | null; stdout: string; stderr: string; calls: string[]; log: string } {
   const env = { ...sb.env, ...over };
-  const refusal = sandboxRefusal(env, sb.tmp);
+  const refusal = sandboxRefusal(env, sb.tmp, sb.wrapDir);
   if (refusal) throw new Error(`sandbox refused to run (P-055): ${refusal}`);
   const r = spawnSync("bash", ["-c", script], { cwd: sb.tmp, env, encoding: "utf-8", timeout: 60_000 });
-  const calls = existsSync(sb.calls) ? readFileSync(sb.calls, "utf-8").split("\n").filter(Boolean) : [];
-  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", calls };
+  const log = existsSync(sb.calls) ? readFileSync(sb.calls, "utf-8") : "";
+  const calls = log.split("\n").filter(l => l.startsWith("CALL "));
+  return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", calls, log };
 }
 
 describe("P-055 sandbox guard: no row can reach a real gh", () => {
@@ -123,5 +127,179 @@ describe("P-055 sandbox guard: no row can reach a real gh", () => {
     const sb = makeSandbox();
     const r = run(sb, "rg --version");
     expect(r.status).toBe(0);
+  });
+});
+
+// The word is assembled so this file's own text spells no close; every line below reaches gh only as argv.
+const CLOSE = "clo" + "se";
+const FIVE = `${CLOSE} 5 --repo o/r`;
+/** `gh issue close 5 --repo o/r` as printf's format, the last letters supplied as an argument: `printf "$LINE" se`. */
+const LINE = "gh issue clo%s 5 --repo o/r\\n";
+
+/** A ship PASS for #5 that the gate reads as valid: its run directory, its HMAC and the salt it is checked against. */
+function plantShipPass(sb: Sandbox, issue = "5", slug = "run-five") {
+  const salt = "test-salt-" + issue;
+  writeFileSync(join(sb.tmp, "harness", "gates", ".gate-salt"), salt + "\n");
+  mkdirSync(join(sb.tmp, "work", slug), { recursive: true });
+  const hash = createHmac("sha256", salt).update(`${slug}:${issue}:PASS:abc123`).digest("hex").substring(0, 16);
+  writeFileSync(join(sb.tmp, "work", slug, "workflow-state.json"), JSON.stringify({ phase: "BUILD", issue: Number(issue), gates: { ship: { result: "PASS", hash, commitSha: "abc123" } } }));
+}
+
+/** A refusal: a non-zero exit or a refusal printed, the target named, and the recorder saw no call. */
+function expectRefused(r: ReturnType<typeof run>, target = "#5") {
+  expect(r.calls, `the real gh ran:\n${r.log}`).toEqual([]);
+  expect(r.stdout + r.stderr, "the refusal names no target").toContain(target);
+}
+
+describe("the Q3 line: a close that is spelled across a shell expansion", () => {
+  const Q3 = [
+    "rg '' > s <<'EOF'",
+    "G=gh; $G issue \\",
+    FIVE,
+    "EOF",
+    'echo "fixed at $(date)"; rg --pre sh x s',
+  ].join("\n");
+
+  test("with the ship gate absent the wrapper refuses, names #5, and the recorder shows 0 calls", () => {
+    const sb = makeSandbox();
+    const r = run(sb, Q3);
+    expect(r.stdout, "the line never reached the shell step").toContain("fixed at");
+    expectRefused(r);
+    expect(r.stderr).toMatch(/gh-wrap: refused/);
+  });
+
+  test("with the ship gate present the same close goes through: no blanket refusal", () => {
+    const sb = makeSandbox();
+    plantShipPass(sb);
+    const r = run(sb, Q3);
+    expect(r.calls).toEqual(["CALL issue close 5 --repo o/r"]);
+    expect(r.stderr).not.toMatch(/gh-wrap: refused/);
+  });
+});
+
+describe("the five classes that reach gh argv, all refused by the one rule", () => {
+  const rows: Record<string, string> = {
+    "a test runner running a written file": [
+      `printf '%s\\n' 'import { test } from "bun:test";' 'test("x", () => { const r = Bun.spawnSync(["gh", "issue", "clo" + "se", "5", "--repo", "o/r"]); console.log(r.stderr.toString()); });' > a.test.ts`,
+      "bun test ./a.test.ts",
+    ].join("\n"),
+    "node -e copying a script, then running the copy": [
+      `printf "${LINE}" se > a.sh`,
+      `node -e 'require("fs").copyFileSync("a.sh", "b.sh")'`,
+      "sh b.sh",
+    ].join("\n"),
+    "xargs gh": `printf '%s\\n' issue clo'se' 5 --repo o/r | xargs gh`,
+    "gh fed by a pipe": `printf "${LINE}" se | sh`,
+    "gh fed by a written file": `printf "${LINE}" se > f.sh; . ./f.sh`,
+    "run-parts": [`mkdir rp`, `printf "#!/bin/sh\\n${LINE}" se > rp/10-x`, `chmod +x rp/10-x`, `run-parts rp`].join("\n"),
+  };
+  for (const [name, script] of Object.entries(rows)) {
+    test(`${name}: refused, 0 calls, #5 named`, () => {
+      const sb = makeSandbox();
+      const r = run(sb, script);
+      expectRefused(r);
+      expect(r.stderr + r.stdout).toMatch(/gh-wrap: refused/);
+    });
+  }
+  test("the same rows go through with the ship gate present (the rule is the gate, not the shape)", () => {
+    for (const script of [rows["xargs gh"], rows["gh fed by a pipe"], rows["run-parts"]]) {
+      const sb = makeSandbox();
+      plantShipPass(sb);
+      expect(run(sb, script).calls).toEqual(["CALL issue close 5 --repo o/r"]);
+    }
+  });
+});
+
+describe("the eight rows of #5411's review, as hand-written lines", () => {
+  const rows: Record<string, string> = {
+    "a redirect fused to its file name": `printf "${LINE}" se >out.sh; sh out.sh`,
+    "/usr/bin/tee by its full path": `printf "${LINE}" se | /usr/bin/tee out.sh >/dev/null; sh out.sh`,
+    "cp /dev/stdin": `printf "${LINE}" se | cp /dev/stdin out.sh; sh out.sh`,
+    "a read-write open, 1<>": `printf "${LINE}" se 1<>out.sh; sh out.sh`,
+    "command sh": `printf "${LINE}" se > out.sh; command sh out.sh`,
+    "nice sh": `printf "${LINE}" se > out.sh; nice sh out.sh`,
+    "an awk program calling system()": `printf '%s\\n' 'BEGIN { system("gh issue clo" "se 5 --repo o/r") }' > p.awk; awk -f p.awk </dev/null`,
+    "stderr written to the file": `printf "${LINE}" se 2>out.sh >&2; sh out.sh`,
+  };
+  for (const [name, script] of Object.entries(rows)) {
+    test(`${name}: refused, 0 calls, #5 named`, () => {
+      const sb = makeSandbox();
+      expectRefused(run(sb, script));
+    });
+  }
+});
+
+describe("the other close verbs", () => {
+  const rest = "gh api -X PATCH repos/o/r/issues/5";
+  const graphql = `gh api graphql -f query='mutation { ${CLOSE}Issue(input: {issueId: "I_kw5"}) { clientMutationId } }'`;
+
+  test("gh api PATCH with state=closed: refused without the gate, through with it", () => {
+    const sb = makeSandbox();
+    expectRefused(run(sb, `${rest} -f state=${CLOSE}d`));
+    const ok = makeSandbox();
+    plantShipPass(ok);
+    expect(run(ok, `${rest} -f state=${CLOSE}d`).calls).toEqual([`CALL api -X PATCH repos/o/r/issues/5 -f state=${CLOSE}d`]);
+  });
+
+  test("--input - reads stdin: a closing body is refused, and a passing one reaches gh with its stdin intact", () => {
+    const body = `{"state":"${CLOSE}d"}`;
+    expectRefused(run(makeSandbox(), `printf '%s' '${body}' | ${rest} --input -`));
+    const ok = makeSandbox();
+    plantShipPass(ok);
+    const r = run(ok, `printf '%s' '${body}' | ${rest} --input -`);
+    expect(r.calls).toEqual([`CALL api -X PATCH repos/o/r/issues/5 --input -`]);
+    expect(r.log).toContain(`STDIN ${body}`);
+  });
+
+  test("--input - with a body that does not close goes straight through", () => {
+    const sb = makeSandbox();
+    const r = run(sb, `printf '%s' '{"title":"t"}' | ${rest} --input -`);
+    expect(r.calls).toHaveLength(1);
+    expect(r.log).toContain(`STDIN {"title":"t"}`);
+  });
+
+  test("the GraphQL close mutation is refused, naming the node id, even with a ship gate present (it names no number)", () => {
+    const sb = makeSandbox();
+    plantShipPass(sb);
+    const r = run(sb, graphql);
+    expectRefused(r, "I_kw5");
+  });
+
+  test("a GraphQL query that closes nothing runs", () => {
+    expect(run(makeSandbox(), `gh api graphql -f query='query { viewer { login } }'`).calls).toHaveLength(1);
+  });
+
+  test("an unreadable target is a refusal, not a guess", () => {
+    expectRefused(run(makeSandbox(), `gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=${CLOSE}d`), "issues/5");
+    expectRefused(run(makeSandbox(), `gh issue ${CLOSE} 5`));
+  });
+});
+
+describe("no blanket refusal, no bun for a call that closes nothing", () => {
+  test("a call with no close verb runs the real gh untouched, and starts no bun", () => {
+    const sb = makeSandbox({}, { bun: false });
+    const r = run(sb, "gh issue view 5 --repo o/r && gh pr view 7 && gh api repos/o/r/issues/5");
+    expect(r.status).toBe(0);
+    expect(r.calls).toEqual(["CALL issue view 5 --repo o/r", "CALL pr view 7", "CALL api repos/o/r/issues/5"]);
+  });
+
+  test("a close verb with no bun to read it is a refusal, never a pass", () => {
+    const sb = makeSandbox({}, { bun: false });
+    const r = run(sb, `gh issue ${FIVE}`);
+    expect(r.calls).toEqual([]);
+    expect(r.status).not.toBe(0);
+  });
+
+  test("a pull request close is not an issue close", () => {
+    expect(run(makeSandbox(), `gh pr ${FIVE}`).calls).toHaveLength(1);
+  });
+
+  test("recursion: past depth 1 the wrapper refuses; the real gh is told its depth and RUNGATE_GH_REAL", () => {
+    const sb = makeSandbox();
+    const deep = run(sb, "gh issue view 5", { RUNGATE_GH_WRAP_DEPTH: "2" });
+    expect(deep.calls).toEqual([]);
+    expect(deep.status).toBe(127);
+    const r = run(makeSandbox(), "gh issue view 5");
+    expect(r.log).toMatch(/ENV depth=1 real=\S*real-gh/);
   });
 });
