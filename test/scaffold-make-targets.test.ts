@@ -98,6 +98,20 @@ describe("#5415: an existing dev.start that names a missing script is reported, 
     expect(auditLines(configured("npm run dev").dir)).toEqual([]);
   });
 
+  test("`bun run <name>` that resolves to an installed bin, or a listed dependency, is not a gap", () => {
+    const installed = configured("bun run vite", { dev: "x" });
+    mkdirSync(join(installed.dir, "node_modules", ".bin"), { recursive: true });
+    writeFileSync(join(installed.dir, "node_modules", ".bin", "vite"), "");
+    expect(auditLines(installed.dir), "an installed bin is a working command").toEqual([]);
+
+    const listed = configured("bun run vite", { dev: "x" });
+    writeFileSync(join(listed.dir, "package.json"), JSON.stringify({ name: "fixture", scripts: { dev: "x" }, devDependencies: { vite: "^5" } }));
+    expect(auditLines(listed.dir), "a listed dependency is not installed yet, not a gap").toEqual([]);
+
+    const neither = configured("bun run vite", { dev: "x" });
+    expect(auditLines(neither.dir), "no script, no bin, no dependency still fires").toHaveLength(1);
+  });
+
   test("a `bun run <other>` names that script", () => {
     const { dir } = configured("bun run serve", { dev: "x" });
     const lines = auditLines(dir);
