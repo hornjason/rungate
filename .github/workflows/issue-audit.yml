@@ -19,6 +19,10 @@
 name: Issue closure audit
 
 on:
+  # #5426: the outcome read, on every close. A close with no ship record is labelled
+  # (and reopened when it carries a ship-priority label) the moment it happens.
+  issues:
+    types: [closed]
   schedule:
     - cron: "17 6 * * *" # daily, off the hour to avoid the scheduler's peak
   workflow_dispatch:
@@ -51,8 +55,34 @@ jobs:
       # typed boolean today, but a run: line that reads `${{ inputs.* }}`
       # directly is one input-type change away from the injection GitHub's own
       # guidance opens with.
+      # The label is created here if absent, and left alone if present. This step
+      # may not stop the audit (a protected close must still reopen); the audit's
+      # own label call creates a missing label and is the red job if it cannot.
+      - name: Ensure the finding labels exist
+        if: github.event_name == 'issues'
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          gh label list --repo "$GITHUB_REPOSITORY" --limit 1000 --json name -q '.[].name' | grep -qx closed-without-ship ||
+            gh label create closed-without-ship --repo "$GITHUB_REPOSITORY" \
+              --description "Closed with no ship record (issue-audit)" --color B60205
+          gh label list --repo "$GITHUB_REPOSITORY" --limit 1000 --json name -q '.[].name' | grep -qx ship-link-lost ||
+            gh label create ship-link-lost --repo "$GITHUB_REPOSITORY" \
+              --description "Closed by hand; a merged PR references it (issue-audit)" --color D93F0B
+
+      # An issues: closed run audits that one issue with --apply --reopen: reopen
+      # stays limited to the ship-priority labels, every other close is labelled.
+      # The number reaches the shell through env, never interpolated.
       - name: Audit
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           APPLY: ${{ inputs.apply && '--apply' || '' }}
-        run: bun scripts/audit-issue-closures.ts --repo "$GITHUB_REPOSITORY" $APPLY
+          EVENT_NAME: ${{ github.event_name }}
+          ISSUE_NUMBER: ${{ github.event.issue.number }}
+        run: |
+          if [ "$EVENT_NAME" = "issues" ]; then
+            bun scripts/audit-issue-closures.ts --repo "$GITHUB_REPOSITORY" --issue "$ISSUE_NUMBER" --apply --reopen
+          else
+            bun scripts/audit-issue-closures.ts --repo "$GITHUB_REPOSITORY" $APPLY
+          fi

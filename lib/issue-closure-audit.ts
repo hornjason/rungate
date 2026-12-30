@@ -48,6 +48,8 @@
  * gets reviewed as though it claimed everything.
  */
 
+import { resolveGitHubToken } from "./github";
+
 /** One closed issue, reduced to what the decision reads. */
 export interface ClosedIssue {
   number: number;
@@ -275,6 +277,7 @@ export function classifyClosure(issue: ClosedIssue): { kind: FindingKind; reason
 export function closedWithoutRecord(
   issues: ClosedIssue[],
   epoch: string = AUDIT_EPOCH,
+  includeReported = false,
 ): ClosureFinding[] {
   const before = Date.parse(epoch);
   const out: ClosureFinding[] = [];
@@ -287,8 +290,9 @@ export function closedWithoutRecord(
     if (issue.closedBy !== null) continue;
     if (issue.stateReason === NOT_PLANNED) continue;
     if (issue.labels.includes(EXEMPT_LABEL)) continue;
-    // Already reported, under either finding label (#1279).
-    if (issue.labels.some(l => l === FINDING_LABEL || l === LINK_LOST_LABEL)) continue;
+    // Already reported, under either finding label (#1279). A one-issue run is a
+    // fresh close event, so a re-close is judged again (#5426 review).
+    if (!includeReported && issue.labels.some(l => l === FINDING_LABEL || l === LINK_LOST_LABEL)) continue;
     // Both kinds are findings. The classification says what the remedy is; it
     // never decides whether to report. A `continue` here for LINK_LOST is the
     // cheapest wrong fix for this issue — the list shrinks by 83% and a
@@ -323,6 +327,9 @@ export const PROTECTED_LABELS = ["p1-ship-next", "p2-this-week"];
 
 export function shouldReopen(finding: ClosureFinding, reopenEnabled: boolean): boolean {
   if (!reopenEnabled) return false;
+  // LINK_LOST shipped: the remedy is repairing the attribution, never
+  // re-doing the work, so it never returns to the ship queue (#5426 review).
+  if (finding.kind === "LINK_LOST") return false;
   return finding.issue.labels.some(l => PROTECTED_LABELS.includes(l));
 }
 
@@ -510,4 +517,42 @@ export function openCloserReport(reading: OpenCloserReading, scanned: number): s
 export function mergedPullNodes(data: any): unknown[] | null {
   const nodes = data?.repository?.pullRequests?.nodes;
   return Array.isArray(nodes) ? nodes : null;
+}
+
+/**
+ * P-055 sandbox guard (#5426): a marked sandbox run, or a by-hand `--apply`,
+ * never writes to GitHub. It guards writes only: a read-only run with no
+ * marker reads the real tracker, and an inherited `GITHUB_ACTIONS=true` counts
+ * as being inside Actions, so the guard is an accident stop, not a boundary.
+ *
+ * `scripts/audit-issue-closures.ts --apply --reopen` writes to a real tracker.
+ * It runs for real only inside `.github/workflows/issue-audit.yml`, where
+ * neither variable below is set. A run that IS marked as a sandbox (`bun test`
+ * sets `NODE_ENV=test`; a worker may set `RUNGATE_AUDIT_SANDBOX`) may call only
+ * a fake API: a token must be set in the environment (so the `gh auth token`
+ * fallback never supplies a real credential) and `GITHUB_API_URL` must name a
+ * loopback host. A run that writes (`--apply`) outside GitHub Actions counts as
+ * a sandbox too, so a worker running it by hand is refused unless it points at
+ * a loopback fake (setting `GITHUB_ACTIONS=true` by hand defeats this). Returns why the call is refused, or `null` when it may go on.
+ */
+export function sandboxRefusal(env: Record<string, string | undefined>, apply = false): string | null {
+  const writesOutsideActions = apply && env.GITHUB_ACTIONS !== "true";
+  if (env.NODE_ENV !== "test" && !env.RUNGATE_AUDIT_SANDBOX && !writesOutsideActions) return null;
+  // A copy, never `process.env` itself: the resolver asks `gh auth token` of the
+  // real environment, which is the very credential this guard keeps out.
+  if (!resolveGitHubToken({ ...env })) {
+    return "sandbox run with GITHUB_TOKEN unset: a token from `gh auth token` could reach the real API";
+  }
+  const raw = env.GITHUB_API_URL?.trim();
+  if (!raw) return "sandbox run with no GITHUB_API_URL: the client would call api.github.com";
+  let host: string;
+  try {
+    host = new URL(raw).hostname;
+  } catch {
+    return `sandbox run with GITHUB_API_URL that is not a URL: ${raw}`;
+  }
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+    return `sandbox run with GITHUB_API_URL on ${host}: only a loopback fake may be called`;
+  }
+  return null;
 }
