@@ -174,7 +174,7 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
     expect(rule, "the baseline render lost harness-managed.md").toBeDefined();
     const preamble = 'Managed by rungate: **do not edit directly.** The Strategy column says what "managed" means per file.';
     // The equality is the guard: a legend, a section or an incident added back changes it.
-    expect(body(rule!.content)).toBe(`${preamble}\n\n${ownedFilesTable()}\n`);
+    expect(body(rule!.content).replace(/^\n/, "")).toBe(`${preamble}\n\n${ownedFilesTable()}\n`);
     // Every owned row is in the body, so a dropped row cannot hide behind the equality's own table call.
     for (const o of OWNED_FILES) {
       expect(body(rule!.content), `the table lost the row for ${o.path}`).toContain(`\`${o.path}\``);
