@@ -427,7 +427,7 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
       `UNMEASURED — the spec's placement could not be read:\n` +
         reading.unmeasuredReasons.map(r => `  - ${r}`).join("\n") +
         `\n\nPlace each criterion with a line indented beneath it: placement: Phase <N>, or one of ` +
-        `${NON_PHASE_PLACEMENTS.map(v => JSON.stringify(v)).join(", ")}. ` +
+        `${NON_PHASE_PLACEMENTS.join(", ")} (written bare, with no quotes). ` +
         `\`rungate plan-spec <spec> --placement\` prints what is read.`,
     );
   }

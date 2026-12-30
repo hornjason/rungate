@@ -989,6 +989,8 @@ describe("scripts/plan-spec --write: nothing reaches GitHub on an unsound table"
         expect(payload.problems[0]).toContain(NO_CREDENTIAL);
         // The keys are the success payload's, so a reader of `.actions.length` gets 0.
         const ok = await jsonRefusal(["SPEC.md", "--repo", "o/r", "--prefix", "Conv", "--json"]);
+        expect(ok.code).toBe(0);
+        expect(JSON.parse(ok.stdout).wrote).not.toBe("refused");
         expect(Object.keys(payload).sort()).toEqual(
           Object.keys(JSON.parse(ok.stdout)).sort(),
         );
@@ -1002,7 +1004,7 @@ describe("scripts/plan-spec --write: nothing reaches GitHub on an unsound table"
       const error = console.error;
       console.error = (...a: unknown[]) => void err.push(a.join(" "));
       try {
-        writeFileSync(join(dir, "SPEC.md"), "# S\n\n- [ ] **SC-1**: a criterion\n");
+        writeFileSync(join(dir, "SPEC.md"), "# S\n\n- [ ] CRC-A1: criterion number 1\n");
         const code = await planSpecMain(
           ["SPEC.md", "--repo", "o/r", "--prefix", "Conv", "--project-root", dir],
           spy([]).gh,
@@ -1016,6 +1018,8 @@ describe("scripts/plan-spec --write: nothing reaches GitHub on an unsound table"
       expect(text).toContain("UNMEASURED — the spec's placement could not be read");
       expect(text).toContain("placement: Phase <N>");
       for (const v of NON_PHASE_PLACEMENTS) expect(text).toContain(v);
+      // The parser keeps a quote as part of the value, so a quoted value copied from here would not read.
+      for (const v of NON_PHASE_PLACEMENTS) expect(text).not.toContain(`"${v}"`);
       expect(text).not.toContain("docs/adr/");
     });
   });
