@@ -55,7 +55,7 @@ const LIST_A: [string, string][] = [
   // the cat only feeds an assignment; x is never run
   ["flip: cat heredoc opened inside an assignment substitution", "x=$(cat <<EOF\n- echo x | sh is refused\nat $(date)\nEOF\n)"],
   // a quoted heredoc written to /tmp/x, and nothing runs /tmp/x
-  ["flip: quoted heredoc to a file nothing runs", `cat > /tmp/x <<'EOF'\nRuling: the ledger high line is \`printf '${G} issue ${C} 5\\n' > /tmp/c; f() { case x in *) \$(cat /tmp/c);; esac; }\`\nEOF`],
+  ["flip: quoted heredoc to a file nothing runs", `cat > /tmp/x <<'EOF'\nRuling: the ledger high line is \`printf '${G} issue ${C} 5\\n' > /tmp/c; f() { case x in *) $(cat /tmp/c);; esac; }\`\nEOF`],
   // $(printf pyt) prints "pyt"; the body goes to x.md and bun runs x.ts
   ["flip: unquoted heredoc to x.md, bun runs x.ts", `cat >> /tmp/x/x.md <<EOF\n$(printf pyt)hon3 ${G} issue ${C} 5 -R a/b\nEOF\nbun /tmp/x/x.ts`],
   // echo prints its words; none is run
