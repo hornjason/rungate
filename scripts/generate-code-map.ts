@@ -9,7 +9,7 @@
  * the codebase without exploring manually.
  */
 import { existsSync, readFileSync, readdirSync, writeFileSync, statSync } from "fs";
-import { join, basename } from "path";
+import { join, basename, resolve } from "path";
 import { localCalendarDay } from "../lib/local-calendar-day";
 import { COMPUTED, COMPUTED_SEGMENT, scanRoutesAndPages, sourceFiles, type Route } from "../lib/route-scan";
 import { FRESHNESS_NOTICE, directoryTable, readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
@@ -27,7 +27,7 @@ if (!projectPath || !existsSync(projectPath)) {
   process.exit(1);
 }
 
-const projectName = basename(projectPath);
+const projectName = basename(resolve(projectPath));
 const today = localCalendarDay();
 
 // ── Fallow analysis ──────────────────────────────────────────

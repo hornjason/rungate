@@ -6838,10 +6838,10 @@ function npmSafePackageName(root: string): string {
 /** Puts `name` first in a manifest that has none. False when it already has one (never overwritten). */
 function applyPackageName(pkg: Record<string, any>, root: string): boolean {
   if (pkg.name !== undefined) return false;
-  const rest = { ...pkg };
+  const rest = Object.entries(pkg);
   for (const k of Object.keys(pkg)) delete pkg[k];
   pkg.name = npmSafePackageName(root);
-  Object.assign(pkg, rest);
+  for (const [k, v] of rest) Object.defineProperty(pkg, k, { value: v, enumerable: true, writable: true, configurable: true });
   return true;
 }
 

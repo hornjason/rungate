@@ -188,6 +188,7 @@ describe("scaffold . names the project after its directory (#5410, SC-73)", () =
     const out = scaffoldDot(root);
     expect(out).toContain("UPDATED: package.json (name)");
     expect(read(root).name).toBe("acme");
+    expect(readFileSync(join(root, "CODE-MAP.md"), "utf-8")).toContain("# Code Map — acme"); // scripts/generate-code-map.ts read basename(".")
   }, 120_000);
 });
 
@@ -230,6 +231,7 @@ describe("ensurePackageName (#5410, SC-73)", () => {
     const skip = named("acme", JSON.stringify({ devDependencies: { rungate: "^0.8.55" } }));
     const a1: string[] = [];
     addPaiHarnessDevDep(skip, a1, "0.8.55");
+    expect(a1.join("\n")).toContain("SKIP: rungate devDep");
     expect(read(skip).name).toBe("acme");
     expect(a1).toContain("UPDATED: package.json (name)");
     const add = named("acme", JSON.stringify({ scripts: { build: "tsc" } }));
