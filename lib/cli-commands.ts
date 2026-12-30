@@ -144,7 +144,7 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   "create-sc": {
     script: "scripts/create-sc.ts",
     summary: "Write a success-criterion line from a registered pattern, or a behavioural one as stated",
-    usage: "rungate create-sc (--pattern <name> --params '<json>' | --behavioral <sentence>) [--spec <file>] [--owner <name>] [--project-root <dir>]",
+    usage: "rungate create-sc (--pattern <name> --params '<json>' | --behavioral <sentence>) [--spec <file>] [--phase <N>] [--owner <name>] [--project-root <dir>]",
     projectRootFlag: true,
   },
   "convert-spec": {

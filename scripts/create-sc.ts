@@ -7,6 +7,7 @@
  *   bun scripts/create-sc.ts --pattern file-exists --params '{"file":"AGENTS.md"}' --spec specs/MY-SPEC.md
  *   bun scripts/create-sc.ts --pattern file-exists --params '{...}' --spec specs/X.md --owner '#725'
  *   bun scripts/create-sc.ts --behavioral "<the owner's sentence>" --spec specs/MY-SPEC.md
+ *   bun scripts/create-sc.ts --behavioral "<sentence>" --spec specs/MY-SPEC.md --phase 1
  *   bun scripts/create-sc.ts --list
  *   bun scripts/create-sc.ts --behavioral "<sentence>" --spec specs/X.md --project-root <dir>
  *
@@ -40,6 +41,7 @@ import { describeReading } from "../lib/sc-id-cross-tree";
 import { currentScOwner } from "../lib/sc-reservations";
 import { skipLine } from "../lib/derived-spec";
 import { specDeclaresEvidence } from "../lib/spec-evidence";
+import { parsePlacementTable } from "../lib/spec-placement";
 import { criterionEvidenceLines } from "../lib/spec-template";
 import { maySpecBeWritten, writeSpec } from "../lib/write-spec";
 import { join, relative, resolve, sep } from "path";
@@ -101,6 +103,27 @@ if (!patternName && behavioral === undefined) {
   process.exit(1);
 }
 
+// #5395: `--phase <N>` writes the placement line plan-spec reads (ADR-026). A
+// whole number, 0 or above, checked here: before an id is allocated and before
+// any file is touched, so a refusal writes nothing. No phase is guessed.
+const phaseFlag = getFlag("phase");
+let phase: string | undefined;
+if (hasFlag("phase")) {
+  if (phaseFlag === undefined || !/^(0|[1-9]\d*)$/.test(phaseFlag)) {
+    console.error(
+      `ERROR: --phase needs a whole number of 0 or above after it, with no leading zero, the phase the criterion is placed in (--phase 1); got ${phaseFlag === undefined ? "nothing" : `"${phaseFlag}"`}`,
+    );
+    process.exit(1);
+  }
+  if (!getFlag("spec")) {
+    console.error("ERROR: --phase places a criterion in a spec, so it needs --spec <file>");
+    process.exit(1);
+  }
+  // The validated text, not a number: `Number("1" + "0".repeat(21))` prints as
+  // `1e+21`, which the reader does not take for a phase.
+  phase = phaseFlag;
+}
+
 // Parse params
 const paramsRaw = getFlag("params");
 let params: Record<string, string> = {};
@@ -132,6 +155,16 @@ try {
       process.exit(1);
     }
     const content = readFileSync(specPath, "utf-8");
+    // #5395: a spec placed by the older table takes its placements there, and a
+    // placement line beside that table makes the whole reading UNMEASURED
+    // (SC-2806): refused before an id is allocated, nothing written.
+    if (phase !== undefined && parsePlacementTable(content).some(r => r.ids.length > 0)) {
+      console.error(
+        `ERROR: ${specArg} is placed by the older phase placement table, and a placement line beside that table makes the whole reading UNMEASURED. ` +
+          `Convert it first: rungate plan-spec ${specArg} --convert-placement --write. Nothing was written.`,
+      );
+      process.exit(1);
+    }
     // The whole namespace, not just this file: SC ids are global, and
     // allocating from one spec's content is what produced ten collisions
     // (#392). A spec outside specs/ still gets the local answer.
@@ -179,7 +212,12 @@ try {
     // #5381: a spec that declares `evidence: required` gets the template's two
     // lines beneath the criterion, from the function the template uses, so the
     // first criterion a consumer adds does not turn its Gates job red.
-    const newContent = placeScLine(content, scLine, specDeclaresEvidence(content) ? criterionEvidenceLines() : []);
+    // #5395: `--phase` adds the placement line last in the block, where
+    // finding-promotion writes it, after `needs:` and `proved-by:` when present.
+    const newContent = placeScLine(content, scLine, [
+      ...(specDeclaresEvidence(content) ? criterionEvidenceLines() : []),
+      ...(phase !== undefined ? [`      placement: Phase ${phase}`] : []),
+    ]);
     // A deferred spec's criteria count is banked, and SC-2734 refuses a bank
     // that disagrees with it. Decided BEFORE the spec is written, so a refusal
     // writes neither file. The path is a literal so the spec-write sweep

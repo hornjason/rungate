@@ -99,7 +99,9 @@ function criteriaBlock(criteria: string[]): string {
     : ["- [ ] SC-TODO: [first criterion — atomic, verifiable, 8-12 words]"];
 
   return lines
-    .map(line => `${line}\n${criterionEvidenceLines().join("\n")}\n`)
+    // #5395: the placement line is the template's own, not `criterionEvidenceLines`,
+    // which `create-sc` shares and which must write none without `--phase`.
+    .map(line => `${line}\n${[...criterionEvidenceLines(), "      placement: Phase 1"].join("\n")}\n`)
     .join("\n");
 }
 
@@ -184,7 +186,7 @@ A row that needs a judgement call is not a decision criterion yet.
 
 ## Success Criteria
 
-Each criterion carries two lines. \`needs:\` says at authoring time what kind
+Each criterion carries three lines. \`needs:\` says at authoring time what kind
 of proof this takes — one of \`test\`, \`measurement\`, \`run\`, \`review\`.
 \`proved-by:\` names what actually ran, and **a ticked criterion with it blank
 fails the build** (\`lib/spec-evidence.ts\`). If you are deliberately not
@@ -215,6 +217,14 @@ scripts/…\` line resolves against that project's own \`scripts/\` directory,
 where this tool does not live, so the instruction would name a path the
 reader does not have — and the frontmatter above would declare a gate the
 reader cannot run.
+
+The third line, \`placement: Phase <N>\`, says which phase the criterion belongs
+to (or one of \`Blocked\`, \`Done\`, \`Not adopted — deliberate\`,
+\`Not observable here\`). \`rungate plan-spec\` makes one milestone per phase from
+that line and refuses a spec none of whose criteria carry it, and
+\`rungate create-sc ... --phase <N>\` writes it for the criterion it adds. Which
+phase is your call: \`SC-TODO\` is no criterion, so the line beneath it is inert
+until you give the placeholder an id.
 
 ${criteriaBlock(input.criteria)}`;
 }
