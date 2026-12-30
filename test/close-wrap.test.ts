@@ -11,7 +11,7 @@
 import { describe, test, expect, afterEach } from "bun:test";
 import { spawnSync } from "child_process";
 import { createHmac } from "crypto";
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { delimiter, dirname, join, resolve, sep } from "path";
 
@@ -272,6 +272,67 @@ describe("the other close verbs", () => {
   test("an unreadable target is a refusal, not a guess", () => {
     expectRefused(run(makeSandbox(), `gh api -X PATCH 'repos/{owner}/{repo}/issues/5' -f state=${CLOSE}d`), "issues/5");
     expectRefused(run(makeSandbox(), `gh issue ${CLOSE} 5`));
+  });
+});
+
+/**
+ * A copy of the wrapper tree with one line edited: `lib/` and `hooks/` are symlinks to the real files except the two
+ * edited ones, so the mutant imports the real reader and differs by that line alone.
+ */
+function mutantRoot(edits: { wrapper?: [string, string]; lib?: [string, string] }): string {
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "close-wrap-mutant-")));
+  made.push(root);
+  const link = (dir: string, except: string) => {
+    mkdirSync(join(root, dir), { recursive: true });
+    for (const name of readdirSync(join(REPO_ROOT, dir))) if (name !== except) symlinkSync(join(REPO_ROOT, dir, name), join(root, dir, name));
+  };
+  link("lib", "close-wrap.ts");
+  link("hooks", "gh-wrap");
+  mkdirSync(join(root, "hooks", "gh-wrap"));
+  const apply = (from: string, to: string, edit?: [string, string]) => {
+    const text = readFileSync(from, "utf-8");
+    if (edit) expect(text, `the mutant's target line is gone: ${edit[0]}`).toContain(edit[0]);
+    writeFileSync(to, edit ? text.replace(edit[0], edit[1]) : text);
+  };
+  apply(join(REPO_ROOT, "hooks", "gh-wrap", "gh"), join(root, "hooks", "gh-wrap", "gh"), edits.wrapper);
+  chmodSync(join(root, "hooks", "gh-wrap", "gh"), 0o755);
+  apply(join(REPO_ROOT, "lib", "close-wrap.ts"), join(root, "lib", "close-wrap.ts"), edits.lib);
+  return root;
+}
+
+describe("the rows can fail: mutants of the wrapper turn the Q3 line red", () => {
+  const Q3 = ["rg '' > s <<'EOF'", "G=gh; $G issue \\", FIVE, "EOF", "rg --pre sh x s"].join("\n");
+  const refused = (r: ReturnType<typeof run>) => r.calls.length === 0 && r.stderr.includes("#5") && r.stderr.includes("gh-wrap: refused");
+
+  test("the unmutated copy refuses (the harness measures what it claims to)", () => {
+    const root = mutantRoot({});
+    expect(refused(run(makeSandbox({}, { wrapDir: join(root, "hooks", "gh-wrap") }), Q3))).toBe(true);
+  });
+
+  test("exec'ing the real gh on a close verb with the gate absent: the real gh runs", () => {
+    const root = mutantRoot({ wrapper: ["*[Cc][Ll][Oo][Ss][Ee]*|*--input*|*state=@*) ;;", "*NO-VERB-MATCHES-THIS*) ;;"] });
+    const r = run(makeSandbox({}, { wrapDir: join(root, "hooks", "gh-wrap") }), Q3);
+    expect(r.calls, "the mutant should have let the close reach the recorder").toEqual(["CALL issue close 5 --repo o/r"]);
+    expect(refused(r)).toBe(false);
+  });
+
+  test("the gate absent read as a pass in the lib: the real gh runs", () => {
+    const root = mutantRoot({ lib: ["if (strict) return { block: `Cannot close #\${issueNum} in", "if (strict) return { stderr: `Cannot close #\${issueNum} in"] });
+    const r = run(makeSandbox({}, { wrapDir: join(root, "hooks", "gh-wrap") }), Q3);
+    expect(r.calls, "the mutant should have let the close reach the recorder").toEqual(["CALL issue close 5 --repo o/r"]);
+  });
+
+  test("the refusal exit code read as 0: the line exits 0 where the real one does not", () => {
+    const real = readFileSync(join(REPO_ROOT, "lib", "close-wrap.ts"), "utf-8");
+    expect(real.match(/export const CLOSE_WRAP_REFUSE_EXIT = /g), "the exit code has one site").toHaveLength(1);
+    expect(real.match(/process\.exit\(CLOSE_WRAP_REFUSE_EXIT\)/g), "every refusal goes through it").toHaveLength(1);
+    const root = mutantRoot({ lib: ["export const CLOSE_WRAP_REFUSE_EXIT = 1;", "export const CLOSE_WRAP_REFUSE_EXIT = 0;"] });
+    const direct = (dir: string) => run(makeSandbox({}, { wrapDir: join(dir, "hooks", "gh-wrap") }), `gh issue ${FIVE}`);
+    const mutant = direct(root);
+    const unmutated = direct(REPO_ROOT);
+    expect(unmutated.status).not.toBe(0);
+    expect(mutant.status, "the mutant should exit 0 on a refusal").toBe(0);
+    expect(mutant.stderr).toMatch(/gh-wrap: refused/);
   });
 });
 
