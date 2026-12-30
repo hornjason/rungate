@@ -31,7 +31,7 @@ Claim 5 of SUCCESS.md is "the harness works on a repo that is not this one". A c
 
 ## Decisions
 
-Each is a proposed default. Jason accepts, edits or drops it on the pull request.
+Decision 1 was taken by Jason (option A, see Status); Decisions 2 to 6 follow from it as written, and were accepted with it.
 
 1. **Whether to admit the kind, and which — proposed: option A.**
    - **A. Base and diff only (recommended).** The reading above. It covers #3323: the cited lines sit outside every hunk and are main's lines shifted by the net length of the hunks above (the mapping ADR-052's Amendment A1 describes, from `git diff -U0 --no-renames --no-ext-diff <merge-base> <head>`, with the two lines' normalised text compared as a check). It does not cover a finding on a line the pin bump itself regenerated: that line is in a hunk and keeps blocking, and the waiver route (ADR-052) remains for it. It reads no head config, pin or generated text, so the four rounds of #5262 (each a head input the gate read) have nothing to find in it. The diff is the branch's own output, and the ADR says so: the kind reads it only to learn which lines the branch left unchanged, a line outside every hunk is by construction the base's line, and a branch can move a line into a hunk only by editing it, which makes it block. The banner is read at the base and a hunk in the banner's preamble (deleting or altering it) turns the kind off for the file, so a head cannot unmanage a file and keep the kind live. **The risk, recorded:** a hunk elsewhere in the file can change what an untouched line does, so a finding about the interaction is read as rungate's. A hand edit inside a hunk is itself a changed line, and findings on changed lines block as today; a regenerated hunk is rungate's output and cannot be told from a hand edit without running the generator, which is what option B pays for.
@@ -54,7 +54,7 @@ Each is a proposed default. Jason accepts, edits or drops it on the pull request
 
 ## Criteria
 
-- CRC-N11: A blocking finding on a consumer file whose managed banner is present at the base ref, at a cited line that no hunk of the diff between the merge base and the head touches, inside a job rungate always emits, in a file with no hunk in its banner preamble or its non-`jobs:` top-level keys, and with no hunk in that job, is reported non-blocking and counted in the verdict, in the verdict and in the #4062 replay alike; a file or line that cannot be compared keeps blocking and says UNMEASURED, and a hand-edited line blocks (2026-12-30, ADR-055) (behavioral)
+- CRC-N11: A blocking finding below `critical` on a consumer file whose managed banner is present at the base ref, at a cited line that no hunk of the diff between the merge base and the head touches, inside a job rungate always emits, in a file with no hunk in its banner preamble or its non-`jobs:` top-level keys, and with no hunk in that job, is reported non-blocking and counted in the verdict, in the verdict and in the #4062 replay alike; a file or line that cannot be compared keeps blocking and says UNMEASURED, and a hand-edited line blocks (2026-12-30, ADR-055) (behavioral)
 
 ## Decomposition
 
