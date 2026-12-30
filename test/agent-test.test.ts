@@ -791,7 +791,7 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     writeFileSync(join(realHome, ".gitconfig"), "[user]\n\tname = fixture\n");
     probe(dir, realHome);
     const log = join(dir, "run.log");
-    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, ...extra], {
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, "--regex-backtracking", stub, ...extra], {
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, HOME: realHome },
@@ -1078,6 +1078,62 @@ describe("#4360: agent-test runs the regex-backtracking reading", () => {
     expect(m.stderr, "the mutant loaded and read the exit 2").toContain("UNMEASURED — regex-backtracking exited 2");
     expect(m.stderr, "the mutant did not crash").not.toMatch(/SyntaxError|ReferenceError|TypeError/);
     expect(m.ran, "stopping on exit 2 skips the suites the real script runs").toBe(false);
+  });
+});
+
+// #5386: the run stops at the first failing suite (bun's `--bail`), as #4482 stops on a regex finding; `--keep-going` runs them all.
+describe("#5386: agent-test stops at the first failing suite", () => {
+  /** Two suites that each fail; each writes a start mark. bun picks which runs first, so the count of marks is the reading. */
+  function runTwo(extra: string[] = [], script = SCRIPT) {
+    const dir = fixture();
+    const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-rx-")), "regex-backtracking.ts");
+    dirs.push(join(stub, ".."));
+    writeFileSync(stub, "process.exit(0);\n");
+    for (const name of ["a", "b"]) {
+      writeFileSync(
+        join(dir, `${name}.test.ts`),
+        `import { test, expect } from "bun:test";\nimport { writeFileSync } from "node:fs";\n` +
+          `writeFileSync(${JSON.stringify(join(dir, `started-${name}`))}, "");\n` +
+          `test("suite ${name} fails", () => expect(1).toBe(2));\n`,
+      );
+    }
+    const log = join(dir, "run.log");
+    const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, "--regex-backtracking", stub, ...extra], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
+    });
+    const started = ["a", "b"].filter(n => existsSync(join(dir, `started-${n}`)));
+    return { r, started, out: r.stdout.toString(), log };
+  }
+
+  test("without --keep-going the second suite never starts, and the run names the failure and the log", () => {
+    const { r, started, out, log } = runTwo();
+    expect(started, out).toHaveLength(1);
+    expect(r.exitCode, out).toBe(1);
+    expect(out).toMatch(/agent-test: failed .*suite [ab] fails/);
+    expect(out).toContain(`agent-test: full output in ${log}`);
+    expect(out, "the stop is said").toContain("agent-test: stopped at the first failing suite");
+    expect(out).toContain("--keep-going");
+  });
+
+  test("with --keep-going both suites run and the exit is still 1", () => {
+    const { r, started, out } = runTwo(["--keep-going"]);
+    expect(started, out).toEqual(["a", "b"]);
+    expect(r.exitCode, out).toBe(1);
+    expect(out).not.toContain("agent-test: stopped at the first failing suite");
+  });
+
+  test("a mutant that drops --bail runs the second suite the real script never starts (the break, observed)", () => {
+    const src = carried(readFileSync(SCRIPT, "utf8"));
+    const from = '...(argv.includes("--keep-going") ? [] : ["--bail"])';
+    expect(src.split(from).length - 1, "the --bail spawn argument is one site").toBe(1);
+    const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
+    dirs.push(d);
+    const f = join(d, "agent-test.ts");
+    writeFileSync(f, src.replace(from, "...[]"));
+    const m = runTwo([], f);
+    expect(m.started, m.out).toEqual(["a", "b"]);
   });
 });
 
