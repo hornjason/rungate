@@ -279,7 +279,10 @@ describe("behavioral-cache: lookup table structure", () => {
     // 53 → 55 with ADR-054 (#5309): SC-2860 and SC-2861 are the command-table and
     // spec-rule loading claims, each proved by the row the ADR's Decomposition
     // names. Decided by default; reply on #5309 to reverse (drop the tag instead).
-    expect(untestable).toBeLessThanOrEqual(55);
+    // 55 → 56 with ADR-055 (#5253): CRC-N11 is the managed-file demotion kind's
+    // behavioural claim, proved by the row the ADR's Decomposition names.
+    // Decided by default; reply on #5253 to reverse (drop the tag instead).
+    expect(untestable).toBeLessThanOrEqual(56);
   });
 });
 
