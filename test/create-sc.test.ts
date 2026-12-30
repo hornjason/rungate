@@ -743,6 +743,7 @@ describe("#2922: an empty --spec still prints the line instead of writing anywhe
 // not born in violation: it carries the template's two lines and an id a test
 // title can claim.
 describe("#5381: create-sc writes the evidence lines and never hands out a one-digit id", () => {
+  const sc = (n: number) => `SC-${n}`;
   const BIN = join(ROOT, "bin", "rungate.ts");
   const scratch: string[] = [];
   afterEach(() => {
@@ -769,7 +770,7 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
   const spec = (root: string) => readFileSync(join(root, "specs", "TITLE-SPEC.md"), "utf-8");
   const evidence = criterionEvidenceLines().join("\n");
 
-  test("red first: the behavioral criterion is SC-10 or above, carries the two lines, and the audit exits 0", () => {
+  test("red first: the behavioral criterion is a two-digit id or above, carries the two lines, and the audit exits 0", () => {
     const root = fresh();
     const r = run(root, "create-sc", ["--behavioral", SENTENCE, "--spec", "specs/TITLE-SPEC.md"]);
     expect(r.status, r.out).toBe(0);
@@ -805,7 +806,7 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
   });
 
   test("a spec without `evidence: required` gains exactly one line", () => {
-    const unbound = "---\ndoc-type: spec\ntestable: true\n---\n\n# Plain\n\n## Success Criteria\n\n- [ ] SC-2900: highest so far\n";
+    const unbound = "---\ndoc-type: spec\ntestable: true\n---\n\n# Plain\n\n## Success Criteria\n\n- [ ] " + sc(2900) + ": highest so far\n";
     const root = fresh({ spec: unbound });
     const r = run(root, "create-sc", ["--behavioral", SENTENCE, "--spec", "specs/TITLE-SPEC.md"]);
     expect(r.status, r.out).toBe(0);
@@ -813,7 +814,7 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
     expect(after.length).toBe(unbound.split("\n").length + 1);
     expect(spec(root)).not.toContain("needs:");
     expect(spec(root)).not.toContain("proved-by:");
-    expect(spec(root)).toContain(`- [ ] SC-2901: ${SENTENCE}`);
+    expect(spec(root)).toContain(`- [ ] ${sc(2901)}: ${SENTENCE}`);
   });
 
   test("a second criterion goes after the first one's block, never between a criterion and its lines", () => {
@@ -829,18 +830,18 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
   });
 
   test("a tree whose highest id is 2900 allocates 2901, and a tree reading no id allocates 10", () => {
-    const high = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-hi-")), "- [ ] SC-2900: x\n", buildScRegistry([]), {});
+    const high = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-hi-")), `- [ ] ${sc(2900)}: x\n`, buildScRegistry([]), {});
     expect(high.number).toBe(2901);
     const none = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-no-")), "# nothing\n", buildScRegistry([]), {});
     expect(none.number).toBe(10);
-    const nine = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-nine-")), "- [ ] SC-4: x\n", buildScRegistry([]), {});
+    const nine = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-nine-")), `- [ ] ${sc(4)}: x\n`, buildScRegistry([]), {});
     expect(nine.number).toBe(10);
   });
 
   test("placeScLine places a block, each placed line taking the ending of the line it follows", () => {
-    const crlf = "# S\r\n\r\n## Success Criteria\r\n\r\n- [ ] SC-20: a\r\n      needs: test\r\n      proved-by:\r\n\r\n## Next\r\n";
-    const out = placeScLine(crlf, "- [ ] SC-21: b", criterionEvidenceLines());
-    expect(out).toContain("- [ ] SC-21: b\r\n      needs: test\r\n      proved-by:\r\n");
+    const crlf = "# S\r\n\r\n## Success Criteria\r\n\r\n- [ ] " + sc(20) + ": a\r\n      needs: test\r\n      proved-by:\r\n\r\n## Next\r\n";
+    const out = placeScLine(crlf, `- [ ] ${sc(21)}: b`, criterionEvidenceLines());
+    expect(out).toContain(`- [ ] ${sc(21)}: b\r\n      needs: test\r\n      proved-by:\r\n`);
     expect(out.replace(/\r\n/g, "")).not.toContain("\n");
   });
 });
