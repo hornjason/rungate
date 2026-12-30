@@ -58,7 +58,9 @@ import {
   listOpenIssues,
   renameMilestone,
 } from "../lib/github";
+import { readFailure } from "./board-snapshot";
 import {
+  NON_PHASE_PLACEMENTS,
   PLACEMENT_HEADING,
   PLACEMENT_MEANINGS_HEADING,
   convertPlacement,
@@ -424,7 +426,9 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
       values.json,
       `UNMEASURED — the spec's placement could not be read:\n` +
         reading.unmeasuredReasons.map(r => `  - ${r}`).join("\n") +
-        `\n\nSee docs/adr/ADR-003-spec-to-tracker-mapping.md § 1.`,
+        `\n\nPlace each criterion with a line indented beneath it: placement: Phase <N>, or one of ` +
+        `${NON_PHASE_PLACEMENTS.map(v => JSON.stringify(v)).join(", ")}. ` +
+        `\`rungate plan-spec <spec> --placement\` prints what is read.`,
     );
   }
 
@@ -466,8 +470,21 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
   const refuseWrite = problems.length > 0;
 
   // ── Step 2: what the milestones should be ────────────────────────────────
-  const client = gh.createClient();
-  const live = await gh.listMilestones(client, repo);
+  // #5396: a failed read is UNMEASURED by name, worded by board-snapshot's own
+  // `readFailure`, never a stack. Both reads come before any write, so a refusal
+  // here writes nothing.
+  let client: ReturnType<PlanSpecGitHub["createClient"]>;
+  let live: Awaited<ReturnType<PlanSpecGitHub["listMilestones"]>>;
+  try {
+    client = gh.createClient();
+    live = await gh.listMilestones(client, repo);
+  } catch (e) {
+    return refuse(
+      values.json,
+      `UNMEASURED — could not read ${repo}'s milestones: ${readFailure(e)}. ` +
+        `That is not a repository with no milestones.`,
+    );
+  }
   const { actions, unmanaged, conflicts } = milestonePlan(content, live, prefix, renameFrom);
   // #2124: a phase both families hold cannot be renamed into without
   // stranding one milestone's issues, and which to keep is a person's call.
@@ -488,7 +505,16 @@ export async function main(argv: string[], gh: PlanSpecGitHub = LIVE_GITHUB): Pr
   }
 
   // ── Step 3, reported not enforced: what no open issue names ──────────────
-  const open = await gh.listOpenIssues(client, repo, 100);
+  let open: Awaited<ReturnType<PlanSpecGitHub["listOpenIssues"]>>;
+  try {
+    open = await gh.listOpenIssues(client, repo, 100);
+  } catch (e) {
+    return refuse(
+      values.json,
+      `UNMEASURED — could not read ${repo}'s open issues: ${readFailure(e)}. ` +
+        `That is not a repository with no open issues.`,
+    );
+  }
   const bodies = open.issues.map(i => ({ number: i.number, text: `${i.title}\n${i.body ?? ""}` }));
   const coverage = uncoveredByMilestone(actions, bodies);
   // 100 is the API's per-page ceiling and `listOpenIssues` takes one page. A

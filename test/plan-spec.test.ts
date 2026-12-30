@@ -870,6 +870,155 @@ describe("scripts/plan-spec --write: nothing reaches GitHub on an unsound table"
     expect(payload.wrote).toBe("refused");
     expect(payload.problems.join(" ")).toContain("#7 Old Phase 1");
   });
+
+  /**
+   * #5396 (SC-2780's neighbour, Claim 5): a failed tracker read is UNMEASURED by
+   * name, never a stack. The client and the milestones read share one `try`, the
+   * open-issues read has its own, and each returns through `refuse`.
+   */
+  describe("#5396: a tracker that cannot be read is UNMEASURED, not a stack trace", () => {
+    const NO_CREDENTIAL = "no GitHub credential found — set GITHUB_TOKEN";
+
+    /** An error shaped like Octokit's: a status and a response. */
+    function httpError(status: number, message: string) {
+      return Object.assign(new Error(message), { status, response: { status } });
+    }
+
+    /** Run `main` over a placed spec with one spy method replaced; capture both streams. */
+    async function broken(
+      which: "createClient" | "listMilestones" | "listOpenIssues",
+      thrown: unknown,
+      extra: string[] = [],
+    ) {
+      const dir = mkdtempSync(join(tmpdir(), "rg-plan-spec-unread-"));
+      const out: string[] = [];
+      const err: string[] = [];
+      const log = console.log;
+      const error = console.error;
+      console.log = (...a: unknown[]) => void out.push(a.join(" "));
+      console.error = (...a: unknown[]) => void err.push(a.join(" "));
+      const calls: string[] = [];
+      try {
+        writeFileSync(join(dir, "SPEC.md"), SOUND);
+        const s = spy([]);
+        const gh: PlanSpecGitHub = {
+          createClient: ((...a: unknown[]) => {
+            calls.push("createClient");
+            if (which === "createClient") throw thrown;
+            return (s.gh.createClient as any)(...a);
+          }) as PlanSpecGitHub["createClient"],
+          listMilestones: (async (...a: unknown[]) => {
+            calls.push("listMilestones");
+            if (which === "listMilestones") throw thrown;
+            return (s.gh.listMilestones as any)(...a);
+          }) as unknown as PlanSpecGitHub["listMilestones"],
+          listOpenIssues: (async (...a: unknown[]) => {
+            calls.push("listOpenIssues");
+            if (which === "listOpenIssues") throw thrown;
+            return (s.gh.listOpenIssues as any)(...a);
+          }) as unknown as PlanSpecGitHub["listOpenIssues"],
+          createMilestone: (async (...a: unknown[]) => {
+            calls.push("createMilestone");
+            return (s.gh.createMilestone as any)(...a);
+          }) as unknown as PlanSpecGitHub["createMilestone"],
+          renameMilestone: (async (...a: unknown[]) => {
+            calls.push("renameMilestone");
+            return (s.gh.renameMilestone as any)(...a);
+          }) as unknown as PlanSpecGitHub["renameMilestone"],
+        };
+        const code = await planSpecMain(
+          ["SPEC.md", "--repo", "o/r", "--prefix", "Conv", "--project-root", dir, ...extra],
+          gh,
+        );
+        return { code, stdout: out.join("\n"), stderr: err.join("\n"), calls, created: s.created, renamed: s.renamed };
+      } finally {
+        console.log = log;
+        console.error = error;
+        rmSync(dir, { recursive: true, force: true });
+      }
+    }
+
+    test("a client that throws prints one UNMEASURED line and reads nothing else", async () => {
+      const r = await broken("createClient", new Error(NO_CREDENTIAL), ["--write"]);
+      expect(r.code).toBe(REFUSAL_EXIT);
+      expect(r.stderr).toBe(
+        `plan-spec: UNMEASURED — could not read o/r's milestones: ${NO_CREDENTIAL}. ` +
+          `That is not a repository with no milestones.`,
+      );
+      expect(r.stderr.split("\n")).toHaveLength(1);
+      expect(r.calls).toEqual(["createClient"]);
+    });
+
+    test("a milestones read that 404s names the HTTP status, worded by readFailure", async () => {
+      const r = await broken("listMilestones", httpError(404, "Not Found - https://docs.github.com/rest"), ["--write"]);
+      expect(r.code).toBe(REFUSAL_EXIT);
+      expect(r.stderr).toContain("could not read o/r's milestones: HTTP 404: Not Found");
+      expect(r.stderr).toContain("That is not a repository with no milestones.");
+      expect(r.calls).not.toContain("listOpenIssues");
+      expect(r.created).toEqual([]);
+    });
+
+    test("an error with a status and no response reads `no HTTP response`", async () => {
+      const r = await broken("listMilestones", Object.assign(new Error("socket hang up"), { status: 502 }));
+      expect(r.code).toBe(REFUSAL_EXIT);
+      expect(r.stderr).toContain("no HTTP response: socket hang up");
+    });
+
+    test("an open-issues read that throws names `open issues`, and --write creates and renames nothing", async () => {
+      const r = await broken("listOpenIssues", httpError(500, "boom"), ["--write"]);
+      expect(r.code).toBe(REFUSAL_EXIT);
+      expect(r.stderr).toBe(
+        `plan-spec: UNMEASURED — could not read o/r's open issues: HTTP 500: boom. ` +
+          `That is not a repository with no open issues.`,
+      );
+      expect(r.calls).toContain("listOpenIssues");
+      expect(r.created).toEqual([]);
+      expect(r.renamed).toEqual([]);
+      expect(r.calls).not.toContain("createMilestone");
+      expect(r.calls).not.toContain("renameMilestone");
+    });
+
+    for (const which of ["createClient", "listMilestones", "listOpenIssues"] as const) {
+      test(`--json: a failing ${which} prints one parseable refusal object`, async () => {
+        const r = await broken(which, new Error(NO_CREDENTIAL), ["--json"]);
+        expect(r.code).toBe(REFUSAL_EXIT);
+        const payload = JSON.parse(r.stdout);
+        expect(payload.wrote).toBe("refused");
+        expect(payload.problems).toHaveLength(1);
+        expect(payload.problems[0].startsWith("UNMEASURED — could not read")).toBe(true);
+        expect(payload.problems[0]).toContain(NO_CREDENTIAL);
+        // The keys are the success payload's, so a reader of `.actions.length` gets 0.
+        const ok = await jsonRefusal(["SPEC.md", "--repo", "o/r", "--prefix", "Conv", "--json"]);
+        expect(Object.keys(payload).sort()).toEqual(
+          Object.keys(JSON.parse(ok.stdout)).sort(),
+        );
+        expect(r.stderr).toBe("");
+      });
+    }
+
+    test("the placement refusal ends with the line to write and names no path under docs/", async () => {
+      const dir = mkdtempSync(join(tmpdir(), "rg-plan-spec-noplace-"));
+      const err: string[] = [];
+      const error = console.error;
+      console.error = (...a: unknown[]) => void err.push(a.join(" "));
+      try {
+        writeFileSync(join(dir, "SPEC.md"), "# S\n\n- [ ] **SC-1**: a criterion\n");
+        const code = await planSpecMain(
+          ["SPEC.md", "--repo", "o/r", "--prefix", "Conv", "--project-root", dir],
+          spy([]).gh,
+        );
+        expect(code).toBe(REFUSAL_EXIT);
+      } finally {
+        console.error = error;
+        rmSync(dir, { recursive: true, force: true });
+      }
+      const text = err.join("\n");
+      expect(text).toContain("UNMEASURED — the spec's placement could not be read");
+      expect(text).toContain("placement: Phase <N>");
+      for (const v of NON_PHASE_PLACEMENTS) expect(text).toContain(v);
+      expect(text).not.toContain("docs/adr/");
+    });
+  });
 });
 
 describe("lib/spec-placement: coverage is a NAME match, and the boundary is load-bearing", () => {
