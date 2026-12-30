@@ -929,8 +929,9 @@ export function readOrNull(path: string | undefined): string | null {
 
 /**
  * The jobs rungate emits on EVERY scaffold, by file (ADR-055 decision 1, bounded
- * exception (i)). A static list, written from the generator and checked against it
- * by `test/ai-review-suppression.test.ts` (CRC-N11): `HARNESS_OWNED_JOBS` in
+ * exception (i)). A static list, written from the generator and checked by
+ * `test/ai-review-suppression.test.ts` (CRC-N11) against the workflows this repository
+ * itself carries (not against scaffold output): `HARNESS_OWNED_JOBS` in
  * `lib/scaffold/managed-workflow.ts` is not this list, because it names jobs the
  * harness owns whether or not it emitted one this run (`test-shard`,
  * `test-no-network`), and a conditionally emitted job may be a consumer's.
@@ -985,7 +986,7 @@ export function parseDiffHunks(diff: string): { hunks: DiffHunk[]; opaque: boole
   return { hunks, opaque };
 }
 
-/** What a hunk touches at the HEAD, as an inclusive range: an insertion or a deletion touches the two lines it sits between, so a cited line beside one blocks. */
+/** What a hunk touches at the HEAD, as an inclusive range: a hunk with no new lines (a pure deletion) touches the two lines it sits between, so a cited line beside one blocks; a hunk that adds lines touches only those. */
 function touchedRange(start: number, count: number): [number, number] {
   return count > 0 ? [start, start + count - 1] : [start, start + 1];
 }
@@ -1022,7 +1023,9 @@ function workflowShape(lines: readonly string[]): WorkflowShape {
     }
     const jobKeys: { name: string; line: number }[] = [];
     for (let n = k.line + 1; n <= end; n++) {
-      const m = /^  ([A-Za-z0-9_-]+):\s*(?:#.*)?$/.exec(lines[n - 1]);
+      // Any two-space key ends the job before it (a quoted id, an anchor, a flow mapping): an
+      // unrecognised consumer job must never fall into the range of the job above it.
+      const m = /^  ["']?([A-Za-z0-9_.-]+)["']?\s*:/.exec(lines[n - 1]);
       if (m) jobKeys.push({ name: m[1], line: n });
     }
     jobKeys.forEach((j, ji) => {
@@ -1102,7 +1105,9 @@ export function managedFileDemotion(inputs: ManagedDemotionInputs): ManagedDemot
     if (base.slice(job.range[0] - 1, job.range[1]).some(l => l.includes(WORKFLOW_OVERRIDE_COMMENT))) {
       return no(`job ${job.name} of ${file} carries a ci.workflowOverrides marker, so it is the consumer's`);
     }
-    const guarded: [number, number][] = [...(shape.preamble === null ? [] : [shape.preamble]), ...shape.otherKeys, job.range];
+    // The next job's header line is guarded too: deleting or editing it would merge that job's steps into this one.
+    const nextHeader: [number, number][] = job.range[1] < base.length ? [[job.range[1] + 1, job.range[1] + 1]] : [];
+    const guarded: [number, number][] = [...(shape.preamble === null ? [] : [shape.preamble]), ...shape.otherKeys, job.range, ...nextHeader];
     const hit = hunks.find(h => h.addsTopLevel === true || guarded.some(g => overlaps(g, touchedRangeAtBase(h.oldStart, h.oldCount))));
     if (hit !== undefined) {
       return no(`a hunk of this pull request (old line ${hit.oldStart}) lies in the banner preamble, a top-level key outside jobs:, or job ${job.name} of ${file}`);
@@ -1148,8 +1153,11 @@ export function managedDemotionFromCheckout(
       const head = reader.revisions.head;
       // The path reached `reader.linesOf` first and was validated there; a path that
       // could spell an option never gets here with a readable base text.
-      if (mb === null || head === null || file.startsWith("-") || file.includes("\0")) return null;
-      return git("diff", "-U0", "--no-renames", "--no-ext-diff", "--no-color", mb, head, "--", file);
+      // The old-side line numbers apply to the merge base; the shape and base text were read at
+      // `revisions.base`. When those differ (a shallow clone's moved base tip) the numbers do not
+      // describe the text that was read, so the file is UNMEASURED.
+      if (mb === null || head === null || mb !== reader.revisions.base || file.startsWith("-") || file.includes("\0")) return null;
+      return git("diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", mb, head, "--", file);
     },
     repositoryNameAtBase: () => {
       const lines = reader.linesOf("package.json");

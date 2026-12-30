@@ -1938,7 +1938,7 @@ describe("managed file: a managed file's line the diff did not touch is read as 
 
   test("managed file: a line the diff only shifted, in a job rungate always emits, is demoted and named as rungate's", () => {
     const d = decide(repoWith({ head: shiftedHead }), finding(TWO + 1));
-        expect(d.demote).toBe(true);
+    expect(d.demote).toBe(true);
     expect(d.reason).toContain("base line 14");
     expect(d.reason).toContain("job test");
   });
@@ -1981,7 +1981,7 @@ describe("managed file: a managed file's line the diff did not touch is read as 
   test("managed file: a consumer's own job, a line outside any job, and a job rungate does not always emit are never demoted, and never say UNMEASURED", () => {
     const root = repoWith({ head: shiftedHead });
     for (const line of [7, 2, 4]) {
-      const d = decide(root, finding(line === 7 ? 7 : line));
+      const d = decide(root, finding(line));
       expect(d.demote).toBe(false);
       expect(d.unmeasured).toBeUndefined();
     }
@@ -2003,6 +2003,41 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(TWO + 2));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("ci.workflowOverrides marker");
+  });
+
+  test("managed file: a consumer job whose id is quoted ends the job above it, so its lines are never read as that job's", () => {
+    const base = baseWorkflow.replace(/\n$/, `\n  "deploy":\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploy\n`);
+    const head = base.split("\n");
+    head.splice(9, 0, "      - run: echo more");
+    // `echo deploy` is base line 18, head line 19; it sits under the quoted `deploy` job, never under `test`.
+    const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(19));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("job deploy of");
+    expect(d.reason).toContain("not one rungate always emits");
+  });
+
+  test("managed file: an edit to the header of the job after the cited one keeps the finding blocking (it would merge that job's steps into this one)", () => {
+    const base = baseWorkflow.replace(/\n$/, `\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploy\n`);
+    const head = base.split("\n").map(t => (t === "  deploy:" ? "  deploy-renamed:" : t));
+    const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(TWO));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("lies in the banner preamble");
+  });
+
+  test("managed file: a base ref that is not the merge base is UNMEASURED, since the diff's old lines describe another tree", () => {
+    const root = repoWith({ head: shiftedHead });
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    // origin/main moves on to a sibling commit: it is no longer the merge base of itself and HEAD.
+    const moved = sh("commit-tree", "HEAD~1^{tree}", "-p", "HEAD~1", "-m", "moved");
+    sh("update-ref", "refs/remotes/origin/main", moved);
+    const d = decide(root, finding(TWO + 1));
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+    expect(d.reason).toContain("could not be read");
   });
 
   test("managed file: a file with no managed banner at the base is not demoted", () => {
