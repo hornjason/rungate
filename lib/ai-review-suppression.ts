@@ -797,6 +797,8 @@ export const CITED_FILE_MAX_BYTES = 2 * 1024 * 1024;
 export function baseRefLineReader(
   root: string,
   baseRef: string,
+  /** The runner's `GITHUB_REF`: `refs/pull/N/merge` says HEAD is the synthetic merge of the pull request. */
+  mergeRef: string | undefined = process.env.GITHUB_REF,
 ): {
   linesOf: (file: string) => readonly string[] | null;
   /** The same file at the head commit, from the object database. */
@@ -830,7 +832,7 @@ export function baseRefLineReader(
   const firstParent = parents.length === 3 ? rev(`${parents[1]}`) : null;
   const syntheticMerge =
     firstParent !== null &&
-    (/^refs\/pull\/[0-9]+\/merge$/.test(process.env.GITHUB_REF ?? "") ||
+    (/^refs\/pull\/[0-9]+\/merge$/.test(mergeRef ?? "") ||
       (tip !== null && spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", firstParent, tip]).status === 0));
   const baseSha = !nameOk ? null : syntheticMerge ? firstParent : tip;
   const readerAt = (sha: string | null) => {

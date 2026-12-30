@@ -1922,19 +1922,10 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     root: string,
     finding: Record<string, unknown>,
     baseRef = "main",
+    mergeRef: string | undefined = "",
   ): { demote: boolean; reason: string; unmeasured?: boolean } => {
     roots.push(root);
-    return managedDemotionFromCheckout(root, baseRefLineReader(root, baseRef))(finding);
-  };
-  /** CI sets GITHUB_REF to the pull request's merge ref, which tells the reader HEAD is the synthetic merge; these rows are about a head that is not. */
-  const withoutMergeRef = <T>(run: () => T): T => {
-    const saved = process.env.GITHUB_REF;
-    delete process.env.GITHUB_REF;
-    try {
-      return run();
-    } finally {
-      if (saved !== undefined) process.env.GITHUB_REF = saved;
-    }
+    return managedDemotionFromCheckout(root, baseRefLineReader(root, baseRef, mergeRef))(finding);
   };
   const finding = (line: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     severity: "high",
@@ -2071,7 +2062,7 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     sh("checkout", "-q", "-B", "feature", branch);
     sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
     expect(sh("rev-list", "--parents", "-n", "1", "HEAD").split(" ")[1]).toBe(branch);
-    const d = withoutMergeRef(() => decide(root, finding(TWO)));
+    const d = decide(root, finding(TWO), "main", "");
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("is in a hunk");
   });
@@ -2092,9 +2083,12 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     sh("checkout", "-q", "-B", "feature", branch);
     sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
     sh("update-ref", "-d", "refs/remotes/origin/main");
-    const d = withoutMergeRef(() => decide(root, finding(TWO)));
+    const d = decide(root, finding(TWO), "main", "");
     expect(d.demote).toBe(false);
     expect(d.unmeasured).toBe(true);
+    // The runner's merge ref says this HEAD is the synthetic merge, so its first parent is the base even with no base ref fetched.
+    expect(baseRefLineReader(root, "main", "refs/pull/5440/merge").revisions.base).toBe(branch);
+    expect(baseRefLineReader(root, "main", "refs/heads/feature").revisions.base).toBeNull();
   });
 
   test("managed file: a depth-1 checkout with the base fetched at depth 1 (no merge base exists) still demotes", () => {
