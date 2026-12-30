@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync, existsSync, statSync, realpathSync } from 'fs';
-import { delimiter, join, posix } from 'path';
+import { delimiter, isAbsolute, join, posix } from 'path';
 import { isRunDirectory } from '../../lib/active-workflow';
 
 // One binding for "where is the work directory", in `./paths` (#1668). This
@@ -4009,14 +4009,20 @@ function nameFixedOnce(command: string, name: string, valueSource: string, chain
 export function ghWrapperActive(env: NodeJS.ProcessEnv): boolean {
   if (env.RUNGATE_GH_WRAP !== "1") return false;
   for (const dir of (env.PATH ?? "").split(delimiter)) {
-    if (dir === "") return false;
+    if (dir === "" || !isAbsolute(dir)) return false; // the working directory is not a fixed folder: the hook cannot tell what the shell finds there
     const candidate = join(dir, "gh");
     try {
-      if (!statSync(candidate).isFile()) continue;
+      const st = statSync(candidate);
+      if (!st.isFile() || (st.mode & 0o111) === 0) continue; // the shell skips a gh it cannot execute
       return realpathSync(candidate).split("\\").join("/").endsWith("/hooks/gh-wrap/gh");
     } catch { /* not in this folder */ }
   }
   return false;
+}
+
+/** #5428: text, with quotes, escapes and escaped newlines removed as the shell will, spells a close stem (`clos`, `fix`, `resolv`; `state=closed` holds the first). */
+export function hasCloseStem(text: string): boolean {
+  return /clos|fix|resolv/i.test(text.replace(/\\\n/g, "").replace(/["'\\]/g, ""));
 }
 
 /**
@@ -4024,16 +4030,22 @@ export function ghWrapperActive(env: NodeJS.ProcessEnv): boolean {
  * target cannot be read from the text". With the wrapper really active the wrapper reads it from `gh`'s argv at run time, so the
  * text refusal can be dropped, except for a line the wrapper may not see or one that already spells a close:
  * a close stem (`clos`, `fix`, `resolv`, `state=closed`), read with quotes and escapes removed, is the floor;
- * an absolute path to gh, a PATH rewrite, `env` flags and `command -p` skip the wrapper, so they keep the refusal.
+ * a path to gh, a PATH write, `env -i`, `command -p`, sudo and its kin, a login shell and `which -a` skip the wrapper or look past it, so they keep the refusal.
  */
 function wrapperReadsAtRunTime(text: string, env: NodeJS.ProcessEnv): boolean {
   if (!ghWrapperActive(env)) return false;
+  if (hasCloseStem(text)) return false;
   const flat = text.replace(/\\\n/g, "").replace(/["'\\]/g, "");
-  if (/clos|fix|resolv/i.test(flat)) return false;
-  if (/(^|[\s=:(;&|])\/[^\s;&|)]*\/gh(?=[\s;&|)]|$)/.test(flat)) return false;
-  // A PATH assignment, `env -i` (or `-u PATH`) and `command -p` make the shell skip the wrapper; `env -u GH_TOKEN gh …` keeps PATH and is the fleet's own idiom.
-  if (/\bPATH=|\bexport\s+PATH\b|\bRUNGATE_GH_(?:WRAP|REAL)/.test(flat)) return false;
-  if (/\benv\b[^;&|\n]*\s(?:-\w*i\w*|--ignore-environment|-u\s*PATH\b|--unset=?PATH\b)/.test(flat) || /\bcommand\s+-\w*p/.test(flat)) return false;
+  // A gh named by any path (`/opt/bin/gh`, `./gh`, `~/bin/gh`, `$HOME/bin/gh`) is not found through PATH: the wrapper never sees it.
+  if (/(^|[\s=:(;&|])[^\s;&|)]*\/gh(?=[\s;&|)]|$)/.test(flat)) return false;
+  // A PATH that is written (not read as `$PATH`), the wrapper's own variables, `env -i` and `command -p` make the shell skip the wrapper;
+  // `env -u GH_TOKEN gh …` keeps PATH and is the fleet's own idiom.
+  if (/(?<![$\w{])PATH\b|\bRUNGATE_GH_(?:WRAP|REAL)/.test(flat)) return false;
+  if (/\benv\b[^;&|\n]*\s(?:-\w*i\w*|--ignore-environment)(?=[\s;&|]|$)/.test(flat) || /\bcommand\s+-\w*p/.test(flat)) return false;
+  // Something that resets PATH or runs another shell's login profile, or looks up another gh: the real gh may run behind the wrapper's back.
+  if (/(^|[\s;&|(`])(?:sudo|su|doas|runuser|ssh|docker|podman|nsenter|chroot)(?=[\s;&|)]|$)/.test(flat)) return false;
+  if (/\b(?:bash|sh|zsh|dash|ksh)\b[^;&|\n]*\s(?:-\w*l\w*|--login)(?=[\s;&|]|$)/.test(flat)) return false;
+  if (/\bwhich\s+-\w*a|\btype\s+-\w*a|\bwhereis\b|\bcommand\s+-\w*v/.test(flat)) return false;
   return true;
 }
 

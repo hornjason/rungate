@@ -7,7 +7,7 @@
  */
 import { describe, expect, test } from "bun:test";
 import { join } from "path";
-import { parseCloseTarget } from "../hooks/lib/utils";
+import { hasCloseStem, parseCloseTarget } from "../hooks/lib/utils";
 
 const env = {} as unknown as NodeJS.ProcessEnv;
 const read = (c: string) => parseCloseTarget(c, env, false);
@@ -139,7 +139,7 @@ describe("#5313 live refusals: List B stays refused", () => {
 /** #5428: with the `gh` wrapper really active (env var and PATH both), the floor is the List B lines that hold a close stem. */
 describe("#5428 List B under an active wrapper: the stem lines are the floor", () => {
   const active = { RUNGATE_GH_WRAP: "1", PATH: `${join(import.meta.dir, "..", "hooks", "gh-wrap")}:/usr/bin:/bin` } as unknown as NodeJS.ProcessEnv;
-  const stem = (line: string) => /clos|fix|resolv/i.test(line.replace(/\\\n/g, "").replace(/["'\\]/g, ""));
+  const stem = hasCloseStem;
   const stemmed = LIST_B.filter(([, line]) => stem(line));
   test("some List B lines hold a stem, and some do not (the split is real)", () => {
     expect(stemmed.length).toBeGreaterThan(10);
@@ -155,4 +155,13 @@ describe("#5428 List B under an active wrapper: the stem lines are the floor", (
       expect(parseCloseTarget(line, active, false).kind).toBe("none");
     });
   }
+});
+
+describe("#5428 the drop is real: List B lines with no stem read none with both set and are refused without it", () => {
+  const active = { RUNGATE_GH_WRAP: "1", PATH: `${join(import.meta.dir, "..", "hooks", "gh-wrap")}:/usr/bin:/bin` } as unknown as NodeJS.ProcessEnv;
+  const dropped = LIST_B.filter(([, line]) => !hasCloseStem(line) && parseCloseTarget(line, active, false).kind === "none");
+  test("at least one such line is dropped, and each was refused with no wrapper", () => {
+    expect(dropped.length).toBeGreaterThan(0);
+    for (const [, line] of dropped) expect(read(line).kind).not.toBe("none");
+  });
 });

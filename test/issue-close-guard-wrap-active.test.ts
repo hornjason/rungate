@@ -76,6 +76,15 @@ describe("the three text refusals, by whether the wrapper is really active", () 
     for (const v of ["0", "", "true"]) for (const [, line] of THREE) expect(parse(line, { ...BOTH, RUNGATE_GH_WRAP: v }).kind).toBe("ambiguous");
   });
 
+  test("a relative PATH entry, or a wrapper that is not executable, is not an active wrapper", () => {
+    for (const [, line] of THREE) expect(parse(line, { RUNGATE_GH_WRAP: "1", PATH: ["hooks/gh-wrap", WRAP_DIR].join(delimiter) }).kind).toBe("ambiguous");
+    const d = emptyBin();
+    writeFileSync(join(d, "gh"), "#!/bin/sh\nexit 0\n");
+    chmodSync(join(d, "gh"), 0o644);
+    // The shell skips a gh it cannot execute, so the wrapper behind it is the first gh it runs.
+    for (const [, line] of THREE) expect(parse(line, { RUNGATE_GH_WRAP: "1", PATH: [d, WRAP_DIR].join(delimiter) }).kind).toBe("none");
+  });
+
   test("a symlink to the wrapper, first on PATH, is the wrapper", () => {
     const d = emptyBin();
     symlinkSync(join(WRAP_DIR, "gh"), join(d, "gh"));
@@ -107,12 +116,25 @@ describe("the floor: a line with a close stem and an unreadable form stays refus
     expect(parse(`G=/opt/homebrew/bin/gh; $G issue ${CLOSE} 5`, BOTH).kind).not.toBe("none");
     expect(parse(`G=/opt/homebrew/bin/gh; $G issue $V 5`, BOTH).kind, "no stem, still an absolute gh").toBe("ambiguous");
     expect(parse(`$(which foo) /usr/bin/gh issue view 5`, BOTH).kind).toBe("ambiguous");
+    // Each of these names the real gh by a path, so the shell never looks it up on PATH; none holds a close stem.
+    for (const head of ["./gh", "~/bin/gh", "\$HOME/bin/gh", "../x/gh"]) expect(parse(`V=list; ${head} issue \$V 5`, BOTH).kind, head).toBe("ambiguous");
   });
 
   test("a line that rewrites PATH or clears the environment keeps the refusal: the wrapper may be skipped", () => {
-    for (const line of [`PATH=/usr/bin; V=list; gh issue $V 5`, `V=list; env -i gh issue $V 5`, `V=list; env -u PATH gh issue $V 5`, `V=list; RUNGATE_GH_REAL=/x gh issue $V 5`, `V=list; command -p gh issue $V 5`]) {
+    for (const line of [`PATH=/usr/bin; V=list; gh issue $V 5`, `V=list; env -i gh issue $V 5`, `V=list; env -u PATH gh issue $V 5`, `V=list; RUNGATE_GH_REAL=/x gh issue $V 5`, `V=list; command -p gh issue $V 5`,
+      `V=list; env --ignore-environment gh issue $V 5`, `V=list; env --unset PATH gh issue $V 5`, `printf -v PATH %s /usr/bin; V=list; gh issue $V 5`, `read PATH; V=list; gh issue $V 5`]) {
       expect(parse(line, BOTH).kind, line).toBe("ambiguous");
     }
+  });
+
+  test("a line that resets PATH, runs a login shell or looks up another gh keeps the refusal", () => {
+    for (const line of [`V=list; sudo gh issue $V 5`, `V=list; bash -lc "gh issue $V 5"`, `V=list; ssh h gh issue $V 5`]) {
+      expect(parse(line, BOTH).kind, line).toBe("ambiguous");
+    }
+  });
+
+  test("reading $PATH is no write: the line passes", () => {
+    expect(parse(`V=list; echo "$PATH" > /dev/null; gh issue $V 5`, BOTH).kind).toBe("none");
   });
 
   test("env -u GH_TOKEN keeps PATH, so the wrapper still sees the call: the line passes (the fleet's own idiom)", () => {
@@ -195,7 +217,6 @@ const LINE = "gh issue clo%s 5 --repo o/r\\n";
  */
 const SPELLED: Record<string, string> = {
   "a verb spelled across a substitution": `V=$(printf 'clo%s' se); G=gh; $G issue $V 5 --repo o/r`,
-  "xargs gh": `printf '%s\\n' issue clo'se' 5 --repo o/r | xargs gh`,
   "gh fed by a pipe": `printf "${LINE}" se | sh`,
   "gh fed by a written file": `printf "${LINE}" se > f.sh; . ./f.sh`,
   "run-parts": [`mkdir rp`, `printf "#!/bin/sh\\n${LINE}" se > rp/10-x`, `chmod +x rp/10-x`, `run-parts rp`].join("\n"),
@@ -232,6 +253,25 @@ describe("end to end: with the parse refusal dropped, the wrapper alone refuses 
       expect(r.out).toMatch(/gh-wrap: refused/);
     });
   }
+
+  test("xargs gh: the guard reads it as none with or without the wrapper (this change is not involved); the wrapper refuses it", () => {
+    const sb = makeSandbox();
+    const script = `printf '%s\\n' issue clo'se' 5 --repo o/r | xargs gh`;
+    const r = run(sb, script);
+    expect(r.calls, `the real gh ran:\n${r.log}`).toEqual([]);
+    expect(r.out).toMatch(/gh-wrap: refused/);
+  });
+
+  test("gh api --input with a body file made by a substitution: the guard passes the line and the wrapper reads the file", () => {
+    const sb = makeSandbox();
+    const script = `printf '{"state":"%s"}' close'd' > b.json; gh api -X PATCH repos/o/r/issues/5 --input $(echo b.json)`;
+    const r = run(sb, script);
+    expect(r.calls, `the real gh ran:\n${r.log}`).toEqual([]);
+    expect(r.out).toMatch(/gh-wrap: refused/);
+    const spelled = `V=$(echo b.json); gh api -X PATCH repos/o/r/issues/5 --input $V`;
+    expect(parse(spelled, { ...sb.env }).kind, "no stem in the line, so the text refusal is dropped").toBe("none");
+    expect(run(sb, `printf '{"state":"%s"}' close'd' > b.json; ${spelled}`).calls).toEqual([]);
+  });
 
   test("the sandbox guard can fail: a PATH entry holding a gh is refused", () => {
     const sb = makeSandbox();
