@@ -628,39 +628,13 @@ do not have a check, you have a line in a report.
 Do this for anything whose job is to catch a problem: a test, a gate, a lint
 rule, a ratchet, a CI step.
 
-## Why
-
-This is among the most common defects in the tooling that guards a codebase.
-Not a hypothetical: the same bug turns up wearing different clothes,
-**a check that passed because of what it never looked at.**
-
-- A gate that runs \`ls -lO\` and greps for a BSD flag. On Linux CI the command
-  fails, nothing is appended to the violations list, and the check passes
-  unconditionally, so it never once runs for real.
-- A guard against top-level \`require()\` that strips template literals with a
-  regex. Backticks inside comments and strings pair with unrelated ones and
-  delete most of the file, including the functions the guard exists to
-  protect, and the suite still reports every test passing.
-- A budget counter that reads \`parseInt(raw) || 0\`. One unparseable byte
-  silently means "zero spent", disabling the cap while every message still
-  looks normal.
-- \`require()\` calls inside \`try/catch\` in an environment with no module
-  loading. Every one throws, every throw is swallowed as a warning, and the run
-  reports success with its measurement features switched off.
-- A "generator determinism" test that calls a one-argument function with three
-  arguments, compares two arrays that are always empty, and so \`expect([])
-  .toEqual([])\` passes no matter how non-deterministic the generator is.
-
-Every one of those is green, and green for a reason that has nothing to do
-with the code being correct.
-
 ## What makes this hard to notice
 
 A failing check announces itself. A check that cannot fail looks exactly like a
 check that is satisfied — and it looks *better* over time, because it never
 flakes and never blocks anyone. The quieter it is, the more it is trusted.
 
-Three shapes to watch for, all taken from the list above:
+Three shapes to watch for:
 
 - **Fail-open error handling.** A \`catch\` that returns "no problems found", or
   a parse failure that defaults to an empty violation list. Anything that can
@@ -714,13 +688,6 @@ The issue tracker is the claim registry. It is the only place every session can
 see, so a claim that lives anywhere else — a message, another session's
 context, a branch nobody pushed — is not a claim.
 ${filingLine}
-**Why this is a rule and not a nicety:** an issue reading "open" while the work
-is finished is indistinguishable from an issue nobody has started. One session
-can call an issue "unclaimed, small, self-contained, no overlap" and offer it
-to a second session while a third has it finished, reviewed and rebased on an
-unpushed branch. Whoever took it would rebuild completed work and collide with
-a branch they could not see.
-
 ## Push finished work. Do not park it waiting for review
 
 When the work is done and CI is green: push, open a PR, merge it. Do not hold a
