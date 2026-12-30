@@ -438,7 +438,7 @@ console.error(
   `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${leftToCi.length ? ` (${leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}, imports ${importUnmeasured ? "UNMEASURED" : importTests.length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
-const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...importTests, ...givenTests])];
+const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...importTests, ...textTests, ...givenTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {

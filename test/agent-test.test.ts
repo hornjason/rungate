@@ -176,12 +176,12 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   function mutantNoTextStep(): string {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];";
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...importTests, ...textTests, ...givenTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...givenTests])];"));
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...importTests, ...givenTests])];"));
     return f;
   }
 
