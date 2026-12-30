@@ -139,6 +139,7 @@ describe("#5441: fix 4, an env prefix and a read-only `$( )` in a comment body",
   test.each([
     ["an env -u prefix and a date substitution in the body", `env -u GH_TOKEN gh issue comment 5 --body "$(date) close 5"`],
     ["an env prefix that sets an unrelated variable", `env FOO=x gh issue comment 5 --body "close 9"`],
+    ["a length expansion earlier on the line (its `#` is no comment)", `n=\${#x}; gh issue comment 5 --body "close 9"`],
   ])("%s reads none", (_label, line) => {
     expect(parse(line)).toEqual({ kind: "none" });
   });
