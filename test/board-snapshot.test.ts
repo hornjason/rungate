@@ -801,10 +801,11 @@ describe("#1718: the spec, the prefix and the repository come from the project",
     expect(blankRepo).toContain("which is blank");
   });
 
-  test("under board-conformance, the repo refusal ends with board-conformance's usage line", async () => {
+  const repoRefusalUnder = async (caller: string | undefined): Promise<string> => {
     const had = process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
     const hadRepo = process.env.GITHUB_REPOSITORY;
-    process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = "board-conformance";
+    if (caller === undefined) delete process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+    else process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = caller;
     delete process.env.GITHUB_REPOSITORY;
     const said: string[] = [];
     const err = console.error;
@@ -820,10 +821,19 @@ describe("#1718: the spec, the prefix and the repository come from the project",
       else process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = had;
       if (hadRepo !== undefined) process.env.GITHUB_REPOSITORY = hadRepo;
     }
-    const text = said.join("\n");
-    expect(text).toContain("--repo is required");
-    expect(text).toContain("rungate board-conformance [--spec <spec.md>]");
-    expect(text).not.toContain("rungate board-snapshot");
+    return said.join("\n");
+  };
+
+  test("the no-repo refusal follows its caller: board-conformance's usage line under it, the runnable header direct", async () => {
+    const under = await repoRefusalUnder("board-conformance");
+    expect(under).toContain("--repo is required");
+    expect(under).toContain("rungate board-conformance [--spec <spec.md>]");
+    expect(under).not.toContain("rungate board-snapshot");
+    const direct = await repoRefusalUnder(undefined);
+    expect(direct).toContain("--repo is required");
+    expect(direct).toContain("bun scripts/board-snapshot.ts <spec.md> --prefix <name> [--repo <owner/name>]");
+    expect(direct).not.toContain("rungate board-conformance [--spec");
+    expect(direct).not.toContain("rungate board-snapshot");
   });
 
   test("run directly (variable unset or another value), refusals keep their text and the usage header is runnable", async () => {

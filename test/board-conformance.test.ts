@@ -1695,6 +1695,29 @@ process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
     expect(JSON.parse(readFileSync(argvAt, "utf-8"))).toEqual(["specs/X.md", "--prefix", "P"]);
   });
 
+  /**
+   * The two files spell the variable separately (board-conformance imports
+   * nothing relative), so this runs the REAL producer through the REAL spawn
+   * in a project with no spec configured: a typo on either side reads as the
+   * direct-run wording here.
+   */
+  test("the real producer, spawned by the real command, refuses in board-conformance's words", () => {
+    const empty = mkdtempSync(join(SCRATCH, "consumer-"));
+    const r = spawnSync("bun", [SCRIPT], {
+      cwd: empty,
+      encoding: "utf-8",
+      env: { ...process.env, GITHUB_REPOSITORY: "", RUNGATE_BOARD_SNAPSHOT_CALLER: "" },
+      timeout: 45_000,
+    });
+    const text = `${r.stdout}${r.stderr}`;
+    expect(r.status, text).not.toBe(0);
+    expect(text).toContain("Pass `--spec <spec.md>`");
+    expect(text).toContain("rungate board-conformance --spec <spec.md> --prefix <name>");
+    expect(text).not.toContain("first argument");
+    expect(text).not.toContain("scripts/board-snapshot.ts");
+    expect(text).not.toContain("rungate board-snapshot");
+  });
+
   test("--repo is optional, and omitting it forwards nothing in its place", () => {
     const { command, argvAt } = stage(ECHOING_PRODUCER);
     const r = run(command, ["--produce", "--spec", "specs/X.md", "--prefix", "Pipeline"]);
