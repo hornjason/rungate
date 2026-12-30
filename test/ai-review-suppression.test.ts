@@ -67,9 +67,13 @@ import {
 } from "../lib/ai-review-rounds";
 import {
   AI_REVIEW_CHECKOUT_ROOT_UNMEASURED,
+  MANAGED_ALWAYS_EMITTED_JOBS,
   aiReviewSuppressionGate,
+  baseRefLineReader,
   checkoutLineReader,
   checkoutLineText,
+  managedDemotionFromCheckout,
+  parseDiffHunks,
   productionSuppression,
   priorKeysFrom,
   readOrNull,
@@ -86,12 +90,14 @@ import {
   AI_REVIEW_SUPPRESSED_TITLE,
   AI_REVIEW_SUPPRESSED_UNMEASURED_TITLE,
   aiReviewExitCode,
+  aiReviewScopeLine,
   findingMustAlwaysBeReported,
   readAiReviewFindings,
   severityBlocks,
   threadBody,
   type AiReviewSuppressionGate,
 } from "../lib/scaffold/ai-review-findings";
+import { WORKFLOW_OVERRIDE_COMMENT } from "../lib/scaffold/managed-workflow";
 import {
   AI_REVIEW_CARRY_ABSENT,
   AI_REVIEW_CARRY_READ,
@@ -1854,5 +1860,262 @@ describe("AS-16 (#4425): the same symbol, severity or lower, on a file with an o
     const noLine = { severity: "low", file: FILE, summary: SECOND };
     const verdict = gate({ root: fileLevelRoot(), threads: threadsOf([held(fileLevel(FIRST))]) })([noLine]);
     expect(verdict.repeat[0]).toBeTypeOf("string");
+  });
+});
+
+// ── ADR-055 (CRC-N11): a managed file's line the diff did not touch is rungate's ──
+
+describe("CRC-N11: a managed file's line the diff did not touch is read as rungate's and demoted (ADR-055)", () => {
+  const CI = ".github/workflows/ci.yml";
+  const baseWorkflow = [
+    "# Managed by rungate — do not edit",
+    "name: CI",
+    "on:",
+    "  pull_request:",
+    "jobs:",
+    "  lint:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - run: echo lint",
+    "  test:",
+    "    runs-on: ubuntu-latest",
+    "    steps:",
+    "      - run: echo one",
+    "      - run: echo two",
+    "",
+  ].join("\n");
+  // The cited line in every case below: `echo two` is line 14 at the base.
+  const TWO = 14;
+
+  /** Edits to the head's copy of the workflow, as [base line (1-based), replacement text or lines to insert after it]. */
+  const headFrom = (edit: (lines: string[]) => string[]): string => edit(baseWorkflow.split("\n")).join("\n");
+
+  /** A git repository: `main` holds the base, `origin/main` points at it, HEAD holds the head. */
+  const repoWith = (opts: { head: string; pkgName?: string | null; baseFile?: string | null; headFile?: string }): string => {
+    const dir = mkdtempSync(join(tmpdir(), "crc-n11-"));
+    const git = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", dir, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+    };
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "t@example.com");
+    git("config", "user.name", "t");
+    git("config", "commit.gpgsign", "false");
+    mkdirSync(join(dir, ".github", "workflows"), { recursive: true });
+    if (opts.pkgName !== null) writeFileSync(join(dir, "package.json"), JSON.stringify({ name: opts.pkgName ?? "a-consumer" }));
+    if (opts.baseFile !== null) writeFileSync(join(dir, CI), opts.baseFile ?? baseWorkflow);
+    writeFileSync(join(dir, "README.md"), "base\n");
+    git("add", "-A");
+    git("commit", "-q", "-m", "base");
+    git("update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(join(dir, CI), opts.head);
+    git("add", "-A");
+    git("commit", "-q", "-m", "head");
+    return dir;
+  };
+  const roots: string[] = [];
+  afterAll(() => {
+    for (const r of roots) rmSync(r, { recursive: true, force: true });
+  });
+  const decide = (
+    root: string,
+    finding: Record<string, unknown>,
+    baseRef = "main",
+  ): { demote: boolean; reason: string; unmeasured?: boolean } => {
+    roots.push(root);
+    return managedDemotionFromCheckout(root, baseRefLineReader(root, baseRef))(finding);
+  };
+  const finding = (line: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
+    severity: "high",
+    file: CI,
+    line,
+    summary: "a finding",
+    failure_scenario: "x",
+    ...extra,
+  });
+  // `echo lint` gains a sibling step: the test job shifts down by one line and no hunk touches it.
+  const shiftedHead = headFrom(l => [...l.slice(0, 9), "      - run: echo more", ...l.slice(9)]);
+
+  test("CRC-N11: a line the diff only shifted, in a job rungate always emits, is demoted and named as rungate's", () => {
+    const d = decide(repoWith({ head: shiftedHead }), finding(TWO + 1));
+        expect(d.demote).toBe(true);
+    expect(d.reason).toContain("base line 14");
+    expect(d.reason).toContain("job test");
+  });
+
+  test("CRC-N11: a hand-edited line blocks (it is in a hunk)", () => {
+    const head = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo EDITED" : t)));
+    const d = decide(repoWith({ head }), finding(TWO));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("is in a hunk");
+  });
+
+  test("CRC-N11: a hunk in the cited line's own job keeps the finding blocking", () => {
+    const head = headFrom(l => l.map((t, i) => (i === TWO - 2 ? "      - run: echo ONE-EDITED" : t)));
+    const d = decide(repoWith({ head }), finding(TWO));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("lies in the banner preamble");
+  });
+
+  test("CRC-N11: a hunk in a top-level key outside jobs: turns the reading off for the whole file", () => {
+    const head = headFrom(l => [...l.slice(0, 4), "  push:", ...l.slice(4)]);
+    const d = decide(repoWith({ head }), finding(TWO + 1));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("lies in the banner preamble");
+  });
+
+  test("CRC-N11: a top-level key added beside a job (a hunk the job's own lines do not show) turns the reading off", () => {
+    const head = headFrom(l => [...l.slice(0, 9), "permissions:", "  contents: write", ...l.slice(9)]);
+    const d = decide(repoWith({ head }), finding(TWO + 2));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("lies in the banner preamble");
+  });
+
+  test("CRC-N11: a hunk in the banner preamble turns the reading off (a head cannot unmanage the file and keep the kind live)", () => {
+    const head = headFrom(l => [...l.slice(1)]);
+    // The banner is deleted at the head; it is still read at the base, and the deleting hunk blocks.
+    const d = decide(repoWith({ head }), finding(TWO - 1));
+    expect(d.demote).toBe(false);
+  });
+
+  test("CRC-N11: a consumer's own job, a line outside any job, and a job rungate does not always emit are never demoted, and never say UNMEASURED", () => {
+    const root = repoWith({ head: shiftedHead });
+    for (const line of [7, 2, 4]) {
+      const d = decide(root, finding(line === 7 ? 7 : line));
+      expect(d.demote).toBe(false);
+      expect(d.unmeasured).toBeUndefined();
+    }
+  });
+
+  test("CRC-N11: a managed file's job outside the always-emitted list is not demoted", () => {
+    const base = baseWorkflow.replace("  test:\n", "  test-shard:\n");
+    const head = base.split("\n");
+    head.splice(9, 0, "      - run: echo more");
+    const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(TWO + 1));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("not one rungate always emits");
+  });
+
+  test("CRC-N11: a ci.workflowOverrides marker inside the job keeps the finding blocking", () => {
+    const base = baseWorkflow.replace("    steps:\n      - run: echo one", `    steps:\n      ${WORKFLOW_OVERRIDE_COMMENT}\n      - run: echo one`);
+    const head = base.split("\n");
+    head.splice(9, 0, "      - run: echo more");
+    const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(TWO + 2));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("ci.workflowOverrides marker");
+  });
+
+  test("CRC-N11: a file with no managed banner at the base is not demoted", () => {
+    const base = baseWorkflow.replace("# Managed by rungate — do not edit\n", "");
+    const head = base.split("\n");
+    head.splice(8, 0, "      - run: echo more");
+    const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(TWO));
+    expect(d).toMatchObject({ demote: false });
+    expect(d.unmeasured).toBeUndefined();
+    expect(d.reason).toContain("no managed banner");
+  });
+
+  test("CRC-N11: rungate's own repository is not demoted (the checkout is the generator)", () => {
+    const d = decide(repoWith({ head: shiftedHead, pkgName: "rungate" }), finding(TWO + 1));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("own repository");
+  });
+
+  test("CRC-N11: every file or line that cannot be compared keeps blocking and says UNMEASURED", () => {
+    const cases: [string, ReturnType<typeof decide>][] = [
+      // The file is absent at the base: its banner cannot be read there.
+      ["absent at base", decide(repoWith({ baseFile: null, head: shiftedHead }), finding(TWO + 1))],
+      // package.json is absent at the base: the repository identity is unreadable.
+      ["no package.json", decide(repoWith({ head: shiftedHead, pkgName: null }), finding(TWO + 1))],
+      // No base named (a merge-group run): nothing can be read there.
+      ["no base ref", decide(repoWith({ head: shiftedHead }), finding(TWO + 1), "")],
+      // CRLF at the head.
+      ["CRLF", decide(repoWith({ head: shiftedHead.replace(/\n/g, "\r\n") }), finding(TWO + 1))],
+      // A cited line that exists at neither commit.
+      ["line past the end", decide(repoWith({ head: shiftedHead }), finding(999))],
+      // No line at all.
+      ["no line", decide(repoWith({ head: shiftedHead }), { severity: "high", file: CI, summary: "s" })],
+    ];
+    for (const [name, d] of cases) {
+      expect(d.demote, name).toBe(false);
+      expect(d.unmeasured, name).toBe(true);
+    }
+  });
+
+  test("CRC-N11: a mode-only or binary change to the file is UNMEASURED, never read as untouched", () => {
+    expect(parseDiffHunks("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n")).toEqual({ hunks: [], opaque: true });
+    expect(parseDiffHunks("Binary files a/x and b/x differ\n").opaque).toBe(true);
+    expect(parseDiffHunks("@@ -3 +3,2 @@ x\n-a\n+  b\n+  c\n")).toEqual({
+      hunks: [{ oldStart: 3, oldCount: 1, newStart: 3, newCount: 2 }],
+      opaque: false,
+    });
+  });
+
+  test("CRC-N11: through the reader a demoted finding does not block, is reported and counted in the scope line; a critical one still blocks", () => {
+    const root = repoWith({ head: shiftedHead });
+    roots.push(root);
+    const { managedDemotion } = productionSuppression(undefined, root, { GITHUB_BASE_REF: "main" });
+    expect(managedDemotion).not.toBeNull();
+    const payload = (severity: string) =>
+      JSON.stringify({ findings: [finding(TWO + 1, { severity })], verdict: "BLOCK" });
+    const demoted = readAiReviewFindings(payload("high"), undefined, null, null, undefined, null, null, managedDemotion);
+    expect(demoted.blocked).toBe(false);
+    expect(demoted.outcome).toBe("CLEAN");
+    expect(demoted.reported).toHaveLength(1);
+    expect(demoted.managedDemotedReported).toHaveLength(1);
+    expect(aiReviewScopeLine(demoted)).toContain("managed-file findings on lines the diff did not touch: 1 demoted");
+    expect(demoted.detail.join("\n")).toContain("rungate's generated output");
+
+    const critical = readAiReviewFindings(payload("critical"), undefined, null, null, undefined, null, null, managedDemotion);
+    expect(critical.blocked).toBe(true);
+    expect(critical.managedDemotedReported).toHaveLength(0);
+
+    // Without the gate, the same payload blocks: the demotion is the gate's, nothing else's.
+    const ungated = readAiReviewFindings(payload("high"));
+    expect(ungated.blocked).toBe(true);
+    expect(ungated.managedDemotedReported).toBeUndefined();
+  });
+
+  test("CRC-N11: a finding the gate could not compare blocks, and the verdict's scope line says UNMEASURED for it", () => {
+    const root = repoWith({ head: shiftedHead, pkgName: null });
+    roots.push(root);
+    const { managedDemotion } = productionSuppression(undefined, root, { GITHUB_BASE_REF: "main" });
+    const read = readAiReviewFindings(
+      JSON.stringify({ findings: [finding(TWO + 1)], verdict: "BLOCK" }),
+      undefined, null, null, undefined, null, null, managedDemotion,
+    );
+    expect(read.blocked).toBe(true);
+    expect(read.managedUnmeasuredReported).toHaveLength(1);
+    expect(aiReviewScopeLine(read)).toContain("UNMEASURED for 1 (kept blocking)");
+  });
+
+  test("CRC-N11: a gate that throws decides nothing, and the finding keeps blocking UNMEASURED", () => {
+    const read = readAiReviewFindings(
+      JSON.stringify({ findings: [finding(TWO + 1)], verdict: "BLOCK" }),
+      undefined, null, null, undefined, null, null,
+      () => {
+        throw new Error("boom");
+      },
+    );
+    expect(read.blocked).toBe(true);
+    expect(read.managedUnmeasuredReported?.[0]).toContain("boom");
+  });
+
+  test("CRC-N11: the deployed command wires the gate, and --replay leaves it off", () => {
+    const wrapper = readFileSync(join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"), "utf8");
+    expect(wrapper).toContain("managedDemotion,");
+    expect(wrapper).toContain("gates.verifier, splitDemotion, gates.managed)");
+    expect(wrapper).toContain("verifier: null, managed: null }");
+  });
+
+  test("CRC-N11: every always-emitted job names a job this repository's own generated workflows carry", () => {
+    for (const [file, jobs] of MANAGED_ALWAYS_EMITTED_JOBS) {
+      const text = readFileSync(join(import.meta.dir, "..", file), "utf8");
+      expect(text, file).toContain("# Managed by rungate");
+      for (const job of jobs) expect(text, `${file}: ${job}`).toMatch(new RegExp(`^  ${job}:\\s*$`, "m"));
+    }
+    // The conditionally emitted jobs are NOT on it (HARNESS_OWNED_JOBS is a different list).
+    expect([...MANAGED_ALWAYS_EMITTED_JOBS.values()].flat()).not.toContain("test-shard");
+    expect([...MANAGED_ALWAYS_EMITTED_JOBS.values()].flat()).not.toContain("test-no-network");
   });
 });

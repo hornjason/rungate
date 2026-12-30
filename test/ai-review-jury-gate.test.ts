@@ -942,6 +942,7 @@ describe("JG-6c: CRC-B4's entry names every kind of blocking finding that is dem
     "`unrun test claim`",
     "`identifier absent at head and base`",
     "`split to open issue`",
+    "`managed file, unchanged by the branch`",
   ];
   const specText = readFileSync(join(import.meta.dir, "..", "specs", "CODE-REVIEW-CONVERGENCE-SPEC.md"), "utf8");
   const entry = specText.split("\n").find(l => l.startsWith("- **CRC-B4**")) ?? "";
@@ -953,10 +954,11 @@ describe("JG-6c: CRC-B4's entry names every kind of blocking finding that is dem
     expect(sites).toBe(DEMOTED_KINDS.length);
   });
 
-  test("JG-6c: the entry names each kind and says no further kind qualifies", () => {
+  test("JG-6c: the entry names each kind and says one further kind qualifies (ADR-055)", () => {
     expect(entry).not.toBe("");
     for (const kind of DEMOTED_KINDS) expect(entry).toContain(kind);
-    expect(entry).toContain("NO FURTHER KIND QUALIFIES");
+    expect(entry).toContain("ONE FURTHER KIND QUALIFIES (ADR-055, ownership reading)");
+    expect(entry).not.toContain("NO FURTHER KIND QUALIFIES");
   });
 
   test("JG-6c: the entry no longer lists the two built prerequisites as owed", () => {
