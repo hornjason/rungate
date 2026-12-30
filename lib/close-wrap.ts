@@ -1,0 +1,189 @@
+#!/usr/bin/env bun
+/**
+ * close-wrap.ts — the run-time half of IssueCloseGuard: `hooks/gh-wrap/gh` execs this on a close verb (#5425, A of #5405).
+ *
+ * The hook reads the TEXT of a Bash command before the shell has expanded it (#144: a speed bump). This reads the argv that
+ * reaches `gh`, after every expansion, written file, pipe and `xargs`, so there is no second shell grammar to keep right.
+ * `issue close` argv is rebuilt as one quoted `gh ...` line and handed to the same literal reader the hook uses
+ * (`parseCloseTarget`); the `gh api` forms (REST PATCH, `--input`, the GraphQL close mutation) are read from argv directly.
+ *
+ * The ship-gate decision (`shipGateDecision`) lives here and the hook calls it: one decider, not two.
+ *
+ * Fails closed: no workflow state, no salt, a ship PASS carrying no hash, or a target it cannot read is a refusal that names
+ * the target. It sets nothing that would make a later check pass by itself.
+ *
+ * Honest limit: it sees only a `gh` found through PATH. `/usr/bin/gh` by its full path, `curl` to the REST API, a `gh`
+ * alias (`gh done 5` runs `issue close` inside gh) and the web UI never reach it.
+ */
+import { createHmac } from "crypto";
+import { existsSync, readFileSync, writeFileSync } from "fs";
+import { spawnSync } from "child_process";
+import { findWorkflowState, parseCloseTarget, redactSecrets, HARNESS_ROOT } from "../hooks/lib/utils";
+import { useCloseAccount } from "../hooks/lib/close-account";
+import { createGitHubClient, getIssue } from "./github";
+import { gateSaltPath } from "./paths";
+
+/** The one exit code of every refusal. */
+export const CLOSE_WRAP_REFUSE_EXIT = 1;
+
+/** What the ship gate says: `block` is a refusal's reason; `stdout`/`stderr` are lines the caller prints on an allow. */
+export interface ShipDecision { block?: string; stdout?: string; stderr?: string }
+
+function hmacRefusal(wf: any, slug: string, issueNum: string, strict: boolean): string | null {
+  const gateHash = wf.gates?.ship?.hash;
+  const saltPath = gateSaltPath(undefined, true); // the root the gates resolve, found inside lib/paths.ts, never the utils default (#5269)
+  if (!gateHash) return strict ? `Cannot close #${issueNum} — the ship PASS carries no HMAC to check, and a close fails closed.` : null;
+  if (!existsSync(saltPath)) return `Cannot close #${issueNum} — the ship PASS carries a hash but there is no gate salt at ${saltPath} to check it against.`;
+  const salt = readFileSync(saltPath, "utf-8").trim();
+  const commitSha = wf.gates?.ship?.commitSha || "unknown";
+  const expected = createHmac("sha256", salt).update(`${slug}:${wf.issue}:PASS:${commitSha}`).digest("hex").substring(0, 16);
+  return gateHash !== expected ? `Cannot close #${issueNum} — gate HMAC mismatch. Results may be fabricated.` : null;
+}
+
+/** #140: FAILING to read the labels is not the same as reading them and finding nothing, so a failure blocks. */
+async function labelDecision(command: string, issueNum: string, repo: string): Promise<ShipDecision> {
+  let labelNames: string;
+  try {
+    useCloseAccount(command); // #3548: read labels as the account the close runs as
+    const issueData = await getIssue(createGitHubClient(), repo, parseInt(issueNum, 10));
+    labelNames = (issueData.labels || []).map((l: any) => typeof l === "string" ? l : l.name).join("\n");
+  } catch (e: any) {
+    const detail = redactSecrets(String(e?.message || e)).slice(0, 200); // the message can carry the request URL
+    return { block:
+      `Cannot close #${issueNum} — no workflow-state.json, and its labels in ${repo} could ` +
+      `not be read to check whether it is protected: ${detail}\n` +
+      `Fix the GitHub access (GITHUB_TOKEN or GH_TOKEN) and retry, or close it on GitHub ` +
+      `directly if you have already confirmed it does not need to ship.` };
+  }
+  if (labelNames.includes("p1-ship-next") || labelNames.includes("p2-this-week")) {
+    return { block: `Cannot close #${issueNum} — has ${labelNames.includes("p1") ? "p1-ship-next" : "p2-this-week"} label but no workflow-state.json. Ship it by a pull request that says \`Fixes #${issueNum}\` and let the merge close it.` };
+  }
+  return { stdout: `<system-reminder>\nWARNING: Closing #${issueNum} but no workflow-state.json found.\nIf this issue went through ship, gates may not have been run.\n</system-reminder>` };
+}
+
+/**
+ * The ship-gate decision for closing `issueNum` in `repo`. `strict` (the wrapper) refuses where the hook only warns: no
+ * workflow state at all, or a PASS with no hash. On a PASS it records phase=DONE, as the hook always has.
+ */
+export async function shipGateDecision(command: string, issueNum: string, repo: string, strict = false): Promise<ShipDecision> {
+  const wf = findWorkflowState(issueNum);
+  if (!wf) {
+    if (strict) return { block: `Cannot close #${issueNum} in ${repo} — no workflow-state.json for it, so no ship PASS to check. Ship it by a pull request that says \`Fixes #${issueNum}\`.` };
+    return labelDecision(command, issueNum, repo);
+  }
+  const state = wf.data;
+  if (state.gates?.ship?.result === "PASS") {
+    const refusal = hmacRefusal(state, wf.slug, issueNum, strict);
+    if (refusal) return { block: refusal };
+    if (!state.gates?.ship?.hash) console.error("[close-guard] WARN: Ship PASS without HMAC");
+    try {
+      state.phase = "DONE";
+      state.updatedTs = new Date().toISOString();
+      writeFileSync(wf.path, JSON.stringify(state, null, 2) + "\n");
+      return { stderr: `[close-guard] Updated phase to DONE for #${issueNum}` };
+    } catch (e: any) {
+      // Non-fatal (the ship gate passed), but a failed write leaves state reading un-shipped on a closed issue (SC-606).
+      return { stderr: `[close-guard] Could not persist phase=DONE for #${issueNum}: ${redactSecrets(String(e?.message || e)).slice(0, 200)}` };
+    }
+  }
+  return { block: `Cannot close #${issueNum} — ship-gate result is "${state.gates?.ship?.result || "not set"}". Run: bun run ${HARNESS_ROOT}/gates/run-gate.ts --gate ship --slug ${wf.slug}` };
+}
+
+type Target = { kind: "none" } | { kind: "ambiguous"; reason: string } | { kind: "one"; issue: string; repo?: string };
+
+const PLAIN = /^[A-Za-z0-9_.\/:=@%+,-]+$/;
+/** argv as one shell line `gh a b 'c d'`: a word that is plain stays bare so the literal reader sees `gh issue close 5`. */
+export function quoteArgv(argv: string[]): string {
+  return ["gh", ...argv].map(w => PLAIN.test(w) ? w : `'${w.replace(/'/g, `'\\''`)}'`).join(" ");
+}
+
+/** The `-f/-F/--field/--raw-field key=value` pairs, with a `-F key=@file` value read from that file. */
+function fieldsOf(argv: string[]): { key: string; value: string; unreadable?: string }[] {
+  const out: { key: string; value: string; unreadable?: string }[] = [];
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    let kv: string | undefined;
+    if (/^(-f|-F|--field|--raw-field)$/.test(a)) kv = argv[++i];
+    else if (/^--(field|raw-field)=/.test(a)) kv = a.slice(a.indexOf("=") + 1);
+    else if (/^-[fF].+/.test(a)) kv = a.slice(2);
+    if (kv === undefined) continue;
+    const eq = kv.indexOf("=");
+    if (eq < 0) continue;
+    const key = kv.slice(0, eq);
+    let value = kv.slice(eq + 1);
+    if (value.startsWith("@")) {
+      try { value = readFileSync(value.slice(1), "utf-8"); } catch { out.push({ key, value, unreadable: kv.slice(eq + 1) }); continue; }
+    }
+    out.push({ key, value });
+  }
+  return out;
+}
+
+const CLOSED = /^\s*closed\s*$/i;
+const BODY_CLOSES = /"state"\s*:\s*"closed"/i;
+const GRAPHQL_CLOSE = /\bclose(Issue|Discussion)\b/i;
+
+/** What a `gh api ...` argv closes. `stdinText` is what `--input -` carries; read once by the caller. */
+function apiTarget(argv: string[], stdinText: string | undefined): Target {
+  const rest = argv.slice(1);
+  const valueFlags = /^(-X|--method|-f|-F|--field|--raw-field|-H|--header|--input|--jq|-q|-t|--template|--hostname|--cache|-p|--preview)$/;
+  let endpoint = "";
+  let input: string | undefined;
+  for (let i = 0; i < rest.length; i++) {
+    const a = rest[i];
+    if (a === "--input") input = rest[++i];
+    else if (a.startsWith("--input=")) input = a.slice(8);
+    else if (valueFlags.test(a)) i++;
+    else if (!a.startsWith("-") && !endpoint) endpoint = a;
+  }
+  const fields = fieldsOf(rest);
+  let body = "";
+  if (input !== undefined) {
+    if (input === "-") body = stdinText ?? "";
+    else { try { body = readFileSync(input, "utf-8"); } catch { return { kind: "ambiguous", reason: `\`gh api --input ${input}\` names a body file the wrapper cannot read` }; } }
+  }
+  if (endpoint === "graphql") {
+    const queries = [body, ...fields.filter(f => f.key === "query").map(f => f.value)];
+    if (!queries.some(q => GRAPHQL_CLOSE.test(q))) return { kind: "none" };
+    const id = queries.map(q => /issueId\s*:\s*"?([^",)\s}]+)/.exec(q)?.[1]).find(Boolean);
+    return { kind: "ambiguous", reason: `a GraphQL close mutation names its issue by node id${id ? ` (${id})` : ""}, not by number, so the wrapper cannot vet which issue it closes — close it by \`gh issue close <number> --repo <owner/name>\`` };
+  }
+  const unreadable = fields.find(f => f.key === "state" && f.unreadable);
+  const closes = fields.some(f => f.key === "state" && CLOSED.test(f.value)) || BODY_CLOSES.test(body) || !!unreadable;
+  if (!closes || !/issues/.test(endpoint)) return { kind: "none" };
+  const m = /^\/?repos\/([^/{}]+)\/([^/{}]+)\/issues\/(\d+)\/?$/.exec(endpoint);
+  if (!m) return { kind: "ambiguous", reason: `\`gh api ${endpoint}\` sets state=closed on an endpoint the wrapper cannot read as repos/<owner>/<name>/issues/<number>` };
+  return { kind: "one", issue: m[3], repo: `${m[1]}/${m[2]}` };
+}
+
+/** What this argv closes, read after the shell has expanded it. */
+export function closeTarget(argv: string[], env: NodeJS.ProcessEnv, stdinText?: string): Target {
+  if (argv[0] === "api") return apiTarget(argv, stdinText);
+  if (argv[0] === "issue" && argv[1] === "close") return parseCloseTarget(quoteArgv(argv), env) as Target;
+  return { kind: "none" };
+}
+
+function refuse(message: string): never {
+  console.error(`gh-wrap: refused — ${message}`);
+  process.exit(CLOSE_WRAP_REFUSE_EXIT);
+}
+
+async function main(argv: string[]): Promise<void> {
+  const real = process.env.RUNGATE_GH_REAL;
+  if (!real) refuse("RUNGATE_GH_REAL names no real gh, so the wrapper has nothing it may run");
+  const wantsStdin = argv.some((a, i) => a === "--input=-" || (a === "--input" && argv[i + 1] === "-"));
+  const stdinText = wantsStdin ? readFileSync(0, "utf-8") : undefined;
+  const t = closeTarget(argv, process.env, stdinText);
+  if (t.kind === "ambiguous") refuse(`cannot vet this close — ${t.reason}.`);
+  if (t.kind === "one") {
+    const repo = t.repo || process.env.GH_REPO;
+    if (!repo) refuse(`cannot close #${t.issue} — the command names no repository, so the wrapper cannot tell which issue #${t.issue} is. Re-run it naming one: --repo owner/name.`);
+    const d = await shipGateDecision(quoteArgv(argv), t.issue, repo, true);
+    if (d.block) refuse(d.block);
+    if (d.stderr) console.error(d.stderr);
+  }
+  const r = spawnSync(real!, argv, { stdio: [stdinText === undefined ? "inherit" : "pipe", "inherit", "inherit"], input: stdinText, env: process.env });
+  process.exit(r.status ?? (r.signal ? 128 : 127));
+}
+
+if (import.meta.main) main(process.argv.slice(2)).catch(e => refuse(`could not vet this close — ${redactSecrets(String(e?.message || e)).slice(0, 200)}`));

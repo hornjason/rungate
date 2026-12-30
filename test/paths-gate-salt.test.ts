@@ -134,11 +134,11 @@ describe("#5269 sandbox", () => {
 });
 
 describe("#5269 the close guard reads the salt the gates sign with", () => {
-  const HOOK = readFileSync(join(import.meta.dir, "..", "hooks", "IssueCloseGuard.hook.ts"), "utf8");
+  const HOOK = readFileSync(join(import.meta.dir, "..", "lib", "close-wrap.ts"), "utf8"); // the salt read moved out of the hook (#5425)
   test("IssueCloseGuard resolves its salt through gateSaltPath() and names no salt path of its own", () => {
     expect(HOOK).toContain("gateSaltPath(undefined, true)");
     expect(HOOK.includes("gateSaltPath(HARNESS_ROOT)")).toBe(false); // the utils default is ~/Projects/rungate, not the root the gates use
-    expect(HOOK).toContain("import { gateSaltPath } from '../lib/paths';");
+    expect(HOOK).toContain(`import { gateSaltPath } from "./paths";`);
     expect(HOOK.includes("'.gate-salt'")).toBe(false);
   });
 });

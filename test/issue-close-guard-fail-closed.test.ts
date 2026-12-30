@@ -436,7 +436,7 @@ describe("#140: a block reason never carries a credential", () => {
     // The functions above prove the redactor works; this proves it is wired
     // in. Without it a future edit could print `e.message` directly and every
     // test above would still pass.
-    const hook = readFileSync(join(REPO_ROOT, "hooks", "IssueCloseGuard.hook.ts"), "utf-8");
+    const hook = readFileSync(join(REPO_ROOT, "lib", "close-wrap.ts"), "utf-8"); // the decision moved out of the hook (#5425)
     const codeLines = hook
       .split("\n")
       .filter(l => !/^\s*(\/\/|\*|\/\*)/.test(l));
