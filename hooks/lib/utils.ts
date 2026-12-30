@@ -1428,6 +1428,7 @@ function scriptOutsideLiterals(src: string): string | null {
       let j = i;
       while (/\w/.test(src[j] ?? "")) j++;
       const word = src.slice(i, j);
+      if (/^(?:s|m|tr|y|q|qq|qw|qr)$/.test(word) && /[!{\[(<|#,:~^'"]/.test(src[j] ?? "")) return null;
       if ((word === "s" || word === "tr" || word === "y" || word === "m") && src[j] === "/") {
         let k = regexBody(j + 1);
         if (k < 0) return null;
@@ -4050,6 +4051,7 @@ function withLiteralExpansions(command: string, flat: string): string | null {
   for (const m of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"$`\\]*"|'[^']*'|[^\s;"'$`\\()|&<>*?\[{}]*)(?=[\s;&|)]|$)/g)) bind(m[1], literal(m[2]) !== null);
   // A name assigned or looped over in any other way (`NAME=$(…)`, a second assignment) is not bound: the count above sees every `NAME=` and `for NAME in`.
   for (const m of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=/g)) if (!bound.has(m[1])) bound.set(m[1], false);
+  for (const m of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)\+=/g)) bound.set(m[1], false);
   const sets = [...command.matchAll(/(?:^|[\s;&|("'])set\s+--\s+([^;&|\n"')]*)/g)];
   const positional = sets.length === 1 && /^[\w$@.\/#:,+=% -]*$/.test(sets[0][1]) && sets[0][1].trim().split(/\s+/).every(w => w === "" || (/^\$(?:\{?[A-Za-z_]\w*\}?)$/.test(w) ? bound.get(w.replace(/[${}]/g, "")) === true : literal(w) !== null));
   const unescapedPositional = /(?:^|[^\\])\$[1-9]/.test(command);
