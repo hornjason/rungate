@@ -279,7 +279,7 @@ describe("README's Quick start runs as written (#5272)", () => {
     expect(viaScan?.content).toBe(specsRoutingRule(root, specs).content);
   });
 
-  test("scaffold --fix after create-spec and a commit leaves specs-routing.md unchanged, and the scaffolded suite runs HYGIENE-4 (#5377)", () => {
+  test("scaffold --fix after create-spec and a commit leaves specs-routing.md byte for byte unchanged and untracked-free (#5377)", () => {
     const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
     roots.push(root);
     const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: root }).stdout.toString();
