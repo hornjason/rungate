@@ -60,8 +60,8 @@ const EXEMPT_TARGET = /^\/dev\/(?:null|stdout|stderr|stdin|tty|fd\/\d+)$/;
 /** Words that make an inline program run a command or write a file. */
 const PROGRAM_RUNS = /\b(?:system|exec[a-z]*|open[a-z]*|sysopen|qx|readpipe|syscall|popen|rename|unlink|link|symlink|truncate|fork|eval|require|do|spawn\w*|child_process|subprocess|os|Bun|Deno|writeFile\w*|appendFile\w*|getline|ENVIRON|pipe|IO|Process|File|Kernel|shell_exec|passthru|proc_open|fputs|file_put_contents)\b|`|\bsh\b|(?:^|[^|])\|(?:[^|]|$)/;
 const AWK_WRITES = /(?:print|printf)[^;}]*(?<![-=!<>])>(?!=)|close\s*\(/;
-const PERL_EVALS = /\bs(.).*?\1.*?\1[a-zA-Z]*e/;
-const SED_RUNS = /(?:^|[;{}\n])\s*[ewWrR]\b|\bs(.).*?\1.*?\1[a-zA-Z0-9]*[ew]|\/[0-9gpIiMm]*[ew]\b/;
+const PERL_EVALS = /\bs(.).{0,400}?\1.{0,400}?\1[a-zA-Z]*e/;
+const SED_RUNS = /(?:^|[;{}\n])\s{0,40}[ewWrR]\b|\bs(.).{0,400}?\1.{0,400}?\1[a-zA-Z0-9]*[ew]|\/[0-9gpIiMm]*[ew]\b/;
 
 const isSimple = (part: Node): boolean => {
   const t = part.type;
@@ -336,7 +336,7 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
     }
     for (const t of texts) {
       const bad = isAwk ? PROGRAM_RUNS.test(t) || AWK_WRITES.test(t) : isSed ? SED_RUNS.test(t) : isJq ? false : PROGRAM_RUNS.test(t) || PERL_EVALS.test(t);
-      if (bad) refuse(`${name} program runs a command or writes a file`);
+      if (bad || t.length > 800) refuse(`${name} program runs a command or writes a file`);
     }
     if (flagged && !isAwk && !isSed && !isJq && rest.some(x => !x.literal)) refuse(`${name} program takes an expansion`);
     dataOperands = flagged;
