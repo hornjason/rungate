@@ -2148,7 +2148,8 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     if (spans && spans.length === 0 && writesOnlyAFileNoOtherLineNames(m, outside)) { out.push(lines[n], lines[end]); n = end; continue; }
     if (!spans || spans.length === 0) { out.push(lines[n]); continue; }
     // #5394: spans that only read (`$(date -u +%H:%MZ)`) written where nothing on the line can run them (a `~` path included) are data: the heredoc is cut to its opener's stages, so the rest of the line reads as it does without one.
-    if (spans.every(idleSubstitution) && runsNothingFrom(outside)) { out.push(m.head); n = end; continue; }
+    // A line that names gh, or sets a variable before the heredoc (`PATH=/tmp/evil; cat > f <<EOF`, which `date` would then run under), keeps the heredoc as written.
+    if (spans.every(idleSubstitution) && runsNothingFrom(outside) && !/\bgh\b/.test(outside) && !/(?:^|[;&|\n])\s*(?:export\s+)?[A-Za-z_]\w*=/.test(outside)) { out.push(m.head); n = end; continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
   }
@@ -2286,7 +2287,8 @@ function withoutDataArguments(raw: string): string {
       if (!operand || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
       const rest = words.slice(at + 2);
       // #5394: a word made only of single-quoted text is literal, whatever `$(` or backtick it quotes: the tokenizer marks it meta, no shell expands it.
-      const literal = (w: ShellWord) => w.quoted && w.open < 0 && !w.tick && s.text.includes(`'${w.text}'`);
+      // Text with a statement that heads with a shell word (`'echo $(cat n); bash'`, pinned by #5297) is still refused: the script may hand it to one.
+      const literal = (w: ShellWord) => w.quoted && w.open < 0 && !w.tick && s.text.includes(`'${w.text}'`) && !/(?:^|[;&|\n]\s*)(?:sh|bash|zsh|dash|ksh|ash|mksh|eval|source|exec)\b/.test(w.text);
       if (rest.some(w => w.meta && !literal(w))) return false;
       const data = rest.filter(w => literal(w) && !/^[\w.\/~+-]+$/.test(w.text) && !/[|]/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
       return data.length > 0 ? data.reduce((t, w) => t.replace(`'${w.text}'`, "''"), s.text) : false;
