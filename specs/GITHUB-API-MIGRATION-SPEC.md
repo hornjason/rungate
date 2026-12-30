@@ -97,7 +97,7 @@ Used in lib/, hooks/, gates/, and scripts/ where TypeScript code needs GitHub ac
 
 ### Phase 2 — Migrate infrastructure code (hooks, gates, lib)
 
-- [x] SC-494: hooks/IssueCloseGuard.hook.ts contains [github, getIssue] and not contains [Bun.spawnSync, gh issue]
+- [x] SC-494: lib/close-wrap.ts contains [github, getIssue] and not contains [Bun.spawnSync, gh issue]
 - [x] SC-495: gates/gate-executor.ts contains [github, getIssue] and not contains [gh issue, gh pr, gh api] — the forbidden token was `execSync` until #220 made the clause readable, and it was wrong: this module legitimately shells out to git, curl and the test runner, so the criterion banned 23 call sites the migration never had an opinion about. What the migration forbids is the gh CLI. Nobody found out because the clause had never once been evaluated
 - [x] SC-496: gates/orchestrator.ts contains [github, addLabels, addComment] and not contains [gh issue, gh pr, gh api] — same correction as SC-495; the four `execSync` sites here are `git rev-parse`, `git rev-list` and `git push`
 - [x] SC-497: lib/prior-branch.ts contains [github, listPRs] and not contains [execSync, gh pr]
@@ -157,7 +157,7 @@ this directory; that divergence is its own issue.
 - [x] SC-520: test/github-client.test.ts contains [GH_TOKEN alone is sufficient, GITHUB_TOKEN wins when both are set]
 - [x] SC-521: hooks/lib/utils.ts contains [parseRepoSlug]
 - [x] SC-522: test/issue-close-guard-fail-closed.test.ts contains [block, could not, parseRepoSlug]
-- [x] SC-523: hooks/IssueCloseGuard.hook.ts contains [not be read, redactSecrets] — a failed label read blocks instead of being swallowed. Two corrections (#209): the token was `could not be`, which the source never contains because the sentence is split across a string concatenation at the word `could`; and the trailing `and not contains [} catch {}]` clause was never evaluated at all, because the content-contains matcher reads only the FIRST bracket list in a statement. The absence requirement now has its own SC below rather than riding along unread
+- [x] SC-523: lib/close-wrap.ts contains [not be read, redactSecrets] — a failed label read blocks instead of being swallowed. Two corrections (#209): the token was `could not be`, which the source never contains because the sentence is split across a string concatenation at the word `could`; and the trailing `and not contains [} catch {}]` clause was never evaluated at all, because the content-contains matcher reads only the FIRST bracket list in a statement. The absence requirement now has its own SC below rather than riding along unread
 - [x] SC-606: hooks/IssueCloseGuard.hook.ts must NOT contain [} catch {}] — no bare swallow in the guard. The one that existed hid a failed write of `phase: DONE` and still exited 0, so the issue closed while the workflow state said it had not shipped
 
 ### Phase 6 — The agent layer reaches GitHub at all (#137)

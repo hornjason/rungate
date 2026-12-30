@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5425-nuc-w627",
+      "paths": [
+        "lib/close-wrap.ts",
+        "hooks/gh-wrap/gh",
+        "hooks/IssueCloseGuard.hook.ts",
+        "test/close-wrap.test.ts"
+      ],
+      "issue": 5425
+    }
+  ]
+}
