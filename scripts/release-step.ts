@@ -34,7 +34,7 @@
  *    the PR opens), or the step-0 issue is unreadable or not titled `Release X.Y.Z: ...`. Refused
  *    before any git or gh call: a missing or empty `--review` file.
  *  - 9 (needs `--pr N`, not `--issue`): the pull request is not titled `chore(release): <version> — ...`, is not OPEN, or its `test`
- *    check on the head is not SUCCESS; on DIRTY or BEHIND the tag `v<version>` is not on origin (nothing merged), or main merges in and is pushed
+ *    check on the head is not SUCCESS (read after the next clause, so a DIRTY PR with no `test` check yet reaches it, #5429); on DIRTY or BEHIND the tag `v<version>` is not on origin (nothing merged), or main merges in and is pushed
  *    (exit 1: run 9 again once `test` passes there), or the merge conflicts (aborted, the files named, nothing pushed); an open thread the
  *    worker account did not reply on (each named; the answered ones are resolved first). The merge is `--merge` for a candidate and
  *    `--squash` for a final, pinned with `verify-merge-ref --by-hand`; the command never passes `--auto`.
@@ -468,8 +468,8 @@ function json(text: string): unknown {
 
 /**
  * Step 9: merge the release PR by hand, as the guide's block did (#2393, #4319, #4614), but with each stop a refusal:
- * the title names this release, `test` reads SUCCESS on the head, a DIRTY or BEHIND branch takes main (a merge, once
- * the tag is on origin) and waits for `test` again, every thread the worker replied on is resolved and any other open
+ * the title names this release, a DIRTY or BEHIND branch takes main (a merge, once
+ * the tag is on origin; read before `test`, because GitHub runs no workflow on a conflicting PR, #5429) and waits for `test` again, `test` reads SUCCESS on the head, every thread the worker replied on is resolved and any other open
  * thread stops the merge, and the pin is `--by-hand`. The mode comes from `--version`; `--auto` is never passed.
  */
 export function step9(c: Ctx): void {
@@ -487,11 +487,6 @@ export function step9(c: Ctx): void {
     throw new Refused(`pull request #${pr} is titled ${JSON.stringify(read.title)}, not "chore(release): ${version} — <what it ships>": it is not this release's, nothing merged`);
   }
   if (read.state !== "OPEN") throw new Refused(`pull request #${pr} is ${read.state}, not OPEN: nothing merged`);
-  const tests = (read.statusCheckRollup as { name?: string; context?: string; conclusion?: string; state?: string }[]).filter((x) => (x.name ?? x.context) === "test");
-  const verdicts = tests.map((x) => x.conclusion || x.state || "PENDING");
-  if (verdicts.length === 0 || verdicts.some((v) => v !== "SUCCESS")) {
-    throw new Refused(`the \`test\` check on ${head} reads ${verdicts.length === 0 ? "absent" : verdicts.join(", ")}, not SUCCESS: wait for it (or fix it), then run step 9 again; nothing merged`);
-  }
   if (read.mergeStateStatus === "DIRTY" || read.mergeStateStatus === "BEHIND") {
     // "a final must never merge main" holds before the tag; after it, a merge changes nothing released (#4614)
     const tag = must("git", ["ls-remote", "--tags", "origin", `refs/tags/v${version}`], wt);
@@ -509,6 +504,11 @@ export function step9(c: Ctx): void {
     }
     must("git", ["push", "origin", branch], wt, true);
     throw new Refused(`origin/main is merged into ${branch} at ${must("git", ["rev-parse", "HEAD"], wt)} (the pull request read ${read.mergeStateStatus}): wait for \`test\` to pass on that head, then run step 9 again; nothing merged`);
+  }
+  const tests = (read.statusCheckRollup as { name?: string; context?: string; conclusion?: string; state?: string }[]).filter((x) => (x.name ?? x.context) === "test");
+  const verdicts = tests.map((x) => x.conclusion || x.state || "PENDING");
+  if (verdicts.length === 0 || verdicts.some((v) => v !== "SUCCESS")) {
+    throw new Refused(`the \`test\` check on ${head} reads ${verdicts.length === 0 ? "absent" : verdicts.join(", ")}, not SUCCESS: wait for it (or fix it), then run step 9 again; nothing merged`);
   }
   // Threads (#4319): `required_conversation_resolution` is on, so an answered thread left open keeps the PR BLOCKED with every check green
   const me = must("gh", ["api", "user", "-q", ".login"], wt);
