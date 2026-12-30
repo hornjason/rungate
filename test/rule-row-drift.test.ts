@@ -73,11 +73,11 @@ const STEPS_DIR = dirname(STEPS);
  * call must abort this file rather than quietly mutate nothing.
  */
 const BINDING_SIGNATURE =
-  "      const rows = rowDriftClause(ruleRowDrift(existing!, rule.content));";
+  "    const rows = rowDriftClause(ruleRowDrift(existing!, rule.content));";
 
 /** The pre-#1287 behaviour: a skip that reads no rows. */
 const MUTATED_BINDING =
-  '      const rows = "generator output withheld"; // MUTANT: row-level reading removed';
+  '    const rows = "generator output withheld"; // MUTANT: row-level reading removed';
 
 const scratch: string[] = [];
 afterEach(() => {

@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5378-nuc-w606",
+      "paths": [
+        "lib/conformity.ts",
+        "test/scaffold-fresh-repo.test.ts"
+      ],
+      "issue": 5378
+    }
+  ]
+}

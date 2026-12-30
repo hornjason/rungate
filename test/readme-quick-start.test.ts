@@ -4,7 +4,10 @@
 // This reads the block the way test/readme-ship-account.test.ts reads its
 // section, then RUNS the create-success line over the scaffold's seed.
 import { afterAll, describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { generateScopedRules, specsRoutingRule } from "../lib/generators/agents-md";
+import type { ProjectScan } from "../lib/generators/types";
+import { scanSpecs } from "../lib/scanner";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CLI_COMMANDS } from "../lib/cli-commands";
@@ -211,6 +214,132 @@ describe("README's Quick start runs as written (#5272)", () => {
     expect(unowned).toEqual([]);
     expect(changed).not.toContain("specs/TITLE-SPEC.md");
     expect(changed).not.toContain(BANK);
+  });
+
+  // #5377: the routing rule lists the spec the moment it exists, so HYGIENE-4 runs on the
+  // first push and a later spec needs no re-scaffold.
+  const ROUTING = ".claude/rules/specs-routing.md";
+  const specFiles = (root: string) =>
+    readdirSync(join(root, "specs")).filter(f => f.endsWith(".md") && f !== "SPEC-TEMPLATE.md");
+  const rulesWritten = (root: string) =>
+    existsSync(join(root, ".claude", "rules")) ? readdirSync(join(root, ".claude", "rules")) : [];
+
+  test("create-spec writes specs-routing.md listing the spec, and nothing else under .claude/rules/ (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    const run = createSpecLine(root);
+    expect(run.exitCode).toBe(0);
+    const text = readFileSync(join(root, ROUTING), "utf8");
+    for (const f of specFiles(root)) expect(text).toContain(f);
+    expect(text).toContain("TITLE-SPEC.md");
+    expect(rulesWritten(root)).toEqual(["specs-routing.md"]);
+    const out = run.stdout.toString();
+    const ruleLines = out.split("\n").filter(l => l.includes(".claude/rules/"));
+    expect(ruleLines.length).toBe(1);
+    expect(ruleLines[0]).toContain("specs-routing.md");
+    expect(out).not.toContain("REFRESHED");
+  });
+
+  test("a second create-spec rewrites the table so it names both specs (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    expect(createSpecLine(root).exitCode).toBe(0);
+    const second = Bun.spawnSync(
+      ["bun", CREATE_SPEC, "--project-root", root, "Billing", "Billing exports and invoices"],
+      { cwd: root },
+    );
+    expect(second.exitCode).toBe(0);
+    const text = readFileSync(join(root, ROUTING), "utf8");
+    expect(text).toContain("TITLE-SPEC.md");
+    expect(text).toContain("BILLING-SPEC.md");
+  });
+
+  test("a hand-edited routing rule is kept byte for byte, and the output says PRESERVED and names HYGIENE-4 (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    mkdirSync(join(root, ".claude", "rules"), { recursive: true });
+    const mine = "---\ndescription: mine\n---\n\nmy own routing table, no stamp\n";
+    writeFileSync(join(root, ROUTING), mine);
+    const run = createSpecLine(root);
+    expect(run.exitCode).toBe(0);
+    expect(readFileSync(join(root, ROUTING), "utf8")).toBe(mine);
+    const out = run.stdout.toString();
+    expect(out).toContain("PRESERVED: .claude/rules/specs-routing.md");
+    const line = out.split("\n").find(l => l.includes("HYGIENE-4 will refuse"));
+    expect(line).toContain("TITLE-SPEC.md");
+  });
+
+  test("a hand-edited routing rule that already lists the spec draws no HYGIENE-4 warning (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    mkdirSync(join(root, ".claude", "rules"), { recursive: true });
+    const mine = "---\ndescription: mine\n---\n\n| TITLE-SPEC.md | whatever |\n";
+    writeFileSync(join(root, ROUTING), mine);
+    const run = createSpecLine(root);
+    expect(run.exitCode).toBe(0);
+    expect(readFileSync(join(root, ROUTING), "utf8")).toBe(mine);
+    const out = run.stdout.toString();
+    expect(out).toContain("PRESERVED: .claude/rules/specs-routing.md");
+    expect(out).not.toContain("HYGIENE-4 will refuse");
+  });
+
+  test("a routing rule that cannot be written is REFUSED, the spec stays written, and the exit is non-zero (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    writeFileSync(join(root, ".claude", "rules"), "a file where the directory should be\n");
+    const run = createSpecLine(root);
+    expect(run.exitCode).toBe(1);
+    expect(run.stdout.toString()).toContain("REFUSED: .claude/rules/specs-routing.md was not written");
+    expect(readFileSync(join(root, "specs", "TITLE-SPEC.md"), "utf8")).toContain("# ");
+  });
+
+  test("generateScopedRules and the routing builder return the same specs-routing.md for one scan (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    expect(createSpecLine(root).exitCode).toBe(0);
+    const specs = scanSpecs(root);
+    const viaScan = generateScopedRules({ ...({} as ProjectScan), root, specs, keyFiles: [], testFiles: [], docRouting: [], categories: [], refFiles: [], consumers: [], hasCodeMap: true, testCmd: "bun test", harnessConfig: null } as ProjectScan)
+      .find(r => r.filename === "specs-routing.md");
+    expect(viaScan?.content).toBe(specsRoutingRule(root, specs).content);
+  });
+
+  test("scaffold --fix after create-spec leaves the tree clean, and the scaffolded suite runs HYGIENE-4 on both pushes (#5377)", () => {
+    const root = mkdtempSync(join(tmpdir(), "readme-quick-start-"));
+    roots.push(root);
+    const git = (...a: string[]) => Bun.spawnSync(["git", ...a], { cwd: root }).stdout.toString();
+    // The scaffolded suite, as the pre-push hook runs it. A skipped HYGIENE-4 reads as a passed
+    // testcase, so the assertion is on the printed SKIP line, not on the exit code alone.
+    const suite = () => {
+      const r = Bun.spawnSync(["bun", "test", "test/scaffold-conformity.test.ts"], { cwd: root });
+      return { code: r.exitCode, out: r.stdout.toString() + r.stderr.toString() };
+    };
+    initFixtureRepo(root);
+    writeFileSync(join(root, "README.md"), "# seeded\n");
+    commitFixture(root, "seed");
+    expect(Bun.spawnSync(["bun", CLI, "scaffold", ".", "--fix"], { cwd: root }).exitCode).toBe(0);
+    commitFixture(root, "scaffold");
+    expect(createSpecLine(root).exitCode).toBe(0);
+    commitFixture(root, "spec");
+    const before = readFileSync(join(root, ROUTING), "utf8");
+    expect(Bun.spawnSync(["bun", CLI, "scaffold", ".", "--fix"], { cwd: root }).exitCode).toBe(0);
+    expect(readFileSync(join(root, ROUTING), "utf8")).toBe(before);
+    expect(git("status", "--porcelain", "-uall")).toBe("");
+    // First push: the check runs and passes.
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(join(import.meta.dir, ".."), join(root, "node_modules", "rungate"));
+    const first = suite();
+    expect(first.out).not.toContain("SKIP HYGIENE-4");
+    expect(first.out).not.toMatch(/error: HYGIENE-4|\(fail\)[^\n]*HYGIENE-4/);
+    expect(first.code).toBe(0);
+    // A second spec, committed with no scaffold run between: still listed, still passing.
+    const second = Bun.spawnSync(["bun", CREATE_SPEC, "--project-root", root, "Billing", "Billing exports and invoices"], { cwd: root });
+    expect(second.exitCode).toBe(0);
+    commitFixture(root, "second spec");
+    const again = suite();
+    expect(again.out).not.toContain("SKIP HYGIENE-4");
+    expect(again.out).not.toMatch(/error: HYGIENE-4|\(fail\)[^\n]*HYGIENE-4/);
+    expect(again.code).toBe(0);
   });
 
   test("every `bunx rungate <name>` in the block names a CLI command, or is --help", () => {
