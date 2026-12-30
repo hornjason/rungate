@@ -664,7 +664,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const out = runSuite(root);
     expect(out).not.toContain("unreviewed constraint candidates found");
     expect(out).not.toContain("Constraint candidates:");
-    const left = out.split("\n").filter(l => l.includes("HYGIENE-6") && /3 .*rungate's/.test(l));
+    const left = out.split("\n").filter(l => l.includes("HYGIENE-6") && /^HYGIENE-6 left out 3 constraint candidates as rungate's text/.test(l));
     expect(left.length, out).toBe(1);
     expect(findings(root).candidateCount).toBe(0);
   }, 240_000);
@@ -675,12 +675,12 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     mkdirSync(join(root, "docs"), { recursive: true });
     writeFileSync(join(root, "docs/CONVENTIONS.md"), "# Conventions\n\n- Never deploy on a Friday.\n");
     const out = runSuite(root);
-    expect(out).toContain("1 unreviewed constraint candidates found");
+    expect(out).toMatch(/^1 unreviewed constraint candidates found/m);
     expect(out).toContain("Constraint candidates: 1 pending review");
     const f = findings(root);
     expect(f.candidateCount).toBe(1);
-    expect(JSON.stringify(f)).toContain("docs/CONVENTIONS.md:3");
-    expect(out).toMatch(/HYGIENE-6 .*3 .*rungate's/);
+    expect(JSON.stringify(f)).toMatch(/docs\/CONVENTIONS\.md:3\b(?!\d)/);
+    expect(out).toMatch(/^HYGIENE-6 left out 3 constraint candidates as rungate's text/m);
   }, 240_000);
 
   test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
