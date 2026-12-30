@@ -1377,6 +1377,9 @@ function programScriptIsPlainText(args: ShellWord[], program: string): boolean {
   return scripts > 0;
 }
 
+/** Text that runs code when perl builds a string or a regex: `@{[ … ]}`, `${\ … }`, `(?{ … })`. */
+const CODE_IN_TEXT = /[@$]\{|\(\?\??\{/;
+
 /** Words after which a `/` opens a regex rather than dividing. */
 const REGEX_AFTER = new Set(["if", "unless", "and", "or", "not", "split", "while", "grep", "until"]);
 
@@ -1398,14 +1401,14 @@ function scriptOutsideLiterals(src: string): string | null {
   };
   const regexBody = (from: number): number => {
     const j = skipTo(from, "/");
-    return j < 0 || /\(\?\??\{/.test(src.slice(from, j)) ? -1 : j;
+    return j < 0 || CODE_IN_TEXT.test(src.slice(from, j)) ? -1 : j;
   };
   let i = 0;
   while (i < n) {
     const c = src[i];
     if (c === '"' || c === "'") {
       const j = skipTo(i + 1, c);
-      if (j < 0) return null;
+      if (j < 0 || (c === '"' && CODE_IN_TEXT.test(src.slice(i + 1, j)))) return null;
       i = j + 1; out += " "; prev = "s"; prevWord = "";
     } else if (c === "/") {
       if (prev === "" || "(~,;{!&|".includes(prev) || REGEX_AFTER.has(prevWord)) {
@@ -1426,7 +1429,7 @@ function scriptOutsideLiterals(src: string): string | null {
       if ((word === "s" || word === "tr" || word === "y" || word === "m") && src[j] === "/") {
         let k = regexBody(j + 1);
         if (k < 0) return null;
-        if (word !== "m") { k = skipTo(k + 1, "/"); if (k < 0) return null; }
+        if (word !== "m") { const from = k + 1; k = skipTo(from, "/"); if (k < 0 || CODE_IN_TEXT.test(src.slice(from, k))) return null; }
         i = k + 1;
         const flags = /^[a-z]*/.exec(src.slice(i))![0];
         if (word === "s" && flags.includes("e")) return null;
