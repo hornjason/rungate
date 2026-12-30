@@ -779,22 +779,69 @@ interface FakeNode {
   state?: string;
   labels?: string[];
   closer?: { __typename: string; number: number } | null;
+  /** The window says it is cut short but hands out no cursor to page it with. */
   refsCut?: boolean;
+  /** Every cross-reference, oldest first; the fake serves only the newest 100 in the first reading. */
+  refs?: { number: number; merged?: boolean; repo?: string }[];
 }
-const nodeFor = (n: FakeNode) => ({
-  number: n.number,
-  title: `issue ${n.number}`,
-  state: n.state ?? "CLOSED",
-  stateReason: "COMPLETED",
-  closedAt: "2099-01-01T00:00:00Z",
-  labels: { nodes: (n.labels ?? []).map(name => ({ name })) },
-  timelineItems: { nodes: [{ closer: n.closer ?? null }] },
-  [CROSS_REFERENCE_FIELD]: { nodes: [], pageInfo: { hasPreviousPage: n.refsCut === true } },
+const FIRST_LABELS = 30;
+const REF_WINDOW = 100;
+const refNode = (r: NonNullable<FakeNode["refs"]>[number]) => ({
+  source: { number: r.number, merged: r.merged ?? true, repository: { nameWithOwner: r.repo ?? "o/n" } },
 });
+/**
+ * The first reading, as the real API windows it: the first 30 labels, the last
+ * 100 cross-references. A cursor is an index into the full list.
+ */
+const nodeFor = (n: FakeNode) => {
+  const labels = n.labels ?? [];
+  const refs = n.refs ?? [];
+  const from = Math.max(0, refs.length - REF_WINDOW);
+  return {
+    number: n.number,
+    title: `issue ${n.number}`,
+    state: n.state ?? "CLOSED",
+    stateReason: "COMPLETED",
+    closedAt: "2099-01-01T00:00:00Z",
+    labels: {
+      pageInfo: { hasNextPage: labels.length > FIRST_LABELS, endCursor: String(FIRST_LABELS) },
+      nodes: labels.slice(0, FIRST_LABELS).map(name => ({ name })),
+    },
+    timelineItems: { nodes: [{ closer: n.closer ?? null }] },
+    [CROSS_REFERENCE_FIELD]: {
+      pageInfo: n.refsCut === true
+        ? { hasPreviousPage: true, startCursor: null }
+        : { hasPreviousPage: from > 0, startCursor: String(from) },
+      nodes: refs.slice(from).map(refNode),
+    },
+  };
+};
+/** A later page: 100 labels after the cursor, or the 100 cross-references before it. */
+function pageFor(n: FakeNode, v: { labelsAfter?: string; refsBefore?: string }) {
+  if (v.labelsAfter !== undefined) {
+    const labels = n.labels ?? [];
+    const at = Number(v.labelsAfter);
+    return {
+      labels: {
+        pageInfo: { hasNextPage: labels.length > at + 100, endCursor: String(at + 100) },
+        nodes: labels.slice(at, at + 100).map(name => ({ name })),
+      },
+    };
+  }
+  const refs = n.refs ?? [];
+  const end = Number(v.refsBefore);
+  const from = Math.max(0, end - REF_WINDOW);
+  return {
+    [CROSS_REFERENCE_FIELD]: {
+      pageInfo: { hasPreviousPage: from > 0, startCursor: String(from) },
+      nodes: refs.slice(from, end).map(refNode),
+    },
+  };
+}
 
 async function withFake<T>(
   issues: FakeNode[],
-  opts: { failLabels?: boolean },
+  opts: { failLabels?: boolean; failPaging?: boolean },
   body: (env: Record<string, string>, writes: string[]) => Promise<T>,
 ): Promise<T> {
   const writes: string[] = [];
@@ -804,7 +851,15 @@ async function withFake<T>(
     async fetch(req) {
       const path = new URL(req.url).pathname;
       if (path.endsWith("/graphql")) {
-        const { variables } = (await req.json()) as { variables: { number?: number } };
+        const { variables } = (await req.json()) as {
+          variables: { number?: number; labelsAfter?: string; refsBefore?: string };
+        };
+        if (variables.labelsAfter !== undefined || variables.refsBefore !== undefined) {
+          // A paging read: one issue's next window, by cursor.
+          if (opts.failPaging) return new Response("{}", { status: 502 });
+          const one = issues.find(i => i.number === variables.number);
+          return Response.json({ data: { repository: { issue: one ? pageFor(one, variables) : null } } });
+        }
         const all = issues.map(nodeFor);
         // A script that ignored --issue would find every issue in the list.
         return Response.json({
@@ -867,11 +922,11 @@ describe("#5426: --issue N audits one closed issue and acts on it", () => {
     expect(closedWithoutRecord([issue({ labels: [FINDING_LABEL] })], undefined, true).length).toBe(1);
   }, 180_000);
 
-  test("a cut-short cross-reference window labels but never reopens", async () => {
+  test("a cut-short cross-reference window that cannot be paged never reopens (#5433: it refuses UNMEASURED)", async () => {
     await withFake([{ number: 23, labels: ["p1-ship-next"], refsCut: true }], {}, async (env, writes) => {
       const r = await runAsync(SCRIPT, [...ONE, "--issue", "23"], env);
-      expect(r.code, r.out).toBe(0);
-      expect(writes.some(w => w.startsWith("POST /repos/o/n/issues/23/labels")), writes.join("\n")).toBe(true);
+      expect(r.code, r.out).not.toBe(0);
+      expect(r.out).toContain("UNMEASURED");
       expect(writes.filter(w => w.startsWith("PATCH")), "reopened on a reading that may hide the shipping PR").toEqual([]);
     });
   }, 180_000);
@@ -969,5 +1024,85 @@ describe("#5426: --issue N audits one closed issue and acts on it", () => {
     expect(wf).toContain("--issue");
     expect(wf, "the closed event must apply and reopen").toContain("--apply --reopen");
     expect(wf, "the label is created if absent").toMatch(/gh label create closed-without-ship/);
+  });
+});
+
+/**
+ * #5433: the two windows `ISSUE_FIELDS` opens (the newest 100 cross-references,
+ * the first 30 labels) are paged to the end, on the sweep and on `--issue`, or
+ * the run goes red UNMEASURED. A cut-short list is never read as complete.
+ */
+describe("#5433: a cut-short window is paged to the end, never read as complete", () => {
+  const PATHS: [string, string[]][] = [
+    ["--issue", ["--issue", "30"]],
+    ["sweep", []],
+  ];
+  const many = (n: number, at: number, hit: string, filler = "bug"): string[] =>
+    Array.from({ length: n }, (_, i) => (i === at ? hit : `${filler}-${i}`));
+  const wrote = (writes: string[], needle: string) => writes.some(w => w.includes(needle));
+
+  for (const [path, extra] of PATHS) {
+    test(`${path}: a merged PR older than the newest 100 cross-references is a ship record`, async () => {
+      // 250 mentions, the merged one the OLDEST: two follow-up pages away.
+      const refs = Array.from({ length: 250 }, (_, i) => ({ number: 1000 + i, merged: i === 0 }));
+      await withFake([{ number: 30, refs }], {}, async (env, writes) => {
+        await runAsync(SCRIPT, [...ONE, ...extra], env);
+        expect(wrote(writes, LINK_LOST_LABEL), `LINK_LOST not written:\n${writes.join("\n")}`).toBe(true);
+        expect(wrote(writes, FINDING_LABEL), "read as NO_TRACE: the window was taken for the whole list").toBe(false);
+      });
+    }, 180_000);
+
+    test(`${path}: an exempt label past the 30th (and past the 130th) is read`, async () => {
+      for (const at of [30, 130]) {
+        await withFake([{ number: 30, labels: many(at + 1, at, EXEMPT_LABEL) }], {}, async (env, writes) => {
+          const r = await runAsync(SCRIPT, [...ONE, ...extra], env);
+          expect(r.code, `label at ${at}: ${r.out}`).toBe(0);
+          expect(writes, `label at ${at}: an exempt hand close was written to`).toEqual([]);
+        });
+      }
+    }, 180_000);
+
+    test(`${path}: a protected label past the 30th still reopens`, async () => {
+      await withFake([{ number: 30, labels: many(31, 30, "p1-ship-next") }], {}, async (env, writes) => {
+        await runAsync(SCRIPT, [...ONE, ...extra], env);
+        expect(writes.some(w => w.startsWith("PATCH /repos/o/n/issues/30") && w.includes('"state":"open"')), writes.join("\n")).toBe(true);
+      });
+    }, 180_000);
+
+    test(`${path}: a merged PR from another repository is no ship record`, async () => {
+      await withFake([{ number: 30, refs: [{ number: 7, repo: "other/x" }] }], {}, async (env, writes) => {
+        await runAsync(SCRIPT, [...ONE, ...extra], env);
+        expect(wrote(writes, FINDING_LABEL), writes.join("\n")).toBe(true);
+        expect(wrote(writes, LINK_LOST_LABEL), "a cross-repo mention read as LINK_LOST").toBe(false);
+      });
+    }, 180_000);
+
+    test(`${path}: a window that cannot be paged is UNMEASURED, and nothing is written`, async () => {
+      await withFake([{ number: 30, labels: ["p1-ship-next"], refsCut: true }], {}, async (env, writes) => {
+        const r = await runAsync(SCRIPT, [...ONE, ...extra], env);
+        expect(r.code, r.out).not.toBe(0);
+        expect(r.out).toContain("AUDIT REFUSED");
+        expect(r.out).toContain("UNMEASURED");
+        expect(writes, "acted on a reading known to be cut short").toEqual([]);
+      });
+    }, 180_000);
+
+    test(`${path}: a failed paging read is a refusal, not a clean reading`, async () => {
+      const refs = Array.from({ length: 101 }, (_, i) => ({ number: 1000 + i, merged: i === 0 }));
+      await withFake([{ number: 30, refs }], { failPaging: true }, async (env, writes) => {
+        const r = await runAsync(SCRIPT, [...ONE, ...extra], env);
+        expect(r.code, r.out).not.toBe(0);
+        expect(r.out).toContain("AUDIT REFUSED");
+        expect(writes).toEqual([]);
+      });
+    }, 180_000);
+  }
+
+  test("toClosedIssue drops a merged pull request from another repository, and keeps one with no repository", () => {
+    const node = (source: object) => ({ number: 1, [CROSS_REFERENCE_FIELD]: { nodes: [{ source }] } });
+    expect(toClosedIssue(node({ number: 5, merged: true, repository: { nameWithOwner: "other/x" } }), "o/n").mergedReferences).toEqual([]);
+    expect(toClosedIssue(node({ number: 5, merged: true, repository: { nameWithOwner: "O/N" } }), "o/n").mergedReferences).toEqual([5]);
+    expect(toClosedIssue(node({ number: 5, merged: true }), "o/n").mergedReferences).toEqual([5]);
+    expect(toClosedIssue(node({ number: 5, merged: true, repository: { nameWithOwner: "other/x" } })).mergedReferences).toEqual([5]);
   });
 });
