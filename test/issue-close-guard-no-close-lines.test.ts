@@ -120,7 +120,7 @@ describe("#5441: fix 3, a pure trim is no operator brace; every other brace form
 
   // The check that still catches a trim at command position is the reading of an expansion in a command word, not the brace refusal.
   test("a trim at command position is refused by the command-word reading", () => {
-    expect(reason(`\${p%%:*} issue close 7 --repo o/n`)).toContain("an expansion in a command word");
+    expect(reason("${p%%:*} issue close 7 --repo o/n")).toContain("an expansion in a command word");
   });
 });
 
