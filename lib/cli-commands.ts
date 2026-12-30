@@ -280,7 +280,9 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   "board-conformance": {
     script: "scripts/board-conformance.ts",
     summary: "Whether the board says what the spec says, reading by reading",
-    usage: "rungate board-conformance [--reading <name>] [--snapshot <path>] [--list-readings]",
+    usage:
+      "rungate board-conformance [--spec <spec.md>] [--prefix <name>] [--repo <owner/name>] " +
+      "[--reading <name>] [--snapshot <path>] [--list-readings]",
   },
   // Step 4 of ADR-003, in reverse. The issue template's own footer says a
   // GitHub issue form cannot set a milestone or a dependency; this does both
