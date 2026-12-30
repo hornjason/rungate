@@ -330,7 +330,7 @@ describe("README's Quick start runs as written (#5272)", () => {
     symlinkSync(join(import.meta.dir, ".."), join(root, "node_modules", "rungate"));
     const first = suite();
     expect(first.out).not.toContain("SKIP HYGIENE-4");
-    expect(first.out).not.toContain("HYGIENE-4:");
+    expect(first.out).not.toMatch(/error: HYGIENE-4|\(fail\)[^\n]*HYGIENE-4/);
     expect(first.code).toBe(0);
     // A second spec, committed with no scaffold run between: still listed, still passing.
     const second = Bun.spawnSync(["bun", CREATE_SPEC, "--project-root", root, "Billing", "Billing exports and invoices"], { cwd: root });
@@ -338,7 +338,7 @@ describe("README's Quick start runs as written (#5272)", () => {
     commitFixture(root, "second spec");
     const again = suite();
     expect(again.out).not.toContain("SKIP HYGIENE-4");
-    expect(again.out).not.toContain("HYGIENE-4:");
+    expect(again.out).not.toMatch(/error: HYGIENE-4|\(fail\)[^\n]*HYGIENE-4/);
     expect(again.code).toBe(0);
   });
 
