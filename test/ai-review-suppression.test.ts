@@ -73,6 +73,7 @@ import {
   checkoutLineReader,
   checkoutLineText,
   managedDemotionFromCheckout,
+  managedFileDemotion,
   parseDiffHunks,
   productionSuppression,
   priorKeysFrom,
@@ -2104,6 +2105,64 @@ describe("managed file: a managed file's line the diff did not touch is read as 
       expect(d.demote, name).toBe(false);
       expect(d.unmeasured, name).toBe(true);
     }
+  });
+
+  test("managed file: a file that holds no always-emitted job is not read, so a new file or a merge-group run never counts as UNMEASURED", () => {
+    const root = repoWith({ head: shiftedHead });
+    roots.push(root);
+    const gate = managedFileDemotion({
+      baseLinesOf: () => { throw new Error("the base was read"); },
+      headLinesOf: () => null,
+      diffOf: () => null,
+      repositoryNameAtBase: () => null,
+    });
+    for (const file of ["src/new-file.ts", ".github/workflows/board-ready.yml", "package.json"]) {
+      const d = gate(finding(3, { file }));
+      expect(d.demote, file).toBe(false);
+      expect(d.unmeasured, file).toBeUndefined();
+    }
+    // A merge-group run (no base named) on a file that cannot hold a managed job: not counted either, through the reader.
+    const read = readAiReviewFindings(
+      JSON.stringify({ findings: [finding(3, { file: "src/new-file.ts" })] }),
+      undefined, null, null, undefined, null, null,
+      productionSuppression(undefined, root, {}).managedDemotion,
+    );
+    expect(read.managedUnmeasuredReported).toEqual([]);
+  });
+
+  test("managed file: a diff that cannot be run is UNMEASURED, never read as untouched", () => {
+    const gate = managedFileDemotion({
+      baseLinesOf: () => baseWorkflow.split("\n"),
+      headLinesOf: () => shiftedHead.split("\n"),
+      diffOf: () => null,
+      repositoryNameAtBase: () => "a-consumer",
+    });
+    const d = gate(finding(TWO + 1));
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+    expect(d.reason).toContain("could not be read");
+  });
+
+  test("managed file: a head that is a merge commit (what CI checks out) is diffed against its first parent and still demotes", () => {
+    const root = repoWith({ head: shiftedHead });
+    roots.push(root);
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    // Base moves on (an unrelated file), then the merge commit joins it to the head, as GitHub's refs/pull/N/merge does.
+    const headSha = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "-b", "tip", "HEAD~1");
+    writeFileSync(join(root, "OTHER.md"), "moved\n");
+    sh("add", "-A");
+    sh("commit", "-q", "-m", "base moved");
+    sh("update-ref", "refs/remotes/origin/main", "HEAD");
+    sh("merge", "-q", "--no-ff", "-m", "merge", headSha);
+    expect(sh("rev-list", "--parents", "-n", "1", "HEAD").split(/\s+/)).toHaveLength(3);
+    const d = decide(root, finding(TWO + 1));
+    expect(d.unmeasured).toBeUndefined();
+    expect(d.demote).toBe(true);
   });
 
   test("managed file: a mode-only or binary change to the file is UNMEASURED, never read as untouched", () => {
