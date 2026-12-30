@@ -706,6 +706,33 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(JSON.stringify(findings(root))).toContain("Never deploy on a Friday");
   }, 240_000);
 
+  // #5382 / SC-1945: the scaffold's DOC-RULES line reads ownership the way HYGIENE-6 does (#5378).
+  const docRulesLine = (out: string) => out.split("\n").filter(l => l.trimStart().startsWith("DOC-RULES:") && l.includes("candidate rule"));
+
+  test("DOC-RULES (#5382): a fresh scaffold counts 0 candidates and 3 left out", () => {
+    const root = bare();
+    const out = scaffold(root, "--fix");
+    const lines = docRulesLine(out);
+    expect(lines.length, out).toBe(1);
+    expect(lines[0]).toContain("DOC-RULES: 0 candidate rules");
+    expect(lines[0]).toContain("3 from files rungate generates left out");
+  }, 120_000);
+
+  test("DOC-RULES (#5382): a project line in AGENTS.md under another heading counts as a candidate", () => {
+    const root = bare();
+    scaffold(root, "--fix");
+    const agents = join(root, "AGENTS.md");
+    writeFileSync(agents, `${readFileSync(agents, "utf-8")}\n## Release notes\n\n- Never deploy on a Friday.\n`);
+    // Audit run, no --fix: --fix regenerates AGENTS.md outside its carried section before the scan reads it.
+    const out = scaffold(root);
+    expect(readFileSync(agents, "utf-8"), "the audit run leaves the file alone").toContain("Never deploy on a Friday");
+    const lines = docRulesLine(out);
+    expect(lines.length, out).toBe(1);
+    expect(lines[0]).toContain("DOC-RULES: 1 candidate rule ");
+    expect(lines[0]).toContain("3 from files rungate generates left out");
+    expect(out).toContain("Never deploy on a Friday");
+  }, 120_000);
+
   test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
     const root = bare();
     writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");
