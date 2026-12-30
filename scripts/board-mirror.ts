@@ -39,6 +39,7 @@ import { isAbsolute, join } from "path";
 import { parseArgs } from "util";
 import { createGitHubClient, listIssueCommentRows, type GitHubClient } from "../lib/github";
 import { nextCursor } from "../lib/graphql-cursor";
+import { readFailure } from "./board-snapshot";
 import { readOpenPrFiles } from "../lib/open-pr-files";
 import { attachFileComments, daOwnedAmong, daOwnedFilesNamed, issueFilesReading, markerLines, type IssueComment } from "../lib/issue-file-overlap";
 import { enginePrefixReading, readExpediteLabel, readHoldLabels, readQueueLabel, readReadyFloor } from "../lib/config-readers";
@@ -881,18 +882,39 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
     sourceDescription = `${sweep.specs.filter(s => s.ids.length > 0).length} specs under specs/`;
   }
 
-  const client = injectedClient ?? createGitHubClient();
+  // #5398: a client that cannot be made (no credential) and an items read that throws (an
+  // id no token can read answers with `errors`, which Octokit throws) are UNMEASURED by
+  // name, never a stack trace. Both sit in the one `try`, as board-snapshot guards its
+  // client with its first read. Nothing is written: every write comes after this read.
+  const unreadable = (e: unknown): number => {
+    console.error(
+      `board-mirror: UNMEASURED — could not read project ${values.project}: ${readFailure(e)}. ` +
+        `That is not a board with no items. Nothing was written.`,
+    );
+    return REFUSAL_EXIT;
+  };
 
   // ── Read every item, and the field we are about to write ─────────────────
   const items: Item[] = [];
   let fieldId: string | undefined;
   let after: string | null = null;
+  let client: GitHubClient;
+  try {
+    client = injectedClient ?? createGitHubClient();
+  } catch (e) {
+    return unreadable(e);
+  }
   for (;;) {
-    const page: any = await client.graphql(ITEMS_QUERY, {
-      project: values.project,
-      field: values.field,
-      after,
-    });
+    let page: any;
+    try {
+      page = await client.graphql(ITEMS_QUERY, {
+        project: values.project,
+        field: values.field,
+        after,
+      });
+    } catch (e) {
+      return unreadable(e);
+    }
     const node = page?.node;
     if (!node) {
       console.error(`board-mirror: ${values.project} is not a project this token can read`);
