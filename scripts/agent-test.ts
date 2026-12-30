@@ -342,13 +342,18 @@ const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)
 // another router already chose is counted there. The run adds at most `--import-budget` tests (IMPORT_BUDGET, 60),
 // nearest by import hops first; a cut names every test it left out. A changed source file outside the walked tree,
 // or a graph that cannot answer, is UNMEASURED by name and changes no exit, as the CODE-MAP reading does.
+/** The source files the walk can see: route-scan's listing skips every `test/` folder, so the test helpers are added back. */
+function walkedListing(topDir: string): string[] {
+  const own = existsSync(join(topDir, "test")) ? sourceFiles(topDir, join(topDir, "test")) : [];
+  return [...new Set([...sourceFiles(topDir), ...own])].filter(f => SCAN_DIRS.some(d => f.startsWith(`${d}/`)));
+}
 /**
  * How many import hops each file in `files` is from a changed module (1 = imports it directly). It only ORDERS the
  * tests the graph chose, so a budget cut drops the farthest first; which tests are chosen stays `affectedTests`'s
  * answer. A file reached by no relative import here (an assembled path no read names) has no entry and sorts last.
  */
-function importHops(topDir: string, changed: string[], files: string[]): Map<string, number> {
-  const nodes = [...new Set([...sourceFiles(topDir).filter(f => SCAN_DIRS.some(d => f.startsWith(`${d}/`))), ...files])];
+function importHops(topDir: string, changed: string[], files: string[], listing: string[]): Map<string, number> {
+  const nodes = [...new Set([...listing, ...files])];
   const known = new Set(nodes);
   const importers = new Map<string, string[]>();
   for (const f of nodes) {
@@ -389,12 +394,19 @@ function importHops(topDir: string, changed: string[], files: string[]): Map<str
 let importTests: string[] = [];
 let importUnmeasured = false;
 if (changedAny) {
-  const modules = changedPaths.filter(p => SELECTABLE_SOURCE.test(p) && !TEST_FILE.test(p) && !p.startsWith("node_modules/") && existsSync(join(top, p)));
-  const walked = modules.filter(p => SCAN_DIRS.some(d => p.startsWith(`${d}/`)));
-  const unwalked = modules.filter(p => !walked.includes(p));
+  const sourceChanges = changedPaths.filter(p => SELECTABLE_SOURCE.test(p) && !TEST_FILE.test(p) && !p.startsWith("node_modules/"));
+  const deleted = sourceChanges.filter(p => !existsSync(join(top, p)));
+  const listing = walkedListing(top);
+  const listed = new Set(listing);
+  const walked = sourceChanges.filter(p => listed.has(p));
+  const unwalked = sourceChanges.filter(p => !listed.has(p) && !deleted.includes(p));
   if (unwalked.length) {
     importUnmeasured = true;
-    console.error(`agent-test: UNMEASURED — ${unwalked.length} changed source file(s) outside the walked tree (${SCAN_DIRS.join(", ")}): ${unwalked.join(", ")}; the tests that import them were NOT routed`);
+    console.error(`agent-test: UNMEASURED — ${unwalked.length} changed source file(s) outside the walked tree (${SCAN_DIRS.join(", ")}) or skipped by it: ${unwalked.join(", ")}; the tests that import them were NOT routed`);
+  }
+  if (deleted.length) {
+    importUnmeasured = true;
+    console.error(`agent-test: UNMEASURED — ${deleted.length} changed source file(s) no longer exist: ${deleted.join(", ")}; the tests that import them were NOT routed`);
   }
   if (walked.length) {
     const reading = affectedTests(top, walked);
@@ -403,8 +415,16 @@ if (changedAny) {
       console.error(`agent-test: UNMEASURED — the import graph cannot answer for ${walked.join(", ")}, so the tests that import them were NOT routed: ${reading.unmeasuredReasons.join("; ")}`);
     } else {
       const elsewhere = new Set([...known, ...textTests, ...sweepList, ...givenTests]);
-      const picked = reading.tests.filter(t => !elsewhere.has(t) && SAFE_TEST_PATH.test(t) && existsSync(join(top, t)));
-      const hops = importHops(top, walked, picked);
+      const hops = importHops(top, walked, reading.tests, listing);
+      // `affectedTests` also returns every sweep it knows; one the tree-listing router left to CI stays left unless an import edge reaches it
+      const swept = new Set(reading.sweeps);
+      const reached = reading.tests.filter(t => !elsewhere.has(t) && existsSync(join(top, t)) && (!swept.has(t) || hops.has(t)));
+      const picked = reached.filter(t => SAFE_TEST_PATH.test(t));
+      const unsafe = reached.filter(t => !SAFE_TEST_PATH.test(t));
+      if (unsafe.length) {
+        importUnmeasured = true;
+        console.error(`agent-test: UNMEASURED — ${unsafe.length} import-reached test path(s) hold a character the run does not hand to bun test, so they were NOT routed: ${unsafe.join(", ")}`);
+      }
       const candidates = picked.sort((a, b) => (hops.get(a) ?? Infinity) - (hops.get(b) ?? Infinity) || (a < b ? -1 : a > b ? 1 : 0));
       importTests = candidates.slice(0, importBudget);
       const cut = candidates.slice(importBudget);

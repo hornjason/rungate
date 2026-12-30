@@ -1697,6 +1697,38 @@ describe("#5401: agent-test routes the tests that import a changed source file, 
     expect(r.err, "the three-hop test that sorts earlier by path is cut instead").toMatch(/cut \d test\(s\) \([^)]*\):.*test\/yyy-far\.test\.ts/);
   });
 
+  test("a deleted source file is named UNMEASURED, not read as nothing importing it", () => {
+    const dir = importFixture();
+    rmSync(join(dir, "lib/y.ts"));
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toMatch(/UNMEASURED[^\n]*no longer exist: lib\/y\.ts/);
+    expect(r.err).toMatch(/imports UNMEASURED/);
+  });
+
+  test("a sweep the tree-listing router left to CI is not routed by the import router, which counts imports only", () => {
+    const dir = importFixture();
+    const lister = 'import { test } from "bun:test";\ntest("tmp", () => { const d = mkdtempSync(join(tmpdir(), "x-")); readdirSync(d); });\n';
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), lister);
+    git(dir, "add", "test/temp-lister.test.ts");
+    git(dir, "commit", "-qm", "lister");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/)).not.toContain("test/temp-lister.test.ts");
+    expect(r.err).toMatch(/imports 2(?!\d)/);
+  });
+
+  test("an import-reached test whose path bun is not handed is named UNMEASURED, not dropped", () => {
+    const dir = importFixture();
+    writeFileSync(join(dir, "test/odd name.test.ts"), `import "../lib/x";\n${PASS("odd")}`);
+    git(dir, "add", "test/odd name.test.ts");
+    git(dir, "commit", "-qm", "odd");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const r = run(dir);
+    expect(r.err).toMatch(/UNMEASURED[^\n]*test\/odd name\.test\.ts/);
+  });
+
   test("no cut prints no cut line", () => {
     const dir = importFixture();
     expect(run(dir).err).not.toContain("import budget");

@@ -67,7 +67,7 @@ const REPAIR = "bun bin/rungate.ts generate-code-map .";
 /** A mutant copy of the script, its relative imports made absolute, with one edit applied. */
 function mutant(edit: (src: string) => string): string {
   let src = readFileSync(SCRIPT, "utf8");
-  for (const mod of ["affected-tests", "generators/code-map", "live-board-items", "local-test-budget", "route-scan"]) {
+  for (const mod of ["affected-tests", "generators/code-map", "live-board-items", "local-test-budget", "route-scan", "text-path-scan"]) {
     const imp = `from "../lib/${mod}"`;
     expect(src.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
     src = src.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
