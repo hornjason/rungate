@@ -735,6 +735,123 @@ describe("#1718: the spec, the prefix and the repository come from the project",
     });
   });
 
+  /**
+   * #5422: under `board-conformance` the refusal is relayed to a consumer who
+   * has neither `scripts/board-snapshot.ts` nor a `rungate board-snapshot`
+   * command, and `board-conformance` refuses a positional. The caller says who
+   * it is through the environment, and the wording stays written here once.
+   */
+  const refusalsUnder = async (caller: string | undefined): Promise<string[]> => {
+    const had = process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+    if (caller === undefined) delete process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+    else process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = caller;
+    const hadRepo = process.env.GITHUB_REPOSITORY;
+    delete process.env.GITHUB_REPOSITORY;
+    const said: string[] = [];
+    const err = console.error;
+    console.error = (...a: unknown[]) => void said.push(a.join(" "));
+    try {
+      await withSpec(SPEC, async (dir, at) => {
+        await boardSnapshotMain(["--prefix", "Fix", "--repo", "o/n", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+        said.push("\u0000");
+        await boardSnapshotMain([at, "--repo", "o/n", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+        said.push("\u0000");
+        await boardSnapshotMain([at, "--prefix", "", "--repo", "o/n", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+        said.push("\u0000");
+        await boardSnapshotMain([at, "--prefix", "Fix", "--repo", "", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+        said.push("\u0000");
+        await boardSnapshotMain([at, "--prefix", "Fix", "--bogus", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+      });
+    } finally {
+      console.error = err;
+      if (had === undefined) delete process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+      else process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = had;
+      if (hadRepo !== undefined) process.env.GITHUB_REPOSITORY = hadRepo;
+    }
+    return said.join("\n").split("\u0000");
+  };
+
+  test("under board-conformance, no refusal names a route a consumer cannot run", async () => {
+    const [noSpec, noPrefix, blankPrefix, blankRepo, parse] = await refusalsUnder("board-conformance");
+    for (const [why, text] of [
+      ["the spec refusal", noSpec],
+      ["the prefix refusal", noPrefix],
+    ] as const) {
+      expect(text, `${why} does not name --spec`).toContain("--spec <spec.md>");
+      expect(text, `${why} does not name --prefix`).toContain("--prefix <name>");
+      expect(text, `${why} does not name the opt-in`).toContain("scope: active");
+      expect(text, `${why} does not name board-conformance`).toContain("rungate board-conformance");
+    }
+    for (const [why, text] of [
+      ["the spec refusal", noSpec],
+      ["the prefix refusal", noPrefix],
+      ["the blank-prefix refusal", blankPrefix],
+      ["the blank-repo refusal", blankRepo],
+      ["the parse refusal", parse],
+    ] as const) {
+      expect(text, `${why} still says "first argument"`).not.toContain("first argument");
+      expect(text, `${why} still names scripts/board-snapshot.ts`).not.toContain("scripts/board-snapshot.ts");
+      expect(text, `${why} still names rungate board-snapshot`).not.toContain("rungate board-snapshot");
+      expect(text, `${why} does not end with board-conformance's usage line`).toContain(
+        "rungate board-conformance [--spec <spec.md>]",
+      );
+    }
+    expect(noSpec).toContain("Pass `--spec <spec.md>`");
+    expect(blankPrefix).toContain("which is blank");
+    expect(blankRepo).toContain("which is blank");
+  });
+
+  const repoRefusalUnder = async (caller: string | undefined): Promise<string> => {
+    const had = process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+    const hadRepo = process.env.GITHUB_REPOSITORY;
+    if (caller === undefined) delete process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+    else process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = caller;
+    delete process.env.GITHUB_REPOSITORY;
+    const said: string[] = [];
+    const err = console.error;
+    console.error = (...a: unknown[]) => void said.push(a.join(" "));
+    try {
+      await withSpec(SPEC, async (dir, at) => {
+        // No `--repo`, no GITHUB_REPOSITORY, and the temp dir has no `origin`.
+        await boardSnapshotMain([at, "--prefix", "Fix", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+      });
+    } finally {
+      console.error = err;
+      if (had === undefined) delete process.env.RUNGATE_BOARD_SNAPSHOT_CALLER;
+      else process.env.RUNGATE_BOARD_SNAPSHOT_CALLER = had;
+      if (hadRepo !== undefined) process.env.GITHUB_REPOSITORY = hadRepo;
+    }
+    return said.join("\n");
+  };
+
+  test("the no-repo refusal follows its caller: board-conformance's usage line under it, the runnable header direct", async () => {
+    const under = await repoRefusalUnder("board-conformance");
+    expect(under).toContain("--repo is required");
+    expect(under).toContain("rungate board-conformance [--spec <spec.md>]");
+    expect(under).not.toContain("rungate board-snapshot");
+    const direct = await repoRefusalUnder(undefined);
+    expect(direct).toContain("--repo is required");
+    expect(direct).toContain("bun scripts/board-snapshot.ts <spec.md> --prefix <name> [--repo <owner/name>]");
+    expect(direct).not.toContain("rungate board-conformance [--spec");
+    expect(direct).not.toContain("rungate board-snapshot");
+  });
+
+  test("run directly (variable unset or another value), refusals keep their text and the usage header is runnable", async () => {
+    for (const caller of [undefined, "something-else"]) {
+      const [noSpec, noPrefix, blankPrefix, blankRepo, parse] = await refusalsUnder(caller);
+      expect(noSpec, "direct run lost the first-argument sentence").toContain("Pass the spec as the first argument");
+      expect(noSpec).toContain("bun scripts/board-snapshot.ts <spec.md> --prefix <name>");
+      expect(noPrefix).toContain("bun scripts/board-snapshot.ts <spec.md> --prefix <name>");
+      for (const text of [noSpec, noPrefix, blankPrefix, blankRepo, parse]) {
+        expect(text, "a direct refusal names a command rungate does not register").not.toContain("rungate board-snapshot");
+        expect(text, "a direct refusal lost its usage block").toContain(
+          "bun scripts/board-snapshot.ts <spec.md> --prefix <name> [--repo <owner/name>]",
+        );
+        expect(text).not.toContain("rungate board-conformance [--spec");
+      }
+    }
+  });
+
   test("the refusal names the config key, not only the flag", async () => {
     await withSpec(SPEC, async (dir, at) => {
       const said: string[] = [];

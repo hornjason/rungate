@@ -42,6 +42,7 @@ import { withoutAmbientGitOverrides } from "../lib/git-isolation";
 import { createGitHubClient, listMilestones } from "../lib/github";
 import { readBoardConfig, readBoardInputs, readQueueLabel } from "../lib/config-readers";
 import { resolveConfig } from "../lib/config-loader";
+import { CLI_COMMANDS } from "../lib/cli-commands";
 import { resolveRepoSlug } from "../lib/branch-cleanup";
 import {
   ghForBoard,
@@ -251,16 +252,37 @@ export async function readConsumerIntake(
  * refusal back; and it names the opt-in, because `create-spec` writes
  * `scope: deferred`, which makes scaffold set neither config key.
  */
-const REMEDY = [
-  "Either pass both on the command line:",
-  "  bun scripts/board-snapshot.ts <spec.md> --prefix <name>",
-  "  rungate board-conformance --spec <spec.md> --prefix <name>",
+const REMEDY_DIRECT_ROUTE = "  bun scripts/board-snapshot.ts <spec.md> --prefix <name>";
+const REMEDY_TAIL = [
   "or set them once: put `board: { scope: active, prefix: <name> }` in one spec's frontmatter,",
   "then run `rungate scaffold . --fix`, which writes `board.engineSpec` and `board.milestonePrefix`",
   "into the keys that are unset.",
+];
+const REMEDY = [
+  "Either pass both on the command line:",
+  REMEDY_DIRECT_ROUTE,
+  "  rungate board-conformance --spec <spec.md> --prefix <name>",
+  ...REMEDY_TAIL,
 ].join("\n");
 
-const USAGE = `rungate board-snapshot <spec.md> --prefix <name> [--repo <owner/name>]
+/**
+ * #5422: who is calling, said through the environment so the producer's argv
+ * stays what `board-conformance` forwards. Under it the refusal is relayed to
+ * a consumer who has no `scripts/board-snapshot.ts`, no `rungate
+ * board-snapshot` command, and a caller that refuses a positional, so the
+ * text names only the routes that run there. One wording, written here.
+ */
+const CALLER_ENV = "RUNGATE_BOARD_SNAPSHOT_CALLER";
+const underBoardConformance = (): boolean => process.env[CALLER_ENV] === "board-conformance";
+
+const remedyText = (): string =>
+  underBoardConformance()
+    ? ["Either pass both on the command line:", "  rungate board-conformance --spec <spec.md> --prefix <name>", ...REMEDY_TAIL].join("\n")
+    : REMEDY;
+
+const usageText = (): string => (underBoardConformance() ? CLI_COMMANDS["board-conformance"].usage : USAGE);
+
+const USAGE = `bun scripts/board-snapshot.ts <spec.md> --prefix <name> [--repo <owner/name>]
 
   --prefix   the milestone name prefix, e.g. "Pipeline" for
              "Pipeline Phase 4 — every spec is planned". Required, for the
@@ -1004,7 +1026,7 @@ export async function main(
       allowPositionals: true,
     });
   } catch (e) {
-    console.error(`board-snapshot: ${(e as Error).message}\n\n${USAGE}`);
+    console.error(`board-snapshot: ${(e as Error).message}\n\n${usageText()}`);
     return REFUSAL_EXIT;
   }
 
@@ -1025,8 +1047,8 @@ export async function main(
   if (!specArg) {
     console.error(
       `board-snapshot: no spec given, and no \`board.engineSpec\` in this project's rungate config ` +
-        `(read from ${root}). Pass the spec as the first argument, or set \`board.engineSpec\` so the ` +
-        `command can take its own reading.\n\n${REMEDY}\n\n${USAGE}`,
+        `(read from ${root}). ${underBoardConformance() ? "Pass `--spec <spec.md>`" : "Pass the spec as the first argument"}, or set \`board.engineSpec\` so the ` +
+        `command can take its own reading.\n\n${remedyText()}\n\n${usageText()}`,
     );
     return REFUSAL_EXIT;
   }
@@ -1040,9 +1062,9 @@ export async function main(
     console.error(
       prefixRead.kind === "absent"
         ? `board-snapshot: --prefix is required, and no \`board.milestonePrefix\` is set in this ` +
-            `project's rungate config (read from ${root}).\n\n${REMEDY}\n\n${USAGE}`
+            `project's rungate config (read from ${root}).\n\n${remedyText()}\n\n${usageText()}`
         : `board-snapshot: --prefix was given as ${JSON.stringify(prefixRead.raw)}, which is blank. ` +
-            `It would match no milestone on the board and report every phase as missing.\n\n${USAGE}`,
+            `It would match no milestone on the board and report every phase as missing.\n\n${usageText()}`,
     );
     return REFUSAL_EXIT;
   }
@@ -1065,7 +1087,7 @@ export async function main(
     console.error(
       `board-snapshot: --repo was given as ${JSON.stringify(values.repo)}, which is blank. Falling back to ` +
         `this project's origin would take a reading against a repository you did not name. Pass a value, or ` +
-        `omit --repo entirely.\n\n${USAGE}`,
+        `omit --repo entirely.\n\n${usageText()}`,
     );
     return REFUSAL_EXIT;
   }
@@ -1074,7 +1096,7 @@ export async function main(
   if (!repo) {
     console.error(
       `board-snapshot: --repo is required (or set GITHUB_REPOSITORY). Falling back to this ` +
-        `project's origin remote did not resolve one either: ${slug.reason ?? "no reason given"}\n\n${USAGE}`,
+        `project's origin remote did not resolve one either: ${slug.reason ?? "no reason given"}\n\n${usageText()}`,
     );
     return REFUSAL_EXIT;
   }
