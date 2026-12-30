@@ -1316,7 +1316,8 @@ function commandWords(words: ShellWord[]): ShellWord[] {
  */
 function withoutInertPrints(raw: string): string {
   return cutStatements(raw, (s, ctx) => {
-    if (s.pipeBefore || s.pipeAfter || /[<>]/.test(s.bare)) return false;
+    // #5405: a redirect to /dev/null or a descriptor (`2>&1`, `>&2`) sends the text to no file a shell could read.
+    if (s.pipeBefore || s.pipeAfter || /[<>]/.test(s.bare.replace(/\d*>{1,2}\s*\/dev\/null|\d*>&\d+/g, ""))) return false;
     const { words, head, at } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
     // `printf -v VAR` stores its output: a `-v` word, however quoted, and an expansion in the option position, could be one.
@@ -1329,6 +1330,40 @@ function withoutInertPrints(raw: string): string {
     // Both scanners end a `$( )` at the first `)` they see. A `case` pattern, a `#` comment, a `${x//)/}` or a heredoc holds a `)` that ends nothing, so the rest of the body would be read as print text and cut with it: keep the print.
     if (bodies.some(b => /#|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(b))) return false;
     return bodies.join("; ");
+  });
+}
+
+/**
+ * #5405: a `print` in a text-processing program's own script (`perl -ne 'print unless …' f`, `awk '{print $1}'`) is that program's
+ * output, not a shell print. A statement headed by one, whose output stays on the terminal or goes to pure filters (no file, no
+ * substitution, no pipe to a shell: `outputStaysInert`), hands no text to a shell: it is cut out of the line.
+ */
+function withoutInterpreterPrints(raw: string): string {
+  if (!/\bprint\b/.test(raw)) return raw;
+  return cutStatements(raw, (s, ctx) => {
+    const { head } = ctx.read(s);
+    if (!head || head.meta || head.quoted || !/^(?:perl|awk|gawk)$/.test(head.text)) return false;
+    // An in-place edit (`perl -i`) and a script that writes, pipes or runs something stay.
+    const { words } = ctx.read(s);
+    if (words.some(w => /^-[a-zA-Z]*i|[>|`]|\b(?:system|exec|open|popen|eval|qx|unlink|rename)\b/.test(w.text))) return false;
+    const out = outputStaysInert(s, ctx);
+    return !!out && !out.writes;
+  });
+}
+
+/**
+ * #5405: `bash -c "script"` (or `sh`, `zsh`, after `nohup` or `setsid`) whose script is one literal string (no expansion but an escaped
+ * `\$`, no backtick) and that takes no other argument than a discard (`> /dev/null 2>&1 &`), is read as the script itself:
+ * what it prints, it prints on the line's own terms. Returns the line with each such wrapper replaced by its script.
+ */
+function withoutLiteralShellWrappers(raw: string): string {
+  if (!/\b(?:bash|sh|zsh)\s+-[a-z]*c\s/.test(raw)) return raw;
+  const wrapper = /(^|[;&|(\n]\s*|&&\s*)(?:(?:nohup|setsid)\s+)*(?:bash|sh|zsh)\s+-c\s+("(?:[^"\\$`]|\\["\\$])*"|'[^']*')((?:\s+(?:\d*>\s*\/dev\/null|\d*>&\d+))*)(\s*&)?/g;
+  // A shell outside the wrapper (`sh < $f`, `| bash`) may run what the line builds: the line is read as written.
+  if (TEXT_RUNNER.test(raw.replace(wrapper, ":").replace(/["'\\]/g, ""))) return raw;
+  return raw.replace(wrapper, (_all: string, lead: string, str: string, _discard: string, bg: string | undefined) => {
+    const body = str[0] === '"' ? str.slice(1, -1).replace(/\\(["\\$])/g, "$1") : str.slice(1, -1);
+    return `${lead}${body}${bg ?? ""}`;
   });
 }
 
@@ -1767,7 +1802,8 @@ function fileGoesUnused(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stmt[
     const reads = oh && !oh.meta && !oh.quoted && /^(?:cat|head|tail|wc|grep|egrep|fgrep|ls|stat|file|diff|cmp|echo|printf|print)$/.test(oh.text);
     // #5285: a literal home path (`~/a/b.out`, no expansion, no `..`) is a plain name, as it is as a write target (`homePath`): `tail -3 ~/a/b.out` reads the file the print appended to.
     const reachesBeyondName = (w: ShellWord) => w.meta && /^[~\/]/.test(w.text) && !homePath(w.text);
-    if (reads && !other.pipeAfter && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(reachesBeyondName)) continue;
+    // #5405: a reader piped only into pure filters (`tail -4 out | cut -c1-200`) still hands its text to the terminal.
+    if (reads && (!other.pipeAfter || outputStaysInert(other, ctx, true) !== null) && !other.subst && !/[<>]/.test(other.bare.replace(/(?:\d*|&)>\s*\/dev\/null(?![\w.\/,-])|\d*>&\d+/g, " ")) && !used.some(reachesBeyondName)) continue;
     // #5114: another print that only appends to plain files (`echo "MISS $r" >> log`) holds the name as text it prints, which runs nothing.
     if (oh && !oh.meta && !oh.quoted && /^(?:echo|printf|print)$/.test(oh.text) && !other.pipeBefore && !other.pipeAfter && !other.subst && !/</.test(other.bare) && (writtenFiles(ws, oat + 1, true)?.length ?? 0) > 0 && !used.some(reachesBeyondName)) continue;
     return false;
@@ -2787,7 +2823,14 @@ function withoutPrintingScriptHeredocs(raw: string): string {
 }
 
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(withoutCommentLines(withoutPrintingScriptHeredocs(text)))))))));
+  if (!runsBuiltTextAsWritten(text)) return false;
+  // #5405: a line that runs text only inside a literal `bash -c "…"` is also read as that script on its own: a print there that flows to no shell clears it.
+  const unwrapped = withoutLiteralShellWrappers(text);
+  return unwrapped === text || runsBuiltTextAsWritten(unwrapped);
+}
+
+function runsBuiltTextAsWritten(text: string): boolean {
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInterpreterPrints(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(withoutCommentLines(withoutPrintingScriptHeredocs(text))))))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
@@ -3896,6 +3939,8 @@ function withLiteralExpansions(command: string, flat: string): string | null {
   if (!/\$/.test(flat)) return flat;
   // A line that writes a file may run what it wrote under a name an expansion completes (`bash /tmp/$f` after `echo x >> /tmp/c.txt`): the value is read from nowhere here.
   if (writesAFile(command)) return flat;
+  // #4794 stays refused: a loop of prints piped into a shell hands it the text, whatever its names are bound to.
+  if (/\|\s*(?:\S*\/)?(?:sh|bash|zsh|dash|ksh|ash|xargs|eval|source|env|ssh|sudo)(?=\s|$)/.test(command)) return flat;
   if (/(?:^|[\s;&|(])(?:read|mapfile|readarray|getopts|eval|unset|shift|declare|typeset|local|readonly|source|printf\s+-v)(?=[\s;&|)]|$)/.test(command)) return flat;
   const literal = (word: string): string | null => {
     const inner = /^"[^"]*"$|^'[^']*'$/.test(word) ? word.slice(1, -1) : word;
