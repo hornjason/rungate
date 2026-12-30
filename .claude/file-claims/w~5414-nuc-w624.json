@@ -4,6 +4,8 @@
       "owner": "w/5414-nuc-w624",
       "paths": [
         "lib/scaffold/write-steps.ts",
+        "lib/scanner.ts",
+        "test/scanner.test.ts",
         "scripts/scaffold-project.ts",
         "test/scaffold-fresh-repo.test.ts",
         "test/unit/scaffold-project.test.ts",

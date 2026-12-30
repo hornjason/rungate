@@ -19,7 +19,7 @@ import { join, dirname } from "path";
 import { tmpdir } from "os";
 
 // AC-1: scanner exports scanProject
-import { scanProject } from "../lib/scanner";
+import { scanProject, detectProjectType, manifestWillBeWritten } from "../lib/scanner";
 import type { ProjectScan } from "../lib/generators/types";
 import { generationImports, parseImports } from "./helpers/import-specifiers";
 
@@ -161,13 +161,24 @@ testable: true
     expect(scan.type).toBe("code");
   });
 
-  test("AC-2: detects content project type (no package.json, no manifests)", () => {
-    // Content project: no package.json, no infra markers
+  // #5414: scanProject (so prompt-audit) reads a manifest-less tree as the scaffold does, which writes the manifest: a docs tree is code, a Dockerfile tree stays infra.
+  test("AC-2: a manifest-less docs tree reads code, as the scaffold reads it (#5414)", () => {
     mkdirSync(join(tmpDir, "docs"));
     writeFileSync(join(tmpDir, "docs", "README.md"), "# Content");
 
     const scan = scanProject(tmpDir);
-    expect(scan.type).toBe("content");
+    expect(scan.type).toBe("code");
+    expect(scan.type).toBe(detectProjectType(tmpDir, { willWriteManifest: manifestWillBeWritten(tmpDir) }));
+  });
+
+  test("AC-2: a manifest-less Dockerfile tree reads infra (#5414)", () => {
+    writeFileSync(join(tmpDir, "Dockerfile"), "FROM scratch\n");
+    expect(scanProject(tmpDir).type).toBe("infra");
+  });
+
+  test("AC-2: a dangling package.json link is a manifest, so nothing will be written (#5414)", () => {
+    symlinkSync(join(tmpDir, "nowhere.json"), join(tmpDir, "package.json"));
+    expect(manifestWillBeWritten(tmpDir)).toBe(false);
   });
 
   // --- AC-2: more scan fields ---

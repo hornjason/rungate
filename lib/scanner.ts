@@ -8,7 +8,7 @@
  * no generation logic (agents-md, agent-briefs, code-map) is imported here
  * (SC-365, AC-3).
  */
-import { existsSync, readFileSync, statSync } from "fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "fs";
 import { readdirSorted } from "./readdir-sorted";
 import { fileExtensions } from "./file-extensions";
 import { join, basename, resolve } from "path";
@@ -69,6 +69,13 @@ export type ScannedProject = ProjectScan & { skippedNonRegular: string[] };
  * is read on the tree as the run will leave it. Without it an empty repository reads `content` on run 1
  * and `infra` on run 2 (the `scripts/` the run created, and no manifest).
  */
+/**
+ * #5414: the one reading of "this tree has no manifest, so the scaffold will write one" (lstat says ENOENT; a dangling link is a manifest, and any other error reads false). The scaffold and `scanProject` (so prompt-audit) both call it, so they read the same type for the same tree.
+ */
+export function manifestWillBeWritten(root: string): boolean {
+  try { lstatSync(join(root, "package.json")); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; }
+}
+
 export function detectProjectType(root: string, opts: { willWriteManifest?: boolean } = {}): ProjectType {
   const hasPackageJson = existsSync(join(root, "package.json")) || opts.willWriteManifest === true;
   const hasSrc = existsSync(join(root, "src"));
@@ -691,7 +698,7 @@ function detectPromptPrefix(root: string): string {
 // ── Main scanner ───────────────────────────────────────────────
 
 export function scanProject(root: string): ScannedProject {
-  const type = detectProjectType(root);
+  const type = detectProjectType(root, { willWriteManifest: manifestWillBeWritten(root) });
   const pkgPath = join(root, "package.json");
   let pkgName = basename(resolve(root));
   let pkgDesc = "";

@@ -8,9 +8,9 @@
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
  */
-import { existsSync, lstatSync, statSync } from "fs";
+import { existsSync, statSync } from "fs";
 import { basename, join, resolve } from "path";
-import { detectProjectType } from "../lib/scanner";
+import { detectProjectType, manifestWillBeWritten } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
 import { acknowledgeCommand, applyAiReviewFlag, auditWriteFlagRefusal, applySetupAndBoard, LIVE_SETUP_PROBES, parseSetupFlags, printOwedSteps } from "../lib/scaffold/setup-steps";
@@ -96,7 +96,7 @@ try {
 
 const actions: string[] = [];
 // #5271, #5354, #5414 (SC-97): no manifest on disk (lstat: a dangling link is one) means write-steps writes one, whatever the tree holds, so the tree reads the type it will have after this run: a docs tree reads code on run 1 as on run 2. A Dockerfile, compose, k8s/ or terraform/ tree still reads infra (detectProjectType checks those before a bare manifest).
-const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; } })();
+const willWriteManifest = manifestWillBeWritten(projectPath);
 const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
 const projectName = basename(resolve(projectPath));
 
