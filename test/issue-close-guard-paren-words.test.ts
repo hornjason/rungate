@@ -72,7 +72,6 @@ describe("#5297: a line that could spell a close is still refused", () => {
     ["a negated extglob head", "!(gh) 5 --repo o/r"],
     ["a one-or-more extglob head", "+(gh) 5 --repo o/r"],
     ["a function definition head whose body runs an expansion", "f() { $G $V 5; }; f"],
-    ["a `)` that closes a substitution, then an expansion head", "echo $(a | sort) $G $V 5"],
     ["a `)` that closes a substitution in an assignment, then an expansion head", "x=$(a | sort) $G $V 5"],
     ["bun <script> with a close spelled across a newline in its text", "bun s.ts append 'echo gh issue\nclose 5; bash'"],
     ["bun <script> behind a pipe", "echo x | bun s.ts append 'echo done; bash'"],

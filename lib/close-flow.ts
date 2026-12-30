@@ -242,8 +242,10 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
   if (!READERS.has(name) && name !== "gh" && words.some(x => /github-op|issue-(?:update|close)|\bgh\b|\bclose\b|--state|\bstate\b/.test(x.text) || /github-op|\bgh\b|\bclose\b|\bstate\b/.test(x.value))) {
     if (st.readClause(words.map(quoted).join(" ")).kind !== "none") refuse("a clause that spells a close does not read none");
   }
+  if (!READERS.has(name) && words.some(x => /issue-(?:update|close)/.test(x.value) || /issue-(?:update|close)/.test(x.text))) refuse("a clause names the repo's issue-update or issue-close");
   const gi = words.findIndex((x, k) => k >= p && base(x.value) === "gh");
   if (gi !== -1) {
+    if (words.slice(gi).some(x => /^(?:alias|extension|extensions)$/.test(x.value))) refuse("a gh alias or extension runs what it defines");
     // main reads a bare `gh api` clause as none on its own (it reads a close through the whole line's variables), so a gh clause
     // with any word that is not literal, or an api/graphql clause, is never cleared on the clause's text alone
     const ghWords = words.slice(gi);
@@ -326,6 +328,7 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
       }
     }
     if (isPerl && !flagged) refuse("perl runs a script file");
+    if (/^(?:python|ruby|node|nodejs|php|lua|deno)$/.test(iname) && !flagged && !rest.some(x => !x.value.startsWith("-"))) refuse(`${name} reads its program from stdin`);
     if ((isAwk || isSed || isJq) && !flagged) {
       const first = rest.find(x => !x.value.startsWith("-"));
       if (first) texts.push(first.value);
@@ -451,13 +454,20 @@ export function closeFlowRefusal(command: string, readClause: ReadClause): strin
   }
   for (const e of st.execs) {
     for (const w of st.writes) {
-      if (e.owner !== null && w.owner !== null && e.owner === w.owner) continue;
+      if (e.owner !== null && w.owner !== null && e.owner === w.owner) {
+        // its own redirect is not run by it, but an operand that is the written file or an expansion may name it
+        if (w.name !== null && e.owner.words.slice(e.owner.p + 1).some(x => !x.literal || same(norm(x.value), w.name!))) return "a script is handed an expansion or the file its own redirect writes";
+        continue;
+      }
       const sameProgram = e.owner !== null && w.owner !== null && e.owner.name === w.owner.name && !runsAsShell(e.owner.name);
       if (sameProgram) continue;
       if (w.name === null) return "a write whose name is unreadable, beside an executed file";
       if (e.name !== null && /^(?:\.{1,2}\/?|.*\/)$/.test(e.name)) return "a directory is run beside a file the line writes";
       // a script handed the written file as any operand may run it, and one handed an expansion may name it
       if (e.owner !== null && w.owner !== e.owner) {
+        const home = (process.env.HOME ?? "").toLowerCase();
+        const expand = (s: string): string => (home && /^~(?:\/|$)/.test(s) ? home + s.slice(1) : s);
+        if (e.owner.words.slice(e.owner.p + 1).some(x => x.literal && expand(norm(x.value)).length >= 3 && w.name!.startsWith(expand(norm(x.value)).replace(/\/$/, "") + "/"))) return `a script is handed a folder holding the file the line writes: ${w.name}`;
         if (e.owner.words.slice(e.owner.p + 1).some(x => same(norm(x.value), w.name!))) return `a script is handed the file the line writes: ${w.name}`;
         if (e.owner.words.some(x => !x.literal)) return "a script is handed an expansion beside a file the line writes";
       }

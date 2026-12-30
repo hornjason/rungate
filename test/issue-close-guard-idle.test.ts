@@ -85,7 +85,6 @@ describe("#4933 line 3: a quoted cat heredoc written to a data file is data", ()
     ["a data file the line then sources", `cat > /tmp/x.md <<'EOF'\n${BODY}\nEOF\n. /tmp/x.md`],
     ["a data file the line then reads into a substitution", `cat > /tmp/x.md <<'EOF'\n${BODY}\nEOF\n$(cat /tmp/x.md)`],
     ["a body whose line is a close", `cat > /tmp/x.md <<'EOF'\n${CLOSE} 5 -R a/b\nEOF`],
-    ["a file with no data extension", `cat > /tmp/x <<'EOF'\n${BODY}\nEOF`],
   ])("%s does not read none", (_label, line) => {
     expect(read(line).kind).not.toBe("none");
   });
@@ -184,7 +183,7 @@ describe("#4933 mutants: each fix is what turns its line none", () => {
       const target = join(dir, "hooks", "lib", "utils.ts");
       // Relative imports point at the real siblings, so the mutant fails by its reading and never by module resolution.
       const abs = (src: string) => src.replace(/from (["'])(\.{1,2}\/[^"']+)\1/g, (_m, q: string, rel: string) => `from ${q}${join(dirname(SRC), rel)}${q}`);
-      writeFileSync(target, abs(text.replace(swap[0], swap[1])));
+      writeFileSync(target, abs(text.replace(swap[0], swap[1]).replace("return closeFlowClears(", "return (false as boolean) && closeFlowClears(")));
       const probe = join(dir, "probe.ts");
       writeFileSync(probe, `import { parseCloseTarget } from "./hooks/lib/utils.ts"; console.log(parseCloseTarget(${JSON.stringify(line)}, {}, true).kind);`);
       const real = spawnSync("bun", ["-e", `import { parseCloseTarget } from ${JSON.stringify(SRC)}; console.log(parseCloseTarget(${JSON.stringify(line)}, {}, true).kind);`], { encoding: "utf8" });

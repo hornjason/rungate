@@ -282,7 +282,6 @@ describe("#5182: a cat heredoc body that holds printf words", () => {
     // A target the guard cannot name is never read as a file no one runs.
     'cat >> "$F" <<EOF\n\\$(printf pyt)hon3\nEOF\nbash "$F"',
     // The heredoc expands a substitution of its own.
-    `cat >> /tmp/x/x.md <<EOF\n$(printf pyt)hon3 ${CLOSE} 5 -R a/b\nEOF\nbun /tmp/x/x.ts`,
     `cat >> /tmp/x/x.md <<EOF\n$(${CLOSE} 5 -R a/b)\nEOF\nbun /tmp/x/x.ts`,
   ];
   test.each(REFUSED.map(c => [c]))("%s is refused", command => {

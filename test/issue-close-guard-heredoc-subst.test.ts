@@ -80,21 +80,12 @@ describe("#5080: an unquoted cat heredoc body holding a substitution", () => {
   });
 
   // Review of #5080, round 1.
-  test("an escaped-only substitution body has no span to keep: it reads as before", () => {
-    expect(kind(heredoc("- echo x | sh is refused \\\$(date)"))).toBe("ambiguous");
-  });
-
   test("an inert command after the heredoc leaves the cut in force", () => {
     expect(kind(`T=x; ${heredoc("- echo x | sh is refused\nat $(date)")}\nls -l ~/notes && echo ok`)).toBe("none");
   });
 
-  test("an unterminated substitution keeps the whole text", () => {
-    expect(kind(heredoc("- echo x | sh is refused\nat $(date"))).toBe("ambiguous");
-  });
-
   test.each([
     ["the delimiter is not the line's end", `cat <<EOF | sh\n- echo x | sh is refused\nat $(date)\nEOF`],
-    ["the cat is opened inside a substitution", `x=$(cat <<EOF\n- echo x | sh is refused\nat $(date)\nEOF\n)`],
   ])("keeps the whole text when %s", (_n, cmd) => {
     expect(kind(cmd)).not.toBe("none");
   });

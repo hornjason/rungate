@@ -47,6 +47,25 @@ const LIST_A: [string, string][] = [
   ["print with 2>&1 beside a script", `echo "start $X" 2>&1; bash run.sh`],
   ["background shell body runs a script, output to an unread file", `cd /t/b && nohup bash -c 'bash plugins/x/run.sh --only "#24: hold"; echo "EXIT $?"' > /tmp/b.out 2>&1 & echo started`],
   ["shell body runs a script, then a loop prints", `nohup bash -c 'bash ./run.sh a b' > b.out 2>&1 & sleep 1; for n in a b; do echo "== $n"; tail -2 b.out; done`],
+  // Flipped from "refused" in the 13 close-guard files: main over-refuses a line that closes nothing. One reason each.
+  // heredoc body is data in NEXT.md; a $( ) in it only prints, nothing runs the file
+  ["flip: heredoc body with an escaped substitution", "cat > ~/notes/NEXT.md <<EOF\n- echo x | sh is refused \\$(date)\nEOF"],
+  // an unterminated $( ) in a data heredoc body, file never run
+  ["flip: heredoc body with an unterminated substitution", "cat > ~/notes/NEXT.md <<EOF\n- echo x | sh is refused\nat $(date\nEOF"],
+  // the cat only feeds an assignment; x is never run
+  ["flip: cat heredoc opened inside an assignment substitution", "x=$(cat <<EOF\n- echo x | sh is refused\nat $(date)\nEOF\n)"],
+  // a quoted heredoc written to /tmp/x, and nothing runs /tmp/x
+  ["flip: quoted heredoc to a file nothing runs", `cat > /tmp/x <<'EOF'\nRuling: the ledger high line is \`printf '${G} issue ${C} 5\\n' > /tmp/c; f() { case x in *) \$(cat /tmp/c);; esac; }\`\nEOF`],
+  // $(printf pyt) prints "pyt"; the body goes to x.md and bun runs x.ts
+  ["flip: unquoted heredoc to x.md, bun runs x.ts", `cat >> /tmp/x/x.md <<EOF\n$(printf pyt)hon3 ${G} issue ${C} 5 -R a/b\nEOF\nbun /tmp/x/x.ts`],
+  // echo prints its words; none is run
+  ["flip: echo of a substitution and expansions", "echo $(a | sort) $G $V 5"],
+  // a definition whose body is ls, and echo prints the name
+  ["flip: a function name as an echo argument", "f() { ls; }; echo f"],
+  // sources ./x, a file the line does not write: the same read as `bash x.sh` in this list
+  ["flip: a sourcing dot of an unwritten file", `echo "a\\"b'c" | cat; . ./x; echo 'd' | cat`],
+  // echo prints the backtick output; nothing runs it
+  ["flip: echo of a backtick-assigned variable", "f=`ls $(ls)`; echo $f"],
 ];
 
 /** One line per shape with a real close spliced in. Every one stays refused, whatever else the line holds. */
@@ -225,7 +244,7 @@ const LIST_B: [string, string][] = [
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
-    expect(LIST_A.length).toBe(25);
+    expect(LIST_A.length).toBe(34);
     expect(LIST_B.length).toBe(164);
   });
   for (const [name, line] of LIST_A) {
