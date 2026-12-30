@@ -91,7 +91,7 @@ import {
 import { NEEDS_CRITERION_LABEL } from "../lib/board-mirror";
 import { FILES_MARKER } from "../lib/issue-file-overlap";
 import { NO_WORK_NEXT, activeMilestone, readyOrderFor } from "../lib/board-ready-rule";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -2197,5 +2197,134 @@ describe("#4902: an issue's criteria come from fixed forms only", () => {
 
   test("the title is not a fixed form", () => {
     expect(criteriaNamedBy({ title: "SC-12: do it", body: "nothing" }, IDS)).toEqual([]);
+  });
+});
+
+
+// #5398: a board the command cannot read is UNMEASURED by name, never a stack trace.
+describe("#5398: board-mirror says UNMEASURED when the project cannot be read", () => {
+  const SPEC = "- [ ] SC-9: a thing is true\n";
+  const treeWithOneCriterion = () => {
+    const root = mkdtempSync(join(tmpdir(), "rungate-bm-5398-"));
+    mkdirSync(join(root, "specs"));
+    writeFileSync(join(root, "specs", "X.md"), SPEC);
+    return root;
+  };
+  const okPage = (hasNextPage: boolean) => ({
+    node: {
+      field: { id: "F", name: "Criteria", dataType: "TEXT" },
+      items: { pageInfo: { hasNextPage, endCursor: hasNextPage ? "c1" : null }, nodes: [] },
+    },
+  });
+
+  /** Runs `main` with an injected client whose `graphql` is `answer`; collects stdout, stderr and mutations seen. */
+  async function run(answer: (n: number, query: string) => unknown, extra: string[] = []) {
+    const root = treeWithOneCriterion();
+    let calls = 0;
+    const mutations: string[] = [];
+    const client: any = {
+      graphql: async (query: string) => {
+        if (query.includes("mutation")) mutations.push(query);
+        return answer(++calls, query);
+      },
+    };
+    const out: string[] = [];
+    const err: string[] = [];
+    const log = console.log;
+    const error = console.error;
+    console.log = (...a: unknown[]) => void out.push(a.join(" "));
+    console.error = (...a: unknown[]) => void err.push(a.join(" "));
+    try {
+      const code = await boardMirrorMain(
+        ["--project", "PVT_x", "--spec", "specs/X.md", "--project-root", root, "--write", ...extra],
+        client,
+      );
+      return { code, out: out.join("\n"), err: err.join("\n"), mutations };
+    } finally {
+      console.log = log;
+      console.error = error;
+      rmSync(root, { recursive: true, force: true });
+    }
+  }
+
+  const resolveError = () =>
+    new Error("Request failed due to following response errors:\n - Could not resolve to a node with the global id of 'PVT_x'");
+
+  test("a rejected first read: one UNMEASURED line, exit 1, nothing written", async () => {
+    const r = await run(() => {
+      throw resolveError();
+    });
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.err).toContain("board-mirror: UNMEASURED — could not read project PVT_x: Request failed");
+    expect(r.err).toContain("That is not a board with no items. Nothing was written.");
+    expect(r.mutations).toEqual([]);
+    expect(r.out).toBe("");
+  });
+
+  test("a rejection on the second page, after a first page that said hasNextPage: same line, no write", async () => {
+    const r = await run(n => {
+      if (n === 1) return okPage(true);
+      throw resolveError();
+    });
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.err).toContain("board-mirror: UNMEASURED — could not read project PVT_x: Request failed");
+    expect(r.mutations).toEqual([]);
+    expect(r.out).toBe("");
+  });
+
+  test("a 502 with a response is worded by readFailure: it carries `HTTP 502`", async () => {
+    const r = await run(() => {
+      throw Object.assign(new Error("Server Error"), { status: 502, response: {} });
+    });
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.err).toContain("could not read project PVT_x: HTTP 502: Server Error");
+  });
+
+  test("--json: stdout stays empty for this refusal", async () => {
+    const r = await run(() => {
+      throw resolveError();
+    }, ["--json"]);
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.out).toBe("");
+    expect(r.err).toContain("UNMEASURED — could not read project PVT_x");
+  });
+
+  test("guard: a reply with node: null still says `is not a project this token can read`", async () => {
+    const r = await run(() => ({ node: null }));
+    expect(r.code).toBe(REFUSAL_EXIT);
+    expect(r.err).toContain("board-mirror: PVT_x is not a project this token can read");
+    expect(r.err).not.toContain("UNMEASURED — could not read project");
+  });
+
+  test("the CLI with no credential and no gh on PATH: UNMEASURED naming the credential, exit 1, no stack", () => {
+    const root = treeWithOneCriterion();
+    const bin = mkdtempSync(join(tmpdir(), "rungate-bm-5398-bin-"));
+    try {
+      symlinkSync(process.execPath, join(bin, "bun"));
+      const env: Record<string, string> = { PATH: bin, HOME: root };
+      const proc = Bun.spawnSync(
+        [
+          process.execPath,
+          join(import.meta.dir, "..", "bin", "rungate.ts"),
+          "board-mirror",
+          "--project",
+          "PVT_x",
+          "--spec",
+          "specs/X.md",
+          "--project-root",
+          root,
+        ],
+        { env, cwd: root, stdout: "pipe", stderr: "pipe" },
+      );
+      const stderr = proc.stderr.toString();
+      expect(proc.exitCode).toBe(1);
+      expect(stderr).toContain("UNMEASURED");
+      expect(stderr).toContain("no GitHub credential found");
+      expect(stderr.split("\n").filter(l => /^\s+at /.test(l))).toEqual([]);
+      expect(proc.stdout.toString()).toBe("");
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+      rmSync(bin, { recursive: true, force: true });
+    }
   });
 });
