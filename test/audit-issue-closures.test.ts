@@ -1088,6 +1088,15 @@ describe("#5433: a cut-short window is paged to the end, never read as complete"
       });
     }, 180_000);
 
+    test(`${path}: a failed labels page is a refusal too, never an exemption read as absent`, async () => {
+      await withFake([{ number: 30, labels: many(31, 30, EXEMPT_LABEL) }], { failPaging: true }, async (env, writes) => {
+        const r = await runAsync(SCRIPT, [...ONE, ...extra], env);
+        expect(r.code, r.out).not.toBe(0);
+        expect(r.out).toContain("AUDIT REFUSED");
+        expect(writes).toEqual([]);
+      });
+    }, 180_000);
+
     test(`${path}: a failed paging read is a refusal, not a clean reading`, async () => {
       const refs = Array.from({ length: 101 }, (_, i) => ({ number: 1000 + i, merged: i === 0 }));
       await withFake([{ number: 30, refs }], { failPaging: true }, async (env, writes) => {
