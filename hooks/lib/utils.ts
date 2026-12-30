@@ -1641,7 +1641,7 @@ function withoutDataFileWrites(raw: string): string {
     // #5384: a substitution in the data of a print that only writes a file runs its body (`echo "$(date) x" >> n.md`): the print is cut and the
     // bodies stay on the line, to be read like any other command, as `withoutInertPrints` does for a print with no redirect.
     const bodies = substitutionBodies(s.text);
-    if (bodies === null || bodies.some(b => /#|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(b))) return false;
+    if (bodies === null || bodies.some(b => /#|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(b) || TEXT_RUNNER.test(b.replace(/["'\\]/g, "")))) return false;
     return bodies.join("; ");
   }, true);
 }

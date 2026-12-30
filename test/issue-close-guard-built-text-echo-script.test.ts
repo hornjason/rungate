@@ -44,6 +44,7 @@ describe("#5384: text a shell really runs is still refused", () => {
     ["echo piped to bash", `echo "gh issue close 5 -R o/r" | bash`],
     ["bash -c of an echo substitution", `bash -c "$(echo gh issue close 5 -R o/r)"`],
     ["eval of a printf substitution", `eval "$(printf 'gh issue close %s -R o/r' 5)"`],
+    ["a substitution in the data runs a shell, beside a script run", `echo "$(bash x.sh) y" >> /tmp/n.md; bash /tmp/w.sh`],
     ["the shell runs the file the print wrote", `echo "$(date) gh issue close 5 -R o/r" > /tmp/x.sh; bash /tmp/x.sh`],
     ["the shell runs the file the print appended to, with data of a substitution", `echo "$(date) x" >> /tmp/x.sh; bash /tmp/x.sh`],
     ["a print piped to a shell inside a quoted ssh heredoc", "ssh nuc01 'bash -s' <<'EOF'\necho \"gh issue close $n -R o/r\" | bash\nEOF"],
