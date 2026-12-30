@@ -723,7 +723,9 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     scaffold(root, "--fix");
     const agents = join(root, "AGENTS.md");
     writeFileSync(agents, `${readFileSync(agents, "utf-8")}\n## Release notes\n\n- Never deploy on a Friday.\n`);
-    const out = scaffold(root, "--fix");
+    // Audit run, no --fix: --fix regenerates AGENTS.md outside its carried section before the scan reads it.
+    const out = scaffold(root);
+    expect(readFileSync(agents, "utf-8"), "the audit run leaves the file alone").toContain("Never deploy on a Friday");
     const lines = docRulesLine(out);
     expect(lines.length, out).toBe(1);
     expect(lines[0]).toContain("DOC-RULES: 1 candidate rule ");

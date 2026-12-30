@@ -7265,7 +7265,11 @@ export async function reportDocRules(
   // Text the scaffold itself writes is rungate's, not the project's. Reporting
   // it as "your docs say" would be wrong on every fresh scaffold, so it is
   // left out — and counted, not hidden. `textOwner` decides, line by line.
-  const candidates = result.candidates.filter(c => textOwner(projectPath, c.source) === "project");
+  // #5382: the generated-lines map is the same one HYGIENE-6 passes (#5378), so a project line under a
+  // heading the scaffold never wrote is the project's, and only the lines the generator writes are rungate's.
+  const { GENERATED_AGENTS_MD_LINES } = await import("./baseline-rules");
+  const generatedLines = new Map([["AGENTS.md", GENERATED_AGENTS_MD_LINES]]);
+  const candidates = result.candidates.filter(c => textOwner(projectPath, c.source, { generatedLines }) === "project");
   const leftOut = result.candidates.length - candidates.length;
   const already = unreadConstraints
     ? `how many are already in ## Hard Constraints is UNMEASURED (${clip(unreadConstraints, 80)})`
