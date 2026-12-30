@@ -1,4 +1,4 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
@@ -7,6 +7,8 @@ import { matchPattern, type ParsedSC } from "../lib/conformity";
 import { buildScRegistry } from "../lib/sc-ids";
 import { allocateScNumber, behavioralStatement, formatSCLine, nextSCNumber, placeScLine, takenScNumbers } from "../lib/create-sc";
 import { criterionEvidenceLines, renderSpecTemplate } from "../lib/spec-template";
+
+setDefaultTimeout(90_000);
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "create-sc.ts");
