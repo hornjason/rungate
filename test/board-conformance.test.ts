@@ -54,6 +54,7 @@ import {
   type Flags,
 } from "../scripts/board-conformance.ts";
 import { refusalExcerpt } from "../lib/stage-ladder";
+import { CLI_COMMANDS } from "../lib/cli-commands";
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts/board-conformance.ts");
@@ -800,6 +801,13 @@ describe("the refusals, each proved against the mutant", () => {
         `[${args.join(" ")}] the real script stopped refusing through REFUSE_EXIT`,
       ).not.toBe(REFUSE_EXIT);
     }
+  });
+
+  test("a producer's refusal naming --spec is relayed to the reader as it was written (#5389)", () => {
+    const REFUSING = `process.stderr.write("board-snapshot: no spec given. board-conformance --spec <spec.md> --prefix <name>\\n"); process.exit(1);`;
+    const r = run(stageAs(source, REFUSING), []);
+    expect(r.code).toBe(REFUSE_EXIT);
+    expect(r.err, "the producer's remedy was not relayed").toContain("board-conformance --spec <spec.md> --prefix <name>");
   });
 
   test("a snapshot that is present and unreadable refuses, and says so", () => {
@@ -1787,6 +1795,33 @@ process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
     expect(r.out, "it still claims a reading's source is unwired").not.toContain("has not wired this reading");
   });
 
+  /**
+   * #5389: `board-conformance specs/X.md` used to drop the word in silence
+   * and spawn the producer with nothing forwarded, so the reader got the
+   * same refusal back that told them to pass the spec as the first
+   * argument. The one spelling is `--spec`; a positional is refused by name
+   * and no producer is spawned.
+   */
+  test("a positional word is refused, names --spec, and spawns no producer", () => {
+    const real = stage(ECHOING_PRODUCER);
+    const r = run(real.command, ["specs/X.md"]);
+    expect(r.code, `a positional was not refused:\n${r.out}${r.err}`).toBe(REFUSE_EXIT);
+    expect(r.err, "the refusal does not name --spec").toContain("--spec");
+    expect(r.err, "the refusal does not name the word given").toContain("specs/X.md");
+    expect(existsSync(real.argvAt), "the producer was spawned for a positional").toBe(false);
+    // The same input against the mutant copy (REFUSE_EXIT = 0) exits 0, so
+    // the refusal goes through the constant and not a literal.
+    const mutant = stageAs(MUTATED, ECHOING_PRODUCER);
+    expect(run(mutant, ["specs/X.md"]).code, "the positional refusal does not route through REFUSE_EXIT").toBe(0);
+  });
+
+  test("the usage line and the help listing name --spec, --prefix and --repo", () => {
+    const usage = CLI_COMMANDS["board-conformance"]?.usage ?? "";
+    for (const flag of ["--spec", "--prefix", "--repo"]) {
+      expect(usage, `board-conformance's usage does not list ${flag}`).toContain(flag);
+    }
+  });
+
   test("an omitted --spec or --prefix under --produce forwards nothing in its place, and still spawns", () => {
     for (const [argv, forwarded] of [
       [["--produce", "--prefix", "Pipeline"], ["--prefix", "Pipeline"]],
@@ -2112,6 +2147,7 @@ describe("D3: what the producer said on the success path", () => {
     prefixGiven: true,
     repo: "o/n",
     repoGiven: true,
+    positionals: [],
   });
 
   const MARKER = "spec read from origin/main at deadbeef (specs/X.md)";
@@ -2180,6 +2216,7 @@ describe("#2612: a run produces each board once", () => {
     prefixGiven: true,
     repo: "o/n",
     repoGiven: true,
+    positionals: [],
     ...over,
   });
 
