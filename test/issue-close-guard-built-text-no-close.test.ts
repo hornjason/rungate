@@ -125,6 +125,10 @@ describe("#5394: a single-quoted argument's text and a heredoc appended to a fil
     ["a heredoc appended to a file that the same line sources, spelling a close", "cat >> r.sh <<EOF\ngh issue close $(date +%d)\nEOF\n. r.sh"],
     ["a single-quoted argument given to a shell as its script, naming gh and a close", "bash -c 'gh issue close $(cat n)'"],
     ["an idle heredoc substitution after a PATH assignment (date would run from it)", "PATH=/tmp/evil:/usr/bin; echo; cat >> f <<EOF\n- $(date +%H)\nEOF\nbash f"],
+    ["an idle heredoc body, then a shell run on the file", "echo; cat >> ~/f <<EOF\n$(date)\nEOF\nbash ~/f"],
+    ["an idle heredoc body, then sort running a program on the file", "cat >> /tmp/n.md <<EOF\n$(date +'x')\nEOF\nsort -S 1 --compress-program=sh /tmp/n.md"],
+    ["an idle heredoc body written to a gh alias file, then gh", "echo; cat >> ~/f <<EOF\n$(date)\nEOF\ngh alias import ~/f; gh x"],
+    ["an idle heredoc body, then a command after an assignment", "echo; cat >> ~/f <<EOF\n$(date)\nEOF\nX=1 tail ~/f"],
     ["a bun script argument whose text heads a statement with a shell", "bun s.ts append 'echo $(cat n); bash'"],
     ["a single-quoted argument given to eval","eval 'gh issue close $(cat n)'"],
   ])("%s stays refused", (_label, line) => {
