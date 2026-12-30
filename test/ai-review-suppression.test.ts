@@ -2035,6 +2035,17 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
+  test("managed file: a finding with no cited line is UNMEASURED on a managed file and plain no on a file rungate never emits", () => {
+    const root = repoWith({ head: shiftedHead });
+    const { line: _line, ...noLine } = finding(1) as Record<string, unknown>;
+    const onManaged = decide(root, noLine);
+    expect(onManaged.demote).toBe(false);
+    expect(onManaged.unmeasured).toBe(true);
+    const elsewhere = decide(root, { ...noLine, file: "lib/other.ts" });
+    expect(elsewhere.demote).toBe(false);
+    expect(elsewhere.unmeasured).toBeUndefined();
+  });
+
   test("managed file: a finding on a differently cased spelling of a managed file is never read as that file", () => {
     const root = repoWith({ head: shiftedHead });
     const d = decide(root, finding(TWO + 1, { file: ".GitHub/workflows/CI.yml" }));

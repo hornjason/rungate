@@ -1051,7 +1051,7 @@ function workflowShape(lines: readonly string[]): WorkflowShape {
   return shape;
 }
 
-/** What `managedFileDemotion` reads. Every input is the BASE ref or the diff; none is a head config, pin or generated text. */
+/** What `managedFileDemotion` reads: the BASE ref, the diff, and the cited file at the head commit (`headLinesOf`, to map a line across the diff). None is a head config, pin or generated text read as policy. */
 export interface ManagedDemotionInputs {
   /** The cited file's lines at the base ref; `null` when it cannot be read there (absent, over the cap, no base named). */
   baseLinesOf: (file: string) => readonly string[] | null;
@@ -1066,7 +1066,7 @@ export interface ManagedDemotionInputs {
 /**
  * ADR-055 (CRC-N11): the one decider for "this finding is on rungate's generated
  * output, not the branch's". It demotes only when ALL of these hold, each read from
- * the base ref and the diff: the file's managed banner is present at the base; the
+ * the base ref, the diff and the head text: the file's managed banner is present at the base; the
  * cited line sits in no hunk and maps to the same text at the base; the line is
  * inside a job `MANAGED_ALWAYS_EMITTED_JOBS` names for that file and no
  * `ci.workflowOverrides` marker is in it; no hunk lies in the banner preamble, in a
@@ -1080,13 +1080,14 @@ export function managedFileDemotion(inputs: ManagedDemotionInputs): ManagedDemot
     const f = (typeof finding === "object" && finding !== null ? finding : {}) as Record<string, unknown>;
     const file = normaliseRepoPath(f.file);
     const line = findingCitedLine(f);
-    if (file === null || line === null) return unmeasured("the finding names no file and line this reader can compare");
+    if (file === null) return unmeasured("the finding names no file this reader can compare");
     // A file that holds no job rungate always emits is never demoted, so it is never compared: reading its base first
     // counted every finding on a new file, and every one in a merge-group run, as "managed-file reading UNMEASURED".
     if (!MANAGED_ALWAYS_EMITTED_JOBS.has(file)) return no(`${file} holds no job rungate always emits, so it is never read as rungate's`);
     // `normaliseRepoPath` lowercases, so a finding on `.GitHub/Workflows/CI.yml` would read the managed file it folds onto.
     // The file is read only in the spelling the finding gave: any other spelling keeps blocking.
     if (f.file !== file) return unmeasured(`the finding spells its file ${JSON.stringify(f.file)}, not exactly as ${file}, so it is not read as that file`);
+    if (line === null) return unmeasured("the finding cites no line this reader can compare");
     const base = inputs.baseLinesOf(file);
     if (base === null) return unmeasured(`${file} cannot be read at the base ref (absent there, too large, or no base was named), so its banner was not read`);
     if (!base.some(l => l.startsWith(MANAGED_BANNER_PREFIX))) return no(`${file} carries no managed banner at the base ref`);
