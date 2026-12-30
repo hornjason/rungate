@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5388-nuc-w612",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "test/baseline-rule-identifiers.test.ts"
+      ],
+      "issue": 5388
+    }
+  ]
+}
