@@ -1863,9 +1863,9 @@ describe("AS-16 (#4425): the same symbol, severity or lower, on a file with an o
   });
 });
 
-// ── ADR-055 (CRC-N11): a managed file's line the diff did not touch is rungate's ──
+// ── ADR-055, the first row of its plan (the criterion itself waits on the replay row): a managed file's line the diff did not touch is rungate's ──
 
-describe("CRC-N11: a managed file's line the diff did not touch is read as rungate's and demoted (ADR-055)", () => {
+describe("managed file: a managed file's line the diff did not touch is read as rungate's and demoted (ADR-055)", () => {
   const CI = ".github/workflows/ci.yml";
   const baseWorkflow = [
     "# Managed by rungate — do not edit",
@@ -1936,49 +1936,49 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
   // `echo lint` gains a sibling step: the test job shifts down by one line and no hunk touches it.
   const shiftedHead = headFrom(l => [...l.slice(0, 9), "      - run: echo more", ...l.slice(9)]);
 
-  test("CRC-N11: a line the diff only shifted, in a job rungate always emits, is demoted and named as rungate's", () => {
+  test("managed file: a line the diff only shifted, in a job rungate always emits, is demoted and named as rungate's", () => {
     const d = decide(repoWith({ head: shiftedHead }), finding(TWO + 1));
         expect(d.demote).toBe(true);
     expect(d.reason).toContain("base line 14");
     expect(d.reason).toContain("job test");
   });
 
-  test("CRC-N11: a hand-edited line blocks (it is in a hunk)", () => {
+  test("managed file: a hand-edited line blocks (it is in a hunk)", () => {
     const head = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo EDITED" : t)));
     const d = decide(repoWith({ head }), finding(TWO));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("is in a hunk");
   });
 
-  test("CRC-N11: a hunk in the cited line's own job keeps the finding blocking", () => {
+  test("managed file: a hunk in the cited line's own job keeps the finding blocking", () => {
     const head = headFrom(l => l.map((t, i) => (i === TWO - 2 ? "      - run: echo ONE-EDITED" : t)));
     const d = decide(repoWith({ head }), finding(TWO));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
-  test("CRC-N11: a hunk in a top-level key outside jobs: turns the reading off for the whole file", () => {
+  test("managed file: a hunk in a top-level key outside jobs: turns the reading off for the whole file", () => {
     const head = headFrom(l => [...l.slice(0, 4), "  push:", ...l.slice(4)]);
     const d = decide(repoWith({ head }), finding(TWO + 1));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
-  test("CRC-N11: a top-level key added beside a job (a hunk the job's own lines do not show) turns the reading off", () => {
+  test("managed file: a top-level key added beside a job (a hunk the job's own lines do not show) turns the reading off", () => {
     const head = headFrom(l => [...l.slice(0, 9), "permissions:", "  contents: write", ...l.slice(9)]);
     const d = decide(repoWith({ head }), finding(TWO + 2));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
-  test("CRC-N11: a hunk in the banner preamble turns the reading off (a head cannot unmanage the file and keep the kind live)", () => {
+  test("managed file: a hunk in the banner preamble turns the reading off (a head cannot unmanage the file and keep the kind live)", () => {
     const head = headFrom(l => [...l.slice(1)]);
     // The banner is deleted at the head; it is still read at the base, and the deleting hunk blocks.
     const d = decide(repoWith({ head }), finding(TWO - 1));
     expect(d.demote).toBe(false);
   });
 
-  test("CRC-N11: a consumer's own job, a line outside any job, and a job rungate does not always emit are never demoted, and never say UNMEASURED", () => {
+  test("managed file: a consumer's own job, a line outside any job, and a job rungate does not always emit are never demoted, and never say UNMEASURED", () => {
     const root = repoWith({ head: shiftedHead });
     for (const line of [7, 2, 4]) {
       const d = decide(root, finding(line === 7 ? 7 : line));
@@ -1987,7 +1987,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     }
   });
 
-  test("CRC-N11: a managed file's job outside the always-emitted list is not demoted", () => {
+  test("managed file: a managed file's job outside the always-emitted list is not demoted", () => {
     const base = baseWorkflow.replace("  test:\n", "  test-shard:\n");
     const head = base.split("\n");
     head.splice(9, 0, "      - run: echo more");
@@ -1996,7 +1996,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     expect(d.reason).toContain("not one rungate always emits");
   });
 
-  test("CRC-N11: a ci.workflowOverrides marker inside the job keeps the finding blocking", () => {
+  test("managed file: a ci.workflowOverrides marker inside the job keeps the finding blocking", () => {
     const base = baseWorkflow.replace("    steps:\n      - run: echo one", `    steps:\n      ${WORKFLOW_OVERRIDE_COMMENT}\n      - run: echo one`);
     const head = base.split("\n");
     head.splice(9, 0, "      - run: echo more");
@@ -2005,7 +2005,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     expect(d.reason).toContain("ci.workflowOverrides marker");
   });
 
-  test("CRC-N11: a file with no managed banner at the base is not demoted", () => {
+  test("managed file: a file with no managed banner at the base is not demoted", () => {
     const base = baseWorkflow.replace("# Managed by rungate — do not edit\n", "");
     const head = base.split("\n");
     head.splice(8, 0, "      - run: echo more");
@@ -2015,13 +2015,13 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     expect(d.reason).toContain("no managed banner");
   });
 
-  test("CRC-N11: rungate's own repository is not demoted (the checkout is the generator)", () => {
+  test("managed file: rungate's own repository is not demoted (the checkout is the generator)", () => {
     const d = decide(repoWith({ head: shiftedHead, pkgName: "rungate" }), finding(TWO + 1));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("own repository");
   });
 
-  test("CRC-N11: every file or line that cannot be compared keeps blocking and says UNMEASURED", () => {
+  test("managed file: every file or line that cannot be compared keeps blocking and says UNMEASURED", () => {
     const cases: [string, ReturnType<typeof decide>][] = [
       // The file is absent at the base: its banner cannot be read there.
       ["absent at base", decide(repoWith({ baseFile: null, head: shiftedHead }), finding(TWO + 1))],
@@ -2042,7 +2042,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     }
   });
 
-  test("CRC-N11: a mode-only or binary change to the file is UNMEASURED, never read as untouched", () => {
+  test("managed file: a mode-only or binary change to the file is UNMEASURED, never read as untouched", () => {
     expect(parseDiffHunks("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n")).toEqual({ hunks: [], opaque: true });
     expect(parseDiffHunks("Binary files a/x and b/x differ\n").opaque).toBe(true);
     expect(parseDiffHunks("@@ -3 +3,2 @@ x\n-a\n+  b\n+  c\n")).toEqual({
@@ -2051,7 +2051,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     });
   });
 
-  test("CRC-N11: through the reader a demoted finding does not block, is reported and counted in the scope line; a critical one still blocks", () => {
+  test("managed file: through the reader a demoted finding does not block, is reported and counted in the scope line; a critical one still blocks", () => {
     const root = repoWith({ head: shiftedHead });
     roots.push(root);
     const { managedDemotion } = productionSuppression(undefined, root, { GITHUB_BASE_REF: "main" });
@@ -2076,7 +2076,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     expect(ungated.managedDemotedReported).toBeUndefined();
   });
 
-  test("CRC-N11: a finding the gate could not compare blocks, and the verdict's scope line says UNMEASURED for it", () => {
+  test("managed file: a finding the gate could not compare blocks, and the verdict's scope line says UNMEASURED for it", () => {
     const root = repoWith({ head: shiftedHead, pkgName: null });
     roots.push(root);
     const { managedDemotion } = productionSuppression(undefined, root, { GITHUB_BASE_REF: "main" });
@@ -2089,7 +2089,7 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     expect(aiReviewScopeLine(read)).toContain("UNMEASURED for 1 (kept blocking)");
   });
 
-  test("CRC-N11: a gate that throws decides nothing, and the finding keeps blocking UNMEASURED", () => {
+  test("managed file: a gate that throws decides nothing, and the finding keeps blocking UNMEASURED", () => {
     const read = readAiReviewFindings(
       JSON.stringify({ findings: [finding(TWO + 1)], verdict: "BLOCK" }),
       undefined, null, null, undefined, null, null,
@@ -2101,14 +2101,14 @@ describe("CRC-N11: a managed file's line the diff did not touch is read as runga
     expect(read.managedUnmeasuredReported?.[0]).toContain("boom");
   });
 
-  test("CRC-N11: the deployed command wires the gate, and --replay leaves it off", () => {
+  test("managed file: the deployed command wires the gate, and --replay leaves it off", () => {
     const wrapper = readFileSync(join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"), "utf8");
     expect(wrapper).toContain("managedDemotion,");
     expect(wrapper).toContain("gates.verifier, splitDemotion, gates.managed)");
     expect(wrapper).toContain("verifier: null, managed: null }");
   });
 
-  test("CRC-N11: every always-emitted job names a job this repository's own generated workflows carry", () => {
+  test("managed file: every always-emitted job names a job this repository's own generated workflows carry", () => {
     for (const [file, jobs] of MANAGED_ALWAYS_EMITTED_JOBS) {
       const text = readFileSync(join(import.meta.dir, "..", file), "utf8");
       expect(text, file).toContain("# Managed by rungate");

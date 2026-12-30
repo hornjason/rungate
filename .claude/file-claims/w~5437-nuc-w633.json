@@ -8,7 +8,8 @@
         "scripts/ai-review-findings.ts",
         "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
         "test/ai-review-suppression.test.ts",
-        "test/ai-review-jury-gate.test.ts"
+        "test/ai-review-jury-gate.test.ts",
+        "test/ai-review-finding-scope.test.ts"
       ],
       "issue": 5437
     }
