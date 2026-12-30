@@ -2016,6 +2016,15 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(d.reason).toContain("not one rungate always emits");
   });
 
+  test("managed file: a consumer job with an anchored header ends the job above it too (any two-space key is a boundary)", () => {
+    const base = baseWorkflow.replace(/\n$/, `\n  &lint lint:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploy\n`);
+    const head = base.split("\n");
+    head.splice(9, 0, "      - run: echo more");
+    const d = decide(repoWith({ baseFile: base, head: head.join("\n") }), finding(19));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("not one rungate always emits");
+  });
+
   test("managed file: an edit to the header of the job after the cited one keeps the finding blocking (it would merge that job's steps into this one)", () => {
     const base = baseWorkflow.replace(/\n$/, `\n  deploy:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo deploy\n`);
     const head = base.split("\n").map(t => (t === "  deploy:" ? "  deploy-renamed:" : t));
@@ -2024,20 +2033,40 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
-  test("managed file: a base ref that is not the merge base is UNMEASURED, since the diff's old lines describe another tree", () => {
+  test("managed file: a depth-1 checkout with the base fetched at depth 1 (no merge base exists) still demotes", () => {
+    const src = repoWith({ head: shiftedHead });
+    roots.push(src);
+    const sh = (dir: string, ...a: string[]) => {
+      const r = spawnSync("git", ["-C", dir, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const baseSha = sh(src, "rev-parse", "HEAD~1");
+    const shallow = mkdtempSync(join(tmpdir(), "crc-n11-shallow-"));
+    sh(shallow, "init", "-q", "-b", "main");
+    sh(shallow, "fetch", "-q", "--depth=1", `file://${src}`, "HEAD");
+    sh(shallow, "checkout", "-q", "FETCH_HEAD");
+    sh(shallow, "fetch", "-q", "--depth=1", `file://${src}`, `${baseSha}:refs/remotes/origin/main`);
+    // The premise: git itself finds no merge base here, which is what the CI checkout looks like.
+    expect(spawnSync("git", ["-C", shallow, "merge-base", "origin/main", "HEAD"], { encoding: "utf-8" }).status).not.toBe(0);
+    const d = decide(shallow, finding(TWO + 1));
+    expect(d.unmeasured).toBeUndefined();
+    expect(d.demote).toBe(true);
+  });
+
+  test("managed file: a base tip that moved is diffed as read, so the old-side numbers still describe the text read", () => {
     const root = repoWith({ head: shiftedHead });
     const sh = (...a: string[]) => {
       const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
       if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
       return r.stdout.trim();
     };
-    // origin/main moves on to a sibling commit: it is no longer the merge base of itself and HEAD.
+    // origin/main moves on to a sibling commit (same tree): it is no longer an ancestor of HEAD.
     const moved = sh("commit-tree", "HEAD~1^{tree}", "-p", "HEAD~1", "-m", "moved");
     sh("update-ref", "refs/remotes/origin/main", moved);
     const d = decide(root, finding(TWO + 1));
-    expect(d.demote).toBe(false);
-    expect(d.unmeasured).toBe(true);
-    expect(d.reason).toContain("could not be read");
+    expect(d.unmeasured).toBeUndefined();
+    expect(d.demote).toBe(true);
   });
 
   test("managed file: a file with no managed banner at the base is not demoted", () => {

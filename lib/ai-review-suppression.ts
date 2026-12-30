@@ -1025,8 +1025,10 @@ function workflowShape(lines: readonly string[]): WorkflowShape {
     for (let n = k.line + 1; n <= end; n++) {
       // Any two-space key ends the job before it (a quoted id, an anchor, a flow mapping): an
       // unrecognised consumer job must never fall into the range of the job above it.
-      const m = /^  ["']?([A-Za-z0-9_.-]+)["']?\s*:/.exec(lines[n - 1]);
-      if (m) jobKeys.push({ name: m[1], line: n });
+      const line = lines[n - 1];
+      if (!/^  [^\s#]/.test(line)) continue;
+      const m = /^  ["']?([A-Za-z0-9_.-]+)["']?\s*:/.exec(line);
+      jobKeys.push({ name: m ? m[1] : "", line: n });
     }
     jobKeys.forEach((j, ji) => {
       shape.jobs.push({ name: j.name, range: [j.line, ji + 1 < jobKeys.length ? jobKeys[ji + 1].line - 1 : end] });
@@ -1135,28 +1137,17 @@ export function managedDemotionFromCheckout(
     const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", maxBuffer: CITED_FILE_MAX_BYTES * 4 });
     return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
   };
-  let mergeBase: string | null | undefined;
-  const mergeBaseOf = (): string | null => {
-    if (mergeBase === undefined) {
-      const { base, head } = reader.revisions;
-      const out = base === null || head === null ? null : git("merge-base", base, head);
-      const sha = out?.trim() ?? "";
-      mergeBase = /^[0-9a-f]{40,64}$/.test(sha) ? sha : null;
-    }
-    return mergeBase;
-  };
   return managedFileDemotion({
     baseLinesOf: reader.linesOf,
     headLinesOf: reader.headLinesOf,
     diffOf: (file: string): string | null => {
-      const mb = mergeBaseOf();
-      const head = reader.revisions.head;
+      const { base: mb, head } = reader.revisions;
       // The path reached `reader.linesOf` first and was validated there; a path that
       // could spell an option never gets here with a readable base text.
-      // The old-side line numbers apply to the merge base; the shape and base text were read at
-      // `revisions.base`. When those differ (a shallow clone's moved base tip) the numbers do not
-      // describe the text that was read, so the file is UNMEASURED.
-      if (mb === null || head === null || mb !== reader.revisions.base || file.startsWith("-") || file.includes("\0")) return null;
+      // A two-dot diff of the very commit the base text was read at: its old-side numbers describe that text
+      // whatever the commit is, and no merge base is needed (the ai-review checkout is depth 1, so none exists).
+      // A base tip that moved only widens the hunks, which guards more lines.
+      if (mb === null || head === null || file.startsWith("-") || file.includes("\0")) return null;
       return git("diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", mb, head, "--", file);
     },
     repositoryNameAtBase: () => {
