@@ -3267,9 +3267,11 @@ Recorded because each one invalidates a naive reading of the criteria above.
       placement: Phase 1
       proved-by: test/ai-review-waiver.test.ts "CRC-N9: the generated workflow and the ruling route (ADR-052 row 3, #4528)"
       fingerprint: 860a94e1
-- [ ] CRC-N11: A blocking finding below `critical` on a consumer file whose managed banner is present at the base ref, at a cited line that no hunk of the diff between the merge base and the head touches, inside a job rungate always emits, in a file with no hunk in its banner preamble or its non-`jobs:` top-level keys, and with no hunk in that job, is reported non-blocking and counted in the verdict, in the verdict and in the #4062 replay alike; a file or line that cannot be compared keeps blocking and says UNMEASURED, and a hand-edited line blocks (2026-12-30, ADR-055) (behavioral)
+- [x] CRC-N11: A blocking finding below `critical` on a consumer file whose managed banner is present at the base ref, at a cited line that no hunk of the diff between the merge base and the head touches, inside a job rungate always emits, in a file with no hunk in its banner preamble or its non-`jobs:` top-level keys, and with no hunk in that job, is reported non-blocking and counted in the verdict, in the verdict and in the #4062 replay alike; a file or line that cannot be compared keeps blocking and says UNMEASURED, and a hand-edited line blocks (2026-12-30, ADR-055) (behavioral)
       needs: test
       placement: Phase 1
+      proved-by: test/ai-review-replay.test.ts "CRC-N11: the #4062 replay carries the managed-file demotion"
+      fingerprint: 335b9cbc
 - [x] CRC-B18: `ai-review-answered` counts a finding thread as answered when the line text it cites is gone from that file at the head, and names the commit that removed it in the status description; a thread whose cited text still stands needs a reply as before, and a head whose files cannot be read leaves the thread unanswered (2026-12-06, ADR-048; amends ADR-045 Decision 2) (behavioral)
       needs: test
       placement: Phase 4
