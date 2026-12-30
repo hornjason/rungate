@@ -125,7 +125,7 @@ describe("#5394: a single-quoted argument's text and a heredoc appended to a fil
     ["a heredoc appended to a file that the same line sources, spelling a close", "cat >> r.sh <<EOF\ngh issue close $(date +%d)\nEOF\n. r.sh"],
     ["a single-quoted argument given to a shell as its script, naming gh and a close", "bash -c 'gh issue close $(cat n)'"],
     ["an idle heredoc substitution after a PATH assignment (date would run from it)", "PATH=/tmp/evil:/usr/bin; echo; cat >> f <<EOF\n- $(date +%H)\nEOF\nbash f"],
-    ["a bun script argument whose text heads a statement with a shell", "bun s.ts append 'note $(cat n); bash'"],
+    ["a bun script argument whose text heads a statement with a shell", "bun s.ts append 'echo $(cat n); bash'"],
     ["a single-quoted argument given to eval","eval 'gh issue close $(cat n)'"],
   ])("%s stays refused", (_label, line) => {
     expect(read(line)).not.toBe("none");
