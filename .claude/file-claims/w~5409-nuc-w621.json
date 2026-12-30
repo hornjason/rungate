@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5409-nuc-w621",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "test/generators.test.ts",
+        "test/baseline-rule-identifiers.test.ts"
+      ],
+      "issue": 5409
+    }
+  ]
+}

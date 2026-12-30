@@ -379,6 +379,20 @@ describe("parallel-sessions rule reaches every consumer project", () => {
     expect(rule.content).toContain("permission laundering");
   });
 
+  test("#5409: holds no retelling of one project's afternoon, and keeps its sections and gh lines", async () => {
+    const { generateScopedRules } = await import("../lib/generators/agents-md");
+    const { mockProjectScan } = await import("../lib/generators/types");
+    const rule = generateScopedRules(mockProjectScan({ name: "bare" }))
+      .find(r => r.filename === "parallel-sessions.md")!;
+    for (const phrase of ["not a nicety", "unclaimed, small, self-contained"]) {
+      expect(rule.content, `the parallel-sessions rule carries "${phrase}"`).not.toContain(phrase);
+    }
+    expect(rule.content.match(/^## /gm)?.length).toBe(4);
+    expect(rule.content).toContain("gh issue view <N> --json assignees");
+    expect(rule.content).toContain("gh issue edit <N> --add-assignee @me");
+    expect(rule.content).toContain("**Why:**");
+  });
+
   test("names what still needs escalating, so autonomy has a boundary", async () => {
     const { generateScopedRules } = await import("../lib/generators/agents-md");
     const { mockProjectScan } = await import("../lib/generators/types");
@@ -421,14 +435,18 @@ describe("checks-must-be-able-to-fail rule reaches every consumer project", () =
     }
   });
 
-  test("carries concrete evidence, not an abstract principle", async () => {
-    // The rule gives concrete worked shapes, not an abstract "write good
-    // tests". They carry no date, issue number or count from one project
-    // (`test/baseline-rule-identifiers.test.ts`): the shape is the evidence,
-    // a number from someone else's repository is not.
+  test("#5409: holds no incident from one project's sandbox, and no Why section that retells them", async () => {
+    // The five incidents under "## Why" were rungate's own; a consumer's
+    // copy is the defect SC-1931 names. Rungate's records of them live in
+    // `reference/`, which a consumer does not receive.
     const rule = (await load())!;
-    expect(rule.content).toContain("delete most of the file");
-    expect(rule.content).toContain("parseInt");
+    for (const phrase of ["## Why", "ls -lO", "parseInt(raw)", "delete most of the file", "generator determinism", "all taken from the list above"]) {
+      expect(rule.content, `the check-failure rule carries "${phrase}"`).not.toContain(phrase);
+    }
+    // The instruction itself stays: the rule, the three shapes, the practice.
+    expect(rule.content).toContain("Three shapes to watch for:");
+    expect(rule.content).toContain("## The rule");
+    expect(rule.content).toContain("## In practice");
   });
 
   test("#3150: is path-scoped to the files that hold checks, so a session that edits none does not load it", async () => {
