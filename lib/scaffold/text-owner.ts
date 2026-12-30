@@ -83,16 +83,14 @@ export function textOwner(
       const text = read();
       if (text === null || !owned.sections || Number.isNaN(line)) return "project";
       const section = readPreservedSection(text, owned.sections);
-      if (section === null) {
-        // #5378: a reader that holds the lines rungate generates for this file (HYGIENE-6) asks for
-        // more than "no carried section": only a line the generator writes is rungate's, any other
-        // is a project line under a heading the scaffold never wrote. The default reading is unchanged.
-        const generated = opts.generatedLines?.get(file);
-        if (generated === undefined) return "rungate";
-        const own = text.split("\n")[line - 1];
-        return own !== undefined && generated.has(own.trim()) ? "rungate" : "project";
-      }
-      return inSection(text, section, line) ? "project" : "rungate";
+      if (section !== null && inSection(text, section, line)) return "project";
+      // #5378: outside the carried section (or with none), a reader that holds the lines rungate generates
+      // for this file (HYGIENE-6) asks for more than "not in the section": only a line the generator writes
+      // is rungate's, any other is a project line under a heading the scaffold never wrote. Default unchanged.
+      const generated = opts.generatedLines?.get(file);
+      if (generated === undefined) return "rungate";
+      const own = text.split("\n")[line - 1];
+      return own !== undefined && generated.has(own.trim()) ? "rungate" : "project";
     }
     default: {
       const unhandled: never = owned.strategy;
