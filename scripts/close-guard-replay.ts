@@ -201,6 +201,8 @@ export function toCloseEvents(raw: any[]): CloseEvent[] {
   const out: CloseEvent[] = [];
   for (const e of raw) {
     if (e?.event !== undefined && e.event !== "closed") continue;
+    // The events feed holds pull requests too: a PR's own close is no issue close.
+    if (e?.issue?.pull_request) continue;
     const issue = e?.issue?.number ?? e?.issue;
     const closedAt = e?.created_at ?? e?.closed_at;
     if (typeof issue !== "number" || typeof closedAt !== "string") continue;
@@ -260,27 +262,64 @@ export function joinLiteralClose(l: Labelled, events: CloseEvent[] | undefined):
   return e.shipped ? "literal-close/false-refusal" : "literal-close/true-refusal";
 }
 
-/** Closed events from a file (JSON array or JSONL), or from GitHub through `gh api` for `owner/repo`; undefined when neither is given. */
+/** The window of the transcripts' timestamps, widened by the join tolerance; null when no call carries one. */
+function windowOf(sessions: Call[][]): { lo: number; hi: number } | null {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const c of sessions.flat()) {
+    const t = Date.parse(c.ts ?? "");
+    if (!Number.isFinite(t)) continue;
+    if (t < min) min = t;
+    if (t > max) max = t;
+  }
+  return min === Infinity ? null : { lo: min - 60_000, hi: max + JOIN_MINUTES * 60_000 };
+}
+
+/**
+ * The ship record is GitHub's `ClosedEvent.closer` (a merged pull request or a commit), read over GraphQL as
+ * `lib/issue-closure-audit.ts` reads it. REST's `commit_id` on a `closed` event is null for a close a merged pull request made.
+ */
+const CLOSED_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) {
+  issues(states: CLOSED, first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
+    pageInfo { hasNextPage endCursor }
+    nodes { number closedAt stateReason timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { closer { __typename } } } } } } } }`;
+
+/** Close events of `repo` inside `win`, newest first, until a page is wholly older than the window. Throws when gh fails. */
+export function fetchClosedEvents(repo: string, win: { lo: number; hi: number } | null, gh: (args: string[]) => { code: number; out: string; err: string } = a => {
+  const r = Bun.spawnSync(["gh", ...a]);
+  return { code: r.exitCode, out: r.stdout.toString(), err: r.stderr.toString() };
+}): any[] {
+  const [owner, name] = repo.split("/");
+  const out: any[] = [];
+  let cursor = "";
+  for (let page = 0; page < 50; page++) {
+    const args = ["api", "graphql", "-f", `query=${CLOSED_QUERY}`, "-F", `owner=${owner}`, "-F", `name=${name}`];
+    if (cursor) args.push("-f", `cursor=${cursor}`);
+    const r = gh(args);
+    if (r.code !== 0) throw new Error(`gh api graphql failed: ${r.err.slice(0, 200)}`);
+    const issues = JSON.parse(r.out)?.data?.repository?.issues;
+    if (!issues) throw new Error("gh api graphql returned no issues");
+    for (const n of issues.nodes) {
+      out.push({ issue: n.number, closed_at: n.closedAt, shipped: n.timelineItems?.nodes?.[0]?.closer != null, state_reason: n.stateReason ? String(n.stateReason).toLowerCase() : undefined });
+    }
+    const oldest = Math.min(...issues.nodes.map((n: any) => Date.parse(n.closedAt)).filter(Number.isFinite));
+    if (!issues.pageInfo.hasNextPage || (win && oldest < win.lo - 7 * 86_400_000)) break;
+    cursor = issues.pageInfo.endCursor;
+  }
+  return out;
+}
+
+/** Closed events from a file (JSON array or JSONL), or from GitHub for `owner/repo`; undefined when neither is given. */
 export function loadEvents(file: string | undefined, repo: string | undefined, sessions: Call[][]): CloseEvent[] | undefined {
+  const win = windowOf(sessions);
   let raw: any[] | undefined;
   if (file) {
     const text = readFileSync(file, "utf8").trim();
     raw = text.startsWith("[") ? JSON.parse(text) : text.split("\n").filter(Boolean).map(l => JSON.parse(l));
-  } else if (repo) {
-    const r = Bun.spawnSync(["gh", "api", `repos/${repo}/issues/events`, "--paginate", "--jq", '.[] | select(.event=="closed")']);
-    if (r.exitCode !== 0) throw new Error(`gh api failed: ${r.stderr.toString().slice(0, 200)}`);
-    raw = r.stdout.toString().split("\n").filter(Boolean).map(l => JSON.parse(l));
-  }
+  } else if (repo) raw = fetchClosedEvents(repo, win);
   if (!raw) return undefined;
-  const stamps = sessions.flat().map(c => Date.parse(c.ts ?? "")).filter(Number.isFinite);
   const all = toCloseEvents(raw);
-  if (!stamps.length) return all;
-  let min = Infinity;
-  let max = -Infinity;
-  for (const t of stamps) { if (t < min) min = t; if (t > max) max = t; }
-  const lo = min - 60_000;
-  const hi = max + JOIN_MINUTES * 60_000;
-  return all.filter(e => Date.parse(e.closedAt) >= lo && Date.parse(e.closedAt) <= hi);
+  return win ? all.filter(e => Date.parse(e.closedAt) >= win.lo && Date.parse(e.closedAt) <= win.hi) : all;
 }
 
 /** The `--label` section of the report: counts by reason and label, the per-1,000 rate and, with events, the close join. */

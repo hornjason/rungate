@@ -189,6 +189,7 @@ describe("--label: closes joined to GitHub's closed events", () => {
     { event: "closed", issue: { number: 12 }, created_at: "2026-12-30T10:02:00Z", commit_id: null },
     { event: "closed", issue: { number: 13 }, created_at: "2026-12-30T10:03:00Z", commit_id: null, state_reason: "not_planned" },
     { event: "labeled", issue: { number: 14 }, created_at: T },
+    { event: "closed", issue: { number: 15, pull_request: { url: "x" } }, created_at: T, commit_id: null },
   ]);
   test("events: only closed ones are kept, a commit means shipped", () => {
     expect(events.map(e => [e.issue, e.shipped, e.notPlanned])).toEqual([[10, false, false], [11, true, false], [12, false, false], [13, false, true]]);
@@ -326,5 +327,27 @@ describe("loadEvents on a corpus larger than an argument list", () => {
     ].map(e => JSON.stringify(e)).join("\n"));
     expect(loadEvents(file, undefined, [calls])!.map(e => e.issue)).toEqual([1]);
     expect(loadEvents(undefined, undefined, [calls])).toBeUndefined();
+  });
+});
+
+import { fetchClosedEvents } from "../scripts/close-guard-replay";
+describe("fetchClosedEvents reads the ship record as ClosedEvent.closer, through an injected gh (no network)", () => {
+  const page = (nodes: unknown[], next: string | null) => ({ code: 0, err: "", out: JSON.stringify({ data: { repository: { issues: { pageInfo: { hasNextPage: next !== null, endCursor: next }, nodes } } } }) });
+  const node = (number: number, closedAt: string, closer: unknown, stateReason = "COMPLETED") => ({ number, closedAt, stateReason, timelineItems: { nodes: [{ closer }] } });
+  test("a closer means shipped, none means closed-without-ship, and pages are followed until the window is passed", () => {
+    const seen: string[][] = [];
+    const pages = [
+      page([node(1, "2026-12-30T10:00:00Z", { __typename: "PullRequest" }), node(2, "2026-12-30T09:00:00Z", null)], "c1"),
+      page([node(3, "2026-12-30T08:00:00Z", null, "NOT_PLANNED")], null),
+    ];
+    const gh = (a: string[]) => { seen.push(a); return pages[seen.length - 1]; };
+    const raw = fetchClosedEvents("o/r", null, gh);
+    expect(seen).toHaveLength(2);
+    expect(seen[1]).toContain("cursor=c1");
+    const ev = toCloseEvents(raw);
+    expect(ev.map(e => [e.issue, e.shipped, e.notPlanned])).toEqual([[1, true, false], [2, false, false], [3, false, true]]);
+  });
+  test("a gh failure throws rather than reading as no closes", () => {
+    expect(() => fetchClosedEvents("o/r", null, () => ({ code: 1, out: "", err: "boom" }))).toThrow(/gh api graphql failed/);
   });
 });
