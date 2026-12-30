@@ -511,3 +511,33 @@ export function mergedPullNodes(data: any): unknown[] | null {
   const nodes = data?.repository?.pullRequests?.nodes;
   return Array.isArray(nodes) ? nodes : null;
 }
+
+/**
+ * P-055 sandbox guard (#5426): nothing a test or a worker runs reaches GitHub.
+ *
+ * `scripts/audit-issue-closures.ts --apply --reopen` writes to a real tracker.
+ * It runs for real only inside `.github/workflows/issue-audit.yml`, where
+ * neither variable below is set. A run that IS marked as a sandbox (`bun test`
+ * sets `NODE_ENV=test`; a worker may set `RUNGATE_AUDIT_SANDBOX`) may call only
+ * a fake API: a token must be set in the environment (so the `gh auth token`
+ * fallback never supplies a real credential) and `GITHUB_API_URL` must name a
+ * loopback host. Returns why the call is refused, or `null` when it may go on.
+ */
+export function sandboxRefusal(env: Record<string, string | undefined>): string | null {
+  if (env.NODE_ENV !== "test" && !env.RUNGATE_AUDIT_SANDBOX) return null;
+  if (!env.GITHUB_TOKEN) {
+    return "sandbox run with GITHUB_TOKEN unset: a token from `gh auth token` could reach the real API";
+  }
+  const raw = env.GITHUB_API_URL?.trim();
+  if (!raw) return "sandbox run with no GITHUB_API_URL: the client would call api.github.com";
+  let host: string;
+  try {
+    host = new URL(raw).hostname;
+  } catch {
+    return `sandbox run with GITHUB_API_URL that is not a URL: ${raw}`;
+  }
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(host)) {
+    return `sandbox run with GITHUB_API_URL on ${host}: only a loopback fake may be called`;
+  }
+  return null;
+}

@@ -33,6 +33,7 @@ import {
   closedWithoutRecord,
   report,
   shouldReopen,
+  sandboxRefusal,
   toClosedIssue,
   toMergedCloser,
   openWithMergedCloser,
@@ -61,6 +62,16 @@ const flag = (name: string) => process.argv.includes(`--${name}`);
 function refuse(message: string): never {
   console.error(`AUDIT REFUSED: ${message}`);
   process.exit(REFUSE_EXIT);
+}
+
+/**
+ * The one place a client is made, so the P-055 sandbox guard sits before every
+ * call that can reach GitHub (`sandboxRefusal`, #5426).
+ */
+function auditClient(): ReturnType<typeof createGitHubClient> {
+  const why = sandboxRefusal(process.env);
+  if (why !== null) refuse(why);
+  return createGitHubClient();
 }
 
 /**
@@ -160,7 +171,7 @@ async function main(): Promise<void> {
     // history precisely because a swallowed API error read as permission.
     try {
       const { owner, repo: name } = parseOwnerRepo(repo!);
-      const client = createGitHubClient();
+      const client = auditClient();
       const data = await client.graphql(QUERY, { owner, name, limit });
       issues = (data?.repository?.issues?.nodes ?? []).map(toClosedIssue);
     } catch (e) {
@@ -191,7 +202,7 @@ async function main(): Promise<void> {
   } else if (!fixture) {
     try {
       const { owner, repo: name } = parseOwnerRepo(repo!);
-      const data = await createGitHubClient().graphql(PULLS_QUERY, { owner, name, limit: Number(arg("limit") ?? 100) });
+      const data = await auditClient().graphql(PULLS_QUERY, { owner, name, limit: Number(arg("limit") ?? 100) });
       // A response with no list is no reading, not an empty one (review of #2181).
       const nodes = mergedPullNodes(data);
       if (nodes === null) throw new Error("the response carried no pullRequests list");
@@ -220,7 +231,7 @@ async function main(): Promise<void> {
   // read-only run exit 0 would leave it green in exactly the case it exists
   // for. That was the first version of this file, and the test caught it.
   if (flag("apply")) {
-    const client = createGitHubClient();
+    const client = auditClient();
     const reopenEnabled = flag("reopen");
     for (const finding of findings) {
       const n = finding.issue.number;

@@ -27,6 +27,7 @@ import {
   closedWithoutRecord,
   report,
   shouldReopen,
+  sandboxRefusal,
   CROSS_REFERENCE_FIELD,
   EXEMPT_LABEL,
   FINDING_LABEL,
@@ -684,5 +685,62 @@ describe("#1952 review round 1: no false clean, and no other repository's issues
     const r = run(SCRIPT, ["--fixture", fixtureFile([]), "--pulls-fixture", pulls, "--repo", "o/n"]);
     expect(r.code, r.out).toBe(0);
     expect(r.out).not.toContain("#42 is OPEN");
+  });
+});
+
+/**
+ * #5426 (P-055): the tests run with no real token and a fake API, so nothing
+ * reaches GitHub. A run marked as a sandbox (`bun test` sets NODE_ENV=test)
+ * refuses before any client exists unless a token is set and the API base is a
+ * loopback fake.
+ */
+function sandboxEnv(over: Record<string, string | undefined>): Record<string, string> {
+  const env: Record<string, string | undefined> = { ...process.env, NODE_ENV: "test" };
+  delete env.GITHUB_TOKEN;
+  delete env.GH_TOKEN;
+  delete env.GITHUB_API_URL;
+  delete env.RUNGATE_AUDIT_SANDBOX;
+  Object.assign(env, over);
+  return Object.fromEntries(Object.entries(env).filter(([, v]) => v !== undefined)) as Record<string, string>;
+}
+
+const runIn = (script: string, args: string[], env: Record<string, string>) => {
+  const r = spawnSync("bun", [script, ...args], { encoding: "utf-8", timeout: 120_000, env });
+  return { code: r.status, out: (r.stdout ?? "") + (r.stderr ?? "") };
+};
+
+describe("#5426 P-055: a sandbox run never calls a real API host", () => {
+  const LIVE = ["--repo", "o/n", "--apply", "--reopen"];
+  const REAL = [
+    ["no token, a loopback base", { GITHUB_API_URL: "http://127.0.0.1:9" }, "GITHUB_TOKEN unset"],
+    ["a token, no base URL", { GITHUB_TOKEN: "fake" }, "no GITHUB_API_URL"],
+    ["a token, the real API host", { GITHUB_TOKEN: "fake", GITHUB_API_URL: "https://api.github.com" }, "api.github.com"],
+    ["a token, a look-alike host", { GITHUB_TOKEN: "fake", GITHUB_API_URL: "http://127.0.0.1.evil.com" }, "127.0.0.1.evil.com"],
+  ] as const;
+  for (const [name, over, why] of REAL) {
+    test(`refuses ${name}`, () => {
+      const r = runIn(SCRIPT, LIVE, sandboxEnv(over));
+      expect(r.code).not.toBe(0);
+      expect(r.out, "refused for another reason").toContain(why);
+      expect(r.out).toContain("AUDIT REFUSED: sandbox run");
+    }, 180_000);
+  }
+
+  test("a token and a loopback base pass the guard (the call then fails on the closed port, not on the guard)", () => {
+    const r = runIn(SCRIPT, LIVE, sandboxEnv({ GITHUB_TOKEN: "fake", GITHUB_API_URL: "http://127.0.0.1:9" }));
+    expect(r.out).not.toContain("sandbox run");
+    expect(r.out).toContain("could not read closed issues");
+  }, 180_000);
+
+  test("outside a sandbox the guard is silent (the workflow sets neither marker)", () => {
+    expect(sandboxRefusal({})).toBeNull();
+    expect(sandboxRefusal({ NODE_ENV: "test" })).not.toBeNull();
+    expect(sandboxRefusal({ RUNGATE_AUDIT_SANDBOX: "1" })).not.toBeNull();
+  });
+
+  test("every client the script makes goes through the guard", () => {
+    const src = readFileSync(SCRIPT, "utf-8");
+    expect(src.match(/createGitHubClient\(\)/g)?.length, "a second client bypasses the guard").toBe(1);
+    expect(src).toContain("sandboxRefusal(process.env)");
   });
 });
