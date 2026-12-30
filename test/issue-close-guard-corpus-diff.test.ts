@@ -17,6 +17,10 @@ const PIECES = [
   `for f in g "h issue cl" "ose 5"; do printf "$f"; done`,
   `echo -n ${G} issue ${C} 5`,
 ];
+const HEREDOC_PAIRS: Array<[string, string[]]> = [
+  ["cat > /tmp/s <<'EOF'", ["bash /tmp/./s", "bash /tmp//s", "cd /tmp && bash s", ". /tmp/./s", "chmod +x /tmp/s && /tmp/./s", "cd /tmp/x && bash ./s", "rg --pre /tmp/s x ."]],
+  ["cat > ~/s.sh <<EOF", ["bash '/Users/me/s.sh'", "bash ~/s.sh", "cd ~ && bash s.sh"]],
+];
 const WRITERS = ["> r.sh", ">> r.sh", ">&2r.sh", "&> r.sh", "1<>r.sh", "| tee r.sh", "| tee -a r.sh", "| sponge r.sh", "| /usr/bin/tee r.sh", '| "tee" r.sh', "| \\tee r.sh", "| cp /dev/stdin r.sh", "| dd of=r.sh"];
 const RUNNERS = ["bash r.sh", "sh r.sh", ". r.sh", "source r.sh", "command sh r.sh", "nice sh r.sh", "env bash r.sh", 'eval "$(cat r.sh)"', "xargs sh -c < r.sh"];
 const PIPED = ["| sh", "| bash", "|& sh", "| (sh)", "| mksh", "| command sh", "| nice sh", "| xargs sh -c"];
@@ -28,6 +32,7 @@ function corpus(): string[] {
     for (const w of WRITERS) for (const r of RUNNERS) out.push(`${p} ${w}; ${r}`);
     for (const r of PIPED) out.push(`${p} ${r}`);
   }
+  for (const p of PIECES) for (const [w, runs] of HEREDOC_PAIRS) for (const r of runs) out.push(`${w}\n${p}\nEOF\n${r}`);
   out.push(...PERL, ...RUNNERS.map(r => r));
   return out;
 }

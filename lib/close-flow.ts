@@ -125,8 +125,11 @@ function countBindings(root: Node, src: string): { counts: Map<string, number>; 
   return { counts, dynamic };
 }
 
-const norm = (s: string): string => s.toLowerCase().replace(/^(?:\.\/)+/, "").replace(/^["']|["']$/g, "");
-const same = (a: string, b: string): boolean => a === b || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a)));
+const norm = (s: string): string => s.toLowerCase().replace(/^["']|["']$/g, "").replace(/\/(?:\.?\/)+/g, "/").replace(/^(?:\.\/)+/, "");
+const fileName = (s: string): string => s.replace(/\/+$/, "").split("/").pop() ?? "";
+// One file spelled two ways (`//`, `/./`, `..`, `~`, a `cd` before the run) shares its file name, so a shared file name is the same file.
+const same = (a: string, b: string): boolean =>
+  a === b || (fileName(a) === fileName(b) && !/^\.{0,2}$/.test(fileName(a))) || (a.length >= 3 && b.length >= 3 && (a.includes(b) || b.includes(a)));
 const pathLike = (w: string): boolean => !w.startsWith("-") && /[./]/.test(w);
 
 function quoted(w: Word): string {
@@ -243,7 +246,28 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
     if (st.readClause(words.map(quoted).join(" ")).kind !== "none") refuse("a clause that spells a close does not read none");
   }
   if (!READERS.has(name) && words.some(x => /issue-(?:update|close)/.test(x.value) || /issue-(?:update|close)/.test(x.text))) refuse("a clause names the repo's issue-update or issue-close");
-  const gi = words.findIndex((x, k) => k >= p && base(x.value) === "gh");
+  // rg --pre / --pre-glob runs its operand as a program: a runner of that file, although rg is a reader
+  if (name === "rg") {
+    for (let k = p + 1; k < words.length; k++) {
+      const m = /^--pre(?:-glob)?(=.*)?$/.exec(words[k].value);
+      if (!m) continue;
+      const operand = m[1] !== undefined ? { ...words[k], value: m[1].slice(1) } : words[k + 1];
+      if (!operand || !words[k].literal || !operand.literal) refuse("rg --pre takes an operand that is not literal");
+      if (/^--pre-glob/.test(words[k].value)) continue;
+      st.execs.push({ name: norm(operand.value), owner });
+    }
+  }
+  // a heredoc or herestring on a gh clause's stdin is data the clause sends: read it before the gh return below
+  const ghAt = words.findIndex((x, k) => k >= p && base(x.value) === "gh");
+  if (ghAt !== -1) {
+    for (const s of [...prefix, ...suffix]) {
+      const body = s.type === "HereDoc" ? String((s.body as Node | undefined)?.text ?? "") : s.type === "HereString" ? String((s.target as Node | undefined)?.value ?? "") : null;
+      if (body === null) continue;
+      if (st.readClause(body).kind !== "none") refuse("a heredoc body on gh's stdin reads as a close");
+      if (words.slice(ghAt).some(x => x.value === "-" || /^--(?:input|body-file)=-$/.test(x.value))) refuse("gh reads its stdin from a heredoc");
+    }
+  }
+  const gi = ghAt;
   if (gi !== -1) {
     if (words.slice(gi).some(x => /^(?:alias|extension|extensions)$/.test(x.value))) refuse("a gh alias or extension runs what it defines");
     // main reads a bare `gh api` clause as none on its own (it reads a close through the whole line's variables), so a gh clause

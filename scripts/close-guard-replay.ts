@@ -45,7 +45,14 @@ function linesOf(path: string): string[] {
   return [...new Set(out)];
 }
 
-const reasonOf = (r: { kind: string; reason?: string }): string => (r.kind === "none" ? "passes" : (r.reason ?? r.kind).split(" — ")[0].slice(0, 70));
+/** A command from a transcript may carry a credential: print it with token-shaped strings replaced. */
+export function redactTokens(text: string): string {
+  return text
+    .replace(/\b(?:gh[pousr]_[A-Za-z0-9_]{10,}|github_pat_[A-Za-z0-9_]{10,}|xox[a-z]-[A-Za-z0-9-]{8,}|sk-[A-Za-z0-9_-]{16,})/g, "<redacted>")
+    .replace(/[A-Za-z0-9+/_-]{32,}={0,2}/g, "<redacted>");
+}
+
+const reasonOf =(r: { kind: string; reason?: string }): string => (r.kind === "none" ? "passes" : (r.reason ?? r.kind).split(" — ")[0].slice(0, 70));
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
@@ -74,6 +81,6 @@ if (import.meta.main) {
   const cleared = rows.filter(r => r.b.kind !== "none" && r.a.kind === "none");
   const broke = rows.filter(r => r.b.kind === "none" && r.a.kind !== "none");
   console.log(`cleared by the branch: ${cleared.length}; newly refused by the branch: ${broke.length}`);
-  if (args.includes("--json")) console.log(JSON.stringify({ cleared: cleared.map(r => r.cmd), broke: broke.map(r => r.cmd) }, null, 1));
-  else for (const r of cleared) console.log(`CLEARED: ${r.cmd.slice(0, 200).replace(/\n/g, "⏎")}`);
+  if (args.includes("--json")) console.log(JSON.stringify({ cleared: cleared.map(r => redactTokens(r.cmd)), broke: broke.map(r => redactTokens(r.cmd)) }, null, 1));
+  else for (const r of cleared) console.log(`CLEARED: ${redactTokens(r.cmd).slice(0, 200).replace(/\n/g, "⏎")}`);
 }
