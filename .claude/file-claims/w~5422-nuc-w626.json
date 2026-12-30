@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5422-nuc-w626",
+      "paths": [
+        "scripts/board-snapshot.ts",
+        "scripts/board-conformance.ts",
+        "test/board-snapshot.test.ts",
+        "test/board-conformance.test.ts"
+      ],
+      "issue": 5422
+    }
+  ]
+}
