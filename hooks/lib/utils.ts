@@ -1,5 +1,5 @@
-import { readdirSync, readFileSync, existsSync, statSync } from 'fs';
-import { join, posix } from 'path';
+import { readdirSync, readFileSync, existsSync, statSync, realpathSync } from 'fs';
+import { delimiter, join, posix } from 'path';
 import { isRunDirectory } from '../../lib/active-workflow';
 
 // One binding for "where is the work directory", in `./paths` (#1668). This
@@ -4001,7 +4001,43 @@ function nameFixedOnce(command: string, name: string, valueSource: string, chain
   return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";
 }
 
+/**
+ * #5428: the `gh` wrapper (`hooks/gh-wrap/gh`) is really active only when BOTH hold: `RUNGATE_GH_WRAP=1`, and the first `gh` on
+ * PATH resolves to `hooks/gh-wrap/gh`. The env var alone is a claim; PATH is what the shell will run. An empty PATH entry is the
+ * working directory, so it ends the search as "not the wrapper".
+ */
+export function ghWrapperActive(env: NodeJS.ProcessEnv): boolean {
+  if (env.RUNGATE_GH_WRAP !== "1") return false;
+  for (const dir of (env.PATH ?? "").split(delimiter)) {
+    if (dir === "") return false;
+    const candidate = join(dir, "gh");
+    try {
+      if (!statSync(candidate).isFile()) continue;
+      return realpathSync(candidate).split("\\").join("/").endsWith("/hooks/gh-wrap/gh");
+    } catch { /* not in this folder */ }
+  }
+  return false;
+}
+
+/**
+ * #5428: the three text refusals (a built text run, a substitution it cannot read, an expansion in a command word) say "the
+ * target cannot be read from the text". With the wrapper really active the wrapper reads it from `gh`'s argv at run time, so the
+ * text refusal can be dropped, except for a line the wrapper may not see or one that already spells a close:
+ * a close stem (`clos`, `fix`, `resolv`, `state=closed`), read with quotes and escapes removed, is the floor;
+ * an absolute path to gh, a PATH rewrite, `env` flags and `command -p` skip the wrapper, so they keep the refusal.
+ */
+function wrapperReadsAtRunTime(text: string, env: NodeJS.ProcessEnv): boolean {
+  if (!ghWrapperActive(env)) return false;
+  const flat = text.replace(/\\\n/g, "").replace(/["'\\]/g, "");
+  if (/clos|fix|resolv/i.test(flat)) return false;
+  if (/(^|[\s=:(;&|])\/[^\s;&|)]*\/gh(?=[\s;&|)]|$)/.test(flat)) return false;
+  if (/\bPATH\b|\bRUNGATE_GH_(?:WRAP|REAL)/.test(flat)) return false;
+  if (/\benv\b[^;&|\n]*\s-/.test(flat) || /\bcommand\s+-\w*p/.test(flat)) return false;
+  return true;
+}
+
 function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: boolean, blankProse = true): CloseTarget {
+  const original = command;
   command = withoutSyntaxChecks(withoutLongTimeoutWrapper(command));
   command = withoutQuietShellBodies(command);
   if (blankProse) command = blankProseArguments(command);
@@ -4010,6 +4046,7 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // #5162: text built on a line that names no gh, no close word (read with its quotes removed, as the shell will) and no expansion or glob (bar `$?`) cannot spell a close: it closes nothing, run or not.
   const runs = runsBuiltText(command);
   if (runs && inertBuiltText(command)) return { kind: "none" };
+  if (runs && wrapperReadsAtRunTime(original, env)) return { kind: "none" }; // #5428
   if (runs) return { kind: "ambiguous", reason: "text built by printf or echo is run by this line (a shell, an expansion head or an eval), so what it closes cannot be read — run the close on its own" };
   // Detection is deliberately loose and requires NOTHING after `close`. The
   // previous version demanded `close\s+(\d+)`, so `gh issue close --repo a/b 23`
@@ -4038,7 +4075,10 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
   // #5062: a backtick or `${` in single quotes is text; a `$(` there still refuses, since `bash -c '...'` runs it.
-  if ((/\$\(/.test(command) || BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  if ((/\$\(/.test(command) || BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) {
+    if (wrapperReadsAtRunTime(original, env)) return { kind: "none" }; // #5428
+    return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  }
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary
@@ -4049,7 +4089,10 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   const closing = command.split(/[;|&\n]+/).filter(s => CLOSE_INVOCATION.test(s));
   if (closing.length === 0) {
     // #4906: the quotes are named only when a word, once its quotes are gone, spells the close; otherwise an expansion is what the guard cannot place.
-    if (!CLOSE_INVOCATION.test(allWordsText(command))) return ambiguous("an expansion in a command word could stand for gh or its verb, so what this line closes cannot be read — run the close on its own");
+    if (!CLOSE_INVOCATION.test(allWordsText(command))) {
+      if (wrapperReadsAtRunTime(original, env)) return { kind: "none" }; // #5428
+      return ambiguous("an expansion in a command word could stand for gh or its verb, so what this line closes cannot be read — run the close on its own");
+    }
     return ambiguous("the close is spelled with quotes or escapes inside its words, which the guard will not read — write `gh issue close` plainly, on its own");
   }
   if (closing.length !== 1) {

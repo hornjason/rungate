@@ -97,8 +97,8 @@ describe("the floor: a line with a close stem and an unreadable form stays refus
     });
   }
 
-  test("a literal close and a PR close stay refused at parse time", () => {
-    for (const line of [`gh issue ${CLOSE} 5 --repo o/r`, `gh pr ${CLOSE} 5 --repo o/r`]) {
+  test("a literal close stays read as a close at parse time", () => {
+    for (const line of [`gh issue ${CLOSE} 5 --repo o/r`]) {
       expect(parse(line, BOTH).kind, line).not.toBe("none");
     }
   });

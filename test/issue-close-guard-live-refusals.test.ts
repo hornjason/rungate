@@ -6,6 +6,7 @@
  * The words that make a line a close are assembled, so this file's own text is no close.
  */
 import { describe, expect, test } from "bun:test";
+import { join } from "path";
 import { parseCloseTarget } from "../hooks/lib/utils";
 
 const env = {} as unknown as NodeJS.ProcessEnv;
@@ -131,6 +132,27 @@ describe("#5313 live refusals: List B stays refused", () => {
   for (const [name, line] of LIST_B) {
     test(name, () => {
       expect(read(line).kind).not.toBe("none");
+    });
+  }
+});
+
+/** #5428: with the `gh` wrapper really active (env var and PATH both), the floor is the List B lines that hold a close stem. */
+describe("#5428 List B under an active wrapper: the stem lines are the floor", () => {
+  const active = { RUNGATE_GH_WRAP: "1", PATH: `${join(import.meta.dir, "..", "hooks", "gh-wrap")}:/usr/bin:/bin` } as unknown as NodeJS.ProcessEnv;
+  const stem = (line: string) => /clos|fix|resolv/i.test(line.replace(/\\\n/g, "").replace(/["'\\]/g, ""));
+  const stemmed = LIST_B.filter(([, line]) => stem(line));
+  test("some List B lines hold a stem, and some do not (the split is real)", () => {
+    expect(stemmed.length).toBeGreaterThan(10);
+    expect(stemmed.length).toBeLessThan(LIST_B.length);
+  });
+  for (const [name, line] of stemmed) {
+    test(`${name}: refused with both set`, () => {
+      expect(parseCloseTarget(line, active, false).kind).not.toBe("none");
+    });
+  }
+  for (const [name, line] of LIST_A) {
+    test(`List A, ${name}: still none with both set`, () => {
+      expect(parseCloseTarget(line, active, false).kind).toBe("none");
     });
   }
 });
