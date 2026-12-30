@@ -70,7 +70,7 @@ function refuse(message: string): never {
  * call that can reach GitHub (`sandboxRefusal`, #5426).
  */
 function auditClient(): ReturnType<typeof createGitHubClient> {
-  const why = sandboxRefusal(process.env);
+  const why = sandboxRefusal(process.env, flag("apply"));
   if (why !== null) refuse(why);
   return createGitHubClient();
 }

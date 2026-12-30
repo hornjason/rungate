@@ -738,10 +738,28 @@ describe("#5426 P-055: a sandbox run never calls a real API host", () => {
     expect(sandboxRefusal({ RUNGATE_AUDIT_SANDBOX: "1" })).not.toBeNull();
   });
 
+  test("a one-issue run with no token is refused too (the --issue client is guarded)", () => {
+    const r = runIn(SCRIPT, [...LIVE, "--issue", "24"], sandboxEnv({ GITHUB_API_URL: "http://127.0.0.1:9" }));
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("AUDIT REFUSED: sandbox run with GITHUB_TOKEN unset");
+  }, 180_000);
+
+  test("a worker's --apply by hand (no sandbox marker, not in Actions) is refused", () => {
+    expect(sandboxRefusal({ GITHUB_TOKEN: "t" }, true), "--apply outside Actions was allowed").not.toBeNull();
+    expect(sandboxRefusal({ GITHUB_TOKEN: "t", GITHUB_ACTIONS: "true" }, true), "the workflow was refused").toBeNull();
+    expect(sandboxRefusal({ GITHUB_TOKEN: "t" }, false), "a read-only run was refused").toBeNull();
+    const env = sandboxEnv({ GITHUB_TOKEN: "t", NODE_ENV: undefined });
+    delete env.NODE_ENV;
+    delete env.GITHUB_ACTIONS;
+    const r = runIn(SCRIPT, LIVE, env);
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("AUDIT REFUSED: sandbox run with no GITHUB_API_URL");
+  }, 180_000);
+
   test("every client the script makes goes through the guard", () => {
     const src = readFileSync(SCRIPT, "utf-8");
     expect(src.match(/createGitHubClient\(\)/g)?.length, "a second client bypasses the guard").toBe(1);
-    expect(src).toContain("sandboxRefusal(process.env)");
+    expect(src).toContain("sandboxRefusal(process.env, flag(\"apply\"))");
   });
 });
 

@@ -55,16 +55,21 @@ jobs:
       # typed boolean today, but a run: line that reads `${{ inputs.* }}`
       # directly is one input-type change away from the injection GitHub's own
       # guidance opens with.
-      # The label is created here if absent; a failure to create it is a red job.
+      # The label is created here if absent, and left alone if present. This step
+      # may not stop the audit (a protected close must still reopen); the audit's
+      # own label call creates a missing label and is the red job if it cannot.
       - name: Ensure the finding labels exist
         if: github.event_name == 'issues'
+        continue-on-error: true
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          gh label create closed-without-ship --repo "$GITHUB_REPOSITORY" --force \
-            --description "Closed with no ship record (issue-audit)" --color B60205
-          gh label create ship-link-lost --repo "$GITHUB_REPOSITORY" --force \
-            --description "Closed by hand; a merged PR references it (issue-audit)" --color D93F0B
+          gh label list --repo "$GITHUB_REPOSITORY" --limit 1000 --json name -q '.[].name' | grep -qx closed-without-ship ||
+            gh label create closed-without-ship --repo "$GITHUB_REPOSITORY" \
+              --description "Closed with no ship record (issue-audit)" --color B60205
+          gh label list --repo "$GITHUB_REPOSITORY" --limit 1000 --json name -q '.[].name' | grep -qx ship-link-lost ||
+            gh label create ship-link-lost --repo "$GITHUB_REPOSITORY" \
+              --description "Closed by hand; a merged PR references it (issue-audit)" --color D93F0B
 
       # An issues: closed run audits that one issue with --apply --reopen: reopen
       # stays limited to the ship-priority labels, every other close is labelled.

@@ -521,10 +521,13 @@ export function mergedPullNodes(data: any): unknown[] | null {
  * sets `NODE_ENV=test`; a worker may set `RUNGATE_AUDIT_SANDBOX`) may call only
  * a fake API: a token must be set in the environment (so the `gh auth token`
  * fallback never supplies a real credential) and `GITHUB_API_URL` must name a
- * loopback host. Returns why the call is refused, or `null` when it may go on.
+ * loopback host. A run that writes (`--apply`) outside GitHub Actions counts as
+ * a sandbox too, so a worker running it by hand has no way to reach the real
+ * tracker. Returns why the call is refused, or `null` when it may go on.
  */
-export function sandboxRefusal(env: Record<string, string | undefined>): string | null {
-  if (env.NODE_ENV !== "test" && !env.RUNGATE_AUDIT_SANDBOX) return null;
+export function sandboxRefusal(env: Record<string, string | undefined>, apply = false): string | null {
+  const writesOutsideActions = apply && env.GITHUB_ACTIONS !== "true";
+  if (env.NODE_ENV !== "test" && !env.RUNGATE_AUDIT_SANDBOX && !writesOutsideActions) return null;
   if (!env.GITHUB_TOKEN) {
     return "sandbox run with GITHUB_TOKEN unset: a token from `gh auth token` could reach the real API";
   }
