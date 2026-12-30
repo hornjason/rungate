@@ -2165,11 +2165,11 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(read.managedUnmeasuredReported?.[0]).toContain("boom");
   });
 
-  test("managed file: the deployed command wires the gate, and --replay leaves it off", () => {
+  test("managed file: the deployed command wires the gate, and --replay keeps it (CRC-N11)", () => {
     const wrapper = readFileSync(join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"), "utf8");
     expect(wrapper).toContain("managedDemotion,");
     expect(wrapper).toContain("gates.verifier, splitDemotion, gates.managed)");
-    expect(wrapper).toContain("verifier: null, managed: null }");
+    expect(wrapper).toContain("verifier: null, managed: managedDemotion }");
   });
 
   test("managed file: every always-emitted job names a job this repository's own generated workflows carry", () => {
