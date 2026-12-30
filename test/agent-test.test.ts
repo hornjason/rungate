@@ -1660,7 +1660,7 @@ describe("#5401: agent-test routes the tests that import a changed source file, 
     expect(r.code, r.err).toBe(0);
     expect(r.err).toMatch(/imports 2(?!\d)/);
     expect(r.err).toMatch(/import budget 2 cut 3 test\(s\)/);
-    const cut = (r.err.match(/cut 3 test\(s\): ([^\n]*)/)?.[1] ?? "").split(", ").filter(Boolean);
+    const cut = (r.err.match(/cut 3 test\(s\) \([^)]*\): ([^\n]*)/)?.[1] ?? "").split(", ").filter(Boolean);
     expect(cut, r.err).toHaveLength(3);
     for (const t of cut) expect(r.out.split(/\s+/), `${t} was cut, so it is not in the command`).not.toContain(t);
     expect(cut.every(t => /^test\/.*\.test\.ts$/.test(t)), "named by path").toBe(true);

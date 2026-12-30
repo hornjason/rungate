@@ -51,6 +51,13 @@
  * path in those folders; the line's count leaves out a left-to-CI test the run executes anyway. A listing written
  * inside a string literal (#4591: a fixture's text) lists nothing; code inside a `${…}` interpolation is still code.
  *
+ * A sixth router (#5401) follows import edges: every test file that imports a changed source file, directly or
+ * through other source files (`affectedTests` in lib/affected-tests.ts), joins the run and is counted as `imports N`
+ * on the stderr line (a test another router already chose is counted there). It adds at most `--import-budget <N>`
+ * tests (default IMPORT_BUDGET, 60), in path order; a cut prints one line naming every test left out. A changed source
+ * file outside the walked tree, or a graph that cannot answer, prints UNMEASURED by name and `imports UNMEASURED`,
+ * and changes no exit.
+ *
  * A reading of the added lines (#4360) is of the added lines, not of which tests to run: `scripts/regex-backtracking.ts`
  * reports a regular expression that can backtrack super-linearly (CodeQL's js/polynomial-redos), naming file,
  * line and pattern. A finding (#4482) ends the run with exit 1 before the typecheck and any suite, since a fix needs a
@@ -88,7 +95,7 @@ import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempS
 import { homedir, tmpdir } from "os";
 import { isAbsolute, join, relative, resolve } from "path";
 
-import { treeListingTests } from "../lib/affected-tests";
+import { affectedTests, SAFE_TEST_PATH, SCAN_DIRS, SELECTABLE_SOURCE, TEST_FILE, treeListingTests } from "../lib/affected-tests";
 import { readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
 import { AGENT_TEST_RUN_ENV } from "../lib/live-board-items";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
@@ -108,7 +115,7 @@ const flag = (n: string) => {
 // #4387: every word is either a flag this file reads, that flag's value, or a test file to add. Nothing else
 // is dropped without a word: an unknown flag or a path that is not an existing test file under the root is
 // refused by name, before any router runs.
-const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log"]);
+const VALUE_FLAGS = new Set(["root", "base", "timeout", "census", "text-dependents", "regex-backtracking", "log", "import-budget"]);
 const BARE_FLAGS = new Set(["print", "keep-going", "no-wait"]);
 const root = flag("root") ?? process.cwd();
 const givenAbs: string[] = [];
@@ -134,6 +141,14 @@ for (let i = 0; i < argv.length; i++) {
     }
     if (!givenAbs.includes(abs)) givenAbs.push(abs);
   }
+}
+/** #5401: how many import-reached tests the sixth router adds to one run; a longer list is cut by name, never silently. */
+export const IMPORT_BUDGET = 60;
+const importBudgetArg = flag("import-budget");
+const importBudget = importBudgetArg === undefined ? IMPORT_BUDGET : /^[1-9]\d*$/.test(importBudgetArg) ? Number(importBudgetArg) : NaN;
+if (!Number.isSafeInteger(importBudget)) {
+  console.error(`agent-test: --import-budget needs a whole number of tests (1 or more), got "${importBudgetArg}"`);
+  process.exit(REFUSED);
 }
 const base = flag("base");
 const timeoutArg = flag("timeout");
@@ -319,13 +334,44 @@ const sweepList = sweepSplit.routed;
 const known = new Set([...testFiles, ...censusTests]);
 // bun test runs from the git top, so a given path is handed over relative to it, whatever --root is.
 const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)));
+// #5401: the sixth router follows import edges, which none of the four above does: a test that reaches a changed
+// source file only by an import (directly, or through other source files) is routed by `affectedTests` in
+// lib/affected-tests.ts, the one import-graph implementation. Only changed source modules feed it (a spec or a rule
+// file is the census's and text-dependents' question, and the graph routes a named text far too widely). A test
+// another router already chose is counted there. The run adds at most `--import-budget` tests (IMPORT_BUDGET, 60) in
+// path order; a cut names every test it left out. A changed source file outside the walked tree, or a graph that
+// cannot answer, is UNMEASURED by name and changes no exit, as the CODE-MAP reading does.
+let importTests: string[] = [];
+let importUnmeasured = false;
+if (changedAny) {
+  const modules = changedPaths.filter(p => SELECTABLE_SOURCE.test(p) && !TEST_FILE.test(p) && !p.startsWith("node_modules/") && existsSync(join(top, p)));
+  const walked = modules.filter(p => SCAN_DIRS.some(d => p.startsWith(`${d}/`)));
+  const unwalked = modules.filter(p => !walked.includes(p));
+  if (unwalked.length) {
+    importUnmeasured = true;
+    console.error(`agent-test: UNMEASURED — ${unwalked.length} changed source file(s) outside the walked tree (${SCAN_DIRS.join(", ")}): ${unwalked.join(", ")}; the tests that import them were NOT routed`);
+  }
+  if (walked.length) {
+    const reading = affectedTests(top, walked);
+    if (reading.reading === "UNMEASURED") {
+      importUnmeasured = true;
+      console.error(`agent-test: UNMEASURED — the import graph cannot answer for ${walked.join(", ")}, so the tests that import them were NOT routed: ${reading.unmeasuredReasons.join("; ")}`);
+    } else {
+      const elsewhere = new Set([...known, ...textTests, ...sweepList, ...givenTests]);
+      const candidates = reading.tests.filter(t => !elsewhere.has(t) && SAFE_TEST_PATH.test(t) && existsSync(join(top, t))).sort();
+      importTests = candidates.slice(0, importBudget);
+      const cut = candidates.slice(importBudget);
+      if (cut.length) console.error(`agent-test: import budget ${importBudget} cut ${cut.length} test(s) (rerun with --import-budget ${candidates.length} to run them): ${cut.join(", ")}`);
+    }
+  }
+}
 // #4585: a left-to-CI test another router chose runs anyway, so it is not counted as left.
 const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t));
 console.error(
-  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${leftToCi.length ? ` (${leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
+  `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${leftToCi.length ? ` (${leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}, imports ${importUnmeasured ? "UNMEASURED" : importTests.length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
 
-const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];
+const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...importTests, ...givenTests])];
 const arg = (p: string) => (p.startsWith("-") ? `./${p}` : p); // a leading - would parse as a bun option
 const quote = (p: string) => (/^[\w@%+=:,./-]+$/.test(p) ? p : `'${p.replace(/'/g, `'\\''`)}'`);
 if (tests.length === 0) {
