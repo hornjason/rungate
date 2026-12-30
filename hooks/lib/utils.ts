@@ -2063,9 +2063,9 @@ function withoutDataHeredocs(raw: string): string {
     let end = -1;
     for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m.delimiter) { end = k; break; }
     const body = end < 0 ? [] : lines.slice(n + 1, end);
-    // #5182: a body written to a file no other line names (or only printed) is text whatever words it holds; only a substitution the heredoc itself expands (an unescaped `$(` or backtick, in an unquoted one) keeps it.
     const sep = Math.max(m.head.lastIndexOf(";"), m.head.lastIndexOf("&"), m.head.lastIndexOf("|"));
     const outside = [m.head.slice(0, sep + 1), ...lines.slice(0, n), ...lines.slice(end + 1)].join("\n");
+    // #5182: a body written to a file no other line names (or only printed) is text whatever words it holds; only a substitution the heredoc itself expands (an unescaped `$(` or backtick, in an unquoted one) keeps it.
     if (end >= 0 && writesOnlyAFileNoOtherLineNames(m, outside)) {
       if (body.some(l => /\$\(|`/.test(m.quoted ? "" : l.replace(/\\[\s\S]/g, "")))) { out.push(line); continue; }
       out.push(m.head);
@@ -2147,6 +2147,10 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     // #5182: a body whose every `$(` or backtick is escaped runs nothing and spells no close: written to a file no other line names, it is dropped, so the line after the heredoc is read on its own.
     if (spans && spans.length === 0 && writesOnlyAFileNoOtherLineNames(m, outside)) { out.push(lines[n], lines[end]); n = end; continue; }
     if (!spans || spans.length === 0) { out.push(lines[n]); continue; }
+    // #5394: spans that only read (`$(date -u +%H:%MZ)`) written where nothing on the line can run them (a `~` path included) are data: the heredoc is cut to its opener's stages, so the rest of the line reads as it does without one.
+    // A line that names gh, or sets a variable before the heredoc (`PATH=/tmp/evil; cat > f <<EOF`, which `date` would then run under), keeps the heredoc as written.
+    // `sort --compress-program=sh f` runs a program on the file, and `runsNothingFrom` reads `sort` as inert: a `sort` or a long option beside the heredoc keeps it as written.
+    if (spans.every(idleSubstitution) && runsNothingFrom(outside) && !/\bgh\b|\bsort\b|--[a-z]/.test(outside) && !outside.split(/[;&|\n]/).some(st => /^\s*(?:export\s+)?[A-Za-z_]\w*=/.test(st))) { out.push(m.head); n = end; continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
   }
@@ -2259,10 +2263,13 @@ const SCRIPT_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh", "ash", "mksh"
  * A print piped in, or written to a file the line runs, is read as before.
  */
 function withoutDataArguments(raw: string): string {
-  if (!/\b(?:sh|bash|zsh|dash|ksh|ash|mksh)\b/.test(raw)) return raw;
+  // #5394: `bun <script file> '<text>'` is read below too, so a line naming bun is read as a line naming a shell is.
+  if (!/\b(?:sh|bash|zsh|dash|ksh|ash|mksh|bun)\b/.test(raw)) return raw;
   return cutStatements(raw, (s, ctx) => {
-    if (s.subst || s.pipeAfter || /[<>]/.test(s.bare)) return false;
     const { words, head, at } = ctx.read(s);
+    // #5394: a `bun <script>` statement may end in `2>&1 | tail -1`: output sent only to a counter or an fd is read as nowhere (`outputStaysInert`); a write to a file stays refused.
+    const bunQuiet = !!head && !head.meta && !head.quoted && baseOf(head) === "bun" && outputStaysInert(s, ctx)?.writes === false;
+    if (!bunQuiet && (s.subst || s.pipeAfter || /[<>]/.test(s.bare))) return false;
     if (!head || head.meta || head.quoted) return false;
     if (SCRIPT_SHELLS.has(baseOf(head)) && !s.pipeBefore) {
       const operand = words[at + 1];
@@ -2280,8 +2287,11 @@ function withoutDataArguments(raw: string): string {
       const operand = words[at + 1];
       if (!operand || operand.text.startsWith("-") || !/\.(?:ts|js|mjs)$/.test(operand.text)) return false;
       const rest = words.slice(at + 2);
-      if (rest.some(w => w.meta)) return false;
-      const data = rest.filter(w => w.quoted && !/^[\w.\/~+-]+$/.test(w.text) && s.text.includes(`'${w.text}'`) && !/[|<>`]|\$\(/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
+      // #5394: a word made only of single-quoted text is literal, whatever `$(` or backtick it quotes: the tokenizer marks it meta, no shell expands it.
+      // Text with a statement that heads with a shell word (`'echo $(cat n); bash'`, pinned by #5297) is still refused: the script may hand it to one.
+      const literal = (w: ShellWord) => w.quoted && w.open < 0 && !w.tick && s.text.includes(`'${w.text}'`) && !/(?:^|[;&|\n]\s*)(?:sh|bash|zsh|dash|ksh|ash|mksh|eval|source|exec)\b/.test(w.text);
+      if (rest.some(w => w.meta && !literal(w))) return false;
+      const data = rest.filter(w => literal(w) && !/^[\w.\/~+-]+$/.test(w.text) && !/[|]/.test(w.text) && !CLOSE_INVOCATION.test(w.text.replace(/\s+/g, " ")));
       return data.length > 0 ? data.reduce((t, w) => t.replace(`'${w.text}'`, "''"), s.text) : false;
     }
     if (!WRAPPERS.has(baseOf(head)) && !SCRIPT_SHELLS.has(baseOf(head))) return false;
