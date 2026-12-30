@@ -120,9 +120,10 @@ async function completeWindows(
   node: any,
 ): Promise<void> {
   const number = node.number;
-  const unmeasured = (what: string, why: string): never => {
+  // A declaration, not a const arrow: only a declared `never` narrows the caller.
+  function unmeasured(what: string, why: string): never {
     throw new Error(`#${number} ${what} UNMEASURED: its list was cut short and could not be paged to the end (${why})`);
-  };
+  }
   // One decider for "is there another page" (lib/graphql-cursor.ts, SC-2721):
   // a page that cannot say is UNMEASURED, never the last one.
   for (let page = 0; ; page++) {
