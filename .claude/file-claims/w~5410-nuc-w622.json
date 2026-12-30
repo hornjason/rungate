@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5410-nuc-w622",
+      "paths": [
+        "scripts/scaffold-project.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scanner.ts",
+        "test/scaffold-fresh-repo.test.ts",
+        "scripts/generate-code-map.ts",
+        ".claude/spec-write-opaque-ratchet.json"
+      ],
+      "issue": 5410
+    }
+  ]
+}

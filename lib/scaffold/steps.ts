@@ -459,7 +459,7 @@ export function generateAgentsMdContent(
 ): string {
   const pkgPath = join(projectPath, "package.json");
   let pkgDesc = "";
-  let pkgName = basename(projectPath);
+  let pkgName = basename(resolve(projectPath));
   if (existsSync(pkgPath)) {
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
@@ -1061,7 +1061,7 @@ export function generateAgentBriefsStep(
   }
 
   const briefScan: ProjectScan = {
-    name: basename(root),
+    name: basename(resolve(root)),
     type: detectedType,
     root,
     identity: projectIdentity,
@@ -1314,7 +1314,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     // No config exists — create directory structure
 
     // Prefer package.json name, fall back to directory basename
-    let projectName = basename(root);
+    let projectName = basename(resolve(root));
     if (existsSync(pkgPath)) {
       try {
         const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
@@ -1945,7 +1945,7 @@ export function generateCodeMapStep(
 }
 
 function generateCodeMapInline(root: string, outPath: string, actions: string[]): void {
-  const name = basename(root);
+  const name = basename(resolve(root));
   const skip = new Set(["node_modules", ".git", "reference", "dist", "build", ".next", ".fallow"]);
   const dirs: Array<{ name: string; types: string[] }> = [];
   for (const entry of readdirSorted(root)) {
@@ -6851,7 +6851,7 @@ export function createPackageManifest(root: string, actions: string[], version?:
     if (st.isSymbolicLink()) actions.push("REFUSED: package.json (a symbolic link; the scaffold does not write through one)");
     return false;
   }
-  const name = (() => { const n = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project"; return n === HARNESS_PACKAGE ? `${n}-app` : n; })();
+  const name = npmSafePackageName(root);
   const pkg = {
     name,
     private: true,
@@ -6866,6 +6866,60 @@ export function createPackageManifest(root: string, actions: string[], version?:
   }
   actions.push("CREATED: package.json (name, private, scripts.test, devDependencies.rungate) — run bun install before the first push");
   return true;
+}
+
+/**
+ * The name `createPackageManifest` writes, and `ensurePackageName` adds (#5410): the directory's
+ * basename as npm accepts it. `resolve` first, because `basename(".")` is ".".
+ */
+function npmSafePackageName(root: string): string {
+  const n = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project";
+  return n === HARNESS_PACKAGE ? `${n}-app` : n;
+}
+
+/** Puts `name` first in a manifest that has none. False when it already has one (never overwritten). */
+function applyPackageName(pkg: Record<string, any>, root: string): boolean {
+  if (pkg.name !== undefined) return false;
+  const rest = Object.entries(pkg);
+  for (const k of Object.keys(pkg)) delete pkg[k];
+  pkg.name = npmSafePackageName(root);
+  for (const [k, v] of rest) Object.defineProperty(pkg, k, { value: v, enumerable: true, writable: true, configurable: true });
+  return true;
+}
+
+/**
+ * #5410, SC-73: PKG-2 checks `name` first, and `bun add -d rungate` writes a manifest without one.
+ * Adds the directory's npm-safe name when it is missing, never over an existing value and never
+ * through a symbolic link. `addPaiHarnessDevDep` calls it on its skip path; its add path does the same in memory.
+ */
+export function ensurePackageName(projectPath: string, actions: string[]): void {
+  const pkgPath = join(projectPath, "package.json");
+  if (!existsSync(pkgPath)) return;
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push("REFUSED: package.json name (a symbolic link; the scaffold does not write through one, and the target may be outside this project)");
+    return;
+  }
+  let pkg: Record<string, any>;
+  let raw = "";
+  try {
+    raw = readFileSync(pkgPath, "utf-8");
+    pkg = JSON.parse(raw);
+    if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json name (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add a "name"`);
+    return;
+  }
+  if (!applyPackageName(pkg, projectPath)) return;
+  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const body = JSON.stringify(pkg, null, indent) + "\n";
+  try {
+    writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json name (OWED) — package.json could not be written (${(e as Error).message}); add a "name"`);
+    return;
+  }
+  actions.push("UPDATED: package.json (name)");
 }
 
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
@@ -6893,6 +6947,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   if (plan.action === "skip") {
     actions.push(`SKIP: rungate devDep (${plan.reason})`);
     // The pin is right, but `scripts.test` is a separate fact PKG-2 checks (#3816).
+    ensurePackageName(root, actions);
     ensurePackageTestScript(root, actions);
     return;
   }
@@ -6909,6 +6964,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
     }
   }
 
+  const namedNow = applyPackageName(pkg, root); // #5410: PKG-2 checks `name` first; `plan` reads devDependencies, which the reorder keeps
   if (!pkg.devDependencies) pkg.devDependencies = {};
   pkg.devDependencies["rungate"] = plan.write;
 
@@ -6923,6 +6979,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   // migration also the before and after (#475 SC-4) — the reported cost was
   // a consumer who did not know this was in their package.json until a
   // container build died over it.
+  if (namedNow) actions.push("UPDATED: package.json (name)");
   actions.push(
     plan.action === "migrate"
       ? `UPDATED: package.json (rungate devDep migrated: ${plan.reason})`

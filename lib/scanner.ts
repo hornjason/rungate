@@ -11,7 +11,7 @@
 import { existsSync, readFileSync, statSync } from "fs";
 import { readdirSorted } from "./readdir-sorted";
 import { fileExtensions } from "./file-extensions";
-import { join, basename } from "path";
+import { join, basename, resolve } from "path";
 import { resolveConfig } from "./config-loader";
 // A leaf, not a generator. SC-365 / AC-3 keeps generation logic out of the
 // scanner; `lib/harness-identity.ts` imports nothing but fs and path, and
@@ -693,7 +693,7 @@ function detectPromptPrefix(root: string): string {
 export function scanProject(root: string): ScannedProject {
   const type = detectProjectType(root);
   const pkgPath = join(root, "package.json");
-  let pkgName = basename(root);
+  let pkgName = basename(resolve(root));
   let pkgDesc = "";
 
   if (existsSync(pkgPath)) {
