@@ -41,7 +41,7 @@ import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { OWNED_FILES } from "../lib/scaffold/owned-files";
+import { OWNED_FILES, ownedFilesTable } from "../lib/scaffold/owned-files";
 import { generateScopedRules } from "../lib/generators/agents-md";
 import { scanProject } from "../lib/scanner";
 
@@ -166,6 +166,34 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
     for (const path of [".github/workflows/ci.yml", ".github/workflows/adr-accepted.yml", "adr-accepted.yml", "docs/adr/TEMPLATE.md", ".claude/rungate/config.json", "test/scaffold-conformity.test.ts"]) {
       expect(scanRules([{ filename: "planted.md", content: `see \`${path}\`\n` }]), `${path} is a consumer's file`).toEqual([]);
     }
+  });
+
+  test("the harness-managed body is the preamble line and the owned-files table, and nothing else", () => {
+    const rules = generateScopedRules(scanProject(root));
+    const rule = rules.find(r => r.filename === "harness-managed.md");
+    expect(rule, "the baseline render lost harness-managed.md").toBeDefined();
+    const preamble = 'Managed by rungate: **do not edit directly.** The Strategy column says what "managed" means per file.';
+    // The equality is the guard: a legend, a section or an incident added back changes it.
+    expect(body(rule!.content)).toBe(`${preamble}\n\n${ownedFilesTable()}\n`);
+    // Every owned row is in the body, so a dropped row cannot hide behind the equality's own table call.
+    for (const o of OWNED_FILES) {
+      expect(body(rule!.content), `the table lost the row for ${o.path}`).toContain(`\`${o.path}\``);
+    }
+    // No generated rule carries the cut prose.
+    for (const r of rules) {
+      const text = body(r.content);
+      for (const phrase of [
+        "skipped forever", "once removed a consumer", "engine: copilot", "| Strategy | What re-scaffold does |",
+        "### AGENTS.md is section-owned", "### An agent brief is section-owned too",
+        "### The workflow files are job-owned, not file-owned", "### Every workflow file is reported, owned or not",
+      ]) {
+        expect(text, `${r.filename} carries "${phrase}"`).not.toContain(phrase);
+      }
+    }
+    // The frontmatter globs are every owned file that is not create-only, as today.
+    const globs = frontmatter(rule!.content).split("\n").filter(l => l.startsWith("  - ")).map(l => JSON.parse(l.slice(4)));
+    expect(globs).toEqual(OWNED_FILES.filter(f => f.strategy !== "create-only").map(f => f.path.replace("/*.md", "/**")));
+    expect(globs.length).toBe(29);
   });
 
   test("the scan reads the spelled-out forms and the frontmatter", () => {
