@@ -118,6 +118,7 @@
     "scripts/check-installed-hook-currency.ts::path | path: parameter",
     "scripts/check-installed-hook-currency.ts::tmp | path: parameter (nested)",
     "scripts/claim-files.ts::join(project, rel) | project: parameter, claim: parameter (nested)",
+    "scripts/close-guard-replay.ts::insideTmp(tmp, path) | tmp: parameter, path: parameter",
     "scripts/ci-api-census.ts::shim | dir: parameter (nested)",
     "scripts/close-merged-references.ts::file | file: parameter",
     "scripts/crc-reading.ts::args.save | argv: parameter (nested)",
