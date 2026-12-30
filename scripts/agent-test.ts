@@ -64,6 +64,10 @@
  * parsed is UNMEASURED by name (exit 2); no package.json, or none with a `typecheck` script, prints one line saying
  * the types were not checked and changes no exit code. `--print` does not run it.
  *
+ * A run (#5386) gives bun `--bail`, so it stops at the first failing test (a timed-out test is a failure): bun reports
+ * that test, and neither the rest of its file nor any later suite runs. A closing line says so, and the run ends on the
+ * failing title and the log path with bun's exit 1. `--keep-going` runs every suite, as before. `--print` still prints the bare `bun test` line, since CI runs it without `--bail`.
+ *
  * The suite it spawns is marked with `RUNGATE_AGENT_TEST_RUN=1` (#4497) and never carries `RUNGATE_LIVE_LOGIN` (#4919):
  * no agent-test run reads the operator's gh login, so the live plan cases skip; `bun run test:live` runs them.
  *
@@ -388,8 +392,12 @@ function noteRefusal(line: string) {
   } else inRefusalReport = false;
 }
 
+// #5386: bun test --bail ends on this line when a failure stopped the run before the later suites.
+let bailed = false;
+
 function onLine(line: string) {
   noteRefusal(line);
+  if (/^Bailed out after \d+ failures?\s*$/.test(line)) bailed = true;
   const recap = RECAP.exec(line);
   if (recap) {
     endSuite();
@@ -572,7 +580,7 @@ async function runSuitesLocked(): Promise<{ exitCode: number }> {
   delete env.RUNGATE_LIVE_LOGIN;
   // #4497: marks the suite as an agent-test run.
   env[AGENT_TEST_RUN_ENV] = "1";
-  const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
+  const child = Bun.spawn(["bun", "test", "--timeout", String(timeoutMs), ...(argv.includes("--keep-going") ? [] : ["--bail"]), ...tests.map(arg)], { cwd: top, stdout: "pipe", stderr: "pipe", env });
   try {
     await Promise.all([pump(child.stdout), pump(child.stderr)]);
     endSuite();
@@ -600,6 +608,7 @@ if (recapMismatch) {
 if (run.exitCode !== 0) {
   failedTitles.forEach((t, i) => console.log(`agent-test: failed ${t}${timedOut.has(i) ? ` — timed out after ${timeoutMs} ms` : ""}`));
   if (timedOut.size) console.log(`agent-test: ${timedOut.size} timed out of ${failedTitles.length} failed — a timeout is the budget, not an assertion; rerun with --timeout <ms> to see whether it passes`);
+  if (bailed) console.log("agent-test: stopped at the first failing test (bun test --bail); nothing after it ran, so other failures may be unread; --keep-going runs them all");
   if (refusals.length) {
     refusals.forEach(l => console.log(`agent-test: ${l}`));
     if (failedTitles.length === 0) console.log(`agent-test: bun test exited ${run.exitCode} with no failing test title: the run failed on a live-login refusal, named above`);
