@@ -2646,7 +2646,7 @@ function withoutReaderPrints(raw: string): string {
   const heads = stages.map(s => (s.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
   // A stage that sources a file, evals text, or defines a function runs what it is handed: that line keeps the old reading, as every test of it expects.
   // #5384: a definition whose name is no other stage's head (`ids() { jq … "$1"; }; … | wc -w`) shadows nothing a pipe reader or a shell runs; one named like a head, a reader or a print keeps the old reading.
-  const definedName = (t: string) => /^\s*(?:function\s+)?([A-Za-z_][\w.:-]*)\s*(?:\(\s*\))?\s*\{/.exec(t)?.[1] ?? null;
+  const definedName = (t: string) => /^\s*(?:function\s+)?([A-Za-z_][\w.:-]*)\s*(?:\(\s*\)\s*)?\{/.exec(t)?.[1] ?? null;
   const isDefinition = (t: string) => /^\s*(?:function\s|[A-Za-z_][\w.:-]*\s*\(\s*\))/.test(t);
   const shadows = (t: string) => { const name = definedName(t); return name === null || PIPE_READERS.test(name) || /^(?:echo|printf|print|sh|bash|zsh|dash|ksh|env|xargs|ssh|sudo)$/.test(name) || stages.some(o => o.text !== t && (o.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? "").replace(/["'\\]/g, "") === name); };
   if (stages.some(s => s.text.replace(/["'\\]/g, "").split(/[\s(){}]+/).some(w => /^(?:\.|source|eval|exec|builtin|command)$/.test(w)) || (isDefinition(s.text) && shadows(s.text)))) return raw;
