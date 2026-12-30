@@ -1926,6 +1926,16 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     roots.push(root);
     return managedDemotionFromCheckout(root, baseRefLineReader(root, baseRef))(finding);
   };
+  /** CI sets GITHUB_REF to the pull request's merge ref, which tells the reader HEAD is the synthetic merge; these rows are about a head that is not. */
+  const withoutMergeRef = <T>(run: () => T): T => {
+    const saved = process.env.GITHUB_REF;
+    delete process.env.GITHUB_REF;
+    try {
+      return run();
+    } finally {
+      if (saved !== undefined) process.env.GITHUB_REF = saved;
+    }
+  };
   const finding = (line: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     severity: "high",
     file: CI,
@@ -2061,7 +2071,7 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     sh("checkout", "-q", "-B", "feature", branch);
     sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
     expect(sh("rev-list", "--parents", "-n", "1", "HEAD").split(" ")[1]).toBe(branch);
-    const d = decide(root, finding(TWO));
+    const d = withoutMergeRef(() => decide(root, finding(TWO)));
     expect(d.demote).toBe(false);
     expect(d.reason).toContain("is in a hunk");
   });
@@ -2082,7 +2092,7 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     sh("checkout", "-q", "-B", "feature", branch);
     sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
     sh("update-ref", "-d", "refs/remotes/origin/main");
-    const d = decide(root, finding(TWO));
+    const d = withoutMergeRef(() => decide(root, finding(TWO)));
     expect(d.demote).toBe(false);
     expect(d.unmeasured).toBe(true);
   });
