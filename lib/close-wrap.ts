@@ -145,14 +145,20 @@ function apiTarget(argv: string[], stdinText: string | undefined): Target {
     else { try { body = readFileSync(input, "utf-8"); } catch { return { kind: "ambiguous", reason: `\`gh api --input ${input}\` names a body file the wrapper cannot read` }; } }
   }
   if (endpoint === "graphql") {
+    // A query read from stdin or a missing file cannot be read here: it might close, so refuse it rather than pass it.
+    const hidden = fields.find(f => f.key === "query" && f.unreadable);
+    if (hidden) return { kind: "ambiguous", reason: `\`gh api graphql\` takes its query from \`${hidden.unreadable}\`, which the wrapper cannot read, so it cannot tell whether it closes an issue` };
     const queries = [body, ...fields.filter(f => f.key === "query").map(f => f.value)];
-    if (!queries.some(q => GRAPHQL_CLOSE.test(q))) return { kind: "none" };
+    // updateIssue may take its state from a variable (`state: $s`, `-F s=CLOSED`): a CLOSED anywhere beside it is a close.
+    const viaVariable = queries.some(q => /\bupdateIssue\b/.test(q)) && (queries.some(q => /state\s*:\s*\$/i.test(q)) || fields.some(f => CLOSED.test(f.value)) || /\bCLOSED\b/.test(body));
+    if (!viaVariable && !queries.some(q => GRAPHQL_CLOSE.test(q))) return { kind: "none" };
     const id = queries.map(q => /issueId\s*:\s*"?([^",)\s}]+)/.exec(q)?.[1]).find(Boolean);
     return { kind: "ambiguous", reason: `a GraphQL close mutation names its issue by node id${id ? ` (${id})` : ""}, not by number, so the wrapper cannot vet which issue it closes — close it with \`issue close <number> --repo <owner/name>\` instead` };
   }
   const unreadable = fields.find(f => f.key === "state" && f.unreadable);
   const closes = fields.some(f => f.key === "state" && CLOSED.test(f.value)) || BODY_CLOSES.test(body) || !!unreadable;
-  if (!closes || !/issues/.test(endpoint)) return { kind: "none" };
+  // `repos/o/r/issues` with no number is the list (or create) endpoint: `state=closed` there filters a read, it closes nothing.
+  if (!closes || !/issues/.test(endpoint) || /\/issues\/?$/.test(endpoint)) return { kind: "none" };
   const m = /^\/?repos\/([^/{}]+)\/([^/{}]+)\/issues\/(\d+)\/?$/.exec(endpoint);
   if (!m) return { kind: "ambiguous", reason: `\`gh api ${endpoint}\` sets state=closed on an endpoint the wrapper cannot read as repos/<owner>/<name>/issues/<number>` };
   return { kind: "one", issue: m[3], repo: `${m[1]}/${m[2]}` };

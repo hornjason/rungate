@@ -8,7 +8,9 @@
  * P-055 sandbox guard: nothing below may reach a real `gh`, which would close a real issue. `sandboxRefusal` runs before
  * every spawn and the harness throws on a refusal; a row proves the refusal can fail.
  */
-import { describe, test, expect, afterEach } from "bun:test";
+import { describe, test, expect, afterEach, setDefaultTimeout } from "bun:test";
+
+setDefaultTimeout(30_000);
 import { spawnSync } from "child_process";
 import { createHmac } from "crypto";
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "fs";
@@ -36,12 +38,21 @@ export function sandboxRefusal(env: Record<string, string | undefined>, tmp: str
   return null;
 }
 
-/** `rg` is part of the Q3 line, so a sandbox without one is a failure, never a skip. */
+/**
+ * `rg` is part of the Q3 line (`rg --pre sh x s` runs `sh s`). A real binary on PATH, or the one RUNGATE_TEST_RG names, is
+ * used; CI's runner has neither, so the fallback is a stand-in that does only what the rows use: `--pre CMD PATTERN FILE...`
+ * runs `CMD FILE` for each file, `--version` prints a line, and any other call copies stdin. The wrapper under test
+ * never runs rg: it is only the shell's way of putting `gh` into argv.
+ */
 function findRg(): string {
   for (const d of (process.env.PATH ?? "").split(delimiter)) if (d && existsSync(join(d, "rg"))) return join(d, "rg");
   const named = process.env.RUNGATE_TEST_RG;
   if (named && existsSync(named)) return named;
-  throw new Error("no `rg` binary on PATH and RUNGATE_TEST_RG names none: these rows run `rg --pre`, so install ripgrep (a shell function is not a binary)");
+  const stub = join(realpathSync(mkdtempSync(join(tmpdir(), "close-wrap-rg-"))), "rg");
+  made.push(dirname(stub));
+  writeFileSync(stub, `#!/bin/bash\nif [ "$1" = "--version" ]; then echo "rg stand-in (close-wrap test)"; exit 0; fi\nif [ "$1" = "--pre" ]; then pre="$2"; shift 3; for f in "$@"; do "$pre" "$f"; done; exit 0; fi\ncat\n`);
+  chmodSync(stub, 0o755);
+  return stub;
 }
 
 const TOOLS = ["bash", "sh", "cat", "date", "env", "xargs", "tee", "cp", "nice", "run-parts", "awk", "dirname", "mkdir", "chmod", "printf", "sleep", "head", "tr", "node", "rm", "ls", "grep", "sed"];
@@ -89,7 +100,7 @@ function run(sb: Sandbox, script: string, over: Record<string, string> = {}): { 
   const env = { ...sb.env, ...over };
   const refusal = sandboxRefusal(env, sb.tmp, sb.wrapDir);
   if (refusal) throw new Error(`sandbox refused to run (P-055): ${refusal}`);
-  const r = spawnSync("bash", ["-c", script], { cwd: sb.tmp, env, encoding: "utf-8", timeout: 60_000 });
+  const r = spawnSync("bash", ["-c", script], { cwd: sb.tmp, env, encoding: "utf-8", timeout: 20_000 });
   const log = existsSync(sb.calls) ? readFileSync(sb.calls, "utf-8") : "";
   const calls = log.split("\n").filter(l => l.startsWith("CALL "));
   return { status: r.status, stdout: r.stdout ?? "", stderr: r.stderr ?? "", calls, log };
@@ -270,6 +281,18 @@ describe("the other close verbs", () => {
     plantShipPass(sb);
     expectRefused(run(sb, `printf '%s' 'mutation { ${CLOSE}Issue(input: {issueId: "I_f1"}) { clientMutationId } }' > m.gql; gh api graphql -F query=@m.gql`), "I_f1");
     expectRefused(run(sb, `gh api graphql -f query='mutation { updateIssue(input: {id: "I_u1", state: ${CLOSE.toUpperCase()}D}) { clientMutationId } }'`), "gh-wrap: refused");
+  });
+
+  test("a GraphQL close whose state rides in a variable, or whose query is unreadable (stdin, missing file), is refused", () => {
+    const sb = makeSandbox();
+    plantShipPass(sb);
+    expectRefused(run(sb, `gh api graphql -f query='mutation($id:ID!,$s:IssueState!){updateIssue(input:{id:$id,state:$s}){issue{number}}}' -F id=I_1 -F s=${CLOSE.toUpperCase()}D`), "gh-wrap: refused");
+    expectRefused(run(sb, `printf '%s' 'mutation { ${CLOSE}Issue(input:{issueId:"I_2"}) { clientMutationId } }' | gh api graphql -F query=@-`), "gh-wrap: refused");
+    expectRefused(run(sb, `gh api graphql -F query=@missing.gql`), "gh-wrap: refused");
+  });
+
+  test("a read of the issue list with state=closed is not a close: it runs", () => {
+    expect(run(makeSandbox(), `gh api repos/o/r/issues -X GET -f state=${CLOSE}d`).calls).toHaveLength(1);
   });
 
   test("a flag between `issue` and the subcommand does not hide the close (cobra accepts it there)", () => {
