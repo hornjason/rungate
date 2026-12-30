@@ -1467,7 +1467,8 @@ export const NON_CHECKOUT_RUN = "NON_CHECKOUT";
  * Which run a directory belongs to, or why that could not be read.
  *
  * **Three readings, because collapsing the third into the second is a
- * fact-collapse in the cap's denominator.** `run` is a checkout's toplevel,
+ * fact-collapse in the cap's denominator.** `run` is a checkout's toplevel
+ * (with `#lane:<lane>` appended when `FLEET_LANE` names one, #5442),
  * or `NON_CHECKOUT_RUN` for the shared bucket — both of them ANSWERS. `null`
  * is not an answer: the remote could not be read at all, and a gate that
  * spelled that the same as "no origin" would move a real checkout into the
@@ -1635,7 +1636,48 @@ export function runIdFor(
   // A checkout nobody can name is not a run. `git init` makes a toplevel in
   // one command; it does not make an origin.
   if (!namesARepository(remote.url)) return { run: bucket, repo: NON_CHECKOUT_RUN };
-  return { run: top, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
+  return { run: `${top}${laneSuffix(env)}`, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
+}
+
+/**
+ * The environment variable a fleet launcher sets to name the lane a session
+ * belongs to (a short lane name such as `helm` or `ops`) (#5442).
+ */
+export const FLEET_LANE_ENV = "FLEET_LANE";
+
+/**
+ * `#lane:<lane>` when the hook's own environment names a lane, else `""`.
+ *
+ * **Why a lane is part of a checkout's run (#5442).** One checkout is one run
+ * (the table above), but several fleet lanes file to one consumer repository
+ * from one checkout, each through `(cd <checkout> && gh issue create …)`: 87
+ * filings from 49 sessions in 7 days counted as ONE run, so a lane was
+ * refused at a cap it had not spent. A lane id is stable across handoffs,
+ * which a session id is not, so it is the unit "each session's own runaway
+ * guard" (ADR-038) can be measured over here.
+ *
+ * **Read from the hook's own environment, never from the command.**
+ * `FLEET_LANE=x gh issue create …` sets the variable for `gh`, not for the
+ * hook process, which reads the session's env, so a command cannot reset it.
+ * (FG-5442 asserts that the gate takes the lane from its `env` option and does
+ * not parse it out of the command; that the hook process does not inherit a
+ * command prefix is the shell's rule, not something this repo tests.)
+ * What stays open is what `sessionBucket` leaves open: a filer that starts a
+ * child session with its own `FLEET_LANE` takes a fresh run, which is no more
+ * than `git worktree add` already gives (the route table in `runIdFor`).
+ * **The `scripts/github-op.ts` door is a real widening inside a checkout:** it
+ * reads `process.env`, so `FLEET_LANE=<new> bun scripts/github-op.ts …` takes a
+ * fresh per-run allowance per call, where before this change a checkout run
+ * there was keyed by the checkout and not choosable. It is the same trade
+ * #4756 made for `CLAUDE_CODE_SESSION_ID` outside a checkout; only the
+ * repository budget (`budgetKeyFor`, ADR-038), which counts by TARGET whatever
+ * run wrote the row, bounds it. With the variable unset the run is the
+ * checkout alone, so no consumer is re-keyed. The token is reduced like the
+ * session's, so it carries no separator the ledger or a path would read.
+ */
+function laneSuffix(env: Record<string, string | undefined>): string {
+  const token = (env[FLEET_LANE_ENV] ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
+  return token === "" ? "" : `#lane:${token}`;
 }
 
 /**
