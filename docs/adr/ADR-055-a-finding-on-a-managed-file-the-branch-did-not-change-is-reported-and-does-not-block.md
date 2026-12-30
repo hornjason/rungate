@@ -65,4 +65,4 @@ Two rows, each under 10 files, in order (the spec entry and JG-6c ride with the 
 | CRC-N11 | CRC-N11: a finding on a managed file's line the diff did not touch is read as rungate's and demoted | lib/scaffold/ai-review-findings.ts, lib/ai-review-suppression.ts, scripts/ai-review-findings.ts, specs/CODE-REVIEW-CONVERGENCE-SPEC.md, test/ai-review-suppression.test.ts, test/ai-review-jury-gate.test.ts | — | — |
 | CRC-N11 | CRC-N11: the replay and the verdict count the demotion and say UNMEASURED for a file it cannot compare | lib/ai-review-replay.ts, test/ai-review-replay.test.ts | — | CRC-N11: a finding on a managed file's line the diff did not touch is read as rungate's and demoted |
 
-The pull request that lands this ADR closes #5253, the issue it was filed under (AGENTS.md rule 9, step 1 exemption), and does not complete CRC-B4 or the proposed CRC-N11. The code is the successor issues the table files on merge.
+The pull request that lands this ADR closes #5253, the issue it was filed under (AGENTS.md rule 9, step 1 exemption), and does not complete CRC-B4 or CRC-N11. The code is the successor issues the table files on merge.
