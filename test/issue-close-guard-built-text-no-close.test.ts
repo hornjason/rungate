@@ -98,3 +98,34 @@ describe("#5285 review: holes the first cut opened stay refused", () => {
     expect(read("printf 'gh issue close 5' > ~/d/cfg; cat ~/d/cfg; run-tool ~/d")).not.toBe("none");
   });
 });
+
+// #5394: two lines the Ops lane had refused, byte for byte from the issue. Neither runs gh or the text it builds.
+const NOTES_HEREDOC = `cat ~/.rungate/coord/helm; echo; cat >> ~/.rungate/coord/tmp/ops363-notes.md <<EOF
+- $(date -u +%H:%MZ) 2026-12-30 coord-ops-374, nuc01-rungate-156 frictions via Bridge-170: (1) global perl substitution hit an unrelated test, 3rd repeat (nuc-w611 on rungate #5386, caught by review; earlier nuc-w589, nuc-w603-shepherd); cost unmeasured; sent to the helm as a role-file card (worker template: multi-line or multi-file edits go through the Edit tool, no global perl -pi). prose; consumer: yes, any fleet whose workers edit by perl -pi; ships: plugin. (2) count 1: bun's --bail stops at the first failing test, not the first failing suite as rungate #5386's text said. prose; consumer: unknown; ships: local only.
+- $(date -u +%H:%MZ) 2026-12-30 coord-ops-374 review finding (aCC #3469 FU2, count 1, no cost): approve-on-green's settle reads a JSON null field as the string "null", passes the -z guard, and exits 0 ("Nothing to merge") instead of UNMEASURED exit 1; fails closed. code (approve-on-green.yml settle); consumer: no; ships: local only.
+EOF
+tail -c 200 ~/.rungate/coord/tmp/ops363-notes.md`;
+
+const LINE_LOG = `K=~/.claude/plugins/cache/fleetglass/fleetglass/0.0.55/src; cd /tmp && bun $K/steward/ops-desk.ts line 'Ops coord-ops-374 @@NOW@@: HOLD-DUE fleetglass#2702 lifted (lane.ts unhold; #2702 closed by PR #2703 at 04:37Z). GUARD refusals (5c, line-log citation, not filed): IssueCloseGuard refused 3 Ops-374 Bash lines that close nothing: a shell function wrapping gh api reads ("a command substitution makes the target unreadable"), an \`ls $(eval echo <path>)\` ("text built by printf or echo is run by this line"), and a ledger append by heredoc with a $(date) substitution (same text). Each was rewritten readable, with the same action. builder-fleet-488 got the command-substitution text too. This is the rungate #5384 family (PR #5391 merged 04:07Z, not yet in the laptop install?): read again after the next rungate pin, before any new filing.' 2>&1 | tail -1`;
+
+describe("#5394: a single-quoted argument's text and a heredoc appended to a file are data", () => {
+  test.each([
+    ["refused line 1: an unquoted heredoc with $(date) appended to a notes file", NOTES_HEREDOC],
+    ["refused line 2: a single-quoted script argument that quotes an eval of echo", LINE_LOG],
+    ["the same heredoc with the time typed in place of the $(date)", NOTES_HEREDOC.replaceAll("$(date -u +%H:%MZ)", "04:21Z")],
+    ["a single-quoted script argument with a plain note", "bun /tmp/x.ts line 'Ops: #2702 closed by PR #2703; a plain note'"],
+    ["a single-quoted script argument quoting an eval of echo", "bun /tmp/x.ts line 'Ops: #2702 closed by PR #2703; an ls $(eval echo <path>) was refused'"],
+  ])("%s", (_label, line) => {
+    expect(read(line)).toBe("none");
+  });
+
+  test.each([
+    ["an eval of echo-built text, then its use", "O=$(eval echo ~/x.md); ls -la $O"],
+    ["a heredoc appended to a file that the same line runs with a shell", "cat >> r.sh <<EOF\ngh issue close $(date +%d)\nEOF\nbash r.sh"],
+    ["a heredoc appended to a file that the same line sources, spelling a close", "cat >> r.sh <<EOF\ngh issue close $(date +%d)\nEOF\n. r.sh"],
+    ["a single-quoted argument given to a shell as its script, naming gh and a close", "bash -c 'gh issue close $(cat n)'"],
+    ["a single-quoted argument given to eval", "eval 'gh issue close $(cat n)'"],
+  ])("%s stays refused", (_label, line) => {
+    expect(read(line)).not.toBe("none");
+  });
+});
