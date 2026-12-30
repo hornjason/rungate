@@ -810,8 +810,8 @@ const nodeFor = (n: FakeNode) => {
     timelineItems: { nodes: [{ closer: n.closer ?? null }] },
     [CROSS_REFERENCE_FIELD]: {
       pageInfo: n.refsCut === true
-        ? { hasPreviousPage: true, startCursor: null }
-        : { hasPreviousPage: from > 0, startCursor: String(from) },
+        ? { hasNextPage: true, endCursor: null }
+        : { hasNextPage: from > 0, endCursor: String(from) },
       nodes: refs.slice(from).map(refNode),
     },
   };
@@ -833,7 +833,7 @@ function pageFor(n: FakeNode, v: { labelsAfter?: string; refsBefore?: string }) 
   const from = Math.max(0, end - REF_WINDOW);
   return {
     [CROSS_REFERENCE_FIELD]: {
-      pageInfo: { hasPreviousPage: from > 0, startCursor: String(from) },
+      pageInfo: { hasNextPage: from > 0, endCursor: String(from) },
       nodes: refs.slice(from, end).map(refNode),
     },
   };
@@ -1004,6 +1004,7 @@ describe("#5426: --issue N audits one closed issue and acts on it", () => {
     );
     const src = readFileSync(SCRIPT, "utf-8")
       .replace(/from "\.\.\/lib\/issue-closure-audit"/, `from ${JSON.stringify(join(dir, "lib.ts"))}`)
+      .replace(/from "\.\.\/lib\/graphql-cursor"/, `from ${JSON.stringify(join(ROOT, "lib", "graphql-cursor"))}`)
       .replace(/from "\.\.\/lib\/github"/, `from ${JSON.stringify(join(ROOT, "lib", "github"))}`);
     expect(src, "a relative import survived").not.toMatch(/from "\.\.?\//);
     writeFileSync(join(dir, "audit.ts"), src);

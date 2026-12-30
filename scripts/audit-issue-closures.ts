@@ -49,6 +49,7 @@ import {
   type MergedCloser,
   type OpenCloserReading,
 } from "../lib/issue-closure-audit";
+import { nextCursor } from "../lib/graphql-cursor";
 import { addLabels, createGitHubClient, parseOwnerRepo, updateIssue } from "../lib/github";
 
 /** The one exit code every refusal travels through. */
@@ -95,7 +96,7 @@ query($owner: String!, $name: String!, $number: Int!, $refsBefore: String!) {
   repository(owner: $owner, name: $name) {
     issue(number: $number) {
       ${CROSS_REFERENCE_FIELD}: timelineItems(last: ${REF_WINDOW}, before: $refsBefore, itemTypes: [CROSS_REFERENCED_EVENT]) {
-        pageInfo { hasPreviousPage startCursor }
+        pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
         nodes {
           ... on CrossReferencedEvent {
             source { ... on PullRequest { number merged repository { nameWithOwner } } }
@@ -119,28 +120,34 @@ async function completeWindows(
   node: any,
 ): Promise<void> {
   const number = node.number;
-  const unmeasured = (what: string): never => {
-    throw new Error(`#${number} ${what} UNMEASURED: its list was cut short and could not be paged to the end`);
+  const unmeasured = (what: string, why: string): never => {
+    throw new Error(`#${number} ${what} UNMEASURED: its list was cut short and could not be paged to the end (${why})`);
   };
-  let labels = node.labels;
-  for (let page = 0; labels?.pageInfo?.hasNextPage === true; page++) {
-    const after = labels.pageInfo.endCursor;
-    if (typeof after !== "string" || page >= MAX_PAGES) unmeasured("labels");
-    const next = (await client.graphql(LABELS_PAGE, { owner, name, number, labelsAfter: after }))
+  // One decider for "is there another page" (lib/graphql-cursor.ts, SC-2721):
+  // a page that cannot say is UNMEASURED, never the last one.
+  for (let page = 0; ; page++) {
+    const more = nextCursor(node.labels?.pageInfo);
+    if (more.kind === "done") break;
+    if (more.kind === "unreadable") unmeasured("labels", more.why);
+    if (page >= MAX_PAGES) unmeasured("labels", `more than ${MAX_PAGES} pages`);
+    const next = (await client.graphql(LABELS_PAGE, { owner, name, number, labelsAfter: more.cursor }))
       ?.repository?.issue?.labels;
     if (!next || !Array.isArray(next.nodes)) throw new Error(`#${number} labels page returned no list`);
     node.labels = { pageInfo: next.pageInfo, nodes: [...node.labels.nodes, ...next.nodes] };
-    labels = node.labels;
   }
-  let refs = node[CROSS_REFERENCE_FIELD];
-  for (let page = 0; refs?.pageInfo?.hasPreviousPage === true; page++) {
-    const before = refs.pageInfo.startCursor;
-    if (typeof before !== "string" || page >= MAX_PAGES) unmeasured("cross-references");
-    const next = (await client.graphql(REFS_PAGE, { owner, name, number, refsBefore: before }))
+  // The cross-reference window is read backwards from the newest, and its
+  // `pageInfo` is aliased in the query (hasNextPage: hasPreviousPage,
+  // endCursor: startCursor) so the same decider reads it: its "next" page is
+  // the older one.
+  for (let page = 0; ; page++) {
+    const more = nextCursor(node[CROSS_REFERENCE_FIELD]?.pageInfo);
+    if (more.kind === "done") break;
+    if (more.kind === "unreadable") unmeasured("cross-references", more.why);
+    if (page >= MAX_PAGES) unmeasured("cross-references", `more than ${MAX_PAGES} pages`);
+    const next = (await client.graphql(REFS_PAGE, { owner, name, number, refsBefore: more.cursor }))
       ?.repository?.issue?.[CROSS_REFERENCE_FIELD];
     if (!next || !Array.isArray(next.nodes)) throw new Error(`#${number} cross-reference page returned no list`);
     node[CROSS_REFERENCE_FIELD] = { pageInfo: next.pageInfo, nodes: [...next.nodes, ...node[CROSS_REFERENCE_FIELD].nodes] };
-    refs = node[CROSS_REFERENCE_FIELD];
   }
 }
 
@@ -171,7 +178,7 @@ const ISSUE_FIELDS = `
         closedAt
         labels(first: ${FIRST_LABELS}) { pageInfo { hasNextPage endCursor } nodes { name } }
         ${CROSS_REFERENCE_FIELD}: timelineItems(last: ${REF_WINDOW}, itemTypes: [CROSS_REFERENCED_EVENT]) {
-          pageInfo { hasPreviousPage startCursor }
+          pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
           nodes {
             ... on CrossReferencedEvent {
               source { ... on PullRequest { number merged repository { nameWithOwner } } }
