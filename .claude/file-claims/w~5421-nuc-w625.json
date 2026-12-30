@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5421-nuc-w625",
+      "paths": [
+        "lib/conformity.ts",
+        "test/typescript-project.test.ts"
+      ],
+      "issue": 5421
+    }
+  ]
+}
