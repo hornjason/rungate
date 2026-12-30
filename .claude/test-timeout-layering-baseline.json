@@ -156,8 +156,6 @@
     "test/setup-repo-settings.test.ts|helper flagsInChild|timeout: 60_000",
     "test/setup-repo-settings.test.ts|test \"the CLI exits 1 and prints the UNMEASURED line when a flag's setting cannot be applied\"|timeout: 60_000",
     "test/spec-discovery.test.ts|file level|timeout: 60_000",
-    "test/spec-evidence.test.ts|test \"SC-2578: the shipped command audits the tree it is pointed at, not the installed package\"|timeout: 60_000",
-    "test/spec-evidence.test.ts|test \"SC-2579: an absent specs directory is UNMEASURED, not clean\"|timeout: 60_000",
     "test/spec-template.test.ts|helper generate|timeout: 30_000",
     "test/stage-ladder.test.ts|test \"#4061: a verify command's nested `bun test` gets a load-tolerant --timeout, once, and only where it is a command\"|NESTED_TEST_TIMEOUT_MS",
     "test/suite-failure-names.test.ts|file level|timeout: 120_000",

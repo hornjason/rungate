@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5383-nuc-w610",
+      "paths": [
+        "scripts/audit-spec-evidence.ts",
+        "test/spec-evidence.test.ts"
+      ],
+      "issue": 5383
+    }
+  ]
+}
