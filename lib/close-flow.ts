@@ -406,7 +406,7 @@ function walk(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: State, dep
     }
     case "Command":
       handleCommand(node, scope, ctx, piped, st, depth);
-      forEachChild(node as never, ((c: Node) => { if (c.type !== "Redirect") walk(c, scope, { cond: true, deep: true }, false, st, depth); }) as never);
+      forEachChild(node as never, ((c: Node) => { walk(c, scope, { cond: true, deep: true }, false, st, depth); }) as never);
       return;
     case "Function": {
       if (/\bgh\b|\bclose\b|github-op|issue-(?:update|close)/.test(String(node.text ?? scope.src))) refuse("a function body spells part of a close");
