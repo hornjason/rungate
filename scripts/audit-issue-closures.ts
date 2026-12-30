@@ -49,6 +49,7 @@ import {
   type MergedCloser,
   type OpenCloserReading,
 } from "../lib/issue-closure-audit";
+import { nextCursor } from "../lib/graphql-cursor";
 import { addLabels, createGitHubClient, parseOwnerRepo, updateIssue } from "../lib/github";
 
 /** The one exit code every refusal travels through. */
@@ -73,6 +74,82 @@ function auditClient(): ReturnType<typeof createGitHubClient> {
   const why = sandboxRefusal(process.env, flag("apply"));
   if (why !== null) refuse(why);
   return createGitHubClient();
+}
+
+/** The two windows `ISSUE_FIELDS` opens on every issue; a longer list is paged (#5433). */
+const FIRST_LABELS = 30;
+const REF_WINDOW = 100;
+/** Pages followed per window before the issue reads UNMEASURED: a bound, never a silent stop. */
+const MAX_PAGES = 50;
+
+const LABELS_PAGE = `
+query($owner: String!, $name: String!, $number: Int!, $labelsAfter: String!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      labels(first: 100, after: $labelsAfter) { pageInfo { hasNextPage endCursor } nodes { name } }
+    }
+  }
+}`;
+
+const REFS_PAGE = `
+query($owner: String!, $name: String!, $number: Int!, $refsBefore: String!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {
+      ${CROSS_REFERENCE_FIELD}: timelineItems(last: ${REF_WINDOW}, before: $refsBefore, itemTypes: [CROSS_REFERENCED_EVENT]) {
+        pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
+        nodes {
+          ... on CrossReferencedEvent {
+            source { ... on PullRequest { number merged repository { nameWithOwner } } }
+          }
+        }
+      }
+    }
+  }
+}`;
+
+/**
+ * Page a cut-short label list and cross-reference window to the end, in place,
+ * so the decision never reads a window as the whole list (#5433). A window that
+ * says it is cut but cannot be followed (no cursor, or past `MAX_PAGES`) throws
+ * UNMEASURED; so does a failed read. The caller refuses through `REFUSE_EXIT`.
+ */
+async function completeWindows(
+  client: ReturnType<typeof createGitHubClient>,
+  owner: string,
+  name: string,
+  node: any,
+): Promise<void> {
+  const number = node.number;
+  // A declaration, not a const arrow: only a declared `never` narrows the caller.
+  function unmeasured(what: string, why: string): never {
+    throw new Error(`#${number} ${what} UNMEASURED: its list was cut short and could not be paged to the end (${why})`);
+  }
+  // One decider for "is there another page" (lib/graphql-cursor.ts, SC-2721):
+  // a page that cannot say is UNMEASURED, never the last one.
+  for (let page = 0; ; page++) {
+    const more = nextCursor(node.labels?.pageInfo);
+    if (more.kind === "done") break;
+    if (more.kind === "unreadable") unmeasured("labels", more.why);
+    if (page >= MAX_PAGES) unmeasured("labels", `more than ${MAX_PAGES} pages`);
+    const next = (await client.graphql(LABELS_PAGE, { owner, name, number, labelsAfter: more.cursor }))
+      ?.repository?.issue?.labels;
+    if (!next || !Array.isArray(next.nodes)) throw new Error(`#${number} labels page returned no list`);
+    node.labels = { pageInfo: next.pageInfo, nodes: [...node.labels.nodes, ...next.nodes] };
+  }
+  // The cross-reference window is read backwards from the newest, and its
+  // `pageInfo` is aliased in the query (hasNextPage: hasPreviousPage,
+  // endCursor: startCursor) so the same decider reads it: its "next" page is
+  // the older one.
+  for (let page = 0; ; page++) {
+    const more = nextCursor(node[CROSS_REFERENCE_FIELD]?.pageInfo);
+    if (more.kind === "done") break;
+    if (more.kind === "unreadable") unmeasured("cross-references", more.why);
+    if (page >= MAX_PAGES) unmeasured("cross-references", `more than ${MAX_PAGES} pages`);
+    const next = (await client.graphql(REFS_PAGE, { owner, name, number, refsBefore: more.cursor }))
+      ?.repository?.issue?.[CROSS_REFERENCE_FIELD];
+    if (!next || !Array.isArray(next.nodes)) throw new Error(`#${number} cross-reference page returned no list`);
+    node[CROSS_REFERENCE_FIELD] = { pageInfo: next.pageInfo, nodes: [...next.nodes, ...node[CROSS_REFERENCE_FIELD].nodes] };
+  }
 }
 
 /**
@@ -100,12 +177,12 @@ const ISSUE_FIELDS = `
         state
         stateReason
         closedAt
-        labels(first: 30) { nodes { name } }
-        ${CROSS_REFERENCE_FIELD}: timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
-          pageInfo { hasPreviousPage }
+        labels(first: ${FIRST_LABELS}) { pageInfo { hasNextPage endCursor } nodes { name } }
+        ${CROSS_REFERENCE_FIELD}: timelineItems(last: ${REF_WINDOW}, itemTypes: [CROSS_REFERENCED_EVENT]) {
+          pageInfo { hasNextPage: hasPreviousPage endCursor: startCursor }
           nodes {
             ... on CrossReferencedEvent {
-              source { ... on PullRequest { number merged } }
+              source { ... on PullRequest { number merged repository { nameWithOwner } } }
             }
           }
         }
@@ -174,14 +251,13 @@ async function main(): Promise<void> {
   if (!fixture && !repo) refuse("--repo owner/name is required (or --fixture for an offline run)");
   // #5426: one issue, for the `issues: closed` trigger.
   const issueArg = arg("issue");
-  let refsCut = false;
   const only = issueArg === null ? null : Number(issueArg);
   if (only !== null && (!Number.isInteger(only) || only < 1)) refuse("--issue must be a positive integer");
 
   let issues: ClosedIssue[];
   if (fixture) {
     try {
-      issues = JSON.parse(readFileSync(fixture, "utf-8")).map(toClosedIssue);
+      issues = JSON.parse(readFileSync(fixture, "utf-8")).map((n: unknown) => toClosedIssue(n, repo ?? undefined));
     } catch (e) {
       refuse(`could not read the fixture: ${(e as Error).message}`);
     }
@@ -192,8 +268,13 @@ async function main(): Promise<void> {
     let node: any;
     try {
       const { owner, repo: name } = parseOwnerRepo(repo!);
-      const data = await auditClient().graphql(ISSUE_QUERY, { owner, name, number: only });
+      const client = auditClient();
+      const data = await client.graphql(ISSUE_QUERY, { owner, name, number: only });
       node = data?.repository?.issue;
+      // A cut-short window can hide the PR that shipped it or the label that
+      // exempts it: page it to the end, or refuse UNMEASURED (#5433). A closed
+      // issue only: an open one is not read.
+      if (node?.state === "CLOSED") await completeWindows(client, owner, name, node);
     } catch (e) {
       refuse(`could not read issue #${only}: ${(e as Error).message}`);
     }
@@ -202,10 +283,7 @@ async function main(): Promise<void> {
       console.log(`#${only} is not closed (${node.state}); nothing to audit`);
       return;
     }
-    // A cut-short cross-reference window can hide the PR that shipped it, so
-    // the reading is not strong enough to reopen on: label only (#5426 review).
-    refsCut = node?.[CROSS_REFERENCE_FIELD]?.pageInfo?.hasPreviousPage === true;
-    issues = [toClosedIssue(node)];
+    issues = [toClosedIssue(node, repo!)];
   } else {
     const limit = Number(arg("limit") ?? 100);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
@@ -217,7 +295,9 @@ async function main(): Promise<void> {
       const { owner, repo: name } = parseOwnerRepo(repo!);
       const client = auditClient();
       const data = await client.graphql(QUERY, { owner, name, limit });
-      issues = (data?.repository?.issues?.nodes ?? []).map(toClosedIssue);
+      const nodes: any[] = data?.repository?.issues?.nodes ?? [];
+      for (const node of nodes) await completeWindows(client, owner, name, node);
+      issues = nodes.map(n => toClosedIssue(n, repo!));
     } catch (e) {
       refuse(`could not read closed issues: ${(e as Error).message}`);
     }
@@ -289,7 +369,7 @@ async function main(): Promise<void> {
       } catch (e) {
         refuse(`could not label #${n} ${label}: ${(e as Error).message}`);
       }
-      if (shouldReopen(finding, reopenEnabled && !refsCut)) {
+      if (shouldReopen(finding, reopenEnabled)) {
         try {
           await updateIssue(client, repo!, n, { state: "open" });
         } catch (e) {

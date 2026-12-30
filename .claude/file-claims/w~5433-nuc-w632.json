@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5433-nuc-w632",
+      "paths": [
+        "scripts/audit-issue-closures.ts",
+        "lib/issue-closure-audit.ts",
+        "test/audit-issue-closures.test.ts"
+      ],
+      "issue": 5433
+    }
+  ]
+}

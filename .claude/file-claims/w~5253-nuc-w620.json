@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5253-nuc-w620",
+      "paths": [
+        "docs/adr/ADR-055-a-finding-on-a-managed-file-the-branch-did-not-change-is-reported-and-does-not-block.md",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 5253
+    }
+  ]
+}
