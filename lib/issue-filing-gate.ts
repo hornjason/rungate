@@ -1657,11 +1657,18 @@ export const FLEET_LANE_ENV = "FLEET_LANE";
  *
  * **Read from the hook's own environment, never from the command.**
  * `FLEET_LANE=x gh issue create …` sets the variable for `gh`, not for the
- * hook process, which reads the session's env, so a command cannot reset it
- * (asserted by FG-5442). What stays open is what `sessionBucket` leaves open:
- * a filer that starts a child session with its own `FLEET_LANE`, or runs
- * `scripts/github-op.ts` with it set, takes a fresh run. That is no more than
- * `git worktree add` already gives (the route table in `runIdFor`), and the
+ * hook process, which reads the session's env, so a command cannot reset it.
+ * (FG-5442 asserts that the gate takes the lane from its `env` option and does
+ * not parse it out of the command; that the hook process does not inherit a
+ * command prefix is the shell's rule, not something this repo tests.)
+ * What stays open is what `sessionBucket` leaves open: a filer that starts a
+ * child session with its own `FLEET_LANE` takes a fresh run, which is no more
+ * than `git worktree add` already gives (the route table in `runIdFor`).
+ * **The `scripts/github-op.ts` door is a real widening inside a checkout:** it
+ * reads `process.env`, so `FLEET_LANE=<new> bun scripts/github-op.ts …` takes a
+ * fresh per-run allowance per call, where before this change a checkout run
+ * there was keyed by the checkout and not choosable. It is the same trade
+ * #4756 made for `CLAUDE_CODE_SESSION_ID` outside a checkout; only the
  * repository budget (`budgetKeyFor`, ADR-038), which counts by TARGET whatever
  * run wrote the row, bounds it. With the variable unset the run is the
  * checkout alone, so no consumer is re-keyed. The token is reduced like the
