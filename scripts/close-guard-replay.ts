@@ -283,7 +283,7 @@ function windowOf(sessions: Call[][]): { lo: number; hi: number } | null {
 const CLOSED_QUERY = `query($owner: String!, $name: String!, $cursor: String) { repository(owner: $owner, name: $name) {
   issues(states: CLOSED, first: 100, after: $cursor, orderBy: {field: UPDATED_AT, direction: DESC}) {
     pageInfo { hasNextPage endCursor }
-    nodes { number closedAt stateReason timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { closer { __typename } } } } } } } }`;
+    nodes { number closedAt updatedAt stateReason timelineItems(last: 1, itemTypes: [CLOSED_EVENT]) { nodes { ... on ClosedEvent { closer { __typename } } } } } } } }`;
 
 /** Close events of `repo` inside `win`, newest first, until a page is wholly older than the window. Throws when gh fails. */
 export function fetchClosedEvents(repo: string, win: { lo: number; hi: number } | null, gh: (args: string[]) => { code: number; out: string; err: string } = a => {
@@ -303,11 +303,13 @@ export function fetchClosedEvents(repo: string, win: { lo: number; hi: number } 
     for (const n of issues.nodes) {
       out.push({ issue: n.number, closed_at: n.closedAt, shipped: n.timelineItems?.nodes?.[0]?.closer != null, state_reason: n.stateReason ? String(n.stateReason).toLowerCase() : undefined });
     }
-    const oldest = Math.min(...issues.nodes.map((n: any) => Date.parse(n.closedAt)).filter(Number.isFinite));
+    // Ordered by UPDATED_AT, and closedAt <= updatedAt: once a page's least-recently-updated issue predates the window, no later page holds a close inside it.
+    let oldest = Infinity;
+    for (const n of issues.nodes) { const t = Date.parse(n.updatedAt); if (Number.isFinite(t) && t < oldest) oldest = t; }
     const next = nextCursor(issues.pageInfo);
     // An unreadable pageInfo is a failed read, never "no more pages".
     if (next.kind === "unreadable") throw new Error(`gh api graphql: ${next.why}`);
-    if (next.kind === "done" || (win && oldest < win.lo - 7 * 86_400_000)) break;
+    if (next.kind === "done" || (win && oldest < win.lo)) break;
     cursor = next.cursor;
   }
   return out;

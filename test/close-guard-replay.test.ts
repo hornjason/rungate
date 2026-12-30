@@ -356,6 +356,20 @@ describe("fetchClosedEvents reads the ship record as ClosedEvent.closer, through
     const ev = toCloseEvents(raw);
     expect(ev.map(e => [e.issue, e.shipped, e.notPlanned])).toEqual([[1, true, false], [2, false, false], [3, false, true]]);
   });
+  test("an old issue updated recently does not end the walk, and a page last updated before the window does", () => {
+    const win = { lo: Date.parse("2026-12-25T00:00:00Z"), hi: Date.parse("2026-12-31T00:00:00Z") };
+    const withUpdated = (n: any, updatedAt: string) => ({ ...n, updatedAt });
+    const pages = [
+      page([withUpdated(node(1, "2026-11-01T00:00:00Z", null), "2026-12-30T00:00:00Z"), withUpdated(node(2, "2026-12-29T00:00:00Z", null), "2026-12-29T00:00:00Z")], "c1"),
+      page([withUpdated(node(3, "2026-12-26T00:00:00Z", null), "2026-12-26T00:00:00Z")], "c2"),
+      page([withUpdated(node(4, "2026-12-01T00:00:00Z", null), "2026-12-02T00:00:00Z")], "c3"),
+      page([withUpdated(node(5, "2026-12-01T00:00:00Z", null), "2026-12-01T00:00:00Z")], null),
+    ];
+    let calls = 0;
+    const raw = fetchClosedEvents("o/r", win, () => pages[calls++]);
+    expect(raw.map(e => e.issue)).toEqual([1, 2, 3, 4]);
+    expect(calls).toBe(3);
+  });
   test("a page whose pageInfo cannot be read throws rather than ending the walk", () => {
     expect(() => fetchClosedEvents("o/r", null, () => ({ code: 0, err: "", out: JSON.stringify({ data: { repository: { issues: { nodes: [] } } } }) }))).toThrow(/pageInfo/);
   });
