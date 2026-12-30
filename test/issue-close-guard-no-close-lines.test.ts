@@ -109,6 +109,15 @@ describe("#5441: fix 3, a pure trim is no operator brace; every other brace form
     expect(read(line)).toBe("ambiguous");
   });
 
+  test.each([
+    ["`%%`", `k=\${l%%x}; gh issue close 5 --repo a/b`],
+    ["`#`", `k=\${l#x}; gh issue close 5 --repo a/b`],
+    ["`##`", `k=\${l##*/}; gh issue close 5 --repo a/b`],
+    ["`%`", `k=\${l%x}; gh issue close 5 --repo a/b`],
+  ])("a pure trim %s beside a literal close is vetted as that close, not refused for its brace", (_label, line) => {
+    expect(parse(line)).toEqual({ kind: "one", issue: "5", repo: "a/b" } as ReturnType<typeof parse>);
+  });
+
   // The check that still catches a trim at command position is the reading of an expansion in a command word, not the brace refusal.
   test("a trim at command position is refused by the command-word reading", () => {
     expect(reason(`\${p%%:*} issue close 7 --repo o/n`)).toContain("an expansion in a command word");
