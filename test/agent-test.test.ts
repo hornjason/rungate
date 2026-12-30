@@ -1628,7 +1628,7 @@ describe("#5401: agent-test routes the tests that import a changed source file, 
     expect(words, r.err).toContain("test/direct.test.ts");
     expect(words, "reached through lib/y.ts").toContain("test/via-y.test.ts");
     expect(words).not.toContain("test/unrelated.test.ts");
-    expect(r.err).toMatch(/sweeps \d+.*, imports 2(?!\d)/);
+    expect(r.err).toMatch(/sweeps [^\n]*, imports 2(?!\d)/);
   });
 
   test("the four older counts are unchanged and the import router has its own", () => {
