@@ -3072,7 +3072,16 @@ export function runTsconfigValidation(root: string) {
     test("TSC-2: strict mode enabled", () => {
       const tscPath = join(root, "tsconfig.json");
       if (!existsSync(tscPath)) return;
-      const tsconfig = JSON.parse(readFileSync(tscPath, "utf-8"));
+      // TypeScript reads tsconfig.json as JSONC: `bun init` and `tsc --init`
+      // both write comments into it, so `JSON.parse` would fail a file tsc
+      // accepts. `Bun.JSONC` is the reader lib/feature-files.ts already uses.
+      let tsconfig: { compilerOptions?: { strict?: unknown } };
+      try {
+        tsconfig = Bun.JSONC.parse(readFileSync(tscPath, "utf-8")) as typeof tsconfig;
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        expect.unreachable(`tsconfig.json is not valid JSONC: ${reason}`);
+      }
       if (!tsconfig.compilerOptions?.strict) {
         console.warn("WARN: tsconfig.json strict mode not enabled");
       }

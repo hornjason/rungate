@@ -522,6 +522,6 @@ describe("SC-74: TSC-2 reads tsconfig.json as JSONC, as TypeScript does", () => 
     const r = runTsc2(root);
     expect(r.ran).toBeGreaterThan(0);
     expect(r.failures, r.out).toBe(1);
-    expect(r.out).toContain("tsconfig.json");
+    expect(r.out).toContain("tsconfig.json is not valid JSONC");
   });
 });
