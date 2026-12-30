@@ -12,6 +12,7 @@
  */
 import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve } from "path";
+import { nextCursor } from "../lib/graphql-cursor";
 
 type Read = (cmd: string) => { kind: string; reason?: string; issue?: string };
 
@@ -303,8 +304,11 @@ export function fetchClosedEvents(repo: string, win: { lo: number; hi: number } 
       out.push({ issue: n.number, closed_at: n.closedAt, shipped: n.timelineItems?.nodes?.[0]?.closer != null, state_reason: n.stateReason ? String(n.stateReason).toLowerCase() : undefined });
     }
     const oldest = Math.min(...issues.nodes.map((n: any) => Date.parse(n.closedAt)).filter(Number.isFinite));
-    if (!issues.pageInfo.hasNextPage || (win && oldest < win.lo - 7 * 86_400_000)) break;
-    cursor = issues.pageInfo.endCursor;
+    const next = nextCursor(issues.pageInfo);
+    // An unreadable pageInfo is a failed read, never "no more pages".
+    if (next.kind === "unreadable") throw new Error(`gh api graphql: ${next.why}`);
+    if (next.kind === "done" || (win && oldest < win.lo - 7 * 86_400_000)) break;
+    cursor = next.cursor;
   }
   return out;
 }

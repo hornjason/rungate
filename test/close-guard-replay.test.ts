@@ -228,7 +228,11 @@ describe("mutant: labelling by the previous call turns the label rows red", () =
     const src = readFileSync(SCRIPT, "utf8");
     expect(src.split("calls[i + 1]").length - 1).toBe(1);
     const dir = scratch();
-    const copy = join(dir, "mutant-replay.ts");
+    // The script imports ../lib/graphql-cursor: the copy gets the same neighbour, so it loads and only the mutation differs.
+    mkdirSync(join(dir, "scripts"));
+    mkdirSync(join(dir, "lib"));
+    writeFileSync(join(dir, "lib/graphql-cursor.ts"), readFileSync(join(ROOT, "lib/graphql-cursor.ts"), "utf8"));
+    const copy = join(dir, "scripts/mutant-replay.ts");
     writeFileSync(copy, src.replace("calls[i + 1]", "calls[i - 1]"));
     const probe = async (path: string) => {
       const m = await import(path);
@@ -351,6 +355,9 @@ describe("fetchClosedEvents reads the ship record as ClosedEvent.closer, through
     expect(seen[1]).toContain("cursor=c1");
     const ev = toCloseEvents(raw);
     expect(ev.map(e => [e.issue, e.shipped, e.notPlanned])).toEqual([[1, true, false], [2, false, false], [3, false, true]]);
+  });
+  test("a page whose pageInfo cannot be read throws rather than ending the walk", () => {
+    expect(() => fetchClosedEvents("o/r", null, () => ({ code: 0, err: "", out: JSON.stringify({ data: { repository: { issues: { nodes: [] } } } }) }))).toThrow(/pageInfo/);
   });
   test("a gh failure throws rather than reading as no closes", () => {
     expect(() => fetchClosedEvents("o/r", null, () => ({ code: 1, out: "", err: "boom" }))).toThrow(/gh api graphql failed/);
