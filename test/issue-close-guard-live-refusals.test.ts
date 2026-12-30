@@ -211,7 +211,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(144);
+    expect(LIST_B.length).toBe(147);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
