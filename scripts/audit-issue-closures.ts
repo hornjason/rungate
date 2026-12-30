@@ -5,6 +5,7 @@
  *   bun scripts/audit-issue-closures.ts --repo owner/name [--limit 100]
  *   bun scripts/audit-issue-closures.ts --repo owner/name --apply
  *   bun scripts/audit-issue-closures.ts --repo owner/name --apply --reopen
+ *   bun scripts/audit-issue-closures.ts --repo owner/name --issue N --apply --reopen   # one issue (issues: closed)
  *   bun scripts/audit-issue-closures.ts --fixture <file.json>   # offline
  *
  * The hook predicts, from a command string, whether a close will happen.
@@ -93,13 +94,10 @@ function auditClient(): ReturnType<typeof createGitHubClient> {
  * different fields is #530's shape: no error anywhere, because an absent key
  * and an empty list are the same reading.
  */
-const QUERY = `
-query($owner: String!, $name: String!, $limit: Int!) {
-  repository(owner: $owner, name: $name) {
-    issues(states: CLOSED, first: $limit, orderBy: {field: UPDATED_AT, direction: DESC}) {
-      nodes {
+const ISSUE_FIELDS = `
         number
         title
+        state
         stateReason
         closedAt
         labels(first: 30) { nodes { name } }
@@ -120,8 +118,27 @@ query($owner: String!, $name: String!, $limit: Int!) {
               }
             }
           }
-        }
+        }`;
+
+const QUERY = `
+query($owner: String!, $name: String!, $limit: Int!) {
+  repository(owner: $owner, name: $name) {
+    issues(states: CLOSED, first: $limit, orderBy: {field: UPDATED_AT, direction: DESC}) {
+      nodes {${ISSUE_FIELDS}
       }
+    }
+  }
+}`;
+
+/**
+ * #5426: the same reading for ONE issue, for the `issues: closed` trigger. The
+ * fields are the list query's own (`ISSUE_FIELDS`), plus `state`: a reopened
+ * issue must read as not closed, not as a close with no record.
+ */
+const ISSUE_QUERY = `
+query($owner: String!, $name: String!, $number: Int!) {
+  repository(owner: $owner, name: $name) {
+    issue(number: $number) {${ISSUE_FIELDS}
     }
   }
 }`;
@@ -154,6 +171,10 @@ async function main(): Promise<void> {
   const fixture = arg("fixture");
   const repo = arg("repo");
   if (!fixture && !repo) refuse("--repo owner/name is required (or --fixture for an offline run)");
+  // #5426: one issue, for the `issues: closed` trigger.
+  const issueArg = arg("issue");
+  const only = issueArg === null ? null : Number(issueArg);
+  if (only !== null && (!Number.isInteger(only) || only < 1)) refuse("--issue must be a positive integer");
 
   let issues: ClosedIssue[];
   if (fixture) {
@@ -162,6 +183,24 @@ async function main(): Promise<void> {
     } catch (e) {
       refuse(`could not read the fixture: ${(e as Error).message}`);
     }
+    if (only !== null) issues = issues.filter(i => i.number === only);
+  } else if (only !== null) {
+    // A failure to READ is not a clean reading (see below), and neither is an
+    // issue the API does not return.
+    let node: any;
+    try {
+      const { owner, repo: name } = parseOwnerRepo(repo!);
+      const data = await auditClient().graphql(ISSUE_QUERY, { owner, name, number: only });
+      node = data?.repository?.issue;
+    } catch (e) {
+      refuse(`could not read issue #${only}: ${(e as Error).message}`);
+    }
+    if (!node) refuse(`issue #${only} was not returned by the API`);
+    if (node.state !== "CLOSED") {
+      console.log(`#${only} is not closed (${node.state}); nothing to audit`);
+      return;
+    }
+    issues = [toClosedIssue(node)];
   } else {
     const limit = Number(arg("limit") ?? 100);
     if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
@@ -199,7 +238,7 @@ async function main(): Promise<void> {
     } catch (e) {
       refuse(`could not read the pulls fixture: ${(e as Error).message}`);
     }
-  } else if (!fixture) {
+  } else if (!fixture && only === null) {
     try {
       const { owner, repo: name } = parseOwnerRepo(repo!);
       const data = await auditClient().graphql(PULLS_QUERY, { owner, name, limit: Number(arg("limit") ?? 100) });
@@ -238,14 +277,28 @@ async function main(): Promise<void> {
       // The label is looked up from the kind the decision already made. It is
       // never re-derived from `mergedReferences` here — see `classifyClosure`.
       const label = LABEL_FOR_KIND[finding.kind];
-      await addLabels(client, repo!, n, [label]);
+      // A write that fails is a red job through the one exit, never a
+      // swallowed error: a close nothing acted on is the defect (#5426).
+      try {
+        await addLabels(client, repo!, n, [label]);
+      } catch (e) {
+        refuse(`could not label #${n} ${label}: ${(e as Error).message}`);
+      }
       if (shouldReopen(finding, reopenEnabled)) {
-        await updateIssue(client, repo!, n, { state: "open" });
+        try {
+          await updateIssue(client, repo!, n, { state: "open" });
+        } catch (e) {
+          refuse(`could not reopen #${n}: ${(e as Error).message}`);
+        }
         console.log(`#${n}: labelled ${label} and REOPENED (carries a ship-priority label)`);
       } else {
         console.log(`#${n}: labelled ${label}`);
       }
     }
+    // #5426: a one-issue run that labelled (and, where protected, reopened)
+    // its finding has done what the audit is for; a red job on every hand
+    // close would be a rule nobody reads. The daily sweep stays red.
+    if (only !== null && closerFindings === 0) return;
   } else {
     console.log(
       `\n(read-only: re-run with --apply to label them ${FINDING_LABEL} / ` +

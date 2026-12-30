@@ -744,3 +744,182 @@ describe("#5426 P-055: a sandbox run never calls a real API host", () => {
     expect(src).toContain("sandboxRefusal(process.env)");
   });
 });
+
+/**
+ * #5426: `--issue N` audits one issue, for the `issues: closed` trigger.
+ * Each row runs the real script against a loopback fake API (the P-055 guard
+ * above forbids anything else) and reads what the fake was asked to write.
+ */
+interface FakeNode {
+  number: number;
+  state?: string;
+  labels?: string[];
+  closer?: { __typename: string; number: number } | null;
+}
+const nodeFor = (n: FakeNode) => ({
+  number: n.number,
+  title: `issue ${n.number}`,
+  state: n.state ?? "CLOSED",
+  stateReason: "COMPLETED",
+  closedAt: "2099-01-01T00:00:00Z",
+  labels: { nodes: (n.labels ?? []).map(name => ({ name })) },
+  timelineItems: { nodes: [{ closer: n.closer ?? null }] },
+  [CROSS_REFERENCE_FIELD]: { nodes: [] },
+});
+
+async function withFake<T>(
+  issues: FakeNode[],
+  opts: { failLabels?: boolean },
+  body: (env: Record<string, string>, writes: string[]) => Promise<T>,
+): Promise<T> {
+  const writes: string[] = [];
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const path = new URL(req.url).pathname;
+      if (path.endsWith("/graphql")) {
+        const { variables } = (await req.json()) as { variables: { number?: number } };
+        const all = issues.map(nodeFor);
+        // A script that ignored --issue would find every issue in the list.
+        return Response.json({
+          data: {
+            repository: {
+              issue: all.find(i => i.number === variables.number) ?? null,
+              issues: { nodes: all },
+              pullRequests: { nodes: [] },
+            },
+          },
+        });
+      }
+      const body = req.method === "GET" ? "" : await req.text();
+      writes.push(`${req.method} ${path} ${body}`);
+      if (opts.failLabels && path.endsWith("/labels")) return new Response("{}", { status: 500 });
+      return Response.json(path.endsWith("/labels") ? [] : {});
+    },
+  });
+  try {
+    return await body(
+      sandboxEnv({ GITHUB_TOKEN: "fake", GITHUB_API_URL: `http://127.0.0.1:${server.port}` }),
+      writes,
+    );
+  } finally {
+    server.stop(true);
+  }
+}
+
+async function runAsync(script: string, args: string[], env: Record<string, string>) {
+  const p = Bun.spawn(["bun", script, ...args], { env, stdout: "pipe", stderr: "pipe" });
+  const [out, err, code] = await Promise.all([new Response(p.stdout).text(), new Response(p.stderr).text(), p.exited]);
+  return { code, out: out + err };
+}
+
+const ONE = ["--repo", "o/n", "--apply", "--reopen"];
+const ISSUES: FakeNode[] = [
+  { number: 23, labels: ["p1-ship-next"] },
+  { number: 24, labels: [] },
+  { number: 25, closer: { __typename: "PullRequest", number: 99 } },
+  { number: 26, state: "OPEN", labels: ["p1-ship-next"] },
+];
+const writesTo = (writes: string[], n: number) => writes.filter(w => w.includes(`/issues/${n}`));
+
+describe("#5426: --issue N audits one closed issue and acts on it", () => {
+  test("a protected close with no record is labelled and reopened", async () => {
+    await withFake(ISSUES, {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "23"], env);
+      expect(r.code, r.out).toBe(0);
+      expect(writes.some(w => w.startsWith("POST /repos/o/n/issues/23/labels") && w.includes(FINDING_LABEL)), writes.join("\n")).toBe(true);
+      expect(writes.some(w => w.startsWith("PATCH /repos/o/n/issues/23") && w.includes('"state":"open"')), writes.join("\n")).toBe(true);
+    });
+  }, 180_000);
+
+  test("an unprotected close with no record is labelled and stays closed", async () => {
+    await withFake(ISSUES, {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "24"], env);
+      expect(r.code, r.out).toBe(0);
+      expect(writes.some(w => w.startsWith("POST /repos/o/n/issues/24/labels") && w.includes(FINDING_LABEL)), writes.join("\n")).toBe(true);
+      expect(writes.filter(w => w.startsWith("PATCH")), "an unprotected issue was reopened").toEqual([]);
+    });
+  }, 180_000);
+
+  test("a close with a ship record is untouched", async () => {
+    await withFake(ISSUES, {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "25"], env);
+      expect(r.code, r.out).toBe(0);
+      expect(writes).toEqual([]);
+    });
+  }, 180_000);
+
+  test("an issue that is not closed is untouched", async () => {
+    await withFake(ISSUES, {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "26"], env);
+      expect(r.code, r.out).toBe(0);
+      expect(r.out).toContain("not closed");
+      expect(writes).toEqual([]);
+    });
+  }, 180_000);
+
+  test("--issue N touches no other issue", async () => {
+    await withFake(ISSUES, {}, async (env, writes) => {
+      await runAsync(SCRIPT, [...ONE, "--issue", "24"], env);
+      expect(writes.length, "nothing was written").toBeGreaterThan(0);
+      for (const n of [23, 25, 26]) expect(writesTo(writes, n), `#${n} was written`).toEqual([]);
+    });
+  }, 180_000);
+
+  test("a failed label call exits non-zero through the refusal exit", async () => {
+    await withFake(ISSUES, { failLabels: true }, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "24"], env);
+      expect(r.code, "a failed label call left the job green").not.toBe(0);
+      expect(r.out).toContain("AUDIT REFUSED");
+      expect(r.out).toContain("could not label");
+      const mutant = await runAsync(mutantScript(), [...ONE, "--issue", "24"], env);
+      expect(mutant.code, "the label failure has another exit path").toBe(0);
+    });
+  }, 180_000);
+
+  test("a read-only --issue run still goes red on a finding and writes nothing", async () => {
+    await withFake(ISSUES, {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, ["--repo", "o/n", "--issue", "24"], env);
+      expect(r.code).not.toBe(0);
+      expect(writes).toEqual([]);
+    });
+  }, 180_000);
+
+  test("--issue wants a positive integer", () => {
+    const r = runIn(SCRIPT, ["--repo", "o/n", "--issue", "abc"], sandboxEnv({}));
+    expect(r.code).not.toBe(0);
+    expect(r.out).toContain("--issue must be a positive integer");
+  }, 180_000);
+
+  test("mutant: widening shouldReopen past PROTECTED_LABELS reopens the unprotected issue", async () => {
+    const WIDE = "return finding.issue.labels.some(l => PROTECTED_LABELS.includes(l));";
+    const lib = readFileSync(join(ROOT, "lib", "issue-closure-audit.ts"), "utf-8");
+    expect(lib.split(WIDE).length - 1, "the mutant target moved").toBe(1);
+    const dir = mkdtempSync(join(tmpdir(), "rungate-closewide-"));
+    scratch.push(dir);
+    writeFileSync(join(dir, "lib.ts"), lib.replace(WIDE, "return true;"));
+    const src = readFileSync(SCRIPT, "utf-8")
+      .replace(/from "\.\.\/lib\/issue-closure-audit"/, `from ${JSON.stringify(join(dir, "lib.ts"))}`)
+      .replace(/from "\.\.\/lib\/github"/, `from ${JSON.stringify(join(ROOT, "lib", "github"))}`);
+    expect(src, "a relative import survived").not.toMatch(/from "\.\.?\//);
+    writeFileSync(join(dir, "audit.ts"), src);
+    await withFake(ISSUES, {}, async (env, writes) => {
+      const real = await runAsync(SCRIPT, [...ONE, "--issue", "24"], env);
+      expect(real.code, real.out).toBe(0);
+      expect(writes.filter(w => w.startsWith("PATCH"))).toEqual([]);
+      const mutant = await runAsync(join(dir, "audit.ts"), [...ONE, "--issue", "24"], env);
+      expect(mutant.code, mutant.out).toBe(0);
+      expect(writes.filter(w => w.startsWith("PATCH")).length, "the widened rule reopened nothing").toBe(1);
+    });
+  }, 180_000);
+
+  test("the workflow runs on issues: closed, and passes the number through env", () => {
+    const wf = readFileSync(WORKFLOW, "utf-8");
+    expect(wf).toMatch(/^ {2}issues:\s*\n\s+types:\s*\[closed\]/m);
+    expect(wf).toMatch(/ISSUE_NUMBER:\s*\$\{\{\s*github\.event\.issue\.number\s*\}\}/);
+    expect(wf).toContain("--issue");
+    expect(wf, "the closed event must apply and reopen").toContain("--apply --reopen");
+    expect(wf, "the label is created if absent").toMatch(/gh label create closed-without-ship/);
+  });
+});
