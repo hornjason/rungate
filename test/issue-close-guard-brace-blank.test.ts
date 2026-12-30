@@ -95,7 +95,8 @@ describe("#5079: what was refused stays refused", () => {
   test("a blank inside braces reads as the same line without one, close beside it and all", () => {
     const r = parse(`k=${OB}l%% *}; ${C}`);
     expect(r.kind).toBe("ambiguous");
-    expect(r).toEqual(parse(`k=${OB}l%%x}; ${C}`));
+    // #5441: a pure trim without a blank (`${l%%x}`) is no operator brace now, so the line the blank must read like is an operator form without one.
+    expect(r).toEqual(parse(`k=${OB}l:-x}; ${C}`));
   });
 
   test.each([

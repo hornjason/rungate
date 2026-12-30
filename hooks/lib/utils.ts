@@ -489,7 +489,7 @@ function wrappedCommands(words: ShellWord[]): ShellWord[][] {
   const out: ShellWord[][] = [words];
   if (!WRAPPERS.has(baseOf(words[0]))) return out;
   // #4794: a shell keyword (`do`, `then`, `!`) takes no operands, so what follows it IS the command. Reading every expansion after it as a possible head refused `do jq 'a $b' "$f"`.
-  if (!words[0].meta && SHELL_KEYWORDS.has(words[0].text)) {
+  if ((!words[0].meta || isBareBrace(words[0])) && SHELL_KEYWORDS.has(words[0].text)) {
     const rest = words.slice(1);
     // An expansion head (`do $W gh issue $V 23`) may itself be a wrapper: scan what follows it for the wrapped gh, as before.
     const viaExpansion = couldSpellCommandName(rest[0]) && !ASSIGNMENT.test(rest[0].text) && !rest[0].text.includes("/") ? wrappedViaExpansion(rest) : [];
@@ -1583,7 +1583,7 @@ function withoutSearches(raw: string): string {
   if (!/\b(?:e|f)?grep\b|\brg\b/.test(raw)) return raw;
   // A function or alias named like a search (`grep() { sh -c "$1"; }; grep 'gh issue close 5'`) runs its argument: nothing is a search.
   if (/\b(?:e|f)?grep\s*\(|\brg\s*\(|\bfunction\s+(?:(?:e|f)?grep|rg)\b|\balias\b/.test(raw)) return raw;
-  return cutStatements(raw, (s, ctx) => {
+  const cut = cutStatements(raw, (s, ctx) => {
     // Only a pipe from another search is read as one (`grep -n x f | grep -E "a|b"`): any other source (`git show … | grep`, `podman ps | grep`) keeps its own reading.
     const prev = ctx.all[ctx.all.indexOf(s) - 1];
     const fromSearch = !!prev && prev.pipeAfter && s.pipeBefore && (() => { const h = ctx.read(prev).head; return !!h && !h.meta && !h.quoted && /^(?:grep|egrep|fgrep|rg)$/.test(h.text); })();
@@ -1598,6 +1598,8 @@ function withoutSearches(raw: string): string {
     const targets = writtenFiles(words, at + 1);
     return targets !== null && targets.length > 0 && fileGoesUnused(s, ctx, targets);
   });
+  // #5441: a search cut from between two `&&` (or two `||`) leaves them side by side, which the later readings take for built text: one operator stands for the pair.
+  return cut === raw ? raw : cut.replace(/(&&|\|\|)(?:[ \t]+\1)+(?=[ \t])/g, "$1");
 }
 
 /** The words of `ws` after a shell word: the first one that is not an option (or an option's value) is the script it reads. */
@@ -2961,24 +2963,81 @@ function collectCloses(
  * one is literal to the shell). The scan of an invocation's
  * arguments stops at the first unquoted separator or expansion, so everything
  * after that point, and every other command, is read exactly as before.
+ *
+ * #5441: three narrow additions. The invocation may follow an `env -u NAME` / `env NAME=value` prefix (never a variable gh reads or the
+ * shell resolves programs by: EFFECTIVE_VARS' names). A bare `$name` or `"$name"` argument is stepped over: an argument cannot change the verb
+ * after the literal `issue comment`. And a double-quoted value may hold a `$( … )` whose body is plain reads and spells no close
+ * (`"at $(date -u +%H:%MZ)"`), checked in `blankProseArguments`; any other expansion in a value still ends the scan, as before.
  */
-const PROSE_INVOCATION = /(?<=^|[;&|\n])(\s*)(gh\s+(?:pr\s+create|issue\s+comment)\b)((?:[^;&|\n"'`$\\()<>#]|"[^"$`\\]*"|'[^']*')*)/g;
-const PROSE_FLAG_VALUE = /((?:^|\s)(?:--title|--body|-t|-b)(?:=|\s+))(?:"[^"$`\\]*"|'[^']*')/g;
+const READ_SUBST_STRING = /"(?:[^"$`\\]|\$\([^()"'`$\\]*\))*"/;
+/** A `$( … )` string is let through the argument scan only as the value of a title or body flag, never as the issue operand (`gh issue comment "$(cat n)"`). */
+const FLAG_THEN_READ_SUBST = new RegExp(`(?<=(?:--title|--body|-t|-b)(?:=|\\s+))${READ_SUBST_STRING.source}`);
+const PROSE_ENV =/(?:env(?:\s+-u\s+\w+|\s+(?!(?:GH_|GITHUB_|PATH=|HOME=|XDG_|BASH_ENV=|ENV=|LD_|DYLD_))[A-Za-z_]\w*=[^\s;&|"'`$\\()<>#]*)+\s+)?/;
+const PROSE_INVOCATION = new RegExp(`(?<=^|[;&|\\n])(\\s*)(${PROSE_ENV.source}gh\\s+(?:pr\\s+create|issue\\s+comment)\\b)((?:${/[^;&|\n"'`$\\()<>#]/.source}|${/"\$[A-Za-z_]\w*"/.source}|${/\$[A-Za-z_]\w*(?!\w)/.source}|${FLAG_THEN_READ_SUBST.source}|${/"[^"$`\\]*"/.source}|${/'[^']*'/.source})*)`, "g");
+const PROSE_FLAG_VALUE = new RegExp(`((?:^|\\s)(?:--title|--body|-t|-b)(?:=|\\s+))(?:(${READ_SUBST_STRING.source})|'[^']*')`, "g");
 
-/** True when `prefix` ends outside any quote, read the way the shell opens and closes them. */
+/** #5441: every `$( … )` a double-quoted string holds is plain reads (`onlyReadCommands`) and spells no close. */
+function substitutionsOnlyRead(quoted: string): boolean {
+  return [...quoted.matchAll(/\$\(([^()"'`$\\]*)\)/g)].every(m => onlyReadCommands(m[1]) && !CLOSE_INVOCATION.test(m[1]) && !wordsMentionClose(m[1], 0));
+}
+
+/**
+ * True when `prefix` ends outside any quote, read the way the shell opens and closes them.
+ * #5441: a balanced `$( … )` or `${ … }` is read as a unit, with its own quotes, so a command that assigned from one
+ * earlier on the line (`L=$(cat f); R=${R:-$(grep -h 'x' f)}`) no longer hides every invocation after it. One that never
+ * closes, a backtick, a backslash, `$'…'`, a comment or a heredoc is still not read: nothing after it is blanked.
+ */
 function endsOutsideQuotes(prefix: string): boolean {
-  let q = "";
-  for (const c of prefix) {
-    if (c === "\\" || c === "`") return false; // an escape or substitution: not read here
-    if (q === "'") { if (c === q) q = ""; continue; }
-    if (c === "$") return false; // $( nests quotes the flat scan cannot follow
-    if (q) { if (c === q) q = ""; continue; }
+  return scanOutsideQuotes(prefix, 0, "") === prefix.length;
+}
+
+/** The index just past `closer` (the end of `s` for ""), or -1 when what is read cannot be followed or never closes. */
+function scanOutsideQuotes(s: string, from: number, closer: ")" | "}" | ""): number {
+  let depth = 0;
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" || c === "`") return -1; // an escape or substitution: not read here
+    if (c === "'") {
+      const end = s.indexOf("'", i + 1);
+      if (end < 0 || /[\\`]/.test(s.slice(i + 1, end))) return -1;
+      i = end;
+      continue;
+    }
+    if (c === '"') {
+      const end = scanDoubleQuoted(s, i + 1);
+      if (end < 0) return -1;
+      i = end - 1;
+      continue;
+    }
+    if (c === "$") {
+      const next = s[i + 1];
+      if (next === "'") return -1; // ANSI-C quoting has its own escapes
+      if (next === "(" || next === "{") {
+        const end = scanOutsideQuotes(s, i + 2, next === "(" ? ")" : "}");
+        if (end < 0) return -1;
+        i = end - 1;
+      }
+      continue;
+    }
     // A comment or a heredoc can hold a quote the shell never opens, or carry a later
     // executed command into a blanked span: not read here, so nothing after it is blanked.
-    if (c === "#" || c === "<") return false;
-    if (c === "'" || c === '"') q = c;
+    if (closer !== "}" && (c === "#" || c === "<")) return -1;
+    if (closer === ")" && c === "(") depth++;
+    else if (c === closer) { if (depth === 0) return i + 1; depth--; }
   }
-  return q === "";
+  return closer === "" ? s.length : -1;
+}
+
+/** The index just past the `"` that closes the double-quoted text starting at `from`, or -1. */
+function scanDoubleQuoted(s: string, from: number): number {
+  for (let i = from; i < s.length; i++) {
+    const c = s[i];
+    if (c === "\\" || c === "`") return -1;
+    if (c === '"') return i + 1;
+    // A substitution inside a double-quoted string opens quotes the flat scan cannot follow: not read here, as before.
+    if (c === "$" && (s[i + 1] === "(" || s[i + 1] === "{")) return -1;
+  }
+  return -1;
 }
 
 export function blankProseArguments(command: string): string {
@@ -2987,7 +3046,7 @@ export function blankProseArguments(command: string): string {
   // substitution is not one, and the span after it is code the shell runs.
   return command.replace(PROSE_INVOCATION, (whole, lead: string, head: string, args: string, offset: number) =>
     endsOutsideQuotes(command.slice(0, offset))
-      ? lead + head + args.replace(PROSE_FLAG_VALUE, '$1""')
+      ? lead + head + args.replace(PROSE_FLAG_VALUE, (whole: string, flag: string, dq?: string) => dq === undefined || substitutionsOnlyRead(dq) ? `${flag}""` : whole)
       : whole);
 }
 
@@ -3203,7 +3262,7 @@ function resolveScriptVars(command: string): string {
     const start = out.indexOf(m[0]);
     if (start < 0 || (quote && path.startsWith("~"))) continue;
     const at = start + m[0].length;
-    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=[^\\s;&|]*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${reEsc(name)}"|\\$${reEsc(name)})(?![\\w{])`, "g");
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:\\{[ \\t]+)?(?:[A-Za-z_]\\w*=[^\\s;&|]*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${reEsc(name)}"|\\$${reEsc(name)})(?![\\w{])`, "g");
     const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
     // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
     // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.
@@ -3353,9 +3412,10 @@ function idleAssignmentName(lead: string, tail: string): string | undefined {
 
 /**
  * #5313: a backtick, or a `${` that is not a plain `${name}`. A plain braced name (`${tag}`, `${1}`) expands exactly as `$tag` does, and `$name` was never
- * refused here, so it is no reason to refuse; `${x:-text}`, `${!x}`, `${x#p}` and every other operator form stay refused.
+ * refused here, so it is no reason to refuse. #5441: a pure trim, `${x#pat}` `${x##pat}` `${x%pat}` `${x%%pat}` with a pattern holding no blank, quote, `$`, backtick, paren, brace or backslash, only cuts text off the value and a pattern is never run;
+ * `${x:-text}`, `${!x}`, a trim whose pattern holds a `$(` and every other operator form stay refused. A trim at command position (`${p%%:*} issue close 7`) is still an expansion in a command word, which the later reading refuses.
  */
-const BACKTICK_OR_OPERATOR_BRACE = /`|\$\{(?!(?:[A-Za-z_]\w*|\d+)\})/;
+const BACKTICK_OR_OPERATOR_BRACE = /`|\$\{(?!(?:[A-Za-z_]\w*|\d+)\}|[A-Za-z_]\w*(?:##|#|%%|%)[^\s$`(){}\\"']*\})/;
 
 function onlyIdleAssignments(command: string): boolean {
   if (BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) return false;
@@ -3973,7 +4033,7 @@ function withoutSyntaxChecks(command: string): string {
   // An operand variable is read only when this line gives it one literal path and spells its name nowhere else: `F=+n; bash -n $F x.sh` runs x.sh.
   return command.replace(SYNTAX_CHECK, (whole: string, lead: string, v1?: string, v2?: string) => {
     const name = v1 ?? v2;
-    return name === undefined || nameFixedOnce(command, name, /[\w.\/~][\w.\/~-]*/.source) ? `${lead}:` : whole;
+    return name === undefined || nameFixedOnce(command, name, /[\w.\/~][\w.\/~-]*/.source, true) ? `${lead}:` : whole;
   });
 }
 
