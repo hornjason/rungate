@@ -160,7 +160,7 @@ try {
     // (SC-2806): refused before an id is allocated, nothing written.
     if (phase !== undefined && parsePlacementTable(content).some(r => r.ids.length > 0)) {
       console.error(
-        `ERROR: ${specArg} is placed by its older "### Phase placement" table, and a placement line beside that table makes the whole reading UNMEASURED. ` +
+        `ERROR: ${specArg} is placed by the older phase placement table, and a placement line beside that table makes the whole reading UNMEASURED. ` +
           `Convert it first: rungate plan-spec ${specArg} --convert-placement --write. Nothing was written.`,
       );
       process.exit(1);
