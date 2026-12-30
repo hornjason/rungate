@@ -318,6 +318,9 @@ function idsInSpecContent(specContent: string): string[] {
     .filter(id => !isFixtureScId(id) || declared.has(id));
 }
 
+/** The first SC number `isIssueShaped` (lib/sc-ids.ts) reads false: `create-sc` never allocates below it (#5381). */
+export const FIRST_SPEC_SC_NUMBER = 10;
+
 export function nextSCNumber(
   specContent: string,
   reg?: ScRegistry,
@@ -567,7 +570,14 @@ export function allocateScNumber(
   const namespace = readScNamespace(root);
   const source = scIdsSpelledInSourceReading(root);
   const spelled = [...source.ids.keys()];
-  const floor = nextSCNumber(specContent, reg, [...spelled, ...namespace.ids.keys()]);
+  // #5381: never a one-digit id. `SC-<one digit>` is issue-shaped (SC-790), so a
+  // test titled with it is credited to nothing; the floor is the first id
+  // `isIssueShaped` reads false. Here, not in `nextSCNumber`, whose reading of a
+  // tree is pinned as it is.
+  const floor = Math.max(
+    nextSCNumber(specContent, reg, [...spelled, ...namespace.ids.keys()]),
+    FIRST_SPEC_SC_NUMBER,
+  );
 
   const unmeasured: string[] = [];
 
@@ -721,7 +731,8 @@ export function behavioralStatement(sentence: string): string {
  * (`board-snapshot`) uses, so the two agree. `parseCriteria` reading no
  * criterion in a CRLF line is a reader-level gap of its own (review round 5).
  */
-export function placeScLine(spec: string, scLine: string): string {
+export function placeScLine(spec: string, scLine: string, followingLines: readonly string[] = []): string {
+  const block = [scLine, ...followingLines];
   const raw = spec.split("\n");
   const lines = raw.map(l => (l.endsWith("\r") ? l.slice(0, -1) : l));
   const text = lines.join("\n");
@@ -753,20 +764,21 @@ export function placeScLine(spec: string, scLine: string): string {
         // line gains its own ending, and the placed line takes the file's
         // ending convention without adding a trailing break nobody had.
         raw[at - 1] += eol;
-        raw.splice(at, 0, eol, scLine);
+        raw.splice(at, 0, eol, ...block.map((l, i) => (i === block.length - 1 ? l : l + eol)));
         return raw.join("\n");
       }
-      raw.splice(at, 0, ...(lines[at - 1].trim() === "" ? [] : [eol]), scLine + eol);
+      raw.splice(at, 0, ...(lines[at - 1].trim() === "" ? [] : [eol]), ...block.map(l => l + eol));
       return raw.join("\n");
     }
     // The ending of the file's last line break, so an appended line matches it.
     const lastBreak = spec.lastIndexOf("\n");
     const eol = lastBreak > 0 && spec[lastBreak - 1] === "\r" ? "\r\n" : "\n";
-    return spec.trimEnd() + eol + scLine + eol;
+    return spec.trimEnd() + eol + block.join(eol) + eol;
   }
   let at = last.end;
   while (at < lines.length && regions.openAfter[at - 1]) at++;
-  raw.splice(at, 0, scLine + (raw[at - 1]?.endsWith("\r") ? "\r" : ""));
+  const lineEol = raw[at - 1]?.endsWith("\r") ? "\r" : "";
+  raw.splice(at, 0, ...block.map(l => l + lineEol));
   return raw.join("\n");
 }
 

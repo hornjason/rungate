@@ -39,6 +39,8 @@ import { readScRegistry, resolveSyncRoot } from "./sync-sc-status";
 import { describeReading } from "../lib/sc-id-cross-tree";
 import { currentScOwner } from "../lib/sc-reservations";
 import { skipLine } from "../lib/derived-spec";
+import { specDeclaresEvidence } from "../lib/spec-evidence";
+import { criterionEvidenceLines } from "../lib/spec-template";
 import { maySpecBeWritten, writeSpec } from "../lib/write-spec";
 import { join, relative, resolve, sep } from "path";
 import { bankAfterAppend, writeDeferralBank, writeSpecWithBank } from "../lib/finding-promotion";
@@ -174,7 +176,10 @@ try {
 
     // Straight after the spec's last criterion, else at the end of its `## Success Criteria`
     // section, else at the end of the file (#2845, #3907).
-    const newContent = placeScLine(content, scLine);
+    // #5381: a spec that declares `evidence: required` gets the template's two
+    // lines beneath the criterion, from the function the template uses, so the
+    // first criterion a consumer adds does not turn its Gates job red.
+    const newContent = placeScLine(content, scLine, specDeclaresEvidence(content) ? criterionEvidenceLines() : []);
     // A deferred spec's criteria count is banked, and SC-2734 refuses a bank
     // that disagrees with it. Decided BEFORE the spec is written, so a refusal
     // writes neither file. The path is a literal so the spec-write sweep

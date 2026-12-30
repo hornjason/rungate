@@ -99,13 +99,18 @@ function criteriaBlock(criteria: string[]): string {
     : ["- [ ] SC-TODO: [first criterion — atomic, verifiable, 8-12 words]"];
 
   return lines
-    .map(
-      line =>
-        `${line}\n` +
-        `      needs: test\n` +
-        `      proved-by:\n`,
-    )
+    .map(line => `${line}\n${criterionEvidenceLines().join("\n")}\n`)
     .join("\n");
+}
+
+/**
+ * The two lines that sit beneath every criterion of a spec that declares
+ * `evidence: required`: `needs:` at the template's default (`test`) and an
+ * empty `proved-by:`. One function so the template's placeholder block and
+ * `create-sc` (#5381) write the same bytes and cannot drift.
+ */
+export function criterionEvidenceLines(): string[] {
+  return ["      needs: test", "      proved-by:"];
 }
 
 /**
