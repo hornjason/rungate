@@ -1284,7 +1284,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       actions.push(notAnObjectRefusal(RUNGATE_CONFIG_RELATIVE_PATH, existing));
       return;
     }
-    auditExistingConfig(existing, scannedPages, scannedConsumers, actions, rungateDir, opts.pruneConsumers === true);
+    auditExistingConfig(existing, scannedPages, scannedConsumers, actions, rungateDir, opts.pruneConsumers === true, manifestScripts(root), root);
     // #2050: the two label keys that fail closed when absent.
     reconcileLabelKeys(rungateDir, actions, root);
   } else if (existsSync(harnessPath)) {
@@ -1305,7 +1305,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       // Simple monolith without split-worthy content — audit only
       // No rungateDir on this path (the monolith layout), so pruning has
       // nowhere to write and is not offered rather than silently not happening.
-      auditExistingConfig(existing, scannedPages, scannedConsumers, actions);
+      auditExistingConfig(existing, scannedPages, scannedConsumers, actions, undefined, false, manifestScripts(root), root);
       // #2050: the monolith is not rewritten, so each missing key is named.
       actions.push(...labelKeyRepairs(existing, { file: relative(root, harnessPath), rewrites: false }).lines);
       actions.push(...boardKeyRepairs(existing, activeSpecReading(root), { file: relative(root, harnessPath), rewrites: false }).lines);
@@ -1332,7 +1332,13 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       repo,
       issueRepo: repo,
       dev: {
-        start: makeTarget("dev-all") ? "make dev-all" : "bun run dev",
+        // #5415: `bun run dev` only when the manifest declares that script;
+        // otherwise the key is left out (JSON drops `undefined`), as
+        // `scripts/scaffold-rungate-config.ts` does. A guessed start command
+        // lands in AGENTS.md's Environment section and exits 1 there.
+        start: makeTarget("dev-all")
+          ? "make dev-all"
+          : declaresScript(manifestScripts(root), "dev") ? "bun run dev" : undefined,
         apiBase: detectedPort ? `http://localhost:${detectedPort}` : null,
         // Detected, never defaulted (#346).
         //
@@ -1695,6 +1701,45 @@ export function pruneStaleConsumers(
   return true;
 }
 
+/**
+ * #5415 — the `scripts` the project's `package.json` declares: `{}` when the
+ * manifest is absent or has none, and `null` when it exists and cannot be
+ * read, so a caller never reports "declares no script" about a file it could
+ * not parse.
+ */
+function manifestScripts(root: string): Record<string, unknown> | null {
+  const path = join(root, "package.json");
+  if (!existsSync(path)) return {};
+  try {
+    const scripts = JSON.parse(readFileSync(path, "utf-8"))?.scripts;
+    return scripts && typeof scripts === "object" && !Array.isArray(scripts) ? scripts : {};
+  } catch {
+    return null;
+  }
+}
+
+/** A script the manifest declares itself (never an inherited key) with a command string. */
+function declaresScript(scripts: Record<string, unknown> | null, name: string): boolean {
+  return scripts !== null && Object.hasOwn(scripts, name) && typeof scripts[name] === "string";
+}
+
+/**
+ * `bun run <name>` also runs an executable from `node_modules/.bin`, so a name
+ * with no script is still a working command when the bin is installed, or when
+ * the manifest lists a package of that name (a tree not yet installed).
+ */
+function providesBin(root: string, name: string): boolean {
+  if (existsSync(join(root, "node_modules", ".bin", name))) return true;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf-8"));
+    return ["dependencies", "devDependencies", "optionalDependencies"].some(
+      (k) => pkg?.[k] && typeof pkg[k] === "object" && Object.hasOwn(pkg[k], name),
+    );
+  } catch {
+    return false;
+  }
+}
+
 function auditExistingConfig(
   existing: any,
   scannedPages: Record<string, string>,
@@ -1702,8 +1747,23 @@ function auditExistingConfig(
   actions: string[],
   rungateDir?: string,
   prune = false,
+  scripts: Record<string, unknown> | null = {},
+  root?: string,
 ): void {
   const issues: string[] = [];
+
+  // #5415: a `dev.start` of `bun run <name>` where the manifest declares no
+  // `<name>` script exits 1 at every session's launch. Named, never rewritten:
+  // the key may be the project's own choice.
+  const start = existing?.dev?.start;
+  const runMatch = typeof start === "string" ? /^bun run (\S+)$/.exec(start.trim()) : null;
+  // A manifest that cannot be read (`scripts` null) is not evidence of a gap.
+  if (runMatch && scripts !== null && !declaresScript(scripts, runMatch[1]) && !(root && providesBin(root, runMatch[1]))) {
+    issues.push(
+      `CONFIG: dev.start is \`${start}\` but package.json declares no "${runMatch[1]}" script — ` +
+      `set dev.start to the command that starts this project, or delete the key`,
+    );
+  }
 
   // #121. The audit used to not even be PASSED the directory, so it could
   // not have read these if it wanted to — and it said "aligned with code"
