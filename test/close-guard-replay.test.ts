@@ -101,7 +101,7 @@ const stub = (cmd: string): { kind: string; reason?: string; issue?: string } =>
   const m = /^CLOSE (\d+)$/.exec(cmd.trim());
   return m ? { kind: "one", issue: m[1] } : { kind: "none" };
 };
-const bash = (cmd: string, ts?: string): Call => ({ file: "s.jsonl", tool: "Bash", cmd, ts });
+const bash = (cmd: string, ts = "2026-12-30T09:00:00Z"): Call => ({ file: "s.jsonl", tool: "Bash", cmd, ts });
 const write = (path: string, text = "REFUSEME one two three alpha beta gamma"): Call => ({ file: "s.jsonl", tool: "Write", cmd: "", path, text });
 
 describe("--label: each refusal is labelled by the same session's NEXT tool call", () => {
@@ -171,6 +171,11 @@ describe("--label: per-1,000 arithmetic on a fixture of known size", () => {
     expect(perThousand(3, 12)).toBe(250);
     expect(perThousand(0, 0)).toBe(0);
     expect(perThousand(604, 65_081)).toBeCloseTo(9.28, 1);
+  });
+  test("a list of lines with no timestamps is UNMEASURED, not a 1,000 per 1,000 rate", () => {
+    const out = labelReport([[{ ...bash("REFUSEME a"), ts: undefined }, { ...bash("REFUSEME b"), ts: undefined }]], stub);
+    expect(out).toHaveLength(1);
+    expect(out[0]).toMatch(/UNMEASURED/);
   });
   test("the report counts by label and by reason, and says UNMEASURED for the close join when no events were given", () => {
     const out = labelReport([[bash("REFUSEME a"), write("/x"), bash("REFUSEME b"), bash("CLOSE 3")]], stub).join("\n");

@@ -324,6 +324,8 @@ export function loadEvents(file: string | undefined, repo: string | undefined, s
 
 /** The `--label` section of the report: counts by reason and label, the per-1,000 rate and, with events, the close join. */
 export function labelReport(sessions: Call[][], read: Read, events?: CloseEvent[]): string[] {
+  // A list of command lines (a fixture of refusals, a text file) is no session: its next line is not the next call, and its size is not the Bash calls made.
+  if (!sessions.flat().some(c => c.ts)) return ["labels and refusals per 1,000: UNMEASURED (the input carries no transcript timestamps, so it is a list of lines, not a session; give a transcript folder)"];
   const bashUnique = new Set(sessions.flat().filter(c => c.tool === "Bash" && c.cmd).map(c => c.cmd)).size;
   const labelled = labelRefusals(sessions, read);
   const out: string[] = [];
