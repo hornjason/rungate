@@ -2150,7 +2150,7 @@ function withoutSubstitutionHeredocBodies(raw: string): string {
     // #5394: spans that only read (`$(date -u +%H:%MZ)`) written where nothing on the line can run them (a `~` path included) are data: the heredoc is cut to its opener's stages, so the rest of the line reads as it does without one.
     // A line that names gh, or sets a variable before the heredoc (`PATH=/tmp/evil; cat > f <<EOF`, which `date` would then run under), keeps the heredoc as written.
     // `sort --compress-program=sh f` runs a program on the file, and `runsNothingFrom` reads `sort` as inert: a `sort` or a long option beside the heredoc keeps it as written.
-    if (spans.every(idleSubstitution) && runsNothingFrom(outside) && !/\bgh\b|\bsort\b|--[a-z]/.test(outside) &&!/(?:^|[;&|\n])\s*(?:export\s+)?[A-Za-z_]\w*=/.test(outside)) { out.push(m.head); n = end; continue; }
+    if (spans.every(idleSubstitution) && runsNothingFrom(outside) && !/\bgh\b|\bsort\b|--[a-z]/.test(outside) && !outside.split(/[;&|\n]/).some(st => /^\s*(?:export\s+)?[A-Za-z_]\w*=/.test(st))) { out.push(m.head); n = end; continue; }
     out.push(lines[n], ...spans, lines[end]);
     n = end;
   }
