@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5381-nuc-w607",
+      "paths": [
+        "lib/create-sc.ts",
+        "lib/spec-template.ts",
+        "scripts/create-sc.ts",
+        "test/create-sc.test.ts"
+      ],
+      "issue": 5381
+    }
+  ]
+}
