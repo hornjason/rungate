@@ -244,6 +244,11 @@
       "reason": "root is the consumer's project (projectRoot) with this package as the fallback; the scope step reads and writes that project's specs and deferral bank, and lib/scaffold/spec-scope.ts is a module the boundary walk already publishes through write-steps."
     },
     {
+      "file": "scripts/create-spec.ts",
+      "violation": "scripts/create-spec.ts: writeSpecsRoutingRule(root, ruleActions) hands a value derived from this module's directory to code this reader does not model — what it reaches is UNMEASURED, and unmeasured is not clean",
+      "reason": "root is the consumer's project (projectRoot) with this package as the fallback; the routing step reads that project's specs and writes its .claude/rules/specs-routing.md, and lib/scaffold/steps.ts is a module the package already publishes."
+    },
+    {
       "file": "scripts/criterion-inventory.ts",
       "violation": "scripts/criterion-inventory.ts: execIn(root) hands a value derived from this module's directory to code this reader does not model \u2014 what it reaches is UNMEASURED, and unmeasured is not clean",
       "reason": "root is the consumer's project (--project-root) with this package as the fallback; the specs and test directories it joins are the project's.",

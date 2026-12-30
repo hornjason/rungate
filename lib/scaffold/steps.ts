@@ -13,7 +13,7 @@ import { fileExtensions } from "../file-extensions";
 import { join, basename, dirname, relative, resolve, sep } from "path";
 import { auditSpecs } from "../../scripts/audit-specs";
 import { writeSpec } from "../write-spec";
-import { generateAgentsMd as buildAgentsMdContent, generateScopedRules } from "../generators/agents-md";
+import { generateAgentsMd as buildAgentsMdContent, generateScopedRules, specsRoutingRule, type GeneratedRule } from "../generators/agents-md";
 import { HARNESS_PACKAGE, isHarnessItself } from "../harness-identity";
 import { scanSpecs } from "../scanner";
 import { projectStateDerivation, projectStateKeyFileRows } from "../project-state-derivation";
@@ -684,35 +684,71 @@ export function generateAgentsMdContent(
   // A rule is instructions to an agent, so one naming machinery the profile
   // did not install is worse than no rule at all. See RULES_NOT_MINIMAL.
   const scopedRules = generateScopedRules(scan).filter(r => isRuleIncluded(r.filename, profile));
-  for (const rule of scopedRules) {
-    const rulePath = join(rulesDir, rule.filename);
-    const existing = existsSync(rulePath) ? readFileSync(rulePath, "utf-8") : null;
-    const decision = decideRuleWrite(existing, rule.content);
-    if (decision.action === "preserve") {
-      // Reported, never resolved. A divergence the run silently fixed is the
-      // defect; a divergence named in the report is a decision for a human.
-      //
-      // Preservation is per-FILE and staleness is per-ROW (#1287), so the
-      // skip says which generated rows the file no longer reproduces. Without
-      // it one hand-edited row freezes every other row in the file and a
-      // consumer who upgraded to receive a correction never learns it did not
-      // arrive. See lib/rule-row-drift.ts for why the row is the unit, why
-      // #1148's per-file `generated-sha` discriminator cannot express this,
-      // and why this reports rather than rewrites.
-      const rows = rowDriftClause(ruleRowDrift(existing!, rule.content));
-      actions.push(
-        `PRESERVED: .claude/rules/${rule.filename} (${decision.reason}) — ` +
-          `generator output withheld; ${rows}; ${acceptGeneratedAdvice(existing)}`,
-      );
-      continue;
-    }
-    writeFileSync(rulePath, decision.content!);
-    actions.push(
-      `${decision.action === "create" ? "GENERATED" : "UPDATED"}: .claude/rules/${rule.filename}`,
-    );
-  }
+  for (const rule of scopedRules) writeScopedRule(rulesDir, rule, actions);
 
   return buildAgentsMdContent(scan, today);
+}
+
+/**
+ * Write one generated rule into `rulesDir` through `decideRuleWrite`: GENERATED,
+ * UPDATED, or PRESERVED for a file the harness is no longer the author of.
+ * The scaffold's loop and `writeSpecsRoutingRule` both call it (#5377), so the
+ * two cannot decide a write differently.
+ */
+export function writeScopedRule(rulesDir: string, rule: GeneratedRule, actions: string[]): void {
+  const rulePath = join(rulesDir, rule.filename);
+  const existing = existsSync(rulePath) ? readFileSync(rulePath, "utf-8") : null;
+  const decision = decideRuleWrite(existing, rule.content);
+  if (decision.action === "preserve") {
+    // Reported, never resolved. A divergence the run silently fixed is the
+    // defect; a divergence named in the report is a decision for a human.
+    //
+    // Preservation is per-FILE and staleness is per-ROW (#1287), so the
+    // skip says which generated rows the file no longer reproduces. Without
+    // it one hand-edited row freezes every other row in the file and a
+    // consumer who upgraded to receive a correction never learns it did not
+    // arrive. See lib/rule-row-drift.ts for why the row is the unit, why
+    // #1148's per-file `generated-sha` discriminator cannot express this,
+    // and why this reports rather than rewrites.
+    const rows = rowDriftClause(ruleRowDrift(existing!, rule.content));
+    actions.push(
+      `PRESERVED: .claude/rules/${rule.filename} (${decision.reason}) — ` +
+        `generator output withheld; ${rows}; ${acceptGeneratedAdvice(existing)}`,
+    );
+    return;
+  }
+  writeFileSync(rulePath, decision.content!);
+  actions.push(
+    `${decision.action === "create" ? "GENERATED" : "UPDATED"}: .claude/rules/${rule.filename}`,
+  );
+}
+
+/**
+ * `create-spec`'s rule step (#5377): list the new spec in
+ * `.claude/rules/specs-routing.md` and write no other rule. HYGIENE-4 refuses a
+ * spec the table does not list, and the table is otherwise written only by the
+ * next scaffold. A tree with no spec gets no rule (an empty table would turn
+ * the first push's SKIP into a refusal). A hand-edited rule is PRESERVED, and
+ * the step then says what HYGIENE-4 will want.
+ */
+export function writeSpecsRoutingRule(root: string, actions: string[]): void {
+  const specs = scanSpecs(root);
+  if (specs.length === 0) return;
+  const rulesDir = join(root, ".claude", "rules");
+  if (!existsSync(rulesDir)) mkdirSync(rulesDir, { recursive: true });
+  const before = actions.length;
+  writeScopedRule(rulesDir, specsRoutingRule(root, specs), actions);
+  if (actions.slice(before).some(a => a.startsWith("PRESERVED"))) {
+    // HYGIENE-4's own reading: a spec is listed when its file name appears in the text.
+    const kept = readFileSync(join(rulesDir, "specs-routing.md"), "utf-8");
+    const unlisted = specs.filter(s => !kept.includes(s.file));
+    if (unlisted.length > 0) {
+      actions.push(
+        `HYGIENE-4 will refuse the push until .claude/rules/specs-routing.md lists ` +
+          `${unlisted.map(s => s.file).join(", ")} — add a row for each`,
+      );
+    }
+  }
 }
 
 /**

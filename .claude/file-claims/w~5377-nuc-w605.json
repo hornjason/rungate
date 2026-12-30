@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5377-nuc-w605",
+      "paths": [
+        "lib/generators/agents-md.ts",
+        "lib/scaffold/steps.ts",
+        "scripts/create-spec.ts",
+        "test/readme-quick-start.test.ts"
+      ],
+      "issue": 5377
+    }
+  ]
+}
