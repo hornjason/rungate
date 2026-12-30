@@ -8,10 +8,10 @@
  * no generation logic (agents-md, agent-briefs, code-map) is imported here
  * (SC-365, AC-3).
  */
-import { existsSync, readFileSync, statSync } from "fs";
+import { existsSync, lstatSync, readFileSync, statSync } from "fs";
 import { readdirSorted } from "./readdir-sorted";
 import { fileExtensions } from "./file-extensions";
-import { join, basename } from "path";
+import { join, basename, resolve } from "path";
 import { resolveConfig } from "./config-loader";
 // A leaf, not a generator. SC-365 / AC-3 keeps generation logic out of the
 // scanner; `lib/harness-identity.ts` imports nothing but fs and path, and
@@ -63,6 +63,13 @@ export type { ProjectType } from "./generators/types";
 export type ScannedProject = ProjectScan & { skippedNonRegular: string[] };
 
 // ── Project type detection ─────────────────────────────────────
+
+/**
+ * #5414: the one reading of "this tree has no manifest, so the scaffold will write one" (lstat says ENOENT; a dangling link is a manifest, and any other error reads false). The scaffold and `scanProject` (so prompt-audit) both call it, so they read the same type for the same tree.
+ */
+export function manifestWillBeWritten(root: string): boolean {
+  try { lstatSync(join(root, "package.json")); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; }
+}
 
 /**
  * `willWriteManifest` (#5271): the run is about to write a package manifest this tree lacks, so the type
@@ -691,9 +698,9 @@ function detectPromptPrefix(root: string): string {
 // ── Main scanner ───────────────────────────────────────────────
 
 export function scanProject(root: string): ScannedProject {
-  const type = detectProjectType(root);
+  const type = detectProjectType(root, { willWriteManifest: manifestWillBeWritten(root) });
   const pkgPath = join(root, "package.json");
-  let pkgName = basename(root);
+  let pkgName = basename(resolve(root));
   let pkgDesc = "";
 
   if (existsSync(pkgPath)) {

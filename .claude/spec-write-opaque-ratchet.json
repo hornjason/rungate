@@ -88,6 +88,7 @@
     "lib/scaffold/steps.ts::p | agentName: destructured (nested), root: parameter (nested)",
     "lib/scaffold/steps.ts::pkgPath | projectPath: parameter (nested)",
     "lib/scaffold/steps.ts::pkgPath | projectPath: parameter (nested)",
+    "lib/scaffold/steps.ts::pkgPath | projectPath: parameter (nested)",
     "lib/scaffold/steps.ts::pkgPath | root: parameter (nested)",
     "lib/scaffold/steps.ts::pkgPath | root: parameter (nested)",
     "lib/scaffold/steps.ts::rulePath | rulesDir: parameter (nested), rule: parameter (nested)",

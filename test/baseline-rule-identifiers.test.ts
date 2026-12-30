@@ -186,6 +186,9 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
         "skipped forever", "once removed a consumer", "engine: copilot", "| Strategy | What re-scaffold does |",
         "### AGENTS.md is section-owned", "### An agent brief is section-owned too",
         "### The workflow files are job-owned, not file-owned", "### Every workflow file is reported, owned or not",
+        // #5409: incidents from one project's sandbox that the prose scan cannot read.
+        "ls -lO", "parseInt(raw)", "delete most of the file", "generator determinism",
+        "all taken from the list above", "not a nicety", "unclaimed, small, self-contained",
       ]) {
         expect(text, `${r.filename} carries "${phrase}"`).not.toContain(phrase);
       }

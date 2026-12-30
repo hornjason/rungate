@@ -459,7 +459,7 @@ export function generateAgentsMdContent(
 ): string {
   const pkgPath = join(projectPath, "package.json");
   let pkgDesc = "";
-  let pkgName = basename(projectPath);
+  let pkgName = basename(resolve(projectPath));
   if (existsSync(pkgPath)) {
     try {
       const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
@@ -1061,7 +1061,7 @@ export function generateAgentBriefsStep(
   }
 
   const briefScan: ProjectScan = {
-    name: basename(root),
+    name: basename(resolve(root)),
     type: detectedType,
     root,
     identity: projectIdentity,
@@ -1284,7 +1284,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       actions.push(notAnObjectRefusal(RUNGATE_CONFIG_RELATIVE_PATH, existing));
       return;
     }
-    auditExistingConfig(existing, scannedPages, scannedConsumers, actions, rungateDir, opts.pruneConsumers === true);
+    auditExistingConfig(existing, scannedPages, scannedConsumers, actions, rungateDir, opts.pruneConsumers === true, manifestScripts(root), root);
     // #2050: the two label keys that fail closed when absent.
     reconcileLabelKeys(rungateDir, actions, root);
   } else if (existsSync(harnessPath)) {
@@ -1305,7 +1305,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       // Simple monolith without split-worthy content — audit only
       // No rungateDir on this path (the monolith layout), so pruning has
       // nowhere to write and is not offered rather than silently not happening.
-      auditExistingConfig(existing, scannedPages, scannedConsumers, actions);
+      auditExistingConfig(existing, scannedPages, scannedConsumers, actions, undefined, false, manifestScripts(root), root);
       // #2050: the monolith is not rewritten, so each missing key is named.
       actions.push(...labelKeyRepairs(existing, { file: relative(root, harnessPath), rewrites: false }).lines);
       actions.push(...boardKeyRepairs(existing, activeSpecReading(root), { file: relative(root, harnessPath), rewrites: false }).lines);
@@ -1314,7 +1314,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
     // No config exists — create directory structure
 
     // Prefer package.json name, fall back to directory basename
-    let projectName = basename(root);
+    let projectName = basename(resolve(root));
     if (existsSync(pkgPath)) {
       try {
         const pkg = JSON.parse(readFileSync(pkgPath, "utf-8"));
@@ -1332,7 +1332,13 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
       repo,
       issueRepo: repo,
       dev: {
-        start: makeTarget("dev-all") ? "make dev-all" : "bun run dev",
+        // #5415: `bun run dev` only when the manifest declares that script;
+        // otherwise the key is left out (JSON drops `undefined`), as
+        // `scripts/scaffold-rungate-config.ts` does. A guessed start command
+        // lands in AGENTS.md's Environment section and exits 1 there.
+        start: makeTarget("dev-all")
+          ? "make dev-all"
+          : declaresScript(manifestScripts(root), "dev") ? "bun run dev" : undefined,
         apiBase: detectedPort ? `http://localhost:${detectedPort}` : null,
         // Detected, never defaulted (#346).
         //
@@ -1695,6 +1701,45 @@ export function pruneStaleConsumers(
   return true;
 }
 
+/**
+ * #5415 — the `scripts` the project's `package.json` declares: `{}` when the
+ * manifest is absent or has none, and `null` when it exists and cannot be
+ * read, so a caller never reports "declares no script" about a file it could
+ * not parse.
+ */
+function manifestScripts(root: string): Record<string, unknown> | null {
+  const path = join(root, "package.json");
+  if (!existsSync(path)) return {};
+  try {
+    const scripts = JSON.parse(readFileSync(path, "utf-8"))?.scripts;
+    return scripts && typeof scripts === "object" && !Array.isArray(scripts) ? scripts : {};
+  } catch {
+    return null;
+  }
+}
+
+/** A script the manifest declares itself (never an inherited key) with a command string. */
+function declaresScript(scripts: Record<string, unknown> | null, name: string): boolean {
+  return scripts !== null && Object.hasOwn(scripts, name) && typeof scripts[name] === "string";
+}
+
+/**
+ * `bun run <name>` also runs an executable from `node_modules/.bin`, so a name
+ * with no script is still a working command when the bin is installed, or when
+ * the manifest lists a package of that name (a tree not yet installed).
+ */
+function providesBin(root: string, name: string): boolean {
+  if (existsSync(join(root, "node_modules", ".bin", name))) return true;
+  try {
+    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf-8"));
+    return ["dependencies", "devDependencies", "optionalDependencies"].some(
+      (k) => pkg?.[k] && typeof pkg[k] === "object" && Object.hasOwn(pkg[k], name),
+    );
+  } catch {
+    return false;
+  }
+}
+
 function auditExistingConfig(
   existing: any,
   scannedPages: Record<string, string>,
@@ -1702,8 +1747,23 @@ function auditExistingConfig(
   actions: string[],
   rungateDir?: string,
   prune = false,
+  scripts: Record<string, unknown> | null = {},
+  root?: string,
 ): void {
   const issues: string[] = [];
+
+  // #5415: a `dev.start` of `bun run <name>` where the manifest declares no
+  // `<name>` script exits 1 at every session's launch. Named, never rewritten:
+  // the key may be the project's own choice.
+  const start = existing?.dev?.start;
+  const runMatch = typeof start === "string" ? /^bun run (\S+)$/.exec(start.trim()) : null;
+  // A manifest that cannot be read (`scripts` null) is not evidence of a gap.
+  if (runMatch && scripts !== null && !declaresScript(scripts, runMatch[1]) && !(root && providesBin(root, runMatch[1]))) {
+    issues.push(
+      `CONFIG: dev.start is \`${start}\` but package.json declares no "${runMatch[1]}" script — ` +
+      `set dev.start to the command that starts this project, or delete the key`,
+    );
+  }
 
   // #121. The audit used to not even be PASSED the directory, so it could
   // not have read these if it wanted to — and it said "aligned with code"
@@ -1903,7 +1963,7 @@ export function generateCodeMapStep(
 }
 
 function generateCodeMapInline(root: string, outPath: string, actions: string[]): void {
-  const name = basename(root);
+  const name = basename(resolve(root));
   const skip = new Set(["node_modules", ".git", "reference", "dist", "build", ".next", ".fallow"]);
   const dirs: Array<{ name: string; types: string[] }> = [];
   for (const entry of readdirSorted(root)) {
@@ -6809,7 +6869,7 @@ export function createPackageManifest(root: string, actions: string[], version?:
     if (st.isSymbolicLink()) actions.push("REFUSED: package.json (a symbolic link; the scaffold does not write through one)");
     return false;
   }
-  const name = (() => { const n = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project"; return n === HARNESS_PACKAGE ? `${n}-app` : n; })();
+  const name = npmSafePackageName(root);
   const pkg = {
     name,
     private: true,
@@ -6824,6 +6884,60 @@ export function createPackageManifest(root: string, actions: string[], version?:
   }
   actions.push("CREATED: package.json (name, private, scripts.test, devDependencies.rungate) — run bun install before the first push");
   return true;
+}
+
+/**
+ * The name `createPackageManifest` writes, and `ensurePackageName` adds (#5410): the directory's
+ * basename as npm accepts it. `resolve` first, because `basename(".")` is ".".
+ */
+function npmSafePackageName(root: string): string {
+  const n = basename(resolve(root)).toLowerCase().replace(/[^a-z0-9._-]/g, "-").replace(/^[._]/, "-").slice(0, 214) || "project";
+  return n === HARNESS_PACKAGE ? `${n}-app` : n;
+}
+
+/** Puts `name` first in a manifest that has none. False when it already has one (never overwritten). */
+function applyPackageName(pkg: Record<string, any>, root: string): boolean {
+  if (pkg.name !== undefined) return false;
+  const rest = Object.entries(pkg);
+  for (const k of Object.keys(pkg)) delete pkg[k];
+  pkg.name = npmSafePackageName(root);
+  for (const [k, v] of rest) Object.defineProperty(pkg, k, { value: v, enumerable: true, writable: true, configurable: true });
+  return true;
+}
+
+/**
+ * #5410, SC-73: PKG-2 checks `name` first, and `bun add -d rungate` writes a manifest without one.
+ * Adds the directory's npm-safe name when it is missing, never over an existing value and never
+ * through a symbolic link. `addPaiHarnessDevDep` calls it on its skip path; its add path does the same in memory.
+ */
+export function ensurePackageName(projectPath: string, actions: string[]): void {
+  const pkgPath = join(projectPath, "package.json");
+  if (!existsSync(pkgPath)) return;
+  if (lstatSync(pkgPath).isSymbolicLink()) {
+    actions.push("REFUSED: package.json name (a symbolic link; the scaffold does not write through one, and the target may be outside this project)");
+    return;
+  }
+  let pkg: Record<string, any>;
+  let raw = "";
+  try {
+    raw = readFileSync(pkgPath, "utf-8");
+    pkg = JSON.parse(raw);
+    if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json name (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add a "name"`);
+    return;
+  }
+  if (!applyPackageName(pkg, projectPath)) return;
+  const indent = raw.match(/^[ \t]+(?=")/m)?.[0] ?? (raw.includes("\n") ? 2 : 0);
+  const eol = raw.includes("\r\n") ? "\r\n" : "\n";
+  const body = JSON.stringify(pkg, null, indent) + "\n";
+  try {
+    writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
+  } catch (e) {
+    actions.push(`UNMEASURED: package.json name (OWED) — package.json could not be written (${(e as Error).message}); add a "name"`);
+    return;
+  }
+  actions.push("UPDATED: package.json (name)");
 }
 
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
@@ -6851,6 +6965,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   if (plan.action === "skip") {
     actions.push(`SKIP: rungate devDep (${plan.reason})`);
     // The pin is right, but `scripts.test` is a separate fact PKG-2 checks (#3816).
+    ensurePackageName(root, actions);
     ensurePackageTestScript(root, actions);
     return;
   }
@@ -6867,6 +6982,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
     }
   }
 
+  const namedNow = applyPackageName(pkg, root); // #5410: PKG-2 checks `name` first; `plan` reads devDependencies, which the reorder keeps
   if (!pkg.devDependencies) pkg.devDependencies = {};
   pkg.devDependencies["rungate"] = plan.write;
 
@@ -6881,6 +6997,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   // migration also the before and after (#475 SC-4) — the reported cost was
   // a consumer who did not know this was in their package.json until a
   // container build died over it.
+  if (namedNow) actions.push("UPDATED: package.json (name)");
   actions.push(
     plan.action === "migrate"
       ? `UPDATED: package.json (rungate devDep migrated: ${plan.reason})`

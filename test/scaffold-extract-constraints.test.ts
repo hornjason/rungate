@@ -216,8 +216,8 @@ describe("#2274: scaffold and re-scaffold run it, and AGENTS.md is untouched by 
         spawnSync("bun", [join(ROOT, "scripts", "scaffold-project.ts"), dir, ...extra], { cwd: ROOT, encoding: "utf-8" });
       const first = scaffold("--fix");
       expect(first.stdout).toContain(RULE);
-      // A fresh tree's second scaffold re-detects the project type (content on
-      // the first run, infra once scaffold has added .github/) and rewrites
+      // A fresh tree's second scaffold re-detects the project type (code on both
+      // runs: run 1 writes the manifest, #5414) and rewrites
       // AGENTS.md's identity line — unrelated to the scan. Settle it first.
       scaffold("--fix");
       const before = readFileSync(join(dir, "AGENTS.md"));

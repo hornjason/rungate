@@ -257,11 +257,11 @@ describe("scanner: project type detection", () => {
     expect(scan.type).toBe("code");
   });
 
-  test("detects content project with only markdown", () => {
+  test("a manifest-less markdown tree reads code, as the scaffold reads it once it writes the manifest (#5414)", () => {
     tmpDir = createTempDir();
     writeFileSync(join(tmpDir, "posts.md"), "# Posts");
     const scan = scanProject(tmpDir);
-    expect(scan.type).toBe("content");
+    expect(scan.type).toBe("code");
   });
 
   test("detects infra project with docker-compose", () => {

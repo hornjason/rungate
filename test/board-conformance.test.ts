@@ -1676,6 +1676,48 @@ process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
     expect(r.out).toContain("every reading is met");
   });
 
+  /**
+   * #5422: the producer is told who is calling through the environment, not
+   * through argv, so its argv stays what the cases here pin. The stand-in
+   * writes the variable it saw to a file.
+   */
+  test("it tells the producer it is the caller through the environment, and argv is unchanged", () => {
+    const { command, argvAt } = stage(`
+import { writeFileSync } from "fs";
+import { join } from "path";
+writeFileSync(join(import.meta.dir, "argv.json"), JSON.stringify(process.argv.slice(2)));
+writeFileSync(join(import.meta.dir, "caller.txt"), String(process.env.RUNGATE_BOARD_SNAPSHOT_CALLER));
+process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
+`);
+    const r = run(command, ["--produce", "--spec", "specs/X.md", "--prefix", "P"]);
+    expect(r.code, `--produce refused a board every reading meets:\n${r.out}${r.err}`).toBe(0);
+    expect(readFileSync(join(dirname(argvAt), "caller.txt"), "utf-8")).toBe("board-conformance");
+    expect(JSON.parse(readFileSync(argvAt, "utf-8"))).toEqual(["specs/X.md", "--prefix", "P"]);
+  });
+
+  /**
+   * The two files spell the variable separately (board-conformance imports
+   * nothing relative), so this runs the REAL producer through the REAL spawn
+   * in a project with no spec configured: a typo on either side reads as the
+   * direct-run wording here.
+   */
+  test("the real producer, spawned by the real command, refuses in board-conformance's words", () => {
+    const empty = mkdtempSync(join(SCRATCH, "consumer-"));
+    const r = spawnSync("bun", [SCRIPT], {
+      cwd: empty,
+      encoding: "utf-8",
+      env: { ...process.env, GITHUB_REPOSITORY: "", RUNGATE_BOARD_SNAPSHOT_CALLER: "" },
+      timeout: 45_000,
+    });
+    const text = `${r.stdout}${r.stderr}`;
+    expect(r.status, text).not.toBe(0);
+    expect(text).toContain("Pass `--spec <spec.md>`");
+    expect(text).toContain("rungate board-conformance --spec <spec.md> --prefix <name>");
+    expect(text).not.toContain("first argument");
+    expect(text).not.toContain("scripts/board-snapshot.ts");
+    expect(text).not.toContain("rungate board-snapshot");
+  }, 60_000);
+
   test("--repo is optional, and omitting it forwards nothing in its place", () => {
     const { command, argvAt } = stage(ECHOING_PRODUCER);
     const r = run(command, ["--produce", "--spec", "specs/X.md", "--prefix", "Pipeline"]);
