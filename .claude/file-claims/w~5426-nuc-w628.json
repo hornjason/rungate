@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5426-nuc-w628",
+      "paths": [
+        ".github/workflows/issue-audit.yml",
+        "scripts/audit-issue-closures.ts",
+        "lib/issue-closure-audit.ts",
+        "test/audit-issue-closures.test.ts"
+      ],
+      "issue": 5426
+    }
+  ]
+}
