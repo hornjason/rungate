@@ -3187,6 +3187,9 @@ function idleReadLine(command: string, depth = 0): boolean {
   });
 }
 
+/** Escapes regex metacharacters, so a shell variable name read from a command line is only ever literal text in a built pattern. */
+const reEsc = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
 /**
  * #4906: a shell run on `$A`, where `A` was given one literal path earlier in the line (`A=~/x/run.sh; bash $A f`), is run on
  * that path. The path is written into the line, so the reading that already handles `bash ~/x/run.sh f` applies. A name
@@ -3200,11 +3203,11 @@ function resolveScriptVars(command: string): string {
     const start = out.indexOf(m[0]);
     if (start < 0 || (quote && path.startsWith("~"))) continue;
     const at = start + m[0].length;
-    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=[^\\s;&|]*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*(?:[A-Za-z_]\\w*=[^\\s;&|]*[ \\t]+)*(?:\\S*/)?(?:${[...SHELLS].join("|")})[ \\t]+)(?:"\\$${reEsc(name)}"|\\$${reEsc(name)})(?![\\w{])`, "g");
     const next = out.replace(use, (whole, head: string, offset: number) => offset >= at ? `${head}${path}` : whole);
     // The name is then spelled once in the line, at its assignment: any other spelling (`for A in -c`, `mapfile A`, `A+=`,
     // `${A:=x}`, `read A`, a second `A=`) could change what it holds before the shell runs it, so the line is left as typed.
-    if (next !== out && (next.match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length === 1) out = next;
+    if (next !== out && (next.match(new RegExp(`\\b${reEsc(name)}\\b`, "g")) ?? []).length === 1) out = next;
   }
   return resolveHeadVars(out);
 }
@@ -3225,7 +3228,7 @@ function resolveHeadVars(command: string): string {
     const start = out.indexOf(m[0]);
     if (start < 0) continue;
     const at = start + m[0].length;
-    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*)(?:"\\$${name}"|\\$${name})(?![\\w{])`, "g");
+    const use = new RegExp(`((?:^|[;&|\\n(]|\\b(?:then|do|else))[ \\t]*)(?:"\\$${reEsc(name)}"|\\$${reEsc(name)})(?![\\w{])`, "g");
     const how = nameFixedOnce(command, name, path.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), true);
     if (!how) continue;
     // An assignment joined by `&&` runs only when the commands before it succeed: a use is read only inside that same `&&` chain.
@@ -3981,7 +3984,7 @@ function withoutSyntaxChecks(command: string): string {
 function nameFixedOnce(command: string, name: string, valueSource: string, chain = false): false | "plain" | "chained" {
   const flat = command.replace(/["'\\]/g, "");
   // With `chain`, an assignment joined by `&&` is read too: it runs only when the commands before it succeed, so a use is safe only within that same chain.
-  const assign = new RegExp(`(?:^|[;\\n]${chain ? "|&&" : ""})[ \\t]*${name}=${valueSource}[ \\t]*(?=$|[;\\n]${chain ? "|&&" : ""})`, "g");
+  const assign = new RegExp(`(?:^|[;\\n]${chain ? "|&&" : ""})[ \\t]*${reEsc(name)}=${valueSource}[ \\t]*(?=$|[;\\n]${chain ? "|&&" : ""})`, "g");
   const found = [...flat.matchAll(assign)];
   if (found.length !== 1) return false;
   // A conditional (`a && N=x`, `then N=x`), a group or a function body (`{`, `(`) may never run the assignment.
@@ -3994,7 +3997,7 @@ function nameFixedOnce(command: string, name: string, valueSource: string, chain
   const LEAD = String.raw`(?:^|[;&|\n({]|\b(?:then|do|else))[ \t]*`;
   if (new RegExp(`${LEAD}(?:printf[ \\t]+-v|declare|typeset|local|export|readonly|read|mapfile|readarray|getopts)(?=[\\s;&|)]|$)[^;&|\\n]*\\$`).test(flat) || new RegExp(`${LEAD}(?:eval|source|\\.)(?=[\\s;&|)]|$)`).test(flat)) return false;
   if (words(/\b(?:if|for|while|until|case|select)\b/g) !== words(/\b(?:fi|done|esac)\b/g)) return false;
-  if ((flat.replace(new RegExp(`\\$\\{?${name}\\}?`, "g"), "").match(new RegExp(`\\b${name}\\b`, "g")) ?? []).length !== 1) return false;
+  if ((flat.replace(new RegExp(`\\$\\{?${reEsc(name)}\\}?`, "g"), "").match(new RegExp(`\\b${reEsc(name)}\\b`, "g")) ?? []).length !== 1) return false;
   return found[0][0].trimStart().startsWith("&&") ? "chained" : "plain";
 }
 

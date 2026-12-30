@@ -27,14 +27,10 @@
  * specs/HARNESS-STANDARD.md § SC-833..836.
  */
 
-import { createHmac } from "crypto";
-import { readFileSync, existsSync, writeFileSync } from 'fs';
-import { parseHookInput, findWorkflowState, parseCloseTarget, redactSecrets, HARNESS_ROOT } from './lib/utils';
+import { parseHookInput, parseCloseTarget } from "./lib/utils";
+import { shipGateDecision } from "../lib/close-wrap";
 import { commentTemplateViolation, COMMENT_INVOCATION } from './lib/comment-template';
-import { createGitHubClient, getIssue } from '../lib/github';
 import { payloadEditRefusal } from '../lib/payload-edit-guard';
-import { gateSaltPath } from '../lib/paths';
-import { useCloseAccount } from './lib/close-account';
 function block(reason: string): never {
   console.log(JSON.stringify({ decision: 'block', reason }));
   process.exit(0);
@@ -45,18 +41,6 @@ function block(reason: string): never {
 function validateCommentTemplate(command: string) {
   const violation = commentTemplateViolation(command);
   if (violation) block(violation);
-}
-
-function validateHmac(wf: any, slug: string, issueNum: string) {
-  const gateHash = wf.gates?.ship?.hash;
-  const saltPath = gateSaltPath(undefined, true); // the root the gates resolve, found inside lib/paths.ts, never the utils default (#5269)
-  if (!gateHash) { console.error('[close-guard] WARN: Ship PASS without HMAC'); return; }
-  if (!existsSync(saltPath)) block(`Cannot close #${issueNum} — the ship PASS carries a hash but there is no gate salt at ${saltPath} to check it against.`);
-  const salt = readFileSync(saltPath, 'utf-8').trim();
-  const commitSha = wf.gates?.ship?.commitSha || 'unknown';
-  const hmacInput = `${slug}:${wf.issue}:PASS:${commitSha}`;
-  const expected = createHmac('sha256', salt).update(hmacInput).digest('hex').substring(0, 16);
-  if (gateHash !== expected) block(`Cannot close #${issueNum} — gate HMAC mismatch. Results may be fabricated.`);
 }
 
 async function main() {
@@ -91,57 +75,13 @@ async function main() {
       `which issue #${issueNum} is. Re-run it naming one: --repo owner/name.`,
     );
   }
-  const repo = target.repo;
-  const wf = findWorkflowState(issueNum);
-  if (!wf) {
-    // #140: the labels are the only evidence left here, and FAILING to read
-    // them is not the same as reading them and finding nothing. Only one of
-    // those is safe to treat as permission, so the catch below blocks rather
-    // than warning. Do not reintroduce an empty catch.
-    let labelNames: string;
-    try {
-      useCloseAccount(command); // #3548: read labels as the account the close runs as
-      const github = createGitHubClient();
-      const issueData = await getIssue(github, repo, parseInt(issueNum, 10));
-      labelNames = (issueData.labels || []).map((l: any) => typeof l === 'string' ? l : l.name).join('\n');
-    } catch (e: any) {
-      // Scrub before printing — the message can carry the request URL, and a
-      // block reason is echoed into transcripts and issue comments.
-      const detail = redactSecrets(String(e?.message || e)).slice(0, 200);
-      block(
-        // Naming the repo is not decoration: it is how anyone sees WHICH
-        // repository the guard vetted, which is the defect #143 reports.
-        `Cannot close #${issueNum} — no workflow-state.json, and its labels in ${repo} could ` +
-        `not be read to check whether it is protected: ${detail}\n` +
-        `Fix the GitHub access (GITHUB_TOKEN or GH_TOKEN) and retry, or close it on GitHub ` +
-        `directly if you have already confirmed it does not need to ship.`,
-      );
-    }
 
-    if (labelNames.includes('p1-ship-next') || labelNames.includes('p2-this-week')) {
-      block(`Cannot close #${issueNum} — has ${labelNames.includes('p1') ? 'p1-ship-next' : 'p2-this-week'} label but no workflow-state.json. Ship it by a pull request that says \`Fixes #${issueNum}\` and let the merge close it.`);
-    }
-    console.log(`<system-reminder>\nWARNING: Closing #${issueNum} but no workflow-state.json found.\nIf this issue went through ship, gates may not have been run.\n</system-reminder>`);
-    process.exit(0);
-  }
-
-  const state = wf.data;
-  if (state.gates?.ship?.result === 'PASS') {
-    validateHmac(state, wf.slug, issueNum);
-    try {
-      state.phase = 'DONE';
-      state.updatedTs = new Date().toISOString();
-      writeFileSync(wf.path, JSON.stringify(state, null, 2) + '\n');
-      console.error(`[close-guard] Updated phase to DONE for #${issueNum}`);
-    } catch (e: any) {
-      // Was `catch {}`. Non-fatal (the ship gate passed), but a failed write
-      // leaves state reading un-shipped on a closed issue — report it (SC-606).
-      console.error(`[close-guard] Could not persist phase=DONE for #${issueNum}: ${redactSecrets(String(e?.message || e)).slice(0, 200)}`);
-    }
-    process.exit(0);
-  }
-
-  block(`Cannot close #${issueNum} — ship-gate result is "${state.gates?.ship?.result || 'not set'}". Run: bun run ${HARNESS_ROOT}/gates/run-gate.ts --gate ship --slug ${wf.slug}`);
+  // The ship-gate decision (workflow state, HMAC, labels) lives in lib/close-wrap.ts, shared with the gh wrapper (#5425).
+  const d = await shipGateDecision(command, issueNum, target.repo, false);
+  if (d.block) block(d.block);
+  if (d.stdout) console.log(d.stdout);
+  if (d.stderr) console.error(d.stderr);
+  process.exit(0);
 }
 
 main();
