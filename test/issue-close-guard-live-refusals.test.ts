@@ -1,7 +1,7 @@
 /**
  * #5313: shapes IssueCloseGuard refused although no `gh` runs on the line, read from the refusals of one 24 h window (counts in the PR).
  * List A is one reduced, hand-written line per shape and per variant (no path, repository or host from a transcript), each expected
- * `none`. List B is thirteen lines, one per shape, with a real close spliced in, each expected to stay refused: a List B line that
+ * `none`. List B is one line per shape, with a real close spliced in (#5405 adds the shapes its readings must not clear), each expected to stay refused: a List B line that
  * reads `none` is the stop the helm named (P-072). Rows are literal lines read with `parseCloseTarget`: no network, no login.
  * The words that make a line a close are assembled, so this file's own text is no close.
  */
@@ -37,6 +37,16 @@ const LIST_A: [string, string][] = [
   ["script variable, output file appended to", `R=/x/relay.sh; BRIDGE_LIVE=1 bash $R a 'note b' > run.out 2>&1; echo "exit $?" >> run.out`],
   ["script variable, plain script and a print", `R=~/bin/relay.sh; bash "$R" a b; echo done >> log.txt`],
   ["head variable, assigned in an && chain and used in it", `mkdir -p d && cd d && E="env -i HOME=/tmp/h PATH=/tmp/g" && $E git --version && echo "exit $?"`],
+  // #5405: reduced from the 101 lines still refused after #5313. Each reads `ambiguous` on the guard before #5405.
+  ["a loop of shells that set positional names, one text per round", `for x in "o/a 1" "o/b 2"; do bash -c "set -- $x; echo \\"== \\$1#\\$2\\"; bun x.ts reply --repo \\$1 --pr \\$2 --list 2>&1 | tail -5"; done`],
+  ["a loop of idle substitutions inside a print", `cd /tmp/t && for i in $(seq 1 13); do echo "row $i: $(grep -E ' pass$' row$i.log | tr -d ' ') | $(grep -c 'Error' row$i.log) syntax"; done`],
+  ["perl print beside a script", `perl -ne 'print unless /x/' f.txt; bash run.sh`],
+  ["perl print piped to tail beside a script", `perl -ne 'print unless /x/' f.txt | tail -3; bash run.sh`],
+  ["a print appended to a file, read by tail into cut", `bash run.sh > out.txt 2>&1; echo "exit $?" >> out.txt; tail -4 out.txt | cut -c1-200`],
+  ["literal bash -c wrapper, print appended, tail into cut", `nohup bash -c "bash run.sh a; echo EXIT=\\$? >> o.txt; tail -2 o.txt | cut -c1-9" > /dev/null 2>&1 &`],
+  ["literal bash -c wrapper, print with an escaped quote", `nohup bash -c "bash run.sh a; echo \\"EXIT \\$?\\" >> o.txt" > /dev/null 2>&1 &`],
+  ["print to /dev/null beside a bash -c script", `echo "start $1" > /dev/null; bash -c "bash run.sh"`],
+  ["print with 2>&1 beside a script", `echo "start $X" 2>&1; bash run.sh`],
   ["background shell body runs a script, output to an unread file", `cd /t/b && nohup bash -c 'bash plugins/x/run.sh --only "#24: hold"; echo "EXIT $?"' > /tmp/b.out 2>&1 & echo started`],
   ["shell body runs a script, then a loop prints", `nohup bash -c 'bash ./run.sh a b' > b.out 2>&1 & sleep 1; for n in a b; do echo "== $n"; tail -2 b.out; done`],
 ];
@@ -112,12 +122,58 @@ const LIST_B: [string, string][] = [
   ["script written by sort -o in the shell body", `${SP} > l.txt; bash -c 'sort -o run.sh l.txt; bash run.sh'`],
   ["head variable, assigned after && and used after a semicolon", `[ -d x ] && C=/bin/ls; "$C" issue clo$Z 5 --repo o/r`],
   ["head variable, assigned after && and used after ||", `[ -d x ] && C=/bin/ls || "$C" issue clo$Z 5 --repo o/r`],
+  // #5405: each of these reads `none` for a reason the new readings hold to (print flow, a literal binding, an idle substitution).
+  ["print into a shell", `printf '${G} issue ${C} 5' | sh`],
+  ["print to a file, the line runs it", `echo '${G} issue ${C} 5' > r.sh; bash r.sh`],
+  ["print to a file, a reader beside, the line runs it", `echo '${G} issue ${C} 5' > r.sh; tail -2 r.sh | cut -c1-9; bash r.sh`],
+  ["print inside bash -c piped into a shell", `bash -c "echo hi; echo '${G} issue ${C} 5' | sh"`],
+  ["perl print piped into a shell", `perl -e 'print "${G} issue ${C} 5"' | sh`],
+  ["perl print built from pieces piped into a shell", `perl -e 'print "${G} issue ", "${C} 5"' | sh`],
+  ["perl -i prints a script, the line runs it", `perl -i -pe 'print "${G} issue ${C} 5\\n"' r.sh; bash r.sh`],
+  ["perl -pi builds a script, the line runs it", `perl -pi -e 's/a/${G} issue ${C} 5/' r.sh; echo go; bash r.sh`],
+  ["perl print redirected to a script", `perl -ne 'print "${G} issue ${C} 5\\n"' in.txt > r.sh; bash r.sh`],
+  ["perl print through tee to a script", `perl -e 'print "${G} issue ${C} 5\\n"' | tee r.sh; bash r.sh`],
+  ["perl runs the close itself", `perl -e 'system("${G} issue ${C} 5")'; bash run.sh`],
+  ["perl prints and runs the close", `perl -e 'print "x"; system("${G} issue ${C} 5")'; bash run.sh`],
+  ["awk runs the close itself", `awk 'BEGIN{print "x"; system("${G} issue ${C} 5")}'; bash run.sh`],
+  ["awk print piped to a shell", `awk '{print "${G} issue ${C} 5" | "sh"}' f; bash run.sh`],
+  ["awk print written to a script", `awk '{print "${G} issue ${C} 5" > "r.sh"}' f; bash r.sh`],
+  ["print to a file, tail of it into a shell", `echo '${G} issue ${C} 5' > out; tail -1 out | sh`],
+  ["print to a file, tail of it into a script", `echo '${G} issue ${C} 5' >> out; tail -4 out > r.sh; bash r.sh`],
+  ["print to a file, tail of it into xargs", `echo '${G} issue ${C} 5' >> out; tail -1 out | xargs sh -c`],
+  ["literal bash -c, then a shell reads a file", `bash -c "echo go"; cat $f | bash`],
+  ["literal bash -c, then a print into a shell", `bash -c "echo go"; echo '${G} issue ${C} 5' | bash`],
+  ["print to /dev/null, then bash -c runs a close", `echo x > /dev/null; bash -c '${G} issue ${C} 5'`],
+  ["print with 2>&1 piped into a shell", `echo '${G} issue ${C} 5' 2>&1 | sh`],
+  ["print to a file named like /dev/null", `echo '${G} issue ${C} 5' > /dev/nullx; bash /dev/nullx`],
+  ["print to a file, then a redirect of stderr", `echo '${G} issue ${C} 5' >&2 > r.sh; bash r.sh`],
+  ["a loop of prints piped into a shell (#4794)", `for f in a; do echo $f; done | sh`],
+  ["environment value printed into a shell", `printf '%s' "$FOO" | sh`],
+  ["environment list in a for, close with a verb variable", `for f in $LIST; do echo $f; done; bash -c "${G} issue $V 5"`],
+  ["name bound twice, the second from a variable", `n=a; n=$X; echo "${G} issue $n 5" > r.sh; bash r.sh`],
+  ["file-valued text into a shell", `x=$(cat f); echo "$x" | sh`],
+  ["substitution-valued text into a shell", `echo $(cat f) | bash`],
+  ["substitution output as the program of a shell", `bash $(echo -c) '${G} issue ${C} 5'`],
+  ["substitution beside a runner of a close", `echo $(date) | xargs sh -c '${G} issue ${C} 5'`],
+  ["substitution, then a literal close", `echo $(date); ${G} issue ${C} 5`],
+  ["backtick, then a literal close", "echo `date`; " + `${G} issue ${C} 5`],
+  ["substitution holds the close", `echo $(${G} issue ${C} 5)`],
+  ["substitution is the command word", `$(echo ${G}) issue ${C} 5`],
+  ["expansion in the command word", `$X issue ${C} 5`],
+  ["close with an unreadable target, substitution", `${G} issue ${C} $(cat n) --repo o/r`],
+  ["close with an unreadable target, variable", `${G} issue ${C} $N --repo o/r`],
+  ["close with an unreadable target, loop variable", `for n in $(seq 1 3); do ${G} issue ${C} $n --repo o/r; done`],
+  ["close after a substitution print, variable target", `echo $(date); ${G} issue ${C} $N`],
+  ["spliced close, quote pair", `${G} issue cl""ose 5`],
+  ["spliced close, backslash", `${G} issue c\\lose 5`],
+  ["spliced gh, glued expansion", `g$h issue ${C} 5`],
+  ["spliced close, two variables", `a=${G}; b=issue; $a$b ${C} 5`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
-    expect(LIST_A.length).toBe(18);
-    expect(LIST_B.length).toBe(66);
+    expect(LIST_A.length).toBe(27);
+    expect(LIST_B.length).toBe(111);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
