@@ -737,10 +737,15 @@ export function writeSpecsRoutingRule(root: string, actions: string[]): void {
   const before = actions.length;
   writeScopedRule(rulesDir, specsRoutingRule(root, specs), actions);
   if (actions.slice(before).some(a => a.startsWith("PRESERVED"))) {
-    actions.push(
-      `HYGIENE-4 will refuse the push until .claude/rules/specs-routing.md lists ` +
-        `${specs.map(s => s.file).join(", ")} — add a row for each spec`,
-    );
+    // HYGIENE-4's own reading: a spec is listed when its file name appears in the text.
+    const kept = readFileSync(join(rulesDir, "specs-routing.md"), "utf-8");
+    const unlisted = specs.filter(s => !kept.includes(s.file));
+    if (unlisted.length > 0) {
+      actions.push(
+        `HYGIENE-4 will refuse the push until .claude/rules/specs-routing.md lists ` +
+          `${unlisted.map(s => s.file).join(", ")} — add a row for each`,
+      );
+    }
   }
 }
 

@@ -154,12 +154,19 @@ if (scopeRefused) console.error(`ERROR: specs/${filename} was written, but its b
 // spec the routing rule does not name, and the first push would skip the check
 // while later ones refuse. Writes `specs-routing.md` alone, never the rules directory.
 const ruleActions: string[] = [];
-writeSpecsRoutingRule(root, ruleActions);
+let ruleRefused = false;
+try {
+  writeSpecsRoutingRule(root, ruleActions);
+} catch (e) {
+  ruleRefused = true;
+  ruleActions.push(`REFUSED: .claude/rules/specs-routing.md was not written — ${e instanceof Error ? e.message : String(e)}`);
+}
 for (const a of ruleActions) console.log(`  ${a}`);
+if (ruleRefused) console.error(`ERROR: specs/${filename} was written, but .claude/rules/specs-routing.md was not (see REFUSED above); HYGIENE-4 will refuse it`);
 if (governs.startsWith("TODO")) {
   console.log(`  governs: is TODO — the conformity suite's HYGIENE-1 refuses this spec, and the pre-push hook runs that suite`);
   console.log(`   Pass what it governs as the second argument: rungate create-spec "Title" "what it governs"`);
   console.log(`   or edit governs: in the spec's frontmatter, e.g.:`);
   console.log(`   governs: API authentication flow — token issuance, refresh, and revocation`);
 }
-if (scopeRefused) process.exit(1);
+if (scopeRefused || ruleRefused) process.exit(1);
