@@ -1381,7 +1381,7 @@ function programScriptIsPlainText(args: ShellWord[], program: string): boolean {
 const CODE_IN_TEXT = /[@$]\{|\(\?\??\{/;
 
 /** Words after which a `/` opens a regex rather than dividing. */
-const REGEX_AFTER = new Set(["if", "unless", "and", "or", "not", "split", "while", "grep", "until"]);
+const REGEX_AFTER = new Set(["if", "unless", "and", "or", "not", "split", "while", "grep", "until", "print", "printf", "x", "eq", "ne", "lt", "gt", "le", "ge"]);
 
 /**
  * #5405: a perl or awk script with its strings, regexes, `s///`, `tr///` and variables taken out, read left to right so a quote inside a
@@ -1420,7 +1420,7 @@ function scriptOutsideLiterals(src: string): string | null {
       } else { out += c; prev = c; prevWord = ""; i++; }
     } else if (/[$@%]/.test(c)) {
       i++;
-      if (/[\w{]/.test(src[i] ?? "")) { if (src[i] === "{") { const j = src.indexOf("}", i); if (j < 0) return null; i = j + 1; } else while (/\w/.test(src[i] ?? "")) i++; } else i++;
+      if (/[\w{]/.test(src[i] ?? "")) { if (src[i] === "{") return null; while (/\w/.test(src[i] ?? "")) i++; } else i++;
       out += " "; prev = "v"; prevWord = "";
     } else if (/[A-Za-z_]/.test(c)) {
       let j = i;
