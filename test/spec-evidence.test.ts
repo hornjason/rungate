@@ -35,7 +35,7 @@
 
 // SPEC-REF: SPEC-AUTHORING-SPEC.md § Success Criteria (SC-2560..SC-2569)
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -43,6 +43,10 @@ import { join } from "path";
 
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { isSuperseded } from "../lib/sc-cover.ts";
+
+// #5383's cases spawn the CLI with a 60_000 ms `timeout`; the budget of the
+// test that spawns it has to exceed that bound (#4901), not bun's 5000 ms default.
+setDefaultTimeout(90_000);
 
 import {
   ANNOTATION_KEYS,
