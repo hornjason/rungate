@@ -1344,7 +1344,7 @@ function withoutInterpreterPrints(raw: string): string {
     const { head } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:perl|awk|gawk)$/.test(head.text)) return false;
     const { words } = ctx.read(s);
-    if (!programScriptIsPlainText(words.slice(1))) return false;
+    if (!programScriptIsPlainText(words.slice(1), head.text === "perl" ? "perl" : "awk")) return false;
     const out = outputStaysInert(s, ctx);
     return !!out && !out.writes;
   });
@@ -1359,25 +1359,85 @@ const PLAIN_SCRIPT_WORDS = new Set(("print printf unless if else elsif while for
  * `-v`), there is a script in quotes, and the script's words outside strings, regexes and variables are all on `PLAIN_SCRIPT_WORDS`. An
  * allowlist: a Perl builtin that runs a command or writes a file under a name the line then runs is refused because it is not listed.
  */
-function programScriptIsPlainText(args: ShellWord[]): boolean {
+function programScriptIsPlainText(args: ShellWord[], program: string): boolean {
   let scripts = 0;
-  for (const w of args) {
+  for (const [k, w] of args.entries()) {
     if (/[>|`]/.test(w.text)) return false;
     if (!w.quoted) {
       if (/^-/.test(w.text) && !/^-(?:[nplaev]+|F.*)$/.test(w.text)) return false;
       if (!/^[\w.\/~=:,+-]*$/.test(w.text)) return false;
       continue;
     }
+    // A quoted word is perl's script only right after `-e`; any other is a file name, and a script file's text is not on the line.
+    if (program === "perl" && !(k > 0 && !args[k - 1].quoted && /^-[nplaev]*e$/.test(args[k - 1].text))) return false;
     scripts++;
-    // A substitution's `e` flag evals its replacement, and `(?{` runs code inside a regex: neither is plain text.
-    if (/\bs\/[^\/]*\/[^\/]*\/[a-z]*e|\(\?\??\{/.test(w.text)) return false;
-    const bare = w.text
-      .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "")
-      .replace(/\bs\/[^\/]*\/[^\/]*\/[a-z]*|\/[^\/]*\//g, "")
-      .replace(/[$@%]\{?\w+\}?|\$./g, "");
-    if ((bare.match(/[A-Za-z_]\w*/g) ?? []).some(t => !PLAIN_SCRIPT_WORDS.has(t))) return false;
+    const bare = scriptOutsideLiterals(w.text);
+    if (bare === null || (bare.match(/[A-Za-z_]\w*/g) ?? []).some(t => !PLAIN_SCRIPT_WORDS.has(t))) return false;
   }
   return scripts > 0;
+}
+
+/** Words after which a `/` opens a regex rather than dividing. */
+const REGEX_AFTER = new Set(["if", "unless", "and", "or", "not", "split", "while", "grep", "until"]);
+
+/**
+ * #5405: a perl or awk script with its strings, regexes, `s///`, `tr///` and variables taken out, read left to right so a quote inside a
+ * regex or a slash inside a string is never mistaken for the other. A `/` opens a regex only at the start, after `( ~ , ; { ! & |` or after
+ * `if`, `unless`, `and` …; anywhere else it divides and stays in the text. Null when something is not closed, an `s///` carries an `e` flag
+ * (it evals its replacement), or a regex holds a code block (`(?{`).
+ */
+function scriptOutsideLiterals(src: string): string | null {
+  let out = "";
+  let prev = "";
+  let prevWord = "";
+  const n = src.length;
+  const skipTo = (from: number, close: string): number => {
+    let j = from;
+    while (j < n && src[j] !== close) j += src[j] === "\\" ? 2 : 1;
+    return j >= n ? -1 : j;
+  };
+  const regexBody = (from: number): number => {
+    const j = skipTo(from, "/");
+    return j < 0 || /\(\?\??\{/.test(src.slice(from, j)) ? -1 : j;
+  };
+  let i = 0;
+  while (i < n) {
+    const c = src[i];
+    if (c === '"' || c === "'") {
+      const j = skipTo(i + 1, c);
+      if (j < 0) return null;
+      i = j + 1; out += " "; prev = "s"; prevWord = "";
+    } else if (c === "/") {
+      if (prev === "" || "(~,;{!&|".includes(prev) || REGEX_AFTER.has(prevWord)) {
+        const j = regexBody(i + 1);
+        if (j < 0) return null;
+        i = j + 1;
+        while (/[a-z]/.test(src[i] ?? "")) i++;
+        out += " "; prev = "r"; prevWord = "";
+      } else { out += c; prev = c; prevWord = ""; i++; }
+    } else if (/[$@%]/.test(c)) {
+      i++;
+      if (/[\w{]/.test(src[i] ?? "")) { if (src[i] === "{") { const j = src.indexOf("}", i); if (j < 0) return null; i = j + 1; } else while (/\w/.test(src[i] ?? "")) i++; } else i++;
+      out += " "; prev = "v"; prevWord = "";
+    } else if (/[A-Za-z_]/.test(c)) {
+      let j = i;
+      while (/\w/.test(src[j] ?? "")) j++;
+      const word = src.slice(i, j);
+      if ((word === "s" || word === "tr" || word === "y" || word === "m") && src[j] === "/") {
+        let k = regexBody(j + 1);
+        if (k < 0) return null;
+        if (word !== "m") { k = skipTo(k + 1, "/"); if (k < 0) return null; }
+        i = k + 1;
+        const flags = /^[a-z]*/.exec(src.slice(i))![0];
+        if (word === "s" && flags.includes("e")) return null;
+        i += flags.length; out += " "; prev = "r"; prevWord = "";
+      } else { out += ` ${word} `; i = j; prev = "w"; prevWord = word; }
+    } else {
+      out += c; i++;
+      if (!/\s/.test(c)) { prev = c; prevWord = ""; }
+    }
+  }
+  return out;
 }
 
 /**

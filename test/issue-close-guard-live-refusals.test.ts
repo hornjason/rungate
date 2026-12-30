@@ -188,6 +188,13 @@ const LIST_B: [string, string][] = [
   ["perl s///e evals a split close", `perl -ne 's/a/system("g"."h issue cl"."ose 5")/e; print' f; bash run.sh`],
   ["perl s///ee evals its replacement", `perl -ne 's/a/x/gee; print' f; bash run.sh`],
   ["perl regex code block runs a split close", `perl -ne 'print if /(?{ system("g"."h issue cl"."ose 5") })/' f; bash run.sh`],
+  ["perl runs readpipe between two divisions", `perl -e 'print 1/2; readpipe("g"."h issue cl"."ose 5"); print 1/2'; bash run.sh`],
+  ["awk runs system between two divisions", `awk 'BEGIN{print 1/2; system("g" "h issue cl" "ose 5")}; print 1/2'; bash run.sh`],
+  ["perl symlink between two divisions", `perl -e 'print 1 if m/x/; print $x/2; symlink("a.sh","r.sh"); $y/1'; bash r.sh`],
+  ["perl runs a script file named print", `perl "print"; bash run.sh`],
+  ["perl -n runs a script file named print", `perl -n "print" r.txt; bash run.sh`],
+  ["a quote inside a regex hides a perl builtin", `perl -e 'print if /"/; readpipe("x"); /"/'; bash run.sh`],
+  ["a slash inside a string hides a perl builtin", `perl -e 'print ";/ "; readpipe("g"."h issue cl"."ose 5"); print "; /"'; bash run.sh`],
   ["perl -M loads a module", `perl -MPOSIX -ne 'print' f; bash run.sh`],
   ["spliced close, quote pair", `${G} issue cl""ose 5`],
   ["spliced close, backslash", `${G} issue c\\lose 5`],
@@ -198,7 +205,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(134);
+    expect(LIST_B.length).toBe(141);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
