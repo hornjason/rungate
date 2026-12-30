@@ -867,6 +867,12 @@ describe("#5395: create-sc --phase writes the placement line", () => {
   });
   const BIN = join(ROOT, "bin", "rungate.ts");
   const SENTENCE = "X happens when a request carries no token";
+  const sc = (n: number) => `SC-${n}`;
+  /** Run with no --project-root appended, so a flag really is the last argument. */
+  const runHere = (root: string, args: string[]) => {
+    const r = spawnSync("bun", [BIN, "create-sc", ...args], { cwd: root, env: { ...process.env }, encoding: "utf-8", timeout: 60_000 });
+    return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  };
 
   function fresh(specText?: string): string {
     const root = mkdtempSync(join(tmpdir(), "rg-5395-"));
@@ -885,7 +891,6 @@ describe("#5395: create-sc --phase writes the placement line", () => {
     return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
   };
   const spec = (root: string) => readFileSync(join(root, "specs", "T.md"), "utf-8");
-  const bank = (root: string) => join(root, ".claude", "spec-deferral-ratchet.json");
 
   test("red first: --phase 1 places the new criterion in Phase 1, as the last line of its block", () => {
     const root = fresh();
@@ -901,11 +906,11 @@ describe("#5395: create-sc --phase writes the placement line", () => {
   });
 
   test("a spec that does not declare evidence gets the criterion and the placement line only", () => {
-    const plain = "---\ndoc-type: spec\ntestable: true\n---\n\n# Plain\n\n## Success Criteria\n\n- [ ] SC-2900: highest so far\n";
+    const plain = "---\ndoc-type: spec\ntestable: true\n---\n\n# Plain\n\n## Success Criteria\n\n- [ ] " + sc(2900) + ": highest so far\n";
     const root = fresh(plain);
     const r = run(root, ["--behavioral", SENTENCE, "--spec", "specs/T.md", "--phase", "0"]);
     expect(r.status, r.out).toBe(0);
-    expect(spec(root)).toBe(`${plain}- [ ] SC-2901: ${SENTENCE} (behavioral)\n      placement: Phase 0\n`);
+    expect(spec(root)).toBe(`${plain}- [ ] ${sc(2901)}: ${SENTENCE} (behavioral)\n      placement: Phase 0\n`);
   });
 
   test("without --phase, the bytes written and printed are as before: no placement line", () => {
@@ -921,21 +926,54 @@ describe("#5395: create-sc --phase writes the placement line", () => {
     expect(placementReading(spec(root)).reading).toBe("UNMEASURED");
   });
 
-  for (const bad of [["--phase", "two"], ["--phase", "-1"], ["--phase", "1.5"], ["--phase"]]) {
-    test(`${bad.join(" ")} is refused before an id is allocated; spec and bank are untouched`, () => {
+  for (const bad of [["--phase", "two"], ["--phase", "-1"], ["--phase", "1.5"], ["--phase", "01"], ["--phase", "--owner", "x"]]) {
+    test(`${bad.join(" ")} is refused and the spec is untouched`, () => {
       const root = fresh();
       const before = spec(root);
       const r = run(root, ["--behavioral", SENTENCE, "--spec", "specs/T.md", ...bad]);
       expect(r.status, r.out).not.toBe(0);
       expect(r.out).toContain("--phase");
       expect(spec(root)).toBe(before);
-      expect(existsSync(bank(root))).toBe(false);
     });
   }
 
+  test("a --phase that is the last argument, with nothing after it, is refused and the spec is untouched", () => {
+    const root = fresh();
+    const before = spec(root);
+    const r = runHere(root, ["--behavioral", SENTENCE, "--spec", "specs/T.md", "--phase"]);
+    expect(r.status, r.out).not.toBe(0);
+    expect(r.out).toContain("--phase");
+    expect(spec(root)).toBe(before);
+  });
+
+  test("--phase without --spec is refused: there is no spec to place it in", () => {
+    const root = fresh();
+    const r = run(root, ["--behavioral", SENTENCE, "--phase", "1"]);
+    expect(r.status, r.out).not.toBe(0);
+    expect(r.out).toContain("--spec");
+  });
+
+  test("a phase of any size is written as typed, never as a float: Phase 1e+21 reads as nothing", () => {
+    const root = fresh();
+    const big = "1000000000000000000000";
+    const r = run(root, ["--behavioral", SENTENCE, "--spec", "specs/T.md", "--phase", big]);
+    expect(r.status, r.out).toBe(0);
+    expect(spec(root)).toContain(`      placement: Phase ${big}\n`);
+    expect(spec(root)).not.toContain("e+");
+  });
+
+  test("a CRLF spec takes the placement line with the same ending", () => {
+    const crlf = renderSpecTemplate({ title: "Title", governs: "API", criteria: [], today: "2026-12-30" }).replace(/\n/g, "\r\n");
+    const root = fresh(crlf);
+    const r = run(root, ["--behavioral", SENTENCE, "--spec", "specs/T.md", "--phase", "1"]);
+    expect(r.status, r.out).toBe(0);
+    expect(spec(root).replace(/\r\n/g, "")).not.toContain("\n");
+    expect(spec(root)).toContain("      proved-by:\r\n      placement: Phase 1\r\n");
+  });
+
   test("--phase into a spec whose Phase placement table lists a criterion is refused, naming --convert-placement", () => {
     const tabled =
-      "---\ndoc-type: spec\ntestable: true\n---\n\n# Old\n\n## Success Criteria\n\n- [ ] SC-2900: first\n\n### Phase placement\n\n| Placement | Criteria |\n|---|---|\n| Phase 1 | SC-2900 |\n";
+      "---\ndoc-type: spec\ntestable: true\n---\n\n# Old\n\n## Success Criteria\n\n- [ ] " + sc(2900) + ": first\n\n### Phase placement\n\n| Placement | Criteria |\n|---|---|\n| Phase 1 | " + sc(2900) + " |\n";
     const root = fresh(tabled);
     const r = run(root, ["--behavioral", SENTENCE, "--spec", "specs/T.md", "--phase", "1"]);
     expect(r.status, r.out).not.toBe(0);

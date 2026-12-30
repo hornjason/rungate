@@ -107,11 +107,11 @@ if (!patternName && behavioral === undefined) {
 // whole number, 0 or above, checked here: before an id is allocated and before
 // any file is touched, so a refusal writes nothing. No phase is guessed.
 const phaseFlag = getFlag("phase");
-let phase: number | undefined;
+let phase: string | undefined;
 if (hasFlag("phase")) {
   if (phaseFlag === undefined || !/^(0|[1-9]\d*)$/.test(phaseFlag)) {
     console.error(
-      `ERROR: --phase needs a whole number of 0 or above after it, the phase the criterion is placed in (--phase 1); got ${phaseFlag === undefined ? "nothing" : `"${phaseFlag}"`}`,
+      `ERROR: --phase needs a whole number of 0 or above after it, with no leading zero, the phase the criterion is placed in (--phase 1); got ${phaseFlag === undefined ? "nothing" : `"${phaseFlag}"`}`,
     );
     process.exit(1);
   }
@@ -119,7 +119,9 @@ if (hasFlag("phase")) {
     console.error("ERROR: --phase places a criterion in a spec, so it needs --spec <file>");
     process.exit(1);
   }
-  phase = Number(phaseFlag);
+  // The validated text, not a number: `Number("1" + "0".repeat(21))` prints as
+  // `1e+21`, which the reader does not take for a phase.
+  phase = phaseFlag;
 }
 
 // Parse params

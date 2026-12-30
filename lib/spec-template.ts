@@ -211,6 +211,13 @@ the evidence first.
 
 Check the whole document at any time with \`rungate audit-spec-evidence\`.
 
+Both are named as CLI commands and not as paths into \`scripts/\`, because a
+generated spec is read in the project it was generated FOR. A \`bun
+scripts/…\` line resolves against that project's own \`scripts/\` directory,
+where this tool does not live, so the instruction would name a path the
+reader does not have — and the frontmatter above would declare a gate the
+reader cannot run.
+
 The third line, \`placement: Phase <N>\`, says which phase the criterion belongs
 to (or one of \`Blocked\`, \`Done\`, \`Not adopted — deliberate\`,
 \`Not observable here\`). \`rungate plan-spec\` makes one milestone per phase from
@@ -218,13 +225,6 @@ that line and refuses a spec none of whose criteria carry it, and
 \`rungate create-sc ... --phase <N>\` writes it for the criterion it adds. Which
 phase is your call: \`SC-TODO\` is no criterion, so the line beneath it is inert
 until you give the placeholder an id.
-
-Both are named as CLI commands and not as paths into \`scripts/\`, because a
-generated spec is read in the project it was generated FOR. A \`bun
-scripts/…\` line resolves against that project's own \`scripts/\` directory,
-where this tool does not live, so the instruction would name a path the
-reader does not have — and the frontmatter above would declare a gate the
-reader cannot run.
 
 ${criteriaBlock(input.criteria)}`;
 }
