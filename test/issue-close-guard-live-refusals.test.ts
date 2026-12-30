@@ -215,12 +215,20 @@ const LIST_B: [string, string][] = [
   ["perl unquoted word after a later -e", `perl -ne 'print' -e system+g.h,issue,cl.ose,5 f; bash run.sh`],
   ["perl unquoted word after -e first", `perl -e system+g.h,issue,cl.ose,5 -ne 'print' f; bash run.sh`],
   ["perl -F carries code after the pattern", `perl -F/x/,system+g.h,issue,cl.ose,5,// -ne 'print' f; bash run.sh`],
+  ["descriptor redirect glued to a file name", `printf 'g%s issue cl%s 5' h ose >&2out.sh; bash 2out.sh`],
+  ["descriptor redirect glued to a file name, pieces as args", `printf '%s%s%s' 'g' 'h issue cl' 'ose 5' >&2out.sh; bash 2out.sh`],
+  ["perl builtin glued after a modulus", `perl -e 'print 1%system("g"."h issue cl"."ose 5")'; bash run.sh`],
+  ["loop pieces joined, absolute-path tee", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | /usr/bin/tee r.sh; bash r.sh`],
+  ["loop pieces joined, cp from stdin", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | cp /dev/stdin r.sh; bash r.sh`],
+  ["loop pieces joined, read-write redirect", `for f in g "h issue cl" "ose 5"; do printf "$f"; done 1<>r.sh; bash r.sh`],
+  ["loop pieces joined, piped into command sh", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | command sh`],
+  ["loop pieces joined, piped into nice sh", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | nice sh`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(156);
+    expect(LIST_B.length).toBe(164);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
