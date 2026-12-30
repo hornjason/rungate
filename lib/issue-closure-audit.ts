@@ -133,7 +133,7 @@ export const AUDIT_EPOCH = "2026-10-13T00:00:00Z";
  * close — a false finding manufactured by the instrument that was supposed
  * to classify findings.
  */
-export function toClosedIssue(node: any): ClosedIssue {
+export function toClosedIssue(node: any, repo?: string): ClosedIssue {
   const closer = node?.timelineItems?.nodes?.[0]?.closer ?? null;
   let closedBy: string | null = null;
   if (closer?.__typename === "Commit") closedBy = `commit ${closer.oid}`;
@@ -145,6 +145,11 @@ export function toClosedIssue(node: any): ClosedIssue {
     // request mentioning an issue is not evidence that anything shipped, and
     // counting one would move a genuinely untraceable close into the bucket
     // nobody re-reads.
+    // A pull request in ANOTHER repository that mentions this issue is not this
+    // tracker's ship record (#5433). A source with no `repository` is kept, as
+    // `toMergedCloser` keeps one, so a fixture written without it still reads.
+    const home = source?.repository?.nameWithOwner;
+    if (repo && typeof home === "string" && home.toLowerCase() !== repo.toLowerCase()) continue;
     if (source?.merged === true && typeof source.number === "number") xrefs.push(source.number);
   }
   return {
