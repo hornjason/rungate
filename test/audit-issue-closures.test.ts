@@ -941,7 +941,12 @@ describe("#5426: --issue N audits one closed issue and acts on it", () => {
     expect(lib.split(WIDE).length - 1, "the mutant target moved").toBe(1);
     const dir = mkdtempSync(join(tmpdir(), "rungate-closewide-"));
     scratch.push(dir);
-    writeFileSync(join(dir, "lib.ts"), lib.replace(WIDE, "return true;"));
+    writeFileSync(
+      join(dir, "lib.ts"),
+      lib
+        .replace(WIDE, "return true;")
+        .replace(/from "\.\/github"/, `from ${JSON.stringify(join(ROOT, "lib", "github"))}`),
+    );
     const src = readFileSync(SCRIPT, "utf-8")
       .replace(/from "\.\.\/lib\/issue-closure-audit"/, `from ${JSON.stringify(join(dir, "lib.ts"))}`)
       .replace(/from "\.\.\/lib\/github"/, `from ${JSON.stringify(join(ROOT, "lib", "github"))}`);

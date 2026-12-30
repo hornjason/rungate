@@ -48,6 +48,8 @@
  * gets reviewed as though it claimed everything.
  */
 
+import { resolveGitHubToken } from "./github";
+
 /** One closed issue, reduced to what the decision reads. */
 export interface ClosedIssue {
   number: number;
@@ -536,7 +538,9 @@ export function mergedPullNodes(data: any): unknown[] | null {
 export function sandboxRefusal(env: Record<string, string | undefined>, apply = false): string | null {
   const writesOutsideActions = apply && env.GITHUB_ACTIONS !== "true";
   if (env.NODE_ENV !== "test" && !env.RUNGATE_AUDIT_SANDBOX && !writesOutsideActions) return null;
-  if (!env.GITHUB_TOKEN) {
+  // A copy, never `process.env` itself: the resolver asks `gh auth token` of the
+  // real environment, which is the very credential this guard keeps out.
+  if (!resolveGitHubToken({ ...env })) {
     return "sandbox run with GITHUB_TOKEN unset: a token from `gh auth token` could reach the real API";
   }
   const raw = env.GITHUB_API_URL?.trim();
