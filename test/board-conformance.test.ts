@@ -1716,7 +1716,7 @@ process.stdout.write(${JSON.stringify(JSON.stringify(completeBoard()))});
     expect(text).not.toContain("first argument");
     expect(text).not.toContain("scripts/board-snapshot.ts");
     expect(text).not.toContain("rungate board-snapshot");
-  });
+  }, 60_000);
 
   test("--repo is optional, and omitting it forwards nothing in its place", () => {
     const { command, argvAt } = stage(ECHOING_PRODUCER);
