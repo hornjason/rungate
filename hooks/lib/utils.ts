@@ -14,6 +14,7 @@ import { isRunDirectory } from '../../lib/active-workflow';
 // bare `export ... from` would not bind it in this module's scope.
 import { WORK_DIR } from './paths';
 import { CAT_ISSUE_NUMBER } from './comment-template';
+import { closeFlowClears } from "../../lib/close-flow";
 export { WORK_DIR };
 export const HARNESS_ROOT = process.env.HARNESS_ROOT || join(process.env.HOME!, 'Projects', 'rungate');
 
@@ -3683,7 +3684,16 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
   return dropped || spelled ? { command: out.join("\n"), spelled } : same;
 }
 
+/** #5405: the refusals that come from reading text, which the grammar reader (`lib/close-flow.ts`) may clear when it proves the line runs no close. */
+const TEXT_REFUSALS = ["text built by printf or echo is run", "a command substitution makes the target unreadable", "an expansion in a command word could stand for gh"];
+
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
+  const read = readCloseTarget(command, env, skipComments);
+  if (read.kind !== "ambiguous" || !TEXT_REFUSALS.some(r => read.reason.startsWith(r))) return read;
+  return closeFlowClears(command, text => readCloseTarget(text, env, false)) ? { kind: "none" } : read;
+}
+
+function readCloseTarget(command: string, env: NodeJS.ProcessEnv, skipComments: boolean): CloseTarget {
   command = withoutSubstitutionHeredocBodies(command);
   if (isInertCatHeredoc(command)) return { kind: "none" };
   const { command: shellText, spelled } = dropDataHeredocBodies(command);

@@ -440,7 +440,7 @@ function flagValueWords(wrapper: string, flag: string): number {
  * or -1 when nothing is left. A wrapper's value spelled as a counter's name
  * (`sudo -u grep bash -c …`) is a value, never the program.
  */
-function programAt(c: string[]): number {
+export function programAt(c: string[]): number {
   let wrapper: string | null = null;
   let operands = 0;
   let flagsDone = false;
@@ -498,7 +498,7 @@ function loopedInner(c: string[]): string[] {
  * (`ksh93`, `rbash`, `mksh`), or the user's own, `"$SHELL"`. Decided by the
  * name alone, so `cat "$f" <<EOF` and `tee "$f" <<EOF` are never read as one.
  */
-function runsAsShell(word: string): boolean {
+export function runsAsShell(word: string): boolean {
   if (isShellWord(word)) return true;
   const name = basename(word).replace(/^\\/, "");
   return /^\$\{?SHELL\}?$/.test(word) || /^(?:(?:ba|da|z|k|mk|a)sh|rbash|rksh|rzsh|yash|sh)\d*$/.test(name);
@@ -571,7 +571,7 @@ export function loopedCreate(cmd: string, depth = 0, inherited = false): boolean
  * second, but a filing behind an unclosed delimiter must not become invisible
  * (FG-43, kept from #1302), so it is unreadable too (#2743).
  */
-function malformed(script: SyntaxNode): boolean {
+export function malformed(script: SyntaxNode): boolean {
   let unclosed = false;
   const walk = (node: SyntaxNode): void => {
     if (node.type === "HereDoc" && node.closing === undefined) unclosed = true;
