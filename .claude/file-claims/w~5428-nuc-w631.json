@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5428-nuc-w631",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-live-refusals.test.ts",
+        "test/issue-close-guard-wrap-active.test.ts"
+      ],
+      "issue": 5428
+    }
+  ]
+}
