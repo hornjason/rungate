@@ -1,11 +1,14 @@
-import { describe, test, expect, beforeEach, afterEach } from "bun:test";
+import { describe, test, expect, beforeEach, afterEach, setDefaultTimeout } from "bun:test";
 import { existsSync, readFileSync, readdirSync, writeFileSync, mkdirSync, mkdtempSync, rmSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { spawnSync } from "child_process";
 import { matchPattern, type ParsedSC } from "../lib/conformity";
 import { buildScRegistry } from "../lib/sc-ids";
-import { behavioralStatement, formatSCLine, nextSCNumber, placeScLine, takenScNumbers } from "../lib/create-sc";
+import { allocateScNumber, behavioralStatement, formatSCLine, nextSCNumber, placeScLine, takenScNumbers } from "../lib/create-sc";
+import { criterionEvidenceLines, renderSpecTemplate } from "../lib/spec-template";
+
+setDefaultTimeout(90_000);
 
 const ROOT = join(import.meta.dir, "..");
 const SCRIPT = join(ROOT, "scripts", "create-sc.ts");
@@ -735,5 +738,119 @@ describe("#2922: an empty --spec still prints the line instead of writing anywhe
     expect(r.exitCode, r.stderr).toBe(0);
     expect(r.stdout).toContain("AGENTS.md");
     expect(r.stderr).not.toContain("EISDIR");
+  });
+});
+
+// #5381: the first criterion `create-sc` adds to a spec `create-spec` wrote is
+// not born in violation: it carries the template's two lines and an id a test
+// title can claim.
+describe("#5381: create-sc writes the evidence lines and never hands out a one-digit id", () => {
+  const sc = (n: number) => `SC-${n}`;
+  const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
+  const BIN = join(ROOT, "bin", "rungate.ts");
+  const scratch: string[] = [];
+  afterEach(() => {
+    for (const d of scratch.splice(0)) rmSync(d, { recursive: true, force: true });
+  });
+
+  const SENTENCE = "a login with a wrong password is refused with 401";
+
+  /** The tree a README walk leaves: a spec from the template, the package's own SPEC-TEMPLATE.md. */
+  function fresh(opts?: { spec?: string }): string {
+    const root = mkdtempSync(join(tmpdir(), "rg-5381-"));
+    scratch.push(root);
+    mkdirSync(join(root, "specs"), { recursive: true });
+    mkdirSync(join(root, "test"), { recursive: true });
+    mkdirSync(join(root, ".claude"), { recursive: true });
+    writeFileSync(join(root, "specs", "TITLE-SPEC.md"), opts?.spec ?? renderSpecTemplate({ title: "Title", governs: "API authentication flow", criteria: [], today: "2026-12-30" }));
+    writeFileSync(join(root, "specs", "SPEC-TEMPLATE.md"), readFileSync(join(SPECS_DIR, "SPEC-TEMPLATE.md"), "utf-8"));
+    return root;
+  }
+  const run = (root: string, cmd: string, args: string[]) => {
+    const r = spawnSync("bun", [BIN, cmd, ...args, "--project-root", root], { cwd: root, env: { ...process.env }, encoding: "utf-8", timeout: 60_000 });
+    return { status: r.status, out: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  };
+  const spec = (root: string) => readFileSync(join(root, "specs", "TITLE-SPEC.md"), "utf-8");
+  const evidence = criterionEvidenceLines().join("\n");
+
+  test("red first: the behavioral criterion is a two-digit id or above, carries the two lines, and the audit exits 0", () => {
+    const root = fresh();
+    const r = run(root, "create-sc", ["--behavioral", SENTENCE, "--spec", "specs/TITLE-SPEC.md"]);
+    expect(r.status, r.out).toBe(0);
+    const text = spec(root);
+    const m = text.match(/^- \[ \] (SC-(\d+)): a login with a wrong password.*$/m);
+    expect(m, text).not.toBeNull();
+    expect(Number(m![2])).toBe(10);
+    expect(text).toContain(`${m![0]}\n${evidence}\n`);
+    expect(evidence).toBe("      needs: test\n      proved-by:");
+    const audit = run(root, "audit-spec-evidence", []);
+    expect(audit.status, audit.out).toBe(0);
+  });
+
+  test("a passing test titled with the allocated id is ticked by sync-sc-status --only, and the audit stays 0", () => {
+    const root = fresh();
+    expect(run(root, "create-sc", ["--behavioral", SENTENCE, "--spec", "specs/TITLE-SPEC.md"]).status).toBe(0);
+    const id = spec(root).match(/^- \[ \] (SC-\d+): a login/m)![1];
+    writeFileSync(
+      join(root, "test", "login.test.ts"),
+      `import { test, expect } from "bun:test";\ntest("${id}: ${SENTENCE}", () => { expect(1).toBe(1); });\n`,
+    );
+    const r = run(root, "sync-sc-status", ["--only", id]);
+    expect(r.status, r.out).toBe(0);
+    expect(spec(root)).toContain(`- [x] ${id}: ${SENTENCE}`);
+    const audit = run(root, "audit-spec-evidence", []);
+    expect(audit.status, audit.out).toBe(0);
+  });
+
+  test("--pattern writes the same two lines", () => {
+    const root = fresh();
+    const r = run(root, "create-sc", ["--pattern", "file-exists", "--params", '{"file":"AGENTS.md"}', "--spec", "specs/TITLE-SPEC.md"]);
+    expect(r.status, r.out).toBe(0);
+    expect(spec(root)).toMatch(new RegExp(`^- \\[ \\] SC-\\d+: AGENTS.md exists.*\\n${evidence}\\n`, "m"));
+  });
+
+  test("a spec without `evidence: required` gains exactly one line", () => {
+    const unbound = "---\ndoc-type: spec\ntestable: true\n---\n\n# Plain\n\n## Success Criteria\n\n- [ ] " + sc(2900) + ": highest so far\n";
+    const root = fresh({ spec: unbound });
+    const r = run(root, "create-sc", ["--behavioral", SENTENCE, "--spec", "specs/TITLE-SPEC.md"]);
+    expect(r.status, r.out).toBe(0);
+    const after = spec(root).split("\n");
+    expect(after.length).toBe(unbound.split("\n").length + 1);
+    expect(spec(root)).not.toContain("needs:");
+    expect(spec(root)).not.toContain("proved-by:");
+    expect(spec(root)).toContain(`- [ ] ${sc(2901)}: ${SENTENCE}`);
+  });
+
+  test("a second criterion goes after the first one's block, never between a criterion and its lines", () => {
+    const root = fresh();
+    expect(run(root, "create-sc", ["--behavioral", SENTENCE, "--spec", "specs/TITLE-SPEC.md"]).status).toBe(0);
+    expect(run(root, "create-sc", ["--behavioral", "a second thing is refused with 403", "--spec", "specs/TITLE-SPEC.md"]).status).toBe(0);
+    const lines = spec(root).split("\n");
+    const at = lines.findIndex(l => /^- \[ \] SC-\d+: a login/.test(l));
+    expect(lines.slice(at + 1, at + 3)).toEqual(criterionEvidenceLines());
+    expect(lines[at + 3]).toMatch(/^- \[ \] SC-\d+: a second thing/);
+    expect(lines.slice(at + 4, at + 6)).toEqual(criterionEvidenceLines());
+    expect(run(root, "audit-spec-evidence", []).status).toBe(0);
+  });
+
+  test("a tree whose highest id is 2900 allocates 2901, and a tree reading no id allocates 10", () => {
+    const high = allocateScNumber(tmp("rg-5381-hi-"), `- [ ] ${sc(2900)}: x\n`, buildScRegistry([]), {});
+    expect(high.number).toBe(2901);
+    const none = allocateScNumber(tmp("rg-5381-no-"), "# nothing\n", buildScRegistry([]), {});
+    expect(none.number).toBe(10);
+    const nine = allocateScNumber(tmp("rg-5381-nine-"), `- [ ] ${sc(4)}: x\n`, buildScRegistry([]), {});
+    expect(nine.number).toBe(10);
+  });
+
+  test("placeScLine places a block, each placed line taking the ending of the line it follows", () => {
+    const crlf = "# S\r\n\r\n## Success Criteria\r\n\r\n- [ ] " + sc(20) + ": a\r\n      needs: test\r\n      proved-by:\r\n\r\n## Next\r\n";
+    const out = placeScLine(crlf, `- [ ] ${sc(21)}: b`, criterionEvidenceLines());
+    expect(out).toBe(
+      "# S\r\n\r\n## Success Criteria\r\n\r\n" + sc(20).replace(/^/, "- [ ] ") + ": a\r\n      needs: test\r\n      proved-by:\r\n" +
+        `- [ ] ${sc(21)}: b\r\n      needs: test\r\n      proved-by:\r\n\r\n## Next\r\n`,
+    );
+    const noBreak = placeScLine(crlf.replace(/\r\n\r\n## Next\r\n$/, ""), `- [ ] ${sc(21)}: b`, criterionEvidenceLines());
+    expect(noBreak.replace(/\r\n/g, "")).not.toContain("\n");
+    expect(out.replace(/\r\n/g, "")).not.toContain("\n");
   });
 });
