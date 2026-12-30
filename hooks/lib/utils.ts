@@ -1628,7 +1628,7 @@ function withoutDataFileWrites(raw: string): string {
   return cutStatements(raw, (s, ctx) => {
     // Each print is compared with every other statement: a very long line keeps its prints, as it did on main (the hook runs on every command).
     if (ctx.all.length > 100) return false;
-    if (s.pipeBefore || s.pipeAfter || s.subst || /</.test(s.bare)) return false;
+    if (s.pipeBefore || s.pipeAfter || /</.test(s.bare)) return false;
     const { words, head, at } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:echo|printf|print)$/.test(head.text)) return false;
     if (words.slice(at + 1).some(w => /^-[a-zA-Z]*v/.test(w.text) && w.text !== "-")) return false;
@@ -1636,7 +1636,13 @@ function withoutDataFileWrites(raw: string): string {
     let targets = writtenFiles(words, at + 1, true);
     // #4821: a print with no redirect of its own inside `{ …; } > file` writes that file.
     if (targets !== null && targets.length === 0) targets = groupTargets(s, ctx);
-    return targets !== null && targets.length > 0 && fileGoesUnused(s, ctx, targets);
+    if (targets === null || targets.length === 0 || !fileGoesUnused(s, ctx, targets)) return false;
+    if (!s.subst) return true;
+    // #5384: a substitution in the data of a print that only writes a file runs its body (`echo "$(date) x" >> n.md`): the print is cut and the
+    // bodies stay on the line, to be read like any other command, as `withoutInertPrints` does for a print with no redirect.
+    const bodies = substitutionBodies(s.text);
+    if (bodies === null || bodies.some(b => /#|\$\{|<<|(?:^|[^\w-])case(?![\w-])/.test(b) || TEXT_RUNNER.test(b.replace(/["'\\]/g, "")))) return false;
+    return bodies.join("; ");
   }, true);
 }
 
@@ -2639,7 +2645,11 @@ function withoutReaderPrints(raw: string): string {
   split("");
   const heads = stages.map(s => (s.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? ""));
   // A stage that sources a file, evals text, or defines a function runs what it is handed: that line keeps the old reading, as every test of it expects.
-  if (stages.some(s => s.text.replace(/["'\\]/g, "").split(/[\s(){}]+/).some(w => /^(?:\.|source|eval|exec|builtin|command)$/.test(w)) || /^\s*(?:function\s|[A-Za-z_][\w.:-]*\s*\(\s*\))/.test(s.text))) return raw;
+  // #5384: a definition whose name is no other stage's head (`ids() { jq … "$1"; }; … | wc -w`) shadows nothing a pipe reader or a shell runs; one named like another stage's head (a reader, a shell, the print itself) keeps the old reading.
+  const definedName = (t: string) => /^\s*(?:function\s+)?([A-Za-z_][\w.:-]*)\s*(?:\(\s*\)\s*)?\{/.exec(t)?.[1] ?? null;
+  const isDefinition = (t: string) => /^\s*(?:function\s|[A-Za-z_][\w.:-]*\s*\(\s*\))/.test(t);
+  const shadows = (t: string) => { const name = definedName(t); return name === null || stages.some(o => o.text !== t && (o.text.trim().split(/\s+/).filter(w => !ASSIGNMENT.test(w))[0] ?? "").replace(/["'\\]/g, "") === name); };
+  if (stages.some(s => s.text.replace(/["'\\]/g, "").split(/[\s(){}]+/).some(w => /^(?:\.|source|eval|exec|builtin|command)$/.test(w)) || (isDefinition(s.text) && shadows(s.text)))) return raw;
   // A head that expands (`$X`, `$(which gh)`, a backtick) runs text this function cannot read: the line keeps the old reading.
   if (heads.some(h => /[$`]/.test(h))) return raw;
   // The shell removes quotes and backslashes first: `p\rintf` and `"echo"` are prints.
@@ -2727,8 +2737,47 @@ function withoutCommentLines(text: string): string {
   return out;
 }
 
+/**
+ * #5384: a quoted heredoc handed to a shell that reads its script from stdin (`bash -s`, alone or as an ssh operand) is a literal script
+ * typed in the line: nothing the line built is in it. When that script, read as a command line of its own, builds and runs no text
+ * (`runsBuiltText`: its prints only print, no pipe into a shell, no eval, no file it writes and then runs), the `<<'EOF' … EOF`
+ * is cut and the opener stays, so the prints inside it are no text the line runs. A heredoc that is not quoted (its body is expanded by this
+ * shell first), an opener that is anything but `<shell> -s`, and a body that runs built text are returned as written.
+ */
+function withoutPrintingScriptHeredocs(raw: string): string {
+  if (!raw.includes("<<")) return raw;
+  const lines = raw.split("\n");
+  const out: string[] = [];
+  let openers = 0;
+  for (let n = 0; n < lines.length; n++) {
+    const line = lines[n];
+    const at = line.indexOf("<<");
+    const m = at >= 0 && openers < 100 ? /^<<(-?)[ \t]*(['"])([A-Za-z_]\w*)\2(?![\w'"])/.exec(line.slice(at)) : null;
+    if (!m || line.slice(at + m[0].length).includes("<<")) { out.push(line); continue; }
+    openers++;
+    const before = lines.slice(0, n).concat(line.slice(0, at)).join("\n");
+    const stage = line.slice(0, at).split(/[;&|]/).pop() ?? "";
+    if (!/(?:^|[\s'"])(?:bash|sh|zsh|dash|ksh)[ \t]+-s['"]?[ \t]*$/.test(stage) || before.includes("<<") || tokenizeShell(before) === null) { out.push(line); continue; }
+    const strip = (l: string) => (m[1] === "-" ? l.replace(/^\t+/, "") : l);
+    let end = -1;
+    for (let k = n + 1; k < lines.length; k++) if (strip(lines[k]) === m[3]) { end = k; break; }
+    if (end < 0) { out.push(line); continue; }
+    const body = lines.slice(n + 1, end).join("\n");
+    if (body.trim() === "" || runsBuiltText(body)) { out.push(line); continue; }
+    // What the script prints goes to the terminal: the opener sends it nowhere a shell reads (only plain readers after it), the body writes no file
+    // a later statement could run, and the opener is no part of a group or substitution whose output is read on.
+    const noFile = (t: string) => t.replace(/\d*>&\d+|\d*>[ \t]*\/dev\/null/g, "");
+    const piped = noFile(line.slice(at + m[0].length)).split("|");
+    if (piped[0].trim() !== "" || piped.slice(1).some(p => !/^(?:head|tail|wc|grep|cat|cut|sort|uniq)$/.test(p.trim().split(/\s+/)[0] ?? "") || /[<>$`;&(){}]/.test(p))) { out.push(line); continue; }
+    if (noFile(body).includes(">") || /\$\(|[`({]/.test(before)) { out.push(line); continue; }
+    out.push(line.slice(0, at) + line.slice(at + m[0].length));
+    n = end;
+  }
+  return out.join("\n");
+}
+
 export function runsBuiltText(text: string): boolean {
-  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(withoutCommentLines(text))))))));
+  const raw = withoutEditReplacements(withoutDataFileWrites(withoutInertPrints(withoutLiteralScripts(withoutDataArguments(withoutDataHeredocs(withoutFieldPrintAwk(withoutCommentLines(withoutPrintingScriptHeredocs(text)))))))));
   // The shell removes quotes and backslashes before it runs a word: read the line as it will be run.
   const flat = raw.replace(/["'\\]/g, "");
   if (!PRINT_STAGE.test(flat)) return false;
