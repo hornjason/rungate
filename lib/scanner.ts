@@ -65,17 +65,17 @@ export type ScannedProject = ProjectScan & { skippedNonRegular: string[] };
 // ── Project type detection ─────────────────────────────────────
 
 /**
- * `willWriteManifest` (#5271): the run is about to write a package manifest this tree lacks, so the type
- * is read on the tree as the run will leave it. Without it an empty repository reads `content` on run 1
- * and `infra` on run 2 (the `scripts/` the run created, and no manifest).
- */
-/**
  * #5414: the one reading of "this tree has no manifest, so the scaffold will write one" (lstat says ENOENT; a dangling link is a manifest, and any other error reads false). The scaffold and `scanProject` (so prompt-audit) both call it, so they read the same type for the same tree.
  */
 export function manifestWillBeWritten(root: string): boolean {
   try { lstatSync(join(root, "package.json")); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; }
 }
 
+/**
+ * `willWriteManifest` (#5271): the run is about to write a package manifest this tree lacks, so the type
+ * is read on the tree as the run will leave it. Without it an empty repository reads `content` on run 1
+ * and `infra` on run 2 (the `scripts/` the run created, and no manifest).
+ */
 export function detectProjectType(root: string, opts: { willWriteManifest?: boolean } = {}): ProjectType {
   const hasPackageJson = existsSync(join(root, "package.json")) || opts.willWriteManifest === true;
   const hasSrc = existsSync(join(root, "src"));

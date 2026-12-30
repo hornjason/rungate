@@ -444,8 +444,8 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     if (track.length) git("add", ...track);
     return root;
   }
-  const scaffold = (root: string, extraEnv: Record<string, string> = {}) => {
-    const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env: { ...env, ...extraEnv } });
+  const scaffold = (root: string, extraEnv: Record<string, string> = {}, type = "code") => {
+    const r = spawnSync("bun", [scaffoldScript, root, "--type", type, "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env: { ...env, ...extraEnv } });
     expect(r.status, `${r.stdout}\n${r.stderr}`).toBe(0);
     return `${r.stdout}\n${r.stderr}`;
   };
@@ -487,6 +487,24 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     expect(owed[0]).toContain('"type"');
     expect(owed[0]).toContain("legacy.js");
   }, 60_000);
+
+  // #5414: the guard serves every type that gets a manifest, not only code.
+  for (const type of ["infra", "content"]) {
+    test(`--type=${type}: its own package.json gets "type": "module" when no .js file is there`, () => {
+      const root = fresh({ private: true });
+      scaffold(root, {}, type);
+      expect(read(root).type).toBe("module");
+    }, 60_000);
+
+    test(`--type=${type}: a tracked CommonJS .js file keeps the field out and the OWED line names it`, () => {
+      const root = fresh({ private: true }, { "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
+      const out = scaffold(root, {}, type);
+      expect(read(root).type).toBeUndefined();
+      const owed = owedPkg2(out);
+      expect(owed.length).toBe(1);
+      expect(owed[0]).toContain("legacy.js");
+    }, 60_000);
+  }
 
   test("an untracked .js file counts too, and so does an ignored one, but not one under node_modules", () => {
     const untracked = fresh({}, { "a.js": "1;\n" });
