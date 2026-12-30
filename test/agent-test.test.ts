@@ -349,9 +349,10 @@ describe("#3663: agent-test streams each suite and keeps a log", () => {
     const [out, , code] = await Promise.all([collect(p.stdout), collect(p.stderr), p.exited]);
     expect(code).toBe(1);
     const last = out.slice(-4).join("\n");
+    expect(out.join("\n"), "the stop is said (#5386: bun bails, so beta ok never ran)").toContain("agent-test: stopped at the first failing test");
     expect(last, "failing title in the last lines").toContain("flaky timeout title");
     expect(last, "log path in the last lines").toContain(log);
-    expect(out.find(l => /^agent-test: suite .*b\.test\.ts/.test(l)), "failed suite is marked").toMatch(/1 pass, 1 fail/);
+    expect(out.find(l => /^agent-test: suite .*b\.test\.ts/.test(l)), "failed suite is marked").toMatch(/0 pass, 1 fail/);
     expect(readFileSync(log, "utf8")).toContain("Expected: 2"); // the detail the tail would have lost
   }, 30_000);
 
@@ -452,7 +453,7 @@ describe("#3924: agent-test gives a local run a per-test timeout and CI keeps bu
       join(dir, "a.test.ts"),
       'import { expect, test } from "bun:test";\ntest("dup", async () => { await Bun.sleep(1500); });\ntest("dup", () => { expect(1).toBe(2); });\n',
     );
-    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--timeout", "300"], {
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--timeout", "300", "--keep-going"], {
       stdout: "pipe",
       stderr: "pipe",
     });
