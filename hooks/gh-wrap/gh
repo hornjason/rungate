@@ -1,0 +1,38 @@
+#!/bin/bash
+# gh-wrap (#5425, A of #5405): a `gh` placed first on PATH that reads a close at run time, after the shell has expanded the
+# line, so a text guard's grammar never has to. Any argv with no close verb runs the real gh untouched, decided by one
+# `case` before any bun start; a close verb execs `bun lib/close-wrap.ts`, which asks the ship gate and fails closed.
+# Close verbs: `issue close`, `api` with state=closed, `--input` (the body may close), a GraphQL closeIssue, a field read from a file (`=@file`).
+#
+# Honest limit: it sees only a `gh` found through PATH. `/usr/bin/gh` by full path, `curl` to the REST API, a gh alias
+# (`gh done 5`) and the web UI skip it. It is a second reading of the same question, not an authorization boundary.
+#
+# real gh: RUNGATE_GH_REAL, else the first gh on PATH that is not this wrapper, not in a folder named gh-wrap or gh-shim
+# (the fleetglass shim), and not a script that names GH_SHIM_ACCOUNT (a copy of the shim). Builtins only: macOS bash is 3.2.
+# Recursion (the gh-shim's #1579): RUNGATE_GH_WRAP_DEPTH counts wrappers a call runs under and a wrapper started past
+# depth 1 refuses; RUNGATE_GH_REAL is exported so a nested call goes straight to the real gh. Either alone breaks a loop.
+# It sets nothing that makes a later check pass by itself.
+depth="${RUNGATE_GH_WRAP_DEPTH:-0}"
+case "$depth" in ''|*[!0-9]*) depth=2 ;; esac
+if [ "$depth" -gt 1 ]; then echo "gh-wrap: refusing to run under another gh-wrap (RUNGATE_GH_WRAP_DEPTH=$depth, this wrapper ${BASH_SOURCE[0]})" >&2; exit 127; fi
+real="${RUNGATE_GH_REAL:-}"
+if [ -z "$real" ]; then
+  left="$PATH:"
+  while [ -n "$left" ]; do
+    d="${left%%:*}"; left="${left#*:}"
+    case "$d" in */gh-wrap|gh-wrap|*/gh-shim|gh-shim) continue ;; esac
+    if [ -f "$d/gh" ]; then head=""; IFS= read -r -d "" -n 16384 head <"$d/gh" 2>/dev/null || true; case "$head" in *GH_SHIM_ACCOUNT*|*RUNGATE_GH_WRAP_DEPTH*) continue ;; esac; fi
+    if [ -n "$d" ] && [ -f "$d/gh" ] && [ -x "$d/gh" ] && ! [ "$d/gh" -ef "${BASH_SOURCE[0]}" ]; then real="$d/gh"; break; fi
+  done
+  if [ -z "$real" ]; then echo "gh-wrap: no gh on PATH but this wrapper (${BASH_SOURCE[0]}); set RUNGATE_GH_REAL" >&2; exit 127; fi
+fi
+export RUNGATE_GH_REAL="$real" RUNGATE_GH_WRAP_DEPTH=$((depth + 1))
+case "$*" in
+  *[Cc][Ll][Oo][Ss][Ee]*|*--input*|*=@*) ;;
+  *) exec "$real" "$@" ;;
+esac
+here="${BASH_SOURCE[0]}"
+if [ -L "$here" ]; then here="$(readlink -f "$here" 2>/dev/null || echo "$here")"; fi
+lib="${here%/*}/../../lib/close-wrap.ts"
+if ! command -v bun >/dev/null 2>&1 || [ ! -f "$lib" ]; then echo "gh-wrap: refused — this argv names a close verb and the wrapper cannot run its reader (bun or $lib missing)" >&2; exit 127; fi
+exec bun "$lib" "$@"
