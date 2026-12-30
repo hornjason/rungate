@@ -53,9 +53,10 @@ const SWEEP_IMPORT = 'from "../lib/affected-tests"';
 const LIVE_IMPORT = 'from "../lib/live-board-items"';
 const CODE_MAP_IMPORT = 'from "../lib/generators/code-map"';
 const ROUTE_SCAN_IMPORT = 'from "../lib/route-scan"';
+const TEXT_PATH_SCAN_IMPORT = 'from "../lib/text-path-scan"';
 function carried(src: string): string {
   let out = src;
-  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"], [CODE_MAP_IMPORT, "generators/code-map"], [ROUTE_SCAN_IMPORT, "route-scan"]]) {
+  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"], [CODE_MAP_IMPORT, "generators/code-map"], [ROUTE_SCAN_IMPORT, "route-scan"], [TEXT_PATH_SCAN_IMPORT, "text-path-scan"]]) {
     expect(out.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
     out = out.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
   }
@@ -1664,6 +1665,36 @@ describe("#5401: agent-test routes the tests that import a changed source file, 
     expect(cut, r.err).toHaveLength(3);
     for (const t of cut) expect(r.out.split(/\s+/), `${t} was cut, so it is not in the command`).not.toContain(t);
     expect(cut.every(t => /^test\/.*\.test\.ts$/.test(t)), "named by path").toBe(true);
+  });
+
+  test("a budget cut drops the tests farthest by import hops first, whatever their path order", () => {
+    const dir = importFixture();
+    // sorts before `direct` by path, but reaches lib/x.ts through lib/y.ts: two hops against one
+    writeFileSync(join(dir, "test/aaa-far.test.ts"), `import "../lib/y";\n${PASS("far")}`);
+    git(dir, "add", "test/aaa-far.test.ts");
+    git(dir, "commit", "-qm", "far");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD"); // committed on main: not part of the diff
+    const r = run(dir, "HEAD", SCRIPT, ["--import-budget", "1"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/direct.test.ts");
+    expect(r.err).toMatch(/cut 2 test\(s\) \([^)]*\): test\/aaa-far\.test\.ts, test\/via-y\.test\.ts/);
+  });
+
+  test("a test that spawns a module that imports the change ranks by that read, not last", () => {
+    const dir = importFixture();
+    writeFileSync(join(dir, "lib/runner.ts"), 'import "./x";\n');
+    // `zzz-spawn` sorts after every other test by path and reaches lib/x.ts only through a read of lib/runner.ts
+    writeFileSync(join(dir, "test/zzz-spawn.test.ts"), `import { join } from "path";\nconst P = join(import.meta.dir, "..", "lib", "runner.ts");\n${PASS("spawn")}`);
+    writeFileSync(join(dir, "lib/z.ts"), 'import "./y";\n'); // three hops: yyy-far, z, y, x
+    writeFileSync(join(dir, "test/yyy-far.test.ts"), `import "../lib/z";\n${PASS("yfar")}`);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "spawn");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(join(dir, "lib/x.ts"), "export const x = 3;\n");
+    const r = run(dir, "HEAD", SCRIPT, ["--import-budget", "3"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/zzz-spawn.test.ts");
+    expect(r.err, "the three-hop test that sorts earlier by path is cut instead").toMatch(/cut \d test\(s\) \([^)]*\):.*test\/yyy-far\.test\.ts/);
   });
 
   test("no cut prints no cut line", () => {

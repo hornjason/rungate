@@ -54,7 +54,7 @@
  * A sixth router (#5401) follows import edges: every test file that imports a changed source file, directly or
  * through other source files (`affectedTests` in lib/affected-tests.ts), joins the run and is counted as `imports N`
  * on the stderr line (a test another router already chose is counted there). It adds at most `--import-budget <N>`
- * tests (default IMPORT_BUDGET, 60), in path order; a cut prints one line naming every test left out. A changed source
+ * tests (default IMPORT_BUDGET, 60), the fewest import hops from the change first, then path order; a cut prints one line naming every test left out. A changed source
  * file outside the walked tree, or a graph that cannot answer, prints UNMEASURED by name and `imports UNMEASURED`,
  * and changes no exit.
  *
@@ -93,13 +93,14 @@
  */
 import { appendFileSync, copyFileSync, existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from "fs";
 import { homedir, tmpdir } from "os";
-import { isAbsolute, join, relative, resolve } from "path";
+import { dirname, isAbsolute, join, relative, resolve } from "path";
 
 import { affectedTests, SAFE_TEST_PATH, SCAN_DIRS, SELECTABLE_SOURCE, TEST_FILE, treeListingTests } from "../lib/affected-tests";
 import { readScannedFilesLine, scannedFilesLine } from "../lib/generators/code-map";
 import { AGENT_TEST_RUN_ENV } from "../lib/live-board-items";
 import { LOCAL_TIMEOUT_MS } from "../lib/local-test-budget";
 import { sourceFiles } from "../lib/route-scan";
+import { relativeImports, runtimeReads } from "../lib/text-path-scan";
 
 /** The single refusal code: one site, so a mutant of it is one edit. */
 export const REFUSED = 2;
@@ -338,9 +339,53 @@ const givenTests = givenAbs.map(a => relative(realpathSync(top), realpathSync(a)
 // source file only by an import (directly, or through other source files) is routed by `affectedTests` in
 // lib/affected-tests.ts, the one import-graph implementation. Only changed source modules feed it (a spec or a rule
 // file is the census's and text-dependents' question, and the graph routes a named text far too widely). A test
-// another router already chose is counted there. The run adds at most `--import-budget` tests (IMPORT_BUDGET, 60) in
-// path order; a cut names every test it left out. A changed source file outside the walked tree, or a graph that
-// cannot answer, is UNMEASURED by name and changes no exit, as the CODE-MAP reading does.
+// another router already chose is counted there. The run adds at most `--import-budget` tests (IMPORT_BUDGET, 60),
+// nearest by import hops first; a cut names every test it left out. A changed source file outside the walked tree,
+// or a graph that cannot answer, is UNMEASURED by name and changes no exit, as the CODE-MAP reading does.
+/**
+ * How many import hops each file in `files` is from a changed module (1 = imports it directly). It only ORDERS the
+ * tests the graph chose, so a budget cut drops the farthest first; which tests are chosen stays `affectedTests`'s
+ * answer. A file reached by no relative import here (an assembled path no read names) has no entry and sorts last.
+ */
+function importHops(topDir: string, changed: string[], files: string[]): Map<string, number> {
+  const nodes = [...new Set([...sourceFiles(topDir).filter(f => SCAN_DIRS.some(d => f.startsWith(`${d}/`))), ...files])];
+  const known = new Set(nodes);
+  const importers = new Map<string, string[]>();
+  for (const f of nodes) {
+    let src: string;
+    try {
+      src = readFileSync(join(topDir, f), "utf8");
+    } catch {
+      continue;
+    }
+    for (const spec of relativeImports(src)) {
+      const b = join(dirname(f), spec).split("\\").join("/");
+      const target = [b, `${b}.ts`, `${b}.tsx`, `${b}.js`, b.replace(/\.js$/, ".ts"), `${b}/index.ts`].find(c => known.has(c));
+      if (target) importers.set(target, [...(importers.get(target) ?? []), f]);
+    }
+    // a path the file builds from its own location and reads (a spawned hook) is an edge too, as affectedTests reads it
+    for (const read of runtimeReads(src)) {
+      let at = dirname(f);
+      for (let i = 0; i < read.up; i++) at = dirname(at);
+      const target = join(at, ...read.segments).split("\\").join("/");
+      if (known.has(target)) importers.set(target, [...(importers.get(target) ?? []), f]);
+    }
+  }
+  const hops = new Map<string, number>();
+  let frontier = [...changed];
+  for (let d = 1; frontier.length; d++) {
+    const next: string[] = [];
+    for (const f of frontier) {
+      for (const up of importers.get(f) ?? []) {
+        if (hops.has(up) || changed.includes(up)) continue;
+        hops.set(up, d);
+        next.push(up);
+      }
+    }
+    frontier = next;
+  }
+  return hops;
+}
 let importTests: string[] = [];
 let importUnmeasured = false;
 if (changedAny) {
@@ -358,7 +403,9 @@ if (changedAny) {
       console.error(`agent-test: UNMEASURED — the import graph cannot answer for ${walked.join(", ")}, so the tests that import them were NOT routed: ${reading.unmeasuredReasons.join("; ")}`);
     } else {
       const elsewhere = new Set([...known, ...textTests, ...sweepList, ...givenTests]);
-      const candidates = reading.tests.filter(t => !elsewhere.has(t) && SAFE_TEST_PATH.test(t) && existsSync(join(top, t))).sort();
+      const picked = reading.tests.filter(t => !elsewhere.has(t) && SAFE_TEST_PATH.test(t) && existsSync(join(top, t)));
+      const hops = importHops(top, walked, picked);
+      const candidates = picked.sort((a, b) => (hops.get(a) ?? Infinity) - (hops.get(b) ?? Infinity) || (a < b ? -1 : a > b ? 1 : 0));
       importTests = candidates.slice(0, importBudget);
       const cut = candidates.slice(importBudget);
       if (cut.length) console.error(`agent-test: import budget ${importBudget} cut ${cut.length} test(s) (rerun with --import-budget ${candidates.length} to run them): ${cut.join(", ")}`);
