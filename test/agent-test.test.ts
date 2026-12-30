@@ -1102,7 +1102,7 @@ describe("#5386: agent-test stops at the first failing suite", () => {
     const r = Bun.spawnSync(["bun", script, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, "--regex-backtracking", stub, ...extra], {
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
+      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1", GITHUB_ACTIONS: "false" },
     });
     const started = ["a", "b"].filter(n => existsSync(join(dir, `started-${n}`)));
     return { r, started, out: r.stdout.toString(), log };
@@ -1127,7 +1127,7 @@ describe("#5386: agent-test stops at the first failing suite", () => {
     const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", stub, "--timeout", "100"], {
       stdout: "pipe",
       stderr: "pipe",
-      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
+      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1", GITHUB_ACTIONS: "false" },
     });
     const out = r.stdout.toString();
     expect(r.exitCode, out).toBe(1);
