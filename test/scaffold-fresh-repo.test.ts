@@ -993,7 +993,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(scaffold(root, "--fix")).toContain("Detected project type: code");
   }, 120_000);
 
-  // The manifest step tops an existing manifest up with the rungate devDependency and a test script (as it does for a code tree); it never replaces the project's own fields, and it never reports one as CREATED.
+  // The scaffold (addPaiHarnessDevDep) tops an existing manifest up with the rungate devDependency and a test script (as it does for a code tree); it never replaces the project's own fields, and it never reports one as CREATED.
   test("a docs tree whose package.json is the project's own keeps its fields and is not reported as created (#5414, SC-97)", () => {
     const root = bare();
     writeFileSync(join(root, "posts.md"), "# post\n");

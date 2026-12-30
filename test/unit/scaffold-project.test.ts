@@ -215,12 +215,14 @@ describe("scaffold-project: project type detection", () => {
     expect(output).toContain("code");
   });
 
-  test("detects content project when only markdown files exist (--type=content; #5414: the manifest the run writes would turn a detected reading to code)", () => {
+  // #5414: a markdown-only tree with no manifest reads code unflagged (the run writes the manifest), so "content" is reachable only by the flag.
+  test("--type=content is honoured for a markdown-only tree, and the manifest is written anyway (#5414, SC-97)", () => {
     tmpDir = createTempDir();
     writeFileSync(join(tmpDir, "posts.md"), "# Posts\n\nSome content.");
     writeFileSync(join(tmpDir, "README.md"), "# readme");
     const output = runScaffold(tmpDir, { fix: true, args: ["--type=content"] });
-    expect(output).toContain("content");
+    expect(output).toContain("Detected project type: content");
+    expect(existsSync(join(tmpDir, "package.json"))).toBe(true);
   });
 
   test("detects infra project when scripts/ or manifests exist", () => {
