@@ -44,8 +44,6 @@ const SHIFTED = BASE_WORKFLOW.split("\n").flatMap((l, i) => (i === 8 ? [l, "    
 const EDITED = SHIFTED.replace("echo two", "echo two --hand-edited");
 const TWO_SHIFTED = 15;
 const BLOCKING = "high";
-// Below critical: the managed-file reading never demotes a critical finding.
-
 
 function finding(line: number, severity: string = BLOCKING): Record<string, unknown> {
   const f = AI_REVIEW_FINDING_FIELDS;
@@ -117,8 +115,8 @@ async function replay(root: string, env: Record<string, string> = {}): Promise<{
       PATH: process.env.PATH ?? "",
       HOME: root,
       GH_TOKEN: "t",
-      AI_REVIEW_LEDGER_API: `http://localhost:${server.port}`,
-      AI_REVIEW_GRAPHQL_URL: `http://localhost:${server.port}/graphql`,
+      AI_REVIEW_LEDGER_API: `http://127.0.0.1:${server.port}`,
+      AI_REVIEW_GRAPHQL_URL: `http://127.0.0.1:${server.port}/graphql`,
       AI_REVIEW_CHECKOUT_ROOT: root,
       ...env,
     },

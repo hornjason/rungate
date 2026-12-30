@@ -1069,7 +1069,7 @@ export function managedFileDemotion(inputs: ManagedDemotionInputs): ManagedDemot
     const file = normaliseRepoPath(f.file);
     const line = findingCitedLine(f);
     if (file === null || line === null) return unmeasured("the finding names no file and line this reader can compare");
-    // A file no job of which rungate always emits is never demoted, so it is never compared: reading its base first
+    // A file that holds no job rungate always emits is never demoted, so it is never compared: reading its base first
     // counted every finding on a new file, and every one in a merge-group run, as "managed-file reading UNMEASURED".
     if (!MANAGED_ALWAYS_EMITTED_JOBS.has(file)) return no(`${file} holds no job rungate always emits, so it is never read as rungate's`);
     const base = inputs.baseLinesOf(file);
