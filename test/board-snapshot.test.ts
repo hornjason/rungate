@@ -697,6 +697,44 @@ describe("#1718: the spec, the prefix and the repository come from the project",
     });
   });
 
+  /**
+   * #5389: a refusal that told a fresh consumer to "pass the spec as the
+   * first argument" was relayed under `board-conformance`, which reads no
+   * positional, so following it returned the same refusal. The remedy names
+   * both spellings and the opt-in that makes scaffold write the two keys.
+   */
+  test("both refusals name both commands' spellings and the opt-in", async () => {
+    await withSpec(SPEC, async (dir, at) => {
+      const said: string[] = [];
+      const err = console.error;
+      console.error = (...a: unknown[]) => void said.push(a.join(" "));
+      try {
+        await boardSnapshotMain(["--prefix", "Fix", "--repo", "o/n", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+        said.push("\u0000");
+        await boardSnapshotMain([at, "--repo", "o/n", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+        said.push("\u0000");
+        await boardSnapshotMain([at, "--prefix", "", "--repo", "o/n", "--project-root", dir], spy(CONFORMANT_LIVE).gh);
+      } finally {
+        console.error = err;
+      }
+      const [noSpec, noPrefix, blank] = said.join("\n").split("\u0000");
+      for (const [why, text] of [
+        ["the spec refusal", noSpec],
+        ["the prefix refusal", noPrefix],
+      ] as const) {
+        expect(text, `${why} does not name board-snapshot's spelling`).toContain("board-snapshot <spec.md> --prefix <name>");
+        expect(text, `${why} does not name board-conformance's spelling`).toContain(
+          "board-conformance --spec <spec.md> --prefix <name>",
+        );
+        expect(text, `${why} does not name the opt-in`).toContain("scope: active");
+        expect(text, `${why} does not name the scaffold step`).toContain("scaffold . --fix");
+      }
+      // A blank prefix keeps its own refusal: a typed value is a mistake to name.
+      expect(blank).toContain("which is blank");
+      expect(blank).not.toContain("scope: active");
+    });
+  });
+
   test("the refusal names the config key, not only the flag", async () => {
     await withSpec(SPEC, async (dir, at) => {
       const said: string[] = [];
