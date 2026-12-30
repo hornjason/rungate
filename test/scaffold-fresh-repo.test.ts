@@ -139,6 +139,109 @@ describe("ensurePackageTestScript (SC-73)", () => {
 });
 
 /**
+ * #5410, SC-73: `scaffold .` named a repository with no manifest name "." (`basename(".")`),
+ * in the report line, the config's `project` and AGENTS.md's heading, and a manifest with no
+ * `name` stayed without one, so PKG-2 failed on the first field SC-73 says the scaffold adds.
+ */
+import { ensurePackageName } from "../lib/scaffold/steps";
+
+const CLI = join(import.meta.dir, "..", "bin", "rungate.ts");
+function namedDir(dirName: string, files: Record<string, string>): string {
+  const parent = mkdtempSync(join(tmpdir(), "scaffold-name-"));
+  roots.push(parent);
+  const root = join(parent, dirName);
+  mkdirSync(root);
+  for (const [f, c] of Object.entries(files)) writeFileSync(join(root, f), c);
+  Bun.spawnSync(["git", "init", "-q"], { cwd: root });
+  return root;
+}
+const scaffoldDot = (root: string) => {
+  const run = Bun.spawnSync(["bun", CLI, "scaffold", ".", "--fix"], { cwd: root });
+  return run.stdout.toString() + run.stderr.toString();
+};
+const heading = (root: string) => readFileSync(join(root, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("# "));
+const configProject = (root: string) => JSON.parse(readFileSync(join(root, ".claude", "rungate", "config.json"), "utf-8")).project;
+
+describe("scaffold . names the project after its directory (#5410, SC-73)", () => {
+  test("no manifest name: the report, the config and the AGENTS.md heading read the directory name, on a re-scaffold too", () => {
+    const root = namedDir("acme", { "README.md": "# hi\n", "app.py": "print(1)\n" });
+    const first = scaffoldDot(root);
+    expect(first).toContain("Project: acme");
+    expect(first).not.toContain("Project: .\n");
+    expect(configProject(root)).toBe("acme");
+    expect(heading(root)).toBe("# acme");
+    const second = scaffoldDot(root);
+    expect(second).toContain("Project: acme");
+    expect(heading(root)).toBe("# acme");
+    expect(configProject(root)).toBe("acme");
+  }, 120_000);
+
+  test("a manifest that names itself still wins everywhere", () => {
+    const root = namedDir("acme", { "package.json": JSON.stringify({ name: "pkg-name", type: "module", devDependencies: { rungate: "^0.8.79" } }) });
+    scaffoldDot(root);
+    expect(heading(root)).toBe("# pkg-name");
+    expect(configProject(root)).toBe("pkg-name");
+  }, 120_000);
+
+  test("the Install section's bun add -d rungate leaves a nameless manifest, and the re-scaffold names it", () => {
+    const root = namedDir("acme", { "README.md": "# hi\n", "app.py": "print(1)\n", "package.json": JSON.stringify({ devDependencies: { rungate: "^0.8.79" } }) });
+    const out = scaffoldDot(root);
+    expect(out).toContain("UPDATED: package.json (name)");
+    expect(read(root).name).toBe("acme");
+  }, 120_000);
+});
+
+describe("ensurePackageName (#5410, SC-73)", () => {
+  const named = (dirName: string, pkg: string): string => {
+    const root = namedDir(dirName, { "package.json": pkg });
+    return root;
+  };
+
+  test("adds the npm-safe directory name to a manifest with no name, first, and says so", () => {
+    const root = named("Acme App", '{"devDependencies":{"rungate":"^0.8.79"}}');
+    const actions: string[] = [];
+    ensurePackageName(root, actions);
+    expect(read(root).name).toBe("acme-app");
+    expect(Object.keys(read(root))[0]).toBe("name");
+    expect(read(root).devDependencies.rungate).toBe("^0.8.79");
+    expect(actions).toContain("UPDATED: package.json (name)");
+  });
+
+  test("an existing name is left byte for byte, and nothing is reported", () => {
+    const text = '{"name": "keep"}';
+    const root = named("acme", text);
+    const actions: string[] = [];
+    ensurePackageName(root, actions);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(text);
+    expect(actions).toEqual([]);
+  });
+
+  test("a symbolic link is refused and its target is not written", () => {
+    const outside = repoWith('{"devDependencies":{}}');
+    const root = namedDir("acme", {});
+    symlinkSync(join(outside, "package.json"), join(root, "package.json"));
+    const actions: string[] = [];
+    ensurePackageName(root, actions);
+    expect(readFileSync(join(outside, "package.json"), "utf-8")).toBe('{"devDependencies":{}}');
+    expect(actions.join("\n")).toContain("REFUSED: package.json name");
+  });
+
+  test("addPaiHarnessDevDep names a nameless manifest on its skip path and on its add path", () => {
+    const skip = named("acme", JSON.stringify({ devDependencies: { rungate: "^0.8.55" } }));
+    const a1: string[] = [];
+    addPaiHarnessDevDep(skip, a1, "0.8.55");
+    expect(read(skip).name).toBe("acme");
+    expect(a1).toContain("UPDATED: package.json (name)");
+    const add = named("acme", JSON.stringify({ scripts: { build: "tsc" } }));
+    const a2: string[] = [];
+    addPaiHarnessDevDep(add, a2, "0.8.55");
+    expect(read(add).name).toBe("acme");
+    expect(read(add).devDependencies.rungate).toBeDefined();
+    expect(a2).toContain("UPDATED: package.json (name)");
+  });
+});
+
+/**
  * #5107: a scaffolded consumer can file its first card. The scaffold seeds a
  * SUCCESS.md of placeholders, and FindingArbiter refuses NO_CLAIM until it
  * states one claim, so the path from the seed to one claim is one command

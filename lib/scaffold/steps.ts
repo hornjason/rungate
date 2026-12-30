@@ -6826,6 +6826,8 @@ export function createPackageManifest(root: string, actions: string[], version?:
   return true;
 }
 
+export function ensurePackageName(_projectPath: string, _actions: string[]): void {}
+
 export function addPaiHarnessDevDep(root: string, actions: string[], version?: string): void {
   const pkgPath = join(root, "package.json");
   if (!existsSync(pkgPath)) return;
