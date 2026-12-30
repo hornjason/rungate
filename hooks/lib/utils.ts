@@ -3808,12 +3808,121 @@ function withoutBenignText(flat: string): string | null {
  */
 function inertBuiltText(command: string): boolean {
   // #5191: an escaped `\$?` inside a double-quoted `bash -c` string is the inner shell's `$?`, inert as a bare one is.
-  const quoted = command.replace(/\\\$\?/g, "$?").replace(/["']/g, "");
-  const flat = withoutBenignText(quoted);
+  const quoted = command.replace(/\\\$\?/g, "$?").replace(/\\"/g, "").replace(/["']/g, "");
+  let flat = withoutBenignText(quoted);
   if (flat === null) return false;
+  // #5405: an expansion whose value is a literal written on this line is that literal: read it as a word, and the rest as before.
+  const literal = withLiteralExpansions(command, flat);
+  if (literal === null) return false;
+  flat = literal;
+  // #5405: `head` and `tail` with a count and no file take lines or bytes of the text they read: a piece of text with no gh and no close word in it holds none.
+  flat = flat.replace(/\b(?:head|tail)\s+(?:-[nc]\s*)?-?\d+(?=\s*(?:[;&)]|\d*>|$))/g, ":");
   if (/\\[^nt]/.test(flat) || flat.includes("%") || TEXT_REWRITERS.test(flat) || /(^|[\s;&|(])\.\s/.test(flat)) return false;
   if ((flat.match(/\b(echo|printf)\b/g) ?? []).length > 1) return false;
   return !/gh|clos|[`$*?\[{]/i.test(flat.replace(/\\|\$\?/g, ""));
+}
+
+/** #5405: git subcommands that run no program named by an operand; `git -c …` and an option before the subcommand are never read here. */
+const GIT_DATA_SUBCOMMANDS = new Set(["commit", "add", "status", "log", "diff", "show", "branch", "tag", "fetch", "push", "pull", "checkout", "switch", "stash", "rev-parse", "worktree"]);
+
+/**
+ * #5405: the line with each `$( … )` that sits in an ARGUMENT replaced by the word `SUBST`, or null when the line cannot be read so. The
+ * line holds no gh, no close word and no backtick or operator brace; every substitution is an idle read (`idleSubstitution`), at every depth;
+ * no command word is, or holds, one; no command that holds one runs its arguments (a shell, `eval`, `perl -e`, `xargs` …); and no argument
+ * holding one begins with `-` (an option may name a program). The value of an argument is data to a command that runs none of its
+ * arguments, as the value of `$name` there already is, so the line is read as one written with a word in its place.
+ */
+function withoutArgumentSubstitutions(command: string, env: NodeJS.ProcessEnv): string | null {
+  if (SPELLS_GH_OR_CLOSE.test(command.replace(/["'\\]/g, "")) || /github-op/.test(command)) return null;
+  if (BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) return null;
+  let out = "";
+  let quote = "";
+  let any = false;
+  for (let i = 0; i < command.length; i++) {
+    const ch = command[i];
+    if (quote === "'") { out += ch; if (ch === "'") quote = ""; continue; }
+    if (ch === "\\") { out += ch + (command[i + 1] ?? ""); i++; continue; }
+    if (ch === "'" && quote === "") { quote = "'"; out += ch; continue; }
+    if (ch === '"') { quote = quote === '"' ? "" : '"'; out += ch; continue; }
+    if (ch !== "$" || command[i + 1] !== "(") { out += ch; continue; }
+    const end = closingParen(command, i + 1);
+    if (end < 0 || command[i + 2] === "(" || parseShellText(command.slice(i + 2, end), env, false).kind !== "none") return null;
+    out += "SUBST";
+    any = true;
+    i = end;
+  }
+  if (!any) return null;
+  if (writesAFile(out)) return null;
+  const commands = tokenizeShell(out, true);
+  if (!commands) return null;
+  for (const words of commands) {
+    let h = 0;
+    while (h < words.length && (ASSIGNMENT.test(words[h].text) || (!words[h].quoted && LOOP_KEYWORDS.has(words[h].text)))) h++;
+    // A word that begins with a substitution may be an option naming a program (`--ext-diff`, `--compress-program=…`), unless its command takes no such option.
+    const plainRead = !!words[h] && !words[h].quoted && !words[h].meta && (words[h].text === "echo" || words[h].text === "for" || (IDLE_HEADS.has(words[h].text) && words[h].text !== "sort"));
+    for (const [k, w] of words.entries()) {
+      if (!w.text.includes("SUBST")) continue;
+      // An assignment of a substitution is `onlyIdleAssignments`'s to read, with the nested reads it pins; a bare `$name` after a substitution is read as a command head (#5297).
+      if (k <= h || /^-/.test(w.text) || (/^SUBST/.test(w.text) && !plainRead) || words.slice(k + 1).some(x => x.meta && !x.quoted && x.text.startsWith("$"))) return null;
+    }
+    if (h >= words.length) continue;
+    const head = words[h];
+    if (head.quoted || head.meta) return null;
+    const gitData = head.text === "git" && !!words[h + 1] && !words[h + 1].quoted && !words[h + 1].meta && GIT_DATA_SUBCOMMANDS.has(words[h + 1].text) && !words.slice(h + 2).some(w => runsAProgram(w, true));
+    if (runsItsArguments(words, out) || (!gitData && !runsAScriptFile(words, out) && mayRunQuotedText([words]))) return null;
+  }
+  return out;
+}
+
+/** #5405: a literal value on a line that cannot, alone or beside another, spell a gh command or a close word. */
+const LITERAL_VALUE = /^[\w.\/@:#,+=%~ -]*$/;
+const SPELLS_GH_OR_CLOSE = /gh|github|clos|fix|resolv/i;
+/** #5405: a redirect to a file (not `>&N` or `/dev/null`). */
+const WRITES_A_FILE = /(?:^|[^<>-])\d*&?>{1,2}\s*(?!&|\/dev\/null)[^\s>]/;
+/** `>` inside single quotes is text (a sed script, a grep pattern) unless a shell is handed the string (`bash -c`). */
+function writesAFile(command: string): boolean {
+  return WRITES_A_FILE.test(/\b(?:bash|sh|zsh|dash|ksh|ash)\b[^;&\n]*\s-[a-zA-Z]*c\s/.test(command) ? command : withoutSingleQuoted(command));
+}
+const LITERAL_WORDS = /(?:"[^"$`\\]*"|'[^']*'|[^\s;"'$`\\()|&<>*?\[{}]+)/g;
+
+/**
+ * #5405: `flat` (the line with quotes removed) with every expansion of a name bound once, on this line, to a literal written on it
+ * replaced by the word `x`: a `for` list of literals, `NAME=literal`, or `$1`…`$9` set by one `set --` of those. The value of
+ * such an expansion is on the line, read as the text it is. Returns null when one is glued to a word character (`g$h` joins pieces),
+ * a name is bound twice or by a command that reads it from elsewhere, or a literal spells gh or a close word. An expansion of any other
+ * name is left in place, for the caller to refuse as before.
+ */
+function withLiteralExpansions(command: string, flat: string): string | null {
+  if (!/\$/.test(flat)) return flat;
+  // A line that writes a file may run what it wrote under a name an expansion completes (`bash /tmp/$f` after `echo x >> /tmp/c.txt`): the value is read from nowhere here.
+  if (writesAFile(command)) return flat;
+  if (/(?:^|[\s;&|(])(?:read|mapfile|readarray|getopts|eval|unset|shift|declare|typeset|local|readonly|source|printf\s+-v)(?=[\s;&|)]|$)/.test(command)) return flat;
+  const literal = (word: string): string | null => {
+    const inner = /^"[^"]*"$|^'[^']*'$/.test(word) ? word.slice(1, -1) : word;
+    return LITERAL_VALUE.test(inner) && !SPELLS_GH_OR_CLOSE.test(inner) ? inner : null;
+  };
+  const bound = new Map<string, boolean>();
+  const bind = (name: string, ok: boolean) => bound.set(name, bound.has(name) ? false : ok);
+  for (const m of command.matchAll(/(?:^|[\s;&|(])for\s+([A-Za-z_]\w*)\s+in\s+((?:"[^"$`\\]*"|'[^']*'|[^\s;"'$`\\()|&<>*?\[{}]+)(?:\s+(?:"[^"$`\\]*"|'[^']*'|[^\s;"'$`\\()|&<>*?\[{}]+))*)\s*(?=;|\n)/g)) {
+    bind(m[1], (m[2].match(LITERAL_WORDS) ?? []).every(w => literal(w) !== null));
+  }
+  for (const m of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=("[^"$`\\]*"|'[^']*'|[^\s;"'$`\\()|&<>*?\[{}]*)(?=[\s;&|)]|$)/g)) bind(m[1], literal(m[2]) !== null);
+  // A name assigned or looped over in any other way (`NAME=$(…)`, a second assignment) is not bound: the count above sees every `NAME=` and `for NAME in`.
+  for (const m of command.matchAll(/(?:^|[\s;&|(])([A-Za-z_]\w*)=/g)) if (!bound.has(m[1])) bound.set(m[1], false);
+  const sets = [...command.matchAll(/(?:^|[\s;&|("'])set\s+--\s+([^;&|\n"')]*)/g)];
+  const positional = sets.length === 1 && /^[\w$@.\/#:,+=% -]*$/.test(sets[0][1]) && sets[0][1].trim().split(/\s+/).every(w => w === "" || (/^\$(?:\{?[A-Za-z_]\w*\}?)$/.test(w) ? bound.get(w.replace(/[${}]/g, "")) === true : literal(w) !== null));
+  const unescapedPositional = /(?:^|[^\\])\$[1-9]/.test(command);
+  let glued = false;
+  const out = flat.replace(/\\?\$(?:\{([A-Za-z_]\w*|[1-9])\}|([A-Za-z_]\w*|[1-9]))/g, (whole: string, braced: string | undefined, plain: string | undefined, at: number) => {
+    const name = braced ?? plain ?? "";
+    const isPositional = /^[1-9]$/.test(name);
+    const ok = isPositional ? positional && !unescapedPositional && whole.startsWith("\\") : bound.get(name) === true;
+    if (!ok) return whole;
+    // `g$h` and `$a$b` join pieces; `${x}y` too. A bound expansion stands alone between non-word characters.
+    if (/\w/.test(flat[at - 1] ?? "") || /\w/.test(flat[at + whole.length] ?? "") || flat[at - 1] === "$" || flat[at - 1] === "\\") glued = true;
+    return "x";
+  });
+  return glued ? null : out;
 }
 
 /**
@@ -4035,7 +4144,12 @@ function parseShellText(command: string, env: NodeJS.ProcessEnv, skipComments: b
   // Indirection that cannot be resolved from the source text. `gh` acts on
   // the expanded command; we only ever see what was typed.
   // #5062: a backtick or `${` in single quotes is text; a `$(` there still refuses, since `bash -c '...'` runs it.
-  if ((/\$\(/.test(command) || BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  if ((/\$\(/.test(command) || BACKTICK_OR_OPERATOR_BRACE.test(withoutSingleQuoted(command))) && !onlyIdleAssignments(command)) {
+    // #5405: a line with no gh and no close word whose substitutions are idle reads and sit in arguments is read with a word in their place.
+    const masked = withoutArgumentSubstitutions(command, env);
+    if (masked !== null) return parseShellText(masked, env, skipComments, false);
+    return ambiguous("a command substitution makes the target unreadable — run the close on its own");
+  }
   if (/\beval\b/.test(command)) return ambiguous("an eval makes the target unreadable — run the close on its own");
 
   // Split on separators rather than rejecting them outright, so an ordinary
