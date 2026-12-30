@@ -824,7 +824,7 @@ function pageFor(n: FakeNode, v: { labelsAfter?: string; refsBefore?: string }) 
     return {
       labels: {
         pageInfo: { hasNextPage: labels.length > at + 100, endCursor: String(at + 100) },
-        nodes: labels.slice(at, at + 100).map(name => ({ name })),
+        nodes: labels.filter((_, i) => i >= at && i < at + 100).map(name => ({ name })),
       },
     };
   }
