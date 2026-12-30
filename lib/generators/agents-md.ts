@@ -10,7 +10,7 @@
 import { existsSync, readFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
-import type { ProjectScan } from "./types";
+import type { ProjectScan, SpecEntry } from "./types";
 import { OWNED_FILES, ownedFilesTable } from "../scaffold/owned-files";
 import { ALIGNMENT_PROCESS_RULE_FILE, alignmentProcessRule } from "../scaffold/process-rules";
 import { FEATURE_MAP_RULE_FILE, featureMapRule } from "../scaffold/feature-map-step";
@@ -409,6 +409,44 @@ export function withHarnessScope(root: string, filename: string, content: string
   return content.replace(/^(description: .*\n)/m, `$1${block}`);
 }
 
+/**
+ * The `specs-routing.md` rule for one scan of `specs/` (#5377). The one builder:
+ * `generateScopedRules` (the scaffold's loop) and `create-spec` both call it, so
+ * the table `create-spec` writes is the table the next scaffold would write.
+ * `withHarnessScope` is applied here, as `generateScopedRules` applies it to
+ * every rule on return (idempotent).
+ */
+export function specsRoutingRule(root: string, specs: readonly SpecEntry[]): GeneratedRule {
+  // A row that sends a reader to a document stating no requirements says so
+  // in the row (#579). `specs/PROJECT-STATE.md` sat here for two months as
+  // the governing spec for project state management while being a rendered
+  // status snapshot, and the table was the reason anyone went there.
+  const specsTable = specs
+    .map(s => {
+      const governs = s.criteriaNone ? `STATES NO CRITERIA — ${s.governs}` : s.governs;
+      return `| ${s.file} | ${governs} | ${s.testable} |`;
+    })
+    .join("\n");
+  const content = `---
+description: Read the governing spec BEFORE making changes in spec-governed areas
+paths:
+  - "specs/**"
+  - "lib/**"
+  - "gates/**"
+  - "hooks/**"
+  - "scripts/**"
+---
+
+Read the governing spec BEFORE making changes in that area.
+
+| Spec | Governs | Testable |
+|------|---------|----------|
+${specsTable}
+
+${renderNewSCRules(specs.map(s => s.file))}`;
+  return { filename: "specs-routing.md", content: withHarnessScope(root, "specs-routing.md", content) };
+}
+
 export function generateScopedRules(scan: ProjectScan): GeneratedRule[] {
   const {
     keyFiles,
@@ -473,38 +511,7 @@ description: Shared behavioral principles for all agents working in this project
     content: shipWorkflowRule(resolveShipPolicy(scan.harnessConfig)),
   });
 
-  if (specs.length > 0) {
-    // A row that sends a reader to a document stating no requirements says so
-    // in the row (#579). `specs/PROJECT-STATE.md` sat here for two months as
-    // the governing spec for project state management while being a rendered
-    // status snapshot, and the table was the reason anyone went there.
-    const specsTable = specs
-      .map(s => {
-        const governs = s.criteriaNone ? `STATES NO CRITERIA — ${s.governs}` : s.governs;
-        return `| ${s.file} | ${governs} | ${s.testable} |`;
-      })
-      .join("\n");
-    rules.push({
-      filename: "specs-routing.md",
-      content: `---
-description: Read the governing spec BEFORE making changes in spec-governed areas
-paths:
-  - "specs/**"
-  - "lib/**"
-  - "gates/**"
-  - "hooks/**"
-  - "scripts/**"
----
-
-Read the governing spec BEFORE making changes in that area.
-
-| Spec | Governs | Testable |
-|------|---------|----------|
-${specsTable}
-
-${renderNewSCRules(specs.map(s => s.file))}`,
-    });
-  }
+  if (specs.length > 0) rules.push(specsRoutingRule(scan.root, specs));
 
   if (docRouting.length > 0) {
     const docRoutingTable = docRouting.map(d => `| ${d.need} | \`${d.file}\` |`).join("\n");
