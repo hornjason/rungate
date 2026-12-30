@@ -1082,6 +1082,9 @@ export function managedFileDemotion(inputs: ManagedDemotionInputs): ManagedDemot
     // A file that holds no job rungate always emits is never demoted, so it is never compared: reading its base first
     // counted every finding on a new file, and every one in a merge-group run, as "managed-file reading UNMEASURED".
     if (!MANAGED_ALWAYS_EMITTED_JOBS.has(file)) return no(`${file} holds no job rungate always emits, so it is never read as rungate's`);
+    // `normaliseRepoPath` lowercases, so a finding on `.GitHub/Workflows/CI.yml` would read the managed file it folds onto.
+    // The file is read only in the spelling the finding gave: any other spelling keeps blocking.
+    if (f.file !== file) return unmeasured(`the finding spells its file ${JSON.stringify(f.file)}, not exactly as ${file}, so it is not read as that file`);
     const base = inputs.baseLinesOf(file);
     if (base === null) return unmeasured(`${file} cannot be read at the base ref (absent there, too large, or no base was named), so its banner was not read`);
     if (!base.some(l => l.startsWith(MANAGED_BANNER_PREFIX))) return no(`${file} carries no managed banner at the base ref`);

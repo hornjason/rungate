@@ -2034,6 +2034,15 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
+  test("managed file: a finding on a differently cased spelling of a managed file is never read as that file", () => {
+    const root = repoWith({ head: shiftedHead });
+    const d = decide(root, finding(TWO + 1, { file: ".GitHub/workflows/CI.yml" }));
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+    expect(d.reason).toContain("not exactly as");
+    expect(decide(repoWith({ head: shiftedHead }), finding(TWO + 1)).demote).toBe(true);
+  });
+
   test("managed file: a head that merged its base in (first parent the branch's own commit) keeps a hand-edited managed line blocking in a replay", () => {
     const edited = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo HAND-EDIT" : t)));
     const root = repoWith({ head: edited });
