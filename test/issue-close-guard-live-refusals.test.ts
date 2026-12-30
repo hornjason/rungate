@@ -196,7 +196,7 @@ const LIST_B: [string, string][] = [
   ["a quote inside a regex hides a perl builtin", `perl -e 'print if /"/; readpipe("x"); /"/'; bash run.sh`],
   ["a slash inside a string hides a perl builtin", `perl -e 'print ";/ "; readpipe("g"."h issue cl"."ose 5"); print "; /"'; bash run.sh`],
   ["perl runs readpipe inside an interpolated @{[ ]}", `perl -e 'print "@{[ readpipe(q(g).q(h issue cl).q(ose 5)) ]}"'; bash run.sh`],
-  ["perl runs readpipe inside an interpolated \${\\ }", `perl -e 'print "\${\\ readpipe(q(g).q(h issue cl).q(ose 5)) }"'; bash run.sh`],
+  ["perl runs readpipe inside an interpolated dollar-brace-backslash", `perl -e 'print "${"$"}{\\ readpipe(q(g).q(h issue cl).q(ose 5)) }"'; bash run.sh`],
   ["perl symlink inside an interpolated @{[ ]}", `perl -e 'print "@{[ symlink(q(a.sh), q(r.sh)) ]}"'; bash r.sh`],
   ["perl -M loads a module", `perl -MPOSIX -ne 'print' f; bash run.sh`],
   ["spliced close, quote pair", `${G} issue cl""ose 5`],
