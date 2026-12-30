@@ -38,7 +38,7 @@ interface Clause { words: Word[]; p: number; name: string; piped: boolean }
 interface Mark { name: string | null; owner: Clause | null }
 interface Scope { src: string; counts: Map<string, number>; dynamic: boolean; bound: Map<string, string>; functions: Set<string> }
 interface State { clauses: Clause[]; writes: Mark[]; execs: Mark[]; readClause: ReadClause }
-interface Ctx { cond: boolean }
+interface Ctx { cond: boolean; deep?: boolean }
 
 const base = (w: string): string => w.replace(/^\\/, "").split("/").pop()!;
 /** Programs that only print or read: their words are neither written names nor executed names. */
@@ -51,6 +51,11 @@ const RUNS_ARGS = new Set(["find", "ssh", "su", "watch", "parallel", "script", "
 const NEVER = new Set(["alias", "unalias", "shopt", "enable", "hash", "builtin", "coproc", "set -k"]);
 const RISKY_NAME = /^(?:PATH|IFS|ENV|BASH_ENV|BASHOPTS|SHELLOPTS|PROMPT_COMMAND|PS4|SHELL|LD_\w+|DYLD_\w+|NODE_OPTIONS|PERL5OPT|PERL5LIB|RUBYOPT|PYTHONSTARTUP|BUN_OPTIONS|CDPATH|GLOBIGNORE)$/;
 const SETTERS = new Set(["read", "printf", "declare", "typeset", "local", "export", "readonly", "getopts", "mapfile", "readarray", "unset", "let", "select"]);
+/** Programs whose options name a program to run. */
+const PROGRAM_OPTION = /^--?(?:compress-prog|pager|open-files-in-pager|upload-pack|receive-pack|exec|ext-diff|textconv|editor|rsh|ssh|sendmail|smtp-server|shell|run|to-command|use-compress-program|checkpoint-action)|^-[OTcC]$|^--(?:comp|pag|open|exec|ext|text|use-c)/;
+/** Files a tool or shell finds and runs by itself. */
+const AUTO_FOUND = /(?:^|\/)(?:\.?zshenv|\.?zshrc|\.?zprofile|\.?zlogin|\.?bashrc|\.?bash_profile|\.?bash_login|\.?profile|\.?envrc|makefile|gnumakefile|justfile|package\.json|\.husky|pre-commit|post-commit|pre-push|post-merge)\b|\.git\/hooks|\.config\/|\.gitconfig|\.npmrc|\.ssh\/|\.aliases?$/i;
+const INTERPRETER_FLAG_FREE = new Set(["env", "make", "bunx", "npx", "npm", "pnpm", "yarn"]);
 const EXEMPT_TARGET = /^\/dev\/(?:null|stdout|stderr|stdin|tty|fd\/\d+)$/;
 /** Words that make an inline program run a command or write a file. */
 const PROGRAM_RUNS = /\b(?:system|exec[a-z]*|open[a-z]*|sysopen|qx|readpipe|syscall|popen|rename|unlink|link|symlink|truncate|fork|eval|require|do|spawn\w*|child_process|subprocess|os|Bun|Deno|writeFile\w*|appendFile\w*|getline|ENVIRON|pipe|IO|Process|File|Kernel|shell_exec|passthru|proc_open|fputs|file_put_contents)\b|`|\bsh\b|(?:^|[^|])\|(?:[^|]|$)/;
@@ -233,9 +238,18 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
   }
   if (name === "echo" && lits.length && lits.every(x => x.literal) && st.readClause(lits.map(x => x.value).filter(x => !/^-[neE]+$/.test(x)).join(" ")).kind !== "none") refuse("an echo spells a close");
 
+  // a clause that spells anything of a close (a gh word, the repo's own close script, a state word) is read by main's reader at its source text
+  if (!READERS.has(name) && name !== "gh" && words.some(x => /github-op|issue-(?:update|close)|\bgh\b|\bclose\b|--state|\bstate\b/.test(x.text) || /github-op|\bgh\b|\bclose\b|\bstate\b/.test(x.value))) {
+    if (st.readClause(words.map(quoted).join(" ")).kind !== "none") refuse("a clause that spells a close does not read none");
+  }
   const gi = words.findIndex((x, k) => k >= p && base(x.value) === "gh");
   if (gi !== -1) {
-    const text = words.slice(gi).map(quoted).join(" ");
+    // main reads a bare `gh api` clause as none on its own (it reads a close through the whole line's variables), so a gh clause
+    // with any word that is not literal, or an api/graphql clause, is never cleared on the clause's text alone
+    const ghWords = words.slice(gi);
+    if (ghWords.some(x => !x.literal)) refuse("a gh clause has a word that is not literal");
+//    if (ghWords.slice(1).some(x => /^(?:api|graphql)$/.test(x.value))) refuse("a gh api clause is read through the line's variables");
+    const text = ghWords.map(quoted).join(" ");
     if (st.readClause(text).kind !== "none") refuse("a gh clause does not read none");
     if (words.slice(0, p).some(x => x.value === "xargs") && words.slice(gi).some(x => x.value.includes("{}"))) { /* gh issue view {} reads none above */ }
     return;
@@ -254,10 +268,12 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
 
   if (runsAsShell(words[p].value)) {
     if (replacing) refuse("xargs replaces text in a shell");
+    if (ctx.deep || piped) refuse("a shell is run inside a substitution, group or pipe");
     handleRunner(owner, scope, st, depth);
     return;
   }
   if (name === "eval" || name === "source" || name === ".") {
+    if (ctx.deep || piped) refuse(`${name} runs inside a substitution, group or pipe`);
     const rest = words.slice(p + 1);
     if (rest.length === 0 || rest.some(x => !x.literal)) refuse(`${name} takes a word that is not literal`);
     if (name === "eval") analyze(rest.map(x => x.value).join(" "), depth + 1, st);
@@ -328,6 +344,17 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
     }
   }
 
+  // a program that runs a program named in one of its options, a file the tools find by themselves, or a script handed text it may run
+  for (const x of words.slice(p + 1)) {
+    if (!READERS.has(name) && (PROGRAM_OPTION.test(x.value) || PROGRAM_OPTION.test(x.text))) refuse("an option names a program to run");
+    if (AUTO_FOUND.test(x.value) && !READERS.has(name)) refuse("the line names a file a tool finds by itself");
+  }
+  for (const m of st.writes) if (m.owner === owner && m.name !== null && AUTO_FOUND.test(m.name)) refuse("the line writes a file a tool finds by itself");
+  if (interp && !INTERPRETER_FLAG_FREE.has(iname)) {
+    const scriptRun = !rest.some(x => /^-[A-Za-z0-9]*[eEcpr]$/.test(x.value) || x.value === "--eval" || x.value === "--print") && rest.some(x => pathLike(x.value) && !x.value.startsWith("-"));
+    if (scriptRun && (piped || ctx.deep)) refuse("a script runs in a pipe, substitution or group");
+    if (scriptRun) for (const x of rest) if (!x.literal || (/\s/.test(x.value) && /[;|&\n`]|\$\(|\b(?:ba|z|da|k)?sh\b|\beval\b|\bgh\b/.test(x.value))) refuse("a script is handed text it may run");
+  }
   // rule 5: what this clause may write and what it may execute
   if (READERS.has(name)) return;
   if (words[p].value.includes("/") || words[p].value.startsWith(".")) st.execs.push({ name: norm(words[p].value), owner });
@@ -358,28 +385,28 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
 function walk(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: State, depth: number): void {
   switch (node.type) {
     case "Statement":
-      walk(node.command as Node, scope, node.background ? { cond: true } : ctx, piped, st, depth);
+      walk(node.command as Node, scope, node.background ? { ...ctx, cond: true } : ctx, piped, st, depth);
       return;
     case "AndOr": {
       const cs = node.commands as Node[];
-      cs.forEach((c, k) => walk(c, scope, k === 0 ? ctx : { cond: true }, false, st, depth));
+      cs.forEach((c, k) => walk(c, scope, k === 0 ? ctx : { ...ctx, cond: true }, false, st, depth));
       return;
     }
     case "Pipeline": {
       const cs = node.commands as Node[];
-      const c2 = cs.length > 1 ? { cond: true } : ctx;
+      const c2 = cs.length > 1 ? { ...ctx, cond: true } : ctx;
       cs.forEach((c, k) => walk(c, scope, c2, k > 0, st, depth));
       return;
     }
     case "Command":
       handleCommand(node, scope, ctx, piped, st, depth);
-      forEachChild(node as never, ((c: Node) => { if (c.type !== "Redirect") walk(c, scope, { cond: true }, false, st, depth); }) as never);
+      forEachChild(node as never, ((c: Node) => { if (c.type !== "Redirect") walk(c, scope, { cond: true, deep: true }, false, st, depth); }) as never);
       return;
     case "Function": {
       const n = base(String((node.name as Node).value));
       if (READERS.has(n) || INTERPRETERS.has(n) || RUNS_ARGS.has(n) || runsAsShell(n) || ["gh", "tee", "cp", "mv", "eval", "source", "xargs", "env", "command", "nice", "nohup", "timeout", "sponge", "dd", "install", "ln", "sudo"].includes(n)) refuse(`a function is named ${n}`);
       scope.functions.add(n);
-      walk(node.body as Node, scope, { cond: true }, false, st, depth);
+      walk(node.body as Node, scope, { cond: true, deep: true }, false, st, depth);
       return;
     }
     case "Redirected": {
@@ -395,7 +422,7 @@ function walk(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: State, dep
       return;
     }
     default: {
-      const cond = node.type === "Script" || node.type === "CompoundList" ? ctx : { cond: true };
+      const cond = node.type === "Script" || node.type === "CompoundList" ? ctx : { cond: true, deep: true };
       forEachChild(node as never, ((c: Node) => walk(c, scope, cond, false, st, depth)) as never);
     }
   }
