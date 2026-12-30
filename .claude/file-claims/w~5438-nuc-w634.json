@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5438-nuc-w634",
+      "paths": [
+        "lib/ai-review-replay.ts",
+        "test/ai-review-replay.test.ts",
+        "scripts/ai-review-findings.ts",
+        "test/ai-review-suppression.test.ts",
+        "lib/ai-review-suppression.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        ".claude/behavioral-ratchet/CRC-N11.json"
+      ],
+      "issue": 5438
+    }
+  ]
+}

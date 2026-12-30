@@ -164,9 +164,10 @@ const lineCounts = readAiReviewLineCounts(process.env[AI_REVIEW_LINE_COUNTS_PATH
 // the step then keeps the red.
 const replay = process.env[AI_REVIEW_SPLIT_REPLAY_VAR] === "1";
 if (replay) console.log(AI_REVIEW_SPLIT_REPLAY_MARKER);
-// ADR-055 (CRC-N11): the managed-file demotion is not part of a replay here; the replay carries it in its own issue (lib/ai-review-replay.ts).
+// ADR-055 (CRC-N11): the managed-file demotion is the one other gate a replay keeps. It writes nothing and reads
+// the base ref, the diff and the head's text (`headLinesOf`); `prepareReplay` names the base ref when the runner did not (lib/ai-review-replay.ts).
 const gates = replay
-  ? { jury: null, suppress: null, owed: null, unanswered: null, recurrence: null, onDemotion: null, verifier: null, managed: null }
+  ? { jury: null, suppress: null, owed: null, unanswered: null, recurrence: null, onDemotion: null, verifier: null, managed: managedDemotion }
   : { jury, suppress, owed: populationOwed, unanswered: findingsUnanswered, recurrence, onDemotion: recordIdentifierDemotions, verifier: verifierDemotion, managed: managedDemotion };
 
 process.exit(main(process.argv.slice(2), gates.jury, gates.suppress, citedLines, lineCounts, gates.owed, gates.unanswered, gates.recurrence, gates.onDemotion, gates.verifier, splitDemotion, gates.managed));

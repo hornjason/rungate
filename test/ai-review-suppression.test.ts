@@ -73,6 +73,7 @@ import {
   checkoutLineReader,
   checkoutLineText,
   managedDemotionFromCheckout,
+  managedFileDemotion,
   parseDiffHunks,
   productionSuppression,
   priorKeysFrom,
@@ -1921,9 +1922,10 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     root: string,
     finding: Record<string, unknown>,
     baseRef = "main",
+    mergeRef: string | undefined = "",
   ): { demote: boolean; reason: string; unmeasured?: boolean } => {
     roots.push(root);
-    return managedDemotionFromCheckout(root, baseRefLineReader(root, baseRef))(finding);
+    return managedDemotionFromCheckout(root, baseRefLineReader(root, baseRef, mergeRef))(finding);
   };
   const finding = (line: number, extra: Record<string, unknown> = {}): Record<string, unknown> => ({
     severity: "high",
@@ -2033,6 +2035,73 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
+  test("managed file: a finding with no cited line is UNMEASURED on a managed file and plain no on a file rungate never emits", () => {
+    const root = repoWith({ head: shiftedHead });
+    const { line: _line, ...noLine } = finding(1) as Record<string, unknown>;
+    const onManaged = decide(root, noLine);
+    expect(onManaged.demote).toBe(false);
+    expect(onManaged.unmeasured).toBe(true);
+    const elsewhere = decide(root, { ...noLine, file: "lib/other.ts" });
+    expect(elsewhere.demote).toBe(false);
+    expect(elsewhere.unmeasured).toBeUndefined();
+  });
+
+  test("managed file: a finding on a differently cased spelling of a managed file is never read as that file", () => {
+    const root = repoWith({ head: shiftedHead });
+    const d = decide(root, finding(TWO + 1, { file: ".GitHub/workflows/CI.yml" }));
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+    expect(d.reason).toContain("not exactly as");
+    expect(decide(repoWith({ head: shiftedHead }), finding(TWO + 1)).demote).toBe(true);
+  });
+
+  test("managed file: a head that merged its base in (first parent the branch's own commit) keeps a hand-edited managed line blocking in a replay", () => {
+    const edited = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo HAND-EDIT" : t)));
+    const root = repoWith({ head: edited });
+    roots.push(root);
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    // `main` moves on; the branch then merges it in with `update-branch`: parents [branch's own commit, base].
+    const branch = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "-b", "moved", "refs/remotes/origin/main");
+    writeFileSync(join(root, "README.md"), "moved\n");
+    sh("commit", "-qam", "moved");
+    sh("update-ref", "refs/remotes/origin/main", "HEAD");
+    sh("checkout", "-q", "-B", "feature", branch);
+    sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
+    expect(sh("rev-list", "--parents", "-n", "1", "HEAD").split(" ")[1]).toBe(branch);
+    const d = decide(root, finding(TWO), "main", "");
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("is in a hunk");
+  });
+
+  test("managed file: a two-parent head whose first parent is not the base, with no base ref to compare, is UNMEASURED, not demoted", () => {
+    const edited = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo HAND-EDIT" : t)));
+    const root = repoWith({ head: edited });
+    roots.push(root);
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const branch = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "-b", "moved", "refs/remotes/origin/main");
+    writeFileSync(join(root, "README.md"), "moved\n");
+    sh("commit", "-qam", "moved");
+    sh("checkout", "-q", "-B", "feature", branch);
+    sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
+    sh("update-ref", "-d", "refs/remotes/origin/main");
+    const d = decide(root, finding(TWO), "main", "");
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+    // The runner's merge ref says this HEAD is the synthetic merge, so its first parent is the base even with no base ref fetched.
+    expect(baseRefLineReader(root, "main", "refs/pull/5440/merge").revisions.base).toBe(branch);
+    expect(baseRefLineReader(root, "main", "refs/heads/feature").revisions.base).toBeNull();
+  });
+
   test("managed file: a depth-1 checkout with the base fetched at depth 1 (no merge base exists) still demotes", () => {
     const src = repoWith({ head: shiftedHead });
     roots.push(src);
@@ -2106,6 +2175,64 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     }
   });
 
+  test("managed file: a file that holds no always-emitted job is not read, so a new file or a merge-group run never counts as UNMEASURED", () => {
+    const root = repoWith({ head: shiftedHead });
+    roots.push(root);
+    const gate = managedFileDemotion({
+      baseLinesOf: () => { throw new Error("the base was read"); },
+      headLinesOf: () => null,
+      diffOf: () => null,
+      repositoryNameAtBase: () => null,
+    });
+    for (const file of ["src/new-file.ts", ".github/workflows/board-ready.yml", "package.json"]) {
+      const d = gate(finding(3, { file }));
+      expect(d.demote, file).toBe(false);
+      expect(d.unmeasured, file).toBeUndefined();
+    }
+    // A merge-group run (no base named) on a file that cannot hold a managed job: not counted either, through the reader.
+    const read = readAiReviewFindings(
+      JSON.stringify({ findings: [finding(3, { file: "src/new-file.ts" })] }),
+      undefined, null, null, undefined, null, null,
+      productionSuppression(undefined, root, {}).managedDemotion,
+    );
+    expect(read.managedUnmeasuredReported).toEqual([]);
+  });
+
+  test("managed file: a diff that cannot be run is UNMEASURED, never read as untouched", () => {
+    const gate = managedFileDemotion({
+      baseLinesOf: () => baseWorkflow.split("\n"),
+      headLinesOf: () => shiftedHead.split("\n"),
+      diffOf: () => null,
+      repositoryNameAtBase: () => "a-consumer",
+    });
+    const d = gate(finding(TWO + 1));
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+    expect(d.reason).toContain("could not be read");
+  });
+
+  test("managed file: a head that is a merge commit (what CI checks out) is diffed against its first parent and still demotes", () => {
+    const root = repoWith({ head: shiftedHead });
+    roots.push(root);
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    // Base moves on (an unrelated file), then the merge commit joins it to the head, as GitHub's refs/pull/N/merge does.
+    const headSha = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "-b", "tip", "HEAD~1");
+    writeFileSync(join(root, "OTHER.md"), "moved\n");
+    sh("add", "-A");
+    sh("commit", "-q", "-m", "base moved");
+    sh("update-ref", "refs/remotes/origin/main", "HEAD");
+    sh("merge", "-q", "--no-ff", "-m", "merge", headSha);
+    expect(sh("rev-list", "--parents", "-n", "1", "HEAD").split(/\s+/)).toHaveLength(3);
+    const d = decide(root, finding(TWO + 1));
+    expect(d.unmeasured).toBeUndefined();
+    expect(d.demote).toBe(true);
+  });
+
   test("managed file: a mode-only or binary change to the file is UNMEASURED, never read as untouched", () => {
     expect(parseDiffHunks("diff --git a/x b/x\nold mode 100644\nnew mode 100755\n")).toEqual({ hunks: [], opaque: true });
     expect(parseDiffHunks("Binary files a/x and b/x differ\n").opaque).toBe(true);
@@ -2165,11 +2292,11 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(read.managedUnmeasuredReported?.[0]).toContain("boom");
   });
 
-  test("managed file: the deployed command wires the gate, and --replay leaves it off", () => {
+  test("managed file: the deployed command wires the gate, and --replay keeps it (CRC-N11)", () => {
     const wrapper = readFileSync(join(import.meta.dir, "..", "scripts", "ai-review-findings.ts"), "utf8");
     expect(wrapper).toContain("managedDemotion,");
     expect(wrapper).toContain("gates.verifier, splitDemotion, gates.managed)");
-    expect(wrapper).toContain("verifier: null, managed: null }");
+    expect(wrapper).toContain("verifier: null, managed: managedDemotion }");
   });
 
   test("managed file: every always-emitted job names a job this repository's own generated workflows carry", () => {

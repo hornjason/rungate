@@ -1,0 +1,7 @@
+{
+  "id": "CRC-N11",
+  "issue": 5438,
+  "date": "2026-12-30",
+  "unmeasured": true,
+  "reason": "is ticked by test/ai-review-replay.test.ts, which runs the real `ai-review-findings --replay` against a stub API and a real git checkout: a shifted line in a managed workflow is demoted and counted in the verdict, a hand-edited or critical one blocks, and a file or base ref it cannot read keeps blocking and says UNMEASURED; the gate itself is proved by test/ai-review-suppression.test.ts."
+}

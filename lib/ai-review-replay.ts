@@ -246,6 +246,33 @@ export async function buildReplayInputs(env: ReplayEnv): Promise<ReplayInputs> {
   }
 }
 
+/**
+ * ADR-055 (CRC-N11): the pull request's base ref for the managed-file reading. `GITHUB_BASE_REF` wins when
+ * the runner set it; otherwise the pull request is read. Never throws; `ref: null` is UNMEASURED, with why.
+ */
+export async function replayBaseRef(
+  env: Record<string, string | undefined>,
+  q: { repo: string; pr: number; api: string; token: string; fetchImpl?: typeof fetch },
+): Promise<{ ref: string; source: "env" | "api" } | { ref: null; reason: string }> {
+  const fromEnv = (env.GITHUB_BASE_REF ?? "").trim();
+  if (fromEnv !== "") return { ref: fromEnv, source: "env" };
+  try {
+    const res = await (q.fetchImpl ?? fetch)(`${q.api}/repos/${q.repo}/pulls/${q.pr}`, {
+      headers: { Authorization: `Bearer ${q.token}`, Accept: "application/vnd.github+json" },
+      signal: AbortSignal.timeout(20_000),
+    });
+    if (!res.ok) return { ref: null, reason: `the pull request could not be read (HTTP ${res.status})` };
+    const body: unknown = await res.json();
+    const ref = isObject(body) && isObject(body.base) ? body.base.ref : undefined;
+    if (typeof ref !== "string" || !/^[A-Za-z0-9][A-Za-z0-9._\/-]*$/.test(ref) || ref.includes("..")) {
+      return { ref: null, reason: "the pull request named no usable base ref" };
+    }
+    return { ref, source: "api" };
+  } catch (e) {
+    return { ref: null, reason: `the read threw: ${e instanceof Error ? e.message : String(e)}` };
+  }
+}
+
 export interface ReplayArgs {
   replay: boolean;
   repo: string | null;
@@ -333,6 +360,21 @@ async function replayArgv(
   writeFileSync(threadsPath, built.threads);
   process.env[REPLAY_THREADS_VAR] = threadsPath;
   process.env[REPLAY_MODE_VAR] = "1";
+  // ADR-055 (CRC-N11): the managed-file reading needs the pull request's base ref. The runner names it in
+  // GITHUB_BASE_REF; a shell does not, so it is read from the pull request. A ref it cannot name leaves the
+  // reading blind, and a finding on a managed file keeps blocking and says UNMEASURED (never demoted unread).
+  const base = await replayBaseRef(env, {
+    repo: args.repo as string,
+    pr: args.pr as number,
+    api: env.AI_REVIEW_LEDGER_API ?? "https://api.github.com",
+    token,
+  });
+  if (base.ref !== null) {
+    process.env.GITHUB_BASE_REF = base.ref;
+    console.error(`ai-review findings replay: managed-file reading against base ref ${base.ref} (${base.source === "env" ? "GITHUB_BASE_REF" : "the pull request"}).`);
+  } else {
+    console.error(`ai-review findings replay: UNMEASURED: base ref not named: ${base.reason}; a finding on a managed file keeps blocking.`);
+  }
   console.error(`ai-review findings replay: round ${built.round} of ${args.repo}#${args.pr} against its live threads.`);
   return [payloadPath];
 }
