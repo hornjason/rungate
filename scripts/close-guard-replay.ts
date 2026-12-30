@@ -7,9 +7,10 @@
  *
  * P-055 sandbox: this script reads transcripts and never opens one for writing. It writes only under the temp directory it is
  * given (`--tmp`): the unpacked copy of `--ref`'s reader, and `--out`. An `--out` path outside that directory is refused with
- * exit 2 before anything is read. Every write goes through `writeUnder` and `makeWorkDir`, the two sites that check the path.
+ * exit 2 before anything is read. Every write goes through `writeUnder` and `makeWorkDir`, the two sites that check the path; the
+ * unpack of `--ref`'s reader (`tar -x`, one `symlinkSync`) runs inside the folder `makeWorkDir` made.
  */
-import { existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "fs";
+import { existsSync, lstatSync, mkdtempSync, readFileSync, readdirSync, realpathSync, statSync, symlinkSync, writeFileSync } from "fs";
 import { dirname, isAbsolute, join, relative, resolve } from "path";
 
 type Read = (cmd: string) => { kind: string; reason?: string; issue?: string };
@@ -26,6 +27,8 @@ export function insideTmp(tmp: string, path: string): string {
   let probe = abs;
   const tail: string[] = [];
   while (!existsSync(probe)) {
+    // A name that does not exist but is listed is a dangling symlink: writing through it lands wherever it points.
+    try { lstatSync(probe); throw new Error(`refused: ${path} goes through a dangling symlink`); } catch (e) { if ((e as Error).message.startsWith("refused:")) throw e; }
     tail.unshift(probe.slice(dirname(probe).length + 1));
     const up = dirname(probe);
     if (up === probe) break;
@@ -51,8 +54,10 @@ export function makeWorkDir(tmp: string, prefix: string): string {
 /** The reader as it stands at `ref`: its files unpacked under `tmp`, beside this checkout's `node_modules`. */
 export async function readerAt(ref: string, root: string, tmp: string): Promise<Read> {
   const dir = makeWorkDir(tmp, "close-guard-main-");
-  const tar = Bun.spawnSync(["sh", "-c", `git -C "${root}" archive ${ref} hooks lib package.json | tar -x -C "${dir}"`]);
-  if (tar.exitCode !== 0) throw new Error(`cannot read ${ref}: ${tar.stderr.toString()}`);
+  const archive = Bun.spawnSync(["git", "-C", root, "archive", ref, "hooks", "lib", "package.json"]);
+  if (archive.exitCode !== 0) throw new Error(`cannot read ${ref}: ${archive.stderr.toString()}`);
+  const tar = Bun.spawnSync(["tar", "-x", "-C", dir], { stdin: archive.stdout });
+  if (tar.exitCode !== 0) throw new Error(`cannot unpack ${ref}: ${tar.stderr.toString()}`);
   symlinkSync(join(root, "node_modules"), join(dir, "node_modules"));
   const mod = await import(join(dir, "hooks/lib/utils.ts"));
   return (cmd: string) => mod.parseCloseTarget(cmd, {}, false);
@@ -71,6 +76,8 @@ export interface Call {
   cmd: string;
   /** The `file_path` a Write or Edit carries. */
   path?: string;
+  /** The text a Write or Edit puts in the file. */
+  text?: string;
   ts?: string;
 }
 
@@ -81,7 +88,7 @@ export function callsOfTranscript(file: string, text: string): Call[] {
     if (!raw.trim()) continue;
     let j: any;
     try { j = JSON.parse(raw); } catch { continue; }
-    if (j?.isSidechain === true) continue;
+    if (!j || typeof j !== "object" || j.isSidechain === true) continue;
     if (typeof j.cmd === "string") { out.push({ file, tool: "Bash", cmd: j.cmd }); continue; }
     for (const c of j.message?.content ?? []) {
       if (c?.type !== "tool_use" || typeof c.name !== "string") continue;
@@ -90,6 +97,7 @@ export function callsOfTranscript(file: string, text: string): Call[] {
         tool: c.name,
         cmd: c.name === "Bash" && typeof c.input?.command === "string" ? c.input.command : "",
         path: typeof c.input?.file_path === "string" ? c.input.file_path : undefined,
+        text: typeof c.input?.content === "string" ? c.input.content : typeof c.input?.new_string === "string" ? c.input.new_string : undefined,
         ts: typeof j.timestamp === "string" ? j.timestamp : undefined,
       });
     }
@@ -97,7 +105,7 @@ export function callsOfTranscript(file: string, text: string): Call[] {
   return out;
 }
 
-/** Calls of every source, one array per file. A plain text file gives one Bash call per line; it has no next call to label. */
+/** Calls of every source, one array per file. A plain text file gives one Bash call per line, each labelled by the line after it. */
 export function readSources(path: string): Call[][] {
   const files = statSync(path).isDirectory() ? readdirSync(path).filter(f => f.endsWith(".jsonl")).map(f => join(path, f)) : [path];
   return files.map(f => {
@@ -134,25 +142,32 @@ export type Label = "rewritten-file" | "rewritten-smaller" | "literal-close" | "
 
 export interface Labelled { cmd: string; reason: string; label: Label; next?: Call; /** The issue the next call closes, when the label is literal-close. */ nextIssue?: number }
 
-const BASH_C = /^\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\s+(?:-[a-z]*\s+)*-c\b/;
+const BASH_C = /^\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\s+(?:-[a-z]+\s+)*-[a-z]*c\b/;
 const words = (s: string): Set<string> => new Set(s.split(/[\s;|&<>()'"`$=]+/).filter(w => w.length > 1));
-function overlap(a: string, b: string): number {
+/** The share of `a`'s words that `b` also holds (`b` covers `a`), and `b`'s word count. */
+function coverage(a: string, b: string): { covers: number; size: number } {
   const x = words(a);
   const y = words(b);
-  if (!x.size || !y.size) return 0;
   let both = 0;
   for (const w of x) if (y.has(w)) both++;
-  return both / Math.min(x.size, y.size);
+  return { covers: x.size ? both / x.size : 0, size: y.size };
+}
+/** The share of `b`'s words that came from `a`: a smaller call is made of the refused line's words. */
+function madeOf(a: string, b: string): { share: number; size: number } {
+  const c = coverage(b, a);
+  return { share: c.covers, size: words(b).size };
 }
 
 /** Label one refusal by the call that follows it; the single site that picks that call. */
 export function labelOf(refused: Call, next: Call | undefined, read: Read): Label {
   if (!next) return "last-call";
-  if (next.tool === "Write" || next.tool === "Edit" || next.tool === "NotebookEdit") return "rewritten-file";
+  // A file or `bash -c` form counts as the same command only when it holds at least half of the refused line's words.
+  if (next.tool === "Write" || next.tool === "Edit" || next.tool === "NotebookEdit") return coverage(refused.cmd, next.text ?? "").covers >= 0.5 ? "rewritten-file" : "other";
   if (next.tool !== "Bash") return "other";
-  if (BASH_C.test(next.cmd)) return "rewritten-file";
+  if (BASH_C.test(next.cmd)) return coverage(refused.cmd, next.cmd).covers >= 0.5 ? "rewritten-file" : "other";
   if (read(next.cmd).kind === "one") return "literal-close";
-  return overlap(refused.cmd, next.cmd) >= 0.5 ? "rewritten-smaller" : "other";
+  const m = madeOf(refused.cmd, next.cmd);
+  return m.size >= 3 && m.share >= 0.6 ? "rewritten-smaller" : "other";
 }
 
 /** Every refused Bash call of every session, labelled by that session's next tool call. Unique by command line. */
@@ -240,7 +255,7 @@ export function joinCloses(sessions: Call[][], events: CloseEvent[], read: Read)
 export function joinLiteralClose(l: Labelled, events: CloseEvent[] | undefined): string {
   if (l.label !== "literal-close") return l.label;
   if (!events) return "literal-close/unjoined";
-  const e = events.find(x => x.issue === l.nextIssue);
+  const e = events.find(x => x.issue === l.nextIssue && !x.notPlanned);
   if (!e) return "literal-close/no-close-event";
   return e.shipped ? "literal-close/false-refusal" : "literal-close/true-refusal";
 }
@@ -260,8 +275,11 @@ export function loadEvents(file: string | undefined, repo: string | undefined, s
   const stamps = sessions.flat().map(c => Date.parse(c.ts ?? "")).filter(Number.isFinite);
   const all = toCloseEvents(raw);
   if (!stamps.length) return all;
-  const lo = Math.min(...stamps) - 60_000;
-  const hi = Math.max(...stamps) + JOIN_MINUTES * 60_000;
+  let min = Infinity;
+  let max = -Infinity;
+  for (const t of stamps) { if (t < min) min = t; if (t > max) max = t; }
+  const lo = min - 60_000;
+  const hi = max + JOIN_MINUTES * 60_000;
   return all.filter(e => Date.parse(e.closedAt) >= lo && Date.parse(e.closedAt) <= hi);
 }
 
@@ -279,12 +297,12 @@ export function labelReport(sessions: Call[][], read: Read, events?: CloseEvent[
   out.push("| label | count |", "|---|---:|");
   for (const [k, n] of by(l => joinLiteralClose(l, events))) out.push(`| ${k} | ${n} |`);
   out.push("| reason | count |", "|---|---:|");
-  for (const [k, n] of by(l => l.reason)) out.push(`| ${k} | ${n} |`);
+  for (const [k, n] of by(l => l.reason)) out.push(`| ${redactTokens(k)} | ${n} |`);
   if (events) {
     const j = joinCloses(sessions, events, read);
     out.push(`closes in the window: ${j.events}; shipped ${j.shipped}; closed-without-ship ${j.closedWithoutShip}`);
     out.push(`closed-without-ship that a transcript's plain close made (let through): ${j.letThrough.length}${j.letThrough.length ? " #" + j.letThrough.join(", #") : ""}`);
-    out.push(`closed-without-ship no transcript call explains (a close the wrapper missed: curl, an absolute gh): ${j.missedByWrapper.length}${j.missedByWrapper.length ? " #" + j.missedByWrapper.join(", #") : ""}`);
+    out.push(`closed-without-ship no transcript call explains (a close the wrapper missed: curl, an absolute gh; or one made on a machine, or by a person or bot, whose transcripts were not given): ${j.missedByWrapper.length}${j.missedByWrapper.length ? " #" + j.missedByWrapper.join(", #") : ""}`);
   } else out.push("closes joined to GitHub events: UNMEASURED (no --events or --gh-events given)");
   return out;
 }

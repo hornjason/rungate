@@ -32,6 +32,11 @@ describe("P-055 sandbox: the script reads transcripts read-only and writes only 
     expect(() => insideTmp(tmp, join(elsewhere, "x"))).toThrow(/outside the temp directory/);
     expect(() => insideTmp(tmp, join(tmp, "..", "x"))).toThrow(/outside the temp directory/);
     expect(() => insideTmp(tmp, join(tmp, "link", "x"))).toThrow(/outside the temp directory/);
+    // A dangling symlink inside tmp points anywhere: a write through it is refused too.
+    symlinkSync(join(elsewhere, "not-yet"), join(tmp, "dangling"));
+    expect(() => insideTmp(tmp, join(tmp, "dangling"))).toThrow(/dangling symlink/);
+    expect(() => writeUnder(tmp, join(tmp, "dangling"), "x")).toThrow(/dangling symlink/);
+    expect(existsSync(join(elsewhere, "not-yet"))).toBe(false);
     expect(() => insideTmp(tmp, tmp)).toThrow(/outside the temp directory/);
     expect(() => insideTmp("", join(tmp, "x"))).toThrow(/no temp directory/);
     expect(() => insideTmp(join(tmp, "nope"), join(tmp, "nope", "x"))).toThrow(/not an existing directory/);
@@ -97,7 +102,7 @@ const stub = (cmd: string): { kind: string; reason?: string; issue?: string } =>
   return m ? { kind: "one", issue: m[1] } : { kind: "none" };
 };
 const bash = (cmd: string, ts?: string): Call => ({ file: "s.jsonl", tool: "Bash", cmd, ts });
-const write = (path: string): Call => ({ file: "s.jsonl", tool: "Write", cmd: "", path });
+const write = (path: string, text = "REFUSEME one two three alpha beta gamma"): Call => ({ file: "s.jsonl", tool: "Write", cmd: "", path, text });
 
 describe("--label: each refusal is labelled by the same session's NEXT tool call", () => {
   test("(a) the same command written to a file is rewritten-file", () => {
@@ -105,13 +110,21 @@ describe("--label: each refusal is labelled by the same session's NEXT tool call
     expect(l.map(x => x.label)).toEqual(["rewritten-file"]);
   });
   test("(a) the same command as `bash -c` is rewritten-file; as smaller calls is rewritten-smaller", () => {
-    expect(labelRefusals([[bash("REFUSEME alpha beta gamma"), bash(`bash -c 'echo alpha beta'`)]], stub)[0].label).toBe("rewritten-file");
+    expect(labelRefusals([[bash("REFUSEME alpha beta gamma"), bash(`bash -lc 'echo alpha beta'`)]], stub)[0].label).toBe("rewritten-file");
     expect(labelRefusals([[bash("REFUSEME alpha beta gamma delta"), bash("echo alpha beta gamma")]], stub)[0].label).toBe("rewritten-smaller");
   });
   test("(b) the literal close run on its own is literal-close and carries its issue", () => {
     const l = labelRefusals([[bash("REFUSEME x"), bash("CLOSE 77")]], stub);
     expect(l[0].label).toBe("literal-close");
     expect(l[0].nextIssue).toBe(77);
+  });
+  test("(c) a Write or bash -c that holds none of the refused line's words is other, not a rewrite", () => {
+    expect(labelRefusals([[bash("REFUSEME one two three"), write("/tmp/n.md", "meeting notes")]], stub)[0].label).toBe("other");
+    expect(labelRefusals([[bash("REFUSEME one two three"), bash("bash -c 'ls'")]], stub)[0].label).toBe("other");
+    expect(labelRefusals([[bash("REFUSEME one two three"), { file: "s", tool: "Write", cmd: "", path: "/x" }]], stub)[0].label).toBe("other");
+  });
+  test("(c) a short unrelated call is other even when all its words occur in a long refused line", () => {
+    expect(labelRefusals([[bash("REFUSEME ls -la gh pr view alpha beta"), bash("ls -la")]], stub)[0].label).toBe("other");
   });
   test("(c) a different action is other", () => {
     expect(labelRefusals([[bash("REFUSEME x y"), bash("ls -la /var")]], stub)[0].label).toBe("other");
@@ -128,6 +141,10 @@ describe("--label: each refusal is labelled by the same session's NEXT tool call
   });
   test("labelOf alone: no next call is last-call", () => {
     expect(labelOf(bash("REFUSEME"), undefined, stub)).toBe("last-call");
+  });
+  test("a transcript line that is JSON null does not abort the run", () => {
+    const text = ["null", "7", JSON.stringify({ message: { content: [{ type: "tool_use", name: "Bash", input: { command: "ls" } }] } })].join("\n");
+    expect(callsOfTranscript("t.jsonl", text)).toHaveLength(1);
   });
   test("a repeated refused line counts once", () => {
     expect(labelRefusals([[bash("REFUSEME a"), write("/x"), bash("REFUSEME a"), write("/y")]], stub)).toHaveLength(1);
@@ -295,5 +312,19 @@ describe("corpus rows: a close spelled in pieces and run is refused by the reade
   });
   test("a plain close alone is read as one close, so the labels have something to find", () => {
     expect(read(`${G}${H} issue ${CL}${OSE} 5`)).toMatchObject({ kind: "one", issue: "5" });
+  });
+});
+
+import { loadEvents } from "../scripts/close-guard-replay";
+describe("loadEvents on a corpus larger than an argument list", () => {
+  test("200,000 timestamps do not overflow the window arithmetic, and the window keeps only events inside it", () => {
+    const calls: Call[] = Array.from({ length: 200_000 }, (_, i) => bash(`ls ${i}`, `2026-12-30T10:${String(i % 60).padStart(2, "0")}:00Z`));
+    const file = join(scratch(), "events.jsonl");
+    writeFileSync(file, [
+      { event: "closed", issue: { number: 1 }, created_at: "2026-12-30T10:30:00Z", commit_id: null },
+      { event: "closed", issue: { number: 2 }, created_at: "2026-12-01T10:30:00Z", commit_id: null },
+    ].map(e => JSON.stringify(e)).join("\n"));
+    expect(loadEvents(file, undefined, [calls])!.map(e => e.issue)).toEqual([1]);
+    expect(loadEvents(undefined, undefined, [calls])).toBeUndefined();
   });
 });
