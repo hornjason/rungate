@@ -188,8 +188,16 @@ describe("scaffold . names the project after its directory (#5410, SC-73)", () =
     const out = scaffoldDot(root);
     expect(out).toContain("UPDATED: package.json (name)");
     expect(read(root).name).toBe("acme");
-    expect(readFileSync(join(root, "CODE-MAP.md"), "utf-8")).toContain("# Code Map — acme"); // scripts/generate-code-map.ts read basename(".")
   }, 120_000);
+});
+
+test("generate-code-map . heads CODE-MAP.md with the directory name, not \".\"", () => {
+  const root = namedDir("acme", {});
+  mkdirSync(join(root, "src"));
+  writeFileSync(join(root, "src", "a.ts"), "export const a = 1;\n");
+  const run = Bun.spawnSync(["bun", join(import.meta.dir, "..", "scripts", "generate-code-map.ts"), "."], { cwd: root });
+  expect(run.exitCode).toBe(0);
+  expect(readFileSync(join(root, "CODE-MAP.md"), "utf-8")).toContain("# Code Map — acme");
 });
 
 describe("ensurePackageName (#5410, SC-73)", () => {
