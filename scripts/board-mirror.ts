@@ -884,8 +884,8 @@ export async function main(argv: string[], injectedClient?: GitHubClient): Promi
 
   // #5398: a client that cannot be made (no credential) and an items read that throws (an
   // id no token can read answers with `errors`, which Octokit throws) are UNMEASURED by
-  // name, never a stack trace. Both sit in the one `try`, as board-snapshot guards its
-  // client with its first read. Nothing is written: every write comes after this read.
+  // name, never a stack trace. Both sit in a `try` (the client, then each page), as board-snapshot guards
+  // its client with its first read. Nothing is written: every write comes after this read.
   const unreadable = (e: unknown): number => {
     console.error(
       `board-mirror: UNMEASURED — could not read project ${values.project}: ${readFailure(e)}. ` +

@@ -2210,12 +2210,31 @@ describe("#5398: board-mirror says UNMEASURED when the project cannot be read", 
     writeFileSync(join(root, "specs", "X.md"), SPEC);
     return root;
   };
+  // One item whose Criteria cell is empty while specs/X.md states SC-9 and the issue serves it:
+  // a fix that kept the partial read and went on would plan a write for it.
+  const staleItem = {
+    id: "A",
+    fieldValueByName: null,
+    status: { name: "Backlog" },
+    content: {
+      number: 11,
+      title: "issue 11",
+      body: "serves SC-9",
+      state: "OPEN",
+      repository: { nameWithOwner: "o/r" },
+      milestone: null,
+      labels: { pageInfo: { hasNextPage: false }, nodes: [] },
+      assignees: { totalCount: 0 },
+      issueDependenciesSummary: { blockedBy: 0, totalBlockedBy: 0 },
+    },
+  };
   const okPage = (hasNextPage: boolean) => ({
     node: {
       field: { id: "F", name: "Criteria", dataType: "TEXT" },
-      items: { pageInfo: { hasNextPage, endCursor: hasNextPage ? "c1" : null }, nodes: [] },
+      items: { pageInfo: { hasNextPage, endCursor: hasNextPage ? "c1" : null }, nodes: [staleItem] },
     },
   });
+  const unmeasuredLines = (err: string) => err.split("\n").filter(l => l.startsWith("board-mirror: UNMEASURED"));
 
   /** Runs `main` with an injected client whose `graphql` is `answer`; collects stdout, stderr and mutations seen. */
   async function run(answer: (n: number, query: string) => unknown, extra: string[] = []) {
@@ -2255,6 +2274,7 @@ describe("#5398: board-mirror says UNMEASURED when the project cannot be read", 
       throw resolveError();
     });
     expect(r.code).toBe(REFUSAL_EXIT);
+    expect(unmeasuredLines(r.err)).toHaveLength(1);
     expect(r.err).toContain("board-mirror: UNMEASURED — could not read project PVT_x: Request failed");
     expect(r.err).toContain("That is not a board with no items. Nothing was written.");
     expect(r.mutations).toEqual([]);
@@ -2267,6 +2287,7 @@ describe("#5398: board-mirror says UNMEASURED when the project cannot be read", 
       throw resolveError();
     });
     expect(r.code).toBe(REFUSAL_EXIT);
+    expect(unmeasuredLines(r.err)).toHaveLength(1);
     expect(r.err).toContain("board-mirror: UNMEASURED — could not read project PVT_x: Request failed");
     expect(r.mutations).toEqual([]);
     expect(r.out).toBe("");
@@ -2309,8 +2330,6 @@ describe("#5398: board-mirror says UNMEASURED when the project cannot be read", 
           "board-mirror",
           "--project",
           "PVT_x",
-          "--spec",
-          "specs/X.md",
           "--project-root",
           root,
         ],
