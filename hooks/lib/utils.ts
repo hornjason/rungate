@@ -1345,6 +1345,8 @@ function withoutInterpreterPrints(raw: string): string {
     if (!head || head.meta || head.quoted || !/^(?:perl|awk|gawk)$/.test(head.text)) return false;
     const { words } = ctx.read(s);
     if (!programScriptIsPlainText(words.slice(1), head.text === "perl" ? "perl" : "awk")) return false;
+    // A double-quoted script is expanded by the shell first: a `$name` or backtick in it is code this reading cannot see.
+    if (s.text.split("\"").some((seg, k) => k % 2 === 1 && /[$`]/.test(seg))) return false;
     const out = outputStaysInert(s, ctx);
     return !!out && !out.writes;
   });
@@ -1677,6 +1679,8 @@ function withoutFormatTemplates(raw: string): string {
   return cutStatements(raw, (s, ctx) => {
     const found = s.text.match(TEMPLATE);
     if (!found) return false;
+    // A double-quoted script is expanded by the shell first: a `$name` or backtick in it is code this reading cannot see.
+    if (s.text.split("\"").some((seg, k) => k % 2 === 1 && /[$`]/.test(seg))) return false;
     const out = outputStaysInert(s, ctx);
     if (!out || out.writes) return false;
     const replaced = s.text.replace(TEMPLATE, "--format=T");

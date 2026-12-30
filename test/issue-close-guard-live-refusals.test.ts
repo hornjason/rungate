@@ -200,6 +200,7 @@ const LIST_B: [string, string][] = [
   ["perl runs system inside a bare dollar-brace block", `perl -e 'print ${"$"}{ system("x") }'; bash run.sh`],
   ["perl runs system inside a bare at-brace block", `perl -e 'print @{ [system("x")] }'; bash run.sh`],
   ["a quote inside a regex after print hides system", `perl -e 'print /"/; system("x"); /"/'; bash run.sh`],
+  ["a shell variable expands into a double-quoted perl script", `x=\x27system("x")\x27; perl -e "print 1; $x" f; bash run.sh`],
   ["perl symlink inside an interpolated @{[ ]}", `perl -e 'print "@{[ symlink(q(a.sh), q(r.sh)) ]}"'; bash r.sh`],
   ["perl -M loads a module", `perl -MPOSIX -ne 'print' f; bash run.sh`],
   ["spliced close, quote pair", `${G} issue cl""ose 5`],
@@ -211,7 +212,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(147);
+    expect(LIST_B.length).toBe(148);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
