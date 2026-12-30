@@ -110,9 +110,13 @@ describe("the floor: a line with a close stem and an unreadable form stays refus
   });
 
   test("a line that rewrites PATH or clears the environment keeps the refusal: the wrapper may be skipped", () => {
-    for (const line of [`PATH=/usr/bin; V=list; gh issue $V 5`, `V=list; env -i gh issue $V 5`, `V=list; RUNGATE_GH_REAL=/x gh issue $V 5`, `V=list; command -p gh issue $V 5`]) {
+    for (const line of [`PATH=/usr/bin; V=list; gh issue $V 5`, `V=list; env -i gh issue $V 5`, `V=list; env -u PATH gh issue $V 5`, `V=list; RUNGATE_GH_REAL=/x gh issue $V 5`, `V=list; command -p gh issue $V 5`]) {
       expect(parse(line, BOTH).kind, line).toBe("ambiguous");
     }
+  });
+
+  test("env -u GH_TOKEN keeps PATH, so the wrapper still sees the call: the line passes (the fleet's own idiom)", () => {
+    expect(parse(`V=list; env -u GH_TOKEN gh issue $V 5`, BOTH).kind).toBe("none");
   });
 });
 

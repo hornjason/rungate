@@ -4031,8 +4031,9 @@ function wrapperReadsAtRunTime(text: string, env: NodeJS.ProcessEnv): boolean {
   const flat = text.replace(/\\\n/g, "").replace(/["'\\]/g, "");
   if (/clos|fix|resolv/i.test(flat)) return false;
   if (/(^|[\s=:(;&|])\/[^\s;&|)]*\/gh(?=[\s;&|)]|$)/.test(flat)) return false;
-  if (/\bPATH\b|\bRUNGATE_GH_(?:WRAP|REAL)/.test(flat)) return false;
-  if (/\benv\b[^;&|\n]*\s-/.test(flat) || /\bcommand\s+-\w*p/.test(flat)) return false;
+  // A PATH assignment, `env -i` (or `-u PATH`) and `command -p` make the shell skip the wrapper; `env -u GH_TOKEN gh …` keeps PATH and is the fleet's own idiom.
+  if (/\bPATH=|\bexport\s+PATH\b|\bRUNGATE_GH_(?:WRAP|REAL)/.test(flat)) return false;
+  if (/\benv\b[^;&|\n]*\s(?:-\w*i\w*|--ignore-environment|-u\s*PATH\b|--unset=?PATH\b)/.test(flat) || /\bcommand\s+-\w*p/.test(flat)) return false;
   return true;
 }
 
