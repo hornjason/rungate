@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5427-nuc-w629",
+      "paths": [
+        "scripts/close-guard-replay.ts",
+        "test/close-guard-replay.test.ts"
+      ],
+      "issue": 5427
+    }
+  ]
+}
