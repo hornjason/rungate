@@ -2210,7 +2210,7 @@ describe("#5398: board-mirror says UNMEASURED when the project cannot be read", 
     writeFileSync(join(root, "specs", "X.md"), SPEC);
     return root;
   };
-  // One item whose Criteria cell is empty while specs/X.md states SC-9 and the issue serves it:
+  // One item whose Criteria cell is empty while the spec states a criterion and the issue serves it:
   // a fix that kept the partial read and went on would plan a write for it.
   const staleItem = {
     id: "A",
