@@ -86,15 +86,17 @@ describe("#2274: text rungate wrote is not reported as the project's rules", () 
       const actions: string[] = [];
       await reportDocRules(dir, actions);
       const shown = actions.filter(a => a.startsWith("DOC-RULE:")).join("\n");
-      // AGENTS.md is section-preserving: outside Hard Constraints it is generated.
-      expect(shown).not.toContain("Always run the generated linter");
+      // AGENTS.md is section-preserving: outside Hard Constraints, a line the generator writes is rungate's
+      // and any other is the project's (#5378, #5382: the line below is one of the baseline rules).
+      expect(shown).not.toContain("Never fake results or hide failures");
+      expect(shown).toContain("Always run the linter first");
       // specs/SPEC-TEMPLATE.md is the scaffold's starter template.
       expect(shown).not.toContain("Never ship the template");
       // PROJECT-STATE.md is create-only: seeded once, then the project's.
       expect(shown).toContain("Never deploy on a Friday");
       expect(actions.join("\n")).toContain("2 from files rungate generates left out");
     }, {
-      "AGENTS.md": "# P\n\n## Rules\n\n- Always run the generated linter first.\n",
+      "AGENTS.md": "# P\n\n## Rules\n\n- Never fake results or hide failures — if it fails, report it honestly\n- Always run the linter first.\n",
       "specs/SPEC-TEMPLATE.md": "# T\n\n- Never ship the template as a spec.\n",
       "PROJECT-STATE.md": "# State\n\n- Never deploy on a Friday afternoon.\n",
     }));
