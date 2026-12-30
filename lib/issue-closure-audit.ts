@@ -518,7 +518,10 @@ export function mergedPullNodes(data: any): unknown[] | null {
 }
 
 /**
- * P-055 sandbox guard (#5426): nothing a test or a worker runs reaches GitHub.
+ * P-055 sandbox guard (#5426): a marked sandbox run, or a by-hand `--apply`,
+ * never writes to GitHub. It guards writes only: a read-only run with no
+ * marker reads the real tracker, and an inherited `GITHUB_ACTIONS=true` counts
+ * as being inside Actions, so the guard is an accident stop, not a boundary.
  *
  * `scripts/audit-issue-closures.ts --apply --reopen` writes to a real tracker.
  * It runs for real only inside `.github/workflows/issue-audit.yml`, where
@@ -527,8 +530,8 @@ export function mergedPullNodes(data: any): unknown[] | null {
  * a fake API: a token must be set in the environment (so the `gh auth token`
  * fallback never supplies a real credential) and `GITHUB_API_URL` must name a
  * loopback host. A run that writes (`--apply`) outside GitHub Actions counts as
- * a sandbox too, so a worker running it by hand has no way to reach the real
- * tracker. Returns why the call is refused, or `null` when it may go on.
+ * a sandbox too, so a worker running it by hand is refused unless it points at
+ * a loopback fake (setting `GITHUB_ACTIONS=true` by hand defeats this). Returns why the call is refused, or `null` when it may go on.
  */
 export function sandboxRefusal(env: Record<string, string | undefined>, apply = false): string | null {
   const writesOutsideActions = apply && env.GITHUB_ACTIONS !== "true";
