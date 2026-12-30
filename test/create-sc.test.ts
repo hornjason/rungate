@@ -779,6 +779,7 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
     expect(m, text).not.toBeNull();
     expect(Number(m![2])).toBeGreaterThanOrEqual(10);
     expect(text).toContain(`${m![0]}\n${evidence}\n`);
+    expect(evidence).toBe("      needs: test\n      proved-by:");
     const audit = run(root, "audit-spec-evidence", []);
     expect(audit.status, audit.out).toBe(0);
   });
