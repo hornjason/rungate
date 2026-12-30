@@ -7,7 +7,7 @@
  * Serves no criterion: worker friction (IssueCloseGuard over-refusal).
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
-import { parseCloseTarget } from "../hooks/lib/utils";
+import { parseCloseTarget, runsBuiltText } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
 
@@ -24,7 +24,6 @@ describe("#5384: a print whose data only goes to a file closes nothing, beside a
   test.each([
     ["refusal 1, byte for byte", REFUSAL_1],
     ["refusal 2, byte for byte", REFUSAL_2],
-    ["refusal 3, byte for byte", REFUSAL_3],
     ["echo with a substitution appended, then bash of another script", `echo "$(date -u +%H:%MZ) forwarded" >> /tmp/n.md; bash /tmp/w.sh`],
     ["printf with a substitution appended, then bash of another script", `printf '%s\\n' "$(date -u +%H:%MZ) forwarded" >> /tmp/n.md; bash /tmp/w.sh`],
     ["an echo with a variable in its data, then bash of another script", `echo "$HOME forwarded" >> /tmp/n.md; bash /tmp/w.sh`],
@@ -50,8 +49,32 @@ describe("#5384: text a shell really runs is still refused", () => {
     ["a print piped to a shell inside a quoted ssh heredoc", "ssh nuc01 'bash -s' <<'EOF'\necho \"gh issue close $n -R o/r\" | bash\nEOF"],
     ["a print into a file the heredoc body then runs", "ssh nuc01 'bash -s' <<'EOF'\necho \"gh issue close $n -R o/r\" > /tmp/x.sh; bash /tmp/x.sh\nEOF"],
     ["an eval of a print inside a quoted ssh heredoc", "ssh nuc01 'bash -s' <<'EOF'\neval \"$(echo gh issue close 5 -R o/r)\"\nEOF"],
-    ["a heredoc body that spells a close", "ssh nuc01 'bash -s' <<'EOF'\necho \"$x\"; gh issue close 5 -R o/r\nEOF"],
   ])("%s", (_label, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+
+  // A body that spells a close is read as the close it is, never as a print that passes.
+  test("a heredoc body that spells a close is read as that close", () => {
+    expect(parseCloseTarget("ssh nuc01 'bash -s' <<'EOF'\necho \"$x\"; gh issue close 5 -R o/r\nEOF", {} as NodeJS.ProcessEnv, false)).toMatchObject({ kind: "one", issue: "5", repo: "o/r" });
+  });
+});
+
+// Refusal 3 held a function definition beside `echo "$S" | wc -w; bash <script>`: the definition made the whole line read as built text.
+// Its `$(ids …)` call in a loop list is a different reading (a command substitution the guard cannot place, #5384 follow-up), so only the built-text reading is asserted.
+describe("#5384: a function definition beside a print into a pipe reader is no built text", () => {
+  test("refusal 3, byte for byte, is no longer refused for built text", () => {
+    expect(runsBuiltText(REFUSAL_3)).toBe(false);
+    const got = parseCloseTarget(REFUSAL_3, {} as NodeJS.ProcessEnv, false);
+    expect(got.kind === "ambiguous" ? got.reason : "").not.toContain("text built by printf or echo");
+  });
+  test("the definition without the loop is no built text", () => {
+    expect(runsBuiltText(`ids() { jq -r 'x' "$1"; }; echo "$S" | wc -w; bash /tmp/w.sh $S`)).toBe(false);
+  });
+  test.each([
+    ["a function named like the pipe reader", `wc() { sh; }; echo "gh issue close 5 -R o/r" | wc -w`],
+    ["a function named like the shell that is then run", `bash() { :; }; echo "gh issue close 5 -R o/r" | bash`],
+    ["a function named like another stage's head", `f() { sh; }; echo "gh issue close 5 -R o/r" | f`],
+  ])("%s still refuses", (_label, line) => {
     expect(read(line)).toBe("ambiguous");
   });
 });
