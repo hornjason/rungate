@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5396-nuc-w618",
+      "paths": [
+        "scripts/plan-spec.ts",
+        "test/plan-spec.test.ts"
+      ],
+      "issue": 5396
+    }
+  ]
+}

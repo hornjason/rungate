@@ -105,6 +105,15 @@ describe("the generated spec is born inside the rule", () => {
     expect(generated).toContain("      needs: test\n      proved-by:\n");
   });
 
+  test("#5395: the placeholder carries a placement line, and the text names the line and the commands that use it", () => {
+    expect(generated).toContain("      proved-by:\n      placement: Phase 1\n");
+    const text = generated.slice(generated.indexOf("## Success Criteria"));
+    expect(text).toContain("placement:");
+    expect(text).toContain("rungate plan-spec");
+    expect(text).toContain("rungate create-sc");
+    expect(text).toContain("--phase");
+  });
+
   test("SC-2572: the placeholder criterion is not parsed as a criterion", () => {
     expect(
       parseCriteria(generated),
