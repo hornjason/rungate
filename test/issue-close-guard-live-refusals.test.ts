@@ -164,6 +164,17 @@ const LIST_B: [string, string][] = [
   ["close with an unreadable target, variable", `${G} issue ${C} $N --repo o/r`],
   ["close with an unreadable target, loop variable", `for n in $(seq 1 3); do ${G} issue ${C} $n --repo o/r; done`],
   ["close after a substitution print, variable target", `echo $(date); ${G} issue ${C} $N`],
+  // The close is built from pieces here, so only the flow of the print or the program's own run reads it: a line a reading of "a print in a program's script" must not clear.
+  ["perl -i prints a split close into a script", `perl -i -pe 'print "g", "h issue ", "cl", "ose 5\\n"' r.sh; bash r.sh`],
+  ["perl -pi prints split pieces into a script", `perl -pi -e 'print "g", "h "; print "issue cl", "ose 5\\n"' r.sh; bash r.sh`],
+  ["perl -ni prints a concatenated close into a script", `perl -ni -e 'print "g"."h issue cl"."ose 5\\n"' r.sh; bash r.sh`],
+  ["perl system runs a split close", `perl -e 'print "x"; system("g"."h issue cl"."ose 5")'; bash run.sh`],
+  ["perl exec runs a split close", `perl -e 'print "x"; exec("g"."h", "issue", "cl"."ose", 5)'; bash run.sh`],
+  ["perl open pipes a split close into a shell", `perl -e 'print "x"; open(P, "|-", "g"."h issue cl"."ose 5")'; bash run.sh`],
+  ["perl eval builds system and a split close", `perl -e 'print "x"; eval "sys"."tem(q(g"."h issue cl"."ose 5))"'; bash run.sh`],
+  ["awk system runs a split close", `awk 'BEGIN{print "x"; system("g" "h issue cl" "ose 5")}'; bash run.sh`],
+  ["awk runs a split close through getline", `awk 'BEGIN{print "x"; "g" "h issue cl" "ose 5" | getline}'; bash run.sh`],
+  ["perl renames a file the line runs", `perl -e 'print "x"; rename("a.sh", "r.sh")'; bash r.sh`],
   ["spliced close, quote pair", `${G} issue cl""ose 5`],
   ["spliced close, backslash", `${G} issue c\\lose 5`],
   ["spliced gh, glued expansion", `g$h issue ${C} 5`],
@@ -173,7 +184,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(111);
+    expect(LIST_B.length).toBe(121);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {
