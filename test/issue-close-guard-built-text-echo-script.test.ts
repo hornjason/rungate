@@ -79,3 +79,18 @@ describe("#5384: a function definition beside a print into a pipe reader is no b
     expect(read(line)).toBe("ambiguous");
   });
 });
+
+// The built-text reading itself, not the verdict: another reading of the line may also refuse it, so a verdict alone cannot show this one runs.
+describe("#5384: the built-text reading keeps a body that runs what it prints", () => {
+  test.each([
+    ["a print piped to a shell", "ssh nuc01 'bash -s' <<'EOF'\necho \"gh issue close $n -R o/r\" | bash\nEOF"],
+    ["a print into a file the body then runs", "ssh nuc01 'bash -s' <<'EOF'\necho \"gh issue close $n -R o/r\" > /tmp/x.sh; bash /tmp/x.sh\nEOF"],
+    ["an eval of a print substitution", "ssh nuc01 'bash -s' <<'EOF'\neval \"$(echo gh issue close 5 -R o/r)\"\nEOF"],
+    ["an unquoted heredoc: this shell expands the body first", "ssh nuc01 'bash -s' <<EOF\necho \"a b\"\nEOF"],
+  ])("%s", (_label, line) => {
+    expect(runsBuiltText(line)).toBe(true);
+  });
+  test("a body that only prints is no built text", () => {
+    expect(runsBuiltText("ssh nuc01 'bash -s' <<'EOF'\necho \"a $(date)\"\nEOF")).toBe(false);
+  });
+});
