@@ -1635,7 +1635,41 @@ export function runIdFor(
   // A checkout nobody can name is not a run. `git init` makes a toplevel in
   // one command; it does not make an origin.
   if (!namesARepository(remote.url)) return { run: bucket, repo: NON_CHECKOUT_RUN };
-  return { run: top, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
+  return { run: `${top}${laneSuffix(env)}`, repo: repoSlug(remote.url) ?? NON_CHECKOUT_RUN };
+}
+
+/**
+ * The environment variable a fleet launcher sets to name the lane a session
+ * belongs to (`helm`, `ops`, `decisions`, `nuc01-rungate`) (#5442).
+ */
+export const FLEET_LANE_ENV = "FLEET_LANE";
+
+/**
+ * `#lane:<lane>` when the hook's own environment names a lane, else `""`.
+ *
+ * **Why a lane is part of a checkout's run (#5442).** One checkout is one run
+ * (the table above), but several fleet lanes file to one consumer repository
+ * from one checkout, each through `(cd <checkout> && gh issue create …)`: 87
+ * filings from 49 sessions in 7 days counted as ONE run, so a lane was
+ * refused at a cap it had not spent. A lane id is stable across handoffs,
+ * which a session id is not, so it is the unit "each session's own runaway
+ * guard" (ADR-038) can be measured over here.
+ *
+ * **Read from the hook's own environment, never from the command.**
+ * `FLEET_LANE=x gh issue create …` sets the variable for `gh`, not for the
+ * hook process, which reads the session's env, so a command cannot reset it
+ * (asserted by FG-5442). What stays open is what `sessionBucket` leaves open:
+ * a filer that starts a child session with its own `FLEET_LANE`, or runs
+ * `scripts/github-op.ts` with it set, takes a fresh run. That is no more than
+ * `git worktree add` already gives (the route table in `runIdFor`), and the
+ * repository budget (`budgetKeyFor`, ADR-038), which counts by TARGET whatever
+ * run wrote the row, bounds it. With the variable unset the run is the
+ * checkout alone, so no consumer is re-keyed. The token is reduced like the
+ * session's, so it carries no separator the ledger or a path would read.
+ */
+function laneSuffix(env: Record<string, string | undefined>): string {
+  const token = (env[FLEET_LANE_ENV] ?? "").trim().replace(/[^A-Za-z0-9._-]/g, "-").slice(0, 64);
+  return token === "" ? "" : `#lane:${token}`;
 }
 
 /**

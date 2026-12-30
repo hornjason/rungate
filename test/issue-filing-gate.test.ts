@@ -5259,6 +5259,62 @@ describe("FG-143..FG-176: a numeric cap, which no argument defeats", () => {
     }
   });
 
+  test("FG-5442: two fleet lanes filing from ONE checkout each count against their own run; one runaway lane is still stopped (#5442)", async () => {
+    const laneA = { FLEET_LANE: "helm" };
+    const laneB = { FLEET_LANE: "ops" };
+    const top = checkoutTop(runA);
+    const runLaneA = runIdFor(runA, undefined, laneA);
+    const runLaneB = runIdFor(runA, undefined, laneB);
+    expect(runLaneA.run, "a lane is its own run inside the checkout").toBe(`${top}#lane:helm`);
+    expect(runLaneB.run).toBe(`${top}#lane:ops`);
+    expect(runLaneA.run).not.toBe(runLaneB.run);
+    expect(runIdFor(runA, undefined, laneA).run, "the same lane is the same run").toBe(runLaneA.run);
+    expect(runLaneA.repo, "the repository key is the target repository, whatever the lane").toBe(runIdFor(runA, undefined, {}).repo);
+    // No lane named: today's key, so no consumer is re-keyed.
+    expect(runIdFor(runA, undefined, {}).run, "no lane: the checkout, as before").toBe(top);
+    expect(runIdFor(runA, undefined, { FLEET_LANE: "  " }).run, "a blank lane names none").toBe(top);
+    expect(runIdFor(runA, undefined, { FLEET_LANE: "a b/../c" }).run, "the lane is reduced to a safe token").toBe(`${top}#lane:a-b-..-c`);
+    expect(runIdFor(runA, undefined, { FLEET_LANE: "x".repeat(200) }).run, "and is bounded").toBe(`${top}#lane:${"x".repeat(64)}`);
+
+    // Lane A spent its one allowance. Lane B has spent nothing.
+    const spentByA = [landed(runLaneA.run!)];
+    const gateAs = (env: Record<string, string>, rows: FilingLedgerRow[]) =>
+      filingGate(second, {
+        projectRoot: runA,
+        now: AT,
+        env,
+        readExisting: async () => measuredCorpus([]),
+        readLedger: () => rows,
+        appendLedger: () => true,
+        readTarget: async () => onPr,
+      });
+    // The runaway: the lane that spent it is stopped.
+    expect((await gateAs(laneA, spentByA)).rows[0].refusal, "the lane that spent the cap is over it").toBe("OVER_CAP");
+    // The false refusal this issue is about: B files from the same checkout.
+    expect((await gateAs(laneB, spentByA)).rows[0].refusal, "another lane's spend is not B's").toBeNull();
+    // CONTROL: with no lane named, the checkout's own rows still count.
+    expect((await gateAs({}, [landed(top)])).rows[0].refusal, "no lane: the checkout run, as before").toBe("OVER_CAP");
+    // A lane's allowance does not reach the unlaned checkout run either way round.
+    expect((await gateAs({}, spentByA)).rows[0].refusal, "a laned spend is not the unlaned run's").toBeNull();
+
+    // A filer cannot name its own lane on the command line: the hook reads its OWN env, not the command's.
+    // `--repo` is named because a prefixed clause with none is refused UNMEASURED_CAP for its
+    // unnameable target, which would be a second mechanism producing a refusal (not this one).
+    const prefixed = await filingGate(`FLEET_LANE=fresh ${second} --repo hornjason/pai-harness`, {
+      projectRoot: runA,
+      now: AT,
+      env: laneA,
+      readExisting: async () => measuredCorpus([]),
+      readLedger: () => spentByA,
+      appendLedger: () => true,
+      readTarget: async () => onPr,
+    });
+    expect(prefixed.rows[0].refusal, "a command-prefixed FLEET_LANE does not mint a fresh run").toBe("OVER_CAP");
+    expect(prefixed.refusal ?? "", "it is the per-run count that refused, not the repository budget").not.toContain(
+      "this repository has already had",
+    );
+  });
+
   test("FG-161: an unreadable ledger REFUSES; an absent one allows", async () => {
     // The one place in this file that fails CLOSED, and the distinction it
     // turns on is `readLedgerRows`'s own: `[]` for absent, `null` for
