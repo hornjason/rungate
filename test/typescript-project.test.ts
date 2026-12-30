@@ -449,3 +449,79 @@ describe("SC-1483: exactly one module decides what a TypeScript source tree is",
     expect(reads("lib/conformity.ts")).toContain('from "./typescript-project"');
   });
 });
+
+// ── SC-74 (TSC-2 reads tsconfig.json as JSONC) ──────────────────────────────
+
+/**
+ * Spawn the REAL `runTsconfigValidation` over a planted root and keep the whole
+ * output, so a case can read both the failure count and the WARN text TSC-2
+ * prints. Counts only TSC-2's failure: TSC-1 is SC-1480's, and over a root with
+ * `src/a.ts` and a tsconfig it is green.
+ */
+function runTsc2(projectRoot: string): { failures: number; ran: number; out: string } {
+  const file = join(scratch, `tsc2-${seq++}.test.ts`);
+  writeFileSync(
+    file,
+    `import { runTsconfigValidation } from ${JSON.stringify(CONFORMITY)};\n` +
+      `runTsconfigValidation(${JSON.stringify(projectRoot)});\n`,
+  );
+  const r = spawnSync("bun", ["test", file], { cwd: ROOT, encoding: "utf-8" });
+  const out = `${r.stdout ?? ""}${r.stderr ?? ""}`;
+  const pass = Number(out.match(/(\d+) pass/)?.[1] ?? 0);
+  return { failures: extractTestFailureCount(out), ran: pass + extractTestFailureCount(out), out };
+}
+
+/** Bun 1.3.14's `bun init` tsconfig, verbatim: four comment lines and `"strict": true`. */
+const BUN_INIT_TSCONFIG = `{
+  // Environment setup & latest features
+  "compilerOptions": {
+    // Environment setup & latest features
+    "lib": ["ESNext"],
+    "target": "ESNext",
+    "module": "Preserve",
+    // Some stricter flags
+    "strict": true,
+    // Some stricter flags (disabled by default)
+    "noUnusedLocals": false
+  }
+}
+`;
+
+describe("SC-74: TSC-2 reads tsconfig.json as JSONC, as TypeScript does", () => {
+  test("the tsconfig `bun init` writes (line comments, strict true) passes", () => {
+    const root = project({ "tsconfig.json": BUN_INIT_TSCONFIG, "src/a.ts": "export const a = 1;\n" });
+    const r = runTsc2(root);
+    expect(r.ran, "the spawned suite never loaded").toBeGreaterThan(0);
+    expect(r.failures, `TSC-2 failed on a file TypeScript accepts:\n${r.out}`).toBe(0);
+    expect(r.out).not.toContain("WARN: tsconfig.json strict mode not enabled");
+  });
+
+  test("a block comment and a trailing comma pass", () => {
+    const root = project({
+      "tsconfig.json": `/* header */\n{ "compilerOptions": { "strict": true, }, }\n`,
+      "src/a.ts": "export const a = 1;\n",
+    });
+    const r = runTsc2(root);
+    expect(r.ran).toBeGreaterThan(0);
+    expect(r.failures, r.out).toBe(0);
+  });
+
+  test("a comment-bearing tsconfig with no strict still passes, with the WARN", () => {
+    const root = project({
+      "tsconfig.json": `{\n  // no strict here\n  "compilerOptions": { "target": "ESNext" }\n}\n`,
+      "src/a.ts": "export const a = 1;\n",
+    });
+    const r = runTsc2(root);
+    expect(r.ran).toBeGreaterThan(0);
+    expect(r.failures, r.out).toBe(0);
+    expect(r.out).toContain("WARN: tsconfig.json strict mode not enabled");
+  });
+
+  test("a tsconfig that is not valid JSONC turns TSC-2 red and names the file", () => {
+    const root = project({ "tsconfig.json": `{ "compilerOptions": `, "src/a.ts": "export const a = 1;\n" });
+    const r = runTsc2(root);
+    expect(r.ran).toBeGreaterThan(0);
+    expect(r.failures, r.out).toBe(1);
+    expect(r.out).toContain("tsconfig.json");
+  });
+});
