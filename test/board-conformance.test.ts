@@ -803,6 +803,13 @@ describe("the refusals, each proved against the mutant", () => {
     }
   });
 
+  test("a producer's refusal naming --spec is relayed to the reader as it was written (#5389)", () => {
+    const REFUSING = `process.stderr.write("board-snapshot: no spec given. board-conformance --spec <spec.md> --prefix <name>\\n"); process.exit(1);`;
+    const r = run(stageAs(source, REFUSING), []);
+    expect(r.code).toBe(REFUSE_EXIT);
+    expect(r.err, "the producer's remedy was not relayed").toContain("board-conformance --spec <spec.md> --prefix <name>");
+  });
+
   test("a snapshot that is present and unreadable refuses, and says so", () => {
     const broken = join(SCRATCH, "broken.json");
     writeFileSync(broken, "{ not json");

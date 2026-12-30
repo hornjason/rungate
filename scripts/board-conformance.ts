@@ -2237,7 +2237,7 @@ export function main(argv: readonly string[]): number {
   if (flags.positionals.length > 0) {
     console.error(
       `board-conformance: takes no positional argument (got ${flags.positionals.map((p) => JSON.stringify(p)).join(", ")}). ` +
-        `Pass the spec as \`--spec ${flags.positionals[0]}\` and the milestone prefix as \`--prefix <name>\`; ` +
+        `If \`${flags.positionals[0]}\` was meant as the spec, pass it as \`--spec ${flags.positionals[0]}\` with \`--prefix <name>\`; ` +
         `with neither, the spec and prefix are read from \`board.engineSpec\` and \`board.milestonePrefix\` in this project's rungate config.`,
     );
     return REFUSE_EXIT;

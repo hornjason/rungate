@@ -248,8 +248,8 @@ export async function readConsumerIntake(
  * one reason. It names both spellings, because a consumer who ran
  * `board-conformance` and read only board-snapshot's usage typed the
  * positional form, which board-conformance does not read, and got the same
- * refusal back; and it names the opt-in, because \`create-spec\` writes
- * \`scope: deferred\`, which makes scaffold set neither config key.
+ * refusal back; and it names the opt-in, because `create-spec` writes
+ * `scope: deferred`, which makes scaffold set neither config key.
  */
 const REMEDY = [
   "Either pass both on the command line:",
