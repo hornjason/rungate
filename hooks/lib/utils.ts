@@ -3848,6 +3848,8 @@ function withoutBenignText(flat: string): string | null {
  * the line. Anything else keeps the refusal (#4716): a missing literal says nothing about what a decoder or a join will run.
  * #5224: `withoutBenignText` reads the parts of a line that run no text-building program (a timeout wrapper, `bun test`, a
  * plain `$name` argument …) as `:`.
+ * #5405: an expansion of a name bound once on the line to a literal reads as that literal (`withLiteralExpansions`), and a
+ * `head`/`tail` with a count and no file reads as `:`.
  */
 function inertBuiltText(command: string): boolean {
   // #5191: an escaped `\$?` inside a double-quoted `bash -c` string is the inner shell's `$?`, inert as a bare one is.
