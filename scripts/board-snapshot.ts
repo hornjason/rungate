@@ -253,7 +253,7 @@ export async function readConsumerIntake(
  */
 const REMEDY = [
   "Either pass both on the command line:",
-  "  rungate board-snapshot <spec.md> --prefix <name>",
+  "  bun scripts/board-snapshot.ts <spec.md> --prefix <name>",
   "  rungate board-conformance --spec <spec.md> --prefix <name>",
   "or set them once: put `board: { scope: active, prefix: <name> }` in one spec's frontmatter,",
   "then run `rungate scaffold . --fix`, which writes `board.engineSpec` and `board.milestonePrefix`",

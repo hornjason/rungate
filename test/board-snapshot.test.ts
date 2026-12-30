@@ -722,7 +722,7 @@ describe("#1718: the spec, the prefix and the repository come from the project",
         ["the spec refusal", noSpec],
         ["the prefix refusal", noPrefix],
       ] as const) {
-        expect(text, `${why} does not name board-snapshot's spelling`).toContain("board-snapshot <spec.md> --prefix <name>");
+        expect(text, `${why} does not name board-snapshot's spelling`).toContain("bun scripts/board-snapshot.ts <spec.md> --prefix <name>");
         expect(text, `${why} does not name board-conformance's spelling`).toContain(
           "board-conformance --spec <spec.md> --prefix <name>",
         );
