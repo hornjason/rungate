@@ -8,7 +8,7 @@
  * Orchestrator-only: calls scanner, passes data to generators, writes output.
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
  */
-import { existsSync, lstatSync, readdirSync, statSync } from "fs";
+import { existsSync, lstatSync, statSync } from "fs";
 import { basename, join, resolve } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
@@ -95,10 +95,8 @@ try {
 // ── Main ───────────────────────────────────────────────────────
 
 const actions: string[] = [];
-// #5271: no manifest on disk (lstat: a dangling link is one) and nothing else but .git there, so write-steps will write one and the empty tree reads code on run 1 as on run 2. A tree that holds files keeps the type it had before (a docs-only tree reads content).
-// #5354: .git plus any of the three files GitHub's new-repository form can add (by exact name, as regular files) is as empty as .git alone. Any other entry, another .md file included, keeps today's reading.
-const GITHUB_SEED_FILES = new Set(["README.md", "LICENSE", ".gitignore"]);
-const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { try { return readdirSync(projectPath, { withFileTypes: true }).every(e => e.name === ".git" || (GITHUB_SEED_FILES.has(e.name) && e.isFile())); } catch { return false; } } })();
+// #5271, #5354, #5414 (SC-97): no manifest on disk (lstat: a dangling link is one) means write-steps writes one, whatever the tree holds, so the tree reads the type it will have after this run: a docs tree reads code on run 1 as on run 2. A Dockerfile, compose, k8s/ or terraform/ tree still reads infra (detectProjectType checks those before a bare manifest).
+const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch (e) { return (e as NodeJS.ErrnoException).code === "ENOENT"; } })();
 const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
 const projectName = basename(resolve(projectPath));
 

@@ -878,22 +878,30 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(existsSync(join(root, "package.json"))).toBe(false);
   }, 60_000);
 
-  // Only a code or workflow tree gets a manifest: an infra or content tree keeps none, so a second run reads the same type.
+  // #5414, SC-97: every tree with no package.json gets one, whatever its type: the generated pre-push hook and conformity suite need `bun install` and `rungate` in node_modules, which a tree with no manifest cannot have.
+  const createdManifest = (out: string) => out.split("\n").filter(l => l.trimStart().startsWith("CREATED:") && l.includes("package.json"));
   for (const type of ["infra", "content"]) {
-    test(`--type=${type} writes no manifest (it would turn the next run's type to code)`, () => {
+    test(`--type=${type} writes the manifest too (#5414, SC-97)`, () => {
       const root = bare();
-      scaffold(root, "--fix", `--type=${type}`);
-      expect(existsSync(join(root, "package.json"))).toBe(false);
+      const out = scaffold(root, "--fix", `--type=${type}`);
+      expect(createdManifest(out).length, out).toBe(1);
+      expect(existsSync(join(root, "package.json"))).toBe(true);
     }, 60_000);
   }
 
-  test("a Dockerfile repository (detected infra) gets no manifest", () => {
+  test("a Dockerfile repository reads infra on both runs, gets the manifest, and its second run changes nothing (#5414, SC-97)", () => {
     const root = bare();
     writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
-    const out = scaffold(root, "--fix");
-    expect(out).toContain("Detected project type: infra");
-    expect(existsSync(join(root, "package.json"))).toBe(false);
-  }, 60_000);
+    commit(root);
+    const out1 = scaffold(root, "--fix");
+    expect(out1).toContain("Detected project type: infra");
+    expect(createdManifest(out1).length, out1).toBe(1);
+    expect(existsSync(join(root, "package.json"))).toBe(true);
+    commit(root);
+    const out2 = scaffold(root, "--fix");
+    expect(out2).toContain("Detected project type: infra");
+    expect(git(root, "status", "--porcelain").stdout.trim()).toBe("");
+  }, 120_000);
 
   // #5354: GitHub's new-repository form can add exactly a README, a LICENSE and a .gitignore. A tree holding
   // only those (plus .git) is as empty as one holding nothing, so it gets the manifest the empty tree gets.
@@ -930,35 +938,73 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
   }, 240_000);
 
-  test("a docs tree with a file beyond the seed set (README.md and posts.md) keeps content and gets no manifest (#5354)", () => {
+  // #5414, SC-97: a tree holding more than the seed files is a code tree to the scaffold once it has written the manifest, on run 1 as on run 2.
+  test("a docs tree (README.md and posts.md) gets the manifest, reads code on both runs, passes its suite and its second run changes nothing (#5414, SC-97)", () => {
     const root = bare();
     writeFileSync(join(root, "README.md"), "# docs\n");
     writeFileSync(join(root, "posts.md"), "# post\n");
     commit(root);
-    const out = scaffold(root, "--fix");
-    expect(out).toContain("Detected project type: content");
-    expect(existsSync(join(root, "package.json"))).toBe(false);
-  }, 60_000);
+    const out1 = scaffold(root, "--fix");
+    expect(out1).toContain("Detected project type: code");
+    expect(createdManifest(out1).length, out1).toBe(1);
+    expect(existsSync(join(root, "package.json"))).toBe(true);
 
-  test("a seed file does not hide a directory: README.md and docs/ keeps content and gets no manifest (#5354)", () => {
+    commit(root);
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    for (const check of ["PKG-1", "PKG-2: required fields present"]) {
+      expect(xml).toContain(check);
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${check}[^"]*"[^>]*>\\s*<skipped`));
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+    assertContained();
+
+    rmSync(junit, { force: true });
+    const out2 = scaffold(root, "--fix");
+    expect(out2).toContain("Detected project type: code");
+    expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
+  }, 240_000);
+
+  test("a seed file does not hide a directory: README.md and docs/ gets the manifest and reads code on both runs (#5414, SC-97)", () => {
     const root = bare();
     writeFileSync(join(root, "README.md"), "# docs\n");
     mkdirSync(join(root, "docs"));
     writeFileSync(join(root, "docs", "a.md"), "# a\n");
     commit(root);
-    const out = scaffold(root, "--fix");
-    expect(out).toContain("Detected project type: content");
-    expect(existsSync(join(root, "package.json"))).toBe(false);
-  }, 60_000);
+    const out1 = scaffold(root, "--fix");
+    expect(out1).toContain("Detected project type: code");
+    expect(createdManifest(out1).length, out1).toBe(1);
+    expect(scaffold(root, "--fix")).toContain("Detected project type: code");
+  }, 120_000);
 
-  test("a seed NAME is not enough: a directory called README.md keeps content and gets no manifest (#5354)", () => {
+  test("a directory called README.md: the tree still gets the manifest and reads code on both runs (#5414, SC-97)", () => {
     const root = bare();
     mkdirSync(join(root, "README.md"));
     writeFileSync(join(root, "README.md", "a.md"), "# a\n");
     commit(root);
-    const out = scaffold(root, "--fix");
-    expect(out).toContain("Detected project type: content");
-    expect(existsSync(join(root, "package.json"))).toBe(false);
+    const out1 = scaffold(root, "--fix");
+    expect(out1).toContain("Detected project type: code");
+    expect(createdManifest(out1).length, out1).toBe(1);
+    expect(scaffold(root, "--fix")).toContain("Detected project type: code");
+  }, 120_000);
+
+  // The manifest step tops an existing manifest up with the rungate devDependency and a test script (as it does for a code tree); it never replaces the project's own fields, and it never reports one as CREATED.
+  test("a docs tree whose package.json is the project's own keeps its fields and is not reported as created (#5414, SC-97)", () => {
+    const root = bare();
+    writeFileSync(join(root, "posts.md"), "# post\n");
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "keep", version: "9.9.9", scripts: { test: "echo mine" } }));
+    commit(root);
+    const out = scaffold(root, "--fix", "--type=content");
+    expect(createdManifest(out), out).toEqual([]);
+    const pkg = read(root);
+    expect(pkg.name).toBe("keep");
+    expect(pkg.version).toBe("9.9.9");
+    expect(pkg.scripts.test).toBe("echo mine");
   }, 60_000);
 
   test("a dangling package.json symbolic link is refused, and nothing is written through it", () => {

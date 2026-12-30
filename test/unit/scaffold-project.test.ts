@@ -215,11 +215,11 @@ describe("scaffold-project: project type detection", () => {
     expect(output).toContain("code");
   });
 
-  test("detects content project when only markdown files exist", () => {
+  test("detects content project when only markdown files exist (--type=content; #5414: the manifest the run writes would turn a detected reading to code)", () => {
     tmpDir = createTempDir();
     writeFileSync(join(tmpDir, "posts.md"), "# Posts\n\nSome content.");
     writeFileSync(join(tmpDir, "README.md"), "# readme");
-    const output = runScaffold(tmpDir, { fix: true });
+    const output = runScaffold(tmpDir, { fix: true, args: ["--type=content"] });
     expect(output).toContain("content");
   });
 
@@ -491,14 +491,13 @@ describe("scaffold-project: package.json devDeps", () => {
     expect(pkg.devDependencies["rungate"]).toBeDefined();
   });
 
-  test("does not create package.json when it does not exist", () => {
+  test("creates package.json for a docs-only tree (#5414, SC-97)", () => {
     tmpDir = createTempDir();
     mkdirSync(join(tmpDir, "docs"), { recursive: true });
     writeFileSync(join(tmpDir, "docs", "notes.md"), "# Notes");
     runScaffold(tmpDir, { fix: true });
 
-    // Content project — no package.json should be created
-    expect(existsSync(join(tmpDir, "package.json"))).toBe(false);
+    expect(existsSync(join(tmpDir, "package.json"))).toBe(true);
   });
 });
 

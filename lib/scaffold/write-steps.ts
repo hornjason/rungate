@@ -194,7 +194,8 @@ export function runScaffoldWriteSteps(
   // First of the three, #5271 (SC-73): a tree with no manifest gets one before the type field, the
   // AGENTS.md write and the workflows look at `package.json` (`writeProcessFiles` above reads it too,
   // and gets the same "bun test" this writes).
-  if (projectType === "code" || projectType === "workflow") createPackageManifest(projectPath, actions); // infra and content keep none: a manifest would turn the next run's type to code (#5271; test/unit/scaffold-project.test.ts, test/scaffold-extract-constraints.test.ts)
+  // #5414 (SC-97): every type gets one. The generated pre-push hook and conformity suite need `bun install` and `rungate` in node_modules, which a tree with no manifest cannot have; the type is read as the run leaves the tree (`willWriteManifest` in scripts/scaffold-project.ts), so run 2 reads what run 1 did.
+  createPackageManifest(projectPath, actions);
 
   // Before Phase 0.5 and before createCiWorkflows on purpose (#72): both decide
   // whether to emit a type check by looking for tsconfig.json on disk.
