@@ -220,7 +220,7 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
     return;
   }
   const p = programAt(words.map(x => x.value));
-  if (p === -1) return;
+  if (p === -1) refuse("a wrapper's flag may swallow the command word");
   owner.p = p;
   if (words.slice(0, p + 1).some(x => !x.literal)) refuse("a command word is not literal");
   const name = base(words[p].value);

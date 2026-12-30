@@ -31,6 +31,7 @@ describe("rows the reader refuses", () => {
     ["the repo's issue-update tool", `bun x.ts issue-update --state closed --repo o/r --issue 5`],
     ["a gh clause with a non-literal word", `gh issue $V 5`],
     ["eval of a substitution", `eval "$(cat r.sh)"`],
+    ["a wrapper flag that swallows the command word", `env -u ${G}`],
     ["a close inside a heredoc body a reader carries", `cat <<EOF\n$(${G} issue ${C} 5 -R a/b)\nEOF`],
     ["a close inside a herestring a reader carries", `cat <<< "$(${G} issue ${C} 5 -R a/b)"`],
     ["a close inside a redirect target", `cat < $(${G} issue ${C} 5 -R a/b)`],
