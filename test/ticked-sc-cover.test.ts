@@ -66,7 +66,7 @@ const BANKED: Record<string, number> = {
   // nothing in the tree writes. Two of the three were in this census.
   // Down by withdrawal, not by anybody proving a criterion.
   // 118 -> 117 on 2026-12-05 (#3816): SC-73 is claimed by test/scaffold-fresh-repo.test.ts.
-  "bootstrap-data-flow/success-criteria.md": 117,
+  "bootstrap-data-flow/success-criteria.md": 116,
   // 12 -> 11 on 2026-10-22 (#1161). SC-453 — "runBehavioralCompliance
   // spawns fresh agent + auditor" — was ticked while no declaration, export,
   // caller or test for that function existed, 167 lines below the same
