@@ -105,6 +105,34 @@ describe("#5415: an existing dev.start that names a missing script is reported, 
     expect(lines[0]).toContain('"serve"');
   });
 
+  test("an inherited Object.prototype key is not a declared script", () => {
+    const { dir } = configured("bun run constructor", { dev: "x" });
+    const lines = auditLines(dir);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"constructor"');
+  });
+
+  test("a manifest that cannot be parsed is not reported as declaring no script", () => {
+    const { dir } = configured("bun run dev");
+    writeFileSync(join(dir, "package.json"), "{ not json");
+    let lines: string[] = [];
+    try {
+      lines = auditLines(dir);
+    } catch {
+      // A refusal elsewhere in the scaffold is acceptable; a false "declares
+      // no script" claim about a file that was never read is not.
+    }
+    expect(lines).toEqual([]);
+  });
+
+  test("the monolith layout is audited the same way", () => {
+    const dir = project(null);
+    writeFileSync(join(dir, ".claude", "rungate.json"), JSON.stringify({ project: "fixture", dev: { start: "bun run dev" } }, null, 2) + "\n");
+    const lines = auditLines(dir);
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toContain('"dev"');
+  });
+
   test("an absent dev.start: no line", () => {
     expect(auditLines(configured(undefined).dir)).toEqual([]);
   });

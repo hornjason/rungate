@@ -1338,7 +1338,7 @@ export function generateOrAuditProjectHarness(root: string, actions: string[], o
         // lands in AGENTS.md's Environment section and exits 1 there.
         start: makeTarget("dev-all")
           ? "make dev-all"
-          : manifestScripts(root).dev !== undefined ? "bun run dev" : undefined,
+          : declaresScript(manifestScripts(root), "dev") ? "bun run dev" : undefined,
         apiBase: detectedPort ? `http://localhost:${detectedPort}` : null,
         // Detected, never defaulted (#346).
         //
@@ -1702,17 +1702,25 @@ export function pruneStaleConsumers(
 }
 
 /**
- * #5415 — the `scripts` the project's `package.json` declares, `{}` when the
- * manifest is absent, unreadable or has none. Only the names are read.
+ * #5415 — the `scripts` the project's `package.json` declares: `{}` when the
+ * manifest is absent or has none, and `null` when it exists and cannot be
+ * read, so a caller never reports "declares no script" about a file it could
+ * not parse.
  */
-function manifestScripts(root: string): Record<string, unknown> {
+function manifestScripts(root: string): Record<string, unknown> | null {
+  const path = join(root, "package.json");
+  if (!existsSync(path)) return {};
   try {
-    const pkg = JSON.parse(readFileSync(join(root, "package.json"), "utf-8"));
-    const scripts = pkg?.scripts;
+    const scripts = JSON.parse(readFileSync(path, "utf-8"))?.scripts;
     return scripts && typeof scripts === "object" && !Array.isArray(scripts) ? scripts : {};
   } catch {
-    return {};
+    return null;
   }
+}
+
+/** A script the manifest declares itself (never an inherited key) with a command string. */
+function declaresScript(scripts: Record<string, unknown> | null, name: string): boolean {
+  return scripts !== null && Object.hasOwn(scripts, name) && typeof scripts[name] === "string";
 }
 
 function auditExistingConfig(
@@ -1722,7 +1730,7 @@ function auditExistingConfig(
   actions: string[],
   rungateDir?: string,
   prune = false,
-  scripts: Record<string, unknown> = {},
+  scripts: Record<string, unknown> | null = {},
 ): void {
   const issues: string[] = [];
 
@@ -1731,7 +1739,8 @@ function auditExistingConfig(
   // the key may be the project's own choice.
   const start = existing?.dev?.start;
   const runMatch = typeof start === "string" ? /^bun run (\S+)$/.exec(start.trim()) : null;
-  if (runMatch && scripts[runMatch[1]] === undefined) {
+  // A manifest that cannot be read (`scripts` null) is not evidence of a gap.
+  if (runMatch && scripts !== null && !declaresScript(scripts, runMatch[1])) {
     issues.push(
       `CONFIG: dev.start is \`${start}\` but package.json declares no "${runMatch[1]}" script — ` +
       `set dev.start to the command that starts this project, or delete the key`,
