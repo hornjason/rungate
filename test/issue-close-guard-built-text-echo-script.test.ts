@@ -104,3 +104,23 @@ describe("#5384: a definition that shadows a stage's head keeps the built-text r
     expect(runsBuiltText(line)).toBe(true);
   });
 });
+
+// Review round 1: the cut is for a script whose output goes to the terminal. Where the output goes on is read outside the body.
+describe("#5384: a printing bash -s heredoc whose output a shell reads keeps the built-text reading", () => {
+  const body = "printf '%s issue c%se 5 -R o/r\\n' gh los";
+  test.each([
+    ["piped to sh", `bash -s <<'EOF' | sh\n${body}\nEOF`],
+    ["piped to bash through ssh", `ssh h 'bash -s' <<'EOF' | bash\n${body}\nEOF`],
+    ["piped through a reader into a shell", `bash -s <<'EOF' | cat | sh\n${body}\nEOF`],
+    ["written to a file the line runs", `bash -s <<'EOF' > /tmp/x.sh\n${body}\nEOF\nbash /tmp/x.sh`],
+    ["the body writes a file the line runs", `bash -s <<'EOF'\n${body} > /tmp/y.sh\nEOF\nbash /tmp/y.sh`],
+    ["inside a substitution the line evals", `x=$( bash -s <<'EOF'\n${body}\nEOF\n); eval "$x"`],
+    ["a cat heredoc piped to a shell is no script heredoc", `cat <<'EOF' | sh | sh\n${body}\nEOF`],
+    ["a second heredoc before it", `cat <<'A' > /tmp/a\nx\nA\nbash -s <<'EOF' | sh\n${body}\nEOF`],
+  ])("%s", (_label, line) => {
+    expect(runsBuiltText(line)).toBe(true);
+  });
+  test("control: the same body to the terminal, through a plain reader, is no built text", () => {
+    expect(runsBuiltText(`bash -s <<'EOF' 2>&1 | head -3\n${body}\nEOF`)).toBe(false);
+  });
+});
