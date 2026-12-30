@@ -1,7 +1,8 @@
 import { z } from "zod";
 
 export const DevSchema = z.object({
-  start: z.string(),
+  /** Optional (#5415): the scaffold leaves it out when it cannot name a start command rather than guess one. */
+  start: z.string().optional(),
   apiBase: z.string().url(),
   uiBase: z.string().url(),
   preStart: z.string().optional(),

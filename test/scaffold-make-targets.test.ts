@@ -223,3 +223,12 @@ describe("#343: a make target is inferred from the target, not from the file", (
     );
   });
 });
+
+describe("#5415: a dev block with no start key is a valid config", () => {
+  test("DevSchema accepts a block without `start`, and still refuses a non-string one", async () => {
+    const { DevSchema } = await import("../lib/rungate-schema");
+    const base = { apiBase: "http://localhost:3000", uiBase: "http://localhost:3000" };
+    expect(DevSchema.safeParse(base).success, "a dev block with no start must validate").toBe(true);
+    expect(DevSchema.safeParse({ ...base, start: 5 }).success, "a non-string start is still refused").toBe(false);
+  });
+});
