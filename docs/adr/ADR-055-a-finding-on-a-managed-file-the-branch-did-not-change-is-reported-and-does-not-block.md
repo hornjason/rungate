@@ -9,9 +9,7 @@ updated: 2026-12-30
 
 ## Status
 
-**Accepted, 2026-12-30: Jason took Decision 1 option A (https://github.com/hornjason/rungate/pull/5413#issuecomment-8223708993). Proposed, 2026-12-30.** Written by worker nuc-w620 on #5253, to the PLAN the helm approved (https://github.com/hornjason/rungate/issues/5253#issuecomment-8214093808) and under the helm's ruling A (https://github.com/hornjason/rungate/issues/5253#issuecomment-8130411626): no sixth demotion kind lands without an ADR that amends CRC-B4's status note. Jason accepts, edits or drops each Decision below on the pull request, and merging it is the answer.
-
-`status: proposed` is deliberate. The plan below is therefore **not a table**, and there is no `## Criteria` section (its quotes must equal a spec line, and the proposed criterion has none until acceptance): `closing-references` refuses a proposed ADR that carries a plan table (`proposedWithPlan`, `lib/issue-decomposition.ts`). When Jason accepts, the author of that edit sets `accepted` and turns the fenced rows under *Decomposition* into the live table in the same pull request (`.claude/rules/alignment-process.md`, step 2). Nothing in this pull request changes `lib/`, `scripts/`, the generated workflow or `specs/`.
+**Accepted, 2026-12-30: Jason took Decision 1 option A** (https://github.com/hornjason/rungate/pull/5413#issuecomment-8223708993). Written by worker nuc-w620 on #5253, to the PLAN the helm approved (https://github.com/hornjason/rungate/issues/5253#issuecomment-8214093808) and under the helm's ruling A (https://github.com/hornjason/rungate/issues/5253#issuecomment-8130411626): no sixth demotion kind lands without an ADR that amends CRC-B4's status note. Nothing in this pull request changes `lib/`, `scripts/` or the generated workflow; the plan under *Decomposition* is live, and this pull request adds the unticked CRC-N11 line to `specs/CODE-REVIEW-CONVERGENCE-SPEC.md` so the plan can be read (it moves no entry and ticks nothing).
 
 ## Context
 
@@ -49,25 +47,22 @@ Each is a proposed default. Jason accepts, edits or drops it on the pull request
 
 ## Not decided here
 
-- The spec line CRC-N11 and its `## Criteria` quote: the pull request that accepts this ADR adds both.
-
 - Option B's amended admission test beyond a sentence: if Jason picks B, a successor ADR amendment writes it.
 - A change to `AI_REVIEW_WAIVABLE_KINDS`, the daily cap, or the ADR-052 route: unchanged.
 - `lib/package-build.ts` and `test/package-review.test.ts` (PR #5262's test-shard rider): the helm's ruling keeps it on its own card.
 - Whether a consumer's own generated files outside `.github/workflows/` that carry a banner are in scope: the build issue reads the banner wherever it is found, and Jason may narrow it to workflows.
 
-## Proposed criterion (not in the spec; quoted here for Jason to accept, edit or drop)
+## Criteria
 
-It is not under `## Criteria` because that section must equal a spec line, and no spec line exists until acceptance. Proposed id CRC-N11 (CRC-N10 is reserved by ADR-052 Amendment A6): a blocking finding on a consumer file whose managed banner is present at the base ref, at a cited line that no hunk of the diff between the merge base and the head touches, inside a job rungate always emits, in a file with no hunk in its banner preamble or its non-`jobs:` top-level keys, and with no hunk in that job, is reported non-blocking and counted in the verdict, in the verdict and in the #4062 replay alike; a file or line that cannot be compared keeps blocking and says UNMEASURED, and a hand-edited line blocks (behavioral).
+- CRC-N11: A blocking finding on a consumer file whose managed banner is present at the base ref, at a cited line that no hunk of the diff between the merge base and the head touches, inside a job rungate always emits, in a file with no hunk in its banner preamble or its non-`jobs:` top-level keys, and with no hunk in that job, is reported non-blocking and counted in the verdict, in the verdict and in the #4062 replay alike; a file or line that cannot be compared keeps blocking and says UNMEASURED, and a hand-edited line blocks (2026-12-30, ADR-055) (behavioral)
 
 ## Decomposition
 
-A plan table is deferred to acceptance, as the Status says. The rows it would carry, shown fenced so the parser reads them as quoted text, each under 10 files, in order (the spec entry and JG-6c ride with the code row, because JG-6c counts the demotion sites against the entry and goes red if either moves alone):
+Two rows, each under 10 files, in order (the spec entry and JG-6c ride with the code row, because JG-6c counts the demotion sites against the entry and goes red if either moves alone):
 
-```
 | Criterion | Outcome | Files | Milestone | Blocked by |
+|---|---|---|---|---|
 | CRC-N11 | CRC-N11: a finding on a managed file's line the diff did not touch is read as rungate's and demoted | lib/scaffold/ai-review-findings.ts, lib/ai-review-suppression.ts, scripts/ai-review-findings.ts, specs/CODE-REVIEW-CONVERGENCE-SPEC.md, test/ai-review-suppression.test.ts, test/ai-review-jury-gate.test.ts | — | — |
 | CRC-N11 | CRC-N11: the replay and the verdict count the demotion and say UNMEASURED for a file it cannot compare | lib/ai-review-replay.ts, test/ai-review-replay.test.ts | — | CRC-N11: a finding on a managed file's line the diff did not touch is read as rungate's and demoted |
-```
 
 The pull request that lands this ADR closes #5253, the issue it was filed under (AGENTS.md rule 9, step 1 exemption), and does not complete CRC-B4 or the proposed CRC-N11. The code is the successor issues the table files on merge.
