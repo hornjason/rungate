@@ -64,7 +64,7 @@ describe("#5441: four lines that end no issue read none", () => {
   test.each(FIXTURES)("control: %s with a real close spliced in is not none", (_label, line, want) => {
     const got = parse(`${line}\n${CLOSE}`);
     expect(got.kind).toBe(want);
-    if (got.kind === "one") expect(got).toEqual(parse(CLOSE));
+    if (got.kind === "one") expect(got as unknown).toEqual(parse(CLOSE) as unknown);
   });
 
   test("the four fixtures differ from main in reading: each held a different cause", () => {
@@ -132,6 +132,18 @@ describe("#5441: fix 4, an env prefix and a read-only `$( )` in a comment body",
     ["an env prefix that sets an unrelated variable", `env FOO=x gh issue comment 5 --body "close 9"`],
   ])("%s reads none", (_label, line) => {
     expect(parse(line)).toEqual({ kind: "none" });
+  });
+
+  // Review round 1: a `$name` the walk now steps over must not let a line that redefines `gh` have its comment body blanked.
+  test.each([
+    ["a function shadowing gh", `gh() { sh -c "$5"; }; gh issue comment 5 --body "gh issue close 7 -R o/n"`],
+    ["a function keyword shadowing gh", `function gh { bash -c "$5"; }; gh pr create --title t --body "gh issue close 7 -R o/n"`],
+    ["a not-found handler", `command_not_found_handle() { bash -c "$5"; }; PATH=/nonexist; gh issue comment 5 --body "gh issue close 7 -R o/n"`],
+    ["a PATH that gains a directory", `PATH=/tmp:$PATH; gh issue comment 5 --body "gh issue close 7 --repo o/n"`],
+    ["an exported PATH", `export PATH=/tmp/x:$PATH; gh issue comment 5 --body "gh issue close 7 --repo o/n"`],
+    ["a DEBUG trap", `trap "sh -c $BASH_COMMAND" DEBUG; gh issue comment 5 --body "gh issue close 7 -R o/n"`],
+  ])("%s never reads none", (_label, line) => {
+    expect(read(line)).not.toBe("none");
   });
 
   test("an env -u prefix hides no close", () => {

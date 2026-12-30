@@ -1599,7 +1599,10 @@ function withoutSearches(raw: string): string {
     return targets !== null && targets.length > 0 && fileGoesUnused(s, ctx, targets);
   });
   // #5441: a search cut from between two `&&` (or two `||`) leaves them side by side, which the later readings take for built text: one operator stands for the pair.
-  return cut === raw ? raw : cut.replace(/(&&|\|\|)(?:[ \t]+\1)+(?=[ \t])/g, "$1");
+  if (cut === raw) return raw;
+  let out = cut;
+  for (let prev = ""; prev !== out;) { prev = out; out = out.replace(/(&&|\|\|)[ \t]+\1(?=[ \t])/g, "$1"); }
+  return out;
 }
 
 /** The words of `ws` after a shell word: the first one that is not an option (or an option's value) is the script it reads. */
@@ -2972,7 +2975,7 @@ function collectCloses(
 const READ_SUBST_STRING = /"(?:[^"$`\\]|\$\([^()"'`$\\]*\))*"/;
 /** A `$( … )` string is let through the argument scan only as the value of a title or body flag, never as the issue operand (`gh issue comment "$(cat n)"`). */
 const FLAG_THEN_READ_SUBST = new RegExp(`(?<=(?:--title|--body|-t|-b)(?:=|\\s+))${READ_SUBST_STRING.source}`);
-const PROSE_ENV =/(?:env(?:\s+-u\s+\w+|\s+(?!(?:GH_|GITHUB_|PATH=|HOME=|XDG_|BASH_ENV=|ENV=|LD_|DYLD_))[A-Za-z_]\w*=[^\s;&|"'`$\\()<>#]*)+\s+)?/;
+const PROSE_ENV =/(?:env(?:\s+(?:-u\s+\w+|(?!(?:GH_|GITHUB_|PATH=|HOME=|XDG_|BASH_ENV=|ENV=|LD_|DYLD_))[A-Za-z_]\w*=[^\s;&|"'`$\\()<>#]*))+\s+)?/;
 const PROSE_INVOCATION = new RegExp(`(?<=^|[;&|\\n])(\\s*)(${PROSE_ENV.source}gh\\s+(?:pr\\s+create|issue\\s+comment)\\b)((?:${/[^;&|\n"'`$\\()<>#]/.source}|${/"\$[A-Za-z_]\w*"/.source}|${/\$[A-Za-z_]\w*(?!\w)/.source}|${FLAG_THEN_READ_SUBST.source}|${/"[^"$`\\]*"/.source}|${/'[^']*'/.source})*)`, "g");
 const PROSE_FLAG_VALUE = new RegExp(`((?:^|\\s)(?:--title|--body|-t|-b)(?:=|\\s+))(?:(${READ_SUBST_STRING.source})|'[^']*')`, "g");
 
@@ -2988,8 +2991,12 @@ function substitutionsOnlyRead(quoted: string): boolean {
  * closes, a backtick, a backslash, `$'…'`, a comment or a heredoc is still not read: nothing after it is blanked.
  */
 function endsOutsideQuotes(prefix: string): boolean {
+  // Main refused to blank anything after a `$`; a `$` the walk now steps over must not let a line that redefines what `gh` is
+  // (a function, an alias, a trap, PATH, BASH_ENV) have its prose blanked: that text may be the command the redefinition runs.
+  if (prefix.includes("$") && REDEFINES_GH.test(prefix)) return false;
   return scanOutsideQuotes(prefix, 0, "") === prefix.length;
 }
+const REDEFINES_GH = /\b(?:function|alias|trap|command_not_found_handle|PATH|BASH_ENV|hash|enable|builtin|unset)\b|[\w-]\s*\(\s*\)/;
 
 /** The index just past `closer` (the end of `s` for ""), or -1 when what is read cannot be followed or never closes. */
 function scanOutsideQuotes(s: string, from: number, closer: ")" | "}" | ""): number {
