@@ -197,6 +197,12 @@ describe("#144 SC-835: what the audit does about it, and what it does not", () =
     expect(shouldReopen(finding([]), true)).toBe(false);
   });
 
+  test("a shipped LINK_LOST close is labelled, never reopened, even when protected", () => {
+    const lost: ClosureFinding = { ...finding(["p1-ship-next"]), kind: "LINK_LOST" };
+    expect(shouldReopen(lost, true), "the work is on the default branch; reopening re-queues it").toBe(false);
+    expect(shouldReopen(finding(["p1-ship-next"]), true)).toBe(true);
+  });
+
   test("the report says so when it found nothing", () => {
     // A control that prints nothing on a clean run is indistinguishable from
     // one that did not run.

@@ -323,6 +323,9 @@ export const PROTECTED_LABELS = ["p1-ship-next", "p2-this-week"];
 
 export function shouldReopen(finding: ClosureFinding, reopenEnabled: boolean): boolean {
   if (!reopenEnabled) return false;
+  // LINK_LOST shipped: the remedy is repairing the attribution, never
+  // re-doing the work, so it never returns to the ship queue (#5426 review).
+  if (finding.kind === "LINK_LOST") return false;
   return finding.issue.labels.some(l => PROTECTED_LABELS.includes(l));
 }
 
