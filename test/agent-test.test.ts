@@ -1430,7 +1430,7 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
 
   test("a mutant copy whose stderr count is unfiltered again counts the lister the run executes", () => {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const site = "const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t));";
+    const site = "const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !importTests.includes(t) && !textTests.includes(t) && !givenTests.includes(t));";
     expect(src.split(site).length - 1, "the count is filtered at one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
@@ -1704,6 +1704,15 @@ describe("#5401: agent-test routes the tests that import a changed source file, 
     expect(r.code, r.err).toBe(0);
     expect(r.err).toMatch(/UNMEASURED[^\n]*no longer exist: lib\/y\.ts/);
     expect(r.err).toMatch(/imports UNMEASURED/);
+  });
+
+  test("a changed .d.ts file, which the walk skips by name, is not reported as outside the walked tree", () => {
+    const dir = importFixture();
+    writeFileSync(join(dir, "lib/types.d.ts"), "export type T = 1;\n");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).not.toMatch(/outside the walked tree/);
+    expect(r.err).not.toMatch(/imports UNMEASURED/);
   });
 
   test("a sweep the tree-listing router left to CI is not routed by the import router, which counts imports only", () => {

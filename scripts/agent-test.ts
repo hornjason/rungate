@@ -365,7 +365,7 @@ function importHops(topDir: string, changed: string[], files: string[], listing:
     }
     for (const spec of relativeImports(src)) {
       const b = join(dirname(f), spec).split("\\").join("/");
-      const target = [b, `${b}.ts`, `${b}.tsx`, `${b}.js`, b.replace(/\.js$/, ".ts"), `${b}/index.ts`].find(c => known.has(c));
+      const target = [b, `${b}.ts`, `${b}.tsx`, `${b}.js`, b.replace(/\.js$/, ".ts"), b.replace(/\.js$/, ".tsx"), `${b}/index.ts`, `${b}/index.tsx`].find(c => known.has(c));
       if (target) importers.set(target, [...(importers.get(target) ?? []), f]);
     }
     // a path the file builds from its own location and reads (a spawned hook) is an edge too, as affectedTests reads it
@@ -394,7 +394,7 @@ function importHops(topDir: string, changed: string[], files: string[], listing:
 let importTests: string[] = [];
 let importUnmeasured = false;
 if (changedAny) {
-  const sourceChanges = changedPaths.filter(p => SELECTABLE_SOURCE.test(p) && !TEST_FILE.test(p) && !p.startsWith("node_modules/"));
+  const sourceChanges = changedPaths.filter(p => SELECTABLE_SOURCE.test(p) && !TEST_FILE.test(p) && !/\.d\.[mc]?ts$|\.(test|spec)\.[^.]+$/.test(p) && !p.startsWith("node_modules/"));
   const deleted = sourceChanges.filter(p => !existsSync(join(top, p)));
   const listing = walkedListing(top);
   const listed = new Set(listing);
@@ -433,7 +433,7 @@ if (changedAny) {
   }
 }
 // #4585: a left-to-CI test another router chose runs anyway, so it is not counted as left.
-const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t));
+const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !importTests.includes(t) && !textTests.includes(t) && !givenTests.includes(t));
 console.error(
   `agent-test: routers added — diff ${new Set(testFiles).size}, census ${censusTests.filter(t => !testFiles.includes(t)).length}, text-dependents ${textUnmeasured ? "UNMEASURED" : textTests.filter(t => !known.has(t)).length} test(s), sweeps ${sweepList.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t)).length}${leftToCi.length ? ` (${leftToCi.length} that list only a temp folder, a fixture or one sub-folder left to CI)` : ""}, imports ${importUnmeasured ? "UNMEASURED" : importTests.length}${givenTests.length ? `, given ${givenTests.length}` : ""}`,
 );
@@ -731,5 +731,5 @@ if (run.exitCode !== 0) {
 // #3555 (CRC-A1): the run ends on the block a pull request body carries as printed. `closing-references` looks for a fenced
 // block holding the project's test command and its result, so copying these lines is the least-effort way to show the output.
 // The command is the literal one the repo names, not this run's arguments. A run that read no suite measured nothing, a failing one is not evidence of a pass, and one that printed UNMEASURED above (a router or the recap) is partial: none of them offers the block.
-if (suites > 0 && !textUnmeasured && !recapMismatch && (run.exitCode || regexExit || typecheckExit || mapExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
+if (suites > 0 && !textUnmeasured && !importUnmeasured && !recapMismatch && (run.exitCode || regexExit || typecheckExit || mapExit) === 0) console.log(["```", "bun scripts/agent-test.ts", closingLine, "```"].join("\n"));
 process.exit(run.exitCode || regexExit || typecheckExit || mapExit);
