@@ -2028,7 +2028,11 @@ export function produceBoard(
   // has no timeout of its own, and B5 exists so a loop can run
   // unattended — a wedge is worse than a refusal, because nothing
   // observes it.
-  const r = spawnSync("bun", args, { encoding: "utf-8", timeout: PRODUCE_TIMEOUT_MS });
+  const r = spawnSync("bun", args, {
+    encoding: "utf-8",
+    timeout: PRODUCE_TIMEOUT_MS,
+    env: { ...process.env, RUNGATE_BOARD_SNAPSHOT_CALLER: "board-conformance" },
+  });
   // The timeout BEFORE the generic error. An expired `timeout` sets
   // `error` as well as `signal`, so checking `error` first puts a hang
   // into the "could not be started" branch, which says the opposite of
