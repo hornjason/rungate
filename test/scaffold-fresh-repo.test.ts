@@ -683,6 +683,19 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(out).toMatch(/^HYGIENE-6 left out 3 constraint candidates as rungate's text/m);
   }, 240_000);
 
+  test("a fresh scaffold plus a project line in AGENTS.md under another heading (#5378 review): it stays a candidate", () => {
+    const root = bare();
+    scaffold(root, "--fix");
+    const agents = join(root, "AGENTS.md");
+    writeFileSync(agents, `${readFileSync(agents, "utf-8")}\n## Release notes\n\n- Never deploy on a Friday.\n`);
+    const out = runSuite(root);
+    expect(out).toMatch(/^1 unreviewed constraint candidates found/m);
+    expect(out).toMatch(/^HYGIENE-6 left out 3 constraint candidates as rungate's text/m);
+    const f = findings(root);
+    expect(f.candidateCount).toBe(1);
+    expect(JSON.stringify(f)).toMatch(/AGENTS\.md:\d+/);
+  }, 240_000);
+
   test("one tracked CommonJS .js file: the manifest has no type field and the OWED line names PKG-2 and that file", () => {
     const root = bare();
     writeFileSync(join(root, "legacy.js"), "module.exports = 1;\n");
