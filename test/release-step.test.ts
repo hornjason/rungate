@@ -939,6 +939,20 @@ describe("step 9: the release PR merges by hand, in the mode its version names, 
     expect(r.err).not.toContain("reads absent");
     expect(f.head()).not.toBe(before);
     expect(git(f.wt, "ls-remote", "origin", "refs/heads/w/1-x").split(/\s/)[0]).toBe(f.head());
+    expect(git(f.wt, "rev-list", "--parents", "-n", "1", "HEAD").split(" ")).toHaveLength(3); // a merge commit, never a rebase
+    expect(merges(f)).toEqual([]);
+    expect(calls(f, /^gh api /)).toEqual([]);
+  });
+
+  test("BEHIND with the tag on origin and a FAILED `test`: main is merged and pushed first, not the test refusal (#5429)", () => {
+    const f = nine("7.7.7", { mergeStateStatus: "BEHIND", statusCheckRollup: [{ name: "test", status: "COMPLETED", conclusion: "FAILURE" }] });
+    moveMain(f, "other.txt", "main moved\n");
+    const before = f.head();
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("origin/main is merged into w/1-x");
+    expect(r.err).not.toContain("UNMEASURED: the `test` check");
+    expect(f.head()).not.toBe(before);
     expect(merges(f)).toEqual([]);
   });
 
