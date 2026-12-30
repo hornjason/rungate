@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/5389-nuc-w613",
+      "paths": [
+        "scripts/board-snapshot.ts",
+        "scripts/board-conformance.ts",
+        "lib/cli-commands.ts",
+        "test/board-snapshot.test.ts",
+        "test/board-conformance.test.ts"
+      ],
+      "issue": 5389
+    }
+  ]
+}
