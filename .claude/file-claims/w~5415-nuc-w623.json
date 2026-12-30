@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5415-nuc-w623",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "test/scaffold-make-targets.test.ts"
+      ],
+      "issue": 5415
+    }
+  ]
+}
