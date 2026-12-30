@@ -94,3 +94,13 @@ describe("#5384: the built-text reading keeps a body that runs what it prints", 
     expect(runsBuiltText("ssh nuc01 'bash -s' <<'EOF'\necho \"a $(date)\"\nEOF")).toBe(false);
   });
 });
+
+describe("#5384: a definition that shadows a stage's head keeps the built-text reading", () => {
+  test.each([
+    ["a function named like the pipe reader", `wc() { sh; }; echo "gh issue close 5 -R o/r" | wc -w`],
+    ["a function named like another stage's head", `f() { sh; }; echo "gh issue close 5 -R o/r" | f`],
+    ["a function named like the print", `echo() { :; }; echo "x" | wc -w; bash /tmp/w.sh`],
+  ])("%s", (_label, line) => {
+    expect(runsBuiltText(line)).toBe(true);
+  });
+});
