@@ -821,8 +821,18 @@ export function baseRefLineReader(
   // base meanwhile is the residual).
   const headSha = rev("HEAD");
   const parents = (git("rev-list", "--parents", "-n", "1", "HEAD") ?? "").trim().split(/\s+/);
-  const builtOn = parents.length === 3 ? rev(`${parents[1]}`) : null;
-  const baseSha = nameOk ? (builtOn ?? rev(`refs/remotes/origin/${name}`)) : null;
+  // A two-parent HEAD is the runner's synthetic merge only when its first parent is the base. A branch head that
+  // merged its base in has the branch's own previous commit first and the base second, and reading that first
+  // parent as the base would make the PR's own earlier edits look like base text. So the first parent counts only
+  // when the runner says HEAD is the pull request's merge ref, or when it is an ancestor of the named base's tip
+  // (the base moved on, never sideways). Otherwise the base is the named ref's tip, and with no such ref there is no base: the caller reads UNMEASURED.
+  const tip = nameOk ? rev(`refs/remotes/origin/${name}`) : null;
+  const firstParent = parents.length === 3 ? rev(`${parents[1]}`) : null;
+  const syntheticMerge =
+    firstParent !== null &&
+    (/^refs\/pull\/[0-9]+\/merge$/.test(process.env.GITHUB_REF ?? "") ||
+      (tip !== null && spawnSync("git", ["-C", root, "merge-base", "--is-ancestor", firstParent, tip]).status === 0));
+  const baseSha = !nameOk ? null : syntheticMerge ? firstParent : tip;
   const readerAt = (sha: string | null) => {
     const cache = new Map<string, string[] | null>();
     return (file: string): string[] | null => {

@@ -2034,6 +2034,50 @@ describe("managed file: a managed file's line the diff did not touch is read as 
     expect(d.reason).toContain("lies in the banner preamble");
   });
 
+  test("managed file: a head that merged its base in (first parent the branch's own commit) keeps a hand-edited managed line blocking in a replay", () => {
+    const edited = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo HAND-EDIT" : t)));
+    const root = repoWith({ head: edited });
+    roots.push(root);
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    // `main` moves on; the branch then merges it in with `update-branch`: parents [branch's own commit, base].
+    const branch = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "-b", "moved", "refs/remotes/origin/main");
+    writeFileSync(join(root, "README.md"), "moved\n");
+    sh("commit", "-qam", "moved");
+    sh("update-ref", "refs/remotes/origin/main", "HEAD");
+    sh("checkout", "-q", "-B", "feature", branch);
+    sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
+    expect(sh("rev-list", "--parents", "-n", "1", "HEAD").split(" ")[1]).toBe(branch);
+    const d = decide(root, finding(TWO));
+    expect(d.demote).toBe(false);
+    expect(d.reason).toContain("is in a hunk");
+  });
+
+  test("managed file: a two-parent head whose first parent is not the base, with no base ref to compare, is UNMEASURED, not demoted", () => {
+    const edited = headFrom(l => l.map((t, i) => (i === TWO - 1 ? "      - run: echo HAND-EDIT" : t)));
+    const root = repoWith({ head: edited });
+    roots.push(root);
+    const sh = (...a: string[]) => {
+      const r = spawnSync("git", ["-C", root, ...a], { encoding: "utf-8" });
+      if (r.status !== 0) throw new Error(`git ${a.join(" ")}: ${r.stderr}`);
+      return r.stdout.trim();
+    };
+    const branch = sh("rev-parse", "HEAD");
+    sh("checkout", "-q", "-b", "moved", "refs/remotes/origin/main");
+    writeFileSync(join(root, "README.md"), "moved\n");
+    sh("commit", "-qam", "moved");
+    sh("checkout", "-q", "-B", "feature", branch);
+    sh("merge", "-q", "--no-ff", "-m", "update branch", "moved");
+    sh("update-ref", "-d", "refs/remotes/origin/main");
+    const d = decide(root, finding(TWO));
+    expect(d.demote).toBe(false);
+    expect(d.unmeasured).toBe(true);
+  });
+
   test("managed file: a depth-1 checkout with the base fetched at depth 1 (no merge base exists) still demotes", () => {
     const src = repoWith({ head: shiftedHead });
     roots.push(src);
