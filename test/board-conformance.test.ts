@@ -2140,6 +2140,7 @@ describe("D3: what the producer said on the success path", () => {
     prefixGiven: true,
     repo: "o/n",
     repoGiven: true,
+    positionals: [],
   });
 
   const MARKER = "spec read from origin/main at deadbeef (specs/X.md)";
@@ -2208,6 +2209,7 @@ describe("#2612: a run produces each board once", () => {
     prefixGiven: true,
     repo: "o/n",
     repoGiven: true,
+    positionals: [],
     ...over,
   });
 

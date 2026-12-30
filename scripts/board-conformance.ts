@@ -2122,6 +2122,8 @@ export interface Flags {
   prefixGiven: boolean;
   repo?: string;
   repoGiven: boolean;
+  /** Bare words on the command line. The command reads none; `main` refuses one by name. */
+  positionals: string[];
   /**
    * Where to write the readings as JSON, for a consumer that must not
    * parse this command's prose — #1889.
@@ -2154,7 +2156,7 @@ export interface Flags {
  * and an unknown flag is not what refuses here.
  */
 function readFlags(argv: readonly string[]): Flags {
-  const { values } = parseArgs({
+  const { values, positionals } = parseArgs({
     args: [...argv],
     options: {
       "list-readings": { type: "boolean" },
@@ -2187,6 +2189,7 @@ function readFlags(argv: readonly string[]): Flags {
     prefixGiven: values.prefix !== undefined,
     repo: str(values.repo),
     repoGiven: values.repo !== undefined,
+    positionals,
     emitReadings: str(values["emit-readings"]),
     emitReadingsGiven: values["emit-readings"] !== undefined,
   };
@@ -2224,6 +2227,19 @@ export function main(argv: readonly string[]): number {
   }
   if (flags.emitReadingsGiven && flags.emitReadings === undefined) {
     console.error("board-conformance: --emit-readings needs a path");
+    return REFUSE_EXIT;
+  }
+  // #5389. This command reads no positional, and used to drop one in
+  // silence: `board-conformance specs/X.md` spawned the producer with
+  // nothing forwarded and printed the refusal that said to pass the spec as
+  // the first argument. The spec has one spelling here, `--spec`, so a bare
+  // word is refused by name rather than read as the spec.
+  if (flags.positionals.length > 0) {
+    console.error(
+      `board-conformance: takes no positional argument (got ${flags.positionals.map((p) => JSON.stringify(p)).join(", ")}). ` +
+        `Pass the spec as \`--spec ${flags.positionals[0]}\` and the milestone prefix as \`--prefix <name>\`; ` +
+        `with neither, the spec and prefix are read from \`board.engineSpec\` and \`board.milestonePrefix\` in this project's rungate config.`,
+    );
     return REFUSE_EXIT;
   }
   // THE TARGET IS REMOVED BEFORE ANY SOURCE IS RESOLVED, so that no

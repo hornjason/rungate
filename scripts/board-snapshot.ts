@@ -241,6 +241,25 @@ export async function readConsumerIntake(
   return { takenAt, issues };
 }
 
+/**
+ * The remedy for a missing spec or prefix, written ONCE here (#5389).
+ * `board-conformance` relays this producer's refusal verbatim and imports
+ * nothing relative, so a second wording there would be a second decider for
+ * one reason. It names both spellings, because a consumer who ran
+ * `board-conformance` and read only board-snapshot's usage typed the
+ * positional form, which board-conformance does not read, and got the same
+ * refusal back; and it names the opt-in, because \`create-spec\` writes
+ * \`scope: deferred\`, which makes scaffold set neither config key.
+ */
+const REMEDY = [
+  "Either pass both on the command line:",
+  "  rungate board-snapshot <spec.md> --prefix <name>",
+  "  rungate board-conformance --spec <spec.md> --prefix <name>",
+  "or set them once: put `board: { scope: active, prefix: <name> }` in one spec's frontmatter,",
+  "then run `rungate scaffold . --fix`, which writes `board.engineSpec` and `board.milestonePrefix`",
+  "into the keys that are unset.",
+].join("\n");
+
 const USAGE = `rungate board-snapshot <spec.md> --prefix <name> [--repo <owner/name>]
 
   --prefix   the milestone name prefix, e.g. "Pipeline" for
@@ -1007,7 +1026,7 @@ export async function main(
     console.error(
       `board-snapshot: no spec given, and no \`board.engineSpec\` in this project's rungate config ` +
         `(read from ${root}). Pass the spec as the first argument, or set \`board.engineSpec\` so the ` +
-        `command can take its own reading.\n\n${USAGE}`,
+        `command can take its own reading.\n\n${REMEDY}\n\n${USAGE}`,
     );
     return REFUSAL_EXIT;
   }
@@ -1021,7 +1040,7 @@ export async function main(
     console.error(
       prefixRead.kind === "absent"
         ? `board-snapshot: --prefix is required, and no \`board.milestonePrefix\` is set in this ` +
-            `project's rungate config (read from ${root})\n\n${USAGE}`
+            `project's rungate config (read from ${root}).\n\n${REMEDY}\n\n${USAGE}`
         : `board-snapshot: --prefix was given as ${JSON.stringify(prefixRead.raw)}, which is blank. ` +
             `It would match no milestone on the board and report every phase as missing.\n\n${USAGE}`,
     );
