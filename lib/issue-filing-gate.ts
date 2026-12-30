@@ -1467,7 +1467,8 @@ export const NON_CHECKOUT_RUN = "NON_CHECKOUT";
  * Which run a directory belongs to, or why that could not be read.
  *
  * **Three readings, because collapsing the third into the second is a
- * fact-collapse in the cap's denominator.** `run` is a checkout's toplevel,
+ * fact-collapse in the cap's denominator.** `run` is a checkout's toplevel
+ * (with `#lane:<lane>` appended when `FLEET_LANE` names one, #5442),
  * or `NON_CHECKOUT_RUN` for the shared bucket — both of them ANSWERS. `null`
  * is not an answer: the remote could not be read at all, and a gate that
  * spelled that the same as "no origin" would move a real checkout into the
@@ -1640,7 +1641,7 @@ export function runIdFor(
 
 /**
  * The environment variable a fleet launcher sets to name the lane a session
- * belongs to (`helm`, `ops`, `decisions`, `nuc01-rungate`) (#5442).
+ * belongs to (a short lane name such as `helm` or `ops`) (#5442).
  */
 export const FLEET_LANE_ENV = "FLEET_LANE";
 
