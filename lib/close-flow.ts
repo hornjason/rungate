@@ -484,7 +484,11 @@ export function closeFlowRefusal(command: string, readClause: ReadClause): strin
         continue;
       }
       const sameProgram = e.owner !== null && w.owner !== null && e.owner.name === w.owner.name && !runsAsShell(e.owner.name);
-      if (sameProgram) continue;
+      // the same program writing and running is no excuse when the file it runs is the file it wrote
+      if (sameProgram) {
+        if (w.name !== null && e.name !== null && same(e.name, w.name)) return `a file the line writes is executed: ${w.name}`;
+        continue;
+      }
       if (w.name === null) return "a write whose name is unreadable, beside an executed file";
       if (e.name !== null && /^(?:\.{1,2}\/?|.*\/)$/.test(e.name)) return "a directory is run beside a file the line writes";
       // a script handed the written file as any operand may run it, and one handed an expansion may name it

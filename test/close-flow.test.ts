@@ -22,6 +22,8 @@ describe("rows the reader clears", () => {
 
 describe("rows the reader refuses", () => {
   test.each([
+    ["a program writes a file the same program then runs", `bun gen.ts > /tmp/x.ts; bun /tmp/x.ts; echo $(date)`],
+    ["a program writes a file the same program runs, spelled /tmp/./x.ts", `node gen.js > /tmp/x.js; node /tmp/./x.js; echo $(date)`],
     ["a written file run by bash", `printf '${G} issue ${C} 5' > r.sh; bash r.sh`],
     ["a print piped to a shell", `printf '${G} issue ${C} 5' | sh`],
     ["a stdin runner", `echo x | python3`],
