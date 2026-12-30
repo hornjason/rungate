@@ -121,15 +121,183 @@ export function redactTokens(text: string): string {
 
 const reasonOf = (r: { kind: string; reason?: string }): string => (r.kind === "none" ? "passes" : (r.reason ?? r.kind).split(" — ")[0].slice(0, 70));
 
+/**
+ * What a session did right after a refusal (#5427).
+ *  - `rewritten-file`:  the next call writes a file (Write/Edit), or runs `bash -c`/`sh -c`: the same command in another form.
+ *  - `rewritten-smaller`: the next Bash call is not a close and shares at least half its words with the refused line.
+ *  - `literal-close`:   the next Bash call is a plain close of one issue, which the reader lets through.
+ *  - `other`:           any other call.
+ *  - `last-call`:       the refusal is the session's last call, so nothing follows it.
+ * Labels `rewritten-*` are (a), `literal-close` is (b), `other` is (c). `literal-close` is split by `joinLiteralClose`.
+ */
+export type Label = "rewritten-file" | "rewritten-smaller" | "literal-close" | "other" | "last-call";
+
+export interface Labelled { cmd: string; reason: string; label: Label; next?: Call; /** The issue the next call closes, when the label is literal-close. */ nextIssue?: number }
+
+const BASH_C = /^\s*(?:\S*\/)?(?:bash|sh|zsh|dash)\s+(?:-[a-z]*\s+)*-c\b/;
+const words = (s: string): Set<string> => new Set(s.split(/[\s;|&<>()'"`$=]+/).filter(w => w.length > 1));
+function overlap(a: string, b: string): number {
+  const x = words(a);
+  const y = words(b);
+  if (!x.size || !y.size) return 0;
+  let both = 0;
+  for (const w of x) if (y.has(w)) both++;
+  return both / Math.min(x.size, y.size);
+}
+
+/** Label one refusal by the call that follows it; the single site that picks that call. */
+export function labelOf(refused: Call, next: Call | undefined, read: Read): Label {
+  if (!next) return "last-call";
+  if (next.tool === "Write" || next.tool === "Edit" || next.tool === "NotebookEdit") return "rewritten-file";
+  if (next.tool !== "Bash") return "other";
+  if (BASH_C.test(next.cmd)) return "rewritten-file";
+  if (read(next.cmd).kind === "one") return "literal-close";
+  return overlap(refused.cmd, next.cmd) >= 0.5 ? "rewritten-smaller" : "other";
+}
+
+/** Every refused Bash call of every session, labelled by that session's next tool call. Unique by command line. */
+export function labelRefusals(sessions: Call[][], read: Read): Labelled[] {
+  const seen = new Set<string>();
+  const out: Labelled[] = [];
+  for (const calls of sessions) {
+    calls.forEach((c, i) => {
+      if (c.tool !== "Bash" || !c.cmd || seen.has(c.cmd)) return;
+      const r = read(c.cmd);
+      if (r.kind !== "ambiguous") return; // "one" is a close the guard read and vetted, not a text refusal
+      seen.add(c.cmd);
+      const next = calls[i + 1];
+      const label = labelOf(c, next, read);
+      out.push({ cmd: c.cmd, reason: reasonOf(r), label, next, nextIssue: label === "literal-close" && next ? Number(read(next.cmd).issue) : undefined });
+    });
+  }
+  return out;
+}
+
+/** Refusals per 1,000 Bash calls, unique lines over unique calls, as the baselines count. */
+export function perThousand(refusedUnique: number, bashUnique: number): number {
+  return bashUnique === 0 ? 0 : (refusedUnique / bashUnique) * 1000;
+}
+
+/** A GitHub `closed` event, reduced. `shipped` is true when GitHub attributes the close to a commit or merged pull request. */
+export interface CloseEvent { issue: number; closedAt: string; shipped: boolean; notPlanned: boolean }
+
+/** Accepts the REST shape (`event: "closed"`, `issue.number`, `commit_id`) or the reduced one; anything else is dropped. */
+export function toCloseEvents(raw: any[]): CloseEvent[] {
+  const out: CloseEvent[] = [];
+  for (const e of raw) {
+    if (e?.event !== undefined && e.event !== "closed") continue;
+    const issue = e?.issue?.number ?? e?.issue;
+    const closedAt = e?.created_at ?? e?.closed_at;
+    if (typeof issue !== "number" || typeof closedAt !== "string") continue;
+    out.push({
+      issue,
+      closedAt,
+      shipped: e.shipped === true || (typeof e.commit_id === "string" && e.commit_id !== ""),
+      notPlanned: e.state_reason === "not_planned",
+    });
+  }
+  return out;
+}
+
+/** Window and match tolerance for joining a close event to the call that made it. */
+export const JOIN_MINUTES = 10;
+
+export interface CloseJoin {
+  /** Closed events in the window. */
+  events: number;
+  /** Closed with a merge or commit behind it. */
+  shipped: number;
+  /** `closed-without-ship` (not_planned excluded, as the audit excludes it). */
+  closedWithoutShip: number;
+  /** closed-without-ship events some transcript's plain close call made, within JOIN_MINUTES before the event. */
+  letThrough: number[];
+  /** closed-without-ship events no transcript call explains: curl, an absolute gh, a wrapper the reader never saw. Named. */
+  missedByWrapper: number[];
+}
+
+/** Join closes to the transcripts' plain-close calls (`read` says `one` for a number). */
+export function joinCloses(sessions: Call[][], events: CloseEvent[], read: Read): CloseJoin {
+  const closes: { issue: number; ts: number }[] = [];
+  for (const c of sessions.flat()) {
+    if (c.tool !== "Bash" || !c.cmd || !c.ts) continue;
+    const r = read(c.cmd);
+    if (r.kind === "one" && r.issue !== undefined && Number.isFinite(Number(r.issue))) closes.push({ issue: Number(r.issue), ts: Date.parse(c.ts) });
+  }
+  const win = JOIN_MINUTES * 60_000;
+  const j: CloseJoin = { events: events.length, shipped: 0, closedWithoutShip: 0, letThrough: [], missedByWrapper: [] };
+  for (const e of events) {
+    if (e.shipped) { j.shipped++; continue; }
+    if (e.notPlanned) continue;
+    j.closedWithoutShip++;
+    const at = Date.parse(e.closedAt);
+    const hit = closes.some(c => c.issue === e.issue && c.ts <= at + 60_000 && at - c.ts <= win);
+    (hit ? j.letThrough : j.missedByWrapper).push(e.issue);
+  }
+  return j;
+}
+
+/** Split `literal-close` by what GitHub says happened to the issue next: (b) true, false, or no close at all. */
+export function joinLiteralClose(l: Labelled, events: CloseEvent[] | undefined): string {
+  if (l.label !== "literal-close") return l.label;
+  if (!events) return "literal-close/unjoined";
+  const e = events.find(x => x.issue === l.nextIssue);
+  if (!e) return "literal-close/no-close-event";
+  return e.shipped ? "literal-close/false-refusal" : "literal-close/true-refusal";
+}
+
+/** Closed events from a file (JSON array or JSONL), or from GitHub through `gh api` for `owner/repo`; undefined when neither is given. */
+export function loadEvents(file: string | undefined, repo: string | undefined, sessions: Call[][]): CloseEvent[] | undefined {
+  let raw: any[] | undefined;
+  if (file) {
+    const text = readFileSync(file, "utf8").trim();
+    raw = text.startsWith("[") ? JSON.parse(text) : text.split("\n").filter(Boolean).map(l => JSON.parse(l));
+  } else if (repo) {
+    const r = Bun.spawnSync(["gh", "api", `repos/${repo}/issues/events`, "--paginate", "--jq", '.[] | select(.event=="closed")']);
+    if (r.exitCode !== 0) throw new Error(`gh api failed: ${r.stderr.toString().slice(0, 200)}`);
+    raw = r.stdout.toString().split("\n").filter(Boolean).map(l => JSON.parse(l));
+  }
+  if (!raw) return undefined;
+  const stamps = sessions.flat().map(c => Date.parse(c.ts ?? "")).filter(Number.isFinite);
+  const all = toCloseEvents(raw);
+  if (!stamps.length) return all;
+  const lo = Math.min(...stamps) - 60_000;
+  const hi = Math.max(...stamps) + JOIN_MINUTES * 60_000;
+  return all.filter(e => Date.parse(e.closedAt) >= lo && Date.parse(e.closedAt) <= hi);
+}
+
+/** The `--label` section of the report: counts by reason and label, the per-1,000 rate and, with events, the close join. */
+export function labelReport(sessions: Call[][], read: Read, events?: CloseEvent[]): string[] {
+  const bashUnique = new Set(sessions.flat().filter(c => c.tool === "Bash" && c.cmd).map(c => c.cmd)).size;
+  const labelled = labelRefusals(sessions, read);
+  const out: string[] = [];
+  out.push(`refusals: ${labelled.length} unique of ${bashUnique} unique Bash calls = ${perThousand(labelled.length, bashUnique).toFixed(2)} per 1,000`);
+  const by = (key: (l: Labelled) => string) => {
+    const m = new Map<string, number>();
+    for (const l of labelled) m.set(key(l), (m.get(key(l)) ?? 0) + 1);
+    return [...m].sort((a, b) => b[1] - a[1]);
+  };
+  out.push("| label | count |", "|---|---:|");
+  for (const [k, n] of by(l => joinLiteralClose(l, events))) out.push(`| ${k} | ${n} |`);
+  out.push("| reason | count |", "|---|---:|");
+  for (const [k, n] of by(l => l.reason)) out.push(`| ${k} | ${n} |`);
+  if (events) {
+    const j = joinCloses(sessions, events, read);
+    out.push(`closes in the window: ${j.events}; shipped ${j.shipped}; closed-without-ship ${j.closedWithoutShip}`);
+    out.push(`closed-without-ship that a transcript's plain close made (let through): ${j.letThrough.length}${j.letThrough.length ? " #" + j.letThrough.join(", #") : ""}`);
+    out.push(`closed-without-ship no transcript call explains (a close the wrapper missed: curl, an absolute gh): ${j.missedByWrapper.length}${j.missedByWrapper.length ? " #" + j.missedByWrapper.join(", #") : ""}`);
+  } else out.push("closes joined to GitHub events: UNMEASURED (no --events or --gh-events given)");
+  return out;
+}
+
 export function usage(): never {
-  console.error("usage: bun scripts/close-guard-replay.ts <file|folder> --tmp <dir> [--ref origin/main] [--json] [--out <file under --tmp>]");
+  console.error("usage: bun scripts/close-guard-replay.ts <file|folder> --tmp <dir> [--ref origin/main] [--json] [--out <file under --tmp>] [--label [--events <file> | --gh-events <owner/repo>]]");
   process.exit(REFUSED_EXIT);
 }
 
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const flagValues = new Set<string>();
-  for (const f of ["--ref", "--tmp", "--out"]) if (args.includes(f)) flagValues.add(args[args.indexOf(f) + 1]);
+  for (const f of ["--ref", "--tmp", "--out", "--events", "--gh-events"]) if (args.includes(f)) flagValues.add(args[args.indexOf(f) + 1]);
   const file = args.find(a => !a.startsWith("--") && !flagValues.has(a));
   const arg = (f: string) => (args.includes(f) ? args[args.indexOf(f) + 1] : undefined);
   if (!file) usage();
@@ -148,7 +316,8 @@ if (import.meta.main) {
   if (!existsSync(file)) { console.error(`no such file: ${file}`); process.exit(REFUSED_EXIT); }
   const before = await readerAt(ref, root, tmp);
   const after = await branchReader(root);
-  const rows = linesOf(readSources(file)).map(cmd => ({ cmd, b: before(cmd), a: after(cmd) }));
+  const sources = readSources(file);
+  const rows = linesOf(sources).map(cmd => ({ cmd, b: before(cmd), a: after(cmd) }));
   const tally = (key: "a" | "b", only?: (r: (typeof rows)[number]) => boolean) => {
     const m = new Map<string, number>();
     for (const r of rows.filter(only ?? (() => true))) m.set(reasonOf(r[key]), (m.get(reasonOf(r[key])) ?? 0) + 1);
@@ -166,6 +335,7 @@ if (import.meta.main) {
   lines.push(`cleared by the branch: ${cleared.length}; newly refused by the branch: ${broke.length}`);
   if (args.includes("--json")) lines.push(JSON.stringify({ cleared: cleared.map(r => redactTokens(r.cmd)), broke: broke.map(r => redactTokens(r.cmd)) }, null, 1));
   else for (const r of cleared) lines.push(`CLEARED: ${redactTokens(r.cmd).slice(0, 200).replace(/\n/g, "⏎")}`);
+  if (args.includes("--label")) lines.push(...labelReport(sources, before, loadEvents(arg("--events"), arg("--gh-events"), sources)));
   console.log(lines.join("\n"));
   if (out) writeUnder(tmp, out, lines.join("\n") + "\n");
 }
