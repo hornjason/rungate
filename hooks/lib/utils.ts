@@ -1358,7 +1358,7 @@ function withoutInterpreterPrints(raw: string): string {
  */
 function withoutLiteralShellWrappers(raw: string): string {
   if (!/\b(?:bash|sh|zsh)\s+-[a-z]*c\s/.test(raw)) return raw;
-  const wrapper = /(^|[;&|(\n])[ \t]{0,40}(?:(?:nohup|setsid)\s+)*(?:bash|sh|zsh)\s+-c\s+("(?:[^"\\$`]|\\["\\$])*"|'[^']*')((?:\s+(?:\d*>\s*\/dev\/null|\d*>&\d+))*)(\s*&)?/g;
+  const wrapper = /(^|[;&|(\n])[ \t]{0,40}(?:(?:nohup|setsid)\s+){0,2}(?:bash|sh|zsh)\s+-c\s+("(?:[^"\\$`]|\\["\\$])*"|'[^']*')((?:\s+(?:\d*>\s*\/dev\/null|\d*>&\d+))*)(\s*&)?/g;
   // A shell outside the wrapper (`sh < $f`, `| bash`) may run what the line builds: the line is read as written.
   if (TEXT_RUNNER.test(raw.replace(wrapper, ":").replace(/["'\\]/g, ""))) return raw;
   return raw.replace(wrapper, (_all: string, lead: string, str: string, _discard: string, bg: string | undefined) => {
