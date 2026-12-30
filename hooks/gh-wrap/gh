@@ -2,7 +2,7 @@
 # gh-wrap (#5425, A of #5405): a `gh` placed first on PATH that reads a close at run time, after the shell has expanded the
 # line, so a text guard's grammar never has to. Any argv with no close verb runs the real gh untouched, decided by one
 # `case` before any bun start; a close verb execs `bun lib/close-wrap.ts`, which asks the ship gate and fails closed.
-# Close verbs: `issue close`, `api` with state=closed, `--input` (the body may close), a GraphQL closeIssue, `state=@file`.
+# Close verbs: `issue close`, `api` with state=closed, `--input` (the body may close), a GraphQL closeIssue, a field read from a file (`=@file`).
 #
 # Honest limit: it sees only a `gh` found through PATH. `/usr/bin/gh` by full path, `curl` to the REST API, a gh alias
 # (`gh done 5`) and the web UI skip it. It is a second reading of the same question, not an authorization boundary.
@@ -28,7 +28,7 @@ if [ -z "$real" ]; then
 fi
 export RUNGATE_GH_REAL="$real" RUNGATE_GH_WRAP_DEPTH=$((depth + 1))
 case "$*" in
-  *[Cc][Ll][Oo][Ss][Ee]*|*--input*|*state=@*) ;;
+  *[Cc][Ll][Oo][Ss][Ee]*|*--input*|*=@*) ;;
   *) exec "$real" "$@" ;;
 esac
 here="${BASH_SOURCE[0]}"

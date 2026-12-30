@@ -265,6 +265,22 @@ describe("the other close verbs", () => {
     expectRefused(r, "I_kw5");
   });
 
+  test("a GraphQL close read from a file (-F query=@file) or spelled updateIssue(state: CLOSED) is refused too", () => {
+    const sb = makeSandbox();
+    plantShipPass(sb);
+    expectRefused(run(sb, `printf '%s' 'mutation { ${CLOSE}Issue(input: {issueId: "I_f1"}) { clientMutationId } }' > m.gql; gh api graphql -F query=@m.gql`), "I_f1");
+    expectRefused(run(sb, `gh api graphql -f query='mutation { updateIssue(input: {id: "I_u1", state: ${CLOSE.toUpperCase()}D}) { clientMutationId } }'`), "gh-wrap: refused");
+  });
+
+  test("a flag between `issue` and the subcommand does not hide the close (cobra accepts it there)", () => {
+    expectRefused(run(makeSandbox(), `gh issue -R o/r ${CLOSE} 5`));
+    expectRefused(run(makeSandbox(), `gh issue --repo=o/r ${CLOSE} 5`));
+    expectRefused(run(makeSandbox(), `gh --some-flag issue ${FIVE}`), "gh-wrap: refused");
+    const ok = makeSandbox();
+    plantShipPass(ok);
+    expect(run(ok, `gh issue -R o/r ${CLOSE} 5`).calls).toEqual([`CALL issue -R o/r ${CLOSE} 5`]);
+  });
+
   test("a GraphQL query that closes nothing runs", () => {
     expect(run(makeSandbox(), `gh api graphql -f query='query { viewer { login } }'`).calls).toHaveLength(1);
   });
@@ -310,7 +326,7 @@ describe("the rows can fail: mutants of the wrapper turn the Q3 line red", () =>
   });
 
   test("exec'ing the real gh on a close verb with the gate absent: the real gh runs", () => {
-    const root = mutantRoot({ wrapper: ["*[Cc][Ll][Oo][Ss][Ee]*|*--input*|*state=@*) ;;", "*NO-VERB-MATCHES-THIS*) ;;"] });
+    const root = mutantRoot({ wrapper: ["*[Cc][Ll][Oo][Ss][Ee]*|*--input*|*=@*) ;;", "*NO-VERB-MATCHES-THIS*) ;;"] });
     const r = run(makeSandbox({}, { wrapDir: join(root, "hooks", "gh-wrap") }), Q3);
     expect(r.calls, "the mutant should have let the close reach the recorder").toEqual(["CALL issue close 5 --repo o/r"]);
     expect(refused(r)).toBe(false);

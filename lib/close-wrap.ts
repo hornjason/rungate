@@ -14,6 +14,8 @@
  *
  * Honest limit: it sees only a `gh` found through PATH. `/usr/bin/gh` by its full path, `curl` to the REST API, a `gh`
  * alias (`gh done 5` runs `issue close` inside gh) and the web UI never reach it.
+ * It reads HARNESS_ROOT, RUNGATE_WORK_DIR and the cwd from the environment of the command it judges, so a caller that sets them
+ * names its own gate state: a speed bump against a mistake, never a boundary against a caller who means it (#144).
  */
 import { createHmac } from "crypto";
 import { existsSync, readFileSync, writeFileSync } from "fs";
@@ -121,7 +123,7 @@ function fieldsOf(argv: string[]): { key: string; value: string; unreadable?: st
 
 const CLOSED = /^\s*closed\s*$/i;
 const BODY_CLOSES = /"state"\s*:\s*"closed"/i;
-const GRAPHQL_CLOSE = /\bclose(Issue|Discussion)\b/i;
+const GRAPHQL_CLOSE = /\bclose(Issue|Discussion)\b|\bstate\s*:\s*CLOSED\b/i; // closeIssue, or updateIssue(input: {state: CLOSED})
 
 /** What a `gh api ...` argv closes. `stdinText` is what `--input -` carries; read once by the caller. */
 function apiTarget(argv: string[], stdinText: string | undefined): Target {
@@ -159,7 +161,15 @@ function apiTarget(argv: string[], stdinText: string | undefined): Target {
 /** What this argv closes, read after the shell has expanded it. */
 export function closeTarget(argv: string[], env: NodeJS.ProcessEnv, stdinText?: string): Target {
   if (argv[0] === "api") return apiTarget(argv, stdinText);
-  if (argv[0] === "issue" && argv[1] === "close") return parseCloseTarget(quoteArgv(argv), env) as Target;
+  if (argv[0] === "issue") {
+    // cobra takes a flag between `issue` and its subcommand (`gh issue -R o/r close 5`): find the subcommand past them.
+    let sub = 1;
+    while (sub < argv.length && argv[sub].startsWith("-")) sub += /^(-R|--repo)$/.test(argv[sub]) ? 2 : 1;
+    if (argv[sub] !== "close") return { kind: "none" };
+    return parseCloseTarget(quoteArgv(["issue", "close", ...argv.slice(1, sub), ...argv.slice(sub + 1)]), env) as Target;
+  }
+  // A flag ahead of the command (`gh --foo issue close 5`) hides the subcommand from this reader: refuse a close word there.
+  if (argv[0]?.startsWith("-") && argv.includes("close")) return { kind: "ambiguous", reason: "a flag stands ahead of the command, so the wrapper cannot tell which command is being run" };
   return { kind: "none" };
 }
 
