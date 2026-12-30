@@ -744,6 +744,7 @@ describe("#2922: an empty --spec still prints the line instead of writing anywhe
 // title can claim.
 describe("#5381: create-sc writes the evidence lines and never hands out a one-digit id", () => {
   const sc = (n: number) => `SC-${n}`;
+  const tmp = (p: string) => { const d = mkdtempSync(join(tmpdir(), p)); scratch.push(d); return d; };
   const BIN = join(ROOT, "bin", "rungate.ts");
   const scratch: string[] = [];
   afterEach(() => {
@@ -777,7 +778,7 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
     const text = spec(root);
     const m = text.match(/^- \[ \] (SC-(\d+)): a login with a wrong password.*$/m);
     expect(m, text).not.toBeNull();
-    expect(Number(m![2])).toBeGreaterThanOrEqual(10);
+    expect(Number(m![2])).toBe(10);
     expect(text).toContain(`${m![0]}\n${evidence}\n`);
     expect(evidence).toBe("      needs: test\n      proved-by:");
     const audit = run(root, "audit-spec-evidence", []);
@@ -831,18 +832,23 @@ describe("#5381: create-sc writes the evidence lines and never hands out a one-d
   });
 
   test("a tree whose highest id is 2900 allocates 2901, and a tree reading no id allocates 10", () => {
-    const high = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-hi-")), `- [ ] ${sc(2900)}: x\n`, buildScRegistry([]), {});
+    const high = allocateScNumber(tmp("rg-5381-hi-"), `- [ ] ${sc(2900)}: x\n`, buildScRegistry([]), {});
     expect(high.number).toBe(2901);
-    const none = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-no-")), "# nothing\n", buildScRegistry([]), {});
+    const none = allocateScNumber(tmp("rg-5381-no-"), "# nothing\n", buildScRegistry([]), {});
     expect(none.number).toBe(10);
-    const nine = allocateScNumber(mkdtempSync(join(tmpdir(), "rg-5381-nine-")), `- [ ] ${sc(4)}: x\n`, buildScRegistry([]), {});
+    const nine = allocateScNumber(tmp("rg-5381-nine-"), `- [ ] ${sc(4)}: x\n`, buildScRegistry([]), {});
     expect(nine.number).toBe(10);
   });
 
   test("placeScLine places a block, each placed line taking the ending of the line it follows", () => {
     const crlf = "# S\r\n\r\n## Success Criteria\r\n\r\n- [ ] " + sc(20) + ": a\r\n      needs: test\r\n      proved-by:\r\n\r\n## Next\r\n";
     const out = placeScLine(crlf, `- [ ] ${sc(21)}: b`, criterionEvidenceLines());
-    expect(out).toContain(`- [ ] ${sc(21)}: b\r\n      needs: test\r\n      proved-by:\r\n`);
+    expect(out).toBe(
+      "# S\r\n\r\n## Success Criteria\r\n\r\n" + sc(20).replace(/^/, "- [ ] ") + ": a\r\n      needs: test\r\n      proved-by:\r\n" +
+        `- [ ] ${sc(21)}: b\r\n      needs: test\r\n      proved-by:\r\n\r\n## Next\r\n`,
+    );
+    const noBreak = placeScLine(crlf.replace(/\r\n\r\n## Next\r\n$/, ""), `- [ ] ${sc(21)}: b`, criterionEvidenceLines());
+    expect(noBreak.replace(/\r\n/g, "")).not.toContain("\n");
     expect(out.replace(/\r\n/g, "")).not.toContain("\n");
   });
 });

@@ -318,7 +318,7 @@ function idsInSpecContent(specContent: string): string[] {
     .filter(id => !isFixtureScId(id) || declared.has(id));
 }
 
-/** The first SC number `isIssueShaped` (lib/sc-ids.ts) reads false: `create-sc` never allocates below it (#5381). */
+/** The first SC number `isIssueShaped` (lib/sc-ids.ts) reads false: `create-sc` allocates no lower unless its owner holds a reserved block, which allocates from its own bottom (#5381). */
 export const FIRST_SPEC_SC_NUMBER = 10;
 
 export function nextSCNumber(
@@ -570,7 +570,7 @@ export function allocateScNumber(
   const namespace = readScNamespace(root);
   const source = scIdsSpelledInSourceReading(root);
   const spelled = [...source.ids.keys()];
-  // #5381: never a one-digit id. `SC-<one digit>` is issue-shaped (SC-790), so a
+  // #5381: no one-digit id out of the no-block path. `SC-<one digit>` is issue-shaped (SC-790), so a
   // test titled with it is credited to nothing; the floor is the first id
   // `isIssueShaped` reads false. Here, not in `nextSCNumber`, whose reading of a
   // tree is pinned as it is.
@@ -777,8 +777,12 @@ export function placeScLine(spec: string, scLine: string, followingLines: readon
   }
   let at = last.end;
   while (at < lines.length && regions.openAfter[at - 1]) at++;
-  const lineEol = raw[at - 1]?.endsWith("\r") ? "\r" : "";
-  raw.splice(at, 0, ...block.map(l => l + lineEol));
+  // A CRLF spec whose last line has no break: that line gains its own ending,
+  // so the placed block does not leave the file with mixed endings.
+  const crlfTail = at === raw.length && !raw[at - 1]?.endsWith("\r") && raw[at - 2]?.endsWith("\r") === true;
+  const lineEol = raw[at - 1]?.endsWith("\r") || crlfTail ? "\r" : "";
+  if (crlfTail) raw[at - 1] += "\r";
+  raw.splice(at, 0, ...block.map((l, i) => (crlfTail && i === block.length - 1 ? l : l + lineEol)));
   return raw.join("\n");
 }
 
