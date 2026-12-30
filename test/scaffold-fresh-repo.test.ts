@@ -903,6 +903,42 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(git(root, "status", "--porcelain").stdout.trim()).toBe("");
   }, 120_000);
 
+  // #5414, SC-97 (Ops CHANGES 7de37220): a manifest with no "type": "module" fails PKG-2 and the pre-push hook still refuses the first push, so the scaffolded suite is run and PKG-1 and PKG-2 must pass, not be skipped.
+  function runScaffoldedSuite(root: string) {
+    commit(root);
+    mkdirSync(join(root, "node_modules"), { recursive: true });
+    symlinkSync(ROOT, join(root, "node_modules", "rungate"));
+    const junit = join(root, ".suite-junit.xml");
+    const suite = spawnSync("bun", ["test", "test/scaffold-conformity.test.ts", "--reporter=junit", `--reporter-outfile=${junit}`], { cwd: root, encoding: "utf-8", timeout: 90_000, env });
+    expect(existsSync(junit), `${suite.stdout}\n${suite.stderr}`).toBe(true);
+    const xml = readFileSync(junit, "utf-8");
+    for (const check of ["PKG-1", "PKG-2: required fields present"]) {
+      expect(xml).toContain(check);
+      expect(xml).not.toMatch(new RegExp(`name="\\S[^"]*${check}[^"]*"[^>]*>\\s*<skipped`));
+    }
+    expect(xml.match(/<failure/g) ?? []).toEqual([]);
+    expect(suite.status, `${suite.stdout}\n${suite.stderr}`).toBe(0);
+    assertContained();
+    rmSync(junit, { force: true });
+  }
+
+  test("a Dockerfile-only repository: the manifest has type module and the scaffolded suite passes PKG-1 and PKG-2 (#5414, SC-97)", () => {
+    const root = bare();
+    writeFileSync(join(root, "Dockerfile"), "FROM scratch\n");
+    commit(root);
+    const out1 = scaffold(root, "--fix");
+    expect(out1).toContain("Detected project type: infra");
+    expect(read(root).type).toBe("module");
+    runScaffoldedSuite(root);
+  }, 240_000);
+
+  test("--type=content on an empty tree: the manifest has type module and the scaffolded suite passes PKG-1 and PKG-2 (#5414, SC-97)", () => {
+    const root = bare();
+    scaffold(root, "--fix", "--type=content");
+    expect(read(root).type).toBe("module");
+    runScaffoldedSuite(root);
+  }, 240_000);
+
   // #5354: GitHub's new-repository form can add exactly a README, a LICENSE and a .gitignore. A tree holding
   // only those (plus .git) is as empty as one holding nothing, so it gets the manifest the empty tree gets.
   test("a GitHub-seeded repository (README.md, LICENSE, .gitignore) reads code, gets the manifest, passes its suite and is a fixed point (#5354)", () => {

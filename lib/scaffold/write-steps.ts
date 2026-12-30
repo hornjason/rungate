@@ -204,8 +204,8 @@ export function runScaffoldWriteSteps(
   // Before Phase 0.5 too: AGENTS.md names ESM from the manifest's `type`, so a field written after it makes the second run differ from the first (SC-364).
   // #5105 workflow: always. #5188 code: only when git lists no .js file (an OWED line otherwise).
   // A manifest this run wrote has no type yet, so a workflow tree gets the same `.js` guard (#5271 review).
-  if (projectType === "workflow") ensureModuleType(projectPath, actions, { guardJs: true });
-  else if (projectType === "code") ensureModuleType(projectPath, actions, { guardJs: true });
+  // #5414: infra and content trees get a manifest now too, and PKG-2 fails on one with no type field, so every type that gets one reads the same guard.
+  ensureModuleType(projectPath, actions, { guardJs: true });
 
   // Phase 0.5: Generate AGENTS.md
   const generatedAgentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile, today);
