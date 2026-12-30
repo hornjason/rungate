@@ -79,7 +79,9 @@ const SPECS = join(REPO, "specs");
 // PARALLEL-AGENT-COORDINATION-SPEC. That test read workflows/ship.js and is
 // deleted (ADR-051), so the criterion moves from the claimed half to this one
 // (260 -> 259 below). A rise by deletion of a claim, not a new untested criterion.
-const UNCLAIMED_RATCHET = 150;
+// 150 -> 149 on 2026-12-30 (#5414), written without the id: the pre-flight criterion of bootstrap-data-flow (git, package.json, .gitignore) is now claimed by
+// test/scaffold-fresh-repo.test.ts, so it leaves the unclaimed half for the claimed one (277 -> 278 below). The per-spec census moved 117 -> 116.
+const UNCLAIMED_RATCHET = 149;
 
 /**
  * Checked, unmatchable, and a test file DOES declare it.
@@ -810,7 +812,8 @@ const UNCLAIMED_RATCHET = 150;
 // which no registered pattern expresses; test/mined-rules-scoped.test.ts names it.
 // 276 -> 277 (#5303): SC-1938 ticked by `sync-sc-status --only SC-1938` — a scaffold run with stdin closed whose written rule set is read off disk,
 // which no registered pattern expresses; test/scaffold-zero-interaction-rules.test.ts names it.
-const CLAIMED_UNBINDABLE = 277;
+// 277 -> 278 (#5414), written without the id: the pre-flight criterion of bootstrap-data-flow is claimed by test/scaffold-fresh-repo.test.ts (the other side of 150 -> 149 above). Not ticked by this change.
+const CLAIMED_UNBINDABLE = 278;
 
 function split() {
   return splitUnmatchedChecked({ projectRoot: REPO, claimed: claimedScKeys(SPECS), scopedKey });
