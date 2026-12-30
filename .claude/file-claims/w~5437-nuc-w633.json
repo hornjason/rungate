@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5437-nuc-w633",
+      "paths": [
+        "lib/scaffold/ai-review-findings.ts",
+        "lib/ai-review-suppression.ts",
+        "scripts/ai-review-findings.ts",
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md",
+        "test/ai-review-suppression.test.ts",
+        "test/ai-review-jury-gate.test.ts",
+        "test/ai-review-finding-scope.test.ts"
+      ],
+      "issue": 5437
+    }
+  ]
+}

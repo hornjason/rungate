@@ -89,8 +89,11 @@ import type {
   PopulationOwedReading,
   PopulationThread,
 } from "./scaffold/ai-review-findings";
+import { MANAGED_BANNER_PREFIX, WORKFLOW_OVERRIDE_COMMENT } from "./scaffold/managed-workflow";
+import type { ManagedDemotionGate } from "./scaffold/ai-review-findings";
 import {
   AI_REVIEW_THREAD_SEVERITY_MARKER,
+  findingCitedLine,
   findingsUnanswered,
   populationOwed,
   threadKeyFrom,
@@ -603,6 +606,8 @@ export function productionSuppression(
   recurrence: AiReviewRecurrenceGate | null;
   /** #3891 (CRC-N4): a blocking finding held by an open split issue, from the same list; `null` when none is plumbed. */
   splitDemotion: SplitDemotionGate | null;
+  /** ADR-055 (CRC-N11): a managed file's line the diff did not touch, from the base ref and the diff; `null` when no checkout is named. */
+  managedDemotion: ManagedDemotionGate | null;
   /** CRC-N8: does this anchor name ONE line of its file; the same counter and rule the suppression gate uses. */
   anchorUnique: (finding: ReviewFinding, anchorKey: string) => boolean;
 } {
@@ -662,6 +667,7 @@ export function productionSuppression(
     findingsUnanswered: unanswered,
     recurrence,
     splitDemotion,
+    managedDemotion: root === null ? null : managedDemotionFromCheckout(root, baseReader as ReturnType<typeof baseRefLineReader>),
     anchorUnique: (finding, anchorKey) => anchorIsUnique(reader.occurrencesOf, finding, anchorKey),
   };
 }
@@ -917,4 +923,242 @@ export function readOrNull(path: string | undefined): string | null {
   } catch {
     return null;
   }
+}
+
+// ── ADR-055 (CRC-N11): a managed file's line the diff did not touch is rungate's ──
+
+/**
+ * The jobs rungate emits on EVERY scaffold, by file (ADR-055 decision 1, bounded
+ * exception (i)). A static list, written from the generator and checked by
+ * `test/ai-review-suppression.test.ts` (CRC-N11) against the workflows this repository
+ * itself carries (not against scaffold output): `HARNESS_OWNED_JOBS` in
+ * `lib/scaffold/managed-workflow.ts` is not this list, because it names jobs the
+ * harness owns whether or not it emitted one this run (`test-shard`,
+ * `test-no-network`), and a conditionally emitted job may be a consumer's.
+ * A branch cannot add to this list, and a job it is not on is never demoted.
+ */
+export const MANAGED_ALWAYS_EMITTED_JOBS: ReadonlyMap<string, readonly string[]> = new Map([
+  [".github/workflows/ci.yml", ["test"]],
+  [".github/workflows/gates.yml", ["gates"]],
+  [".github/workflows/ai-review.yml", ["ai-review"]],
+  [".github/workflows/ai-review-unmeasured.yml", ["record-unmeasured"]],
+  [".github/workflows/ai-review-answered.yml", ["set-status"]],
+  [".github/workflows/adr-accepted.yml", ["place-the-plan"]],
+  [".github/workflows/closing-references.yml", ["closing-references"]],
+]);
+
+/** The repository `name` at which this reading is off: rungate's own checkout is the generator. */
+export const MANAGED_GENERATOR_REPOSITORY = "rungate";
+
+/** One hunk of `git diff -U0`: `oldCount`/`newCount` of 0 is a pure insertion/deletion after line `*Start`. */
+export interface DiffHunk {
+  oldStart: number;
+  oldCount: number;
+  newStart: number;
+  newCount: number;
+  /** The hunk adds a line at column 0 that is not a comment: a top-level key, whatever block it sits beside. */
+  addsTopLevel?: boolean;
+}
+
+/**
+ * The hunks of ONE file's `git diff -U0` text. `opaque` is true when the text
+ * carries something a line range cannot describe (a binary change, a mode change,
+ * a rename, an added or deleted file): the caller reads that as UNMEASURED.
+ */
+export function parseDiffHunks(diff: string): { hunks: DiffHunk[]; opaque: boolean } {
+  const hunks: DiffHunk[] = [];
+  let opaque = false;
+  for (const line of diff.split("\n")) {
+    const added = /^\+(?![+]{2} )(\S)/.exec(line);
+    if (added && added[1] !== "#" && hunks.length > 0) hunks[hunks.length - 1].addsTopLevel = true;
+    const m = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/.exec(line);
+    if (m) {
+      hunks.push({
+        oldStart: Number(m[1]),
+        oldCount: m[2] === undefined ? 1 : Number(m[2]),
+        newStart: Number(m[3]),
+        newCount: m[4] === undefined ? 1 : Number(m[4]),
+      });
+    } else if (/^(Binary files |GIT binary patch|old mode |new mode |rename |copy |deleted file mode |new file mode |similarity index )/.test(line)) {
+      opaque = true;
+    }
+  }
+  return { hunks, opaque };
+}
+
+/** What a hunk touches at the HEAD, as an inclusive range: a hunk with no new lines (a pure deletion) touches the two lines it sits between, so a cited line beside one blocks; a hunk that adds lines touches only those. */
+function touchedRange(start: number, count: number): [number, number] {
+  return count > 0 ? [start, start + count - 1] : [start, start + 1];
+}
+
+/** What a hunk touches at the BASE. A pure insertion after line `a` belongs to the block holding line `a` and touches that line only, so a line added beside a job does not turn that job off. */
+function touchedRangeAtBase(start: number, count: number): [number, number] {
+  return count > 0 ? [start, start + count - 1] : [start, start];
+}
+
+const overlaps = (a: [number, number], b: [number, number]): boolean => a[0] <= b[1] && b[0] <= a[1];
+
+interface WorkflowShape {
+  /** 1-based inclusive line ranges, in the base file. */
+  preamble: [number, number] | null;
+  otherKeys: [number, number][];
+  jobs: { name: string; range: [number, number] }[];
+}
+
+/** The top-level shape of a workflow by its indentation: the preamble, each top-level key's block, and each job's block under `jobs:`. */
+function workflowShape(lines: readonly string[]): WorkflowShape {
+  const keyAt: { key: string; line: number }[] = [];
+  lines.forEach((text, i) => {
+    const m = /^["']?([A-Za-z_][\w-]*)["']?\s*:/.exec(text);
+    if (m) keyAt.push({ key: m[1], line: i + 1 });
+  });
+  const shape: WorkflowShape = { preamble: null, otherKeys: [], jobs: [] };
+  if (keyAt.length === 0) return shape;
+  if (keyAt[0].line > 1) shape.preamble = [1, keyAt[0].line - 1];
+  keyAt.forEach((k, i) => {
+    const end = i + 1 < keyAt.length ? keyAt[i + 1].line - 1 : lines.length;
+    if (k.key !== "jobs") {
+      shape.otherKeys.push([k.line, end]);
+      return;
+    }
+    const jobKeys: { name: string; line: number }[] = [];
+    for (let n = k.line + 1; n <= end; n++) {
+      // Any two-space key ends the job before it (a quoted id, an anchor, a flow mapping): an
+      // unrecognised consumer job must never fall into the range of the job above it.
+      const line = lines[n - 1];
+      if (!/^  [^\s#]/.test(line)) continue;
+      const m = /^  ["']?([A-Za-z0-9_.-]+)["']?\s*:/.exec(line);
+      jobKeys.push({ name: m ? m[1] : "", line: n });
+    }
+    jobKeys.forEach((j, ji) => {
+      shape.jobs.push({ name: j.name, range: [j.line, ji + 1 < jobKeys.length ? jobKeys[ji + 1].line - 1 : end] });
+    });
+    // The `jobs:` line itself, and any line between it and the first job, is not a job's.
+    shape.otherKeys.push([k.line, jobKeys.length > 0 ? jobKeys[0].line - 1 : end]);
+  });
+  return shape;
+}
+
+/** What `managedFileDemotion` reads. Every input is the BASE ref or the diff; none is a head config, pin or generated text. */
+export interface ManagedDemotionInputs {
+  /** The cited file's lines at the base ref; `null` when it cannot be read there (absent, over the cap, no base named). */
+  baseLinesOf: (file: string) => readonly string[] | null;
+  /** The same file at the head commit. */
+  headLinesOf: (file: string) => readonly string[] | null;
+  /** `git diff -U0 --no-renames --no-ext-diff <merge-base> <head> -- <file>`: `""` when unchanged, `null` when it could not be run. */
+  diffOf: (file: string) => string | null;
+  /** The `name` field of `package.json` at the base ref; `null` when unreadable. */
+  repositoryNameAtBase: () => string | null;
+}
+
+/**
+ * ADR-055 (CRC-N11): the one decider for "this finding is on rungate's generated
+ * output, not the branch's". It demotes only when ALL of these hold, each read from
+ * the base ref and the diff: the file's managed banner is present at the base; the
+ * cited line sits in no hunk and maps to the same text at the base; the line is
+ * inside a job `MANAGED_ALWAYS_EMITTED_JOBS` names for that file and no
+ * `ci.workflowOverrides` marker is in it; no hunk lies in the banner preamble, in a
+ * top-level key outside `jobs:` or in that job; and the repository is not rungate's
+ * own. A file or line it cannot compare is `unmeasured` and keeps blocking.
+ */
+export function managedFileDemotion(inputs: ManagedDemotionInputs): ManagedDemotionGate {
+  const no = (reason: string) => ({ demote: false, reason });
+  const unmeasured = (reason: string) => ({ demote: false, unmeasured: true, reason });
+  return (finding: unknown) => {
+    const f = (typeof finding === "object" && finding !== null ? finding : {}) as Record<string, unknown>;
+    const file = normaliseRepoPath(f.file);
+    const line = findingCitedLine(f);
+    if (file === null || line === null) return unmeasured("the finding names no file and line this reader can compare");
+    const base = inputs.baseLinesOf(file);
+    if (base === null) return unmeasured(`${file} cannot be read at the base ref (absent there, too large, or no base was named), so its banner was not read`);
+    if (!base.some(l => l.startsWith(MANAGED_BANNER_PREFIX))) return no(`${file} carries no managed banner at the base ref`);
+    const head = inputs.headLinesOf(file);
+    if (head === null) return unmeasured(`${file} cannot be read at the head commit`);
+    if (base.some(l => l.endsWith("\r")) || head.some(l => l.endsWith("\r"))) {
+      return unmeasured(`${file} has CRLF line endings, so its lines cannot be mapped`);
+    }
+    const repo = inputs.repositoryNameAtBase();
+    if (repo === null) return unmeasured("the repository's name could not be read from package.json at the base ref");
+    if (repo === MANAGED_GENERATOR_REPOSITORY) return no(`this is ${MANAGED_GENERATOR_REPOSITORY}'s own repository, where the checkout is the generator`);
+    const diff = inputs.diffOf(file);
+    if (diff === null) return unmeasured(`the diff of ${file} between the merge base and the head could not be read`);
+    const { hunks, opaque } = parseDiffHunks(diff);
+    if (opaque) return unmeasured(`${file} has a binary, mode, rename or whole-file change, which line ranges cannot describe`);
+
+    // The cited line is a head line. A hunk that touches it (or the gap beside an insertion
+    // or deletion) makes it the branch's edit, and it blocks as it does today.
+    if (hunks.some(h => overlaps([line, line], touchedRange(h.newStart, h.newCount)))) {
+      return no(`line ${line} of ${file} is in a hunk of this pull request's diff`);
+    }
+    const offset = hunks.filter(h => touchedRange(h.newStart, h.newCount)[1] < line).reduce((n, h) => n + h.oldCount - h.newCount, 0);
+    const baseLine = line + offset;
+    const headText = head[line - 1];
+    const baseText = base[baseLine - 1];
+    if (headText === undefined || baseText === undefined || normaliseLineText(headText) !== normaliseLineText(baseText)) {
+      return unmeasured(`line ${line} of ${file} does not map to the same text at the base ref (base line ${baseLine})`);
+    }
+
+    const shape = workflowShape(base);
+    const job = shape.jobs.find(j => baseLine >= j.range[0] && baseLine <= j.range[1]);
+    if (job === undefined) return no(`line ${line} of ${file} is not inside a job, so it may be the consumer's`);
+    if (!(MANAGED_ALWAYS_EMITTED_JOBS.get(file) ?? []).includes(job.name)) {
+      return no(`job ${job.name} of ${file} is not one rungate always emits, so it may be the consumer's`);
+    }
+    if (base.slice(job.range[0] - 1, job.range[1]).some(l => l.includes(WORKFLOW_OVERRIDE_COMMENT))) {
+      return no(`job ${job.name} of ${file} carries a ci.workflowOverrides marker, so it is the consumer's`);
+    }
+    // The next job's header line is guarded too: deleting or editing it would merge that job's steps into this one.
+    const nextHeader: [number, number][] = job.range[1] < base.length ? [[job.range[1] + 1, job.range[1] + 1]] : [];
+    const guarded: [number, number][] = [...(shape.preamble === null ? [] : [shape.preamble]), ...shape.otherKeys, job.range, ...nextHeader];
+    const hit = hunks.find(h => h.addsTopLevel === true || guarded.some(g => overlaps(g, touchedRangeAtBase(h.oldStart, h.oldCount))));
+    if (hit !== undefined) {
+      return no(`a hunk of this pull request (old line ${hit.oldStart}) lies in the banner preamble, a top-level key outside jobs:, or job ${job.name} of ${file}`);
+    }
+    return {
+      demote: true,
+      reason:
+        `line ${line} of ${file} (base line ${baseLine}) is in job ${job.name}, which rungate always emits, and no hunk of ` +
+        `the diff touches it, the banner preamble, a top-level key outside jobs:, or that job; the file carries the managed ` +
+        `banner at the base ref, so a consumer cannot edit it`,
+    };
+  };
+}
+
+/**
+ * `managedFileDemotion` over a checkout: the base and head from `baseRefLineReader`, the
+ * diff from git against the merge base, the repository's name from `package.json` at the
+ * base. A merge-group run names no base, so every read is `null` and nothing is demoted.
+ */
+export function managedDemotionFromCheckout(
+  root: string,
+  reader: ReturnType<typeof baseRefLineReader>,
+): ManagedDemotionGate {
+  const git = (...args: string[]): string | null => {
+    const r = spawnSync("git", ["-C", root, ...args], { encoding: "utf-8", maxBuffer: CITED_FILE_MAX_BYTES * 4 });
+    return r.status === 0 && typeof r.stdout === "string" ? r.stdout : null;
+  };
+  return managedFileDemotion({
+    baseLinesOf: reader.linesOf,
+    headLinesOf: reader.headLinesOf,
+    diffOf: (file: string): string | null => {
+      const { base: mb, head } = reader.revisions;
+      // The path reached `reader.linesOf` first and was validated there; a path that
+      // could spell an option never gets here with a readable base text.
+      // A two-dot diff of the very commit the base text was read at: its old-side numbers describe that text
+      // whatever the commit is, and no merge base is needed (the ai-review checkout is depth 1, so none exists).
+      // A base tip that moved only widens the hunks, which guards more lines.
+      if (mb === null || head === null || file.startsWith("-") || file.includes("\0")) return null;
+      return git("diff", "-U0", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", mb, head, "--", file);
+    },
+    repositoryNameAtBase: () => {
+      const lines = reader.linesOf("package.json");
+      if (lines === null) return null;
+      try {
+        const name = (JSON.parse(lines.join("\n")) as { name?: unknown }).name;
+        return typeof name === "string" && name !== "" ? name : null;
+      } catch {
+        return null;
+      }
+    },
+  });
 }

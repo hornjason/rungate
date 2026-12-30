@@ -168,7 +168,7 @@ const REPLY_MUTATION =
 // reader behind `productionSuppression` is blind then, and this says so.
 const checkoutRoot = suppressionCheckoutRoot();
 if (checkoutRoot === null) console.log(`::warning title=AI review checkout::${COMMAND}: ${AI_REVIEW_CHECKOUT_ROOT_UNMEASURED}`);
-const { gate: suppress, lineTextFor, linesOf, anchorUnique } = productionSuppression(
+const { gate: suppress, lineTextFor, linesOf, anchorUnique, managedDemotion } = productionSuppression(
   process.env[AI_REVIEW_THREADS_PATH_VAR],
   checkoutRoot,
 );
@@ -188,6 +188,9 @@ const reading = readAiReviewFindingsFile(
   // same ballot directory, so a finding the group voted down opens no thread.
   // Unset, nothing is demoted and every finding keeps its thread.
   ballotDirectory === undefined || ballotDirectory === "" ? null : verifierDemotionGate(ballotDirectory),
+  // CRC-N11: the same managed-file gate the adjudicator reads, so a finding it demotes opens no thread here.
+  undefined,
+  managedDemotion,
 );
 
 const client = createGitHubClient();

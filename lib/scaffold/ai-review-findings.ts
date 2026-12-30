@@ -1476,6 +1476,28 @@ export interface SplitDemotionDecision {
 export type SplitDemotionGate = (finding: unknown) => SplitDemotionDecision;
 
 /**
+ * Whether ONE blocking finding below `critical` is rungate's own generated
+ * output, not the pull request's (ADR-055, CRC-N11). Plain data, for the reason
+ * `SplitDemotionDecision` is: `lib/ai-review-suppression.ts` builds the gate from
+ * the base ref and the diff, and this file imports nothing from `lib/`.
+ *
+ * `demote` is true only when the finding's file carries the managed banner at the
+ * BASE ref and its cited line sits outside every hunk of the diff, inside a job
+ * rungate always emits, in a file whose banner preamble, non-`jobs:` top-level
+ * keys and that job have no hunk. `unmeasured` is true when the file or line
+ * could not be compared (the finding keeps blocking, and the verdict says so);
+ * it is false for a finding the reading simply does not apply to.
+ */
+export interface ManagedDemotionDecision {
+  demote: boolean;
+  /** One sentence, for the annotation. */
+  reason: string;
+  unmeasured?: boolean;
+}
+
+export type ManagedDemotionGate = (finding: unknown) => ManagedDemotionDecision;
+
+/**
  * #4567: the words the split gate prints when a shared thread carries a split reply and no
  * same-finding verifier was passed, so the reply could not be weighed. The unchanged-diff
  * step reads them in the replay's output (`AI_REVIEW_NO_VERIFIER_NOTE` in
@@ -1623,6 +1645,17 @@ export interface AiReviewFindingsReading {
    * reading built before this existed; `[]` is "checked, none".
    */
   identifierDemotedReported?: unknown[];
+  /**
+   * ADR-055 (CRC-N11): the findings read as rungate's own generated output (a
+   * managed file's line the diff did not touch) and demoted. They stay in
+   * `reported`. Absent when no gate was supplied; `[]` is "checked, none".
+   */
+  managedDemotedReported?: unknown[];
+  /**
+   * ADR-055 (CRC-N11): one sentence per blocking finding whose managed-file reading
+   * could not be taken. Each keeps blocking. Absent when no gate was supplied.
+   */
+  managedUnmeasuredReported?: string[];
   /** The evidence for every finding absent at head and base, demoted or not (`demoted` says which), for the ledger. */
   identifierDemotions?: IdentifierDemotion[];
   /**
@@ -3189,8 +3222,12 @@ export function readAiReviewFindings(
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
   verifierDemotion: VerifierDemotionGate | null = null,
   splitDemotion: SplitDemotionGate | null = null,
+  managedDemotion: ManagedDemotionGate | null = null,
 ): AiReviewFindingsReading {
   const preExisting: unknown[] = [];
+  // ADR-055 (CRC-N11), appended to by `readPayload` for `preExisting`'s reason.
+  const managedDemoted: unknown[] = [];
+  const managedUnmeasured: string[] = [];
   // #1357, appended to by `readPayload` for `preExisting`'s reason.
   const pastEnd: unknown[] = [];
   // CRC-B4 (#3446), appended to by `readPayload` for the same reason.
@@ -3224,6 +3261,9 @@ export function readAiReviewFindings(
     verifierDemotion,
     identifierDemoted,
     splitDemotion,
+    managedDemotion,
+    managedDemoted,
+    managedUnmeasured,
   );
   const composed = {
     // #1883: carried on the reading so every later render counts by search.
@@ -3239,6 +3279,8 @@ export function readAiReviewFindings(
     identifierAbsentReported: identifierAbsent,
     // #3717: only a finding the verifier group voted not real is in here.
     identifierDemotedReported: identifierDemoted,
+    // ADR-055: present only when a gate was supplied, so "not checked" and "none" stay apart.
+    ...(managedDemotion === null ? {} : { managedDemotedReported: managedDemoted, managedUnmeasuredReported: managedUnmeasured }),
     identifierDemotions,
     suppressedReported: suppressed,
     suppressionReasons: suppression.reasons,
@@ -3311,6 +3353,9 @@ function readPayload(
   verifierDemotion: VerifierDemotionGate | null = null,
   identifierDemoted: unknown[] = [],
   splitDemotion: SplitDemotionGate | null = null,
+  managedDemotion: ManagedDemotionGate | null = null,
+  managedDemotedOut: unknown[] = [],
+  managedUnmeasuredOut: string[] = [],
 ): AiReviewFindingsReading {
   if (raw === null) {
     return unmeasured(["FINDINGS_FILE_ABSENT"], ["no findings payload was produced"]);
@@ -3748,6 +3793,39 @@ function readPayload(
           detail.push(`${label} was not split: ${split.reason}`);
         }
       }
+      // ADR-055 (CRC-N11), LAST of the demotions and an OWNERSHIP reading, not a
+      // refutation: the finding's file carries the managed banner at the base ref
+      // and its cited line is a line the branch did not touch, inside a job rungate
+      // always emits, so the line is rungate's generated output and a consumer cannot
+      // edit it. `critical` is never demoted here. The gate reads the base ref and the
+      // diff only (`lib/ai-review-suppression.ts`), never a head config or pin. A
+      // finding it could not compare keeps blocking and is named in the verdict.
+      if (managedDemotion !== null && finding[AI_REVIEW_FINDING_FIELDS.severity] !== "critical") {
+        let managed: ManagedDemotionDecision;
+        try {
+          managed = managedDemotion(item);
+        } catch (err) {
+          // A gate that throws decided nothing: the finding keeps blocking, UNMEASURED.
+          managed = {
+            demote: false,
+            unmeasured: true,
+            reason: `the managed-file gate threw: ${err instanceof Error ? err.message : String(err)}`,
+          };
+        }
+        if (managed.demote) {
+          demoted += 1;
+          managedDemotedOut.push(item);
+          detail.push(
+            `${label} is on a line of a managed file this pull request did not change: ${managed.reason}. ` +
+              `It is rungate's generated output, so it is reported and does not block (CRC-N11, ADR-055)`,
+          );
+          return;
+        }
+        if (managed.unmeasured === true) {
+          managedUnmeasuredOut.push(`${label}: ${managed.reason}`);
+          detail.push(`${label} keeps blocking: managed-file reading UNMEASURED: ${managed.reason}`);
+        }
+      }
       blocking.push(item);
       // Tagged through the same binding every other render uses. By here the
       // tag is `Important` by construction — the severity blocks and the
@@ -3992,6 +4070,7 @@ export function readAiReviewFindingsFile(
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
   verifierDemotion: VerifierDemotionGate | null = null,
   splitDemotion: SplitDemotionGate | null = null,
+  managedDemotion: ManagedDemotionGate | null = null,
 ): AiReviewFindingsReading {
   let raw: string;
   try {
@@ -4018,7 +4097,7 @@ export function readAiReviewFindingsFile(
       lineCounts,
     );
   }
-  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion);
+  return readAiReviewFindings(raw, scope, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion, managedDemotion);
 }
 
 /** The sentence a refusal prints, or `null` when there is nothing to refuse. */
@@ -4201,10 +4280,19 @@ export function aiReviewScopeLine(reading: AiReviewFindingsReading): string {
           `so this comparison ran over a NARROWER set than the pull request touched`;
   const identifierDemoted =
     reading.identifierDemotedReported === undefined ? "not checked" : String(reading.identifierDemotedReported.length);
+  // ADR-055 (CRC-N11): counted here, in the verdict, and UNMEASURED named when a file or line could not be compared.
+  const managed =
+    reading.managedDemotedReported === undefined
+      ? "not checked"
+      : `${reading.managedDemotedReported.length} demoted` +
+        ((reading.managedUnmeasuredReported ?? []).length > 0
+          ? `, UNMEASURED for ${(reading.managedUnmeasuredReported ?? []).length} (kept blocking)`
+          : "");
   return (
     `${AI_REVIEW_SCOPE_LINE} ${reading.scope.status} — findings reported: ${produced}, ` +
     `allowed to block: ${blocking}, unlocatable: ${unlocatable}, past end of file: ${pastEnd}, ` +
     `cited identifiers absent at the head: ${identifierAbsent}, of which marked an existence claim, absent at the base too and demoted: ${identifierDemoted}, ` +
+    `managed-file findings on lines the diff did not touch: ${managed}, ` +
     `changed-file entries dropped: ${dropped}. ${reading.scope.detail}`
   );
 }
@@ -4336,6 +4424,7 @@ function readArgv(
   lineCounts: AiReviewLineCountReading = lineCountsNotSupplied(),
   verifierDemotion: VerifierDemotionGate | null = null,
   splitDemotion: SplitDemotionGate | null = null,
+  managedDemotion: ManagedDemotionGate | null = null,
 ): AiReviewFindingsReading {
   const extra = argumentsBeyondTheContract(argv);
   if (extra.length > 0) {
@@ -4370,7 +4459,7 @@ function readArgv(
         null,
         lineCounts,
       )
-    : readAiReviewFindingsFile(path, scope, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion);
+    : readAiReviewFindingsFile(path, scope, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion, managedDemotion);
 }
 
 /**
@@ -4412,8 +4501,11 @@ export function main(
   // and does not block. Bound by the wrapper from the same thread list. `null`
   // demotes nothing.
   splitDemotion: SplitDemotionGate | null = null,
+  // ADR-055 (CRC-N11): a blocking finding below critical on a managed file's line the diff did not touch is reported
+  // and does not block. Built from the base ref and the diff only. `null` demotes nothing.
+  managedDemotion: ManagedDemotionGate | null = null,
 ): number {
-  const read = readArgv(argv, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion);
+  const read = readArgv(argv, suppress, citedLines, lineCounts, verifierDemotion, splitDemotion, managedDemotion);
   // A population owed, or a finding unanswered, is a `::warning` and decides
   // nothing (ADR-045 decision 2, #3584): `ai-review` says whether the reviewer
   // ran and found a blocking finding, and the `ai-review-answered` status holds
