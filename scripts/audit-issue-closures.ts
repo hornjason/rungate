@@ -224,7 +224,7 @@ async function main(): Promise<void> {
   const epoch = arg("epoch") ?? AUDIT_EPOCH;
   if (Number.isNaN(Date.parse(epoch))) refuse(`--epoch ${epoch} is not a date`);
 
-  const findings = closedWithoutRecord(issues!, epoch);
+  const findings = closedWithoutRecord(issues!, epoch, only !== null);
   console.log(report(findings, issues!.length));
 
   // #1952 / SC-2751: the other direction — an issue still OPEN although the

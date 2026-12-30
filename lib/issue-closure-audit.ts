@@ -275,6 +275,7 @@ export function classifyClosure(issue: ClosedIssue): { kind: FindingKind; reason
 export function closedWithoutRecord(
   issues: ClosedIssue[],
   epoch: string = AUDIT_EPOCH,
+  includeReported = false,
 ): ClosureFinding[] {
   const before = Date.parse(epoch);
   const out: ClosureFinding[] = [];
@@ -287,8 +288,9 @@ export function closedWithoutRecord(
     if (issue.closedBy !== null) continue;
     if (issue.stateReason === NOT_PLANNED) continue;
     if (issue.labels.includes(EXEMPT_LABEL)) continue;
-    // Already reported, under either finding label (#1279).
-    if (issue.labels.some(l => l === FINDING_LABEL || l === LINK_LOST_LABEL)) continue;
+    // Already reported, under either finding label (#1279). A one-issue run is a
+    // fresh close event, so a re-close is judged again (#5426 review).
+    if (!includeReported && issue.labels.some(l => l === FINDING_LABEL || l === LINK_LOST_LABEL)) continue;
     // Both kinds are findings. The classification says what the remedy is; it
     // never decides whether to report. A `continue` here for LINK_LOST is the
     // cheapest wrong fix for this issue — the list shrinks by 83% and a

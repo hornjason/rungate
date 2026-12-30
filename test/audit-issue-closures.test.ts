@@ -857,6 +857,15 @@ describe("#5426: --issue N audits one closed issue and acts on it", () => {
     });
   }, 180_000);
 
+  test("a re-close of an already-labelled protected issue is reopened again", async () => {
+    await withFake([{ number: 23, labels: ["p1-ship-next", FINDING_LABEL] }], {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "23"], env);
+      expect(r.code, r.out).toBe(0);
+      expect(writes.some(w => w.startsWith("PATCH /repos/o/n/issues/23") && w.includes('"state":"open"')), writes.join("\n")).toBe(true);
+    });
+    expect(closedWithoutRecord([issue({ labels: [FINDING_LABEL] })], undefined, true).length).toBe(1);
+  }, 180_000);
+
   test("an unprotected close with no record is labelled and stays closed", async () => {
     await withFake(ISSUES, {}, async (env, writes) => {
       const r = await runAsync(SCRIPT, [...ONE, "--issue", "24"], env);
