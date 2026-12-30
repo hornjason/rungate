@@ -4,7 +4,8 @@
       "owner": "w/5382-nuc-w608",
       "paths": [
         "lib/scaffold/steps.ts",
-        "test/scaffold-fresh-repo.test.ts"
+        "test/scaffold-fresh-repo.test.ts",
+        "test/scaffold-extract-constraints.test.ts"
       ],
       "issue": 5382
     }
