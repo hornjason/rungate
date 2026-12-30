@@ -128,7 +128,8 @@ describe("the floor: a line with a close stem and an unreadable form stays refus
   });
 
   test("a line that resets PATH, runs a login shell or looks up another gh keeps the refusal", () => {
-    for (const line of [`V=list; sudo gh issue $V 5`, `V=list; bash -lc "gh issue $V 5"`]) {
+    for (const line of [`V=list; sudo gh issue $V 5`, `V=list; /usr/bin/sudo gh issue $V 5`, `V=list; bash -lc "gh issue $V 5"`,
+      `hash -p /opt/bin/gh-real gh; V=list; gh issue $V 5`, `gh(){ /opt/bin/real "$@"; }; V=list; gh issue $V 5`]) {
       expect(parse(line, BOTH).kind, line).toBe("ambiguous");
     }
   });

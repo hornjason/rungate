@@ -4043,7 +4043,9 @@ function wrapperReadsAtRunTime(text: string, env: NodeJS.ProcessEnv): boolean {
   if (/(?<![$\w{])PATH\b|\bRUNGATE_GH_(?:WRAP|REAL)/.test(flat)) return false;
   if (/\benv\b[^;&|\n]*\s(?:-\w*i\w*|--ignore-environment)(?=[\s;&|]|$)/.test(flat) || /\bcommand\s+-\w*p/.test(flat)) return false;
   // Something that resets PATH or runs another shell's login profile, or looks up another gh: the real gh may run behind the wrapper's back.
-  if (/(^|[\s;&|(`])(?:sudo|su|doas|runuser|ssh|docker|podman|nsenter|chroot)(?=[\s;&|)]|$)/.test(flat)) return false;
+  if (/(^|[\s;&|(`/])(?:sudo|su|doas|runuser|ssh|docker|podman|nsenter|chroot)(?=[\s;&|)]|$)/.test(flat)) return false;
+  // A `hash -p` and a `gh` function can each re-point `gh` without naming a path to it or writing PATH in the text.
+  if (/\bhash\s+-\w*p|\bfunction\s+gh\b|\bgh\s*\(\s*\)/.test(flat)) return false;
   if (/\b(?:bash|sh|zsh|dash|ksh)\b[^;&|\n]*\s(?:-\w*l\w*|--login)(?=[\s;&|]|$)/.test(flat)) return false;
   if (/\bwhich\s+-\w*a|\btype\s+-\w*a|\bwhereis\b|\bcommand\s+-\w*v/.test(flat)) return false;
   return true;
