@@ -42,6 +42,7 @@ import {
   specDeclaresEvidence,
 } from "../lib/spec-evidence";
 import { localCalendarDay } from "../lib/local-calendar-day";
+import { isTemplateSpec } from "../lib/sc-ids";
 
 /** The single refusal. Every non-zero exit in this file routes through it. */
 export const EVIDENCE_AUDIT_EXIT = 1;
@@ -164,6 +165,8 @@ interface SpecReading {
 }
 
 const readings: SpecReading[] = [];
+/** Spec templates the audit read and left out of every count (#5383). */
+const leftOut: { file: string; criteria: number; ticked: number }[] = [];
 
 for (const path of markdownFiles(specsDir)) {
   if (recordFingerprints && specDeclaresEvidence(readFileSync(path, "utf-8"))) {
@@ -174,6 +177,15 @@ for (const path of markdownFiles(specsDir)) {
   const criteria = parseCriteria(content);
   if (criteria.length === 0) continue;
   const ticked = criteria.filter(c => c.ticked);
+  // #5383: the scaffold copies rungate's spec template into a consumer, and its
+  // placeholder criteria are not the consumer's. `isTemplateSpec` is the one
+  // predicate eight other readers share. A file it names that declares
+  // `evidence: required` is a real bound spec by its own word, so the name
+  // cannot carry it past the gate.
+  if (isTemplateSpec(relative(root, path)) && !specDeclaresEvidence(content)) {
+    leftOut.push({ file: relative(root, path), criteria: criteria.length, ticked: ticked.length });
+    continue;
+  }
   readings.push({
     file: relative(root, path),
     bound: specDeclaresEvidence(content),
@@ -204,6 +216,7 @@ if (asJson) {
         tickedWithEvidence: sum(r => r.tickedWithEvidence),
         bound: { specs: bound.length, ticked: bound.reduce((n, r) => n + r.ticked, 0) },
         unbound: { specs: unbound.length, ticked: unbound.reduce((n, r) => n + r.ticked, 0) },
+        leftOut,
         readings,
       },
       null,
@@ -225,6 +238,12 @@ if (asJson) {
       `${unbound.reduce((n, r) => n + r.ticked, 0)} ticked criteria. This is the retrofit ` +
       `backlog, not a failure.`,
   );
+  for (const t of leftOut) {
+    console.log(
+      `  Left out: ${t.file} is the spec template (${t.criteria} criteria, ${t.ticked} ticked) ` +
+        `— its placeholder criteria are not yours, so no count above includes it.`,
+    );
+  }
 
   for (const r of offending) {
     console.error(`\n${r.file}`);

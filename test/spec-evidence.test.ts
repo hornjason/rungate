@@ -35,7 +35,7 @@
 
 // SPEC-REF: SPEC-AUTHORING-SPEC.md § Success Criteria (SC-2560..SC-2569)
 
-import { afterAll, describe, expect, test } from "bun:test";
+import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -43,6 +43,10 @@ import { join } from "path";
 
 import { localCalendarDay } from "../lib/local-calendar-day.ts";
 import { isSuperseded } from "../lib/sc-cover.ts";
+
+// #5383's cases spawn the CLI with a 60_000 ms `timeout`; the budget of the
+// test that spawns it has to exceed that bound (#4901), not bun's 5000 ms default.
+setDefaultTimeout(90_000);
 
 import {
   ANNOTATION_KEYS,
@@ -764,5 +768,85 @@ describe("the parser saw what it thinks it saw", () => {
     const content = `${BOUND}- [ ] SC-2563: x.\n      needs: guesswork\n`;
     const [v] = evidenceViolations(content, TODAY);
     for (const kind of EVIDENCE_KINDS) expect(v.message).toContain(kind);
+  });
+});
+
+// #5383: the scaffold copies rungate's own specs/SPEC-TEMPLATE.md into a
+// consumer, and its three placeholder criteria were read as the consumer's.
+describe("#5383: the spec template is left out of the reading, and the audit says so", () => {
+  const TEMPLATE = join(import.meta.dir, "..", "specs", "SPEC-TEMPLATE.md");
+  const CLI = join(import.meta.dir, "..", "bin", "rungate.ts");
+
+  function audit(files: Record<string, string>, ...flags: string[]) {
+    const consumer = mkdtempSync(join(tmpdir(), "rungate-template-consumer-"));
+    try {
+      mkdirSync(join(consumer, "specs"), { recursive: true });
+      for (const [name, body] of Object.entries(files)) {
+        writeFileSync(join(consumer, "specs", name), body);
+      }
+      const run = spawnSync("bun", [CLI, "audit-spec-evidence", "--project-root", consumer, ...flags], {
+        encoding: "utf-8",
+        timeout: 60_000,
+      });
+      return { out: `${run.stdout}${run.stderr}`, stdout: run.stdout, status: run.status };
+    } finally {
+      rmSync(consumer, { recursive: true, force: true });
+    }
+  }
+
+  const provedText = "the consumer's first criterion holds.";
+  const titleSpec =
+    `${BOUND}- [x] SC-9201: ${provedText}\n      needs: test\n` +
+    '      proved-by: test/first.test.ts "holds"\n' +
+    `      fingerprint: ${criterionFingerprint(provedText)}\n`;
+
+  test("a tree holding only the template reads zero specs, and names the template as left out", () => {
+    const template = readFileSync(TEMPLATE, "utf-8");
+    const run = audit({ "SPEC-TEMPLATE.md": template });
+    expect(run.status).toBe(0);
+    expect(run.out).toContain("0 of 0 criteria are ticked across 0 specs");
+    expect(run.out).toContain("UNBOUND (predate the key, counted not refused): 0 spec(s), 0 ticked criteria");
+    const left = run.out.split("\n").find(l => l.includes("specs/SPEC-TEMPLATE.md") && /left out/i.test(l));
+    expect(left, `no line names the template as left out.\n${run.out}`).toBeDefined();
+    expect(left).toContain("spec template");
+    expect(left).toContain("3 criteria");
+    expect(left).toContain("1 ticked");
+  });
+
+  test("--json reads specs 0, criteria 0 and carries the template under leftOut", () => {
+    const run = audit({ "SPEC-TEMPLATE.md": readFileSync(TEMPLATE, "utf-8") }, "--json");
+    const reading = JSON.parse(run.stdout);
+    expect(reading.specs).toBe(0);
+    expect(reading.criteria).toBe(0);
+    expect(reading.unbound).toEqual({ specs: 0, ticked: 0 });
+    expect(reading.leftOut).toEqual([{ file: "specs/SPEC-TEMPLATE.md", criteria: 3, ticked: 1 }]);
+  });
+
+  test("with the consumer's first bound spec, only that spec is counted", () => {
+    const run = audit({
+      "SPEC-TEMPLATE.md": readFileSync(TEMPLATE, "utf-8"),
+      "TITLE-SPEC.md": titleSpec,
+    });
+    expect(run.status).toBe(0);
+    expect(run.out).toContain("1 of 1 criteria are ticked across 1 specs; 1 of those name what proved them.");
+    expect(run.out).toContain("BOUND (declare `evidence: required`, gated): 1 spec(s) — specs/TITLE-SPEC.md");
+    expect(run.out).toContain("UNBOUND (predate the key, counted not refused): 0 spec(s), 0 ticked criteria");
+  });
+
+  test("a template-named file that declares `evidence: required` is still read and refused", () => {
+    const run = audit({
+      "SPEC-TEMPLATE.md": `${BOUND}- [x] SC-9202: ticked and names nothing\n      needs: test\n`,
+    });
+    expect(run.status, `a bound file must not slip past the gate by its name.\n${run.out}`).toBe(1);
+    expect(run.out).toContain("specs/SPEC-TEMPLATE.md");
+    expect(run.out).toContain("SC-9202");
+    expect(run.out).toContain("across 1 specs");
+    expect(run.out).not.toMatch(/left out/i);
+  });
+
+  test("a spec that is not the template is never left out", () => {
+    const run = audit({ "OTHER-SPEC.md": readFileSync(TEMPLATE, "utf-8") });
+    expect(run.out).toContain("1 of 3 criteria are ticked across 1 specs");
+    expect(run.out).not.toMatch(/left out/i);
   });
 });
