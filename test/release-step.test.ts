@@ -928,6 +928,33 @@ describe("step 9: the release PR merges by hand, in the mode its version names, 
     expect(merges(f)).toEqual([]);
   });
 
+  test("DIRTY with no `test` check at all and the tag on origin: main is merged and pushed, exit 1, not the absent-test refusal (#5429)", () => {
+    // GitHub runs no pull_request workflow on a conflicting PR, so a DIRTY final has no `test` check until main is merged in
+    const f = nine("7.7.7", { mergeStateStatus: "DIRTY", statusCheckRollup: [] });
+    moveMain(f, "other.txt", "main moved\n");
+    const before = f.head();
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("origin/main is merged into w/1-x");
+    expect(r.err).not.toContain("reads absent");
+    expect(f.head()).not.toBe(before);
+    expect(git(f.wt, "ls-remote", "origin", "refs/heads/w/1-x").split(/\s/)[0]).toBe(f.head());
+    expect(merges(f)).toEqual([]);
+  });
+
+  test("DIRTY with no `test` check and no tag on origin: refused for the tag, nothing merged, nothing pushed (#5429)", () => {
+    const f = nine("7.7.7", { mergeStateStatus: "DIRTY", statusCheckRollup: [] }, [], false);
+    moveMain(f, "other.txt", "main moved\n");
+    const before = f.head();
+    const r = run(f, args("7.7.7"), { PIN_SHA: "abc123" });
+    expect(r.code).toBe(1);
+    expect(r.err).toContain("v7.7.7 is not on origin");
+    expect(f.head()).toBe(before);
+    expect(calls(f, /^git merge /)).toEqual([]);
+    expect(calls(f, /^git push /)).toEqual([]);
+    expect(merges(f)).toEqual([]);
+  });
+
   test("DIRTY whose merge of main conflicts: aborted, the file named with the SUCCESS.md rule, nothing pushed", () => {
     const f = fixture();
     write(join(f.wt, "SUCCESS.md"), "standing: base\n");
