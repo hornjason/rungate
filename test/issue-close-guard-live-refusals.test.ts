@@ -185,6 +185,9 @@ const LIST_B: [string, string][] = [
   ["perl require runs a file", `perl -e 'print "x"; require "./r.pl"'; bash run.sh`],
   ["perl syscall execs a program", `perl -e 'print "x"; syscall(59, "/bin/sh")'; bash run.sh`],
   ["perl pipe, then a script runs", `perl -e 'print "x"; pipe(R,W)'; bash r.sh`],
+  ["perl s///e evals a split close", `perl -ne 's/a/system("g"."h issue cl"."ose 5")/e; print' f; bash run.sh`],
+  ["perl s///ee evals its replacement", `perl -ne 's/a/x/gee; print' f; bash run.sh`],
+  ["perl regex code block runs a split close", `perl -ne 'print if /(?{ system("g"."h issue cl"."ose 5") })/' f; bash run.sh`],
   ["perl -M loads a module", `perl -MPOSIX -ne 'print' f; bash run.sh`],
   ["spliced close, quote pair", `${G} issue cl""ose 5`],
   ["spliced close, backslash", `${G} issue c\\lose 5`],
@@ -195,7 +198,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(131);
+    expect(LIST_B.length).toBe(134);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {

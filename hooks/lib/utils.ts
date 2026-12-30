@@ -1369,6 +1369,8 @@ function programScriptIsPlainText(args: ShellWord[]): boolean {
       continue;
     }
     scripts++;
+    // A substitution's `e` flag evals its replacement, and `(?{` runs code inside a regex: neither is plain text.
+    if (/\bs\/[^\/]*\/[^\/]*\/[a-z]*e|\(\?\??\{/.test(w.text)) return false;
     const bare = w.text
       .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "")
       .replace(/\bs\/[^\/]*\/[^\/]*\/[a-z]*|\/[^\/]*\//g, "")
