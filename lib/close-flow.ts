@@ -42,7 +42,7 @@ interface Ctx { cond: boolean; deep?: boolean }
 
 const base = (w: string): string => w.replace(/^\\/, "").split("/").pop()!;
 /** Programs that only print or read: their words are neither written names nor executed names. */
-const READERS = new Set(["cat", "grep", "egrep", "fgrep", "rg", "head", "tail", "wc", "ls", "cut", "test", "[", "[[", "diff", "stat", "echo", "printf", "cd", ":", "true", "false", "date", "sleep", "seq", "pwd", "basename", "dirname", "mkdir", "touch", "rm", "tr", "uniq", "sort"]);
+const READERS = new Set(["cat", "grep", "egrep", "fgrep", "rg", "head", "tail", "wc", "ls", "cut", "test", "[", "[[", "diff", "stat", "echo", "printf", "cd", ":", "true", "false", "date", "sleep", "seq", "pwd", "basename", "dirname", "mkdir", "touch", "rm", "tr"]);
 /** Programs that run text or a file named among their words. */
 const INTERPRETERS = new Set(["perl", "python", "python2", "python3", "ruby", "node", "nodejs", "bun", "bunx", "deno", "php", "lua", "make", "osascript", "tsx", "ts-node", "npx", "npm", "pnpm", "yarn", "awk", "gawk", "mawk", "nawk", "sed", "jq", "env"]);
 /** Programs that run their arguments as a command in a way `programAt` does not read past. */
@@ -214,7 +214,7 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
         if (a.type !== "Assignment") continue;
         const n = String(a.name);
         const v = resolveWord(a.value as Node | undefined, scope);
-        if (v.literal && scope.counts.get(n) === 1 && !/\+=|\[/.test(String(a.text).split("=")[0] + "=")) scope.bound.set(n, v.value);
+        if (v.literal && !v.value.includes("~") && scope.counts.get(n) === 1 && !/\+=|\[/.test(String(a.text).split("=")[0] + "=")) scope.bound.set(n, v.value);
       }
     }
     return;
@@ -355,6 +355,9 @@ function handleCommand(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: S
     if (scriptRun && (piped || ctx.deep)) refuse("a script runs in a pipe, substitution or group");
     if (scriptRun) for (const x of rest) if (!x.literal || (/\s/.test(x.value) && /[;|&\n`]|\$\(|\b(?:ba|z|da|k)?sh\b|\beval\b|\bgh\b/.test(x.value))) refuse("a script is handed text it may run");
   }
+  // an expansion that spells a close, or an expansion handed to a program that may take an option from it
+  for (const x of words.slice(p + 1)) if (!x.literal && /\bclose\b|\bgh\b|g''h/.test(x.text)) refuse("an expansion spells part of a close");
+  if (!READERS.has(name) && name !== "gh" && words.slice(p + 1).some(x => !x.literal)) refuse("an expansion is handed to a program that may take an option or a file from it");
   // rule 5: what this clause may write and what it may execute
   if (READERS.has(name)) return;
   if (words[p].value.includes("/") || words[p].value.startsWith(".")) st.execs.push({ name: norm(words[p].value), owner });
@@ -403,6 +406,7 @@ function walk(node: Node, scope: Scope, ctx: Ctx, piped: boolean, st: State, dep
       forEachChild(node as never, ((c: Node) => { if (c.type !== "Redirect") walk(c, scope, { cond: true, deep: true }, false, st, depth); }) as never);
       return;
     case "Function": {
+      if (/\bgh\b|\bclose\b|github-op|issue-(?:update|close)/.test(String(node.text ?? scope.src))) refuse("a function body spells part of a close");
       const n = base(String((node.name as Node).value));
       if (READERS.has(n) || INTERPRETERS.has(n) || RUNS_ARGS.has(n) || runsAsShell(n) || ["gh", "tee", "cp", "mv", "eval", "source", "xargs", "env", "command", "nice", "nohup", "timeout", "sponge", "dd", "install", "ln", "sudo"].includes(n)) refuse(`a function is named ${n}`);
       scope.functions.add(n);
@@ -432,6 +436,7 @@ function analyze(text: string, depth: number, st: State): void {
   if (depth > 4) refuse("a shell string is nested too deep");
   const script = parse(text) as unknown as Node;
   if (malformed(script)) refuse("the line does not parse clean");
+  if (/(?:^|\s)#[^\n]*(?:\bgh\b|\bclose\b|github-op)/.test(text)) refuse("a comment spells part of a close");
   const { counts, dynamic } = countBindings(script, text);
   walk(script, { src: text, counts, dynamic, bound: new Map(), functions: new Set() }, { cond: false }, false, st, depth);
 }
@@ -450,6 +455,12 @@ export function closeFlowRefusal(command: string, readClause: ReadClause): strin
       const sameProgram = e.owner !== null && w.owner !== null && e.owner.name === w.owner.name && !runsAsShell(e.owner.name);
       if (sameProgram) continue;
       if (w.name === null) return "a write whose name is unreadable, beside an executed file";
+      if (e.name !== null && /^(?:\.{1,2}\/?|.*\/)$/.test(e.name)) return "a directory is run beside a file the line writes";
+      // a script handed the written file as any operand may run it, and one handed an expansion may name it
+      if (e.owner !== null && w.owner !== e.owner) {
+        if (e.owner.words.slice(e.owner.p + 1).some(x => same(norm(x.value), w.name!))) return `a script is handed the file the line writes: ${w.name}`;
+        if (e.owner.words.some(x => !x.literal)) return "a script is handed an expansion beside a file the line writes";
+      }
       if (e.name !== null && same(e.name, w.name)) return `a file the line writes is executed: ${w.name}`;
     }
   }
