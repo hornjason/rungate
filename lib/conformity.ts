@@ -2367,7 +2367,17 @@ export function runDocHygiene(
         addStaleness({ file: s.file, daysSince: s.daysSince, threshold: s.threshold, type: s.type });
       }
 
-      for (const c of result.candidates) {
+      // #5378 / SC-1945: only what the project wrote is a review backlog. A line in text the scaffold
+      // generates (the AGENTS.md baseline, the ADR and spec templates) is rungate's, read by the one
+      // decider the scaffold's DOC-RULES line uses. Only the backlog is filtered: coverage, intake and
+      // promotion below read the extractor's whole result.
+      const { textOwner } = await import("./scaffold/text-owner");
+      const { GENERATED_AGENTS_MD_LINES } = await import("./scaffold/baseline-rules");
+      const generatedLines = new Map([["AGENTS.md", GENERATED_AGENTS_MD_LINES]]);
+      const projectCandidates = result.candidates.filter((c: any) => textOwner(root, c.source, { generatedLines }) === "project");
+      const rungateCandidates = result.candidates.length - projectCandidates.length;
+
+      for (const c of projectCandidates) {
         addCandidate({ rule: c.rule, source: c.source, hash: c.hash, status: "pending" });
       }
 
@@ -2377,9 +2387,14 @@ export function runDocHygiene(
         );
       }
 
-      if (result.candidates.length > 0) {
+      if (projectCandidates.length > 0) {
         console.warn(
-          `${result.candidates.length} unreviewed constraint candidates found. Run \`bunx rungate extract-constraints ${root}\` to review.`
+          `${projectCandidates.length} unreviewed constraint candidates found. Run \`bunx rungate extract-constraints ${root}\` to review.`
+        );
+      }
+      if (rungateCandidates > 0) {
+        console.log(
+          `HYGIENE-6 left out ${rungateCandidates} constraint candidates as rungate's text (the scaffold generates them); none is for review.`
         );
       }
 
