@@ -388,6 +388,7 @@ describe("parallel-sessions rule reaches every consumer project", () => {
       expect(rule.content, `the parallel-sessions rule carries "${phrase}"`).not.toContain(phrase);
     }
     expect(rule.content.match(/^## /gm)?.length).toBe(4);
+    expect(rule.content).toContain("gh issue view <N> --json assignees");
     expect(rule.content).toContain("gh issue edit <N> --add-assignee @me");
     expect(rule.content).toContain("**Why:**");
   });
