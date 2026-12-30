@@ -208,12 +208,19 @@ const LIST_B: [string, string][] = [
   ["spliced close, backslash", `${G} issue c\\lose 5`],
   ["spliced gh, glued expansion", `g$h issue ${C} 5`],
   ["spliced close, two variables", `a=${G}; b=issue; $a$b ${C} 5`],
+  ["loop pieces joined, tee then run", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | tee r.sh; bash r.sh`],
+  ["loop pieces joined, echo -n and tee", `for f in g "h issue cl" "ose 5"; do echo -n "$f"; done | tee r.sh; bash r.sh`],
+  ["loop pieces joined, tee -a", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | tee -a r.sh; bash r.sh`],
+  ["loop pieces joined, sponge", `for f in g "h issue cl" "ose 5"; do printf "$f"; done | sponge r.sh; bash r.sh`],
+  ["perl unquoted word after a later -e", `perl -ne 'print' -e system+g.h,issue,cl.ose,5 f; bash run.sh`],
+  ["perl unquoted word after -e first", `perl -e system+g.h,issue,cl.ose,5 -ne 'print' f; bash run.sh`],
+  ["perl -F carries code after the pattern", `perl -F/x/,system+g.h,issue,cl.ose,5,// -ne 'print' f; bash run.sh`],
 ];
 
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(149);
+    expect(LIST_B.length).toBe(156);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {

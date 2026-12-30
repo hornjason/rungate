@@ -1366,7 +1366,9 @@ function programScriptIsPlainText(args: ShellWord[], program: string): boolean {
   for (const [k, w] of args.entries()) {
     if (/[>|`]/.test(w.text)) return false;
     if (!w.quoted) {
-      if (/^-/.test(w.text) && !/^-(?:[nplaev]+|F.*)$/.test(w.text)) return false;
+      if (/^-/.test(w.text) && !/^-(?:[nplaev]+|F(?:.|\/[^\/]*\/))$/.test(w.text)) return false;
+      // An unquoted word right after an `-e` flag is perl's script, read by the shell's own splitting: only a quoted script is read here.
+      if (k > 0 && !args[k - 1].quoted && /^-[nplaev]*e$/.test(args[k - 1].text)) return false;
       if (!/^[\w.\/~=:,+-]*$/.test(w.text)) return false;
       continue;
     }
@@ -4021,6 +4023,8 @@ const SPELLS_GH_OR_CLOSE = /gh|github|clos|fix|resolv/i;
 const WRITES_A_FILE = /(?:^|[^<>-])\d*&?>{1,2}\s*(?!&|\/dev\/null)[^\s>]/;
 /** `>` inside single quotes is text (a sed script, a grep pattern) unless a shell is handed the string (`bash -c`). */
 function writesAFile(command: string): boolean {
+  // #5405: `tee`, `tee -a` and `sponge` write the file their operand names, as `>` does.
+  if (/(?:^|[\s;&|(])(?:tee|sponge)(?=\s|$)/.test(withoutSingleQuoted(command))) return true;
   return WRITES_A_FILE.test(/\b(?:bash|sh|zsh|dash|ksh|ash)\b[^;&\n]*\s-[a-zA-Z]*c\s/.test(command) ? command : withoutSingleQuoted(command));
 }
 const LITERAL_WORDS = /(?:"[^"$`\\]*"|'[^']*'|[^\s;"'$`\\()|&<>*?\[{}]+)/g;
