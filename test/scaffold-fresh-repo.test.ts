@@ -177,14 +177,14 @@ describe("scaffold . names the project after its directory (#5410, SC-73)", () =
   }, 120_000);
 
   test("a manifest that names itself still wins everywhere", () => {
-    const root = namedDir("acme", { "package.json": JSON.stringify({ name: "pkg-name", type: "module", devDependencies: { rungate: "^0.8.79" } }) });
+    const root = namedDir("acme", { "package.json": JSON.stringify({ name: "pkg-name", type: "module", devDependencies: { rungate: "^7.7.73" } }) });
     scaffoldDot(root);
     expect(heading(root)).toBe("# pkg-name");
     expect(configProject(root)).toBe("pkg-name");
   }, 120_000);
 
   test("the Install section's bun add -d rungate leaves a nameless manifest, and the re-scaffold names it", () => {
-    const root = namedDir("acme", { "README.md": "# hi\n", "app.py": "print(1)\n", "package.json": JSON.stringify({ devDependencies: { rungate: "^0.8.79" } }) });
+    const root = namedDir("acme", { "README.md": "# hi\n", "app.py": "print(1)\n", "package.json": JSON.stringify({ devDependencies: { rungate: "^7.7.73" } }) });
     const out = scaffoldDot(root);
     expect(out).toContain("UPDATED: package.json (name)");
     expect(read(root).name).toBe("acme");
@@ -198,12 +198,12 @@ describe("ensurePackageName (#5410, SC-73)", () => {
   };
 
   test("adds the npm-safe directory name to a manifest with no name, first, and says so", () => {
-    const root = named("Acme App", '{"devDependencies":{"rungate":"^0.8.79"}}');
+    const root = named("Acme App", '{"devDependencies":{"rungate":"^7.7.73"}}');
     const actions: string[] = [];
     ensurePackageName(root, actions);
     expect(read(root).name).toBe("acme-app");
     expect(Object.keys(read(root))[0]).toBe("name");
-    expect(read(root).devDependencies.rungate).toBe("^0.8.79");
+    expect(read(root).devDependencies.rungate).toBe("^7.7.73");
     expect(actions).toContain("UPDATED: package.json (name)");
   });
 
