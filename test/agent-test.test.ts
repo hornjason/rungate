@@ -791,7 +791,7 @@ describe("#4177: a local run gives the suites a fixture HOME, so the laptop's ow
     writeFileSync(join(realHome, ".gitconfig"), "[user]\n\tname = fixture\n");
     probe(dir, realHome);
     const log = join(dir, "run.log");
-    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, "--regex-backtracking", stub, ...extra], {
+    const p = Bun.spawn(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", log, ...extra], {
       stdout: "pipe",
       stderr: "pipe",
       env: { ...process.env, HOME: realHome },
@@ -1113,15 +1113,32 @@ describe("#5386: agent-test stops at the first failing suite", () => {
     expect(r.exitCode, out).toBe(1);
     expect(out).toMatch(/agent-test: failed .*suite [ab] fails/);
     expect(out).toContain(`agent-test: full output in ${log}`);
-    expect(out, "the stop is said").toContain("agent-test: stopped at the first failing suite");
+    expect(out, "the stop is said, as a test, not a suite").toContain("agent-test: stopped at the first failing test");
     expect(out).toContain("--keep-going");
+  });
+
+  test("a timed-out test is a failure that stops the run", () => {
+    const dir = fixture();
+    const stub = join(mkdtempSync(join(tmpdir(), "rg-agent-test-rx-")), "regex-backtracking.ts");
+    dirs.push(join(stub, ".."));
+    writeFileSync(stub, "process.exit(0);\n");
+    writeFileSync(join(dir, "slow.test.ts"), `import { test } from "bun:test";\ntest("slow one", async () => { await Bun.sleep(2000); });\ntest("slow two", () => {});\n`);
+    const r = Bun.spawnSync(["bun", SCRIPT, "--root", dir, "--base", "HEAD", "--census", stubCensus(), "--log", join(dir, "run.log"), "--regex-backtracking", stub, "--timeout", "100"], {
+      stdout: "pipe",
+      stderr: "pipe",
+      env: { ...process.env, CLAUDECODE: "1", AGENT: "1", REPL_ID: "1" },
+    });
+    const out = r.stdout.toString();
+    expect(r.exitCode, out).toBe(1);
+    expect(out).toContain("agent-test: failed slow.test.ts > slow one — timed out after 100 ms");
+    expect(out).toContain("agent-test: stopped at the first failing test");
   });
 
   test("with --keep-going both suites run and the exit is still 1", () => {
     const { r, started, out } = runTwo(["--keep-going"]);
     expect(started, out).toEqual(["a", "b"]);
     expect(r.exitCode, out).toBe(1);
-    expect(out).not.toContain("agent-test: stopped at the first failing suite");
+    expect(out).not.toContain("agent-test: stopped at the first failing test");
   });
 
   test("a mutant that drops --bail runs the second suite the real script never starts (the break, observed)", () => {
