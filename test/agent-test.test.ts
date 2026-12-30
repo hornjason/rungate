@@ -53,9 +53,10 @@ const SWEEP_IMPORT = 'from "../lib/affected-tests"';
 const LIVE_IMPORT = 'from "../lib/live-board-items"';
 const CODE_MAP_IMPORT = 'from "../lib/generators/code-map"';
 const ROUTE_SCAN_IMPORT = 'from "../lib/route-scan"';
+const TEXT_PATH_SCAN_IMPORT = 'from "../lib/text-path-scan"';
 function carried(src: string): string {
   let out = src;
-  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"], [CODE_MAP_IMPORT, "generators/code-map"], [ROUTE_SCAN_IMPORT, "route-scan"]]) {
+  for (const [imp, mod] of [[BUDGET_IMPORT, "local-test-budget"], [SWEEP_IMPORT, "affected-tests"], [LIVE_IMPORT, "live-board-items"], [CODE_MAP_IMPORT, "generators/code-map"], [ROUTE_SCAN_IMPORT, "route-scan"], [TEXT_PATH_SCAN_IMPORT, "text-path-scan"]]) {
     expect(out.split(imp).length - 1, `the ${mod} import is one site`).toBe(1);
     out = out.replace(imp, `from ${JSON.stringify(join(import.meta.dir, "..", "lib", mod))}`);
   }
@@ -175,12 +176,12 @@ describe("#3486: agent-test runs the changed test files plus the census and text
 
   function mutantNoTextStep(): string {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...textTests, ...givenTests])];";
+    const union = "const tests = [...new Set([...testFiles, ...censusTests, ...sweepList, ...importTests, ...textTests, ...givenTests])];";
     expect(src.split(union).length - 1, "the union is one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
     const f = join(d, "agent-test.ts");
-    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...givenTests])];"));
+    writeFileSync(f, src.replace(union, "const tests = [...new Set([...testFiles, ...censusTests, ...importTests, ...givenTests])];"));
     return f;
   }
 
@@ -1429,7 +1430,7 @@ describe("#4453: agent-test routes the tests that walk the tracked tree", () => 
 
   test("a mutant copy whose stderr count is unfiltered again counts the lister the run executes", () => {
     const src = carried(readFileSync(SCRIPT, "utf8"));
-    const site = "const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !textTests.includes(t) && !givenTests.includes(t));";
+    const site = "const leftToCi = sweepSplit.leftToCi.filter(t => !known.has(t) && !importTests.includes(t) && !textTests.includes(t) && !givenTests.includes(t));";
     expect(src.split(site).length - 1, "the count is filtered at one site").toBe(1);
     const d = mkdtempSync(join(tmpdir(), "rg-agent-test-mutant-"));
     dirs.push(d);
@@ -1593,5 +1594,175 @@ describe("#5099: agent-test takes an exclusive per-worktree lock before it spawn
     writeFileSync(lockPath(dir), `${process.pid}\n`);
     const r = run(dir, "HEAD", SCRIPT, ["--no-wait"]);
     expect(r.code, r.err).toBe(0);
+  });
+});
+
+describe("#5401: agent-test routes the tests that import a changed source file, directly or through other source", () => {
+  /**
+   * A scratch repo: lib/x.ts is the file the diff changes; test/direct imports it; test/viaY imports lib/y.ts, which
+   * imports lib/x.ts; test/unrelated imports nothing. The tests reach lib/x.ts by import only: no census row, no
+   * anchor literal and no tree walk names it.
+   */
+  function importFixture(extraTests = 0) {
+    const dir = fixture();
+    mkdirSync(join(dir, "lib"));
+    mkdirSync(join(dir, "test"));
+    writeFileSync(join(dir, "lib/x.ts"), "export const x = 1;\n");
+    writeFileSync(join(dir, "lib/y.ts"), 'import { x } from "./x";\nexport const y = x + 1;\n');
+    writeFileSync(join(dir, "test/direct.test.ts"), `import "../lib/x";\n${PASS("direct")}`);
+    writeFileSync(join(dir, "test/via-y.test.ts"), `import "../lib/y";\n${PASS("viaY")}`);
+    writeFileSync(join(dir, "test/unrelated.test.ts"), PASS("unrelated"));
+    for (let i = 0; i < extraTests; i++) writeFileSync(join(dir, `test/more-${i}.test.ts`), `import "../lib/x";\n${PASS(`more${i}`)}`);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "tree");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(join(dir, "lib/x.ts"), "export const x = 2;\n"); // the diff: one source file, no test file
+    return dir;
+  }
+
+  test("a changed source file routes the tests that import it, direct and transitive, and not an unrelated one", () => {
+    const dir = importFixture();
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    const words = r.out.split(/\s+/);
+    expect(words, r.err).toContain("test/direct.test.ts");
+    expect(words, "reached through lib/y.ts").toContain("test/via-y.test.ts");
+    expect(words).not.toContain("test/unrelated.test.ts");
+    expect(r.err).toMatch(/sweeps [^\n]*, imports 2(?!\d)/);
+  });
+
+  test("the four older counts are unchanged and the import router has its own", () => {
+    const dir = importFixture();
+    const r = run(dir);
+    expect(r.err).toMatch(/routers added — diff 0, census \d+, text-dependents \d+ test\(s\), sweeps \d+(?: \([^)]*\))?, imports 2(?!\d)/);
+  });
+
+  test("a test another router already chose is counted there, once on the line, not under imports", () => {
+    const dir = importFixture();
+    const r = run(dir, "HEAD", SCRIPT, ["test/direct.test.ts"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/).filter(w => w === "test/direct.test.ts")).toHaveLength(1);
+    expect(r.err).toMatch(/imports 1(?!\d)/);
+  });
+
+  test("a diff that changes only a test file adds no import-routed test", () => {
+    const dir = importFixture();
+    git(dir, "checkout", "-q", "--", "lib/x.ts");
+    writeFileSync(join(dir, "test/unrelated.test.ts"), `${PASS("unrelated")}// edited\n`);
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/)).not.toContain("test/direct.test.ts");
+    expect(r.err).toMatch(/imports 0(?!\d)/);
+  });
+
+  test("a budget that cuts the list says so, by name, and the tests it kept run", () => {
+    const dir = importFixture(3); // 5 importers in all
+    const r = run(dir, "HEAD", SCRIPT, ["--import-budget", "2"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toMatch(/imports 2(?!\d)/);
+    expect(r.err).toMatch(/import budget 2 cut 3 test\(s\)/);
+    const cut = (r.err.match(/cut 3 test\(s\) \([^)]*\): ([^\n]*)/)?.[1] ?? "").split(", ").filter(Boolean);
+    expect(cut, r.err).toHaveLength(3);
+    for (const t of cut) expect(r.out.split(/\s+/), `${t} was cut, so it is not in the command`).not.toContain(t);
+    expect(cut.every(t => /^test\/.*\.test\.ts$/.test(t)), "named by path").toBe(true);
+  });
+
+  test("a budget cut drops the tests farthest by import hops first, whatever their path order", () => {
+    const dir = importFixture();
+    // sorts before `direct` by path, but reaches lib/x.ts through lib/y.ts: two hops against one
+    writeFileSync(join(dir, "test/aaa-far.test.ts"), `import "../lib/y";\n${PASS("far")}`);
+    git(dir, "add", "test/aaa-far.test.ts");
+    git(dir, "commit", "-qm", "far");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD"); // committed on main: not part of the diff
+    const r = run(dir, "HEAD", SCRIPT, ["--import-budget", "1"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/direct.test.ts");
+    expect(r.err).toMatch(/cut 2 test\(s\) \([^)]*\): test\/aaa-far\.test\.ts, test\/via-y\.test\.ts/);
+  });
+
+  test("a test that spawns a module that imports the change ranks by that read, not last", () => {
+    const dir = importFixture();
+    writeFileSync(join(dir, "lib/runner.ts"), 'import "./x";\n');
+    // `zzz-spawn` sorts after every other test by path and reaches lib/x.ts only through a read of lib/runner.ts
+    writeFileSync(join(dir, "test/zzz-spawn.test.ts"), `import { join } from "path";\nconst P = join(import.meta.dir, "..", "lib", "runner.ts");\n${PASS("spawn")}`);
+    writeFileSync(join(dir, "lib/z.ts"), 'import "./y";\n'); // three hops: yyy-far, z, y, x
+    writeFileSync(join(dir, "test/yyy-far.test.ts"), `import "../lib/z";\n${PASS("yfar")}`);
+    git(dir, "add", ".");
+    git(dir, "commit", "-qm", "spawn");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    writeFileSync(join(dir, "lib/x.ts"), "export const x = 3;\n");
+    const r = run(dir, "HEAD", SCRIPT, ["--import-budget", "3"]);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/), r.err).toContain("test/zzz-spawn.test.ts");
+    expect(r.err, "the three-hop test that sorts earlier by path is cut instead").toMatch(/cut \d test\(s\) \([^)]*\):.*test\/yyy-far\.test\.ts/);
+  });
+
+  test("a deleted source file is named UNMEASURED, not read as nothing importing it", () => {
+    const dir = importFixture();
+    rmSync(join(dir, "lib/y.ts"));
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toMatch(/UNMEASURED[^\n]*no longer exist: lib\/y\.ts/);
+    expect(r.err).toMatch(/imports UNMEASURED/);
+  });
+
+  test("a changed .d.ts file, which the walk skips by name, is not reported as outside the walked tree", () => {
+    const dir = importFixture();
+    writeFileSync(join(dir, "lib/types.d.ts"), "export type T = 1;\n");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).not.toMatch(/outside the walked tree/);
+    expect(r.err).not.toMatch(/imports UNMEASURED/);
+  });
+
+  test("a sweep the tree-listing router left to CI is not routed by the import router, which counts imports only", () => {
+    const dir = importFixture();
+    const lister = 'import { test } from "bun:test";\ntest("tmp", () => { const d = mkdtempSync(join(tmpdir(), "x-")); readdirSync(d); });\n';
+    writeFileSync(join(dir, "test/temp-lister.test.ts"), lister);
+    git(dir, "add", "test/temp-lister.test.ts");
+    git(dir, "commit", "-qm", "lister");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.out.split(/\s+/)).not.toContain("test/temp-lister.test.ts");
+    expect(r.err).toMatch(/imports 2(?!\d)/);
+  });
+
+  test("an import-reached test whose path bun is not handed is named UNMEASURED, not dropped", () => {
+    const dir = importFixture();
+    writeFileSync(join(dir, "test/odd name.test.ts"), `import "../lib/x";\n${PASS("odd")}`);
+    git(dir, "add", "test/odd name.test.ts");
+    git(dir, "commit", "-qm", "odd");
+    git(dir, "update-ref", "refs/remotes/origin/main", "HEAD");
+    const r = run(dir);
+    expect(r.err).toMatch(/UNMEASURED[^\n]*test\/odd name\.test\.ts/);
+  });
+
+  test("no cut prints no cut line", () => {
+    const dir = importFixture();
+    expect(run(dir).err).not.toContain("import budget");
+  });
+
+  test("--import-budget needs a whole number", () => {
+    const dir = importFixture();
+    const r = run(dir, "HEAD", SCRIPT, ["--import-budget", "many"]);
+    expect(r.code).toBe(2);
+    expect(r.err).toContain("--import-budget");
+  });
+
+  test("a source file the walk cannot see is named UNMEASURED, never read as nothing reaching it", () => {
+    const dir = importFixture();
+    mkdirSync(join(dir, "elsewhere"));
+    writeFileSync(join(dir, "elsewhere/z.ts"), "export const z = 1;\n");
+    const r = run(dir);
+    expect(r.code, r.err).toBe(0);
+    expect(r.err).toMatch(/UNMEASURED[^\n]*elsewhere\/z\.ts/);
+  });
+
+  test("the mutant copy (REFUSED = 0) routes the same tests: the router is not a refusal", () => {
+    const dir = importFixture();
+    const real = run(dir);
+    const mutant = run(dir, "HEAD", mutantScript());
+    expect(mutant.out).toBe(real.out);
   });
 });
