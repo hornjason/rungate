@@ -9,7 +9,7 @@
  * All logic lives in lib/scaffold/steps.ts and lib/validators/spec-validators.ts.
  */
 import { existsSync, lstatSync, readdirSync, statSync } from "fs";
-import { basename, join } from "path";
+import { basename, join, resolve } from "path";
 import { detectProjectType } from "../lib/scanner";
 import { reportDocRules, reportScaffoldActions } from "../lib/scaffold/steps";
 import { assertScaffoldConfigReadable, runScaffoldWriteSteps, ScaffoldConfigUnreadable } from "../lib/scaffold/write-steps";
@@ -100,7 +100,7 @@ const actions: string[] = [];
 const GITHUB_SEED_FILES = new Set(["README.md", "LICENSE", ".gitignore"]);
 const willWriteManifest = (() => { try { lstatSync(join(projectPath, "package.json")); return false; } catch { try { return readdirSync(projectPath, { withFileTypes: true }).every(e => e.name === ".git" || (GITHUB_SEED_FILES.has(e.name) && e.isFile())); } catch { return false; } } })();
 const projectType: ProjectType = (typeFlag as ProjectType) || detectProjectType(projectPath, { willWriteManifest });
-const projectName = basename(projectPath);
+const projectName = basename(resolve(projectPath));
 
 console.log(`Detected project type: ${projectType}`);
 console.log(`Project: ${projectName}`);
