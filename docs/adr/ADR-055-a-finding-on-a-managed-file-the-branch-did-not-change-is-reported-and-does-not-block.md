@@ -1,6 +1,6 @@
 ---
 doc-type: adr
-status: proposed
+status: accepted
 created: 2026-12-30
 updated: 2026-12-30
 ---
@@ -9,7 +9,7 @@ updated: 2026-12-30
 
 ## Status
 
-**Proposed, 2026-12-30.** Written by worker nuc-w620 on #5253, to the PLAN the helm approved (https://github.com/hornjason/rungate/issues/5253#issuecomment-8214093808) and under the helm's ruling A (https://github.com/hornjason/rungate/issues/5253#issuecomment-8130411626): no sixth demotion kind lands without an ADR that amends CRC-B4's status note. Jason accepts, edits or drops each Decision below on the pull request, and merging it is the answer.
+**Accepted, 2026-12-30: Jason took Decision 1 option A (https://github.com/hornjason/rungate/pull/5413#issuecomment-8223708993). Proposed, 2026-12-30.** Written by worker nuc-w620 on #5253, to the PLAN the helm approved (https://github.com/hornjason/rungate/issues/5253#issuecomment-8214093808) and under the helm's ruling A (https://github.com/hornjason/rungate/issues/5253#issuecomment-8130411626): no sixth demotion kind lands without an ADR that amends CRC-B4's status note. Jason accepts, edits or drops each Decision below on the pull request, and merging it is the answer.
 
 `status: proposed` is deliberate. The plan below is therefore **not a table**, and there is no `## Criteria` section (its quotes must equal a spec line, and the proposed criterion has none until acceptance): `closing-references` refuses a proposed ADR that carries a plan table (`proposedWithPlan`, `lib/issue-decomposition.ts`). When Jason accepts, the author of that edit sets `accepted` and turns the fenced rows under *Decomposition* into the live table in the same pull request (`.claude/rules/alignment-process.md`, step 2). Nothing in this pull request changes `lib/`, `scripts/`, the generated workflow or `specs/`.
 
