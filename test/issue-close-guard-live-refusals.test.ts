@@ -175,6 +175,17 @@ const LIST_B: [string, string][] = [
   ["awk system runs a split close", `awk 'BEGIN{print "x"; system("g" "h issue cl" "ose 5")}'; bash run.sh`],
   ["awk runs a split close through getline", `awk 'BEGIN{print "x"; "g" "h issue cl" "ose 5" | getline}'; bash run.sh`],
   ["perl renames a file the line runs", `perl -e 'print "x"; rename("a.sh", "r.sh")'; bash r.sh`],
+  // A perl builtin outside the plain-filter allowlist (the review's findings): none of these may read as a text filter.
+  ["perl readpipe runs a split close", `perl -e 'print "x"; readpipe("g"."h issue cl"."ose 5")'; bash run.sh`],
+  ["perl CORE::readpipe runs a split close", `perl -e 'print "x"; CORE::readpipe("g"."h issue cl"."ose 5")'; bash run.sh`],
+  ["perl sysopen writes a split close into a script", `perl -e 'print "x"; sysopen(F,"r.sh",65); print F "g"."h issue cl"."ose 5"'; bash r.sh`],
+  ["perl symlink puts a script under the name run", `perl -e 'print "x"; symlink("a.sh","r.sh")'; bash r.sh`],
+  ["perl link puts a script under the name run", `perl -e 'print "x"; link("a.sh","r.sh")'; bash r.sh`],
+  ["perl do runs a file", `perl -e 'print "x"; do "r.pl"'; bash run.sh`],
+  ["perl require runs a file", `perl -e 'print "x"; require "./r.pl"'; bash run.sh`],
+  ["perl syscall execs a program", `perl -e 'print "x"; syscall(59, "/bin/sh")'; bash run.sh`],
+  ["perl pipe, then a script runs", `perl -e 'print "x"; pipe(R,W)'; bash r.sh`],
+  ["perl -M loads a module", `perl -MPOSIX -ne 'print' f; bash run.sh`],
   ["spliced close, quote pair", `${G} issue cl""ose 5`],
   ["spliced close, backslash", `${G} issue c\\lose 5`],
   ["spliced gh, glued expansion", `g$h issue ${C} 5`],
@@ -184,7 +195,7 @@ const LIST_B: [string, string][] = [
 describe("#5313 live refusals: List A reads none", () => {
   test("every shape is present", () => {
     expect(LIST_A.length).toBe(27);
-    expect(LIST_B.length).toBe(121);
+    expect(LIST_B.length).toBe(131);
   });
   for (const [name, line] of LIST_A) {
     test(name, () => {

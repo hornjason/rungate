@@ -1343,12 +1343,39 @@ function withoutInterpreterPrints(raw: string): string {
   return cutStatements(raw, (s, ctx) => {
     const { head } = ctx.read(s);
     if (!head || head.meta || head.quoted || !/^(?:perl|awk|gawk)$/.test(head.text)) return false;
-    // An in-place edit (`perl -i`) and a script that writes, pipes or runs something stay.
     const { words } = ctx.read(s);
-    if (words.some(w => /^-[a-zA-Z]*i|[>|`]|\b(?:system|exec|open|popen|eval|qx|unlink|rename)\b/.test(w.text))) return false;
+    if (!programScriptIsPlainText(words.slice(1))) return false;
     const out = outputStaysInert(s, ctx);
     return !!out && !out.writes;
   });
+}
+
+/** Words a plain text-filter script may use outside strings, regexes and variables: anything else (`system`, `readpipe`, `do`, `sysopen`, `symlink` …) is refused by name. */
+const PLAIN_SCRIPT_WORDS = new Set(("print printf unless if else elsif while for foreach until and or not eq ne lt gt le ge x s tr y m split join length lc uc "
+  + "lcfirst ucfirst substr index rindex sprintf chomp chop next last my BEGIN END NR NF FNR FS OFS ORS RS gsub sub match toupper tolower int").split(" "));
+
+/**
+ * #5405: the arguments of a perl or awk statement are a plain text filter when every option is a read-only one (`-n -p -l -a -e`, `-F x`,
+ * `-v`), there is a script in quotes, and the script's words outside strings, regexes and variables are all on `PLAIN_SCRIPT_WORDS`. An
+ * allowlist: a Perl builtin that runs a command or writes a file under a name the line then runs is refused because it is not listed.
+ */
+function programScriptIsPlainText(args: ShellWord[]): boolean {
+  let scripts = 0;
+  for (const w of args) {
+    if (/[>|`]/.test(w.text)) return false;
+    if (!w.quoted) {
+      if (/^-/.test(w.text) && !/^-(?:[nplaev]+|F.*)$/.test(w.text)) return false;
+      if (!/^[\w.\/~=:,+-]*$/.test(w.text)) return false;
+      continue;
+    }
+    scripts++;
+    const bare = w.text
+      .replace(/"(?:[^"\\]|\\.)*"|'(?:[^'\\]|\\.)*'/g, "")
+      .replace(/\bs\/[^\/]*\/[^\/]*\/[a-z]*|\/[^\/]*\//g, "")
+      .replace(/[$@%]\{?\w+\}?|\$./g, "");
+    if ((bare.match(/[A-Za-z_]\w*/g) ?? []).some(t => !PLAIN_SCRIPT_WORDS.has(t))) return false;
+  }
+  return scripts > 0;
 }
 
 /**
