@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5410-nuc-w622",
+      "paths": [
+        "scripts/scaffold-project.ts",
+        "lib/scaffold/steps.ts",
+        "lib/scanner.ts",
+        "test/scaffold-fresh-repo.test.ts"
+      ],
+      "issue": 5410
+    }
+  ]
+}
