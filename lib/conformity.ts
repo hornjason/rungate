@@ -2372,7 +2372,9 @@ export function runDocHygiene(
       // decider the scaffold's DOC-RULES line uses. Only the backlog is filtered: coverage, intake and
       // promotion below read the extractor's whole result.
       const { textOwner } = await import("./scaffold/text-owner");
-      const projectCandidates = result.candidates.filter((c: any) => textOwner(root, c.source) === "project");
+      const { GENERATED_AGENTS_MD_LINES } = await import("./scaffold/baseline-rules");
+      const generatedLines = new Map([["AGENTS.md", GENERATED_AGENTS_MD_LINES]]);
+      const projectCandidates = result.candidates.filter((c: any) => textOwner(root, c.source, { generatedLines }) === "project");
       const rungateCandidates = result.candidates.length - projectCandidates.length;
 
       for (const c of projectCandidates) {

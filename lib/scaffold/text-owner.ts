@@ -36,7 +36,11 @@ function inSection(text: string, section: { start: number; text: string }, line:
  * reported is visible noise; a project's rule wrongly hidden is silent loss,
  * which is the direction this repository refuses to be wrong in.
  */
-export function textOwner(projectPath: string, source: string): "rungate" | "project" {
+export function textOwner(
+  projectPath: string,
+  source: string,
+  opts: { generatedLines?: ReadonlyMap<string, ReadonlySet<string>> } = {},
+): "rungate" | "project" {
   const m = /^(.*):(\d+)$/.exec(source);
   // `relative()` uses the OS separator; the table and NON_SPEC_FILES use `/`.
   const file = (m ? m[1] : source).split("\\").join("/");
@@ -79,7 +83,15 @@ export function textOwner(projectPath: string, source: string): "rungate" | "pro
       const text = read();
       if (text === null || !owned.sections || Number.isNaN(line)) return "project";
       const section = readPreservedSection(text, owned.sections);
-      if (section === null) return "rungate";
+      if (section === null) {
+        // #5378: a reader that holds the lines rungate generates for this file (HYGIENE-6) asks for
+        // more than "no carried section": only a line the generator writes is rungate's, any other
+        // is a project line under a heading the scaffold never wrote. The default reading is unchanged.
+        const generated = opts.generatedLines?.get(file);
+        if (generated === undefined) return "rungate";
+        const own = text.split("\n")[line - 1];
+        return own !== undefined && generated.has(own.trim()) ? "rungate" : "project";
+      }
       return inSection(text, section, line) ? "project" : "rungate";
     }
     default: {
