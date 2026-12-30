@@ -102,6 +102,7 @@ const ISSUE_FIELDS = `
         closedAt
         labels(first: 30) { nodes { name } }
         ${CROSS_REFERENCE_FIELD}: timelineItems(last: 100, itemTypes: [CROSS_REFERENCED_EVENT]) {
+          pageInfo { hasPreviousPage }
           nodes {
             ... on CrossReferencedEvent {
               source { ... on PullRequest { number merged } }
@@ -173,6 +174,7 @@ async function main(): Promise<void> {
   if (!fixture && !repo) refuse("--repo owner/name is required (or --fixture for an offline run)");
   // #5426: one issue, for the `issues: closed` trigger.
   const issueArg = arg("issue");
+  let refsCut = false;
   const only = issueArg === null ? null : Number(issueArg);
   if (only !== null && (!Number.isInteger(only) || only < 1)) refuse("--issue must be a positive integer");
 
@@ -200,6 +202,9 @@ async function main(): Promise<void> {
       console.log(`#${only} is not closed (${node.state}); nothing to audit`);
       return;
     }
+    // A cut-short cross-reference window can hide the PR that shipped it, so
+    // the reading is not strong enough to reopen on: label only (#5426 review).
+    refsCut = node?.[CROSS_REFERENCE_FIELD]?.pageInfo?.hasPreviousPage === true;
     issues = [toClosedIssue(node)];
   } else {
     const limit = Number(arg("limit") ?? 100);
@@ -284,7 +289,7 @@ async function main(): Promise<void> {
       } catch (e) {
         refuse(`could not label #${n} ${label}: ${(e as Error).message}`);
       }
-      if (shouldReopen(finding, reopenEnabled)) {
+      if (shouldReopen(finding, reopenEnabled && !refsCut)) {
         try {
           await updateIssue(client, repo!, n, { state: "open" });
         } catch (e) {

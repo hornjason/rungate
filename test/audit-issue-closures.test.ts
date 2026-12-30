@@ -779,6 +779,7 @@ interface FakeNode {
   state?: string;
   labels?: string[];
   closer?: { __typename: string; number: number } | null;
+  refsCut?: boolean;
 }
 const nodeFor = (n: FakeNode) => ({
   number: n.number,
@@ -788,7 +789,7 @@ const nodeFor = (n: FakeNode) => ({
   closedAt: "2099-01-01T00:00:00Z",
   labels: { nodes: (n.labels ?? []).map(name => ({ name })) },
   timelineItems: { nodes: [{ closer: n.closer ?? null }] },
-  [CROSS_REFERENCE_FIELD]: { nodes: [] },
+  [CROSS_REFERENCE_FIELD]: { nodes: [], pageInfo: { hasPreviousPage: n.refsCut === true } },
 });
 
 async function withFake<T>(
@@ -864,6 +865,15 @@ describe("#5426: --issue N audits one closed issue and acts on it", () => {
       expect(writes.some(w => w.startsWith("PATCH /repos/o/n/issues/23") && w.includes('"state":"open"')), writes.join("\n")).toBe(true);
     });
     expect(closedWithoutRecord([issue({ labels: [FINDING_LABEL] })], undefined, true).length).toBe(1);
+  }, 180_000);
+
+  test("a cut-short cross-reference window labels but never reopens", async () => {
+    await withFake([{ number: 23, labels: ["p1-ship-next"], refsCut: true }], {}, async (env, writes) => {
+      const r = await runAsync(SCRIPT, [...ONE, "--issue", "23"], env);
+      expect(r.code, r.out).toBe(0);
+      expect(writes.some(w => w.startsWith("POST /repos/o/n/issues/23/labels")), writes.join("\n")).toBe(true);
+      expect(writes.filter(w => w.startsWith("PATCH")), "reopened on a reading that may hide the shipping PR").toEqual([]);
+    });
   }, 180_000);
 
   test("an unprotected close with no record is labelled and stays closed", async () => {
