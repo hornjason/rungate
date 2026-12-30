@@ -2371,7 +2371,7 @@ export function runDocHygiene(
       // generates (the AGENTS.md baseline, the ADR and spec templates) is rungate's, read by the one
       // decider the scaffold's DOC-RULES line uses. Only the backlog is filtered: coverage, intake and
       // promotion below read the extractor's whole result.
-      const { textOwner } = await import("./scaffold/steps");
+      const { textOwner } = await import("./scaffold/text-owner");
       const projectCandidates = result.candidates.filter((c: any) => textOwner(root, c.source) === "project");
       const rungateCandidates = result.candidates.length - projectCandidates.length;
 
