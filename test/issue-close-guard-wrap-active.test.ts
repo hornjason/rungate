@@ -117,7 +117,7 @@ describe("the floor: a line with a close stem and an unreadable form stays refus
     expect(parse(`G=/opt/homebrew/bin/gh; $G issue $V 5`, BOTH).kind, "no stem, still an absolute gh").toBe("ambiguous");
     expect(parse(`$(which foo) /usr/bin/gh issue view 5`, BOTH).kind).toBe("ambiguous");
     // Each of these names the real gh by a path, so the shell never looks it up on PATH; none holds a close stem.
-    for (const head of ["./gh", "~/bin/gh", "\$HOME/bin/gh", "../x/gh"]) expect(parse(`V=list; ${head} issue \$V 5`, BOTH).kind, head).toBe("ambiguous");
+    for (const head of ["./gh", "~/bin/gh", "$HOME/bin/gh", "../x/gh"]) expect(parse(`V=list; ${head} issue \$V 5`, BOTH).kind, head).toBe("ambiguous");
   });
 
   test("a line that rewrites PATH or clears the environment keeps the refusal: the wrapper may be skipped", () => {
