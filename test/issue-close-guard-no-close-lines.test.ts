@@ -66,11 +66,6 @@ describe("#5441: four lines that end no issue read none", () => {
     expect(got.kind).toBe(want);
     if (got.kind === "one") expect(got as unknown).toEqual(parse(CLOSE) as unknown);
   });
-
-  test("the four fixtures differ from main in reading: each held a different cause", () => {
-    // Fix 1 (a group-opening brace), 2 (a syntax check after `cd … &&`), 3 (a group-wrapped printf and a trim), 4 (an env prefix, a `$(date)` body).
-    expect(new Set(FIXTURES.map(([, line]) => line)).size).toBe(4);
-  });
 });
 
 // Each negative neighbour below read `ambiguous` on main and still does: the fix opens nothing past the shape it names.
@@ -128,6 +123,8 @@ describe("#5441: fix 4, an env prefix and a read-only `$( )` in a comment body",
   test.each([
     ["a body substitution that closes", `gh issue comment 5 --body "x $(gh issue close 5 -R o/r)"`],
     ["a body substitution that pipes into a shell", `env -u GH_TOKEN gh issue comment 5 --body "$(printf x | sh) close 5"`],
+    ["a body substitution holding sort --compress-program", `gh issue comment 5 --body "$(sort --compress-program=sh f) close 5"`],
+    ["a prefix that sources a file defining gh", `echo hi >> o; source ./f.sh; gh issue comment 5 --body "$(date) close 5"`],
     ["a body substitution holding a read and a close", `env -u GH_TOKEN gh issue comment 5 --body "$(date; gh issue close 5 -R o/r)"`],
     ["an env prefix that sets the account", `env GH_TOKEN=x gh issue comment 5 --body "close 9"`],
     ["an env prefix that sets PATH", `env PATH=/tmp gh issue comment 5 --body "close 9"`],

@@ -1601,7 +1601,7 @@ function withoutSearches(raw: string): string {
   // #5441: a search cut from between two `&&` (or two `||`) leaves them side by side, which the later readings take for built text: one operator stands for the pair.
   if (cut === raw) return raw;
   let out = cut;
-  for (let prev = ""; prev !== out;) { prev = out; out = out.replace(/(&&|\|\|)[ \t]+\1(?=[ \t])/g, "$1"); }
+  for (let prev = ""; prev !== out;) { prev = out; out = out.replace(/(&&|\|\|)[ \t]*\1(?=[ \t]|$)/g, "$1"); }
   return out;
 }
 
@@ -2981,7 +2981,8 @@ const PROSE_FLAG_VALUE = new RegExp(`((?:^|\\s)(?:--title|--body|-t|-b)(?:=|\\s+
 
 /** #5441: every `$( … )` a double-quoted string holds is plain reads (`onlyReadCommands`) and spells no close. */
 function substitutionsOnlyRead(quoted: string): boolean {
-  return [...quoted.matchAll(/\$\(([^()"'`$\\]*)\)/g)].every(m => onlyReadCommands(m[1]) && !CLOSE_INVOCATION.test(m[1]) && !wordsMentionClose(m[1], 0));
+  // `sort --compress-program=sh` and `printf -v` / `test -v` run or evaluate an operand: none of them is idle here (main refused every `$( )`).
+  return [...quoted.matchAll(/\$\(([^()"'`$\\]*)\)/g)].every(m => onlyReadCommands(m[1]) && !/(?:^|[\s;&|])(?:sort|test|\[|printf)(?=\s|$)/.test(m[1]) && !CLOSE_INVOCATION.test(m[1]) && !wordsMentionClose(m[1], 0));
 }
 
 /**
@@ -2996,7 +2997,7 @@ function endsOutsideQuotes(prefix: string): boolean {
   if (prefix.includes("$") && REDEFINES_GH.test(prefix)) return false;
   return scanOutsideQuotes(prefix, 0, "") === prefix.length;
 }
-const REDEFINES_GH = /\b(?:function|alias|trap|command_not_found_handle|PATH|BASH_ENV|hash|enable|builtin|unset)\b|[\w-]\s*\(\s*\)/;
+const REDEFINES_GH = /\b(?:function|alias|trap|command_not_found_handle|PATH|BASH_ENV|hash|enable|builtin|unset|source)\b|(?:^|[;&|\n]\s*)\.\s+\S|[\w-]\s*\(\s*\)/;
 
 /** The index just past `closer` (the end of `s` for ""), or -1 when what is read cannot be followed or never closes. */
 function scanOutsideQuotes(s: string, from: number, closer: ")" | "}" | ""): number {
