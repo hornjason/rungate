@@ -25,7 +25,7 @@ import { useCloseAccount } from "../hooks/lib/close-account";
 import { createGitHubClient, getIssue } from "./github";
 import { gateSaltPath } from "./paths";
 
-/** The one exit code of every refusal. */
+/** The exit code of every refusal this reader makes (hooks/gh-wrap/gh refuses with 127 before it runs: depth, no real gh, no bun). */
 export const CLOSE_WRAP_REFUSE_EXIT = 1;
 
 /** What the ship gate says: `block` is a refusal's reason; `stdout`/`stderr` are lines the caller prints on an allow. */
@@ -100,7 +100,17 @@ export function quoteArgv(argv: string[]): string {
 }
 
 /** The `-f/-F/--field/--raw-field key=value` pairs, with a `-F key=@file` value read from that file. */
-function fieldsOf(argv: string[]): { key: string; value: string; unreadable?: string }[] {
+/** A body source: a file, or stdin (`-`, `/dev/stdin`) from the text read once up front; a `/dev/fd/N` pipe is never read twice. */
+function readSource(p: string, stdinText: string | undefined): string {
+  if (p === "-" || p === "/dev/stdin") {
+    if (stdinText === undefined) throw new Error("stdin not read");
+    return stdinText;
+  }
+  if (/^\/dev\/fd\//.test(p)) throw new Error("a pipe the wrapper cannot read twice");
+  return readFileSync(p, "utf-8");
+}
+
+function fieldsOf(argv: string[], stdinText?: string): { key: string; value: string; unreadable?: string }[] {
   const out: { key: string; value: string; unreadable?: string }[] = [];
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -114,7 +124,7 @@ function fieldsOf(argv: string[]): { key: string; value: string; unreadable?: st
     const key = kv.slice(0, eq);
     let value = kv.slice(eq + 1);
     if (value.startsWith("@")) {
-      try { value = readFileSync(value.slice(1), "utf-8"); } catch { out.push({ key, value, unreadable: kv.slice(eq + 1) }); continue; }
+      try { value = readSource(value.slice(1), stdinText); } catch { out.push({ key, value, unreadable: kv.slice(eq + 1) }); continue; }
     }
     out.push({ key, value });
   }
@@ -138,13 +148,13 @@ function apiTarget(argv: string[], stdinText: string | undefined): Target {
     else if (valueFlags.test(a)) i++;
     else if (!a.startsWith("-") && !endpoint) endpoint = a;
   }
-  const fields = fieldsOf(rest);
+  const fields = fieldsOf(rest, stdinText);
   let body = "";
   if (input !== undefined) {
-    if (input === "-") body = stdinText ?? "";
-    else { try { body = readFileSync(input, "utf-8"); } catch { return { kind: "ambiguous", reason: `\`gh api --input ${input}\` names a body file the wrapper cannot read` }; } }
+    try { body = readSource(input, stdinText); } catch { return { kind: "ambiguous", reason: `\`gh api --input ${input}\` names a body the wrapper cannot read` }; }
   }
-  if (endpoint === "graphql") {
+  // `graphql`, `/graphql` and a full `https://host/graphql` URL are one endpoint.
+  if (endpoint.replace(/^https?:\/\/[^/]+/, "").replace(/^\//, "") === "graphql") {
     // A query read from stdin or a missing file cannot be read here: it might close, so refuse it rather than pass it.
     const hidden = fields.find(f => f.key === "query" && f.unreadable);
     if (hidden) return { kind: "ambiguous", reason: `\`gh api graphql\` takes its query from \`${hidden.unreadable}\`, which the wrapper cannot read, so it cannot tell whether it closes an issue` };
@@ -160,7 +170,7 @@ function apiTarget(argv: string[], stdinText: string | undefined): Target {
   // `repos/o/r/issues` with no number is the list (or create) endpoint: `state=closed` there filters a read, it closes nothing.
   if (!closes || !/issues/.test(endpoint) || /\/issues\/?$/.test(endpoint)) return { kind: "none" };
   const m = /^\/?repos\/([^/{}]+)\/([^/{}]+)\/issues\/(\d+)\/?$/.exec(endpoint);
-  if (!m) return { kind: "ambiguous", reason: `\`gh api ${endpoint}\` sets state=closed on an endpoint the wrapper cannot read as repos/<owner>/<name>/issues/<number>` };
+  if (!m) return { kind: "ambiguous", reason: `\`gh api ${endpoint}\` sets state=closed on an endpoint the wrapper cannot read as repos/<owner>/<name>/issues/<number> (gh's {owner}/{repo} placeholders are not resolved here: pass owner and name literally)` };
   return { kind: "one", issue: m[3], repo: `${m[1]}/${m[2]}` };
 }
 
@@ -187,7 +197,8 @@ function refuse(message: string): never {
 async function main(argv: string[]): Promise<void> {
   const real = process.env.RUNGATE_GH_REAL;
   if (!real) refuse("RUNGATE_GH_REAL names no real gh, so the wrapper has nothing it may run");
-  const wantsStdin = argv.some((a, i) => a === "--input=-" || (a === "--input" && argv[i + 1] === "-"));
+  // stdin is read once, here: `--input -`, `--input /dev/stdin`, `-F query=@-`, `-F body=@/dev/stdin`.
+  const wantsStdin = argv.some(a => /^(@?-|@?\/dev\/stdin)$/.test(a) || /=@?(-|\/dev\/stdin)$/.test(a));
   const stdinText = wantsStdin ? readFileSync(0, "utf-8") : undefined;
   const t = closeTarget(argv, process.env, stdinText);
   if (t.kind === "ambiguous") refuse(`cannot vet this close — ${t.reason}.`);

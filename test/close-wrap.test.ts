@@ -291,6 +291,29 @@ describe("the other close verbs", () => {
     expectRefused(run(sb, `gh api graphql -F query=@missing.gql`), "gh-wrap: refused");
   });
 
+  test("stdin spelled -F query=@- or --input /dev/stdin is read once and handed on to gh intact", () => {
+    const sb = makeSandbox();
+    const q = "query { viewer { login } }";
+    const a = run(sb, `printf '%s' '${q}' | gh api graphql -F query=@-`);
+    expect(a.calls, a.stderr).toHaveLength(1);
+    expect(a.log).toContain(`STDIN ${q}`);
+    const body = '{"title":"t"}';
+    const b = run(makeSandbox(), `printf '%s' '${body}' | gh api -X PATCH repos/o/r/issues/5 --input /dev/stdin`);
+    expect(b.calls, b.stderr).toHaveLength(1);
+    expect(b.log).toContain(`STDIN ${body}`);
+    expectRefused(run(makeSandbox(), `printf '%s' '{"state":"${CLOSE}d"}' | gh api -X PATCH repos/o/r/issues/5 --input /dev/stdin`));
+  });
+
+  test("the GraphQL endpoint spelled /graphql or as a URL is read as GraphQL", () => {
+    const m = `mutation { ${CLOSE}Issue(input: {issueId: "I_s1"}) { clientMutationId } }`;
+    expectRefused(run(makeSandbox(), `gh api /graphql -f query='${m}'`), "gh-wrap: refused");
+    expectRefused(run(makeSandbox(), `gh api https://api.github.com/graphql -f query='${m}'`), "gh-wrap: refused");
+  });
+
+  test("a {owner}/{repo} placeholder endpoint is refused with a message that says to pass them literally", () => {
+    expectRefused(run(makeSandbox(), `gh api 'repos/{owner}/{repo}/issues/5' -X PATCH -f state=${CLOSE}d`), "literally");
+  });
+
   test("a read of the issue list with state=closed is not a close: it runs", () => {
     expect(run(makeSandbox(), `gh api repos/o/r/issues -X GET -f state=${CLOSE}d`).calls).toHaveLength(1);
   });
