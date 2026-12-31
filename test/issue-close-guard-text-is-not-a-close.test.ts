@@ -13,7 +13,7 @@
  * Part B: fail-open rows. Each expectation was read off unfixed origin/main (1255da649) before the gate was written, and every
  * real close must read exactly as it did there. The words that make a close are assembled, so this file is no close.
  */
-import { afterAll, beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, setDefaultTimeout, test } from "bun:test";
 import { spawnSync } from "child_process";
 import { chmodSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
@@ -21,6 +21,9 @@ import { join } from "path";
 import { parseCloseTarget } from "../hooks/lib/utils";
 import { provesNoGhWrite } from "../lib/issue-create-override";
 import { payloadEditRefusal } from "../lib/payload-edit-guard";
+
+// Each hook run below is bounded at 30 s; a test budget must strictly exceed its inner bound (#550).
+setDefaultTimeout(60_000);
 
 const HOOK = join(import.meta.dir, "..", "hooks", "IssueCloseGuard.hook.ts");
 const FIXTURES = join(import.meta.dir, "fixtures", "issue-close-guard-text");
