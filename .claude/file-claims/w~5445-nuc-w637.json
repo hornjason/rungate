@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5445-nuc-w637",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "test/issue-close-guard-quoted-backtick-ssh-runner.test.ts"
+      ],
+      "issue": 5445
+    }
+  ]
+}

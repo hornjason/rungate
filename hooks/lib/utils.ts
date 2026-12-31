@@ -1194,6 +1194,8 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
   // (`"$(gh issue c''lose 23)"`) is found. The body is shorter than the word.
   for (const w of words) {
     if (!w.meta) continue;
+    // #5445: a backtick inside single quotes is text (`tick` unset, #5062), and the word holds no `$(`: no substitution opens here.
+    if (w.open < 0 && !w.tick && !/\$\(/.test(w.text)) continue;
     const at = w.open >= 0 ? w.open + 2 : w.text.indexOf("`") + 1;
     if (at <= 0 || !/\$\(|`/.test(w.text)) continue;
     // #5355: an arithmetic `$(( … ))` is read as its expression, cut at its own `))`: the word's last `)` may close an outer `$( )` instead.
@@ -1553,7 +1555,10 @@ function withoutFormatTemplates(raw: string): string {
     const out = outputStaysInert(s, ctx);
     if (!out || out.writes) return false;
     const replaced = s.text.replace(TEMPLATE, "--format=T");
-    const words = commandProper((tokenizeShell(replaced, true) ?? []).flat());
+    // #5445: a statement that ends a `( … )` group (`(a && docker ps --format '…')`) carries the group's `)`, which would glue onto `--format=T`: read it without the closers it did not open.
+    const owed = (s.bare.match(/\)/g) ?? []).length - (s.bare.match(/\(/g) ?? []).length;
+    const closing = owed > 0 ? new RegExp(`(?:\\s*\\)){1,${owed}}\\s*$`) : null;
+    const words = commandProper((tokenizeShell(closing ? replaced.replace(closing, "") : replaced, true) ?? []).flat());
     const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
     const headAt = containerHeadAt(words, at);
     if (headAt < 0) return false;
