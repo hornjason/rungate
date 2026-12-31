@@ -54,3 +54,16 @@ describe("#5445: a twin per shape that does close still reads a close or ambiguo
     expect(["one", "ambiguous"]).toContain(read(line));
   });
 });
+
+describe("#5445: what the two fixes must not let through", () => {
+  test.each([
+    ["a backtick in double quotes runs", "echo \"a `gh issue close 5 --repo a/b`\" | tail -2"],
+    ["an unquoted backtick runs", "echo `gh issue close 5 --repo a/b` | tail -2"],
+    ["a single-quoted backtick on a line that runs text still refuses", "bash -c 'echo `gh issue close 5 --repo a/b`' | tail -2"],
+    ["a group closing on docker ps beside a real close", `(true && docker ps --format "{{.Names}}" | head); gh issue close 5 --repo a/b`],
+    ["a group's docker exec is no listing", `(true && docker exec c sh -c "gh issue close 5 --repo a/b" | head)`],
+    ["#5445 follow-up: a gh function defined in text and eval'd", `X=gh'(){ gh issue close 5 -R a/b; }'; eval "$X"`],
+  ])("%s", (_name, line) => {
+    expect(["one", "ambiguous"]).toContain(read(line));
+  });
+});

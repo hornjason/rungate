@@ -904,7 +904,8 @@ function wordsMentionClose(src: string, depth: number, runs = true, skip?: (word
     const inner = runs && (runsItsArguments(words, src) || calls.some(c => runsItsArguments(c, src)));
     if (!inner) {
       // Still read for a literal close spelled inside, never for an expansion head.
-      if (words.some(w => /\s/.test(w.text) && !readsAsOneWord(w.text) && wordsMentionClose(w.text, depth + 1, false))) return true;
+      // #5445: a backtick inside single quotes is text (`tick` unset, #5062); read again as a command line it would open a substitution that is not there.
+      if (words.some(w => /\s/.test(w.text) && !readsAsOneWord(w.text) && wordsMentionClose(w.tick ? w.text : w.text.replace(/`/g, " "), depth + 1, false))) return true;
       continue;
     }
     // Past the depth collectCloses reads, a string that holds a command is not
@@ -1503,9 +1504,13 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
   if (writes && s.pipeAfter) return null;
   for (let n = ctx.all.indexOf(s); ctx.all[n].pipeAfter; n++) {
     const next = ctx.all[n + 1];
-    const { words: nextWords, head: nextHead } = ctx.read(next);
+    const read = ctx.read(next);
+    // #5445: the `)` that closes a `( … )` group the pipeline began in ends its last filter (`(docker ps | head -12)`). It is read off the last word only; a group that goes on into another pipe or a redirect is still met by this loop and the `<>` test below.
+    const groupEnd = /\s*\)+\s*$/.test(next.bare);
+    const nextWords = groupEnd ? [...read.words.slice(0, -1), ...(read.words.length ? [unparen(read.words[read.words.length - 1], /\)+$/)] : [])].filter(w => w.text !== "" || w.quoted) : read.words;
+    const nextHead = groupEnd ? nextWords[read.at] : read.head;
     // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
-    if (next.subst || /[<>(){}]/.test(next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
+    if (next.subst || /[<>(){}]/.test(groupEnd ? next.bare.replace(/\s*\)+\s*$/, "") : next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
     // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program
     // (a substitution, redirect or process substitution in its words was refused above).
     if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) continue;
@@ -3002,7 +3007,7 @@ function endsOutsideQuotes(prefix: string): boolean {
   if (prefix.includes("$") && REDEFINES_GH.test(prefix)) return false;
   return scanOutsideQuotes(prefix, 0, "") === prefix.length;
 }
-const REDEFINES_GH = /\b(?:function|alias|trap|command_not_found_handle|PATH|BASH_ENV|hash|enable|builtin|unset|source)\b|(?:^|[;&|\n]\s*)\.\s+\S|[\w-]\s*\(\s*\)/;
+const REDEFINES_GH = /\b(?:function|alias|trap|command_not_found_handle|PATH|BASH_ENV|hash|enable|builtin|unset|source|eval)\b|(?:^|[;&|\n]\s*)\.\s+\S|[\w-]\s*\(\s*\)/;
 
 /** The index just past `closer` (the end of `s` for ""), or -1 when what is read cannot be followed or never closes. */
 function scanOutsideQuotes(s: string, from: number, closer: ")" | "}" | ""): number {
