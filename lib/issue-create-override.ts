@@ -1401,7 +1401,12 @@ export function provesNoGhWrite(cmd: string): boolean {
   const runners: Array<{ words: string[]; name: string }> = [];
   for (const { c, stdin } of all) {
     const p = programAt(c);
-    if (p === -1) continue; // assignments only: their substitutions were walked as clauses of their own
+    if (p === -1) {
+      // Assignments only: their substitutions were walked as clauses of their own. A wrapper that took every word as a flag or a
+      // flag's value (`env -S 'gh …'` runs its value) names no program the reading can see.
+      if (c.every(w => ASSIGNMENT_WORD.test(w))) continue;
+      return false;
+    }
     const head = c[p];
     if (!/^[\w.\/~+:@%-]+$/.test(head) && head !== "[") return false; // an expansion, glob or quote-built name: unread
     const name = basename(head);

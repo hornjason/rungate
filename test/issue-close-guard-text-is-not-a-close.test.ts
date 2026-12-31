@@ -90,7 +90,7 @@ describe("#5448 A: the 12 refused commands pass unrefused", () => {
 const CLOSE = ["gh issue ", "close"].join("") + " 5 --repo a/b";
 
 /** [name, command, parseCloseTarget kind on origin/main, hook decision on origin/main]. */
-const REAL: Array<[string, string, string, string | null]> = [
+const REAL: Array<[string, string, "none" | "ambiguous" | "one", string | null]> = [
   ["plain close", CLOSE, "one", "block"],
   ["close behind a $() argument", `${["gh issue ", "close"].join("")} $(echo 5) --repo a/b`, "ambiguous", "block"],
   ["close inside $() in an echo", `echo "$(${CLOSE})"`, "ambiguous", "block"],
@@ -123,6 +123,8 @@ const REAL: Array<[string, string, string, string | null]> = [
   ["timeout 5", `timeout 5 ${CLOSE}`, "ambiguous", "block"],
   ["sudo", `sudo ${CLOSE}`, "ambiguous", "block"],
   ["nice -n 5", `nice -n 5 ${CLOSE}`, "ambiguous", null],
+  ["env -S carrying the whole command", `env -S '${CLOSE}'`, "ambiguous", "block"],
+  ["env --split-string carrying the command", `env --split-string='${CLOSE}'`, "ambiguous", "block"],
   ["bun -e", `bun -e 'Bun.spawnSync(["sh","-c","${CLOSE}"])'`, "ambiguous", "block"],
   ["node -e", `node -e 'require("child_process").execSync("${CLOSE}")'`, "ambiguous", "block"],
   ["python3 -c", `python3 -c 'import os; os.system("${CLOSE}")'`, "ambiguous", "block"],
