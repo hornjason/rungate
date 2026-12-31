@@ -1372,7 +1372,7 @@ const DATA_HEADS = new Set([
 
 /** Interpreters that run a script FILE named by their first operand, where an eval flag before it makes the next word the program. */
 const SCRIPT_RUNNERS = /^(?:bun|node|nodejs|deno|tsx|python[\d.]*|pypy[\d.]*|ruby|perl|php)$/;
-const EVAL_FLAG = /^(?:--eval|--print|-[A-Za-z]*[ecpErx][A-Za-z]*)$/;
+const EVAL_FLAG = /^(?:--(?:eval|print|import|require|loader|experimental-loader)(?:=.*)?|-[A-Za-z]*[ecpErxRBFM][A-Za-z]*)$/;
 
 /** Words that could spell a write to GitHub: gh, a state or merge word, the harness's own close path. Deliberately loose: it only decides what falls through. */
 const SPELLS_GH = /\bgh\b|github-op|clos|issue|merge|reopen|\bPATCH\b|\bstate\b|\bapi\b/i;
@@ -1531,7 +1531,7 @@ export function provesNoGhWrite(cmd: string): boolean {
 const PLAIN_TEXT = /^(?!.*(?:\\|\$(?![?!$])|`|%(?!s)|[*?[{]|\b(?:printf|echo|base64|eval|bash|sh|source)\b))(?!.*(?:\bgh\b|clos|issue|merge)).*$/is;
 
 /** An assignment that changes what the shell runs or how it finds a program (PATH, an `ENV`-style startup file, an exported variable the tools read), anywhere on the line. */
-const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|LD_[A-Z_]+|GIT_[A-Z_]+|GH_[A-Z_]+|HOME|SHELL)=|\btrap\b|\balias\b/;
+const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|LD_[A-Z_]+|GIT_[A-Z_]+|GH_[A-Z_]+|HOME|SHELL|EDITOR|VISUAL|BROWSER|PAGER)=|\btrap\b|\balias\b/;
 
 /** A path git runs or reads as configuration: hooks, `.git/`, husky, a config or attributes file. */
 const GIT_SCRIPT_PATH = /(?:^|\/)(?:\.git|\.husky|hooks)(?:\/|$)|gitconfig|gitattributes|gitmodules|(?:^|\/)config$/i;
@@ -1560,6 +1560,7 @@ function sedIsData(rest: string[], cmd: string): boolean {
   if (v === null) return false;
   const list = new RegExp(`\\bfor\\s+${v[1]}\\s+in\\s+([^;\\n]+?)\\s*;`).exec(cmd);
   if (list === null || new RegExp(`\\b${v[1]}=`).test(cmd)) return false;
+  if ((cmd.match(new RegExp(`\\bfor\\s+${v[1]}\\s+in\\b`, "g")) ?? []).length !== 1) return false; // a second binding feeds the script from a list no one read
   const items = list[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
   return items.length > 0 && items.every(i => SED_SCRIPT.test(i.replace(/^["']|["']$/g, "")));
 }
@@ -1573,7 +1574,7 @@ function unquotedWord(cmd: string, word: string): boolean {
 }
 
 /** Shapes the grammar's reading cannot vouch for: a hook file written, an escaped substitution, arithmetic, a substitution that opens a heredoc. */
-const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<<|\[\[|\(\(|\blet\s|\bprintf\s+-v\b|\$\{[^}]*@|\b[\w-]+\s*\(\)\s*\{|\bfunction\s+[\w-]/;
+const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<<|\[\[|\(\(|\blet\s|\bprintf\s+-v\b|\$\{[^}]*[@[:(]|\$\[|\b\w+\[[^\]]*\]\+?=|\*\(e:|\b[\w-]+\s*\(\)\s*\{|\bfunction\s+[\w-]/;
 
 /** A backtick body that holds a `$( )`, read outside single quotes (text in them is data). */
 const NESTED_BACKTICK = /(?<!\\)`[^`]*\$\(/;

@@ -169,6 +169,23 @@ const SPELLED_OTHERWISE: Array<[string, string]> = [
   ["ruby -e behind a flag's value", `ruby -I lib -e 'system("${G}")'`],
   ["a hook written, then git commit", `cat > .husky/pre-commit <<'EOF'\n#!/bin/sh\n${G}\nEOF\nchmod +x .husky/pre-commit; git commit -m x`],
   ["git config written, then git status", `cat >> .git/config <<'EOF'\n[core]\nfsmonitor = ${G}\nEOF\ngit status`],
+  // Round 2 (Ops CHANGES 6d8b1d82): text a later expansion re-reads. Expansion sites checked: array subscript assignment and read, substring offset, `$[ ]`, zsh `${(e)}`, zsh glob qualifier `(e:)`.
+  ["an arithmetic re-read: subscript assignment", `x='y[$(${G})]'; a[x]=1`],
+  ["an arithmetic re-read: subscript read", `x='y[$(${G})]'; echo "${"$"}{a[x]}"`],
+  ["an arithmetic re-read: substring offset", `x='y[$(${G})]'; echo "${"$"}{s:x}"`],
+  ["an arithmetic re-read: $[ ]", `x='y[$(${G})]'; echo $[x]`],
+  ["zsh ${(e)x}", `x='$(${G})'; echo ${"$"}{(e)x}`],
+  ["zsh glob qualifier (e:)", `ls *(e:'${G}':)`],
+  ["node --eval=", `node --eval='require("child_process").execSync("${G}")' x`],
+  ["node --import=", `node --import='data:text/javascript,require("child_process").execSync("${G}")' x`],
+  ["node --print=", `node --print='require("child_process").execSync("${G}")' x`],
+  ["bun --eval=", `bun --eval='Bun.spawnSync(["sh","-c","${G}"])' x`],
+  ["php -R", `php -R 'system("${G}");' f`],
+  ["php -B", `php -B 'system("${G}");' f`],
+  ["sed script bound by a second for-list", `for s in 1p; do :; done; for s in '1e ${G}'; do sed -n "$s" f; done`],
+  ["EDITOR set, then git commit", `EDITOR='${G}'; git commit`],
+  ["VISUAL set, then git commit", `VISUAL='${G}'; git commit`],
+  ["BROWSER set, then gh issue view --web", `BROWSER='${G}'; gh issue view 5 --web`],
 ];
 
 describe("#5448 D: a close the literal rule does not spell is still not proved harmless", () => {
