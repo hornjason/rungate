@@ -1,0 +1,25 @@
+{
+  "claims": [
+    {
+      "owner": "w/5448-nuc-w638",
+      "paths": [
+        "hooks/lib/utils.ts",
+        "lib/issue-create-override.ts",
+        "test/issue-close-guard-text-is-not-a-close.test.ts",
+        "test/fixtures/issue-close-guard-text/01.sh",
+        "test/fixtures/issue-close-guard-text/02.sh",
+        "test/fixtures/issue-close-guard-text/03.sh",
+        "test/fixtures/issue-close-guard-text/04.sh",
+        "test/fixtures/issue-close-guard-text/05.sh",
+        "test/fixtures/issue-close-guard-text/06.sh",
+        "test/fixtures/issue-close-guard-text/07.sh",
+        "test/fixtures/issue-close-guard-text/08.sh",
+        "test/fixtures/issue-close-guard-text/09.sh",
+        "test/fixtures/issue-close-guard-text/10.sh",
+        "test/fixtures/issue-close-guard-text/11.sh",
+        "test/fixtures/issue-close-guard-text/12.sh"
+      ],
+      "issue": 5448
+    }
+  ]
+}

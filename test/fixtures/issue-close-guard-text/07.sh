@@ -1,0 +1,1 @@
+for r in hornjason/rungate hornjason/fleetglass; do env -u GH_TOKEN gh api "search/issues?q=repo:$r+is:issue+is:open+%22Cannot+vet+this+close%22" --jq '.items[] | "\(.html_url) \(.title[0:100])"' 2>/dev/null; done | head -5
