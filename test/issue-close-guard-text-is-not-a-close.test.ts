@@ -149,9 +149,9 @@ describe("#5448 B: a real close is read as it was on main", () => {
   });
 });
 
-// The review's fail-open shapes. The close is spelled with `-R` before the noun, so the literal-text rule does not catch it: the
+// The review's fail-open shapes. The close is spelled with `-R` before the noun and a quote inside the verb, so the literal-text rule does not catch it: the
 // structural reading alone must refuse each. Every one was refused on origin/main.
-const G = ["gh -R a/b issue ", "close"].join("") + " 5";
+const G = ["gh -R a/b issue cl\"o\"", "se"].join("") + " 5";
 const SPELLED_OTHERWISE: Array<[string, string]> = [
   ["sed e over a file written", `echo '${G}' > /tmp/c; sed e /tmp/c`],
   ["sed e fed by a pipe", `echo '${G}' | sed e`],
