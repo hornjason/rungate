@@ -285,7 +285,7 @@ function commandWords(node: SyntaxNode): string[] {
 }
 
 /** Every command `text` runs, in source order, each as its words, and whether the grammar's reading of it is `malformed`. */
-function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; stdin: Array<string | null>; writes: boolean[]; malformed: boolean } {
+function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; stdin: Array<string | null>; writes: boolean[]; inSubst: boolean[]; targets: string[]; malformed: boolean } {
   const commands: string[][] = [];
   // Parallel to `commands`: whether the command sits inside a `for`, `while`
   // or `until` (unbash reads the last two as `While`), #5154.
@@ -297,7 +297,11 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
   const stdin: Array<string | null> = [];
   // Parallel to `commands` (#5448): whether its output goes to a file, on the command itself or on a group, loop or pipeline around it.
   const writes: boolean[] = [];
+  // Also parallel: whether the command sits inside a `$( )`, backtick or process substitution; and every file any redirect writes.
+  const inSubst: boolean[] = [];
+  const targets: string[] = [];
   let writing = 0;
+  let substituting = 0;
   // `fed` is the stdin text the node inherits. It returns the text the node
   // hands on: what a pipeline's next stage reads.
   const walk = (node: SyntaxNode, inLoop: boolean, fed: string | null): string | null => {
@@ -310,6 +314,8 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
         looped.push(inLoop);
         stdin.push(eff);
         writes.push(writing > 0 || writesFile(node));
+        inSubst.push(substituting > 0);
+        targets.push(...redirectTargets(node));
       }
       forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop, eff)) as never);
       return eff;
@@ -329,6 +335,9 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
     }
     const writesHere = node.type === "Redirected" && writesFile(node);
     if (writesHere) writing++;
+    if (node.type === "Redirected") targets.push(...redirectTargets(node));
+    const substHere = node.type === "CommandExpansion" || node.type === "ProcessSubstitution";
+    if (substHere) substituting++;
     // `for` and `select` run their word list once and only the body per
     // iteration; `while`/`until` run the condition each time, and a C-style
     // `for ((…))` runs its test and update each time, so all of those are
@@ -343,27 +352,34 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
       if (r !== null) out = r;
     }) as never);
     if (writesHere) writing--;
+    if (substHere) substituting--;
     return out;
   };
   const script = parse(text) as unknown as SyntaxNode;
   walk(script, false, null);
-  return { commands, looped, stdin, writes, malformed: malformed(script) };
+  return { commands, looped, stdin, writes, inSubst, targets, malformed: malformed(script) };
 }
 
 /** Whether a node redirects its output into a file: `>`, `>>`, `&>`, `>|` to anything but `/dev/null` or another descriptor (`2>&1`). */
 function writesFile(node: SyntaxNode): boolean {
+  return redirectTargets(node).length > 0;
+}
+
+/** The files a node's redirects write: `>`, `>>`, `&>`, `>|` to anything but `/dev/null` or another descriptor. */
+function redirectTargets(node: SyntaxNode): string[] {
   const redirects = [
     ...((node.prefix as SyntaxNode[] | undefined) ?? []),
     ...((node.suffix as SyntaxNode[] | undefined) ?? []),
     ...((node.redirects as SyntaxNode[] | undefined) ?? []),
   ];
-  return redirects.some(r => {
-    if (r.type !== "Redirect") return false;
-    const op = String(r.operator);
-    if (!/^(?:>|>>|&>|&>>|>\|)$/.test(op)) return false;
+  const out: string[] = [];
+  for (const r of redirects) {
+    if (r.type !== "Redirect") continue;
+    if (!/^(?:>|>>|&>|&>>|>\|)$/.test(String(r.operator))) continue;
     const target = String((r.target as SyntaxNode | undefined)?.value ?? "");
-    return target !== "/dev/null" && !/^&?\d+$/.test(target);
-  });
+    if (target !== "/dev/null" && !/^&?\d+$/.test(target)) out.push(target);
+  }
+  return out;
 }
 
 /**
@@ -1406,25 +1422,31 @@ function ghClauseIsPlain(c: string[]): boolean {
  */
 export function provesNoGhWrite(cmd: string): boolean {
   // A close spelled out in the text (a message, a heredoc body, an echo) is what the readings before this one pinned as refused.
-  if (LITERAL_WRITE.test(cmd) || ENVIRONMENT_RESET.test(cmd)) return false;
+  if (LITERAL_WRITE.test(cmd) || ENVIRONMENT_RESET.test(cmd) || UNREAD_SHAPE.test(cmd) || NESTED_BACKTICK.test(cmd.replace(/'[^']*'/g, "''"))) return false;
   if (unreadableFiling(cmd) !== null) return false;
-  const all: Array<{ c: string[]; stdin: string | null; writes: boolean }> = [];
+  if (hasUnbalancedExpansion(cmd)) return false;
+  const all: Array<{ c: string[]; stdin: string | null; writes: boolean; inSubst: boolean }> = [];
+  const written: string[] = [];
   const walk = (text: string, depth: number): void => {
     for (const t of [text, ...interpreterPrograms(text).map(p => p.program)]) {
       const read = parsedCommands(t);
+      written.push(...read.targets);
       read.commands.forEach((c, i) => {
-        all.push({ c, stdin: read.stdin[i], writes: read.writes[i] });
+        all.push({ c, stdin: read.stdin[i], writes: read.writes[i], inSubst: read.inSubst[i] });
         // `loopedInner`, not `commandArguments`: a counter's `-c` (`wc -c FILE`) hands its value to no shell.
         if (depth < 4) for (const inner of loopedInner(c)) walk(inner, depth + 1);
       });
     }
   };
   walk(cmd, 0);
+  if (all.length === 0) return false; // a line the grammar reads no command from (a stray keyword, a comment) is not proved
   let dataSpells = false;
   let writtenText: string[] = [];
-  const runners: Array<{ words: string[]; name: string; exec: boolean }> = [];
-  for (const { c, stdin, writes } of all) {
+  const printed: string[] = [];
+  const runners: Array<{ words: string[]; name: string; exec: boolean; inSubst: boolean }> = [];
+  for (const { c, stdin, writes, inSubst } of all) {
     const p = programAt(c);
+    if (p > 0 && c.slice(0, p).some(w => ASSIGNMENT_WORD.test(w))) return false; // `X=1 prog`: the variable may change what runs
     if (p === -1) {
       // Assignments only: their substitutions were walked as clauses of their own. A wrapper that took every word as a flag or a
       // flag's value (`env -S 'gh …'` runs its value) names no program the reading can see.
@@ -1439,6 +1461,8 @@ export function provesNoGhWrite(cmd: string): boolean {
     const fed = stdin !== null && SPELLS_GH.test(stdin);
     if (name === "gh") {
       if (head !== "gh" || c.slice(p).some(w => /\$\(|`|\$\{/.test(w)) || !ghClauseIsPlain(c.slice(p))) return false;
+      // A noun or verb spelled through quotes (`gh "issue" view`) is a word the reading cannot place.
+      if (c.slice(p + 1).filter(w => !w.startsWith("-")).slice(0, 2).some(w => /^[a-z]+$/.test(w) && !unquotedWord(cmd, w))) return false;
       continue;
     }
     if (name === "echo" || name === "printf") {
@@ -1447,11 +1471,13 @@ export function provesNoGhWrite(cmd: string): boolean {
     }
     if (DATA_HEADS.has(name)) {
       if (fed || rest.some(w => SPELLS_GH.test(w))) dataSpells = true;
+      if (name === "echo" || name === "printf" || name === "cat") printed.push(...rest.filter(w => !w.startsWith("-")), ...(stdin !== null ? [stdin] : []));
+      if (name === "tee") written.push(...rest.filter(w => !w.startsWith("-")));
       if (writes || name === "tee") writtenText.push(...rest.filter(w => !w.startsWith("-")), ...(stdin !== null ? [stdin] : []));
       continue;
     }
     if (name === "git") {
-      if (rest.some(w => w === "-c" || w.startsWith("--config") || w.startsWith("!")) || !GIT_DATA.has(rest.find(w => !w.startsWith("-")) ?? "")) return false;
+      if (!gitIsData(rest)) return false;
       if (fed || rest.some(w => SPELLS_GH.test(w))) dataSpells = true;
       continue;
     }
@@ -1459,12 +1485,27 @@ export function provesNoGhWrite(cmd: string): boolean {
     const exec = runsAsShell(head) || SCRIPT_RUNNERS.test(name);
     if (!exec && name !== "sed") return false; // a program the reading knows nothing about (`sort --compress-program`, `trap`, `find -exec`, `docker`)
     if (runsAsShell(head) && readsStdinProgram(c)) return false;
-    runners.push({ words: rest, name, exec });
+    runners.push({ words: rest, name, exec, inSubst });
   }
   const runsSomething = runners.some(r => r.exec);
   // Text written to a file on a line that runs a program may be that program's script: only a plain literal is let through.
   if (runsSomething && writtenText.some(t => !PLAIN_TEXT.test(t))) return false;
+  // A print piped into `tee`, or written by a group, is no more plain than one redirected on its own command.
+  if (runsSomething && written.length > 0 && printed.some(t => BUILDS_TEXT.test(t))) return false;
+  const lower = written.map(t => t.toLowerCase());
   for (const r of runners) {
+    if (r.exec && r.inSubst) return false; // a substitution that runs a script: what it prints is spliced into the line
+    if (r.exec && runsAsShell(r.name)) {
+      const script = r.words.find(w => !w.startsWith("-"));
+      const program = r.words.some(w => /^-[A-Za-z]*c/.test(w)); // `bash -c TEXT`: the operand is a program the recursion read
+      if (!program && script !== undefined && /[$`]/.test(script)) return false; // the script to run is an expansion
+      if (r.words.some(w => /\$\(\s*cat\b/.test(w))) return false; // a script handed the content of a file
+    }
+    // A file the line writes is a file the line may run: the script a shell or interpreter is given.
+    if (r.exec) {
+      const script = r.words.find(w => !w.startsWith("-"));
+      if (script !== undefined && lower.includes(script.toLowerCase())) return false;
+    }
     if (dataSpells && r.exec) return false; // a program runs something while text that spells gh was written or printed on the line
     const text = r.words.join(" ");
     if (/[;&|]\s*(?:(?:ba|z|k|da)?sh|eval|source)\b/.test(text) && /\$|`/.test(text)) return false;
@@ -1482,6 +1523,48 @@ const PLAIN_TEXT = /^(?!.*(?:\\|\$(?![?!$])|`|%(?!s)|[*?[{]|\b(?:printf|echo|bas
 
 /** An assignment that changes what the shell runs or how it finds a program (PATH, an `ENV`-style startup file, an exported variable the tools read), anywhere on the line. */
 const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|LD_[A-Z_]+|GIT_[A-Z_]+|GH_[A-Z_]+|HOME|SHELL)=|\btrap\b|\balias\b/;
+
+/** A print that assembles text: an escape other than `\n`, a format other than `%s`, a backtick or a substitution. */
+const BUILDS_TEXT = /\\(?!n)|%(?!s)|`|\$\(|\$\{/;
+
+/** Whether `word` stands somewhere on the line with no quote or other character glued to it. */
+function unquotedWord(cmd: string, word: string): boolean {
+  return new RegExp(`(?:^|[\\s;&|(){}])${word}(?=[\\s;&|(){}<>]|$)`).test(cmd);
+}
+
+/** Shapes the grammar's reading cannot vouch for: a hook file written, an escaped substitution, arithmetic, a substitution that opens a heredoc. */
+const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<</;
+
+/** A backtick body that holds a `$( )`, read outside single quotes (text in them is data). */
+const NESTED_BACKTICK = /(?<!\\)`[^`]*\$\(/;
+
+/** A `${` or `$(` left open, or a `${` holding another expansion: the grammar and the shell may split the word differently. */
+function hasUnbalancedExpansion(cmd: string): boolean {
+  let s = cmd;
+  for (let i = 0; i < 8; i++) {
+    const next = s.replace(/\$\{[^${}`]*\}/g, "");
+    if (next === s) break;
+    s = next;
+  }
+  if (s.includes("${")) return true;
+  return (cmd.match(/\$\(/g) ?? []).length > (cmd.match(/\)/g) ?? []).length;
+}
+
+/** Long `git` options that run no program and read no config; every other option, or a word that is an expansion, is not proved. */
+const GIT_SAFE_LONG = /^--(?:message|file|author|date|short|stat|name-only|name-status|oneline|porcelain|no-pager|cached|staged|quiet|all|amend|no-edit|verbose|allow-empty|decorate|graph|abbrev-commit|no-verify|no-gpg-sign|signoff|branch|color|no-color|no-merges|first-parent|since|until|max-count|pretty|format)(?:=[^$\`]*)?$/;
+const GIT_DATA_SUB = new Set(["add", "commit", "log", "diff", "status", "show", "rev-parse", "branch", "tag", "ls-files", "rev-list", "stash", "worktree"]);
+
+/** Whether a `git` clause (its words after `git`) is one that runs no program its arguments name. */
+function gitIsData(rest: string[]): boolean {
+  const sub = rest.find(w => !w.startsWith("-"));
+  if (sub === undefined || !GIT_DATA_SUB.has(sub) || rest.indexOf(sub) !== 0) return false; // an option before the subcommand (`-c`, `-C`, `--exec-path`)
+  for (const w of rest.slice(1)) {
+    if (/^[$`]/.test(w)) return false; // an option held or produced by an expansion
+    if (w.startsWith("--") && !GIT_SAFE_LONG.test(w)) return false;
+    if (/^-[A-Za-z]/.test(w) && !w.startsWith("--") && /[uOcx]/.test(w)) return false; // -u upload-pack, -O pager, -c config
+  }
+  return true;
+}
 
 /** The program name as the line spells it: the word appears unquoted and not path-qualified somewhere on the line. */
 function headIsBare(cmd: string, head: string): boolean {
