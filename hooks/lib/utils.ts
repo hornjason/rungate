@@ -1506,11 +1506,11 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     const next = ctx.all[n + 1];
     const read = ctx.read(next);
     // #5445: the `)` that closes a `( … )` group the pipeline began in ends its last filter (`(docker ps | head -12)`). It is read off the last word only; a group that goes on into another pipe or a redirect is still met by this loop and the `<>` test below.
-    const groupEnd = /\s*\)+\s*$/.test(next.bare);
+    const groupEnd = withoutGroupClosers(next.bare) !== next.bare;
     const nextWords = groupEnd ? [...read.words.slice(0, -1), ...(read.words.length ? [unparen(read.words[read.words.length - 1], /\)+$/)] : [])].filter(w => w.text !== "" || w.quoted) : read.words;
     const nextHead = groupEnd ? nextWords[read.at] : read.head;
     // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
-    if (next.subst || /[<>(){}]/.test(groupEnd ? next.bare.replace(/\s*\)+\s*$/, "") : next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
+    if (next.subst || /[<>(){}]/.test(groupEnd ? withoutGroupClosers(next.bare) : next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
     // #4988: a filter only reads its input and prints; none of them has an option that writes a file or runs a program
     // (a substitution, redirect or process substitution in its words was refused above).
     if (/^(?:grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) continue;
@@ -1520,6 +1520,19 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     if (nextHead.text === "uniq" && nextWords.filter(w => !/^-./.test(w.text) || w.text === "-").length > 2) return null;
   }
   return { writes };
+}
+
+/** #5445: `text` without up to `max` closing parentheses (and the blanks around them) at its end; `text` itself when it ends in none. A walk from the end, never a pattern. */
+function withoutGroupClosers(text: string, max = Infinity): string {
+  let end = text.length;
+  let removed = 0;
+  for (let i = end; i > 0 && removed < max; i--) {
+    if (/\s/.test(text[i - 1])) continue;
+    if (text[i - 1] !== ")") break;
+    removed++;
+    end = i - 1;
+  }
+  return removed ? text.slice(0, end) : text;
 }
 
 /** Text whose only expansions are bare `$NAME` or `${NAME}`: any other (`$(…)`, `${V:-x}`, a backtick) builds text. */
@@ -1562,8 +1575,8 @@ function withoutFormatTemplates(raw: string): string {
     const replaced = s.text.replace(TEMPLATE, "--format=T");
     // #5445: a statement that ends a `( … )` group (`(a && docker ps --format '…')`) carries the group's `)`, which would glue onto `--format=T`: read it without the closers it did not open.
     const owed = (s.bare.match(/\)/g) ?? []).length - (s.bare.match(/\(/g) ?? []).length;
-    const closing = owed > 0 ? new RegExp(`(?:\\s*\\)){1,${owed}}\\s*$`) : null;
-    const words = commandProper((tokenizeShell(closing ? replaced.replace(closing, "") : replaced, true) ?? []).flat());
+    const closed = owed > 0 ? withoutGroupClosers(replaced, owed) : replaced;
+    const words = commandProper((tokenizeShell(closed, true) ?? []).flat());
     const at = words.findIndex(w => !(!w.meta && (SHELL_KEYWORDS.has(w.text) || ASSIGNMENT.test(w.text))));
     const headAt = containerHeadAt(words, at);
     if (headAt < 0) return false;
