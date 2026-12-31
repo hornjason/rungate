@@ -1421,6 +1421,8 @@ export function provesNoGhWrite(cmd: string): boolean {
   // A close spelled out in the text (a message, a heredoc body, an echo) is what the readings before this one pinned as refused.
   if (LITERAL_WRITE.test(cmd) || ENVIRONMENT_RESET.test(cmd) || UNREAD_SHAPE.test(cmd) || NESTED_BACKTICK.test(cmd.replace(/'[^']*'/g, "''"))) return false;
   if (unreadableFiling(cmd) !== null) return false;
+  // The stance (#5448, Ops round 3): the gate proves "no gh write" only for a line holding none of these; any other line falls through.
+  if (substBodyHoldsGh(cmd) || ZSH_EVAL_QUALIFIER.test(cmd)) return false;
   if (hasUnbalancedExpansion(cmd)) return false;
   const all: Array<{ c: string[]; stdin: string | null; writes: boolean; inSubst: boolean }> = [];
   const written: string[] = [];
@@ -1519,6 +1521,9 @@ export function provesNoGhWrite(cmd: string): boolean {
     if (SCRIPT_RUNNERS.test(r.name) && r.words.some(w => /^-[A-Za-z]*i/.test(w) && !/^--/.test(w))) return false; // in-place edit
     if (!SPELLS_GH.test(text)) continue;
     if (!SCRIPT_RUNNERS.test(r.name)) return false;
+    // A runner whose first operand is no script file (`python3 -m timeit`, `bun exec`) runs the text it is given.
+    const firstOperand = r.words.find(w => !w.startsWith("-"));
+    if (firstOperand === undefined || !SCRIPT_FILE.test(firstOperand)) return false;
     // An eval flag anywhere (`node --import x -e`, `ruby -I lib -e`: a flag's value is not the script), or `gh` as a word of its own
     // (`bun x.ts gh -R a/b issue close 5` hands the script a command). A quoted sentence is one word: prose, data.
     if (r.words.some(w => EVAL_FLAG.test(w) || w === "gh")) return false;
@@ -1531,7 +1536,59 @@ export function provesNoGhWrite(cmd: string): boolean {
 const PLAIN_TEXT = /^(?!.*(?:\\|\$(?![?!$])|`|%(?!s)|[*?[{]|\b(?:printf|echo|base64|eval|bash|sh|source)\b))(?!.*(?:\bgh\b|clos|issue|merge)).*$/is;
 
 /** An assignment that changes what the shell runs or how it finds a program (PATH, an `ENV`-style startup file, an exported variable the tools read), anywhere on the line. */
-const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|LD_[A-Z_]+|GIT_[A-Z_]+|GH_[A-Z_]+|HOME|SHELL|EDITOR|VISUAL|BROWSER|PAGER)=|\btrap\b|\balias\b/;
+const PROGRAM_VARIABLE = String.raw`PATH|path|fpath|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|CDPATH|FPATH|LD_\w+|DYLD_\w+|GIT_\w+|GH_\w+|HOME|SHELL|\w*EDITOR|VISUAL|BROWSER|\w*PAGER|NODE_OPTIONS|NODE_PATH|PERL5OPT|PERL5LIB|PERLLIB|RUBYOPT|RUBYLIB|PYTHON\w+|BUN_\w+|NPM_\w+`;
+// Any form of binding: `=`, `+=`, `:=`, `printf -v`, `read`, `select`, a for-list, `path=(…)`. A variable the line runs as a program, editor, pager or PATH entry.
+const ENVIRONMENT_RESET = new RegExp(
+  String.raw`(?<![\w$])(?:export\s+|declare\s+(?:-x\s+)?|typeset\s+|local\s+)?(?:${PROGRAM_VARIABLE})(?:\+?=|\[\w+\]\+?=)|\$\{(?:${PROGRAM_VARIABLE}):?=|\b(?:printf\s+-v|read(?:\s+-\w+)*|select|for)\s+(?:${PROGRAM_VARIABLE})\b|\btrap\b|\balias\b`,
+);
+
+/** A script file operand of an interpreter. */
+const SCRIPT_FILE = /\.(?:[cm]?[jt]sx?|py|rb|pl|php|sh)$/;
+
+/** A zsh glob qualifier group whose flags include `e` (any delimiter): `*(e:…:)`, `*(.e:…:)`, `*(Ne{…})`. */
+const ZSH_EVAL_QUALIFIER = /[*?\])~]\([^)\s]*e/;
+
+/** Whether the body of any `$( )`, `$(( ))`, `$[ ]` or backtick on the line holds a gh word, at any depth and inside any quotes. */
+function substBodyHoldsGh(cmd: string): boolean {
+  const GH_BODY = /\bgh\b|github-op|\bissue\b|\bPATCH\b/i;
+  // Single-quoted text is data unless a variable, a here-string or an array takes it (`x='y[$(G)]'`, `read s <<< '…'`), where a later expansion re-reads it.
+  const takesQuoted = /(?:=|<<<\s*|-v\s+\w+\s+|\[|\()\s*$/;
+  // Heredoc bodies: a quoted delimiter makes the body data; an unquoted one expands `$( )` but its apostrophes are plain characters.
+  const docs: Array<{ from: number; to: number; quoted: boolean }> = [];
+  for (const h of cmd.matchAll(/<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n/g)) {
+    const from = (h.index ?? 0) + h[0].length;
+    const e = new RegExp(`^[ \\t]*${h[2]}[ \\t]*$`, "m").exec(cmd.slice(from));
+    docs.push({ from, to: e === null ? cmd.length : from + e.index, quoted: h[1] !== "" });
+  }
+  for (let i = 0; i < cmd.length; i++) {
+    const doc = docs.find(d => i >= d.from && i < d.to);
+    if (doc?.quoted) { i = doc.to; continue; }
+    if (doc === undefined && cmd[i] === "'" && cmd[i - 1] !== "\\") {
+      const close = cmd.indexOf("'", i + 1);
+      if (close >= 0 && !takesQuoted.test(cmd.slice(0, i))) { i = close; continue; }
+    }
+    let end = -1;
+    let inner: string | null = null;
+    if (cmd.startsWith("$(", i)) {
+      let depth = 1, j = i + 2;
+      for (; j < cmd.length && depth > 0; j++) depth += cmd[j] === "(" ? 1 : cmd[j] === ")" ? -1 : 0;
+      end = j;
+      if (!cmd.startsWith("$((", i)) inner = cmd.slice(i + 2, depth === 0 ? j - 1 : j);
+    } else if (cmd.startsWith("$[", i)) {
+      end = cmd.indexOf("]", i);
+      if (end < 0) end = cmd.length;
+    } else if (cmd[i] === "`" && cmd[i - 1] !== "\\") {
+      end = cmd.indexOf("`", i + 1);
+      if (end < 0) end = cmd.length;
+      inner = cmd.slice(i + 1, end);
+    }
+    if (end < 0 || !GH_BODY.test(cmd.slice(i, end + 1))) continue;
+    // A substitution that is itself a command the gate proves harmless (a `gh api` read) runs no write.
+    if (inner !== null && provesNoGhWrite(inner)) continue;
+    return true;
+  }
+  return false;
+}
 
 /** A path git runs or reads as configuration: hooks, `.git/`, husky, a config or attributes file. */
 const GIT_SCRIPT_PATH = /(?:^|\/)(?:\.git|\.husky|hooks)(?:\/|$)|gitconfig|gitattributes|gitmodules|(?:^|\/)config$/i;
@@ -1559,7 +1616,8 @@ function sedIsData(rest: string[], cmd: string): boolean {
   const v = /^\$\{?(\w+)\}?$/.exec(script);
   if (v === null) return false;
   const list = new RegExp(`\\bfor\\s+${v[1]}\\s+in\\s+([^;\\n]+?)\\s*;`).exec(cmd);
-  if (list === null || new RegExp(`\\b${v[1]}=`).test(cmd)) return false;
+  // Any other binding of the name (`=`, `+=`, `:=`, `printf -v`, `read`, `select`, `declare`) feeds the script from text no one read.
+  if (list === null || new RegExp(`(?<![\\w$])${v[1]}\\+?=|\\$\\{${v[1]}:?=|\\b(?:printf\\s+-v|read(?:\\s+-\\w+)*|select|declare|typeset|local|export)\\s+(?:-\\w+\\s+)*${v[1]}\\b`).test(cmd)) return false;
   if ((cmd.match(new RegExp(`\\bfor\\s+${v[1]}\\s+in\\b`, "g")) ?? []).length !== 1) return false; // a second binding feeds the script from a list no one read
   const items = list[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
   return items.length > 0 && items.every(i => SED_SCRIPT.test(i.replace(/^["']|["']$/g, "")));

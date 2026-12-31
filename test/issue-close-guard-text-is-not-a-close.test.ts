@@ -186,6 +186,38 @@ const SPELLED_OTHERWISE: Array<[string, string]> = [
   ["EDITOR set, then git commit", `EDITOR='${G}'; git commit`],
   ["VISUAL set, then git commit", `VISUAL='${G}'; git commit`],
   ["BROWSER set, then gh issue view --web", `BROWSER='${G}'; gh issue view 5 --web`],
+  // Round 3: the stance. One row per class, plus two siblings each beyond the ones Ops named.
+  ["class 1: ${!a[x]} re-reads a spliced subscript", `x='y[$(${G})]'; a=(1 2); echo "\${!a[x]}"`],
+  ["class 1: a=([x]=1)", `x='y[$(${G})]'; a=([x]=1)`],
+  ["class 1: ${#a[x]}", `x='y[$(${G})]'; a=(1 2); echo "\${#a[x]}"`],
+  ["class 1 sibling: let", `x='y[$(${G})]'; let "z=a[x]"`],
+  ["class 1 sibling: backtick body", `x='y[\`${G}\`]'; a[x]=1`],
+  ["class 2: *(.e:G:)", `ls *(.e:'${G}':)`],
+  ["class 2: *(Ne:G:)", `ls *(Ne:'${G}':)`],
+  ["class 2: *(e{G})", `ls *(e{'${G}'})`],
+  ["class 2: *(e[G])", `ls *(e['${G}'])`],
+  ["class 2 sibling: ?(oe:G:)", `ls ?(oe:'${G}':)`],
+  ["class 2 sibling: **/*(.Ne|G|)", `ls **/*(.Ne|${G}|)`],
+  ["class 3: python3 -m timeit", `python3 -m timeit 'import os; os.system("${G.replace(/"/g, "")}")'`],
+  ["class 3: bun exec", `bun exec '${G}'`],
+  ["class 3 sibling: deno eval", `deno eval '${G}'`],
+  ["class 3 sibling: node -p", `node -p '${G}'`],
+  ["class 4: select binds the sed script", `select s in '1e ${G}'; do sed -n "$s" f; done <<< 1`],
+  ["class 4: := binds the sed script", `: "\${s:=1e ${G}}"; sed -n "$s" f`],
+  ["class 4: printf -v binds the sed script", `printf -v s '1e ${G}'; sed -n "$s" f`],
+  ["class 4 sibling: read binds the sed script", `read s <<< '1e ${G}'; sed -n "$s" f`],
+  ["class 4 sibling: += binds the sed script", `s+='1e ${G}'; sed -n "$s" f`],
+  ["class 5: GIT_EDITOR+=", `GIT_EDITOR+=';${G};:'; git commit`],
+  ["class 5: backtick body sets PATH", `\`PATH=/tmp/pp; ${G}\``],
+  ["class 5 sibling: GIT_PAGER :=", `: "\${GIT_PAGER:=${G}}"; git log`],
+  ["class 5 sibling: read EDITOR", `read EDITOR <<< '${G}'; git commit`],
+];
+
+// No gh word in these: main reads them `none` too, so the gate only has to leave them unproved (no regression either way).
+const NOT_PROVED_ONLY: Array<[string, string]> = [
+  ["class 5: zsh path=()", `path=(/tmp/pp $path); gh issue view 5`],
+   ["class 5: NODE_OPTIONS", `NODE_OPTIONS='--require /tmp/x.js'; node f.js`],
+   ["class 5: PERL5OPT", `PERL5OPT='-Mx'; perl f.pl`],
 ];
 
 describe("#5448 D: a close the literal rule does not spell is still not proved harmless", () => {
@@ -195,6 +227,7 @@ describe("#5448 D: a close the literal rule does not spell is still not proved h
       expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
     });
   }
+  for (const [name, command] of NOT_PROVED_ONLY) test(`${name}: not proved`, () => expect(provesNoGhWrite(command)).toBe(false));
   test.each([
     ["sed printing a range", "sed -n 3,9p f.md | head -2"],
     ["sed substituting", "sed 's|^|./|' list"],
