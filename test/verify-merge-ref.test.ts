@@ -1235,7 +1235,7 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
   };
 
   // #5450: this fixture is ~40 git subprocesses. Under the 5 s hook budget (bunfig.toml `timeout`) it took 10_916 ms on a
-  // loaded release runner and spent 0.8.80-rc.0. MEASURED: about 1.8 s idle (five local runs, 1.71-1.81 s), so the
+  // loaded release runner and spent a release candidate. MEASURED: about 1.8 s idle (five local runs, 1.71-1.81 s), so the
   // old margin was under 3x idle and the failing run was a 6x slowdown; 60 s is 5.5x the failing run.
   const BEFORE_ALL_BUDGET_MS = 60_000;
   beforeAll(() => {
