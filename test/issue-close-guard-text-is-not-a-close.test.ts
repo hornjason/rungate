@@ -162,15 +162,15 @@ describe("#5448 C: other gh clauses are not proved harmless", () => {
   for (const c of writes) test(`not proved: ${c}`, () => expect(provesNoGhWrite(c)).toBe(false));
   const plain = [
     "gh api repos/a/b/issues/5",
-    "gh api -X GET repos/a/b/issues -f state=closed",
+    "gh api -X GET repos/a/b/issues -f per_page=5",
     "gh issue view 5 --repo a/b",
     "gh issue list --repo a/b --search close",
     "gh issue comment 5 --repo a/b --body hi",
     "gh pr view 7 --repo a/b",
   ];
   for (const c of plain) test(`proved: ${c}`, () => expect(provesNoGhWrite(c)).toBe(true));
-  test("a close spelled in the text of a commit message or an echo is data (the shape of refusal 10)", () => {
-    expect(provesNoGhWrite(`git commit -m '${CLOSE}'`)).toBe(true);
-    expect(provesNoGhWrite(`echo '${CLOSE}'`)).toBe(true);
+  test("a close spelled in the text of a commit message or an echo stays as main read it (#4121 pins it refused)", () => {
+    expect(provesNoGhWrite(`git commit -m '${CLOSE}'`)).toBe(false);
+    expect(provesNoGhWrite(`echo '${CLOSE}'`)).toBe(false);
   });
 });

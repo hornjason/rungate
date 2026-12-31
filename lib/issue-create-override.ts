@@ -285,7 +285,7 @@ function commandWords(node: SyntaxNode): string[] {
 }
 
 /** Every command `text` runs, in source order, each as its words, and whether the grammar's reading of it is `malformed`. */
-function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; stdin: Array<string | null>; malformed: boolean } {
+function parsedCommands(text: string): { commands: string[][]; looped: boolean[]; stdin: Array<string | null>; writes: boolean[]; malformed: boolean } {
   const commands: string[][] = [];
   // Parallel to `commands`: whether the command sits inside a `for`, `while`
   // or `until` (unbash reads the last two as `While`), #5154.
@@ -295,6 +295,9 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
   // it, or through a pipeline ahead of it; null when its stdin is not one
   // (#5165, #5172).
   const stdin: Array<string | null> = [];
+  // Parallel to `commands` (#5448): whether its output goes to a file, on the command itself or on a group, loop or pipeline around it.
+  const writes: boolean[] = [];
+  let writing = 0;
   // `fed` is the stdin text the node inherits. It returns the text the node
   // hands on: what a pipeline's next stage reads.
   const walk = (node: SyntaxNode, inLoop: boolean, fed: string | null): string | null => {
@@ -306,6 +309,7 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
         commands.push(words);
         looped.push(inLoop);
         stdin.push(eff);
+        writes.push(writing > 0 || writesFile(node));
       }
       forEachChild(node as never, ((c: SyntaxNode) => walk(c, inLoop, eff)) as never);
       return eff;
@@ -323,6 +327,8 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
       const own = ownStdin(node);
       if (own.set) inner = own.text;
     }
+    const writesHere = node.type === "Redirected" && writesFile(node);
+    if (writesHere) writing++;
     // `for` and `select` run their word list once and only the body per
     // iteration; `while`/`until` run the condition each time, and a C-style
     // `for ((…))` runs its test and update each time, so all of those are
@@ -336,11 +342,28 @@ function parsedCommands(text: string): { commands: string[][]; looped: boolean[]
       const r = walk(c, inLoop || wholeLoop || (bodyOnly && c === node.body), inner);
       if (r !== null) out = r;
     }) as never);
+    if (writesHere) writing--;
     return out;
   };
   const script = parse(text) as unknown as SyntaxNode;
   walk(script, false, null);
-  return { commands, looped, stdin, malformed: malformed(script) };
+  return { commands, looped, stdin, writes, malformed: malformed(script) };
+}
+
+/** Whether a node redirects its output into a file: `>`, `>>`, `&>`, `>|` to anything but `/dev/null` or another descriptor (`2>&1`). */
+function writesFile(node: SyntaxNode): boolean {
+  const redirects = [
+    ...((node.prefix as SyntaxNode[] | undefined) ?? []),
+    ...((node.suffix as SyntaxNode[] | undefined) ?? []),
+    ...((node.redirects as SyntaxNode[] | undefined) ?? []),
+  ];
+  return redirects.some(r => {
+    if (r.type !== "Redirect") return false;
+    const op = String(r.operator);
+    if (!/^(?:>|>>|&>|&>>|>\|)$/.test(op)) return false;
+    const target = String((r.target as SyntaxNode | undefined)?.value ?? "");
+    return target !== "/dev/null" && !/^&?\d+$/.test(target);
+  });
 }
 
 /**
@@ -1328,9 +1351,7 @@ export function verifyPhaseRefusal(cmd: string): string | null {
 
 /** Programs whose arguments are only ever data: they run no text they are given, so a close keyword or `$( )` in one closes nothing. */
 const DATA_HEADS = new Set([
-  "echo", "printf", "cat", "tee", "grep", "egrep", "fgrep", "rg", "wc", "head", "tail", "cut", "sort", "uniq", "ls", "cd", "mkdir",
-  "rm", "cp", "mv", "touch", "stat", "diff", "date", "test", "[", ":", "true", "false", "pwd", "sleep", "chmod", "basename",
-  "dirname", "realpath", "pushd", "popd", "export", "unset", "set", "read", "local", "declare", "readonly", "return", "exit", "wait",
+  "echo", "printf", "cat", "tee", "grep", "wc", "head", "tail", "cut", "ls", "cd", "mkdir", "touch", "date", "true", "false", ":", "pwd", "sleep", "chmod", "basename", "dirname",
 ]);
 
 /** `git` subcommands that run no argument text (a message is data); `git -c` and an alias run one, so a `-c` refuses. */
@@ -1384,13 +1405,15 @@ function ghClauseIsPlain(c: string[]): boolean {
  * proved, nor is any program that runs a file once a data clause spelled a gh word (a script written, then run).
  */
 export function provesNoGhWrite(cmd: string): boolean {
+  // A close spelled out in the text (a message, a heredoc body, an echo) is what the readings before this one pinned as refused.
+  if (LITERAL_WRITE.test(cmd) || ENVIRONMENT_RESET.test(cmd)) return false;
   if (unreadableFiling(cmd) !== null) return false;
-  const all: Array<{ c: string[]; stdin: string | null }> = [];
+  const all: Array<{ c: string[]; stdin: string | null; writes: boolean }> = [];
   const walk = (text: string, depth: number): void => {
     for (const t of [text, ...interpreterPrograms(text).map(p => p.program)]) {
       const read = parsedCommands(t);
       read.commands.forEach((c, i) => {
-        all.push({ c, stdin: read.stdin[i] });
+        all.push({ c, stdin: read.stdin[i], writes: read.writes[i] });
         // `loopedInner`, not `commandArguments`: a counter's `-c` (`wc -c FILE`) hands its value to no shell.
         if (depth < 4) for (const inner of loopedInner(c)) walk(inner, depth + 1);
       });
@@ -1398,8 +1421,9 @@ export function provesNoGhWrite(cmd: string): boolean {
   };
   walk(cmd, 0);
   let dataSpells = false;
-  const runners: Array<{ words: string[]; name: string }> = [];
-  for (const { c, stdin } of all) {
+  let writtenText: string[] = [];
+  const runners: Array<{ words: string[]; name: string; exec: boolean }> = [];
+  for (const { c, stdin, writes } of all) {
     const p = programAt(c);
     if (p === -1) {
       // Assignments only: their substitutions were walked as clauses of their own. A wrapper that took every word as a flag or a
@@ -1410,18 +1434,20 @@ export function provesNoGhWrite(cmd: string): boolean {
     const head = c[p];
     if (!/^[\w.\/~+:@%-]+$/.test(head) && head !== "[") return false; // an expansion, glob or quote-built name: unread
     const name = basename(head);
-    if (name === "eval" || name === "source" || name === "." || name === "exec" || name === "xargs") return false;
-    if (runsAsShell(head) && readsStdinProgram(c)) return false;
+    if (!headIsBare(cmd, head)) return false; // a quoted or path-spelled program name
     const rest = c.slice(p + 1);
     const fed = stdin !== null && SPELLS_GH.test(stdin);
     if (name === "gh") {
-      if (!ghClauseIsPlain(c.slice(p))) return false;
+      if (head !== "gh" || c.slice(p).some(w => /\$\(|`|\$\{/.test(w)) || !ghClauseIsPlain(c.slice(p))) return false;
       continue;
     }
-    // A print of one or two letters builds a name piece by piece (`printf g; printf h`).
-    if ((name === "echo" || name === "printf") && rest.some(w => /^[A-Za-z]{1,2}$/.test(w))) return false;
+    if (name === "echo" || name === "printf") {
+      // A print of one or two letters builds a name piece by piece (`printf g; printf h`).
+      if (rest.some(w => /^[A-Za-z]{1,2}$/.test(w))) return false;
+    }
     if (DATA_HEADS.has(name)) {
       if (fed || rest.some(w => SPELLS_GH.test(w))) dataSpells = true;
+      if (writes || name === "tee") writtenText.push(...rest.filter(w => !w.startsWith("-")), ...(stdin !== null ? [stdin] : []));
       continue;
     }
     if (name === "git") {
@@ -1430,15 +1456,35 @@ export function provesNoGhWrite(cmd: string): boolean {
       continue;
     }
     if (fed) return false; // a program is handed text that spells gh
-    runners.push({ words: rest, name });
+    const exec = runsAsShell(head) || SCRIPT_RUNNERS.test(name);
+    if (!exec && name !== "sed") return false; // a program the reading knows nothing about (`sort --compress-program`, `trap`, `find -exec`, `docker`)
+    if (runsAsShell(head) && readsStdinProgram(c)) return false;
+    runners.push({ words: rest, name, exec });
   }
+  const runsSomething = runners.some(r => r.exec);
+  // Text written to a file on a line that runs a program may be that program's script: only a plain literal is let through.
+  if (runsSomething && writtenText.some(t => !PLAIN_TEXT.test(t))) return false;
   for (const r of runners) {
-    if (dataSpells) return false; // a program runs something while text that spells gh was written or printed on the line
+    if (dataSpells && r.exec) return false; // a program runs something while text that spells gh was written or printed on the line
     const text = r.words.join(" ");
+    if (/[;&|]\s*(?:(?:ba|z|k|da)?sh|eval|source)\b/.test(text) && /\$|`/.test(text)) return false;
+    if (SCRIPT_RUNNERS.test(r.name) && r.words.some(w => /^-[A-Za-z]*i/.test(w) && !/^--/.test(w))) return false; // in-place edit
     if (!SPELLS_GH.test(text)) continue;
-    if (!SCRIPT_RUNNERS.test(r.name) || LITERAL_WRITE.test(text)) return false;
+    if (!SCRIPT_RUNNERS.test(r.name)) return false;
     const file = r.words.findIndex(w => !w.startsWith("-"));
     if (file === -1 || r.words.slice(0, file).some(w => EVAL_FLAG.test(w))) return false;
   }
   return true;
+}
+
+/** Text a print or heredoc may write to a file on a line that runs a program: no expansion but `$?` `$!` `$$`, no escape, no format but a bare `%s`, no gh or close word, no word that prints, encodes or runs. */
+const PLAIN_TEXT = /^(?!.*(?:\\|\$(?![?!$])|`|%(?!s)|[*?[{]|\b(?:printf|echo|base64|eval|bash|sh|source)\b))(?!.*(?:\bgh\b|clos|issue|merge)).*$/is;
+
+/** An assignment that changes what the shell runs or how it finds a program (PATH, an `ENV`-style startup file, an exported variable the tools read), anywhere on the line. */
+const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|LD_[A-Z_]+|GIT_[A-Z_]+|GH_[A-Z_]+|HOME|SHELL)=|\btrap\b|\balias\b/;
+
+/** The program name as the line spells it: the word appears unquoted and not path-qualified somewhere on the line. */
+function headIsBare(cmd: string, head: string): boolean {
+  const esc = head.replace(/[.*+?^${}()|[\]\\\/]/g, "\\$&");
+  return new RegExp(`(?:^|[\\s;&|(){}'"])${esc}(?=[\\s;&|(){}<>]|$)`).test(cmd);
 }
