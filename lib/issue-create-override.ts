@@ -1488,6 +1488,8 @@ export function provesNoGhWrite(cmd: string): boolean {
     if (!exec && name !== "sed") return false; // a program the reading knows nothing about (`sort --compress-program`, `trap`, `find -exec`, `docker`)
     if (name === "sed" && !sedIsData(rest, cmd)) return false; // `sed e` and `s///e` run text, `-f` reads a script, `-i` and `w` write
     if (runsAsShell(head) && readsStdinProgram(c)) return false;
+    // `xargs sh -c`: the words its stdin carries become the program's arguments, built where this reading cannot see them.
+    if (exec && c.slice(0, p).some(w => basename(w) === "xargs")) return false;
     runners.push({ words: rest, name, exec, inSubst });
   }
   const runsSomething = runners.some(r => r.exec);
