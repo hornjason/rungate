@@ -1234,7 +1234,11 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
     g(checkout, ["commit", "-q", "-m", message], daysAgo);
   };
 
+  // #5450: this fixture is ~40 git subprocesses. Under bun's default 10 s hook budget it took 10_916 ms on a loaded
+  // release runner and spent 0.8.80-rc.0. MEASURED: about 1.8 s idle (five local runs, 1.71-1.81 s), so the 10.9 s was a 6x slowdown; 60 s is 5.5x the failing run.
+  const BEFORE_ALL_BUDGET_MS = 60_000;
   beforeAll(() => {
+    const started = performance.now();
     root = mkdtempSync(join(tmpdir(), "rg-mergeref-base-"));
     const bare = join(root, "hornjason", "rungate.git");
     checkout = join(root, "checkout");
@@ -1311,7 +1315,8 @@ describe("#4278: the breaker is read on the pull request's base, not the checkou
       g(checkout, ["push", "-q", "origin", name]);
     }
     g(checkout, ["checkout", "-q", "rg/planted"]);
-  });
+    console.log(`#5450: the #4278 beforeAll took ${Math.round(performance.now() - started)} ms (budget ${BEFORE_ALL_BUDGET_MS} ms)`);
+  }, BEFORE_ALL_BUDGET_MS);
   afterAll(() => {
     try { rmSync(root, { recursive: true, force: true }); } catch {}
   });
