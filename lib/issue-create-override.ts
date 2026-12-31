@@ -1574,7 +1574,7 @@ function unquotedWord(cmd: string, word: string): boolean {
 }
 
 /** Shapes the grammar's reading cannot vouch for: a hook file written, an escaped substitution, arithmetic, a substitution that opens a heredoc. */
-const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<<|\[\[|\(\(|\blet\s|\bprintf\s+-v\b|\$\{[^}]*[@[:(]|\$\[|\b\w+\[[^\]]*\]\+?=|\*\(e:|\b[\w-]+\s*\(\)\s*\{|\bfunction\s+[\w-]/;
+const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<<|\[\[|\(\(|\blet\s|\bprintf\s+-v\b|\$\{[^}]*@|\$\{\w+\[|\$\{\w+:(?![-=+?])|\$\{\(|\$\[|\b\w+\[[^\]]*\]\+?=(?![>=~])|\*\(e:|\b[\w-]+\s*\(\)\s*\{|\bfunction\s+[\w-]/;
 
 /** A backtick body that holds a `$( )`, read outside single quotes (text in them is data). */
 const NESTED_BACKTICK = /(?<!\\)`[^`]*\$\(/;
