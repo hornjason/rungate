@@ -67,3 +67,21 @@ describe("#5445: what the two fixes must not let through", () => {
     expect(["one", "ambiguous"]).toContain(read(line));
   });
 });
+
+describe("#5445 review: an expansion where the twins spell the close", () => {
+  test.each([
+    ["A expansion twin: a variable verb beside single-quoted backtick text", "echo 'a `b' | tail -2; gh issue $V 5"],
+    ["B expansion twin: a variable verb beside a group listing docker", `ssh mini '(true && docker ps --format "{{.Names}} {{.S}}" | head); gh issue $V 5'`],
+  ])("%s", (_name, line) => {
+    expect(["one", "ambiguous"]).toContain(read(line));
+  });
+});
+
+describe("#5445 review: a long run of closing parentheses is read in linear time", () => {
+  test("32000 closers on a group's last filter", () => {
+    const line = `ssh mini '(docker ps --format "{{.A}} {{.B}}" | head x${")".repeat(32000)}y)'`;
+    const t0 = performance.now();
+    read(line);
+    expect(performance.now() - t0).toBeLessThan(500);
+  });
+});

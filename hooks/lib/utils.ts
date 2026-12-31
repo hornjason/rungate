@@ -1507,7 +1507,7 @@ function outputStaysInert(s: Stmt, ctx: { read: (s: Stmt) => StmtWords; all: Stm
     const read = ctx.read(next);
     // #5445: the `)` that closes a `( … )` group the pipeline began in ends its last filter (`(docker ps | head -12)`). It is read off the last word only; a group that goes on into another pipe or a redirect is still met by this loop and the `<>` test below.
     const groupEnd = withoutGroupClosers(next.bare) !== next.bare;
-    const nextWords = groupEnd ? [...read.words.slice(0, -1), ...(read.words.length ? [unparen(read.words[read.words.length - 1], /\)+$/)] : [])].filter(w => w.text !== "" || w.quoted) : read.words;
+    const nextWords = groupEnd ? [...read.words.slice(0, -1), ...(read.words.length ? [withText(read.words[read.words.length - 1], withoutGroupClosers(read.words[read.words.length - 1].text))] : [])].filter(w => w.text !== "" || w.quoted) : read.words;
     const nextHead = groupEnd ? nextWords[read.at] : read.head;
     // `sort -o FILE` and `uniq IN OUT` write a file: any option letter o or an operand pair is refused by reading only plain counters.
     if (next.subst || /[<>(){}]/.test(groupEnd ? withoutGroupClosers(next.bare) : next.bare) || !nextHead || nextHead.meta || nextHead.quoted || !/^(?:head|tail|wc|sort|uniq|grep|egrep|fgrep|cut|tr|column)$/.test(nextHead.text)) return null;
