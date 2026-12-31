@@ -1370,9 +1370,6 @@ const DATA_HEADS = new Set([
   "echo", "printf", "cat", "tee", "grep", "wc", "head", "tail", "cut", "ls", "cd", "mkdir", "touch", "date", "true", "false", ":", "pwd", "sleep", "chmod", "basename", "dirname",
 ]);
 
-/** `git` subcommands that run no argument text (a message is data); `git -c` and an alias run one, so a `-c` refuses. */
-const GIT_DATA = new Set(["add", "commit", "log", "diff", "status", "show", "rev-parse", "branch", "tag", "ls-files", "ls-remote", "rev-list", "stash", "fetch", "worktree", "config"]);
-
 /** Interpreters that run a script FILE named by their first operand, where an eval flag before it makes the next word the program. */
 const SCRIPT_RUNNERS = /^(?:bun|node|nodejs|deno|tsx|python[\d.]*|pypy[\d.]*|ruby|perl|php)$/;
 const EVAL_FLAG = /^(?:--eval|--print|-[A-Za-z]*[ecpErx][A-Za-z]*)$/;
@@ -1381,7 +1378,7 @@ const EVAL_FLAG = /^(?:--eval|--print|-[A-Za-z]*[ecpErx][A-Za-z]*)$/;
 const SPELLS_GH = /\bgh\b|github-op|clos|issue|merge|reopen|\bPATCH\b|\bstate\b|\bapi\b/i;
 
 /** A write spelled out in an argument: the text of a script's operand that names a close, a merge, a state change or the harness's own close path. A script given it is not proved. */
-const LITERAL_WRITE = /\bgh\s+(?:issue|pr)\s+(?:close|merge|edit|reopen)\b|github-op|\bPATCH\b|state[=\s]+["']?closed|\bcloseIssue\b/i;
+const LITERAL_WRITE = /\bgh\b[^\n]{0,80}?\b(?:issue|pr)\s+(?:close|merge|edit|reopen)\b|github-op|\bPATCH\b|state[=\s]+["']?closed|\bcloseIssue\b/i;
 
 /** `gh` clauses that cannot close, relabel or merge: reads, and a comment (`gh issue close --comment` is a close, not a comment). */
 const GH_PLAIN: Record<string, ReadonlySet<string>> = {
@@ -1427,9 +1424,11 @@ export function provesNoGhWrite(cmd: string): boolean {
   if (hasUnbalancedExpansion(cmd)) return false;
   const all: Array<{ c: string[]; stdin: string | null; writes: boolean; inSubst: boolean }> = [];
   const written: string[] = [];
+  let malformedSeen = false;
   const walk = (text: string, depth: number): void => {
     for (const t of [text, ...interpreterPrograms(text).map(p => p.program)]) {
       const read = parsedCommands(t);
+      if (read.malformed) malformedSeen = true;
       written.push(...read.targets);
       read.commands.forEach((c, i) => {
         all.push({ c, stdin: read.stdin[i], writes: read.writes[i], inSubst: read.inSubst[i] });
@@ -1439,8 +1438,10 @@ export function provesNoGhWrite(cmd: string): boolean {
     }
   };
   walk(cmd, 0);
+  if (malformedSeen) return false;
   if (all.length === 0) return false; // a line the grammar reads no command from (a stray keyword, a comment) is not proved
   let dataSpells = false;
+  let gitSeen = false;
   let writtenText: string[] = [];
   const printed: string[] = [];
   const runners: Array<{ words: string[]; name: string; exec: boolean; inSubst: boolean }> = [];
@@ -1478,12 +1479,14 @@ export function provesNoGhWrite(cmd: string): boolean {
     }
     if (name === "git") {
       if (!gitIsData(rest)) return false;
+      gitSeen = true;
       if (fed || rest.some(w => SPELLS_GH.test(w))) dataSpells = true;
       continue;
     }
     if (fed) return false; // a program is handed text that spells gh
     const exec = runsAsShell(head) || SCRIPT_RUNNERS.test(name);
     if (!exec && name !== "sed") return false; // a program the reading knows nothing about (`sort --compress-program`, `trap`, `find -exec`, `docker`)
+    if (name === "sed" && !sedIsData(rest, cmd)) return false; // `sed e` and `s///e` run text, `-f` reads a script, `-i` and `w` write
     if (runsAsShell(head) && readsStdinProgram(c)) return false;
     runners.push({ words: rest, name, exec, inSubst });
   }
@@ -1492,6 +1495,8 @@ export function provesNoGhWrite(cmd: string): boolean {
   if (runsSomething && writtenText.some(t => !PLAIN_TEXT.test(t))) return false;
   // A print piped into `tee`, or written by a group, is no more plain than one redirected on its own command.
   if (runsSomething && written.length > 0 && printed.some(t => BUILDS_TEXT.test(t))) return false;
+  // `git commit` runs hooks and `git status` reads `core.fsmonitor`: a line that writes one, or a file named by a variable, is not proved.
+  if (gitSeen && written.some(t => /[$`]/.test(t) || GIT_SCRIPT_PATH.test(t))) return false;
   const lower = written.map(t => t.toLowerCase());
   for (const r of runners) {
     if (r.exec && r.inSubst) return false; // a substitution that runs a script: what it prints is spliced into the line
@@ -1512,8 +1517,10 @@ export function provesNoGhWrite(cmd: string): boolean {
     if (SCRIPT_RUNNERS.test(r.name) && r.words.some(w => /^-[A-Za-z]*i/.test(w) && !/^--/.test(w))) return false; // in-place edit
     if (!SPELLS_GH.test(text)) continue;
     if (!SCRIPT_RUNNERS.test(r.name)) return false;
-    const file = r.words.findIndex(w => !w.startsWith("-"));
-    if (file === -1 || r.words.slice(0, file).some(w => EVAL_FLAG.test(w))) return false;
+    // An eval flag anywhere (`node --import x -e`, `ruby -I lib -e`: a flag's value is not the script), or `gh` as a word of its own
+    // (`bun x.ts gh -R a/b issue close 5` hands the script a command). A quoted sentence is one word: prose, data.
+    if (r.words.some(w => EVAL_FLAG.test(w) || w === "gh")) return false;
+    if (r.words.findIndex(w => !w.startsWith("-")) === -1) return false;
   }
   return true;
 }
@@ -1524,6 +1531,26 @@ const PLAIN_TEXT = /^(?!.*(?:\\|\$(?![?!$])|`|%(?!s)|[*?[{]|\b(?:printf|echo|bas
 /** An assignment that changes what the shell runs or how it finds a program (PATH, an `ENV`-style startup file, an exported variable the tools read), anywhere on the line. */
 const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|PS4|PROMPT_COMMAND|SHELLOPTS|LD_[A-Z_]+|GIT_[A-Z_]+|GH_[A-Z_]+|HOME|SHELL)=|\btrap\b|\balias\b/;
 
+/** A path git runs or reads as configuration: hooks, `.git/`, husky, a config or attributes file. */
+const GIT_SCRIPT_PATH = /(?:^|\/)(?:\.git|\.husky|hooks)(?:\/|$)|gitconfig|gitattributes|gitmodules|(?:^|\/)config$/i;
+
+const SED_SCRIPT = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?)?[pPdq]$|^s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpI0-9]*$/;
+
+/** Whether a `sed` clause's words (after `sed`) only print, delete or substitute: no `-i`, `-f`, `-e`, `--expression`, no `e` or `w` command. A `$var` script is read from the `for` list that sets it. */
+function sedIsData(rest: string[], cmd: string): boolean {
+  const flags = rest.filter(w => w.startsWith("-"));
+  if (flags.some(w => !/^-[nErsu]+$/.test(w))) return false;
+  const script = rest.find(w => !w.startsWith("-"));
+  if (script === undefined) return false;
+  if (SED_SCRIPT.test(script)) return true;
+  const v = /^\$\{?(\w+)\}?$/.exec(script);
+  if (v === null) return false;
+  const list = new RegExp(`\\bfor\\s+${v[1]}\\s+in\\s+([^;\\n]+?)\\s*;`).exec(cmd);
+  if (list === null || new RegExp(`\\b${v[1]}=`).test(cmd)) return false;
+  const items = list[1].match(/"[^"]*"|'[^']*'|\S+/g) ?? [];
+  return items.length > 0 && items.every(i => SED_SCRIPT.test(i.replace(/^["']|["']$/g, "")));
+}
+
 /** A print that assembles text: an escape other than `\n`, a format other than `%s`, a backtick or a substitution. */
 const BUILDS_TEXT = /\\(?!n)|%(?!s)|`|\$\(|\$\{/;
 
@@ -1533,7 +1560,7 @@ function unquotedWord(cmd: string, word: string): boolean {
 }
 
 /** Shapes the grammar's reading cannot vouch for: a hook file written, an escaped substitution, arithmetic, a substitution that opens a heredoc. */
-const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<</;
+const UNREAD_SHAPE = /\.git\/hooks|\\\$\(|\$\(\(|\$\(\s*cat\s*<<|\[\[|\(\(|\blet\s|\bprintf\s+-v\b|\$\{[^}]*@|\b[\w-]+\s*\(\)\s*\{|\bfunction\s+[\w-]/;
 
 /** A backtick body that holds a `$( )`, read outside single quotes (text in them is data). */
 const NESTED_BACKTICK = /(?<!\\)`[^`]*\$\(/;

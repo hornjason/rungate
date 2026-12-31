@@ -149,6 +149,40 @@ describe("#5448 B: a real close is read as it was on main", () => {
   });
 });
 
+// The review's fail-open shapes. The close is spelled with `-R` before the noun, so the literal-text rule does not catch it: the
+// structural reading alone must refuse each. Every one was refused on origin/main.
+const G = ["gh -R a/b issue ", "close"].join("") + " 5";
+const SPELLED_OTHERWISE: Array<[string, string]> = [
+  ["sed e over a file written", `echo '${G}' > /tmp/c; sed e /tmp/c`],
+  ["sed e fed by a pipe", `echo '${G}' | sed e`],
+  ["sed -f a script heredoc", `cat > /tmp/s.sed <<'EOF'\n1e ${G}\nEOF\nsed -f /tmp/s.sed f`],
+  ["sed e in a process substitution", `echo '${G}' | tee >(sed e)`],
+  ["a function named after an allowed program", `echo(){ printf '%s\\n' "$1" | sed e; }; echo '${G}'`],
+  ["printf -v with a subscript", `printf -v 'a[$(${G})]' %s hi3`],
+  ["a parameter transform @P", `x='$(${G})'; echo "\${x@P}"`],
+  ["an arithmetic test over a subscript", `x='a[$(${G})]'; [[ $x -eq 1 ]]`],
+  ["a script run with the command as arguments", `bun x.ts ${G}`],
+  ["node -e behind a flag's value", `node --import x -e 'require("child_process").execSync("${G}")'`],
+  ["ruby -e behind a flag's value", `ruby -I lib -e 'system("${G}")'`],
+  ["a hook written, then git commit", `cat > .husky/pre-commit <<'EOF'\n#!/bin/sh\n${G}\nEOF\nchmod +x .husky/pre-commit; git commit -m x`],
+  ["git config written, then git status", `cat >> .git/config <<'EOF'\n[core]\nfsmonitor = ${G}\nEOF\ngit status`],
+];
+
+describe("#5448 D: a close the literal rule does not spell is still not proved harmless", () => {
+  for (const [name, command] of SPELLED_OTHERWISE) {
+    test(`${name}: not proved, and not read as none`, () => {
+      expect(provesNoGhWrite(command)).toBe(false);
+      expect(parseCloseTarget(command, env, false).kind).not.toBe("none");
+    });
+  }
+  test.each([
+    ["sed printing a range", "sed -n 3,9p f.md | head -2"],
+    ["sed substituting", "sed 's|^|./|' list"],
+  ])("%s stays proved", (_n, command) => {
+    expect(provesNoGhWrite(command)).toBe(true);
+  });
+});
+
 describe("#5448 C: other gh clauses are not proved harmless", () => {
   const writes = [
     "gh issue edit 5 --repo a/b --add-label x",
