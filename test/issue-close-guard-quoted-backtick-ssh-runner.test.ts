@@ -85,3 +85,13 @@ describe("#5445 review: a long run of closing parentheses is read in linear time
     expect(performance.now() - t0).toBeLessThan(500);
   });
 });
+
+describe("#5445 Ops-400: a backtick span in an interpreter's program string that runs a close is never none", () => {
+  const B = "`";
+  test.each([
+    ["perl print of a quoted span, then system running a backtick close", `perl -e "print '${B}x${B}'; system('echo ${B}gh issue $V 5${B}')"`],
+    ["python print of a quoted span, then os.system running a backtick close", `python3 -c "import os; print('${B}x${B}'); os.system('echo ${B}gh issue $V 5${B}')"`],
+  ])("%s", (_name, line) => {
+    expect(read(line)).toBe("ambiguous");
+  });
+});

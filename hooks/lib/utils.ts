@@ -1196,7 +1196,7 @@ function commandMentionsClose(words: ShellWord[], headRuns = true, depth = 0, te
   for (const w of words) {
     if (!w.meta) continue;
     // #5445: a backtick inside single quotes is text (`tick` unset, #5062), and the word holds no `$(`: no substitution opens here.
-    if (w.open < 0 && !w.tick && !/\$\(/.test(w.text)) continue;
+    if (depth === 0 && w.open < 0 && !w.tick && !/\$\(/.test(w.text)) continue;
     const at = w.open >= 0 ? w.open + 2 : w.text.indexOf("`") + 1;
     if (at <= 0 || !/\$\(|`/.test(w.text)) continue;
     // #5355: an arithmetic `$(( … ))` is read as its expression, cut at its own `))`: the word's last `)` may close an outer `$( )` instead.
