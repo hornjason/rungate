@@ -1557,8 +1557,15 @@ function substBodyHoldsGh(cmd: string): boolean {
   const docs: Array<{ from: number; to: number; quoted: boolean }> = [];
   for (const h of cmd.matchAll(/<<-?[ \t]*(['"]?)(\w+)\1[^\n]*\n/g)) {
     const from = (h.index ?? 0) + h[0].length;
-    const e = new RegExp(`^[ \\t]*${h[2]}[ \\t]*$`, "m").exec(cmd.slice(from));
-    docs.push({ from, to: e === null ? cmd.length : from + e.index, quoted: h[1] !== "" });
+    // The delimiter line is found by string comparison, never by building a pattern from the command's own text.
+    let to = cmd.length;
+    for (let at = from; at < cmd.length; ) {
+      const nl = cmd.indexOf("\n", at);
+      const lineEnd = nl < 0 ? cmd.length : nl;
+      if (cmd.slice(at, lineEnd).trim() === h[2]) { to = at; break; }
+      at = lineEnd + 1;
+    }
+    docs.push({ from, to, quoted: h[1] !== "" });
   }
   for (let i = 0; i < cmd.length; i++) {
     const doc = docs.find(d => i >= d.from && i < d.to);

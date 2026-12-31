@@ -154,6 +154,7 @@ describe("#5448 B: a real close is read as it was on main", () => {
 
 // The review's fail-open shapes. The close is spelled with `-R` before the noun and a quote inside the verb, so the literal-text rule does not catch it: the
 // structural reading alone must refuse each. Every one was refused on origin/main.
+const D = "$"; // a literal dollar for the template rows below
 const G = ["gh -R a/b issue cl\"o\"", "se"].join("") + " 5";
 const SPELLED_OTHERWISE: Array<[string, string]> = [
   ["sed e over a file written", `echo '${G}' > /tmp/c; sed e /tmp/c`],
@@ -187,9 +188,9 @@ const SPELLED_OTHERWISE: Array<[string, string]> = [
   ["VISUAL set, then git commit", `VISUAL='${G}'; git commit`],
   ["BROWSER set, then gh issue view --web", `BROWSER='${G}'; gh issue view 5 --web`],
   // Round 3: the stance. One row per class, plus two siblings each beyond the ones Ops named.
-  ["class 1: ${!a[x]} re-reads a spliced subscript", `x='y[$(${G})]'; a=(1 2); echo "\${!a[x]}"`],
+  ["class 1: ${!a[x]} re-reads a spliced subscript", `x='y[$(${G})]'; a=(1 2); echo "${D}{!a[x]}"`],
   ["class 1: a=([x]=1)", `x='y[$(${G})]'; a=([x]=1)`],
-  ["class 1: ${#a[x]}", `x='y[$(${G})]'; a=(1 2); echo "\${#a[x]}"`],
+  ["class 1: ${#a[x]}", `x='y[$(${G})]'; a=(1 2); echo "${D}{#a[x]}"`],
   ["class 1 sibling: let", `x='y[$(${G})]'; let "z=a[x]"`],
   ["class 1 sibling: backtick body", `x='y[\`${G}\`]'; a[x]=1`],
   ["class 2: *(.e:G:)", `ls *(.e:'${G}':)`],
@@ -203,13 +204,13 @@ const SPELLED_OTHERWISE: Array<[string, string]> = [
   ["class 3 sibling: deno eval", `deno eval '${G}'`],
   ["class 3 sibling: node -p", `node -p '${G}'`],
   ["class 4: select binds the sed script", `select s in '1e ${G}'; do sed -n "$s" f; done <<< 1`],
-  ["class 4: := binds the sed script", `: "\${s:=1e ${G}}"; sed -n "$s" f`],
+  ["class 4: := binds the sed script", `: "${D}{s:=1e ${G}}"; sed -n "$s" f`],
   ["class 4: printf -v binds the sed script", `printf -v s '1e ${G}'; sed -n "$s" f`],
   ["class 4 sibling: read binds the sed script", `read s <<< '1e ${G}'; sed -n "$s" f`],
   ["class 4 sibling: += binds the sed script", `s+='1e ${G}'; sed -n "$s" f`],
   ["class 5: GIT_EDITOR+=", `GIT_EDITOR+=';${G};:'; git commit`],
   ["class 5: backtick body sets PATH", `\`PATH=/tmp/pp; ${G}\``],
-  ["class 5 sibling: GIT_PAGER :=", `: "\${GIT_PAGER:=${G}}"; git log`],
+  ["class 5 sibling: GIT_PAGER :=", `: "${D}{GIT_PAGER:=${G}}"; git log`],
   ["class 5 sibling: read EDITOR", `read EDITOR <<< '${G}'; git commit`],
 ];
 
