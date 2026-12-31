@@ -1321,3 +1321,119 @@ export function verifyPhaseRefusal(cmd: string): string | null {
     "is not an override."
   );
 }
+
+// ---------------------------------------------------------------------------
+// #5448: a line whose commands the grammar reads, and none of which can write to GitHub.
+// ---------------------------------------------------------------------------
+
+/** Programs whose arguments are only ever data: they run no text they are given, so a close keyword or `$( )` in one closes nothing. */
+const DATA_HEADS = new Set([
+  "echo", "printf", "cat", "tee", "grep", "egrep", "fgrep", "rg", "wc", "head", "tail", "cut", "sort", "uniq", "ls", "cd", "mkdir",
+  "rm", "cp", "mv", "touch", "stat", "diff", "date", "test", "[", ":", "true", "false", "pwd", "sleep", "chmod", "basename",
+  "dirname", "realpath", "pushd", "popd", "export", "unset", "set", "read", "local", "declare", "readonly", "return", "exit", "wait",
+]);
+
+/** `git` subcommands that run no argument text (a message is data); `git -c` and an alias run one, so a `-c` refuses. */
+const GIT_DATA = new Set(["add", "commit", "log", "diff", "status", "show", "rev-parse", "branch", "tag", "ls-files", "ls-remote", "rev-list", "stash", "fetch", "worktree", "config"]);
+
+/** Interpreters that run a script FILE named by their first operand, where an eval flag before it makes the next word the program. */
+const SCRIPT_RUNNERS = /^(?:bun|node|nodejs|deno|tsx|python[\d.]*|pypy[\d.]*|ruby|perl|php)$/;
+const EVAL_FLAG = /^(?:--eval|--print|-[A-Za-z]*[ecpErx][A-Za-z]*)$/;
+
+/** Words that could spell a write to GitHub: gh, a state or merge word, the harness's own close path. Deliberately loose: it only decides what falls through. */
+const SPELLS_GH = /\bgh\b|github-op|clos|issue|merge|reopen|\bPATCH\b|\bstate\b|\bapi\b/i;
+
+/** A write spelled out in an argument: the text of a script's operand that names a close, a merge, a state change or the harness's own close path. A script given it is not proved. */
+const LITERAL_WRITE = /\bgh\s+(?:issue|pr)\s+(?:close|merge|edit|reopen)\b|github-op|\bPATCH\b|state[=\s]+["']?closed|\bcloseIssue\b/i;
+
+/** `gh` clauses that cannot close, relabel or merge: reads, and a comment (`gh issue close --comment` is a close, not a comment). */
+const GH_PLAIN: Record<string, ReadonlySet<string>> = {
+  issue: new Set(["view", "list", "status", "comment"]),
+  pr: new Set(["view", "list", "status", "diff", "checks", "comment"]),
+  run: new Set(["view", "list"]),
+  repo: new Set(["view", "list"]),
+  release: new Set(["view", "list"]),
+  auth: new Set(["status"]),
+  search: new Set(["issues", "prs", "repos", "code", "commits"]),
+};
+
+/** Whether this `gh` clause (its words from `gh` on) is a read or a comment: one that cannot change an issue's or pull request's state. */
+function ghClauseIsPlain(c: string[]): boolean {
+  const api = apiCall(c);
+  // Fields turn an unspecified method into a POST; with an explicit GET they are query parameters.
+  if (api !== null) return api.endpoint !== null && (api.method === "GET" || (api.method === null && api.fields.size === 0 && !api.hasInput));
+  const positional: string[] = [];
+  for (let i = 1; i < c.length && positional.length < 2; i++) {
+    if (/^(?:-R|--repo|--hostname)$/.test(c[i])) { i++; continue; }
+    if (c[i].startsWith("-")) continue;
+    positional.push(c[i]);
+  }
+  return positional.length === 2 && GH_PLAIN[positional[0]]?.has(positional[1]) === true;
+}
+
+/**
+ * #5448: true only when the bash grammar reads the whole line, at every depth of `$( )`, `bash -c`, `eval` and heredoc bodies it
+ * hands to a shell, and no command in it can write to GitHub or run text the grammar did not read. Anything else is `false`, and
+ * the caller reads the line as before. Text inside a heredoc body, a quoted argument, a query string or a commit message is the
+ * data words of ONE clause: a close keyword or an expansion there is not a command (`clauses` walks only what runs).
+ *
+ * A clause is proved harmless when its program is a literal word and one of: `gh` reading or commenting (`ghClauseIsPlain`); a
+ * `DATA_HEADS` program or a data `git` subcommand; a script-file interpreter given a file, with no eval flag before it, whose
+ * arguments spell no gh word; any other program whose arguments spell no gh word. A program that runs text (`eval`, `source`, `.`,
+ * a shell reading a program on stdin, `ssh`, an interpreter's `-e` program) with a gh word anywhere in its arguments is not
+ * proved, nor is any program that runs a file once a data clause spelled a gh word (a script written, then run).
+ */
+export function provesNoGhWrite(cmd: string): boolean {
+  if (unreadableFiling(cmd) !== null) return false;
+  const all: Array<{ c: string[]; stdin: string | null }> = [];
+  const walk = (text: string, depth: number): void => {
+    for (const t of [text, ...interpreterPrograms(text).map(p => p.program)]) {
+      const read = parsedCommands(t);
+      read.commands.forEach((c, i) => {
+        all.push({ c, stdin: read.stdin[i] });
+        // `loopedInner`, not `commandArguments`: a counter's `-c` (`wc -c FILE`) hands its value to no shell.
+        if (depth < 4) for (const inner of loopedInner(c)) walk(inner, depth + 1);
+      });
+    }
+  };
+  walk(cmd, 0);
+  let dataSpells = false;
+  const runners: Array<{ words: string[]; name: string }> = [];
+  for (const { c, stdin } of all) {
+    const p = programAt(c);
+    if (p === -1) continue; // assignments only: their substitutions were walked as clauses of their own
+    const head = c[p];
+    if (!/^[\w.\/~+:@%-]+$/.test(head) && head !== "[") return false; // an expansion, glob or quote-built name: unread
+    const name = basename(head);
+    if (name === "eval" || name === "source" || name === "." || name === "exec" || name === "xargs") return false;
+    if (runsAsShell(head) && readsStdinProgram(c)) return false;
+    const rest = c.slice(p + 1);
+    const fed = stdin !== null && SPELLS_GH.test(stdin);
+    if (name === "gh") {
+      if (!ghClauseIsPlain(c.slice(p))) return false;
+      continue;
+    }
+    // A print of one or two letters builds a name piece by piece (`printf g; printf h`).
+    if ((name === "echo" || name === "printf") && rest.some(w => /^[A-Za-z]{1,2}$/.test(w))) return false;
+    if (DATA_HEADS.has(name)) {
+      if (fed || rest.some(w => SPELLS_GH.test(w))) dataSpells = true;
+      continue;
+    }
+    if (name === "git") {
+      if (rest.some(w => w === "-c" || w.startsWith("--config") || w.startsWith("!")) || !GIT_DATA.has(rest.find(w => !w.startsWith("-")) ?? "")) return false;
+      if (fed || rest.some(w => SPELLS_GH.test(w))) dataSpells = true;
+      continue;
+    }
+    if (fed) return false; // a program is handed text that spells gh
+    runners.push({ words: rest, name });
+  }
+  for (const r of runners) {
+    if (dataSpells) return false; // a program runs something while text that spells gh was written or printed on the line
+    const text = r.words.join(" ");
+    if (!SPELLS_GH.test(text)) continue;
+    if (!SCRIPT_RUNNERS.test(r.name) || LITERAL_WRITE.test(text)) return false;
+    const file = r.words.findIndex(w => !w.startsWith("-"));
+    if (file === -1 || r.words.slice(0, file).some(w => EVAL_FLAG.test(w))) return false;
+  }
+  return true;
+}

@@ -1,6 +1,7 @@
 import { readdirSync, readFileSync, existsSync, statSync, realpathSync } from 'fs';
 import { delimiter, isAbsolute, join, posix } from 'path';
 import { isRunDirectory } from '../../lib/active-workflow';
+import { provesNoGhWrite } from "../../lib/issue-create-override";
 
 // One binding for "where is the work directory", in `./paths` (#1668). This
 // file used to declare a second one as
@@ -3778,6 +3779,9 @@ function dropDataHeredocBodies(command: string): { command: string; spelled: boo
 }
 
 export function parseCloseTarget(command: string, env: NodeJS.ProcessEnv = process.env, skipComments = false): CloseTarget {
+  // #5448: one structural gate before the text readings below. The grammar reads every command the line runs; when none can write to
+  // GitHub, a close word or an expansion in a heredoc body, a quoted argument or a message is data. Anything else is read as before.
+  if (provesNoGhWrite(command)) return { kind: "none" };
   command = withoutSubstitutionHeredocBodies(command);
   if (isInertCatHeredoc(command)) return { kind: "none" };
   const { command: shellText, spelled } = dropDataHeredocBodies(command);
