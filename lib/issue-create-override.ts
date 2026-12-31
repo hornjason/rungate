@@ -1534,7 +1534,18 @@ const ENVIRONMENT_RESET = /(?:^|[\s;&|(])(?:export\s+)?(?:PATH|BASH_ENV|ENV|IFS|
 /** A path git runs or reads as configuration: hooks, `.git/`, husky, a config or attributes file. */
 const GIT_SCRIPT_PATH = /(?:^|\/)(?:\.git|\.husky|hooks)(?:\/|$)|gitconfig|gitattributes|gitmodules|(?:^|\/)config$/i;
 
-const SED_SCRIPT = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?)?[pPdq]$|^s(.)(?:(?!\1).)*\1(?:(?!\1).)*\1[gpI0-9]*$/;
+const SED_PRINT = /^(?:(?:\d+|\$)(?:,(?:\d+|\$))?)?[pPdq]$/;
+
+/** The whole script is one `s` command: `sDfromDtoDflags` with a delimiter that is no letter, digit, space or backslash, and flags of g, p, I or digits (no `e`, no `w`). A character walk, no backtracking. */
+function sedSubstitutes(script: string): boolean {
+  if (script.length < 4 || script[0] !== "s") return false;
+  const d = script[1];
+  if (/[A-Za-z0-9\s\\]/.test(d)) return false;
+  const parts = script.slice(2).split(d);
+  return parts.length === 3 && /^[gpI0-9]*$/.test(parts[2]);
+}
+
+const SED_SCRIPT = { test: (s: string): boolean => SED_PRINT.test(s) || sedSubstitutes(s) };
 
 /** Whether a `sed` clause's words (after `sed`) only print, delete or substitute: no `-i`, `-f`, `-e`, `--expression`, no `e` or `w` command. A `$var` script is read from the `for` list that sets it. */
 function sedIsData(rest: string[], cmd: string): boolean {
