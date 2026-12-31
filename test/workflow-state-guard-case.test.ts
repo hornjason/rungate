@@ -46,7 +46,7 @@
  */
 
 import { test, expect, describe, beforeAll } from "bun:test";
-import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync } from "fs";
+import { mkdtempSync, mkdirSync, writeFileSync, readFileSync, existsSync, rmSync, symlinkSync } from "fs";
 import { tmpdir } from "os";
 import { join, dirname } from "path";
 
@@ -313,6 +313,8 @@ beforeAll(async () => {
   // exit non-zero and be read as UNMEASURED above, not as a permit.
   tmp = mkdtempSync(join(tmpdir(), "ws-guard-case-"));
   carryClosure("hooks/WorkflowStateGuard.hook.ts", tmp);
+  // The closure now reaches `lib/issue-create-override.ts` (#5448), which imports the `unbash` package: the copy resolves it from the repo's own install.
+  symlinkSync(join(ROOT, "node_modules"), join(tmp, "node_modules"), "dir");
   const mutantPath = join(tmp, "hooks", "WorkflowStateGuard.hook.ts");
   writeFileSync(mutantPath, source.split(FOLD).join(""));
 
