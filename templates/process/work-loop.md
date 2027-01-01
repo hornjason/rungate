@@ -36,8 +36,8 @@ remote.
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
    it passes, and commit it. {{TEST_NOTE}}
    Keep that command and its verbatim output for the pull request body, in one fenced
-   block with the command on its first line: `closing-references` looks for that block
-   (CRC-A1). "The tests pass" is a claim, and the output is the evidence.
+   block with the command on its first line: `closing-references` looks for that block.
+   "The tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your
@@ -63,7 +63,7 @@ remote.
    found none. `closing-references` refuses a body with no such section,
    whatever its other contents: a pull request that owes the review and shows no
    heading `Pre-PR review` (or `Fresh-context review`) with a line under it stays red until the
-   body is edited. If a closed issue names a criterion (`SC-9012`, `CRC-M1`),
+   body is edited. If a closed issue names a criterion (`SC-9012`, `SC-9013`),
    `closing-references` also needs, for each one, either this PR ticks it
    (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run that test file again, with the same command, and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after

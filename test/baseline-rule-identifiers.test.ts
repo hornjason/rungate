@@ -76,6 +76,7 @@ const FORBIDDEN: { name: string; re: RegExp }[] = [
   { name: "a calendar date", re: /\b\d{4}[-/]\d{2}[-/]\d{2}\b/g },
   { name: "a calendar date", re: new RegExp(`\\b${MONTH} \\d{1,2},? \\d{4}\\b`, "g") },
   { name: "a success-criterion id", re: /\bSC[- ]\d+\b/g },
+  { name: "a rungate criterion id", re: /\bCRC-[A-Z]\d+\b/g },
   { name: "a path into one project's spec folder", re: /specs\/bootstrap-data-flow\b/g },
 ];
 
