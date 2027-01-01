@@ -76,7 +76,7 @@ import { scanProject } from "./scanner";
 import { PROJECT_OWNED_SECTION } from "./scaffold/marked-section";
 import { processFiles } from "./scaffold/process-files";
 import { agentTestCommand, testCommandDecision } from "./test-command";
-import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading } from "./scaffold/profiles";
+import { isRuleIncluded, parseProfileRecord, PROFILE_RECORD_PATH, SCAFFOLD_PROFILES, type ProfileReading, type ScaffoldProfile } from "./scaffold/profiles";
 import {
   PACKAGE_ROOT,
   SURFACE_LINTS,
@@ -172,13 +172,27 @@ export function projectGeneratedSet(root: string, profile: ProfileReading): Gene
     if (written) files.set(path, rule.content);
     else if (profile.status !== "recorded" && writers.length > 0) undecided.add(path);
   }
-  // Every profile writes the process files (`writeProcessFiles`), so no profile decides these.
+  // Every profile writes the process files (`writeProcessFiles`), but the work
+  // loop's text can depend on the profile (#5461: its red-test clause renders only
+  // where the profile writes the CI that names the failing cases). A recorded
+  // profile decides it; with none recorded, a command whose two renders differ is
+  // undecided rather than guessed, as a rule only some profiles write is.
   // scanProject above reads the same config and throws on an unreadable one,
   // so these reads are never reached with a config the loader refuses.
   const testCmd = testCommandDecision(root).command;
   const agentTestCmd = agentTestCommand(root);
-  for (const f of processFiles(isHarnessItself(root), undefined, testCmd, agentTestCmd)) {
-    if (f.path.startsWith(".claude/commands/") && f.content !== null) files.set(f.path, f.content);
+  const harness = isHarnessItself(root);
+  const renders = (p: ScaffoldProfile): Map<string, string> => {
+    const out = new Map<string, string>();
+    for (const f of processFiles(harness, undefined, testCmd, agentTestCmd, p)) {
+      if (f.path.startsWith(".claude/commands/") && f.content !== null) out.set(f.path, f.content);
+    }
+    return out;
+  };
+  const decided = (profile.status === "recorded" ? [profile.profile] : SCAFFOLD_PROFILES).map(renders);
+  for (const [path, text] of decided[0]) {
+    if (decided.every(r => r.get(path) === text)) files.set(path, text);
+    else undecided.add(path);
   }
   const cause =
     profile.status === "unreadable" ? `${PROFILE_RECORD_PATH} could not be read (${profile.reason})` : `no scaffold profile is recorded at ${PROFILE_RECORD_PATH}`;

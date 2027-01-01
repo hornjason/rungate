@@ -580,6 +580,29 @@ describe("#2860: the audit reads a rule's owner from the project's own generated
     expect(() => projectGeneratedSet(root, { status: "recorded", profile: "full" })).toThrow(SyntaxError);
   });
 
+  // #5461: the work loop's red-test clause renders only where the profile writes CI,
+  // so the loop is no longer the same text under both profiles.
+  test("#5461: no recorded profile and two different renders of the work loop read undecided, never guessed", () => {
+    const loop = ".claude/commands/work-loop.md";
+    const set = projectGeneratedSet(FIXTURE, { status: "absent" });
+    expect(set.undecided(loop)).toBe(true);
+    expect(set.files.has(loop), "an undecided file is in no reading").toBe(false);
+    expect(set.why).toContain(PROFILE_RECORD_PATH);
+    // A file both profiles render alike stays decided.
+    expect(set.undecided(".claude/commands/board.md")).toBe(false);
+    expect(set.files.has(".claude/commands/board.md")).toBe(true);
+  });
+
+  test("#5461: a recorded profile is passed through to the work loop it decides against", () => {
+    const loop = ".claude/commands/work-loop.md";
+    const full = projectGeneratedSet(FIXTURE, { status: "recorded", profile: "full" });
+    const minimal = projectGeneratedSet(FIXTURE, { status: "recorded", profile: "minimal" });
+    expect(full.undecided(loop)).toBe(false);
+    expect(minimal.undecided(loop)).toBe(false);
+    expect(full.files.get(loop)).toContain("junit-failures");
+    expect(minimal.files.get(loop)).not.toContain("junit-failures");
+  });
+
   test("the line and the note name the files, and say none is drafted upstream", () => {
     const set: GeneratedSet = { files: new Map(), undecided: f => f.endsWith("x.md"), why: "a reason" };
     expect(undecidedLine(set, ["b/x.md", "a/x.md", "a/y.md"])).toBe("UNMEASURED: whether a scaffold rewrites a/x.md, b/x.md is not known (a reason). Their findings are listed as this project's, and none is drafted upstream.");

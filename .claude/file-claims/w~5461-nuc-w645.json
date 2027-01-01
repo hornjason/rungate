@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5461-nuc-w645",
+      "paths": [
+        "templates/process/work-loop.md",
+        "lib/scaffold/process-files.ts",
+        ".claude/commands/work-loop.md",
+        "test/work-loop-command.test.ts",
+        "lib/scaffold/write-steps.ts",
+        "lib/prompt-audit.ts",
+        "test/prompt-audit-command.test.ts"
+      ],
+      "issue": 5461
+    }
+  ]
+}
