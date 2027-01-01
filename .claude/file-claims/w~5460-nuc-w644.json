@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5460-nuc-w644",
+      "paths": [
+        "lib/scaffold/rungate-upgrade-workflow.ts",
+        "lib/rungate-upgrade.ts",
+        "test/rungate-upgrade.test.ts",
+        "test/rungate-upgrade-workflow.test.ts"
+      ],
+      "issue": 5460
+    }
+  ]
+}

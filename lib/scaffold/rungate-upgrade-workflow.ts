@@ -94,6 +94,21 @@ export function pinsRungate(root: string): boolean {
  * else. The scaffold itself may still read the head's files; that is what CI
  * does with them on every pull request, and CI holds no such token.
  *
+ * A tracked `bun.lock` that does not record the new version is re-locked here
+ * too (#5460, SC-2859): Renovate can leave it at the old release. `bun install
+ * --lockfile-only` runs in a scratch folder under the clean directory, on
+ * copies of `bun.lock` and every tracked `package.json`, with no `bunfig.toml`
+ * and no `.npmrc`, so Bun still never runs in the checkout; the lock is copied
+ * back only when it records the new version. The consequence is chosen: a
+ * consumer whose resolution needs what the clean folder lacks (a private
+ * registry behind `.npmrc`, `patchedDependencies`) gets a RED step naming
+ * `bun.lock` and the version, where it used to get a green step and a stale
+ * lock. A third outcome is left as it was: when the re-scaffold migrated the pin
+ * to a range a lock at the old version satisfies, no install can record the new
+ * version, so `bun.lock` is untouched, the step stays green and says UNMEASURED,
+ * naming `bun update rungate`. A `bun.lock` already at the new version, or none,
+ * is left byte for byte.
+ *
  * Inputs, all by `env`: `BASE_SHA`, `HAS_TOKEN` (the string `true` when the
  * repository stores the secret; the value is never here), `DEFAULT_BRANCH`,
  * `GITHUB_REPOSITORY`, `GITHUB_OUTPUT` and `GITHUB_STEP_SUMMARY`.
@@ -105,9 +120,10 @@ export function pinsRungate(root: string): boolean {
  * pin changed, including when the head already carried its re-scaffold and
  * there is nothing to push (#4943).
  *
- * Every outcome but a broken tool exits 0: an unchanged pin is a notice, a
- * missing token is UNMEASURED. A failing `scaffold` fails the step, which is
- * the red a broken tool should produce.
+ * Every outcome but two exits 0: an unchanged pin is a notice, a missing token
+ * is UNMEASURED. A failing `scaffold` fails the step, which is the red a broken
+ * tool should produce, and so is a re-lock that cannot run or leaves `bun.lock`
+ * without `rungate@<new>` (exit 1, an `::error::` naming `bun.lock`).
  */
 export function buildRungateUpgradeScript(): string {
   return `root="$PWD"
@@ -165,6 +181,34 @@ if [ "$extracted" = "true" ]; then
   (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} snapshot "$forktree" --out "$before") || rm -f "$before"
 fi
 (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" scaffold "$root" --fix)
+# A Renovate pin bump can leave a tracked bun.lock at the old version (#5460): the bump would then merge with a lockfile that installs the old release, or fail a frozen install. Set it here. Bun runs in a scratch folder under the clean directory, never the checkout, on copies of bun.lock and every tracked package.json (so a workspace keeps its members) and with no bunfig.toml and no .npmrc, so nothing of the head's configures it. The checkout's bun.lock is replaced only by a lockfile that records the new version; a failure leaves it as it was and the step red, so nothing half-done is pushed.
+# The entry the root resolves, not the version string anywhere in the file: a nested "pkg/rungate" entry is not it.
+needle="\\"${PINNED_PACKAGE}\\":[[:space:]]*\\[\\"${PINNED_PACKAGE}@$new\\""
+# The pin as the re-scaffold left it: a pin under dependencies is migrated to a devDependencies range, which a lock at the old version satisfies, so an install could not be made to record $new and the step must not turn red on a correct bump. That case keeps today's behavior: the lock is left and the reading is UNMEASURED.
+after=$(pin < "$root/package.json" || true)
+if [ "$after" != "$new" ] && [ -f bun.lock ] && [ ! -L bun.lock ] && git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && ! grep -qE -- "$needle" bun.lock; then
+  echo "::warning::UNMEASURED — the re-scaffold left the ${PINNED_PACKAGE} pin in package.json as '\${after:-none}', not the exact $new, so bun.lock could not be re-locked to ${PINNED_PACKAGE}@$new and was left as it was. Run \\\`bun update ${PINNED_PACKAGE}\\\` on this branch (a plain \\\`bun install\\\` keeps a lock that the range already satisfies) and push bun.lock."
+elif [ -f bun.lock ] && [ ! -L bun.lock ] && git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && ! grep -qE -- "$needle" bun.lock; then
+  echo "bun.lock does not record ${PINNED_PACKAGE}@$new; re-locking it outside the checkout."
+  relock="$clean/relock"
+  rm -rf "$relock"
+  mkdir -p "$relock"
+  git ls-files -z -- bun.lock ':(glob)**/package.json' | while IFS= read -r -d '' f; do
+    if [ -f "$f" ] && [ ! -L "$f" ]; then
+      mkdir -p -- "$relock/$(dirname -- "$f")"
+      cp -- "$f" "$relock/$f"
+    fi
+  done
+  if ! (cd "$clean" && cd relock && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bun install --lockfile-only --ignore-scripts); then
+    echo "::error::bun.lock still names the old ${PINNED_PACKAGE}: 'bun install --lockfile-only' failed outside the checkout, so bun.lock was not set to ${PINNED_PACKAGE}@$new and nothing was pushed. A private registry behind .npmrc or patchedDependencies cannot be resolved from a clean folder; run \\\`bun install\\\` on this branch and push bun.lock."
+    exit 1
+  fi
+  if [ ! -f "$relock/bun.lock" ] || ! grep -qE -- "$needle" "$relock/bun.lock"; then
+    echo "::error::bun.lock does not record ${PINNED_PACKAGE}@$new after 'bun install --lockfile-only', so it was left as it was and nothing was pushed. Run \\\`bun install\\\` on this branch and push bun.lock."
+    exit 1
+  fi
+  cp "$relock/bun.lock" "$root/bun.lock"
+fi
 if [ -f "$before" ]; then
   (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" ${UPGRADE_OWED_COMMAND} report "$root" --before "$before" --repo "$GITHUB_REPOSITORY" --branch "$DEFAULT_BRANCH" --out "$owed") || { rm -f "$owed"; echo "::warning::UNMEASURED — ${PINNED_PACKAGE}@$new could not report the settings it asks for, so whether this upgrade owes a required check or a variable was not read."; }
 else

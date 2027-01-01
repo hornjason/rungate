@@ -111,6 +111,8 @@ interface Fakes {
   openPr?: string;
   scaffoldExit?: number;
   lockWrites?: boolean;
+  /** the stub install writes the new version only under a nested key, never the root entry */
+  lockNested?: boolean;
   base?: string;
   labelCreateError?: string;
   labelListed?: boolean;
@@ -153,7 +155,7 @@ async function run(root: string, version: string, f: Fakes = {}): Promise<Run> {
     if (cmd === "bun" && args[0] === "install") {
       if (f.lockWrites !== false) {
         const v = JSON.parse(readFileSync(join(root, "package.json"), "utf-8")).devDependencies.rungate;
-        writeFileSync(join(root, "bun.lock"), `{ "packages": { "rungate": ["rungate@${v}"] } }\n`);
+        writeFileSync(join(root, "bun.lock"), f.lockNested ? `{ "packages": { "pkg/rungate": ["rungate@${v}"] } }\n` : `{ "packages": { "rungate": ["rungate@${v}"] } }\n`);
       }
       return { code: 0, stdout: "", stderr: "" };
     }
@@ -575,6 +577,12 @@ describe("rungate upgrade", () => {
     expect(r.code).toBe(EXIT_REFUSED);
     expect(r.out.join("\n")).toContain(`bun.lock does not record "rungate@0.8.54"`);
     expect(sh(c.root, "status", "--porcelain")).toBe("");
+  });
+
+  test("#5460: a bun.lock that carries the version only under a nested key is a failure, not a recorded pin", async () => {
+    const r = await run(c.root, "0.8.54", { lockNested: true });
+    expect(r.code).toBe(EXIT_REFUSED);
+    expect(r.out.join("\n")).toContain(`bun.lock does not record "rungate@0.8.54"`);
   });
 
   // #4942: asaCommandCenter's required `test` job reads package-lock.json's pin, so the upgrade sets it too. The criterion this serves, SC-2859, is proved live on two releases, not here.

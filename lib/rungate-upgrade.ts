@@ -636,7 +636,7 @@ export async function upgrade(opts: UpgradeOptions, deps: UpgradeDeps): Promise<
   const install = exec("bun", ["install", "--lockfile-only"], { cwd: root });
   if (install.code !== 0) return fail(`FAILED — bun install --lockfile-only exited ${install.code}: ${install.stderr.trim().slice(0, 400)}`);
   const lockPath = join(root, "bun.lock");
-  if (!existsSync(lockPath) || !readFileSync(lockPath, "utf-8").includes(`"${PINNED_PACKAGE}@${version}"`)) {
+  if (!existsSync(lockPath) || readLockedPin(root) !== version) {
     return fail(`FAILED — bun.lock does not record "${PINNED_PACKAGE}@${version}" after the install, so the pin would not be in both files.`);
   }
 
