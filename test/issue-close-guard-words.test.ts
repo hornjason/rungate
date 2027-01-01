@@ -869,7 +869,8 @@ describe("#4716 review round 2: explicit fd, /dev/stdin, middle stages, substitu
 });
 
 describe("#4716 round 4: the coarse rule (a print and a runner, or a print and an expansion head)", () => {
-  const env = { ...process.env };
+  // #5456: a fixed env, never the worker's: RUNGATE_GH_WRAP and a wrapper-first PATH make ghWrapperActive true and the rows read "none".
+  const env = {} as NodeJS.ProcessEnv;
   test.each([
     ["a substitution body holding a parenthesis", `L=$(printf 'gh iss%s close 5 (x)' ue); $L`],
     ["a stdin shell with an option value", `printf 'gh iss%s close 5' ue | bash -o pipefail`],
