@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5456-nuc-w641",
+      "paths": [
+        "test/issue-close-guard-words.test.ts"
+      ],
+      "issue": 5456
+    }
+  ]
+}
