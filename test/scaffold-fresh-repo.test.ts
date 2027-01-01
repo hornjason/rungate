@@ -1064,8 +1064,34 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const tech = (r: string) => readFileSync(join(r, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("**Tech:**"));
     expect(tech(root), out1).toContain("Bun");
     expect(read(root).scripts.test).toBe("bun test");
+    // The tree one run leaves is the one today's second run left (#5470 must-become-true 4), as a literal: the project's own fields in their order, then what the scaffold added (`scripts` last, where Phase 3 put it). The rungate range is the one field that moves with each release.
+    const manifest = readFileSync(join(root, "package.json"), "utf-8").replace(/"rungate": "[^"]+"/, '"rungate": "<range>"');
+    expect(manifest).toBe(JSON.stringify({
+      name: "fresh-bun-init",
+      module: "index.ts",
+      type: "module",
+      private: true,
+      devDependencies: { "@types/bun": "latest", rungate: "<range>" },
+      peerDependencies: { typescript: "^5" },
+      scripts: { test: "bun test" },
+    }, null, 2) + "\n");
     // Written once, not twice: the later addPaiHarnessDevDep call finds the field present.
     expect(out1.split("\n").filter(l => l.includes("UPDATED: package.json (scripts.test)")).length, out1).toBe(1);
+    commit(root);
+    scaffold(root, "--fix");
+    expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
+  }, 120_000);
+
+  // #5470 must-become-true 3: the write moved earlier, and a manifest with its own `scripts.test` is still never touched (SC-73). A non-bun command keeps the Tech line without Bun, as today.
+  test("a code tree whose manifest already has scripts.test keeps it and its siblings, and a second run changes nothing (#5470, SC-73)", () => {
+    const root = bare();
+    writeFileSync(join(root, "package.json"), JSON.stringify({ name: "own-test", type: "module", private: true, scripts: { build: "tsc", test: "echo mine" } }, null, 2) + "\n");
+    writeFileSync(join(root, "index.ts"), "export {};\n");
+    commit(root);
+    const out1 = scaffold(root, "--fix");
+    expect(read(root).scripts).toEqual({ build: "tsc", test: "echo mine" });
+    expect(out1).not.toContain("UPDATED: package.json (scripts.test)");
+    expect(readFileSync(join(root, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("**Tech:**"))).not.toContain("Bun");
     commit(root);
     scaffold(root, "--fix");
     expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");

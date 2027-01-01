@@ -49,6 +49,7 @@ import {
   addPaiHarnessDevDep,
   createPackageManifest,
   ensureModuleType,
+  ensurePackageTestScript,
   reportExternalAdoptionStep,
   reportInstructionSurfaceStep,
   runAuditSpecsFix,
@@ -191,7 +192,7 @@ export function runScaffoldWriteSteps(
   const testDirName = "test";
   safeDir(join(projectPath, testDirName), testDirName, actions);
 
-  // First of the three, #5271 (SC-73): a tree with no manifest gets one before the type field, the
+  // First of the four, #5271 (SC-73): a tree with no manifest gets one before the type field, the
   // AGENTS.md write and the workflows look at `package.json` (`writeProcessFiles` above reads it too,
   // and gets the same "bun test" this writes).
   // #5414 (SC-97): every type gets one. The generated pre-push hook and conformity suite need `bun install` and `rungate` in node_modules, which a tree with no manifest cannot have; the type is read as the run leaves the tree (`willWriteManifest` in scripts/scaffold-project.ts), so run 2 reads what run 1 did.
@@ -206,6 +207,9 @@ export function runScaffoldWriteSteps(
   // A manifest this run wrote has no type yet, so a workflow tree gets the same `.js` guard (#5271 review).
   // #5414: infra and content trees get a manifest now too, and PKG-2 fails on one with no type field, so every type that gets one reads the same guard.
   ensureModuleType(projectPath, actions, { guardJs: true });
+
+  // Same reason, #5470 (SC-73): AGENTS.md names Bun from `scripts.test`, and a manifest `bun init` wrote has no `scripts`, so `addPaiHarnessDevDep` (Phase 3) added the field after AGENTS.md and run 2 rewrote the Tech line. One rule (#3816): a set `scripts.test` is never touched.
+  ensurePackageTestScript(projectPath, actions);
 
   // Phase 0.5: Generate AGENTS.md
   const generatedAgentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile, today);
