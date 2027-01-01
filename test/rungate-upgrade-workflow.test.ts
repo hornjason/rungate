@@ -139,7 +139,7 @@ describe("SC-2824: its shape is the one ADR-031 decision 4 states", () => {
     expect(script).toContain('(cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx rungate@"$new" scaffold "$root" --fix)');
     expect(script).toContain('(cd "$clean" && bun -e');
     // every line that runs bun or bunx does so inside the clean subshell
-    const runners = script.split("\n").filter(l => /\bbunx?\b/.test(l) && !l.trim().startsWith("#") && !l.includes("echo "));
+    const runners = script.split("\n").filter(l => /\bbunx?\b(?!\.lock)/.test(l) && !l.trim().startsWith("#") && !l.includes("echo "));
     expect(runners.length).toBeGreaterThan(1);
     for (const l of runners) expect(l, l).toContain('cd "$clean"');
   });
@@ -350,7 +350,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       );
       chmodSync(join(bin, "bun"), 0o755);
 
-      const out =join(dir, "github-output.txt");
+      const out = join(dir, "github-output.txt");
       writeFileSync(out, "");
       const summaryFile = join(dir, "summary.md");
       writeFileSync(summaryFile, "");
@@ -563,7 +563,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
   });
 
   // #5038: a re-scaffold that is not idempotent pushes itself forever, because the push starts this workflow again.
-  const wf =(sha: string, blanks: number) => `# generated-sha: ${sha}\nname: Gates\n\njobs: {}\n${"\n".repeat(blanks)}# notice\n`;
+  const wf = (sha: string, blanks: number) => `# generated-sha: ${sha}\nname: Gates\n\njobs: {}\n${"\n".repeat(blanks)}# notice\n`;
   const GATES = ".github/workflows/gates.yml";
 
   test("the second re-scaffold in a row that changes only blank lines and the generated-sha header pushes nothing and names the loop (#5038)", () => {
