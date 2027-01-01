@@ -1047,6 +1047,30 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(scaffold(root, "--fix")).toContain("Detected project type: code");
   }, 120_000);
 
+  // #5470 (SC-73): the manifest `bun init` writes has no `scripts` block. AGENTS.md's Tech line reads `scripts.test`, so the write that adds it has to come before AGENTS.md, or run 2 rewrites the line.
+  test("a bun init manifest with no scripts gets Bun on its Tech line from the first run, and a second run changes nothing (#5470, SC-73)", () => {
+    const root = bare();
+    writeFileSync(join(root, "package.json"), JSON.stringify({
+      name: "fresh-bun-init",
+      module: "index.ts",
+      type: "module",
+      private: true,
+      devDependencies: { "@types/bun": "latest" },
+      peerDependencies: { typescript: "^5" },
+    }, null, 2) + "\n");
+    writeFileSync(join(root, "index.ts"), 'console.log("Hello via Bun!");\n');
+    commit(root);
+    const out1 = scaffold(root, "--fix");
+    const tech = (r: string) => readFileSync(join(r, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("**Tech:**"));
+    expect(tech(root), out1).toContain("Bun");
+    expect(read(root).scripts.test).toBe("bun test");
+    // Written once, not twice: the later addPaiHarnessDevDep call finds the field present.
+    expect(out1.split("\n").filter(l => l.includes("UPDATED: package.json (scripts.test)")).length, out1).toBe(1);
+    commit(root);
+    scaffold(root, "--fix");
+    expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
+  }, 120_000);
+
   // The scaffold (addPaiHarnessDevDep) tops an existing manifest up with the rungate devDependency and a test script (as it does for a code tree); it never replaces the project's own fields, and it never reports one as CREATED.
   test("a docs tree whose package.json is the project's own keeps its fields and is not reported as created (#5414, SC-97)", () => {
     const root = bare();
