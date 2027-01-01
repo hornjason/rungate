@@ -116,9 +116,10 @@ export function pinsRungate(root: string): boolean {
  * pin changed, including when the head already carried its re-scaffold and
  * there is nothing to push (#4943).
  *
- * Every outcome but a broken tool exits 0: an unchanged pin is a notice, a
- * missing token is UNMEASURED. A failing `scaffold` fails the step, which is
- * the red a broken tool should produce.
+ * Every outcome but two exits 0: an unchanged pin is a notice, a missing token
+ * is UNMEASURED. A failing `scaffold` fails the step, which is the red a broken
+ * tool should produce, and so is a re-lock that cannot run or leaves `bun.lock`
+ * without `rungate@<new>` (exit 1, an `::error::` naming `bun.lock`).
  */
 export function buildRungateUpgradeScript(): string {
   return `root="$PWD"
