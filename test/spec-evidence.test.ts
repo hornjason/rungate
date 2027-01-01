@@ -403,15 +403,21 @@ describe("the controls — what must NOT fire", () => {
         signatures.push({ where: `specs/${f} ${c.id}`, signature: c.waiver.by });
       }
     }
-    // Anti-vacuity: a census of waivers that finds none passes every assertion
-    // below while witnessing nothing, and "no waivers" is indistinguishable
-    // from "the parser stopped seeing them".
+    // Anti-vacuity: "no waivers in specs/" is a legitimate state (CRC-B7 and
+    // CRC-M11 ended theirs on proof, #5458), but it is indistinguishable from
+    // "the parser stopped seeing them". So the census is witnessed on a planted
+    // waiver: parseCriteria must read its signature, or the assertions below
+    // hold vacuously whatever specs/ holds.
+    const planted = parseCriteria(
+      `${BOUND}- [x] SC-2581: the tag is immutable.\n      needs: review\n` +
+        "      waived-reason: the Q1 migration has not landed\n" +
+        "      waived-by: rayford, not countersigned\n      waived-until: 2027-01-01\n",
+    );
     expect(
-      signatures.map(s => s.where),
-      "no waiver was found in specs/. Either every waiver was removed — which " +
-        "is a decision worth noticing — or this census stopped reading them, and " +
-        "the assertions below hold vacuously either way.",
-    ).not.toEqual([]);
+      planted.map(c => c.waiver?.by),
+      "parseCriteria no longer reads a waiver's signature, so the census of " +
+        "specs/ below would find none whatever is there.",
+    ).toEqual(["rayford, not countersigned"]);
 
     const unknown = signatures.filter(
       s => ![...PEOPLE, ...AGENTS].includes(s.signature.split(/\s+/)[0]),

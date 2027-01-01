@@ -382,7 +382,7 @@ this document can make today about work nobody has started. Ticked criteria also
 criterion's exact wording, so **rewording a criterion invalidates what proved it**
 rather than silently carrying the claim across.
 
-**Two ticked criteria were waived rather than proved, and both waivers ended on 2026-12-31, by proof and not by renewal (#5458).**
+**Two ticked criteria were waived rather than proved. Their grounds ended when #1567 and #1592 closed (2026-11-07 and 2026-11-20), the waivers expired on 2026-12-31 with no proof recorded, and #5458 recorded the proof in place of a renewal.**
 When this section was written they were the point of it. Each reason was true on the day
 it was written and false by the expiry, which is what the expiry is for: a renewal would
 have been a `waived-reason` that is no longer true, the defect this section names below.
