@@ -11,6 +11,7 @@
  * None may return a different target.
  */
 import { describe, expect, setDefaultTimeout, test } from "bun:test";
+import { delimiter, join } from "node:path";
 import { parseCloseTarget, parseRepoSlug, runsBuiltText } from "../hooks/lib/utils";
 
 setDefaultTimeout(30_000);
@@ -1640,5 +1641,18 @@ describe("#4921 round 3: a function body that opens with a compound keyword runs
     `printf '%s\\n' ok | cat; h() { case "$1" in x) "$2";; esac; }; h x 'gh issue close 1'`,
   ])("parseCloseTarget pins %s as ambiguous", command => {
     expect(parseCloseTarget(command, env, true).kind).toBe("ambiguous");
+  });
+});
+
+// #5456: the round-4 block above must answer the same in a fleet worker (RUNGATE_GH_WRAP=1, the wrapper first on PATH) as in CI.
+// The block is run in a child under exactly that environment; RUNGATE_LIVE_LOGIN=1 keeps the test preload from putting its own guard `gh` first, which would hide the wrapper.
+describe("#5456: the coarse-rule block does not read the worker's environment", () => {
+  test("a child run under the gh wrapper's environment passes the block", () => {
+    const wrapDir = join(import.meta.dir, "..", "hooks", "gh-wrap");
+    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "-t", "the coarse rule"], {
+      env: { ...process.env, RUNGATE_LIVE_LOGIN: "1", RUNGATE_GH_WRAP: "1", PATH: `${wrapDir}${delimiter}${process.env.PATH ?? ""}` },
+    });
+    expect(child.stderr.toString() + child.stdout.toString()).toContain("0 fail");
+    expect(child.exitCode).toBe(0);
   });
 });
