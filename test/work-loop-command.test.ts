@@ -19,6 +19,7 @@ import { join } from "path";
 import { bunxInvocations, CLI_COMMANDS } from "../lib/cli-commands";
 import { DOES_NOT_COMPLETE } from "../lib/closing-reference-audit";
 import { ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, DRY_RUN_COMMAND_PATH, processFiles, renderedCopyProblem, WORK_LOOP_COMMAND_PATH } from "../lib/scaffold/process-files";
+import type { ScaffoldProfile } from "../lib/scaffold/profiles";
 import { runScaffoldWriteSteps, writeProcessFiles } from "../lib/scaffold/write-steps";
 import { structuralCut } from "../lib/source-slice";
 import { generateAgentsMd } from "../lib/generators/agents-md";
@@ -291,6 +292,63 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     expect(answered).toContain("ai-review-reply --pr <PR>");
     expect(wait).toContain("pin again from step 7");
   });
+  // #5461 (P-129): a red test check is read from the failing cases CI kept
+  // (`junit-failures --annotate` annotations, the `rungate-junit-<attempt>` report)
+  // before anything runs again. The clause renders exactly where the CI emits those steps.
+  describe("#5461: step 8 sends a red test check to the failing cases CI kept", () => {
+    const TEMPLATE = readFileSync(join(ROOT, "templates", "process", "work-loop.md"), "utf-8");
+    const loopFor = (cmd: string, profile?: ScaffoldProfile) =>
+      processFiles(false, undefined, cmd, null, profile).find(f => f.path === WORK_LOOP_COMMAND_PATH)?.content ?? "";
+    const waitOf = (loop: string) => structuralCut(loop, "8. **Wait for it:**", { endAnchor: "\n9. " });
+    /** Step 8 as it reads with no clause: the template's own text, the placeholder emptied. */
+    const today = waitOf(TEMPLATE.replace("{{RED_TEST}}", "").replaceAll("{{CLI}}", "bunx rungate"));
+
+    test("the template carries the placeholder once, in step 8", () => {
+      expect(TEMPLATE.split("{{RED_TEST}}")).toHaveLength(2);
+      expect(waitOf(TEMPLATE)).toContain("{{RED_TEST}}");
+    });
+
+    test("a consumer whose CI names failing cases reads them first: annotations, junit-failures, then the log when that is UNMEASURED", () => {
+      const wait = waitOf(loopFor("bun test")).replace(/\s+/g, " ");
+      expect(wait).toContain("read the failing cases CI kept");
+      expect(wait).toContain("check-runs");
+      expect(wait).toContain("/annotations");
+      expect(wait).toContain("rungate-junit-<attempt>");
+      expect(wait).toContain("`bunx rungate junit-failures <file>`");
+      expect(wait).toContain("run again only the cases they name");
+      expect(wait).toContain("UNMEASURED");
+      expect(wait).toContain("read that job's log");
+      expect(wait).toContain("the aggregate `test` carries none");
+      expect(wait).not.toContain("{{");
+      expect(waitOf(loopFor("bun test"))).not.toBe(today);
+    });
+
+    test("the clause names no --repo span and no token", () => {
+      const clause = spans(waitOf(loopFor("bun test"))).filter(s => /annotations|check-runs|junit-failures/.test(s));
+      expect(clause.length).toBeGreaterThan(0);
+      for (const s of clause) {
+        expect(s).not.toMatch(/(^|\s)(--repo|-R)(\s|=|$)/);
+        expect(s).not.toMatch(/github\.com\/|token|GH_TOKEN|GITHUB_TOKEN/i);
+      }
+    });
+
+    test("no clause, and step 8 as today's bytes, when the CI names no failing cases", () => {
+      // A runner that is not bun's, a reporter of its own, and the profile that writes no CI.
+      for (const [what, loop] of [
+        ["a test command that is not bun's runner", loopFor("npm test")],
+        ["a test command with its own reporter", loopFor("bun test --reporter=junit --reporter-outfile=r.xml")],
+        ["the minimal profile", loopFor("bun test", "minimal")],
+      ] as const) {
+        expect(waitOf(loop), what).toBe(today);
+        expect(loop, what).not.toContain("junit-failures");
+      }
+    });
+
+    test("the full profile, given explicitly, renders the clause as the default does", () => {
+      expect(loopFor("bun test", "full")).toBe(loopFor("bun test"));
+    });
+  });
+
   // #3247: closing-references refuses a PR that closes a criterion-bearing
   // issue unless the criterion is ticked or the body says the phrase with the
   // ID straight after it. Workers learned this from a refusal, one CI round

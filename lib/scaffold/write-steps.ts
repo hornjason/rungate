@@ -185,7 +185,7 @@ export function runScaffoldWriteSteps(
   safeDir(join(projectPath, "scripts"), "scripts", actions);
   safeDir(join(projectPath, "docs"), "docs", actions);
   safeDir(join(projectPath, "docs", "adr"), "docs/adr", actions);
-  writeProcessFiles(projectPath, actions);
+  writeProcessFiles(projectPath, actions, undefined, profile);
 
   // Always `test`, never `tests` (#3807): the generated `gates.yml`, the pre-push hook (`PRE_PUSH_SUITE`) and the owned-files entry all name `test/scaffold-conformity.test.ts`, so a suite written anywhere else is a file none of them runs.
   const testDirName = "test";
@@ -341,7 +341,7 @@ What does this workflow produce?
  * command is a provenance file like a rule — a consumer may tailor it, and a
  * hand edit is preserved and reported rather than overwritten.
  */
-export function writeProcessFiles(projectPath: string, actions: string[], templatesDir?: string): void {
+export function writeProcessFiles(projectPath: string, actions: string[], templatesDir?: string, profile: ScaffoldProfile = DEFAULT_PROFILE): void {
   // #3512: step 4 names the command AGENTS.md's Rules line names. A config that
   // cannot be read refuses the work loop BY NAME, the reason in its REFUSED line,
   // and the other process files are written (review of #2518): corruption is
@@ -355,7 +355,7 @@ export function writeProcessFiles(projectPath: string, actions: string[], templa
   } catch (e) {
     unread = `the rungate config could not be read (${(e as Error).message}), so the work loop's test command is unknown`;
   }
-  for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCmd, agentTestCmd)) {
+  for (const file of processFiles(isHarnessItself(projectPath), templatesDir, testCmd, agentTestCmd, profile)) {
     if (file.path === WORK_LOOP_COMMAND_PATH && unread !== undefined && file.content !== null) {
       actions.push(`REFUSED: ${file.path} (${unread}) — nothing was written`);
       continue;

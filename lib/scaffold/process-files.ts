@@ -29,6 +29,8 @@
 import { existsSync, readFileSync } from "fs";
 import { join } from "path";
 import { stampProvenance } from "../rule-provenance";
+import { mayInstrumentJunit } from "../test-command-positions";
+import { DEFAULT_PROFILE, isStepIncluded, type ScaffoldProfile } from "./profiles";
 import { agentTestCommand, DEFAULT_TEST_COMMAND, testCommandDecision, testRule } from "../test-command";
 
 export const DRY_RUN_COMMAND_PATH = ".claude/commands/dry-run.md";
@@ -75,6 +77,28 @@ export function reviewRerunClause(harness: boolean, agentTestCmd?: string | null
   return ` as \`${cmd} --base <the commit your last green run measured>\` (it routes the text-dependents of only what changed since that run, and keeps the branch's own census rows, read at the merge base, so a sweep an earlier commit turned red is run again; run no second census line). The pull request body carries both outputs: the full run with its commit, and the re-run with its base, so it says which commits each number covers`;
 }
 
+/**
+ * #5461 (P-129): what step 8 says about a red `test` check, read from the
+ * failing cases CI already kept (`buildJunitFailuresStep`: one `::error`
+ * annotation per case on the failed job's check run, and the
+ * `rungate-junit-<attempt>` report). It renders only where the CI emits those
+ * steps: the profile writes CI and bun's own runner has no reporter of its own,
+ * the two conditions `steps.ts` reads. Otherwise it is empty, and step 8 is
+ * unchanged. The REST read takes `{owner}/{repo}` from the checkout's own
+ * remote, so the line names no repository flag and no token.
+ */
+export function redTestClause(testCmd: string, profile: ScaffoldProfile): string {
+  if (!isStepIncluded("createCiWorkflows", profile) || !mayInstrumentJunit(testCmd)) return "";
+  return (
+    "; for a red `test` check, read the failing cases CI kept before anything runs again: " +
+    "the annotations on the check run of the test job or shard that failed (not the aggregate; in a sharded CI the aggregate `test` carries none): " +
+    "`gh api \"repos/{owner}/{repo}/commits/<head sha>/check-runs\"` lists the head's check runs, and " +
+    "`gh api \"repos/{owner}/{repo}/check-runs/<check run id>/annotations\"` reads one; " +
+    "and that job's `rungate-junit-<attempt>` report (`gh run download <run id> -n rungate-junit-<attempt>`), read with `{{CLI}} junit-failures <file>`. " +
+    "Then run again only the cases they name. When that reading is UNMEASURED, or names no failing case, the suite died or failed outside a case: read that job's log"
+  );
+}
+
 /** The same reading `testRule` makes of `dev.agentTestCmd`: set and not `prose:`. */
 function hasAgentTestCommand(agentTestCmd?: string | null): boolean {
   return Boolean(agentTestCmd) && !agentTestCmd!.startsWith("prose:");
@@ -90,7 +114,7 @@ function source(name: string, dir: string): string | null {
 }
 
 /** Every process file, rendered for this repository (`harness`) or a consumer. */
-export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCmd: string = DEFAULT_TEST_COMMAND, agentTestCmd?: string | null): ProcessFile[] {
+export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_DIR, testCmd: string = DEFAULT_TEST_COMMAND, agentTestCmd?: string | null, profile: ScaffoldProfile = DEFAULT_PROFILE): ProcessFile[] {
   // #3512: step 4 renders from `testRule`, the producer of AGENTS.md's Rules
   // line. A caller with no command gets the default one, as generateAgentsMd does.
   const { loopRun: testRun, loopNote: testNote } = testRule(testCmd, agentTestCmd);
@@ -121,7 +145,7 @@ export function processFiles(harness: boolean, dir: string = PROCESS_TEMPLATES_D
       : { path: BOARD_COMMAND_PATH, content: board.replaceAll("{{CLI}}", cli) },
     workLoop === null
       ? missing(WORK_LOOP_COMMAND_PATH, "work-loop.md")
-      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", () => testRun).replaceAll("{{TEST_NOTE}}", () => testNote).replaceAll("{{CENSUS}}", censusLoop ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", censusLoop ? CENSUS_AGAIN_CLAUSE : "").replaceAll("{{REVIEW_RERUN}}", () => reviewRerunClause(harness, agentTestCmd)) },
+      : { path: WORK_LOOP_COMMAND_PATH, content: workLoop.replaceAll("{{RED_TEST}}", () => redTestClause(testCmd, profile)).replaceAll("{{CLI}}", cli).replaceAll("{{TEST_RUN}}", () => testRun).replaceAll("{{TEST_NOTE}}", () => testNote).replaceAll("{{CENSUS}}", censusLoop ? CENSUS_CLAUSE : "").replaceAll("{{CENSUS_AGAIN}}", censusLoop ? CENSUS_AGAIN_CLAUSE : "").replaceAll("{{REVIEW_RERUN}}", () => reviewRerunClause(harness, agentTestCmd)) },
     // #5132: a consumer's card form. rungate keeps its own two issue forms, so the harness itself writes none.
     ...(harness ? [] : [card === null ? missing(CARD_TEMPLATE_PATH, "card.md") : { path: CARD_TEMPLATE_PATH, content: card }]),
   ];
