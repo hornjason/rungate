@@ -1650,10 +1650,11 @@ describe("#4921 round 3: a function body that opens with a compound keyword runs
 describe("#5456: the coarse-rule block does not read the worker's environment", () => {
   test("a child run under the gh wrapper's environment passes the block", () => {
     const wrapDir = join(import.meta.dir, "..", "hooks", "gh-wrap");
-    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "-t", "the coarse rule"], {
+    const child = Bun.spawnSync([process.execPath, "test", import.meta.path, "-t", "#4716 round 4: the coarse rule"], {
       env: { ...process.env, RUNGATE_LIVE_LOGIN: "1", RUNGATE_GH_WRAP: "1", PATH: `${wrapDir}${delimiter}${process.env.PATH ?? ""}` },
     });
-    expect(child.stderr.toString() + child.stdout.toString()).toContain("0 fail");
+    // Row "echo into a shell" (`echo 'gh pr list' | sh`) is the one that reads "none" under the wrapper; the others keep a close stem.
+    expect(child.stderr.toString() + child.stdout.toString()).toMatch(/(^|\n) 0 fail/);
     expect(child.exitCode).toBe(0);
   });
 });
