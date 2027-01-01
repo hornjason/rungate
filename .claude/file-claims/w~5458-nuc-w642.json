@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5458-nuc-w642",
+      "paths": [
+        "specs/CODE-REVIEW-CONVERGENCE-SPEC.md"
+      ],
+      "issue": 5458
+    }
+  ]
+}
