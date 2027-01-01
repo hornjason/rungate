@@ -560,6 +560,7 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.remoteLock).toBe(lockAt("0.8.72"));
     expect(o.out).toContain("UNMEASURED");
     expect(o.out).toContain("bun.lock");
+    expect(o.out, "the advice records the version; a plain install keeps a lock the range satisfies").toContain("bun update rungate");
   });
 
   test("a re-lock that exits non-zero fails the step, names bun.lock and the version, and pushes nothing (#5460)", () => {

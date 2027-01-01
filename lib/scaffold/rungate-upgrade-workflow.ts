@@ -103,7 +103,11 @@ export function pinsRungate(root: string): boolean {
  * consumer whose resolution needs what the clean folder lacks (a private
  * registry behind `.npmrc`, `patchedDependencies`) gets a RED step naming
  * `bun.lock` and the version, where it used to get a green step and a stale
- * lock. A `bun.lock` already at the new version, or none, is left byte for byte.
+ * lock. A third outcome is left as it was: when the re-scaffold migrated the pin
+ * to a range a lock at the old version satisfies, no install can record the new
+ * version, so `bun.lock` is untouched, the step stays green and says UNMEASURED,
+ * naming `bun update rungate`. A `bun.lock` already at the new version, or none,
+ * is left byte for byte.
  *
  * Inputs, all by `env`: `BASE_SHA`, `HAS_TOKEN` (the string `true` when the
  * repository stores the secret; the value is never here), `DEFAULT_BRANCH`,
@@ -182,8 +186,8 @@ fi
 needle="\\"${PINNED_PACKAGE}\\":[[:space:]]*\\[\\"${PINNED_PACKAGE}@$new\\""
 # The pin as the re-scaffold left it: a pin under dependencies is migrated to a devDependencies range, which a lock at the old version satisfies, so an install could not be made to record $new and the step must not turn red on a correct bump. That case keeps today's behavior: the lock is left and the reading is UNMEASURED.
 after=$(pin < "$root/package.json" || true)
-if [ "$after" != "$new" ] && [ -f bun.lock ] && [ ! -L bun.lock ] && ! grep -qE -- "$needle" bun.lock; then
-  echo "::warning::UNMEASURED — the re-scaffold left the ${PINNED_PACKAGE} pin in package.json as '\${after:-none}', not the exact $new, so bun.lock could not be re-locked to ${PINNED_PACKAGE}@$new and was left as it was. Run \\\`bun install\\\` on this branch and push bun.lock."
+if [ "$after" != "$new" ] && [ -f bun.lock ] && [ ! -L bun.lock ] && git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && ! grep -qE -- "$needle" bun.lock; then
+  echo "::warning::UNMEASURED — the re-scaffold left the ${PINNED_PACKAGE} pin in package.json as '\${after:-none}', not the exact $new, so bun.lock could not be re-locked to ${PINNED_PACKAGE}@$new and was left as it was. Run \\\`bun update ${PINNED_PACKAGE}\\\` on this branch (a plain \\\`bun install\\\` keeps a lock that the range already satisfies) and push bun.lock."
 elif [ -f bun.lock ] && [ ! -L bun.lock ] && git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && ! grep -qE -- "$needle" bun.lock; then
   echo "bun.lock does not record ${PINNED_PACKAGE}@$new; re-locking it outside the checkout."
   relock="$clean/relock"
