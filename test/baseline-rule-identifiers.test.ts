@@ -39,16 +39,20 @@
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
-import { join } from "path";
+import { basename, join } from "path";
 
 import { OWNED_FILES, ownedFilesTable } from "../lib/scaffold/owned-files";
 import { generateScopedRules } from "../lib/generators/agents-md";
 import { scanProject } from "../lib/scanner";
+import {
+  ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, CARD_TEMPLATE_PATH, DRY_RUN_COMMAND_PATH, WORK_LOOP_COMMAND_PATH, processFiles,
+} from "../lib/scaffold/process-files";
 
 /** Invented ids used only to show a form; none belongs to a real project. */
 const EXAMPLE_IDS: Record<string, ReadonlySet<string>> = {
   "claiming-sc-coverage.md": new Set(["#81", "SC-9012", "SC-9013"]),
   "reporting-upstream.md": new Set(["#81"]),
+  "work-loop.md": new Set(["SC-9012", "SC-9013"]),
 };
 
 /** Rules the bare-project baseline must contain, so an empty or shrunken render cannot pass. */
@@ -135,6 +139,24 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
     }
     const found = scanRules(rules);
     expect(found, `repo-specific identifiers in baseline rule bodies:\n${found.join("\n")}`).toEqual([]);
+  });
+
+  test("no consumer process file body names an issue, pull request, ADR, date or criterion (#5466)", () => {
+    // The process files `scaffold` writes beside the rules: the work loop, the
+    // dry run and the ADR template are followed by every consumer's agents.
+    const files = processFiles(false, undefined, "bun test");
+    const paths = files.map(f => f.path);
+    for (const expected of [WORK_LOOP_COMMAND_PATH, DRY_RUN_COMMAND_PATH, ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, CARD_TEMPLATE_PATH]) {
+      expect(paths, `the process render lost ${expected}, so it was not read`).toContain(expected);
+      const file = files.find(f => f.path === expected);
+      expect(file?.content, `${expected} rendered no content, so it was not read`).toBeTruthy();
+    }
+    // Bodies only: a command's frontmatter `updated:` is the doc date every generated doc carries.
+    const bodies = files.map(f => ({ filename: basename(f.path), content: body(f.content ?? "") }));
+    const found = scanRules(bodies);
+    expect(found, `repo-specific identifiers in consumer process file bodies:\n${found.join("\n")}`).toEqual([]);
+    // Control: a planted body with no identifier reads clean through the same scan.
+    expect(scanRules([{ filename: "planted.md", content: "run the suite\n" }])).toEqual([]);
   });
 
   test("the scan can fail: a planted incident is found in every form, and a clean rule is not", () => {
