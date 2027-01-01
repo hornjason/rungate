@@ -92,10 +92,10 @@ export function redTestClause(testCmd: string, profile: ScaffoldProfile): string
   return (
     "; for a red `test` check, read the failing cases CI kept before anything runs again: " +
     "the annotations on the check run of the test job or shard that failed (not the aggregate; in a sharded CI the aggregate `test` carries none): " +
-    "`gh api \"repos/{owner}/{repo}/commits/<head sha>/check-runs\"` lists the head's check runs, and " +
+    "`gh api \"repos/{owner}/{repo}/commits/<head sha>/check-runs?per_page=100\"` lists the head's check runs, and " +
     "`gh api \"repos/{owner}/{repo}/check-runs/<check run id>/annotations\"` reads one; " +
-    "and that job's `rungate-junit-<attempt>` report (`gh run download <run id> -n rungate-junit-<attempt>`), read with `{{CLI}} junit-failures <file>`. " +
-    "Then run again only the cases they name. When that reading is UNMEASURED, or names no failing case, the suite died or failed outside a case: read that job's log"
+    "and that job's `rungate-junit-<attempt>` report (a sharded CI names it `rungate-junit-<attempt>-<shard>`; `<run id>` is in the check run's `html_url`: `gh run download <run id> -n <the report's name>`), read with `{{CLI}} junit-failures <file>`. " +
+    "The annotations are capped and say how many more there are, so when they do, the report holds the rest. Then run again only the cases they name. When that reading is UNMEASURED, or names no failing case, the suite died or failed outside a case: read that job's log"
   );
 }
 

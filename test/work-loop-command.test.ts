@@ -344,6 +344,29 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
       }
     });
 
+    test("the clause names the sharded report as CI uploads it, and the annotation cap", () => {
+      const wait = waitOf(loopFor("bun test")).replace(/\s+/g, " ");
+      expect(wait).toContain("`rungate-junit-<attempt>-<shard>`");
+      expect(wait).toContain("check-runs?per_page=100");
+      expect(wait).toContain("annotations are capped");
+    });
+
+    // The profile reaches the writer on the path a consumer runs: a processFiles-only
+    // case stays green if `runScaffoldWriteSteps` stops passing it.
+    test("a minimal scaffold writes the loop with no clause, a full one writes it", () => {
+      for (const [profile, clause] of [["minimal", false], ["full", true]] as const) {
+        const root = mkdtempSync(join(tmpdir(), "rg-5461-"));
+        try {
+          writeFileSync(join(root, "package.json"), JSON.stringify({ name: "consumer", version: "0.0.0" }));
+          runScaffoldWriteSteps(root, "node" as never, [], { profile });
+          const written = readFileSync(join(root, WORK_LOOP_COMMAND_PATH), "utf-8");
+          expect(written.includes("junit-failures"), profile).toBe(clause);
+        } finally {
+          rmSync(root, { recursive: true, force: true });
+        }
+      }
+    });
+
     test("the full profile, given explicitly, renders the clause as the default does", () => {
       expect(loopFor("bun test", "full")).toBe(loopFor("bun test"));
     });

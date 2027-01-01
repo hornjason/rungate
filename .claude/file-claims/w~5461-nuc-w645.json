@@ -8,7 +8,8 @@
         ".claude/commands/work-loop.md",
         "test/work-loop-command.test.ts",
         "lib/scaffold/write-steps.ts",
-        "lib/prompt-audit.ts"
+        "lib/prompt-audit.ts",
+        "test/prompt-audit-command.test.ts"
       ],
       "issue": 5461
     }
