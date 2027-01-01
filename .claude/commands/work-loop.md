@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 7beb55aaae955a19
+generated-sha: ed9ee4883552eb3d
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -56,20 +56,19 @@ remote.
 6. **Pull request:** push the branch, write the body to a file, run
    `bun bin/rungate.ts audit-closing-references --body-file <file>` on it, and fix the body until it exits 0
    (it needs no network and no token: it reads the file, and the test command from your local `origin/main`;
-   it fails on a missing pre-PR review section and on a missing fenced test block, the two readings that
-   turned PRs #5185, #5186, #5193, #5197, #5225 and #5229 red first). Only then
+   it fails on a missing pre-PR review section and on a missing fenced test block). Only then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output (the one fenced block from step 4), and the review's findings under
    the heading `## Pre-PR review`, or a line under that heading saying it
-   found none. `closing-references` refuses a body with no such section (ADR-053),
+   found none. `closing-references` refuses a body with no such section,
    whatever its other contents: a pull request that owes the review and shows no
    heading `Pre-PR review` (or `Fresh-context review`) with a line under it stays red until the
-   body is edited. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
+   body is edited. If a closed issue names a criterion (`SC-9012`, `CRC-M1`),
    `closing-references` also needs, for each one, either this PR ticks it
    (run bun bin/rungate.ts sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run that test file again, with the same command, and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
-   the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
+   the words, in lowercase: "does not complete it" and "Does not complete SC-9013" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `bun bin/rungate.ts verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
@@ -83,7 +82,7 @@ remote.
    blocking finding), **Intentional**, **Wrong**, **Unimportant** or **Noted**, then the reason; a reply that defers a
    true, high-impact finding starts with **Intentional** (leaving it for now is meant, and it is not noise) and names
    its line under `## Follow-ups` in the PR body, which you add. An edge case or low finding is **Noted**: reply,
-   resolve; the reply writes nothing into your worktree (#4922), and it files no issue, adds no
+   resolve; the reply writes nothing into your worktree, and it files no issue, adds no
    `## Follow-ups` line and needs no push of its own. The reply on the merged PR is the record of the notes list, docs/review-notes.md, so `bun bin/rungate.ts ai-review-reply --sync-notes --pr <PR>` (with this repository's owner/name as its repo flag) adds its line once the PR has merged, and `--since <date>` does it for every merged PR's.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
