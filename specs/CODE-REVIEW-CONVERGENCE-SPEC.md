@@ -2169,9 +2169,11 @@ can perform, unlike the approval criteria below), and the four readability
 criteria the reviewer itself cannot report on today: CRC-M12 (an unreadable round names its mode),
 CRC-M13 (whether the reviewer READ anything, recorded apart from whether it
 found anything), CRC-M14 (every reading names the published version it was
-taken under) and **CRC-M11**, which is ticked and **contradicted by #1592** —
-the counter counts run ATTEMPTS where the sentence says ROUNDS, so the tick
-records a binding and not a trustworthy number.
+taken under) and **CRC-M11**, which was ticked and **contradicted by #1592** —
+the counter counted run ATTEMPTS where the sentence says ROUNDS, so the tick
+recorded a binding and not a trustworthy number. #1592 closed 2026-11-20 and
+CRC-M11 now names the test that reports both readings (#5458); its placement
+stays Phase 5 until a separate change moves it.
 
 CRC-M6 was placed here until ADR-034 moved it to *Blocked — needs a second
 person*. Its exit condition in the phase exit table is unchanged.
@@ -2231,7 +2233,7 @@ CRC-E8's withdrawal from Phase 0 already records once.
 | **Phase 4** | findings get answered, repeats fixed at the source |
 | **Phase 5** | the instruments |
 | **Phase 6** | release and detection — nothing here moves rounds-to-pass |
-| **Done** | ticked and bound. Not *no work ever again* — CRC-B7 and CRC-M11 are also ticked and are **not** placed here, because an open issue contradicts each |
+| **Done** | ticked and bound. Not *no work ever again* — CRC-B7 and CRC-M11 are also ticked and are **not** placed here: an open issue contradicted each until #1567 and #1592 closed (2026-11-07, 2026-11-20), and both are proved now (#5458), but a placement move is a separate change |
 | **Blocked — needs a second person** | one account plus `enforce_admins: true` means an approval cannot exist, so E6 and M9 are **vacuous rather than unbuilt** — there is nothing to count. The blocker is CRC-E8's withdrawal, which Phase 0 records. E8 itself sits here because requiring an approval it cannot get would deadlock the repository. E5 and E7 carry the same constraint, which Phase 0 records. **M6 sits here since ADR-034**: its four buckets are read and non-zero, but lane agents reply under the person's own login, so no disposition can be traced to a person. It returns to Phase 5 when a person's reply can be told apart from an agent's: a second person replies under their own login, or every lane posts under its own identity and the person's login leaves `review.agentLogins` |
 | **Not observable here** | statements about human judgement. *A mechanism exists; this repository cannot observe it* above says why: nothing distinguishes them being honoured from them being ignored |
 | **Not adopted — deliberate** | **CRC-M18:** retired by ADR-025 (#2651) with the trial reviewer whose byte budget it measured; *Deliberately not adopted* above holds the reason and its record. **CRC-F1:** *Contested* above records the standing as "PROTECT-1 wins", and Phase 0 gives the conditions for revisiting it: merge queues become available, or open pull requests stay at two or fewer. It stays in the *Contested* audit section, because the repository still gives both instructions. **CRC-M8:** *Deliberately not adopted* above holds exactly this one. Its order is inverted **on purpose** — `MISSED` and `FIRED` are weighted equally because nobody absorbs the noise here — and the deviations table gives the revisit condition: *a human is reading the findings again, or the cost of a false block falls*. **The first draft of this table put it in Phase 5**, which read as *pending work, blocked on the instruments*, and invented a second revisit condition the document does not hold. That is the two-spellings failure arriving inside the table built to end it; the reviewer caught it on #1647 |
