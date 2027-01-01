@@ -6689,8 +6689,11 @@ function applyTestScript(pkg: Record<string, any>): "added" | "present" | "unusa
  * on its add/migrate paths and calls this on its skip path, so a package.json that already pins
  * rungate still gets it. It adds `bun test` (the default `scanProject` uses) when `scripts.test`
  * is missing and never overwrites one. A package.json it cannot read as an object, a symbolic
- * link, or a non-object `scripts` is reported and left untouched. (A malformed file never gets
- * this far: `addPaiHarnessDevDep` parses it first and throws, as it did before.)
+ * link, or a non-object `scripts` is reported and left untouched.
+ * #5470: `runScaffoldWriteSteps` also calls it in Phase 0, before AGENTS.md is generated, because
+ * the Tech line reads `scripts.test`; the Phase 3 calls then find the field present. That call
+ * comes before `addPaiHarnessDevDep` parses the file, so a malformed manifest is reported here
+ * first (the UNMEASURED line) and `addPaiHarnessDevDep` throws on it after, as it did before.
  */
 export function ensurePackageTestScript(projectPath: string, actions: string[]): void {
   const pkgPath = join(projectPath, "package.json");

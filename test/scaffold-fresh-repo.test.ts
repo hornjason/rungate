@@ -1059,12 +1059,13 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
       peerDependencies: { typescript: "^5" },
     }, null, 2) + "\n");
     writeFileSync(join(root, "index.ts"), 'console.log("Hello via Bun!");\n');
+    writeFileSync(join(root, "tsconfig.json"), JSON.stringify({ compilerOptions: { target: "ESNext", module: "Preserve", moduleResolution: "bundler", strict: true, skipLibCheck: true, noEmit: true } }, null, 2) + "\n");
     commit(root);
     const out1 = scaffold(root, "--fix");
     const tech = (r: string) => readFileSync(join(r, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("**Tech:**"));
-    expect(tech(root), out1).toContain("Bun");
+    expect(tech(root), out1).toBe("**Tech:** Bun, TypeScript, ESM");
     expect(read(root).scripts.test).toBe("bun test");
-    // The tree one run leaves is the one today's second run left (#5470 must-become-true 4), as a literal: the project's own fields in their order, then what the scaffold added (`scripts` last, where Phase 3 put it). The rungate range is the one field that moves with each release.
+    // The tree one run leaves is the one today's second run left (#5470 must-become-true 4), as a literal: the project's own fields in their order, then what the scaffold added (`scripts` last, where it lands when the test script is written to a manifest that has none). The rungate range is the one field that moves with each release.
     const manifest = readFileSync(join(root, "package.json"), "utf-8").replace(/"rungate": "[^"]+"/, '"rungate": "<range>"');
     expect(manifest).toBe(JSON.stringify({
       name: "fresh-bun-init",
@@ -1075,7 +1076,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
       peerDependencies: { typescript: "^5" },
       scripts: { test: "bun test" },
     }, null, 2) + "\n");
-    // Written once, not twice: the later addPaiHarnessDevDep call finds the field present.
+    // Witnesses the mechanism: only the early `ensurePackageTestScript` call prints this line (the Phase 3 devDep step reports `rungate devDep` only), so a fix that taught the Tech line to guess Bun instead would leave it at 0.
     expect(out1.split("\n").filter(l => l.includes("UPDATED: package.json (scripts.test)")).length, out1).toBe(1);
     commit(root);
     scaffold(root, "--fix");
@@ -1091,7 +1092,7 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const out1 = scaffold(root, "--fix");
     expect(read(root).scripts).toEqual({ build: "tsc", test: "echo mine" });
     expect(out1).not.toContain("UPDATED: package.json (scripts.test)");
-    expect(readFileSync(join(root, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("**Tech:**"))).not.toContain("Bun");
+    expect(readFileSync(join(root, "AGENTS.md"), "utf-8").split("\n").find(l => l.startsWith("**Tech:**"))).toBe("**Tech:** ESM");
     commit(root);
     scaffold(root, "--fix");
     expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
