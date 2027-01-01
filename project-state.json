@@ -1,5 +1,5 @@
 {
-  "updated": "2026-12-31",
+  "updated": "2027-01-01",
   "priorities": [
     "AN ASSIGNMENT IS A DECLARATION; A PUSHED BRANCH OR AN OPEN PR IS EVIDENCE. Jason's call, 2026-11-09, after he asked how we know an assigned, unblocked issue is actually being worked. MEASURED THAT DAY: six issues were assigned to `hornjason` and ZERO had an open pull request — #1717, #1764, #1885, #1921, #1168 had no pushed work at all, and #1931's only work was commit `3bd05a14` sitting unpushed in a local worktree, invisible to every GitHub reading. WHY THE EXISTING MACHINERY COULD NOT SEE IT, and both halves are working as designed: `whyNotReady` in `lib/board-ready-fanout.ts` returns `somebody has claimed it` for an open, unblocked, ASSIGNED issue, so an assignment removes an issue from the Ready pool; and `scripts/board-status-sweep.ts` releases a claim only after `STALE_CLAIM_DAYS = 7` of silence AND no open PR. The sweep ran six times on 2026-11-09, all success, and correctly left all six alone, because every one of them read 0 to 2 days idle. THE CLOCK IS `updatedAt`, WHICH A COMMENT BUMPS. So writing status notes about an issue is indistinguishable from working it, and a session that claims an issue and then discusses it holds that claim forever. ACTIONS TAKEN 2026-11-09: `rg/1931-census-dirs` pushed so #1931 is visible; the other five claims released with `--remove-assignee`. DO NOT RE-CLAIM AN ISSUE YOU ARE NOT ABOUT TO PUSH A BRANCH FOR. The two fixes this implies are NOT yet built: (1) one function returning WORKING / PARKED / INVISIBLE from PR and branch rather than from the assignee field, read by both the lane-health check and the stale sweep so there is ONE decider; (2) stage item D4, which names unpushed local work in every run.",
     "THE BOARD IS REAL WHERE THE PIPELINE RAN, AND ONLY THERE. Correction of my own framing, 2026-11-09, after Jason challenged it. The CLI did fill this board: `plan-spec` wrote the milestones from the spec's Phase placement table, `plan-issues --decompose` created the issues, `plan-deps` wrote the blocked-by edges. Verified on 2026-11-09 by reading the cards: #1717 carries milestone `Pipeline Phase 6` and names SC-2615, SC-2616 and SC-2617; #1722 carries `Pipeline Phase 9` and names SC-2625. Against that, #1934 and #1935 — both filed by hand on 2026-11-09 — carry NO milestone and name NO criterion. THAT IS THE WHOLE OF WHAT IS UNREAL, and it is already measured rather than argued: board-conformance on 2026-11-09 read spec-placement SHORT at 87 of 1815 and criteria-named SHORT at 41 of 70. MAKING IT REAL IS E1 AND E2, not new tooling: for every testable spec, either plan it through the pipeline or declare it UNPLANNED, and give every open issue a criterion or a declaration that it serves none. Do NOT decompose all 1815 criteria into issues — the UNPLANNED declaration is the intended answer for a spec nobody is shipping. Separately and much smaller: `scripts/work-status.ts` prints the Ready lane with no sort, so two cards appear in array order. The ORDER IS REAL where it is decided — the promoter sorts by phase then age — so this is a display gap, not a board gap, and I overstated it before checking.",
@@ -242,6 +242,25 @@
     }
   ],
   "sessions": [
+    {
+      "date": "2027-01-01 session 144 (Release 0.8.80 (#5449) reaches latest, its final cut on rc.1's tag and differing from it only in the version pins and the generated-sha stamps; CRC-B7 and CRC-M11 are proved in place of the waivers that ran out on 2026-12-31; the upgrade workflow re-locks a stale bun.lock outside the checkout; the work loop's step 8 sends a red test check to the failing cases CI kept; the coarse-rule test block reads a fixed env; Release 0.8.81 (#5465) waits on this record at step 4's census; session 143's record; the first merge of 2027-01-01 is #5459)",
+      "items": [
+        "MERGED: every pull request in prs_merged, the first-parent commits on main after session 143's base (c7c74c9a), oldest first: #5454 2026-12-31 12:52Z = 2026-12-31 07:52 America/New_York; #5459 2027-01-01 12:47Z = 2027-01-01 07:47 America/New_York; #5457 2027-01-01 12:59Z = 2027-01-01 07:59 America/New_York; #5464 2027-01-01 14:30Z = 2027-01-01 09:30 America/New_York; #5462 2027-01-01 16:28Z = 2027-01-01 11:28 America/New_York; #5463 2027-01-01 17:09Z = 2027-01-01 12:09 America/New_York; 6 PRs.",
+        "FIRST MERGE: the first merge of 2027-01-01 is PR #5459 at 2027-01-01 12:47Z = 2027-01-01 07:47 America/New_York; the last merge of 2026-12-31 is PR #5454 at 2026-12-31 12:52Z = 2026-12-31 07:52 America/New_York.",
+        "PR COUNT: 6 PRs merged: #5454, #5459, #5457, #5464, #5462, #5463.",
+        "MERGE TIMES: America/New_York, from GitHub's mergedAt: #5454 2026-12-31 07:52; #5459 2027-01-01 07:47; #5457 2027-01-01 07:59; #5464 2027-01-01 09:30; #5462 2027-01-01 11:28; #5463 2027-01-01 12:09.",
+        "RELEASES: release.yml runs created since the base commit c7c74c9a, oldest first: tag v0.8.80 run 53146329892 success at 2027-01-01 13:39Z = 2027-01-01 08:39 America/New_York.",
+        "CI FIRST ATTEMPT: #5454 passed first time on its final head commit; #5459 passed first time on its final head commit; #5457 passed first time on its final head commit; #5464 passed first time on its final head commit; #5462 passed first time on its final head commit; #5463 passed first time on its final head commit.",
+        "RELEASE 0.8.80 (#5449): the final was cut on rc.1's tag, and tag v0.8.80 is on origin at c2458aa14, whose parent is the rc.1 commit 2cb8b91ca. Its PR (#5464, for #5449) lands on main at 31f542321. Its pre-PR review read the diff from v0.8.80-rc.1 to the branch head (433a54546) as package.json, SUCCESS.md's Distribution standing line and 15 workflow files, and found that rewriting rc.1's pin to 0.8.80 and dropping the generated-sha stamp lines reproduces each workflow exactly. Its rehearsal reading was ACCEPTED, its release run published the package, and #5464 carries the ai-review-override label. It carries the fresh-consumer scaffold fixes (#5354, #5414), the consumer rule cuts (#5388, #5409) and hooks/gh-wrap (#5425), as its title says. npm's dist-tags read latest 0.8.80 and next 0.8.80-rc.1 (read 2027-01-01).",
+        "CRC-B7, CRC-M11 (claim 1): the waivers on both ran out on 2026-12-31, and at a12438a7 audit-spec-evidence exited 1 with WAIVER_EXPIRED on each. #5459 (for #5458) deletes each waiver's waived-reason, waived-by and waived-until from specs/CODE-REVIEW-CONVERGENCE-SPEC.md, keeps needs:, and adds a proved-by line naming an existing test file and describe title and a fingerprint written by audit-spec-evidence --record-fingerprints; the audit then exits 0 and names neither id. Both criteria were already ticked, and their wording is unchanged. The spec's prose now says both waivers ended on proof (#1567, #1592).",
+        "UPGRADE RE-LOCK, SC-2859 (#5462, for #5460): buildRungateUpgradeScript in lib/scaffold/rungate-upgrade-workflow.ts re-locks after the re-scaffold when a tracked, non-symlink bun.lock with an exact pin lacks the root rungate entry at the new version. It runs bun install --lockfile-only --ignore-scripts in a clean directory on copies of bun.lock and every tracked package.json, with no bunfig.toml and no .npmrc, and replaces the checkout's bun.lock only with a lock that records the new version. A pin the re-scaffold migrated to a range leaves bun.lock as it was and reads UNMEASURED, naming bun update rungate; a failed install, or a lock without the new version, exits 1 with an error naming bun.lock. It is gap 1 of the owner's D3 A, and SC-2859 is not ticked.",
+        "WORK LOOP STEP 8, C3 CANDIDATE (4) (#5463, for #5461; serves no criterion): templates/process/work-loop.md gains a RED_TEST placeholder in step 8's red branch, and lib/scaffold/process-files.ts fills it only when the profile includes createCiWorkflows and mayInstrumentJunit holds for the test command, the two conditions that emit the CI steps. The clause sends a red test check to the annotations on the failed job's check run, read over REST with gh api, and to the job's rungate-junit report, read with junit-failures; otherwise step 8 is byte for byte the earlier text. With no recorded profile, prompt-audit renders a command file under both profiles and marks it undecided when they differ.",
+        "COARSE-RULE TEST ENV, CLAIM 2 (#5457, for #5456): the coarse-rule block in test/issue-close-guard-words.test.ts copied process.env into parseCloseTarget, so with RUNGATE_GH_WRAP=1 and the wrapper first on PATH, as on a fleet worker, ghWrapperActive read true and a piped gh line read none where the test expects ambiguous. The block now builds a fixed env, the one the file uses at its top.",
+        "RELEASE 0.8.81 (#5465): filed to carry #5460 and #5461 to consumers under the owner's standing approval for rungate releases. Its first candidate's cut stopped at RELEASING step 4: the census's one unexpected red case was test/project-state-currency.test.ts, \"no PR has landed since the last recorded session\", because session 143 predates these merges, and the same case is red on origin/main at 7b58ef196. The worker set its step 3 edits aside, tagged nothing, and posted Blocked asking for a DA entry; the cut restarts at step 2 with --resume set to this entry's merge commit.",
+        "SESSION 143: the project's record of 2026-12-31 (#5454), written from a fresh clone for the fleet helm.",
+        "THIS ENTRY: a state-only PR from a scratch worktree of origin/main, written for the fleet helm (coord-steward-247), because Release 0.8.81 (#5465)'s step 4 census refused the cut and the live-board reading on main's head read CURRENCY SHORT: session 143 predates these merges. --new-session wrote the number, the date, prs_merged, issues_closed, base, written_at and the six generated items; the heading's clause, the summary, the suite and these narrative items were written from the merged PRs' titles and bodies, #5465 and its Blocked comment, GitHub's run records, git's tags and npm's dist-tags."
+      ]
+    },
     {
       "date": "2026-12-31 session 143 (Release 0.8.80 (#5449) rc.1 is on next and soaking, cut from the same tree as rc.0, whose release run stopped on a hook timeout that #5453 gives a measured budget; ADR-055 is accepted and CRC-N11 ticks, so a finding on a managed line the branch did not touch is reported and does not block; the gh wrapper, the issue-audit backstop, the close-guard replay and IssueCloseGuard's wrapper-aware reading, parts A to D of #5405; fresh-consumer fixes to scaffold, TSC-2, create-sc, plan-spec, board-mirror, board-snapshot and board-conformance; the consumer rule cuts; agent-test routes the tests that import a changed file; session 142's record; the first merge of 2026-12-31 is #5452)",
       "items": [
@@ -1940,66 +1959,27 @@
     }
   ],
   "session": {
-    "number": 143,
-    "date": "2026-12-31",
-    "summary": "From session 142's base (28a1d1a01) to the head of main when `--new-session` ran (c7c74c9ad) the lanes merged 26 PRs. Session 142's record (#5402). Release 0.8.80 (#5449) rc.0 was cut on #5446's merge commit (1255da649); its release run stopped at the suite on one beforeAll hook in test/verify-merge-ref.test.ts, which took 10,916 ms on the runner, and it was not published. Release 0.8.80 (#5449) rc.1 was cut from the same tree under the next number and published to next, and its candidate PR (#5452, Refs #5449) merged with a merge commit at 02f19d32b. #5453 (for #5450) gives that hook a measured 60 s budget, and it is the one merge lib/release-soak.ts counts after the candidate's tag, of the three a final needs. npm's dist-tags read latest 0.8.79 and next Release 0.8.80 (#5449) rc.1. ADR-055 is accepted (#5413, for #5253): a finding on a managed file the branch did not change is reported and does not block. Its criterion, CRC-N11, is built in the adjudicator (#5439, for #5437) and in the #4062 replay, which ticks it (#5440, for #5438). Parts A to D of #5405: hooks/gh-wrap/gh reads a close at run time through lib/close-wrap.ts (#5431, for #5425); issue-audit runs when an issue is closed and audits that one issue with --issue N (#5430, for #5426), and pages its cross-reference and label windows (#5435, for #5433); close-guard-replay labels each refused line by the next tool call and prints refusals per 1,000 (#5432, for #5427); and IssueCloseGuard drops its three text refusals when the wrapper is really active (#5436, for #5428). IssueCloseGuard reads four more lines and two more shapes that end no issue as none (#5443, for #5441; #5446, for #5445). For a fresh consumer: scaffold writes package.json into every tree that has none (#5418, for #5414), names a nameless repository after its directory (#5416, for #5410) and writes dev.start only when package.json declares a dev script (#5417, for #5415); TSC-2 reads tsconfig.json as JSONC (#5423, for #5421); create-sc --phase writes the placement line (#5406, for #5395); plan-spec (#5407, for #5396) and board-mirror (#5408, for #5398) say UNMEASURED by name when a tracker read fails; and board-conformance and board-snapshot name flags and routes a consumer can run (#5397, for #5389; #5424, for #5422). The consumer's check-failure and parallel-sessions rules drop two project incidents (#5412, for #5409). Friction: agent-test routes the tests that import a changed source file (#5404, for #5401), release-step's step 9 reads DIRTY or BEHIND before the test check (#5434, for #5429), and the filing gate keys a fleet lane as its own run inside a shared checkout (#5444, for #5442).",
-    "suite": "Main's CI read success on its first attempt (each push run at run_attempt 1, read 2026-12-31) on all 26 first-parent commits after 28a1d1a01. These are the PRs' commits on main, not their head commits. Success: #5397 at 20d8e33b1 (run 52688300826); #5402 at bc9c18d68 (52690638975); #5404 at 20cfe7f11 (52694550631); #5406 at 8a50ba2ff (52697086965); #5407 at e8a3d335c (52701953089); #5408 at 394361f90 (52705118608); #5412 at 07cc332bd (52709632280); #5416 at 32182224f (52723645399); #5417 at 1aed306e3 (52730718868); #5423 at cf8f0cfe3 (52750771934); #5424 at 4a970b462 (52756443951); #5418 at 02de2af07 (52759211020); #5431 at 90a4461de (52776959963); #5432 at 28eb3c0a5 (52781482980); #5434 at 67e6f7175 (52787089504); #5430 at 885484b4c (52791100696); #5413 at 9da26e9de (52798426173); #5435 at b82830807 (52801859336); #5436 at 33eb310ed (52817663123); #5439 at ea66329f9 (52826588104); #5440 at 0290f7831 (52845540015); #5443 at d10ad287d (52858650742); #5444 at d0fad9212 (52861684342); #5446 at 1255da649 (52897088728); #5452 at 02f19d32b (52950351347); #5453 at c7c74c9ad (52955106134). On the head commits, not on main, #5417, #5431, #5432, #5434, #5436, #5439, #5440 and #5446 had AI Review Answered runs cancelled, and none needed a re-run, as the CI FIRST ATTEMPT item records. Board conformance, not a required check, read failure on all 26 pushes. Board live readings read success on 23 pushes and failure on three, each on CURRENCY alone: #5397's (run 52688300857), because session 141 predated it, which session 142's record (#5402) cleared, and #5452's at 02f19d32b (run 52950351254) and #5453's at c7c74c9ad (run 52955106108), because session 142 predates them. Since ADR-042 decision 6 (#3695), the currency comparison (currencyCaseRuns, defined in lib/live-board-items.ts) skips pull requests, merge groups and pushes to main. It runs in the live-board reading, on a release tag push or rehearsal, on a dispatched or scheduled run, and on a local run. This entry clears the CURRENCY SHORT reading.",
+    "number": 144,
+    "date": "2027-01-01",
+    "summary": "From session 143's base (c7c74c9ad) to the head of main when `--new-session` ran (7b58ef196) the lanes merged 6 PRs. Session 143's record (#5454). Release 0.8.80 (#5449) final was cut on rc.1's tag: tag v0.8.80 is on origin at c2458aa14, whose parent is the rc.1 commit 2cb8b91ca. Its PR (#5464, for #5449) changes package.json, SUCCESS.md's Distribution standing line and 15 workflow files, whose only differences from rc.1 are the version pin and the generated-sha stamps, as its pre-PR review read; its rehearsal reading was ACCEPTED and its release run published it. #5464 carries the ai-review-override label. npm's dist-tags read latest 0.8.80 and next 0.8.80-rc.1. CRC-B7 and CRC-M11 are proved in place of the waivers that ran out on 2026-12-31: each now carries a proved-by line naming its existing tests and a recorded fingerprint, and audit-spec-evidence exits 0 (#5459, for #5458). The rungate-upgrade workflow re-locks a tracked bun.lock that lacks the new rungate version, in a clean directory outside the checkout, and exits 1 naming bun.lock when the lock it gets does not record that version (#5462, for #5460, serving SC-2859 without ticking it). The consumer work loop's step 8 sends a red test check to the failing cases CI kept, the check run's annotations and the job's JUnit report read with junit-failures, when the scaffold emits the CI steps (#5463, for #5461; it serves no criterion). The coarse-rule block in test/issue-close-guard-words.test.ts builds a fixed env, so a worker with the gh wrapper active reads what CI reads (#5457, for #5456). Release 0.8.81 (#5465), filed to carry #5460 and #5461, stopped at RELEASING step 4's census because session 143 predates these merges; this entry is the DA record it asked for.",
+    "suite": "Main's CI read success on its first attempt (each push run at run_attempt 1, read 2027-01-01) on all 6 first-parent commits after c7c74c9ad. These are the PRs' commits on main, not their head commits. Success: #5454 at a12438a7c (run 52967990385); #5459 at d2ea09fdb (53140637839); #5457 at 07cc66210 (53141857606); #5464 at 31f542321 (53152137743); #5462 at 55eddb8bb (53165980258); #5463 at 7b58ef196 (53170988666). On the head commits, all six passed first time, as the CI FIRST ATTEMPT item records. The One-process suite read success on five pushes and was cancelled on #5459's (run 53140637934) after #5457's push started a run in its concurrency group (one-process-suite-<ref>, cancel-in-progress). Board conformance, not a required check, read failure on all 6 pushes. Board live readings read success on #5454's push (run 52967990419) and failure on the other five, each on CURRENCY alone with the other eleven readings MET: #5459's (run 53140637870), #5457's (53141857563), #5464's (53152137755), #5462's (53165980305) and #5463's (53170988613), because session 143 predates them. Since ADR-042 decision 6 (#3695), the currency comparison (currencyCaseRuns, defined in lib/live-board-items.ts) skips pull requests, merge groups and pushes to main, and the live-board reading runs it. This entry clears the CURRENCY SHORT reading.",
     "issues_closed": [
-      5389,
-      5401,
-      5395,
-      5396,
-      5398,
-      5409,
-      5410,
-      5415,
-      5421,
-      5422,
-      5414,
-      5425,
-      5427,
-      5429,
-      5426,
-      5253,
-      5433,
-      5428,
-      5437,
-      5438,
-      5441,
-      5442,
-      5445,
-      5450
+      5458,
+      5456,
+      5449,
+      5460,
+      5461
     ],
     "prs_merged": [
-      5397,
-      5402,
-      5404,
-      5406,
-      5407,
-      5408,
-      5412,
-      5416,
-      5417,
-      5423,
-      5424,
-      5418,
-      5431,
-      5432,
-      5434,
-      5430,
-      5413,
-      5435,
-      5436,
-      5439,
-      5440,
-      5443,
-      5444,
-      5446,
-      5452,
-      5453
+      5454,
+      5459,
+      5457,
+      5464,
+      5462,
+      5463
     ],
-    "base": "c7c74c9adaf01aff352e04597bef6e926f923c11",
-    "written_at": "2026-12-31T11:38:34.428Z"
+    "base": "7b58ef196160174cbbfce7c6f02221ba43dbbc19",
+    "written_at": "2027-01-01T22:39:33.072Z"
   },
   "stages": [
     {
