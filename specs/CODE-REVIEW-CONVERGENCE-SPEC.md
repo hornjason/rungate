@@ -382,20 +382,25 @@ this document can make today about work nobody has started. Ticked criteria also
 criterion's exact wording, so **rewording a criterion invalidates what proved it**
 rather than silently carrying the claim across.
 
-**Two ticked criteria are waived rather than proved, and the waivers are the point.**
+**Two ticked criteria were waived rather than proved. Their grounds ended when #1567 and #1592 closed (2026-11-07 and 2026-11-20), the waivers expired on 2026-12-31 with no proof recorded, and #5458 recorded the proof in place of a renewal.**
+When this section was written they were the point of it. Each reason was true on the day
+it was written and false by the expiry, which is what the expiry is for: a renewal would
+have been a `waived-reason` that is no longer true, the defect this section names below.
 
-| Criterion | Why | Expires |
+| Criterion | Why it was waived | What ended it |
 |---|---|---|
-| CRC-B7 | #1567: nobody has run a finding through the live path and observed a demotion, so the tagging is not verified end to end. | 2026-12-31 |
-| CRC-M11 | #1592: the metric counts run ATTEMPTS and the sentence says ROUNDS, so what is tracked is not what is claimed. | 2026-12-31 |
+| CRC-B7 | #1567: nobody had run a finding through the live path and observed a demotion, so the tagging was not verified end to end. | #1567 closed 2026-11-07 as completed. `test/ai-review-changed-files-e2e.test.ts` runs the real adjudicator on the same finding against two changed-file lists (demoted with the list, blocking without it, and a negative control for a finding inside the diff), and `test/ai-review-findings.test.ts` proves the sort and the tag. Both are named in the criterion's `proved-by:`. |
+| CRC-M11 | #1592: the metric counted run ATTEMPTS and the sentence says ROUNDS, so what was tracked was not what was claimed. | #1592 closed 2026-11-20 as completed. `test/rounds-to-pass.test.ts` reports attempts and distinct rounds as two readings and pins the difference (R-1). Both describes are named in the criterion's `proved-by:`. |
 
-**Both are signed `rayford`, which is an agent, and neither is countersigned.** The
+The lesson of how they were first signed stands, and it is why the history stays here.
+**Both were signed `rayford`, which is an agent, and neither was countersigned.** The
 first draft of this section wrote `waived-by: jason`, and he did not sign them — an
 agent did, while he was away. A waiver is an escape hatch whose only safeguard is that
 somebody's name is on it, so signing it with the name of a person who never saw it
 removes the safeguard while leaving every field populated. That is the BMW lobster
 defect in its worst form: not an empty justification, a false one. Countersigning is a
-one-line edit and the expiry is the prompt to make it.
+one-line edit and the expiry is the prompt to make it. Here the expiry was the prompt,
+and the answer was the proof.
 
 Both keep their `needs:` line. A waiver replaces `proved-by:`, never `needs:` — it
 carries an expiry, so what it will take to prove is exactly what you want recorded while
@@ -478,9 +483,8 @@ check proving it can fail against this file and not against a fixture.
       fingerprint: 078c7ee0
 - [x] CRC-B7: Surviving findings are **sorted by severity** and tagged **Important / Nit / Pre-existing**, so a pre-existing bug does not read as the author's fault. (shipped, #1587)
       needs: test
-      waived-reason: #1567 records that nobody has run a finding through the live path and observed a demotion, so the tagging is NOT verified end to end
-      waived-by: rayford (agent; not countersigned by jason)
-      waived-until: 2026-12-31
+      proved-by: test/ai-review-findings.test.ts "CRC-B7: surviving findings are sorted by tag and carry it"; test/ai-review-changed-files-e2e.test.ts "#1567: the changed-files demotion, end to end through the real adjudicator"
+      fingerprint: 1a1529dc
       placement: Phase 1
 - [x] CRC-B8: **Every finding is answered** — fixed, or resolved with a stated reason. A finding is never silently dropped and never becomes a tracker item by default.
       needs: test
@@ -624,9 +628,8 @@ check proving it can fail against this file and not against a fixture.
       fingerprint: 225eaff1
 - [x] CRC-M11: Rounds-to-pass is tracked alongside recall. (shipped, #1441/#1448)
       needs: measurement
-      waived-reason: #1592 records that the metric counts run ATTEMPTS while this sentence says ROUNDS, so what is tracked is not what is claimed
-      waived-by: rayford (agent; not countersigned by jason)
-      waived-until: 2026-12-31
+      proved-by: test/rounds-to-pass.test.ts "CRC-M11: rounds-to-pass, and what it refuses to count"; test/rounds-to-pass.test.ts "#1592: run attempts and distinct rounds are two readings, both reported"
+      fingerprint: 789f156f
       placement: Phase 5
 
 Increment 1 of *The current loop* above. These four are a set: each one alone leaves the
@@ -2166,9 +2169,11 @@ can perform, unlike the approval criteria below), and the four readability
 criteria the reviewer itself cannot report on today: CRC-M12 (an unreadable round names its mode),
 CRC-M13 (whether the reviewer READ anything, recorded apart from whether it
 found anything), CRC-M14 (every reading names the published version it was
-taken under) and **CRC-M11**, which is ticked and **contradicted by #1592** —
-the counter counts run ATTEMPTS where the sentence says ROUNDS, so the tick
-records a binding and not a trustworthy number.
+taken under) and **CRC-M11**, which was ticked and **contradicted by #1592** —
+the counter counted run ATTEMPTS where the sentence says ROUNDS, so the tick
+recorded a binding and not a trustworthy number. #1592 closed 2026-11-20 and
+CRC-M11 now names the test that reports both readings (#5458); its placement
+stays Phase 5 until a separate change moves it.
 
 CRC-M6 was placed here until ADR-034 moved it to *Blocked — needs a second
 person*. Its exit condition in the phase exit table is unchanged.
@@ -2228,7 +2233,7 @@ CRC-E8's withdrawal from Phase 0 already records once.
 | **Phase 4** | findings get answered, repeats fixed at the source |
 | **Phase 5** | the instruments |
 | **Phase 6** | release and detection — nothing here moves rounds-to-pass |
-| **Done** | ticked and bound. Not *no work ever again* — CRC-B7 and CRC-M11 are also ticked and are **not** placed here, because an open issue contradicts each |
+| **Done** | ticked and bound. Not *no work ever again* — CRC-B7 and CRC-M11 are also ticked and are **not** placed here: an open issue contradicted each until #1567 and #1592 closed (2026-11-07, 2026-11-20), and both are proved now (#5458), but a placement move is a separate change |
 | **Blocked — needs a second person** | one account plus `enforce_admins: true` means an approval cannot exist, so E6 and M9 are **vacuous rather than unbuilt** — there is nothing to count. The blocker is CRC-E8's withdrawal, which Phase 0 records. E8 itself sits here because requiring an approval it cannot get would deadlock the repository. E5 and E7 carry the same constraint, which Phase 0 records. **M6 sits here since ADR-034**: its four buckets are read and non-zero, but lane agents reply under the person's own login, so no disposition can be traced to a person. It returns to Phase 5 when a person's reply can be told apart from an agent's: a second person replies under their own login, or every lane posts under its own identity and the person's login leaves `review.agentLogins` |
 | **Not observable here** | statements about human judgement. *A mechanism exists; this repository cannot observe it* above says why: nothing distinguishes them being honoured from them being ignored |
 | **Not adopted — deliberate** | **CRC-M18:** retired by ADR-025 (#2651) with the trial reviewer whose byte budget it measured; *Deliberately not adopted* above holds the reason and its record. **CRC-F1:** *Contested* above records the standing as "PROTECT-1 wins", and Phase 0 gives the conditions for revisiting it: merge queues become available, or open pull requests stay at two or fewer. It stays in the *Contested* audit section, because the repository still gives both instructions. **CRC-M8:** *Deliberately not adopted* above holds exactly this one. Its order is inverted **on purpose** — `MISSED` and `FIRED` are weighted equally because nobody absorbs the noise here — and the deviations table gives the revisit condition: *a human is reading the findings again, or the cost of a false block falls*. **The first draft of this table put it in Phase 5**, which read as *pending work, blocked on the instruments*, and invented a second revisit condition the document does not hold. That is the two-spellings failure arriving inside the table built to end it; the reviewer caught it on #1647 |

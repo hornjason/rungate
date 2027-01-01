@@ -1,0 +1,11 @@
+{
+  "claims": [
+    {
+      "owner": "w/5450-nuc-w640",
+      "paths": [
+        "test/verify-merge-ref.test.ts"
+      ],
+      "issue": 5450
+    }
+  ]
+}
