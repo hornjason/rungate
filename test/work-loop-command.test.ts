@@ -314,11 +314,11 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
       expect(wait).toContain("check-runs");
       expect(wait).toContain("/annotations");
       expect(wait).toContain("rungate-junit-<attempt>");
-      expect(wait).toContain("`bunx rungate junit-failures <file>`");
+      expect(wait).toContain("`bunx rungate junit-failures <the file in that folder>`");
       expect(wait).toContain("run again only the cases they name");
       expect(wait).toContain("UNMEASURED");
       expect(wait).toContain("read that job's log");
-      expect(wait).toContain("the aggregate `test` carries none");
+      expect(wait).toContain("the aggregate `test` carries none of the failing cases");
       expect(wait).not.toContain("{{");
       expect(waitOf(loopFor("bun test"))).not.toBe(today);
     });
@@ -347,8 +347,10 @@ describe("#1656: the work loop shows the test output and has the diff reviewed b
     test("the clause names the sharded report as CI uploads it, and the annotation cap", () => {
       const wait = waitOf(loopFor("bun test")).replace(/\s+/g, " ");
       expect(wait).toContain("`rungate-junit-<attempt>-<shard>`");
-      expect(wait).toContain("check-runs?per_page=100");
+      expect(wait).toContain("gh api --paginate \"repos/{owner}/{repo}/commits/<head sha>/check-runs\"");
       expect(wait).toContain("annotations are capped");
+      expect(wait).toContain("-D \"\$TMPDIR/rungate-junit-<run id>\"");
+      expect(wait).toContain("gh api --paginate \"repos/{owner}/{repo}/check-runs/<check run id>/annotations\"");
     });
 
     // The profile reaches the writer on the path a consumer runs: a processFiles-only

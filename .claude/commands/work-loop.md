@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: fa120e77c030e6f9
+generated-sha: 7beb55aaae955a19
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -88,7 +88,7 @@ remote.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `bun bin/rungate.ts pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
    and one of: `merged` (go on), `red` (a required check failed: fix it, disarm with `gh pr merge <PR> --disable-auto`, push,
-   and pin again from step 7; for a red `test` check, read the failing cases CI kept before anything runs again: the annotations on the check run of the test job or shard that failed (not the aggregate; in a sharded CI the aggregate `test` carries none): `gh api "repos/{owner}/{repo}/commits/<head sha>/check-runs?per_page=100"` lists the head's check runs, and `gh api "repos/{owner}/{repo}/check-runs/<check run id>/annotations"` reads one; and that job's `rungate-junit-<attempt>` report (a sharded CI names it `rungate-junit-<attempt>-<shard>`; `<run id>` is in the check run's `html_url`: `gh run download <run id> -n <the report's name>`), read with `bun bin/rungate.ts junit-failures <file>`. The annotations are capped and say how many more there are, so when they do, the report holds the rest. Then run again only the cases they name. When that reading is UNMEASURED, or names no failing case, the suite died or failed outside a case: read that job's log; but a line naming only `ai-review-answered (failure` means replies
+   and pin again from step 7; for a red `test` check, read the failing cases CI kept before anything runs again: the annotations on the check run of the test job or shard that failed (not the aggregate; in a sharded CI the aggregate `test` carries none of the failing cases): `gh api --paginate "repos/{owner}/{repo}/commits/<head sha>/check-runs"` lists the head's check runs, and `gh api --paginate "repos/{owner}/{repo}/check-runs/<check run id>/annotations"` reads one; and that job's `rungate-junit-<attempt>` report (a sharded CI names it `rungate-junit-<attempt>-<shard>`; `<run id>` is in the check run's `html_url`: `gh run download <run id> -n <the report's name> -D "$TMPDIR/rungate-junit-<run id>"`, a folder outside the checkout), read with `bun bin/rungate.ts junit-failures <the file in that folder>`. The annotations are capped and say how many more there are, so when they do, the report holds the rest. Then run again only the cases they name. When that reading is UNMEASURED, or names no failing case, the suite died or failed outside a case: read that job's log; but a line naming only `ai-review-answered (failure` means replies
    are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
    `bun bin/rungate.ts ai-review-reply --pr <PR>` with this repository's owner/name as its
    repo flag (`--list` first), never push for it, then run pr-wait again), `closed` (closed without merging: stop and
