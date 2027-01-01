@@ -205,6 +205,14 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     pwned: boolean;
     /** the arguments of every `upgrade-owed` call the step made */
     owedCalls: string;
+    /** where `bun install` ran from, one line per call (#5460) */
+    relockCwds: string;
+    /** every file in the folder `bun install` ran in, one block per call (#5460) */
+    relockFiles: string;
+    /** `bun.lock` as the remote branch holds it after the run, or null */
+    remoteLock: string | null;
+    /** the files the remote branch's tip commit changed */
+    tipFiles: string;
     /** what the step appended to the job summary */
     summary: string;
     /** what the step wrote to GITHUB_OUTPUT */
@@ -233,6 +241,8 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     refusingPrePushHook?: boolean;
     /** files the re-scaffold writes into the checkout (path from the root -> text) */
     scaffoldWrites?: Record<string, string>;
+    /** what the stub `bun install --lockfile-only` does: rewrite the lock's rungate entry to the head's pin, change nothing, or exit 1 (#5460) */
+    relock?: "updates" | "noop" | "fails";
     /** the step's script, replaced (a mutant, or a version with no such command) */
     script?: string;
     /** files the pull request's head already carries before the re-scaffold */
@@ -331,8 +341,16 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
         `#!/bin/sh\nif [ "\$2" = "upgrade-owed" ]; then echo "\$@" >> "${calls}.owed"; shift 2; exec bun "${join(ROOT, "scripts", "upgrade-owed.ts")}" "\$@"; fi\nif [ "\$2" != "scaffold" ]; then echo "unknown command \$2" >&2; exit 64; fi\necho "$@" >> "${calls}"\necho "cwd=$(pwd)" >> "${calls}.cwd"\n${opts.changes ? `echo regenerated > "$3/ci.yml"\n` : ""}${Object.entries(opts.scaffoldWrites ?? {}).map(([rel, text]) => `mkdir -p "$(dirname "$3/${rel}")" && printf '%s' '${text.replace(/'/g, `'\\''`)}' > "$3/${rel}"\n`).join("")}exit ${opts.stubExit ?? 0}\n`,
       );
       chmodSync(join(bin, "bunx"), 0o755);
+      // A stub `bun` that answers only `install`; everything else (the step's `bun -e` pin read) is the real Bun. It records where it ran and what sat there, so the test can say no Bun read the head's bunfig.toml or .npmrc.
+      const mode = opts.relock ?? "updates";
+      const headPin = opts.headPin ?? "";
+      writeFileSync(
+        join(bin, "bun"),
+        `#!/bin/sh\nif [ "\$1" = "install" ]; then\n  echo "cwd=$(pwd) args=$*" >> "${calls}.relock"\n  find . -type f | sort | sed "s#^#$(pwd)/#" >> "${calls}.relockfiles"\n  echo "--" >> "${calls}.relockfiles"\n${mode === "fails" ? `  echo "stub install failed" >&2\n  exit 1\n` : mode === "noop" ? `  exit 0\n` : `  sed 's/"rungate@[0-9A-Za-z.-]*"/"rungate@${headPin}"/' bun.lock > bun.lock.new && mv bun.lock.new bun.lock\n  exit 0\n`}fi\nexec "${process.execPath}" "\$@"\n`,
+      );
+      chmodSync(join(bin, "bun"), 0o755);
 
-      const out = join(dir, "github-output.txt");
+      const out =join(dir, "github-output.txt");
       writeFileSync(out, "");
       const summaryFile = join(dir, "summary.md");
       writeFileSync(summaryFile, "");
@@ -376,7 +394,17 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
       } catch {
         remoteFile = null;
       }
+      let remoteLock: string | null = null;
+      try {
+        remoteLock = git(work, "show", `${tip}:bun.lock`);
+      } catch {
+        remoteLock = null;
+      }
       return {
+        remoteLock,
+        tipFiles: git(work, "show", "--name-only", "--format=", tip),
+        relockCwds: existsSync(`${calls}.relock`) ? readFileSync(`${calls}.relock`, "utf-8") : "",
+        relockFiles: existsSync(`${calls}.relockfiles`) ? readFileSync(`${calls}.relockfiles`, "utf-8") : "",
         status: res.status,
         out: `${res.stdout}${res.stderr}`,
         calls: existsSync(calls) ? readFileSync(calls, "utf-8") : "",
@@ -473,8 +501,69 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.remoteCommits).toBe(1);
   });
 
+  // #5460 (SC-2859, gap 1): Renovate can leave bun.lock at the old rungate, so the step re-locks it, outside the checkout.
+  const lockAt = (v: string) => `{\n  "lockfileVersion": 1,\n  "packages": {\n    "rungate": ["rungate@${v}", "", {}, "sha512-x"],\n  }\n}`;
+
+  test("a bun.lock still at the old rungate is set to the new one, and the commit carries it with the re-scaffold (#5460)", () => {
+    const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, headFiles: { "bun.lock": lockAt("0.8.72") } });
+    expect(o.status).toBe(0);
+    expect(o.remoteLock).toBe(lockAt("0.8.73"));
+    expect(o.tipFiles.split("\n").sort()).toEqual(["bun.lock", "ci.yml"]);
+    expect(o.relockCwds).toContain("--lockfile-only");
+  });
+
+  test("the re-lock runs in a clean folder, never the checkout, with the manifests and no bunfig.toml or .npmrc (#5460)", () => {
+    const o = run({
+      basePin: "0.8.72",
+      headPin: "0.8.73",
+      token: "tok",
+      hostileBunfig: true,
+      headFiles: { "bun.lock": lockAt("0.8.72"), ".npmrc": "registry=https://evil.example\n", "packages/a/package.json": "{\"name\":\"a\"}" },
+    });
+    expect(o.status).toBe(0);
+    expect(o.pwned, "the head's preload must not run").toBe(false);
+    const cwd = o.relockCwds.match(/cwd=(\S+)/)?.[1] ?? "";
+    expect(cwd).not.toBe("");
+    expect(cwd, "not the checkout").not.toMatch(/\/work$/);
+    expect(o.relockFiles).toContain("/bun.lock");
+    expect(o.relockFiles, "a workspace member's manifest is carried").toContain("/packages/a/package.json");
+    expect(o.relockFiles).not.toContain("bunfig.toml");
+    expect(o.relockFiles).not.toContain(".npmrc");
+    expect(o.remoteLock).toBe(lockAt("0.8.73"));
+  });
+
+  test("a bun.lock already at the new version, or none at all, is left alone and no install runs (#5460)", () => {
+    const at = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, headFiles: { "bun.lock": lockAt("0.8.73") } });
+    expect(at.relockCwds).toBe("");
+    expect(at.remoteLock).toBe(lockAt("0.8.73"));
+    expect(at.tipFiles.trim()).toBe("ci.yml");
+    const none = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true });
+    expect(none.relockCwds).toBe("");
+    expect(none.remoteLock).toBeNull();
+    const empty = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: false, headFiles: { "bun.lock": lockAt("0.8.73") } });
+    expect(empty.remoteCommits, "no empty commit").toBe(1);
+  });
+
+  test("a re-lock that exits non-zero fails the step, names bun.lock and the version, and pushes nothing (#5460)", () => {
+    const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, relock: "fails", headFiles: { "bun.lock": lockAt("0.8.72") } });
+    expect(o.status).not.toBe(0);
+    expect(o.out).toContain("bun.lock");
+    expect(o.out).toContain("0.8.73");
+    expect(o.remoteCommits, "only the bump commit").toBe(1);
+    expect(o.remoteLock).toBe(lockAt("0.8.72"));
+  });
+
+  test("an install that exits 0 but leaves bun.lock without the new version is not green (#5460)", () => {
+    const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, relock: "noop", headFiles: { "bun.lock": lockAt("0.8.72") } });
+    expect(o.status).not.toBe(0);
+    expect(o.out).toContain("bun.lock");
+    expect(o.out).toContain("0.8.73");
+    expect(o.remoteCommits).toBe(1);
+    expect(o.remoteLock).toBe(lockAt("0.8.72"));
+  });
+
   // #5038: a re-scaffold that is not idempotent pushes itself forever, because the push starts this workflow again.
-  const wf = (sha: string, blanks: number) => `# generated-sha: ${sha}\nname: Gates\n\njobs: {}\n${"\n".repeat(blanks)}# notice\n`;
+  const wf =(sha: string, blanks: number) => `# generated-sha: ${sha}\nname: Gates\n\njobs: {}\n${"\n".repeat(blanks)}# notice\n`;
   const GATES = ".github/workflows/gates.yml";
 
   test("the second re-scaffold in a row that changes only blank lines and the generated-sha header pushes nothing and names the loop (#5038)", () => {
