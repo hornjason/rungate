@@ -544,11 +544,20 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(empty.remoteCommits, "no empty commit").toBe(1);
   });
 
+  test("the new version under a nested key does not stand for the root's entry: the lock is still re-locked (#5460)", () => {
+    const nested = lockAt("0.8.72").replace(`    "rungate":`, `    "pkg/rungate": ["rungate@0.8.73", "", {}, "sha512-y"],\n    "rungate":`);
+    const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, headFiles: { "bun.lock": nested } });
+    expect(o.relockCwds, "the install ran").toContain("--lockfile-only");
+    expect(o.remoteLock).toContain(`"rungate": ["rungate@0.8.73"`);
+    expect(o.remoteLock).not.toContain("0.8.72");
+  });
+
   test("a re-lock that exits non-zero fails the step, names bun.lock and the version, and pushes nothing (#5460)", () => {
     const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, relock: "fails", headFiles: { "bun.lock": lockAt("0.8.72") } });
     expect(o.status).not.toBe(0);
-    expect(o.out).toContain("bun.lock");
-    expect(o.out).toContain("0.8.73");
+    const err = o.out.split("\n").find(l => l.startsWith("::error::")) ?? "";
+    expect(err, "the error annotation names the file and the version").toContain("bun.lock");
+    expect(err).toContain("rungate@0.8.73");
     expect(o.remoteCommits, "only the bump commit").toBe(1);
     expect(o.remoteLock).toBe(lockAt("0.8.72"));
   });
@@ -556,8 +565,9 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
   test("an install that exits 0 but leaves bun.lock without the new version is not green (#5460)", () => {
     const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, relock: "noop", headFiles: { "bun.lock": lockAt("0.8.72") } });
     expect(o.status).not.toBe(0);
-    expect(o.out).toContain("bun.lock");
-    expect(o.out).toContain("0.8.73");
+    const err = o.out.split("\n").find(l => l.startsWith("::error::")) ?? "";
+    expect(err, "the error annotation names the file and the version").toContain("bun.lock");
+    expect(err).toContain("rungate@0.8.73");
     expect(o.remoteCommits).toBe(1);
     expect(o.remoteLock).toBe(lockAt("0.8.72"));
   });

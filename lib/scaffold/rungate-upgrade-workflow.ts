@@ -177,24 +177,24 @@ if [ "$extracted" = "true" ]; then
 fi
 (cd "$clean" && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bunx ${PINNED_PACKAGE}@"$new" scaffold "$root" --fix)
 # A Renovate pin bump can leave a tracked bun.lock at the old version (#5460): the bump would then merge with a lockfile that installs the old release, or fail a frozen install. Set it here. Bun runs in a scratch folder under the clean directory, never the checkout, on copies of bun.lock and every tracked package.json (so a workspace keeps its members) and with no bunfig.toml and no .npmrc, so nothing of the head's configures it. The checkout's bun.lock is replaced only by a lockfile that records the new version; a failure leaves it as it was and the step red, so nothing half-done is pushed.
-q='"'
-needle="$q${PINNED_PACKAGE}@$new$q"
-if [ -f bun.lock ] && [ ! -L bun.lock ] && git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && ! grep -qF "$needle" bun.lock; then
+# The entry the root resolves, not the version string anywhere in the file: a nested "pkg/rungate" entry is not it.
+needle="\\"${PINNED_PACKAGE}\\":[[:space:]]*\\[\\"${PINNED_PACKAGE}@$new\\""
+if [ -f bun.lock ] && [ ! -L bun.lock ] && git ls-files --error-unmatch bun.lock >/dev/null 2>&1 && ! grep -qE -- "$needle" bun.lock; then
   echo "bun.lock does not record ${PINNED_PACKAGE}@$new; re-locking it outside the checkout."
   relock="$clean/relock"
   rm -rf "$relock"
   mkdir -p "$relock"
   git ls-files -z -- bun.lock ':(glob)**/package.json' | while IFS= read -r -d '' f; do
     if [ -f "$f" ] && [ ! -L "$f" ]; then
-      mkdir -p "$relock/$(dirname "$f")"
-      cp "$f" "$relock/$f"
+      mkdir -p -- "$relock/$(dirname -- "$f")"
+      cp -- "$f" "$relock/$f"
     fi
   done
-  if ! (cd "$clean" && cd relock && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bun install --lockfile-only); then
+  if ! (cd "$clean" && cd relock && BUN_CONFIG_REGISTRY=https://registry.npmjs.org bun install --lockfile-only --ignore-scripts); then
     echo "::error::bun.lock still names the old ${PINNED_PACKAGE}: 'bun install --lockfile-only' failed outside the checkout, so bun.lock was not set to ${PINNED_PACKAGE}@$new and nothing was pushed. A private registry behind .npmrc or patchedDependencies cannot be resolved from a clean folder; run \\\`bun install\\\` on this branch and push bun.lock."
     exit 1
   fi
-  if [ ! -f "$relock/bun.lock" ] || ! grep -qF "$needle" "$relock/bun.lock"; then
+  if [ ! -f "$relock/bun.lock" ] || ! grep -qE -- "$needle" "$relock/bun.lock"; then
     echo "::error::bun.lock does not record ${PINNED_PACKAGE}@$new after 'bun install --lockfile-only', so it was left as it was and nothing was pushed. Run \\\`bun install\\\` on this branch and push bun.lock."
     exit 1
   fi
