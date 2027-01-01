@@ -552,6 +552,16 @@ describe("SC-2824: the step completes the bump, or says it could not", () => {
     expect(o.remoteLock).not.toContain("0.8.72");
   });
 
+  test("a re-scaffold that migrated the pin to a range leaves bun.lock as it was, UNMEASURED, and the step stays green (#5460)", () => {
+    const migrated = JSON.stringify({ name: "c", devDependencies: { rungate: "^0.8.0 || ^0.8.73-0" } });
+    const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, scaffoldWrites: { "package.json": migrated }, headFiles: { "bun.lock": lockAt("0.8.72") } });
+    expect(o.status, "a correct bump is not red").toBe(0);
+    expect(o.relockCwds, "no install ran").toBe("");
+    expect(o.remoteLock).toBe(lockAt("0.8.72"));
+    expect(o.out).toContain("UNMEASURED");
+    expect(o.out).toContain("bun.lock");
+  });
+
   test("a re-lock that exits non-zero fails the step, names bun.lock and the version, and pushes nothing (#5460)", () => {
     const o = run({ basePin: "0.8.72", headPin: "0.8.73", token: "tok", changes: true, relock: "fails", headFiles: { "bun.lock": lockAt("0.8.72") } });
     expect(o.status).not.toBe(0);
