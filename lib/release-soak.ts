@@ -36,7 +36,7 @@ export const SOAK_MERGES_REQUIRED = 3;
 /**
  * ADR-036 amendment 2027-01-02 (#5468): a normal-kind final also passes when this many hours
  * have passed since the candidate's tag with `main`'s `.github/workflows/` untouched since.
- * Twelve: a busy soak finishes in 3-17 h, and 12 h spans one daily 06:17Z cron run on main.
+ * Twelve: a busy soak finishes in 3-17 h. A daily 06:17Z cron on main lands inside a 12 h window about half the time; the rest rests on step 4b's required rehearsal run.
  */
 export const SOAK_WINDOW_HOURS = 12;
 
@@ -260,7 +260,7 @@ export function soakMerges(git: Git, candidateTag: string, mainRef: string): num
 export interface SoakWindow {
   passed: boolean;
   elapsedHours: number;
-  /** The first commit after the tag, on any path into `mainRef`, that touched `.github/workflows/`; null when none did. */
+  /** The first first-parent commit of `mainRef` after the tag whose diff touched `.github/workflows/`; null when none did. */
   workflowChange: string | null;
   /** Why the clock reads nothing (a tag dated in the future or before its own commit); null when it reads. */
   clockFault: string | null;
@@ -268,19 +268,20 @@ export interface SoakWindow {
 
 /**
  * The window rule (ADR-036 amendment 2027-01-02, #5468): `SOAK_WINDOW_HOURS` have passed since the
- * candidate's tag AND no commit in `tag..mainRef` touched `.github/workflows/`. The path history, not
- * a tree compare, so a change put back inside the window still ends it. The tag's time is git's
+ * candidate's tag AND no first-parent commit of `mainRef` after the tag touched `.github/workflows/`. The first-parent
+ * path history (the line `soakMergeShas` counts), not a tree compare and not git's default simplified log, so a
+ * change put back inside the window still ends it and a merge cannot hide one. The tag's time is git's
  * (`creatordate`: the tag object's, or the commit's for a lightweight tag); `nowSeconds` is the
  * caller's clock, never a value a worker types. A time git cannot give throws: the caller refuses.
  */
 export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowSeconds: number): SoakWindow {
   const tagSeconds = Number(git(["for-each-ref", "--format=%(creatordate:unix)", `refs/tags/${candidateTag}`]).toString("utf-8").trim());
   const commitSeconds = Number(git(["log", "-1", "--format=%ct", `${candidateTag}^{commit}`]).toString("utf-8").trim());
-  if (!Number.isFinite(tagSeconds) || tagSeconds <= 0 || !Number.isFinite(commitSeconds)) {
+  if (!Number.isFinite(tagSeconds) || tagSeconds <= 0 || !Number.isFinite(commitSeconds) || commitSeconds <= 0) {
     throw new Error(`could not read the time of ${candidateTag}`);
   }
   const elapsedHours = (nowSeconds - tagSeconds) / 3600;
-  const changed = git(["log", "--format=%h %s", `${candidateTag}..${mainRef}`, "--", WORKFLOWS_DIR]).toString("utf-8").split("\n").filter(Boolean);
+  const changed = git(["log", "--first-parent", "--format=%h %s", `${candidateTag}..${mainRef}`, "--", WORKFLOWS_DIR]).toString("utf-8").split("\n").filter(Boolean);
   const workflowChange = changed.length > 0 ? changed[changed.length - 1] : null;
   const clockFault =
     elapsedHours < 0 ? `${candidateTag} is dated in the future of this clock` :

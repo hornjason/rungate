@@ -729,9 +729,34 @@ describe("soakRefusal: the clock window (ADR-036 amendment, #5468)", () => {
     expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
   });
 
+  test("control: a merge taking its workflows from a side branch cannot hide a change on main's line", () => {
+    const r = soakedRepo(0);
+    r.git(["checkout", "-q", "-b", "side", "v0.9.0-rc.1"]);
+    r.commit({ "lib/side.ts": "export const s = 1;\n" }, "side work");
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows");
+    // The merge's workflows are the tag's again: git's default log follows the side parent and drops the change above.
+    r.git([...IDENT, "merge", "--no-commit", "--no-ff", "side"]);
+    r.git(["checkout", "v0.9.0-rc.1", "--", ".github/workflows/ci.yml"]);
+    r.git([...IDENT, "commit", "-q", "-m", "merge side (#9)"]);
+    expect(r.git(["rev-parse", "main^{tree}:.github/workflows"]).toString()).toBe(r.git(["rev-parse", "v0.9.0-rc.1:.github/workflows"]).toString());
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
+  });
+
+  test("control: an annotated tag dated before its own commit is not a window, whatever the clock says", () => {
+    const r = soakedRepo(0);
+    const tagged = spawnSync("git", ["-C", r.dir, ...IDENT, "tag", "-a", "-f", "-m", "backdated", "v0.9.0-rc.1", "v0.9.0-rc.1^{commit}"], {
+      env: { ...process.env, GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" },
+    });
+    expect(tagged.status, tagged.stderr?.toString()).toBe(0);
+    expect(tagTime(r)).toBeLessThan(1_000_000_000);
+    const no = soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, Math.floor(Date.now() / 1000) + 100 * HOUR);
+    expect(no).toContain("dated before its own commit");
+  });
+
   test("control: a tag time in the future, or one git cannot read, is refused or throws, never passed", () => {
     const r = soakedRepo(0);
-    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) - HOUR)).toContain("soaked 0 of 3");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) - HOUR)).toContain("dated in the future");
     const blind: Git = (args, ok) => {
       if (args[0] === "for-each-ref") throw new Error("no refs");
       return r.git(args, ok);
