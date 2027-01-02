@@ -34,6 +34,13 @@ export type Git = (args: string[], okCodes?: number[]) => Buffer;
 export const SOAK_MERGES_REQUIRED = 3;
 
 /**
+ * ADR-036 amendment 2027-01-02 (#5468): a normal-kind final also passes when this many hours
+ * have passed since the candidate's tag with `main`'s `.github/workflows/` untouched since.
+ * Twelve: a busy soak finishes in 3-17 h, and 12 h spans one daily 06:17Z cron run on main.
+ */
+export const SOAK_WINDOW_HOURS = 12;
+
+/**
  * ADR-036 amendment (#5256): the count a release needs when every path it changed is review
  * tooling and the evidence proves that merge ran the candidate's reviewer. One merge that
  * exercised the new reviewer, proven, is read as stronger than three that merely landed.
