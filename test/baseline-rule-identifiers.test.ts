@@ -371,6 +371,18 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
     const control = matchPattern({ id: "SC-9500", statement: "package.json name field equals [rungate]", checked: true, specFile: "FIXTURE-SPEC.md" }, consumer);
     expect(control, "the control statement matched no handler").not.toBeNull();
     expect(() => control!(consumer)).toThrow();
+    // The pointer example is credited by the file-exists handler (it matches first) on existence alone, so the pointer itself is read here:
+    // the consumer's CLAUDE.md names AGENTS.md, and the same check goes red on a CLAUDE.md with the pointer line removed.
+    const pointerExample = registry.find(r => r.example.startsWith("CLAUDE.md exists with pointer to"))!;
+    expect(pointerExample, "the registry lost the pointer example").toBeDefined();
+    const pointerTarget = pointerExample.example.replace(/^.*pointer to /, "");
+    const pointerHolds = (root: string): boolean => existsSync(join(root, "CLAUDE.md")) && readFileSync(join(root, "CLAUDE.md"), "utf-8").includes(pointerTarget);
+    expect(pointerHolds(consumer), `the consumer's CLAUDE.md does not point to ${pointerTarget}`).toBe(true);
+    const noPointer = mkdtempSync(join(tmpdir(), "baseline-nopointer-"));
+    try {
+      writeFileSync(join(noPointer, "CLAUDE.md"), readFileSync(join(consumer, "CLAUDE.md"), "utf-8").split("\n").filter(l => !l.includes(pointerTarget)).join("\n"));
+      expect(pointerHolds(noPointer), "a CLAUDE.md with the pointer line removed still held").toBe(false);
+    } finally { rmSync(noPointer, { recursive: true, force: true }); }
     // Controls: the handlers behind the other examples throw on a false statement too, so "does not throw" is a real reading of "holds".
     for (const statement of ["AGENTS.md contains [no-such-heading-anywhere]", "AGENTS.md frontmatter has status = archived"]) {
       const failing = matchPattern({ id: "SC-9500", statement, checked: true, specFile: "FIXTURE-SPEC.md" }, consumer);
