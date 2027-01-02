@@ -506,7 +506,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
  * read (#2849). The surface's presence names that path, so it is never reported
  * as missing.
  */
-function resolveTarget(surface: RenderedSurface, target: string, packageRoot: string): string | null | "unread" {
+function resolveTarget(surface: RenderedSurface, target: string, packageRoot?: string): string | null | "unread" {
   const local = resolve(surface.root, target);
   // An unreadable local copy is named even when the package answers below: an
   // agent in this tree opens the local one (#2876 review).
@@ -519,7 +519,7 @@ function resolveTarget(surface: RenderedSurface, target: string, packageRoot: st
   // A `node_modules/rungate/…` target the installed package answers is still
   // checked there (#2849 local review).
   const pkg = target.match(/^node_modules\/rungate\/(.+)$/);
-  if (pkg !== null) {
+  if (pkg !== null && packageRoot !== undefined) {
     const there = join(packageRoot, pkg[1]);
     const answer = surface.presence(there, "either").on({
       present: () => there,
@@ -576,7 +576,7 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
             try {
               hasSpecs = scanSpecs(surface.root).length > 0;
               // A `specs/` that is a dangling link reads as none to `scanSpecs`, yet is there: not shown absent.
-              if (!hasSpecs) hasSpecs = surface.presence(resolve(surface.root, "specs"), "either").on({ present: () => false, unread: () => true, absent: () => false });
+              if (!hasSpecs) hasSpecs = resolveTarget(surface, "specs") === "unread";
             } catch (e) {
               // An unreadable `specs/` or spec: name it, and do not excuse the rule, since it cannot be shown that there are none (#2849).
               findings.push({ file: t.file, message: `line ${t.line}: specs/ could not be read (${codeOf(e)}), so the absent ${t.target} is not excused` });
