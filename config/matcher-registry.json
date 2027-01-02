@@ -52,8 +52,8 @@
     "name": "content-contains-compound",
     "syntax": "{file} contains [{items}] and [{file2}] [not] contains [{items2}]",
     "regex": "^(\\S+)\\s+contains?\\s+\\[([^\\]]+)\\]\\s+and\\s+(?:\\S*[./]\\S*\\s+)?(?:not\\s+contains?|does\\s+not\\s+contain|must\\s+NOT\\s+contain|has\\s+no|contains?)\\s+\\[",
-    "example": "gates/orchestrator.ts contains [github] and not contains [gh issue]",
-    "notes": "MUST precede content-contains. A compound statement is asserted clause by clause; without this entry content-contains binds first, asserts only the leading bracket list, and discards every later clause with no signal (#220). A second clause may name its own file and may be positive — two of the 21 compound SCs found in the corpus are positive clauses on a different file. Absence clauses on .ts/.js targets are evaluated with comments stripped, because an absence claim is about code."
+    "example": "AGENTS.md contains [Commands] and not contains [deprecated-section]",
+    "notes": "MUST precede content-contains. A compound statement is asserted clause by clause; without this entry content-contains binds first, asserts only the leading bracket list, and discards every later clause with no signal. A second clause may name its own file and may be positive. Absence clauses on .ts/.js targets are evaluated with comments stripped, because an absence claim is about code."
   },
   {
     "name": "content-contains",
@@ -67,7 +67,7 @@
     "syntax": "{file} [must NOT contain|not contains|does not contain|has no] [{item1}, {item2}, ...]",
     "regex": "^(\\S+)\\s+(?:must\\s+NOT\\s+contain|does\\s+not\\s+contain|not\\s+contains?|has\\s+no)\\s+\\[([^\\]]+)\\]",
     "example": "AGENTS.md must NOT contain [deprecated-section]",
-    "notes": "Checks that a file does NOT contain any of the listed items. #426 added the 'not contains' and 'does not contain' forms: the entry accepted only 'must NOT contain' and 'has no', while content-contains-compound's own example writes the second clause as 'and not contains [gh issue]'. So the single-clause form of the grammar this file documents was unmatchable, and SC-1469 — an absence claim about workflows/ship.js — generated no assertion AND was rewritten lossily by scaffold --fix on every run."
+    "notes": "Checks that a file does NOT contain any of the listed items. Accepts 'not contains' and 'does not contain' as well as 'must NOT contain' and 'has no', so the single-clause form of the grammar matches the second clause content-contains-compound writes."
   },
   {
     "name": "count-threshold",
@@ -80,7 +80,7 @@
     "name": "json-field-equals",
     "syntax": "{file} {field} field equals [{value}]",
     "regex": "^(\\S+)\\s+(\\S+)\\s+field\\s+equals\\s+\\[([^\\]]+)\\]",
-    "example": "package.json name field equals [rungate]",
+    "example": "package.json type field equals [module]",
     "notes": "Checks that a JSON file's field has the expected value. Supports nested fields with dot notation (e.g., config.name)."
   },
   {
@@ -101,7 +101,7 @@
     "name": "source-contains",
     "syntax": "harness {file} contains [{keywords}]",
     "regex": "^(?:harness\\s+)?(\\S+)\\s+contains?\\s+\\[([^\\]]+)\\]",
-    "example": "harness lib/conformity.ts contains [matchPattern, runScaffoldConformity]",
+    "example": "harness test/scaffold-conformity.test.ts contains [runScaffoldConformity]",
     "notes": "Checks that a harness source file (lib/, scripts/, hooks/, gates/) contains listed keywords. Requires 'harness' prefix or source path prefix."
   },
   {
@@ -122,7 +122,7 @@
     "name": "frontmatter-field",
     "syntax": "{file} frontmatter has {field} [= {value}]",
     "regex": "^(\\S+)\\s+frontmatter\\s+has\\s+(\\S+)(?:\\s*=\\s*(.+?))?(?:\\s+—\\s.*)?$",
-    "example": "specs/CONFIG-DRIVEN-TESTING-SPEC.md frontmatter has testable = true",
+    "example": "AGENTS.md frontmatter has status = active",
     "notes": "Checks YAML frontmatter in a file. Verifies field exists, optionally checks its value. Used for spec and agent file metadata. The value stops at an em-dash separator so an SC can carry its rationale without that prose becoming part of the compared value. A field whose value is a nested YAML block counts as present."
   },
   {

@@ -219,7 +219,7 @@ describe("#1740: the code-map re-run instruction is portable", () => {
     .replace(/\/\*[\s\S]*?\*\//g, "")
     .replace(/^[ \t]*\/\/.*$/gm, "");
 
-  const reRunLines = code.split("\n").filter(l => l.includes("Re-run \\`bun generate-code-map.ts"));
+  const reRunLines = code.split("\n").filter(l => l.includes("Re-run \\`bunx rungate generate-code-map"));
 
   test("the detector finds the line it is about to judge", () => {
     // Anti-vacuity. Zero matches means the generator stopped spelling the
@@ -228,7 +228,7 @@ describe("#1740: the code-map re-run instruction is portable", () => {
     // emitter appeared and both need the same treatment.
     expect(
       reRunLines.length,
-      "expected exactly one `Re-run `bun generate-code-map.ts …`` line in " +
+      "expected exactly one `Re-run `bunx rungate generate-code-map …`` line in " +
         "scripts/generate-code-map.ts. See the comment above this row.",
     ).toBe(1);
   });

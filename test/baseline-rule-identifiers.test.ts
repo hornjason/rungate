@@ -33,6 +33,13 @@
  * is allowed in that one file only, so a real number cannot hide behind it
  * elsewhere.
  *
+ * A bare consumer's first `scaffold --fix` also writes files it copies rather than renders (the spec template,
+ * the conformity suite, the agent briefs). The last describe scaffolds one and scans every file `git status`
+ * lists outside `.github/workflows/` with this same scan, so a file the scaffold starts writing is read with
+ * no edit here; it also refuses a `bun <file>.ts` command the consumer's tree lacks, and holds the
+ * template's example criteria to the registry's and to the consumer they were copied into. The two lines the
+ * conformity suite's generator still renders (`OWED`) are left to the change that next edits it.
+ *
  * To see this fail: write `(#208)` or `2026-10-06` into any generated rule
  * body, or restore one of the removed incident sentences.
  */
