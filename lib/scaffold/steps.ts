@@ -2649,8 +2649,14 @@ function measureWrite(existing: string | null, next: string): { verb: ManagedWri
  * unconditional overwrite — which is exactly the mutation
  * test/scaffold-ci-preservation-mutation.test.ts performs, so that
  * "preservation works" is a claim with a demonstrated way of being false.
+ *
+ * `marked` (#5502) says the file held a rungate marker of any age, which
+ * `writeManagedFile` reads before the marker is stripped. A marker or the
+ * managed banner says the harness wrote the file, so its generated-name jobs
+ * are its own to rewrite. A file with neither is the project's: a job in it
+ * that shares a generated name is refused by name, never swapped.
  */
-export function resolveManagedWrite(existing: string | null, generated: string, overrides: readonly string[] = [], provenance: MergeProvenance = "UNPROVEN", computed: ComputedSubKeys = new Map()): ManagedWrite {
+export function resolveManagedWrite(existing: string | null, generated: string, overrides: readonly string[] = [], provenance: MergeProvenance = "UNPROVEN", computed: ComputedSubKeys = new Map(), marked = false): ManagedWrite {
   const base: ManagedWrite = {
     content: generated, verb: "CREATED", lineDelta: lineCount(generated),
     preservedJobs: [], droppedJobs: [], overwrittenLines: [], movedKeys: [], revokedGrants: [],
@@ -2780,9 +2786,18 @@ export function resolveManagedWrite(existing: string | null, generated: string, 
   // half while passing every preservation assertion.
   const blocks = sliceJobBlocks(existing);
   const harnessOwned = new Set<string>();
+  // #5502: "the jobs the generator emits are the harness's" holds only of a
+  // file the harness wrote. A marker of any age, or the managed banner, says it
+  // did; a file with neither is the project's, and a job in it that shares a
+  // generated name is the project's job, not stale harness output.
+  const harnessWroteIt = marked || managedPreamble(existing).length > 0;
+  /** Each same-name job's own lines, kept apart when the file is not the harness's. */
+  const sameNameJobLines = new Map<string, Set<string>>();
   for (const name of generatedJobs) {
     const block = blocks.get(name);
-    if (block !== undefined) for (const l of nonBlankLines(block)) harnessOwned.add(l);
+    if (block === undefined) continue;
+    if (harnessWroteIt) for (const l of nonBlankLines(block)) harnessOwned.add(l);
+    else sameNameJobLines.set(name, new Set(nonBlankLines(block)));
   }
   // The harness's own bookkeeping lines are the harness's to reword or
   // withdraw. Without this, the first run after the banner's text changed
@@ -2877,6 +2892,28 @@ export function resolveManagedWrite(existing: string | null, generated: string, 
       !HARNESS_BOOKKEEPING_PREFIXES.some(p => l.startsWith(p)),
   );
   const droppedJobs = existingJobs.filter(j => !resultJobs.includes(j));
+
+  // The named refusal comes first: the generic words below say the lines sit
+  // "outside any job", which is false for a project's own `test` job.
+  const ownJobs = [...sameNameJobLines].map(([name, lines]) => ({ name, lost: lostLines.filter(l => lines.has(l)) }))
+    .filter(j => j.lost.length > 0);
+  if (ownJobs.length > 0) {
+    const first = ownJobs[0];
+    const ownCount = new Set(ownJobs.flatMap(j => j.lost)).size;
+    const others = lostLines.length - ownCount;
+    return {
+      ...unchanged, preservedJobs, droppedJobs, overwrittenLines: [], movedKeys: [], lineDelta,
+      refusal:
+        `this file's own job \`${first.name}\` has the name of a job rungate generates, and the file carries no rungate marker, so the job is this project's: ` +
+        `${first.lost.length} of its line(s) would be dropped: ` +
+        `${first.lost.slice(0, 3).map(l => JSON.stringify(l)).join(", ")}` +
+        `${first.lost.length > 3 ? ` and ${first.lost.length - 3} more` : ""}. ` +
+        (ownJobs.length > 1 ? `Jobs with the same problem: ${ownJobs.slice(1).map(j => `\`${j.name}\``).join(", ")}. ` : "") +
+        (others > 0 ? `${others} other line(s) would be dropped as well. ` : "") +
+        `Rename it, and every \`needs:\` that names it, to keep it beside the generated job, or delete it to take the generated one, then re-run ` +
+        `(line delta ${signed(lineDelta)})`,
+    };
+  }
 
   if (lostLines.length > 0) {
     const where = droppedJobs.length > 0
@@ -3056,7 +3093,11 @@ export function writeManagedFile(
     provenance !== undefined && raw !== null && provenance.stamp(provenance.body(raw)) === raw
       ? "VERIFIED"
       : "UNPROVEN";
-  const resolved = resolveManagedWrite(existing, incoming, opts.workflowOverrides ?? [], proven, opts.computedSubKeys ?? new Map());
+  // #5502: did the harness write this file before? `body` removes a marker of
+  // any age, so a raw file it changed carried one. Asked of the raw bytes here
+  // because `existing` has already had the marker stripped.
+  const markerPresent = provenance !== undefined && raw !== null && provenance.body(raw) !== raw;
+  const resolved = resolveManagedWrite(existing, incoming, opts.workflowOverrides ?? [], proven, opts.computedSubKeys ?? new Map(), markerPresent);
   /** The bytes that land on disk: the decision's content, then the marker. */
   const stamped = (content: string): string => (provenance ? provenance.stamp(content) : content);
 
