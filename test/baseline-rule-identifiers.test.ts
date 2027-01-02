@@ -291,6 +291,7 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
 
   let consumer = "";
   let written: string[] = [];
+  const view = () => git(consumer, "status", "--porcelain", "-uall", "--ignored").stdout.split("\n").filter(Boolean).map(l => l.slice(3));
   beforeAll(() => {
     consumer = mkdtempSync(join(tmpdir(), "baseline-consumer-"));
     writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "bare-project" }));
@@ -299,8 +300,8 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
     git(consumer, "commit", "-q", "-m", "init");
     const run = spawnSync("bun", [join(REPO, "scripts/scaffold-project.ts"), consumer, "--fix"], { cwd: REPO, encoding: "utf-8", timeout: 90_000, env });
     expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
-    // The tree decides what the run wrote: a file the scaffold starts writing is read with no edit here.
-    written = git(consumer, "status", "--porcelain", "-uall").stdout.split("\n").filter(Boolean).map(l => l.slice(3));
+    // The tree decides what the run wrote, ignored files included (the scaffold's own .gitignore may hide one): a file the scaffold starts writing is read with no edit here.
+    written = view();
   }, 120_000);
   afterAll(() => rmSync(consumer, { recursive: true, force: true }));
 
@@ -336,6 +337,11 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
     // Control: the detector reads the spelling the code map used to carry, and lets a file the tree has through.
     expect(missingScripts([{ filename: "planted.md", content: "Re-run `bun generate-code-map.ts .` to refresh.\n" }])).toEqual(["planted.md:1 bun generate-code-map.ts"]);
     expect(missingScripts([{ filename: "planted.md", content: "run `bun test/scaffold-conformity.test.ts`\n" }])).toEqual([]);
+    // Control: the view lists a file the consumer's git ignores, so a hidden file is read too.
+    writeFileSync(join(consumer, "planted-ignored.txt"), "x\n");
+    writeFileSync(join(consumer, ".git", "info", "exclude"), "planted-ignored.txt\n", { flag: "a" });
+    expect(view(), "the view lost an ignored file").toContain("planted-ignored.txt");
+    rmSync(join(consumer, "planted-ignored.txt"));
     // Control: the same scan reads a planted rungate path in the written template.
     const template = files.find(f => f.filename === "specs/SPEC-TEMPLATE.md")!;
     expect(scanRules([{ filename: template.filename, content: template.content + "\nsee lib/conformity.ts\n" }]).length).toBe(found.filter(f => f.startsWith("specs/SPEC-TEMPLATE.md")).length + 1);
