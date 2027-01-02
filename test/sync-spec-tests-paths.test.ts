@@ -80,6 +80,16 @@ describe("#141: the generator resolves to the repo it lives in", () => {
     expect(syncRoot(["bun", "sync-spec-tests.ts", "--project-root=/some/tree"])).toBe("/some/tree");
   });
 
+  test("#5496: a positional root the caller typed beats the cwd the dispatcher appended", () => {
+    expect(syncRoot(["bun", "sync-spec-tests.ts", "/typed/tree", "--project-root", "/cwd"])).toBe("/typed/tree");
+    expect(syncRoot(["bun", "sync-spec-tests.ts", "--project-root", "/cwd", "/typed/tree"])).toBe("/typed/tree");
+  });
+
+  test("#5496: a --project-root with no value is refused, not read as absent", () => {
+    expect(() => syncRoot(["bun", "sync-spec-tests.ts", "--project-root"])).toThrow(/needs a directory/);
+    expect(() => syncRoot(["bun", "sync-spec-tests.ts", "--project-root="])).toThrow(/needs a directory/);
+  });
+
   test("HARNESS_ROOT does NOT redirect the write", () => {
     // The whole of AC-3. `gates/gate-executor.ts` runs this script on every
     // scope gate, and the ship workflow sets HARNESS_ROOT for reasons that

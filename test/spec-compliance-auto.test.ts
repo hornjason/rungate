@@ -6,5 +6,5 @@
 // this file used to hold were bare substring checks for words like "gate"
 // and "ship" against a file containing them 196 and 264 times.
 //
-// Hand-written spec-compliance checks live in
-// test/spec-compliance-config.test.ts.
+// Hand-written spec-compliance checks live in their own test files,
+// not in this generated one.

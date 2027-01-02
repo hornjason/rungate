@@ -82,12 +82,21 @@ export function resolveSyncPaths(root: string): SyncPaths {
 export function syncRoot(argv: string[] = process.argv): string {
   // #5496: `rungate sync-spec-tests` hands the caller's folder as
   // `--project-root <dir>` (or `=<dir>`); without it a consumer's run rooted
-  // itself in `node_modules/rungate`. The flag wins over a positional root.
+  // itself in `node_modules/rungate`. The dispatcher appends the cwd as that
+  // flag whenever the caller gave none, so a positional root the caller typed is
+  // the more explicit word and wins over it. A flag with no value is refused,
+  // never read as absent.
   const args = argv.slice(2);
   const at = args.indexOf("--project-root");
   const eq = args.find((a) => a.startsWith("--project-root="));
-  const flagged = at >= 0 ? args[at + 1] : eq?.slice("--project-root=".length);
-  const arg = flagged || args.find((a) => !a.startsWith("--"));
+  let flagged: string | undefined;
+  if (at >= 0) flagged = args[at + 1];
+  else if (eq !== undefined) flagged = eq.slice("--project-root=".length);
+  if ((at >= 0 || eq !== undefined) && (!flagged || flagged.startsWith("--"))) {
+    throw new Error("sync-spec-tests: --project-root needs a directory");
+  }
+  const positional = args.find((a, i) => !a.startsWith("--") && !(at >= 0 && i === at + 1));
+  const arg = positional ?? flagged;
   // `join(dir, "..")` because this file sits in `scripts/`; `harnessRootFor`
   // resolves and validates the path it is handed, it does not search upward.
   return arg ? harnessRootFor(arg) : harnessRootFor(join(import.meta.dir, ".."));
@@ -201,8 +210,8 @@ function generateTest(claims: Claim[]): string {
       `// this file used to hold were bare substring checks for words like "gate"`,
       `// and "ship" against a file containing them 196 and 264 times.`,
       `//`,
-      `// Hand-written spec-compliance checks live in`,
-      `// test/spec-compliance-config.test.ts.`,
+      `// Hand-written spec-compliance checks live in their own test files,`,
+      `// not in this generated one.`,
       ``,
     ].join("\n");
   }
