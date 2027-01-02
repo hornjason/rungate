@@ -257,7 +257,7 @@ export function soakMerges(git: Git, candidateTag: string, mainRef: string): num
   return soakMergeShas(git, candidateTag, mainRef).length;
 }
 
-/** What the clock window reads for a candidate: hours since its tag, and the first commit that changed the workflows. */
+/** What the clock window reads for a candidate: hours since it reached main, and the first commit that changed the workflows. */
 export interface SoakWindow {
   passed: boolean;
   elapsedHours: number;
@@ -269,11 +269,11 @@ export interface SoakWindow {
 
 /**
  * The window rule (ADR-036 amendment 2027-01-02, #5468): `SOAK_WINDOW_HOURS` have passed since the
- * candidate's tag AND, from the candidate's own arrival on `mainRef`, no first-parent commit changed
+ * candidate reached `mainRef` (its own merge into it, or the tag commit when the tag is on `mainRef`'s first-parent line) AND, from that arrival, no first-parent commit changed
  * `.github/workflows/` from the tag's tree. A tree compare on the line `soakMergeShas` counts, so a change put
  * back inside the window still ends it, a merge cannot hide one, and the candidate's own merge does not end its
- * own window. The tag's time is git's
- * (`creatordate`: the tag object's, or the commit's for a lightweight tag); `nowSeconds` is the
+ * own window. The start is a committer time (`%ct`), never the tag's `creatordate`, which is read only to refuse a
+ * tag dated in the future or before its own commit; `nowSeconds` is the
  * caller's clock, never a value a worker types. A time git cannot give throws: the caller refuses.
  */
 export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowSeconds: number): SoakWindow {
@@ -293,9 +293,11 @@ export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowS
   const line = git(["rev-list", "--first-parent", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean).reverse();
   const arrived = line.filter((s) => descended.has(s));
   // The clock starts when the candidate arrives on main: its own merge's committer time (GitHub's clock), or the
-  // tag's commit when the tag is on main's line with nothing after it. Never the tag's creatordate, which the
+  // tag's commit when the tag is on main's line, however much follows it. Never the tag's creatordate, which the
   // tagging machine sets and which leaves the tag-to-merge gap uncounted.
-  const startSeconds = arrived.length > 0 ? Number(git(["log", "-1", "--format=%ct", arrived[0]]).toString("utf-8").trim()) : commitSeconds;
+  // A tag on main's own line starts at the tag commit: the first commit after it is later work, not the arrival.
+  const onMainsLine = arrived.length > 0 && git(["rev-parse", `${arrived[0]}^`]).toString("utf-8").trim() === git(["rev-parse", `${candidateTag}^{commit}`]).toString("utf-8").trim();
+  const startSeconds = arrived.length > 0 && !onMainsLine ? Number(git(["log", "-1", "--format=%ct", arrived[0]]).toString("utf-8").trim()) : commitSeconds;
   if (!Number.isFinite(startSeconds) || startSeconds <= 0) throw new Error(`could not read the time ${candidateTag} reached ${mainRef}`);
   const elapsedHours = (nowSeconds - startSeconds) / 3600;
   let workflowChange: string | null = null;

@@ -783,6 +783,22 @@ describe("soakRefusal: the clock window (ADR-036 amendment, #5468)", () => {
     expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, mergeAt + WINDOW)).toBeNull();
   });
 
+  test("a tag on main's own line starts the clock at the tag commit, whatever merges after it", () => {
+    const r = soakedRepo(0);
+    const tagCommit = Number(r.git(["log", "-1", "--format=%ct", "v0.9.0-rc.1^{commit}"]).toString().trim());
+    r.git(["checkout", "-q", "main"]);
+    writeFileSync(join(r.dir, "lib/late.ts"), "export const l = 1;\n");
+    r.git(["add", "-A"]);
+    const late = spawnSync("git", ["-C", r.dir, ...IDENT, "commit", "-q", "-m", "late work (#7)"], {
+      env: { ...process.env, GIT_COMMITTER_DATE: new Date((tagCommit + 11 * HOUR) * 1000).toISOString() },
+    });
+    expect(late.status, late.stderr?.toString()).toBe(0);
+    const mode = { kind: "normal", why: "" } as const;
+    // The first commit after the tag is 11 h later work, not the arrival: the 12 h run from the tag commit.
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, tagCommit + WINDOW)).toBeNull();
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, tagCommit + WINDOW - 1)).toContain("of 12 h have passed");
+  });
+
   test("control: a workflow change after the candidate's own merge still ends the window", () => {
     const r = branchMergedRepo();
     r.git(["checkout", "-q", "main"]);
