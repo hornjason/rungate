@@ -604,18 +604,27 @@ describe("#5502: a job the project wrote under a generated job's name is refused
     expect(ciLine(actions).startsWith("REFUSED:")).toBe(false);
   });
 
-  test("control: a marked file whose project added a generated-name job later keeps today's behaviour", () => {
-    // Pins `marked` from the other side: the marker says rungate wrote the file
-    // before, so a job of a generated name added afterwards is harness-owned.
+  test("control: a marked file whose project later added its own setup to the generated job keeps today's behaviour", () => {
+    // Pins `marked` from the other side. The file rungate wrote from a bannerless
+    // original carries a marker and no banner, so the marker is the only thing
+    // saying rungate wrote it: the later `services:` block is an edit to a
+    // harness-owned job, overwritten and reported, with none of the named
+    // refusal's words.
     writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI.replace("  test:", "  app-test:"));
     createCiWorkflows(ROOT, []);
-    const marked = readCi();
-    const withOwnGates = marked.replace(/\n$/, "") + "\n  test-no-network:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo mine\n";
-    writeFileSync(join(ROOT, CI_REL), withOwnGates);
+    const written = readCi();
+    expect(written, "fixture broken: the written file carries a banner, so the marker is not what is pinned").not.toContain("Managed by rungate");
+    expect(written, "fixture broken: the written file carries no marker").toContain("generated-sha");
+    const lines = written.split("\n");
+    const at = lines.findIndex(l => l === "  test:");
+    const runsOn = lines.findIndex((l, i) => i > at && /^    runs-on:/.test(l));
+    expect(at, "fixture broken: no generated `test` job").toBeGreaterThan(-1);
+    lines.splice(runsOn + 1, 0, "    services:", "      cache:", "        image: redis:7");
+    writeFileSync(join(ROOT, CI_REL), lines.join("\n"));
     const actions: string[] = [];
     createCiWorkflows(ROOT, actions);
     expect(ciLine(actions).startsWith("REFUSED:"), ciLine(actions)).toBe(false);
-    expect(ciLine(actions)).not.toContain("no rungate marker");
+    expect(ciLine(actions)).toContain("overwrote 2 edited line(s)");
   });
 
   test("--force still replaces the file and says so", () => {
