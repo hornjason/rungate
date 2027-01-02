@@ -36,8 +36,8 @@ remote.
    right reason. Commit it. Then make the change and run the same tests{{CENSUS_AGAIN}} until
    it passes, and commit it. {{TEST_NOTE}}
    Keep that command and its verbatim output for the pull request body, in one fenced
-   block with the command on its first line: `closing-references` looks for that block
-   (CRC-A1). "The tests pass" is a claim, and the output is the evidence.
+   block with the command on its first line: `closing-references` looks for that block.
+   "The tests pass" is a claim, and the output is the evidence.
 5. **Fresh-context review:** before the pull request opens, have a subagent
    that did not write the change review the diff `git diff origin/HEAD...`
    prints (committed work only), given only that diff and the issue, not your
@@ -55,24 +55,24 @@ remote.
 6. **Pull request:** push the branch, write the body to a file, run
    `{{CLI}} audit-closing-references --body-file <file>` on it, and fix the body until it exits 0
    (it needs no network and no token: it reads the file, and the test command from your local `origin/main`;
-   it fails on a missing pre-PR review section and on a missing fenced test block, the two readings that
-   turned PRs #5185, #5186, #5193, #5197, #5225 and #5229 red first). Only then
+   it fails on a missing pre-PR review section and on a missing fenced test block). Only then
    `gh pr create --title "<what it does>" --body-file <file>`. The body says
    `Fixes #<N>` on its own line, what you broke to see the test fail, the
    test command with its verbatim output (the one fenced block from step 4), and the review's findings under
    the heading `## Pre-PR review`, or a line under that heading saying it
-   found none. `closing-references` refuses a body with no such section (ADR-053),
+   found none. `closing-references` refuses a body with no such section,
    whatever its other contents: a pull request that owes the review and shows no
    heading `Pre-PR review` (or `Fresh-context review`) with a line under it stays red until the
-   body is edited. If a closed issue names a criterion (`SC-123`, `CRC-M1`),
+   body is edited. If a closed issue names a criterion (`SC-9012`, `SC-9013`),
    `closing-references` also needs, for each one, either this PR ticks it
    (run {{CLI}} sync-sc-status --only <ID>, from the test that proves it, commit the tick, then run that test file again, with the same command, and paste that output into the body) or the body says
    `does not complete <ID>`, with the ID straight after
-   the words, in lowercase: "does not complete it" and "Does not complete SC-12" are refused. The check matches that phrase exactly.
+   the words, in lowercase: "does not complete it" and "Does not complete SC-9013" are refused. The check matches that phrase exactly.
 7. **Merge pinned:** `{{CLI}} verify-merge-ref --pr <PR>`
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
    Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`. GitHub keeps auto-merge armed across a push, and `--match-head-commit` is read only when the merge is armed, so the old arming could merge a new head that `verify-merge-ref` never checked. After the push, pin again from the top of this step: `{{CLI}} verify-merge-ref --pr <PR>` on the new head, then arm with that head.
+   Once a pull request is open, nobody merges main into its branch until the merge turn's update-branch (when GitHub reads the branch as BEHIND its base just before the final pin, run `gh pr update-branch <PR>` once, then pin the new head from the top of this step), whoever updates the branch, the owner's account included: each such merge is a push, so CI runs again and waits again. There are two exceptions: (1) `git merge-tree --write-tree HEAD origin/main` exits 1, or GitHub reads the PR as DIRTY (a conflict); (2) a required check on the head is red, and main carries its fix. The merge turn's own update-branch, and the Full suite on that final head, stay as they are.
    A release PR (the guide puts `ai-review-override` on it) merges by hand and never with `--auto`: pin it with `{{CLI}} verify-merge-ref --pr <PR> --by-hand`, then merge in the mode the repository's release guide names for it. When the tag sits on the release branch's commit that is `gh pr merge <PR> --merge --match-head-commit <sha>`, because a squash leaves that commit off main and the release cannot be published from it; where the guide says `--squash`, as for a final, it is that.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
@@ -82,7 +82,7 @@ remote.
    blocking finding), **Intentional**, **Wrong**, **Unimportant** or **Noted**, then the reason; a reply that defers a
    true, high-impact finding starts with **Intentional** (leaving it for now is meant, and it is not noise) and names
    its line under `## Follow-ups` in the PR body, which you add. An edge case or low finding is **Noted**: reply,
-   resolve; the reply writes nothing into your worktree (#4922), and it files no issue, adds no
+   resolve; the reply writes nothing into your worktree, and it files no issue, adds no
    `## Follow-ups` line and needs no push of its own. The reply on the merged PR is the record of the notes list, docs/review-notes.md, so `{{CLI}} ai-review-reply --sync-notes --pr <PR>` (with this repository's owner/name as its repo flag) adds its line once the PR has merged, and `--since <date>` does it for every merged PR's.
 8. **Wait for it:** `--auto` only arms the merge; it happens when CI passes.
    `{{CLI}} pr-wait --pr <PR>` waits over REST and prints one line, `STATE`
@@ -91,7 +91,7 @@ remote.
    are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
    `{{CLI}} ai-review-reply --pr <PR>` with this repository's owner/name as its
    repo flag (`--list` first), never push for it, then run pr-wait again), `closed` (closed without merging: stop and
-   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
+   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base (disarm the merge, run `gh pr update-branch <PR>`, and pin again from step 7), or a wait it could not measure:
    the line says which) or `held-by-review` (every check passed and the merge
    still waits; read the line's reason for which hold it is. `changes
    requested by <who>`: a reviewer clears it, no push does: say so and stop.

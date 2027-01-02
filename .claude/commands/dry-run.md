@@ -4,7 +4,7 @@ description: Show a proposal as a dry run — the real planning tools without --
 doc-type: reference
 status: active
 updated: 2026-11-12
-generated-sha: 5e5b8e17335ffb63
+generated-sha: fd5b23b58c86b833
 ---
 
 Show **$ARGUMENTS** as a dry run (step 2 of the four-step process,
@@ -30,7 +30,7 @@ none, say so and stop.
 
 ## Steps
 
-0. Check the checkout is current before measuring anything (#2016), in this
+0. Check the checkout is current before measuring anything, in this
    order, against the primary checkout step 2 runs from, passed by path and
    never reached with `cd`:
    - Resolve `<checkout>` first, from wherever the session is: run

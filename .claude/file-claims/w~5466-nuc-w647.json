@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5466-nuc-w647",
+      "paths": [
+        "templates/process/work-loop.md",
+        "templates/process/dry-run.md",
+        "templates/process/adr-template.md",
+        ".claude/commands/work-loop.md",
+        ".claude/commands/dry-run.md",
+        "docs/adr/TEMPLATE.md",
+        "test/baseline-rule-identifiers.test.ts"
+      ],
+      "issue": 5466
+    }
+  ]
+}
