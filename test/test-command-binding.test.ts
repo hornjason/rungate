@@ -20,7 +20,7 @@ import { tmpdir } from "os";
 import { join } from "path";
 
 import {
-  DEFAULT_TEST_COMMAND, agentTestCommand, committedTestCommandDecision, testCommandDecision,
+  DEFAULT_TEST_COMMAND, agentTestCommand, committedTestCommandDecision, inferredTestCommand, testCommandDecision,
 } from "../lib/test-command";
 import { createCiWorkflows, generateAgentsMdContent, injectEnvironmentSection } from "../lib/scaffold/steps";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
@@ -111,6 +111,7 @@ describe("#488: one binding decides the test command", () => {
     const manifestBefore = readFileSync(join(root, "package.json"), "utf-8");
     expect(testCommandDecision(root)).toMatchObject({ command: "bun test", source: "default" });
     expect(testCommandDecision(root).reason).toContain("placeholder");
+    expect(inferredTestCommand(root)).toMatchObject({ command: "bun test", source: "default" });
     expect(ciTestStep(root)).toBe("bun test");
     const yml = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf-8");
     expect(() => Bun.YAML.parse(yml), "the generated workflow must parse").not.toThrow();
@@ -128,7 +129,6 @@ describe("#488: one binding decides the test command", () => {
     writeFileSync(join(root, "AGENTS.md"), "# t\n\n## Workflow\n- x\n");
     injectEnvironmentSection(root, []);
     expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(manifestBefore);
-    expect(manifest).toBe(manifestBefore);
     expect(JSON.parse(manifest).scripts.test).toBe(placeholder);
 
     // A trailing space is the same string (the check trims).
