@@ -235,3 +235,56 @@ describe("#2274: scaffold and re-scaffold run it, and AGENTS.md is untouched by 
       expect(line).not.toContain("REHEARSAL");
     }), 120_000);
 });
+
+describe("#5476: --apply and the printout read ownership as the scaffold does", () => {
+  const GENERATED = "Never fake results or hide failures";
+  const LINTER = "Always run the linter first";
+  const TEMPLATE = "Never ship the template";
+  const mixed = {
+    "AGENTS.md":
+      "# P\n\n## Hard Constraints\n\n- Keep main.go free of network calls.\n\n## Rules\n\n" +
+      `- ${GENERATED} — if it fails, report it honestly\n- ${LINTER}.\n`,
+    "specs/SPEC-TEMPLATE.md": `# T\n\n- ${TEMPLATE} as a spec.\n`,
+    "docs/guide.md": `# Guide\n\n- ${RULE}.\n`,
+  };
+  const block = (agents: string): string => agents.split("<!-- BEGIN AUTO-EXTRACTED -->")[1]?.split("<!-- END AUTO-EXTRACTED -->")[0] ?? "";
+
+  test("the written block holds the project's rules and none of rungate's", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const written = block(readFileSync(join(dir, "AGENTS.md"), "utf-8"));
+      expect(written).toContain(RULE);
+      expect(written).toContain(LINTER);
+      expect(written).not.toContain(GENERATED);
+      expect(written).not.toContain(TEMPLATE);
+    }, mixed));
+
+  test("a tree whose only candidates are rungate's leaves AGENTS.md byte-identical", () =>
+    withFixture(async dir => {
+      const before = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      const result = await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(before);
+      // The returned population is whole: the scaffold's left-out count derives from it.
+      expect(result.candidates.length).toBe(2);
+    }, {
+      "AGENTS.md": `# P\n\n## Hard Constraints\n\n## Rules\n\n- ${GENERATED} — if it fails, report it honestly\n`,
+      "specs/SPEC-TEMPLATE.md": `# T\n\n- ${TEMPLATE} as a spec.\n`,
+    }));
+
+  test("the command prints the project's lines as candidates and rungate's as generated", () =>
+    withFixture(async dir => {
+      const run = spawnSync("bun", [join(ROOT, "scripts/extract-constraints.ts"), dir], { encoding: "utf-8" });
+      expect(run.status).toBe(0);
+      const out = JSON.parse(run.stdout) as { candidates: { rule: string }[]; generated: { rule: string }[] };
+      const mine = out.candidates.map(c => c.rule).join("\n");
+      const theirs = out.generated.map(c => c.rule).join("\n");
+      expect(out.candidates.length).toBe(2);
+      expect(mine).toContain(RULE);
+      expect(mine).toContain(LINTER);
+      expect(out.generated.length).toBe(2);
+      expect(theirs).toContain(GENERATED);
+      expect(theirs).toContain(TEMPLATE);
+    }, mixed));
+});
