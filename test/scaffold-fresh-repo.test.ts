@@ -1107,12 +1107,12 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const odd = bare();
     writeFileSync(join(odd, "package.json"), JSON.stringify({ name: "odd", type: "module", scripts: "x" }, null, 2) + "\n");
     commit(odd);
-    expect(lines(odd)).toHaveLength(1);
+    expect(lines(odd)).toEqual([expect.stringContaining("UNMEASURED: package.json scripts.test (OWED) \u2014 \"scripts\" is not an object, so no test script was added; add a \"test\" script")]);
 
     const pinned = bare();
     writeFileSync(join(pinned, "package.json"), JSON.stringify({ name: "pinned", type: "module", scripts: "x", devDependencies: { rungate: "^0.8.55" } }, null, 2) + "\n");
     commit(pinned);
-    expect(lines(pinned)).toHaveLength(1);
+    expect(lines(pinned)).toEqual([expect.stringContaining("UNMEASURED: package.json scripts.test (OWED) \u2014 \"scripts\" is not an object, so no test script was added; add a \"test\" script")]);
 
     const linked = bare();
     const target = join(dirname(linked), "linked-target.json");

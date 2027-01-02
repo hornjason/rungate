@@ -6685,7 +6685,7 @@ function applyTestScript(pkg: Record<string, any>): "added" | "present" | "unusa
 }
 
 /** #5470: the one line for a non-object `scripts`, said by whichever of the Phase 0 and Phase 3 calls reaches it first. */
-const SCRIPTS_NOT_OBJECT_LINE = "UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script";
+const SCRIPTS_NOT_OBJECT_LINE = "UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so no test script was added; add a \"test\" script";
 
 function pushOnce(actions: string[], line: string): void {
   if (!actions.includes(line)) actions.push(line);
