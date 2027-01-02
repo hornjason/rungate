@@ -177,7 +177,7 @@ export function buildDefaultHooks(): HookRegistration[] {
       deployToConsumers: true,
       scope: "user",
       matcher: "Bash",
-      description: "Hands a full suite its concurrency slot back when it finishes (#67)",
+      description: "Hands a full suite its concurrency slot back when it finishes",
     },
     {
       name: "AgentBriefGuard",
@@ -265,8 +265,8 @@ export function buildDefaultHooks(): HookRegistration[] {
       deployToConsumers: false,
       notDeployedReason:
         "HARNESS-ONLY. Can delete remote branches at SessionStart via cleanupStaleBranches. " +
-        "#1079 removed the slug default that made the open-PR guard ask about THIS repository " +
-        "on a consumer, and disarmed the arm behind RUNGATE_BRANCH_CLEANUP — necessary, not " +
+        "The open-PR guard no longer defaults to this repository's slug on a consumer, and the " +
+        "arm stays disarmed unless RUNGATE_BRANCH_CLEANUP=1 — necessary, not " +
         "sufficient. Its worktree, scratch-dir and orphan-reaper arms have never been cleared " +
         "for consumer use and need their own reading. See the registry entry.",
       scope: "user",

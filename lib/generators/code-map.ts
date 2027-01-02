@@ -29,8 +29,8 @@ export const FRESHNESS_NOTICE =
   "**What this guarantees:** the sections below describe the tree at `scanned-at-sha`.\n" +
   "**What it does not:** that `scanned-at-sha` is the commit you are reading this on. The scan\n" +
   "runs on a branch tip and the squash merge lands it on a `main` that has already moved, so this\n" +
-  "file is at best one merge behind and no drift gate can close that (#1163). Per-directory file\n" +
-  "counts were removed for the same reason — 22 of 50 consecutive commits moved one. Treat every\n" +
+  "file is at best one merge behind and no drift gate can close that. Per-directory file\n" +
+  "counts were removed for the same reason: they moved with almost every commit. Treat every\n" +
   "row as orientation, not as a fact about your working tree.";
 
 /**
