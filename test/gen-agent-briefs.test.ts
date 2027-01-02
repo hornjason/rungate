@@ -3,9 +3,11 @@
  * AC-4: Tests generators with mock ProjectScan data
  */
 import { test, expect, describe } from "bun:test";
-import { readFileSync } from "fs";
+import { readFileSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "fs";
 import { join } from "path";
+import { tmpdir } from "os";
 import { generateAgentBriefs } from "../lib/generators/agent-briefs";
+import { generateAgentsMd } from "../lib/generators/agents-md";
 import { mockProjectScan, type ProjectScan } from "../lib/generators/types";
 
 describe("generateAgentBriefs with mock ProjectScan", () => {
@@ -102,4 +104,66 @@ describe("generateAgentBriefs with mock ProjectScan", () => {
     // Must import it from create-brief instead
     expect(src).toContain("import { buildAgentMeta, DEFAULT_AGENT_META }");
   });
+});
+
+// #5503 — the Marcus brief names the type check AGENTS.md's row names, from the
+// same decision (`typecheckDecision`), and no line at all where there is none.
+describe("the Marcus brief's type-check line follows typecheckDecision (#5503)", () => {
+  const BRIEF_LINE = /^- Run `([^`]+)` before reporting done$/m;
+  const ROW = /^\| Type check \| `([^`]+)` \|$/m;
+
+  function project(files: Record<string, string>): string {
+    const root = mkdtempSync(join(tmpdir(), "brief-typecheck-"));
+    for (const [rel, body] of Object.entries(files)) {
+      mkdirSync(join(root, rel, ".."), { recursive: true });
+      writeFileSync(join(root, rel), body);
+    }
+    return root;
+  }
+
+  function read(root: string): { brief: string; briefCmd: string | null; rowCmd: string | null } {
+    const scan = mockProjectScan({ root, name: "tc-project" });
+    const brief = generateAgentBriefs(scan).marcus;
+    const agentsMd = generateAgentsMd(scan);
+    return {
+      brief,
+      briefCmd: brief.match(BRIEF_LINE)?.[1] ?? null,
+      rowCmd: agentsMd.match(ROW)?.[1] ?? null,
+    };
+  }
+
+  const cases: Array<[string, Record<string, string>, string | null]> = [
+    ["no tsconfig.json: no line", { "package.json": '{"name":"p"}' }, null],
+    ["tsconfig.json alone: bunx tsc --noEmit", { "package.json": '{"name":"p"}', "tsconfig.json": "{}" }, "bunx tsc --noEmit"],
+    [
+      "scripts.typecheck: bun run typecheck",
+      { "package.json": '{"name":"p","scripts":{"typecheck":"tsc --noEmit -p ."}}', "tsconfig.json": "{}" },
+      "bun run typecheck",
+    ],
+    [
+      "scripts/typecheck.ts: bun scripts/typecheck.ts",
+      { "package.json": '{"name":"p"}', "tsconfig.json": "{}", "scripts/typecheck.ts": "export {};\n" },
+      "bun scripts/typecheck.ts",
+    ],
+  ];
+
+  for (const [label, files, expected] of cases) {
+    test(label, () => {
+      const root = project(files);
+      try {
+        const { brief, briefCmd, rowCmd } = read(root);
+        // AGENTS.md's row is asserted on its own, so a change that moved both together is still read.
+        expect(rowCmd).toBe(expected);
+        expect(briefCmd).toBe(rowCmd);
+        expect(brief).not.toContain("${TYPE_CHECK");
+        // No command, no line: the bullet is gone whole, not left empty.
+        if (expected === null) {
+          expect(brief).not.toContain("tsc --noEmit");
+          expect(brief).not.toContain("before reporting done");
+        }
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+  }
 });
