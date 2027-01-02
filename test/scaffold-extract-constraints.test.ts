@@ -335,6 +335,22 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "docs/guide.md": `# Guide\n\n- ${RULE}.\n`,
     }));
 
+  test("a doc rule containing an asterisk, written into the block, is not deduped against the block on the next run", () =>
+    withFixture(async dir => {
+      // The bold-prefix strip in loadExistingConstraints stops at a `*`, so this line stays whole
+      // in the parsed section: the mutant that reads the block as "already written down" drops it.
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      await extractConstraints(dir, { apply: true });
+      const second = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(second).toContain(BEGIN);
+      expect(second.split("a * glob").length - 1).toBe(1);
+      expect(second).toContain("(docs/guide.md:3)");
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never run rm with a * glob in scripts.\n",
+    }));
+
   test("a project rule written in Hard Constraints outside the block stays where it is", () =>
     withFixture(async dir => {
       const { extractConstraints } = await import("../scripts/extract-constraints");
