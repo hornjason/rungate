@@ -1679,7 +1679,7 @@ describe("ai-review-reply --split (#4305)", () => {
     });
 
     // #5488: workers read --list, not --help, and keyed every finding of a thread that one plain word answers.
-    test("the plain-word line prints once under a thread with choice lines, and under none else (#5488)", () => {
+    test("the plain-word line prints under each thread with choice lines, and under none else (#5488)", () => {
       const two = run(["--list"], { threads: [shared(), { ...thread(), key: keyFor("solo") }, shared()] });
       expect(two.out.split("\n").filter(l => l === PLAIN_WORD_HINT).length).toBe(2);
       const lines = two.out.trim().split("\n");
@@ -1696,7 +1696,17 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out.split("\n").filter(l => l === PLAIN_WORD_HINT).length).toBe(1);
     });
 
-    test("a thread whose choices are UNMEASURED gets no plain-word line, since no choice line printed (#5488)", () => {
+    test("a shared thread whose repeat keys are UNMEASURED prints its choices, then the plain-word line, then UNMEASURED (#5488)", () => {
+      const empty = checkout("o/r", null);
+      const r = run(["--list"], { threads: [shared([{ body: "Raised again", login: "github-actions" }])], cwd: empty });
+      const lines = r.out.split("\n");
+      const at = lines.indexOf(PLAIN_WORD_HINT);
+      expect(at).toBeGreaterThan(0);
+      expect(lines[at - 1]).toMatch(/^ {2}4: [0-9a-f]{12}/);
+      expect(lines[at + 1]).toMatch(/^ {2}choices UNMEASURED: /);
+    });
+
+    test("a single-key thread whose choices are UNMEASURED gets no plain-word line (#5488)", () => {
       const empty = checkout("o/r", null);
       const r = run(["--list"], { threads: [{ ...thread([{ body: "Raised again", login: "github-actions" }]), key: keyFor("solo") }], cwd: empty });
       expect(r.out).toMatch(/^ {2}choices UNMEASURED: /m);
