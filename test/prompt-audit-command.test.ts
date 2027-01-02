@@ -112,6 +112,19 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
     expect(existsSync(join(rendered, ".claude", "agents", "marcus.md"))).toBe(true);
   });
 
+  // #5477: a consumer with no spec yet has no specs rule, and the discovery brief
+  // says what that means on the line that names it. The audit must not draft an
+  // upstream report against rungate for a sentence rungate wrote on purpose.
+  test("a tree with no spec and no specs rule has no harness-owned dangling-read-target finding and writes no upstream body", () => {
+    const root = planted();
+    rmSync(join(root, "specs"), { recursive: true, force: true });
+    rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+    expect(readFileSync(join(root, ".claude", "agents", "discovery.md"), "utf-8")).toContain(".claude/rules/specs-routing.md");
+    const audit = promptAudit(root);
+    expect(audit.findings.filter(f => /specs-routing/.test(f.message)).map(f => `${f.owner} ${f.file}: ${f.message}`)).toEqual([]);
+    expect([...upstreamBodies(audit).keys()]).toEqual([]);
+  });
+
   test("pressure-density: enough markers at a high enough rate is a finding; fewer, or the same spread thin, is not", () => {
     expect(of(promptAudit(planted(["CLAUDE.md", PRESSURE])), "pressure-density")).toEqual(["consumer CLAUDE.md"]);
     // One under the floor.
@@ -137,6 +150,7 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
       "See `specs/*.md`.", // a pattern
       "```\nsee `specs/RETIRED-SPEC.md`\n```", // fenced
       "See `node_modules/rungate/AGENTS.md`.", // the package, not the project
+      "See `specs/RETIRED-SPEC.md` (absent: the project has none).", // the line says it may be missing (#5477)
     ]) {
       expect(of(promptAudit(planted(["CLAUDE.md", quiet])), "dangling-path"), quiet).toEqual([]);
     }

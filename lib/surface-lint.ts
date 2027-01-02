@@ -23,6 +23,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { ConfigUnreadable, resolveConfig } from "./config-loader";
 import { codeOf, Presence, type Expect } from "./path-probe";
 import { readFences } from "./markdown-fence";
+import { scanSpecs } from "./scanner";
 import { isPathScoped } from "../scripts/check-instruction-surface";
 
 export type { Expect } from "./path-probe";
@@ -435,6 +436,8 @@ export interface ReadTarget {
   target: string;
   /** Set when the instruction names a table in that file, e.g. "the Specs table". */
   table: string | null;
+  /** The text right after this target is the `ABSENCE_MARKER`, so the target is said to be optional (#5477). */
+  qualified: boolean;
 }
 
 /**
@@ -450,6 +453,19 @@ const PATHISH = /^(?![a-z]+:\/\/)[\w.@-]+(?:\/[\w.@-]+)*(?:\.(?:md|json|ya?ml|ts
 const TABLE_IN = /\b([A-Z][\w-]*)\s+table\s+in\s+`?([\w./@-]+\.md)`?/g;
 const FILE_TABLE = /`?([\w./@-]+\.md)`?\s+([A-Z][\w-]*)\s+table\b/g;
 
+/**
+ * The marker that says a file may be missing: `(absent: <reason>)` straight after
+ * the path, only spaces between. Tested against the text that follows a target.
+ * Nothing else excuses a missing target: no English is read (#5477). The brief
+ * test reads this same constant, so the lint and the test cannot drift apart.
+ */
+export const ABSENCE_MARKER = /^ *\(absent:\s*[^)\s][^)]*\)/;
+
+/** Whether the text after a target's end starts with `ABSENCE_MARKER`. */
+function qualifiedAt(ln: string, end: number): boolean {
+  return ABSENCE_MARKER.test(ln.slice(end));
+}
+
 /** Every read instruction in the surface, with the target it names. */
 export function readTargets(surface: RenderedSurface): ReadTarget[] {
   const out: ReadTarget[] = [];
@@ -460,13 +476,15 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
     const { roles } = readFences(lines);
     lines.forEach((ln, i) => {
       if (roles[i] !== "prose") return;
-      const seen = new Set<string>();
+      const covered: Array<[number, number]> = [];
       for (const re of [TABLE_IN, FILE_TABLE]) {
         re.lastIndex = 0;
         for (const m of ln.matchAll(re)) {
           const [table, target] = re === TABLE_IN ? [m[1], m[2]] : [m[2], m[1]];
-          out.push({ file, line: i + 1, target, table });
-          seen.add(target);
+          // Only `TABLE_IN` ends at its path; in `FILE_TABLE` the words "Specs table" come after it, so no marker is directly after the path.
+          const at = (m.index ?? 0) + m[0].indexOf(target);
+          covered.push([at, at + target.length]);
+          out.push({ file, line: i + 1, target, table, qualified: re === TABLE_IN && qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
         }
       }
       // Backticked, or bare: "Check .claude/rungate/config.json `pages` field"
@@ -474,10 +492,11 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
       // token must hold a slash, so a word ending in ".md" in prose is not one.
       for (const m of ln.matchAll(/`([^`\s]+)`|(?<![`\w/.])(\.?[\w@-]+(?:\/[\w.@-]+)+\.(?:md|json|ya?ml|ts|js|txt))(?![`\w/])/g)) {
         const target = m[1] ?? m[2];
-        if (seen.has(target) || !PATHISH.test(target)) continue;
+        const from = m.index ?? 0;
+        // A path a table form already read is not read again; a second mention of the same path is its own read.
+        if (covered.some(([s, e]) => from < e && from + m[0].length > s) || !PATHISH.test(target)) continue;
         if (!READ_VERB.test(ln.slice(0, m.index))) continue;
-        seen.add(target);
-        out.push({ file, line: i + 1, target, table: null });
+        out.push({ file, line: i + 1, target, table: null, qualified: qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
       }
     });
   }
@@ -490,7 +509,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
  * read (#2849). The surface's presence names that path, so it is never reported
  * as missing.
  */
-function resolveTarget(surface: RenderedSurface, target: string, packageRoot: string): string | null | "unread" {
+function resolveTarget(surface: RenderedSurface, target: string, packageRoot?: string): string | null | "unread" {
   const local = resolve(surface.root, target);
   // An unreadable local copy is named even when the package answers below: an
   // agent in this tree opens the local one (#2876 review).
@@ -503,7 +522,7 @@ function resolveTarget(surface: RenderedSurface, target: string, packageRoot: st
   // A `node_modules/rungate/…` target the installed package answers is still
   // checked there (#2849 local review).
   const pkg = target.match(/^node_modules\/rungate\/(.+)$/);
-  if (pkg !== null) {
+  if (pkg !== null && packageRoot !== undefined) {
     const there = join(packageRoot, pkg[1]);
     const answer = surface.presence(there, "either").on({
       present: () => there,
@@ -537,6 +556,10 @@ function hasTableNamed(text: string, name: string): boolean {
  * #2565 is the case it exists for: the discovery brief sent its agent to "the
  * AGENTS.md Specs table", the rendered AGENTS.md has no such table, and the
  * brief omits CLAUDE.md, so the agent had no second way to find the spec.
+ *
+ * One exception (#5477): a file that is not there, followed directly by
+ * `ABSENCE_MARKER`, is said to be optional and is not a finding. It excuses a missing file only, never a missing table in a file that is
+ * there; nor the specs rule in a tree `scanSpecs` finds specs in.
  */
 export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): SurfaceLint {
   return {
@@ -547,6 +570,23 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
         const at = resolveTarget(surface, t.target, packageRoot);
         if (at === "unread") continue;
         if (at === null) {
+          // A missing file followed by the absence marker is said to be optional, not a broken read.
+          // The specs rule is written only once `specs/` holds a spec, so where a
+          // project has specs its absence is a real defect, qualified or not.
+          // `scanSpecs` is the generator's own decider for writing that rule.
+          let hasSpecs = false;
+          if (t.qualified && t.target.endsWith("rules/specs-routing.md")) {
+            try {
+              hasSpecs = scanSpecs(surface.root).length > 0;
+              // A `specs/` that is a dangling link reads as none to `scanSpecs`, yet is there: not shown absent.
+              if (!hasSpecs) hasSpecs = resolveTarget(surface, "specs") === "unread";
+            } catch (e) {
+              // An unreadable `specs/` or spec: name it, and do not excuse the rule, since it cannot be shown that there are none (#2849).
+              findings.push({ file: t.file, message: `line ${t.line}: specs/ could not be read (${codeOf(e)}), so the absent ${t.target} is not excused` });
+              hasSpecs = true;
+            }
+          }
+          if (t.qualified && !hasSpecs) continue;
           findings.push({ file: t.file, message: `line ${t.line} tells the agent to read ${t.target}, which is not in the rendered tree` });
           continue;
         }

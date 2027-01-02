@@ -40,7 +40,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -255,6 +255,94 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
       expect(findings.map(f => f.message), line).toHaveLength(1);
       expect(findings[0].message, line).toContain("not in the rendered tree");
     }
+  });
+
+  // #5477: a consumer with no spec has no specs-routing.md until `create-spec`
+  // writes it, and the discovery brief says so on the line that names it. That
+  // is a sentence about the file's absence, not a broken read.
+  test("a fresh consumer with no spec renders clean: the brief's qualified read of the absent specs rule is not a finding", () => {
+    const noSpecs = render({ name: "golden-project, no specs", layout: "directory", seed: dest => rmSync(join(dest, "specs"), { recursive: true, force: true }) }, 2);
+    expect(noSpecs.exit, noSpecs.stderr).toBe(0);
+    expect(existsSync(join(noSpecs.root, ".claude", "rules", "specs-routing.md"))).toBe(false);
+    const brief = readFileSync(join(noSpecs.root, ".claude", "agents", "discovery.md"), "utf-8");
+    expect(brief, "the render under test must still name the absent rule").toContain(".claude/rules/specs-routing.md");
+    expect(lintRenderedTree(noSpecs.root, [danglingReadTargets()])).toEqual([]);
+    expect(lintRenderedTree(noSpecs.root, SURFACE_LINTS)).toEqual([]);
+  }, 180_000);
+
+  // #5477 (ruling coord-decisions-141): no English is read; only `(absent: <reason>)` straight after the path excuses.
+  test("#5477: the marker straight after the path excuses a missing target; a plain line is a finding", () => {
+    const missing = "Read `docs/missing-guide.md`";
+    const plain = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `${missing} first.`), [danglingReadTargets()]);
+    expect(plain.map(f => f.message)).toEqual([expect.stringContaining("not in the rendered tree")]);
+    const marked = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `${missing} (absent: the project has none) first.`);
+    expect(lintRenderedTree(marked, [danglingReadTargets()])).toEqual([]);
+  });
+
+  test("#5477: wording is not a marker: 'if it exists', 'when present', 'absent' elsewhere, a marker after other text, an empty reason", () => {
+    for (const tail of ["if it exists.", "when present.", "first; the file may be absent.", "first, then (absent: none).", "(absent:)", "(absent: )"]) {
+      const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `Read \`docs/missing-guide.md\` ${tail}`);
+      expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message), tail).toEqual([expect.stringContaining("docs/missing-guide.md")]);
+    }
+  });
+
+  test("#5477: with two paths and one marker, only the marked path is excused", () => {
+    const line = "Read `docs/missing-one.md` and `docs/missing-two.md` (absent: the project has none).";
+    const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
+    expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5477 review: a path named twice is read each time, so an unmarked second read of a marked path is a finding", () => {
+    const line = "Read `docs/missing-one.md` (absent: none), then read `docs/missing-one.md`.";
+    const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
+    expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5477 review: the `f.md Specs table` form has its words after the path, so a marker after them excuses nothing", () => {
+    const line = "Look in `docs/missing-one.md` Specs table (absent: none).";
+    const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
+    expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5477: the marker covers a file that is not there, never a table a present file lacks", () => {
+    const table = plantedCopy(rendered[0].root, ".claude/agents/discovery.md", "Look up the governing spec in the Specs table in `AGENTS.md` (absent: no specs).");
+    const findings = lintRenderedTree(table, [danglingReadTargets()]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("Specs table in AGENTS.md");
+  });
+
+  test("#5479 review: a dangling specs/ link is not shown absent, so the missing specs rule is still a finding", () => {
+    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
+    rmSync(join(root, "specs"), { recursive: true, force: true });
+    symlinkSync(join(root, "no-such-dir"), join(root, "specs"));
+    rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+    // Named as unread, so the run is refused (UNMEASURED) instead of passing clean.
+    expect(() => lintRenderedTree(root, [danglingReadTargets()])).toThrow(/specs \(ENOENT\)/);
+  });
+
+  // Root reads a mode-000 path anyway, so there is nothing to name (as in prompt-audit-command.test.ts).
+  test.skipIf(process.getuid?.() === 0)("#5479 review: an unreadable spec or specs/ is named, not thrown, and does not excuse the absent specs rule", () => {
+    for (const target of ["specs", "specs/*"]) {
+      const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
+      rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+      const victim = target === "specs" ? join(root, "specs") : join(root, "specs", readdirSync(join(root, "specs")).find(f => f.endsWith(".md") && f !== "SPEC-TEMPLATE.md")!);
+      chmodSync(victim, 0o000);
+      try {
+        const findings = lintRenderedTree(root, [danglingReadTargets()]);
+        expect(findings.map(f => f.message).join("\n"), target).toContain("could not be read");
+      } finally {
+        chmodSync(victim, target === "specs" ? 0o755 : 0o644);
+      }
+    }
+  });
+
+  test("#5477 review: where the project has specs, a missing specs rule is a finding even on a qualified line", () => {
+    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
+    expect(existsSync(join(root, "specs"))).toBe(true);
+    rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+    const findings = lintRenderedTree(root, [danglingReadTargets()]);
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.every(f => f.message.includes("specs-routing.md"))).toBe(true);
   });
 
   test("a mention that is not an instruction to read, or sits in a fenced example, is not a finding", () => {

@@ -25,6 +25,7 @@ import { generateBriefTemplate } from "../lib/create-brief";
 import { generateAgentBriefs } from "../lib/generators/agent-briefs";
 import { generateAgentsMd, generateScopedRules } from "../lib/generators/agents-md";
 import { scanProject } from "../lib/scanner";
+import { ABSENCE_MARKER } from "../lib/surface-lint";
 
 const scratch: string[] = [];
 afterEach(() => {
@@ -102,8 +103,8 @@ function unqualifiedRuleReads(tree: Map<string, string>, text: string): string[]
   return text.split("\n").flatMap(line =>
     [...line.matchAll(/\.claude\/rules\/[\w-]+\.md/g)]
       .map(m => m[0])
-      .filter(path => !tree.has(path) && !/\babsent\b|\bif it exists\b|\bwhen present\b/i.test(line))
-      .map(path => `${path} is not rendered and the line does not say so: ${line.trim()}`),
+      .filter(path => !tree.has(path) && !ABSENCE_MARKER.test(line.slice(line.indexOf(path) + path.length).replace(/^`/, "")))
+      .map(path => `${path} is not rendered and no absence marker follows it: ${line.trim()}`),
   );
 }
 
