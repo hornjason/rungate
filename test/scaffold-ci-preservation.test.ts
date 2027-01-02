@@ -508,3 +508,104 @@ describe("AC-5: action verbs are derived from the measured before/after", () => 
     expect(shrink.lineDelta).toBe(-1);
   });
 });
+
+/**
+ * #5502 (claim 5): a job rungate never wrote, that shares a generated job's
+ * name, is the project's. The file carries no marker and no banner, so the
+ * first scaffold refuses rather than swap the job for the generated one and
+ * report the loss as an edit to a harness-owned job.
+ */
+const OWN_TEST_JOB_CI = [
+  "name: CI",
+  "on:",
+  "  push:",
+  "    branches: [main]",
+  "  pull_request:",
+  "jobs:",
+  "  test:",
+  "    runs-on: ubuntu-latest",
+  "    services:",
+  "      postgres:",
+  "        image: postgres:16",
+  "        env:",
+  "          POSTGRES_PASSWORD: pw",
+  "        ports:",
+  "          - 5432:5432",
+  "    env:",
+  "      DATABASE_URL: postgres://postgres:pw@localhost:5432/postgres",
+  "    steps:",
+  "      - uses: actions/checkout@v4",
+  "      - uses: oven-sh/setup-bun@v2",
+  "      - run: bun install",
+  "      - name: Migrate the test database",
+  "        run: bun run migrate",
+  "      - run: bun test",
+  "  lint:",
+  "    runs-on: ubuntu-latest",
+  "    steps:",
+  "      - uses: actions/checkout@v4",
+  "      - run: bun run lint",
+  "",
+].join("\n");
+
+const nonBlank = (s: string) => s.split("\n").map(l => l.trim()).filter(l => l !== "");
+
+describe("#5502: a job the project wrote under a generated job's name is refused, not swapped", () => {
+  const ciLine = (actions: string[]) => actions.find(a => a.includes(CI_REL))!;
+
+  test("the first scaffold refuses, names the job, and leaves the file byte-identical", () => {
+    writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI);
+    const actions: string[] = [];
+    createCiWorkflows(ROOT, actions);
+    expect(ciLine(actions).startsWith("REFUSED:"), ciLine(actions)).toBe(true);
+    expect(readCi(), "the refused write changed the file").toBe(OWN_TEST_JOB_CI);
+  });
+
+  test("the refusal's words: the job, no marker, rename or delete", () => {
+    writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI);
+    const actions: string[] = [];
+    createCiWorkflows(ROOT, actions);
+    const message = ciLine(actions);
+    expect(message).toContain("`test`");
+    expect(message).toContain("no rungate marker");
+    expect(message).toContain("Rename it");
+    expect(message, "the generic refusal's words are false here").not.toContain("content outside any job");
+  });
+
+  test("renamed, the file keeps every line and gains the generated job; a second run is a SKIP", () => {
+    writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI.replace("  test:", "  app-test:"));
+    const actions: string[] = [];
+    createCiWorkflows(ROOT, actions);
+    const after = new Set(nonBlank(readCi()));
+    const missing = nonBlank(OWN_TEST_JOB_CI.replace("  test:", "  app-test:")).filter(l => !after.has(l));
+    expect(missing, "lines of the renamed job are gone").toEqual([]);
+    expect(jobsOf(readCi())).toEqual(expect.arrayContaining(["test", "app-test", "lint"]));
+    expect(readCi()).toContain("postgres:16");
+    const second: string[] = [];
+    createCiWorkflows(ROOT, second);
+    expect(ciLine(second).startsWith("SKIP:")).toBe(true);
+  });
+
+  test("control: a file rungate wrote (a marker, no banner) is overwritten and reported, not refused", () => {
+    writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI.replace("  test:", "  app-test:"));
+    createCiWorkflows(ROOT, []);
+    const written = readCi();
+    const timeout = written.match(/^\s+timeout-minutes: \d+.*$/m);
+    expect(timeout, "fixture broken: the generated job has no timeout-minutes line").not.toBeNull();
+    const edited = written.replace(timeout![0], timeout![0].replace(/\d+/, "99"));
+    expect(edited).not.toBe(written);
+    writeFileSync(join(ROOT, CI_REL), edited);
+    const actions: string[] = [];
+    createCiWorkflows(ROOT, actions);
+    expect(ciLine(actions)).toContain("overwrote 1 edited line(s)");
+    expect(ciLine(actions).startsWith("REFUSED:")).toBe(false);
+  });
+
+  test("--force still replaces the file and says so", () => {
+    writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI);
+    const actions: string[] = [];
+    writeManagedFile(join(ROOT, CI_REL), GENERATED_CI, CI_REL, actions, { force: true });
+    expect(ciLine(actions)).toContain("--force");
+    expect(readCi()).not.toBe(OWN_TEST_JOB_CI);
+  });
+});
