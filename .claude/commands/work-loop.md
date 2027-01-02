@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 4e45d6295aac8e3b
+generated-sha: b1ec6287af882010
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -92,7 +92,7 @@ remote.
    are owed, not code (beside another failed check it says only "reply on each thread": fix that check from step 7 too): list and answer the threads with
    `bun bin/rungate.ts ai-review-reply --pr <PR>` with this repository's owner/name as its
    repo flag (`--list` first), never push for it, then run pr-wait again), `closed` (closed without merging: stop and
-   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base, or a wait it could not measure:
+   say so), `blocked` (a conflict to rebase, a draft, a branch behind its base (disarm the merge, run `gh pr update-branch <PR>`, and pin again from step 7), or a wait it could not measure:
    the line says which) or `held-by-review` (every check passed and the merge
    still waits; read the line's reason for which hold it is. `changes
    requested by <who>`: a reviewer clears it, no push does: say so and stop.
