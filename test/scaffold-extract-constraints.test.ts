@@ -287,4 +287,15 @@ describe("#5476: --apply and the printout read ownership as the scaffold does", 
       expect(theirs).toContain(GENERATED);
       expect(theirs).toContain(TEMPLATE);
     }, mixed));
+
+  test("the printout after --apply splits by the file as it was before the write moved its lines", () =>
+    withFixture(async dir => {
+      const run = spawnSync("bun", [join(ROOT, "scripts/extract-constraints.ts"), dir, "--apply"], { encoding: "utf-8" });
+      expect(run.status).toBe(0);
+      const out = JSON.parse(run.stdout) as { candidates: { rule: string }[]; generated: { rule: string }[] };
+      expect(out.candidates.map(c => c.rule).join("\n")).not.toContain(GENERATED);
+      expect(out.generated.map(c => c.rule).join("\n")).toContain(GENERATED);
+      expect(out.generated.length).toBe(2);
+      expect(out.candidates.length).toBe(2);
+    }, mixed));
 });

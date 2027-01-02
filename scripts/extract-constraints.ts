@@ -72,6 +72,8 @@ export interface ScanCoverage {
 
 export interface ExtractResult {
   candidates: Candidate[];
+  /** The subset of `candidates` rungate wrote itself (#5476), read BEFORE any `--apply` write moves lines. */
+  generated: Candidate[];
   deduped: {
     existingConstraints: number;
     rejectedPrior: number;
@@ -589,16 +591,17 @@ export async function extractConstraints(
 
   // Only the project's lines are written under ## Hard Constraints (#5476): text rungate
   // generates is not the project's rule, and the section survives regeneration.
-  if (options?.apply && keptDocCandidates.length > 0) {
-    const { project } = await splitByOwner(projectPath, keptDocCandidates);
-    if (project.length > 0) applyToAgentsMd(projectPath, project);
-  }
+  // Split BEFORE the write: the write inserts a block into AGENTS.md and moves its lines, and
+  // `textOwner` reads a source's line from the file as it is then.
+  const { project, generated } = await splitByOwner(projectPath, keptDocCandidates);
+  if (options?.apply && project.length > 0) applyToAgentsMd(projectPath, project);
 
   return {
     // The backlog HYGIENE-6 counts is the surviving population, for the same
     // reason: re-reporting a candidate the generator has already retired
     // asks somebody to triage a position that is not there any more.
     candidates: keptDocCandidates,
+    generated,
     deduped: {
       existingConstraints: existingRemoved,
       rejectedPrior: rejectedRemoved,
@@ -634,6 +637,6 @@ if (import.meta.main) {
   const result = await extractConstraints(projectPath, { apply });
   // `candidates` is what a person reviews: the project's. The lines rungate generates are
   // named `generated`, the split the scaffold's DOC-RULES line counts (#5476).
-  const { project, generated } = await splitByOwner(projectPath, result.candidates);
-  console.log(JSON.stringify({ ...result, candidates: project, generated }, null, 2));
+  const left = new Set(result.generated);
+  console.log(JSON.stringify({ ...result, candidates: result.candidates.filter(c => !left.has(c)) }, null, 2));
 }
