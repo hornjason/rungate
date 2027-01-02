@@ -9,7 +9,7 @@
  * and the scan's own result never fails scaffold.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { spawnSync } from "child_process";
@@ -363,5 +363,35 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "AGENTS.md":
         `# P\n\n## Hard Constraints\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n` +
         `- Keep main.go free of network calls.\n\n${rules}`,
+    }));
+
+  test("a second --apply writes a rule holding $$ as written", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toContain("Never print $$ values in logs");
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never print $$ values in logs.\n",
+    }));
+
+  test("a run that could not read a doc leaves the block where it is", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(first).toContain(BEGIN);
+      chmodSync(join(dir, "docs/guide.md"), 0o000);
+      try {
+        const r = await extractConstraints(dir, { apply: true });
+        expect(r.coverage.unread.length).toBeGreaterThan(0);
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, "docs/guide.md"), 0o644);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
     }));
 });

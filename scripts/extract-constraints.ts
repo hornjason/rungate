@@ -466,11 +466,11 @@ function applyToAgentsMd(projectPath: string, candidates: Candidate[]): void {
     // Nothing of the project's to write (#5483): a block an earlier run wrote leaves, and the
     // heading stays. With no block there is nothing to do, and the file is not touched.
     if (!content.includes(markerStart)) return;
-    content = content.replace(new RegExp(`${markerStart}[\\s\\S]*?${markerEnd}(?:\\n\\n|\\n)?`), "");
+    content = content.replace(new RegExp(`${markerStart}[\\s\\S]*?${markerEnd}(?:\\n\\n|\\n)?`, "g"), "");
   } else if (content.includes(markerStart)) {
     content = content.replace(
       new RegExp(`${markerStart}[\\s\\S]*?${markerEnd}`),
-      `${markerStart}\n${formatted}\n${markerEnd}`
+      () => `${markerStart}\n${formatted}\n${markerEnd}`
     );
   } else {
     const hcMatch = content.match(/## Hard Constraints[^\n]*\n\n/);
@@ -614,7 +614,9 @@ export async function extractConstraints(
   // Split BEFORE the write: the write inserts a block into AGENTS.md and moves its lines, and
   // `textOwner` reads a source's line from the file as it is then.
   const { project, generated } = await splitByOwner(projectPath, keptDocCandidates);
-  if (options?.apply) applyToAgentsMd(projectPath, project);
+  // A run that could not read a document has not seen every rule: it writes nothing rather than
+  // remove a block whose rules it could not re-find (#5483).
+  if (options?.apply && (project.length > 0 || unread.length === 0)) applyToAgentsMd(projectPath, project);
 
   return {
     // The backlog HYGIENE-6 counts is the surviving population, for the same
