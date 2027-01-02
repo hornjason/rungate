@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5477-nuc-w653",
+      "paths": [
+        "lib/surface-lint.ts",
+        "test/rendered-surface.test.ts",
+        "test/prompt-audit-command.test.ts",
+        "test/brief-table-references.test.ts"
+      ],
+      "issue": 5477
+    }
+  ]
+}
