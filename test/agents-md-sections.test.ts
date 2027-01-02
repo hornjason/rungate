@@ -225,6 +225,81 @@ describe("#568: the one section the spec guarantees survives regeneration", () =
 });
 
 /**
+ * #5489: the first scaffold over a hand-written AGENTS.md (no `## Project
+ * Identity`, which every generated one carries) keeps the old bytes in
+ * `AGENTS.before-rungate.md`, since regeneration drops every line outside
+ * Hard Constraints. Regeneration itself is unchanged (SC-11, SC-1950).
+ */
+describe("#5489: a hand-written AGENTS.md is kept beside the regenerated one", () => {
+  const KEPT_FILE = "AGENTS.before-rungate.md";
+  const HAND_WRITTEN =
+    "# AGENTS.md\n\nHow this repo is run.\n\n## Deploy\n\n" +
+    "- Never run `make deploy` from a laptop; only the release job deploys.\n" +
+    "- Port 9443 is the admin socket. Do not bind anything else to it.\n\n" +
+    "## Style\n\n- Tabs, not spaces.\n";
+  const keptLines = (out: string): string[] => out.split("\n").filter(l => l.startsWith("KEPT:"));
+  const keptOf = (root: string): string => readFileSync(join(root, KEPT_FILE), "utf-8");
+
+  test("a hand-written file is kept byte for byte, AGENTS.md is regenerated as before, and a second run keeps nothing new", () => {
+    const seeded = `${HAND_WRITTEN}\n${CONSTRAINTS}\n`;
+    const root = project(seeded);
+    const out = scaffold(root);
+
+    expect(existsSync(join(root, KEPT_FILE)), "the old AGENTS.md was not kept").toBe(true);
+    expect(keptOf(root)).toBe(seeded);
+    const after = agentsMdOf(root);
+    expect(after, "AGENTS.md was not regenerated").toContain("## Commands");
+    for (const line of CONSTRAINTS.split("\n")) expect(after).toContain(line);
+    expect(after).not.toContain("Port 9443");
+    expect(out).toContain(`CREATED: ${KEPT_FILE}`);
+    expect(keptLines(out)).toHaveLength(1);
+    expect(keptLines(out)[0]).toContain(KEPT_FILE);
+
+    const second = scaffold(root);
+    expect(keptLines(second), "a second run reported a keep").toEqual([]);
+    expect(agentsMdOf(root)).toBe(after);
+    expect(keptOf(root)).toBe(seeded);
+  }, 240_000);
+
+  test("controls: a generated file, no file, and a Hard-Constraints-only file keep nothing", () => {
+    for (const seed of [
+      `# consumer\n\n## Project Identity\n\nA consumer.\n\n${CONSTRAINTS}\n\n## Workflow\n\n- **Test:** \`bun test\`\n`,
+      null,
+      `${CONSTRAINTS}\n`,
+    ]) {
+      const root = project(seed);
+      const out = scaffold(root);
+      expect(existsSync(join(root, KEPT_FILE)), `a kept file appeared for ${JSON.stringify(seed?.slice(0, 20))}`).toBe(false);
+      expect(keptLines(out)).toEqual([]);
+      expect(agentsMdOf(root)).toContain("## Commands");
+    }
+  }, 240_000);
+
+  test("a kept path that holds other bytes, or a link, leaves AGENTS.md as it is and names both files", () => {
+    const seeded = `${HAND_WRITTEN}\n${CONSTRAINTS}\n`;
+
+    const taken = project(seeded);
+    writeFileSync(join(taken, KEPT_FILE), "someone else's notes\n");
+    const out = scaffold(taken);
+    expect(agentsMdOf(taken), "AGENTS.md was overwritten with the copy not on disk").toBe(seeded);
+    expect(keptOf(taken)).toBe("someone else's notes\n");
+    const refusal = out.split("\n").find(l => l.startsWith("PRESERVED:") && l.includes("AGENTS.md"));
+    expect(refusal, "no PRESERVED line").toBeDefined();
+    expect(refusal).toContain(KEPT_FILE);
+    expect(keptLines(out)).toEqual([]);
+
+    const linked = project(seeded);
+    const elsewhere = join(linked, "elsewhere.md");
+    writeFileSync(elsewhere, "target\n");
+    symlinkSync(elsewhere, join(linked, KEPT_FILE));
+    const linkedOut = scaffold(linked);
+    expect(agentsMdOf(linked)).toBe(seeded);
+    expect(readFileSync(elsewhere, "utf-8")).toBe("target\n");
+    expect(linkedOut).toMatch(/PRESERVED: AGENTS\.md.*AGENTS\.before-rungate\.md/);
+  }, 240_000);
+});
+
+/**
  * Review of #3141, round 4: a `## ` line inside a fenced block is code, not
  * a heading, so it neither opens nor ends a section. The reader is shared, so
  * this holds for `## Hard Constraints` as well as `## Non-goals`.
