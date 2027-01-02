@@ -444,6 +444,28 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
         `# P\n\n## Hard Constraints\n\n${BEGIN}\n\n- Keep main.go free of network calls.\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`,
     }));
 
+  test("a .github/workflows directory that cannot be listed is unread: readsAll is false and the block stays", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+      chmodSync(join(dir, ".github/workflows"), 0o000);
+      try {
+        const plan = planDocScan(dir);
+        if (process.getuid?.() === 0) return; // root lists it anyway: nothing to prove
+        expect(plan.readsAll).toBe(false);
+        rmSync(join(dir, "docs/guide.md"));
+        await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, ".github/workflows"), 0o755);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
   test("a run that could not read a doc leaves the block where it is", () =>
     withFixture(async dir => {
       const { extractConstraints } = await import("../scripts/extract-constraints");

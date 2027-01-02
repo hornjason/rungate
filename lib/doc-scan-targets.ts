@@ -564,9 +564,12 @@ export function planConfigSources(
 
   const consider = (path: string): void => {
     let st: ReturnType<typeof statSync>;
-    try { st = statSync(path); } catch {
+    try { st = statSync(path); } catch (statErr) {
       // A dangling symlink is present but unreadable: report it, never read it as absent.
       try { if (lstatSync(path).isSymbolicLink()) refuse(path); } catch { /* absent: ordinary */ }
+      // A stat that failed for any reason but absence leaves the file unread (#5483).
+      const code = (statErr as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") refuse(path);
       return;
     }
     if (!st.isFile()) return;
@@ -594,7 +597,11 @@ export function planConfigSources(
 
   const workflows = join(projectPath, ".github", "workflows");
   let entries: string[] = [];
-  try { entries = readdirSync(workflows); } catch { /* no workflows directory: ordinary */ }
+  try { entries = readdirSync(workflows); } catch (e) {
+    // Absent is ordinary; a directory that exists and cannot be listed holds workflows never read (#5483).
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") refuse(workflows);
+  }
   for (const entry of entries.sort()) {
     if (!/\.ya?ml$/i.test(entry)) continue;
     consider(join(workflows, entry));
