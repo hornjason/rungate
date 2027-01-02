@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5485-nuc-w657",
+      "paths": [
+        "evals/scaffold-workspace.sh",
+        "test/eval-scaffold-guard.test.ts"
+      ],
+      "issue": 5485
+    }
+  ]
+}
