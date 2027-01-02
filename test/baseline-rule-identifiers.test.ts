@@ -43,7 +43,10 @@
  * To see this fail: write `(#208)` or `2026-10-06` into any generated rule
  * body, or restore one of the removed incident sentences.
  */
-import { describe, test, expect, beforeAll, afterAll } from "bun:test";
+import { describe, test, expect, beforeAll, afterAll, setDefaultTimeout } from "bun:test";
+
+// The one beforeAll runs a real scaffold (90 s inner bound); the file budget must exceed it (#4901).
+setDefaultTimeout(120_000);
 import { spawnSync } from "child_process";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
