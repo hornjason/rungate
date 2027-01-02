@@ -91,6 +91,10 @@ interface Fixture {
 const SPLIT_HINT =
   'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
+/** #5488: the line under every thread that prints choice lines. */
+const PLAIN_WORD_HINT =
+  "  a plain --word Fixed|Wrong|Unimportant|Noted answers every finding here; --key is for --split or a per-finding answer";
+
 const HEAD = "c".repeat(40);
 const REMOVER = "b".repeat(40);
 const RUN_FINISHED = { name: "AI Review", status: "completed", conclusion: "success", id: 1 };
@@ -1643,6 +1647,7 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(lines).toEqual([
         "T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply",
         ...SUMMARIES.map((s, i) => `  ${i + 1}: ${findingId(keyFor(s))} ${s}`),
+        PLAIN_WORD_HINT,
         "ai-review-reply: 1 thread(s) owe a reply, 0 more open to resolve; 4 finding(s) across the listed threads.",
         SPLIT_HINT,
       ]);
@@ -1671,6 +1676,31 @@ describe("ai-review-reply --split (#4305)", () => {
     test("a thread with one choice prints as it did before: its line, no choice lines", () => {
       const r = run(["--list"], { threads: [thread()] });
       expect(r.out.trim().split("\n")).toEqual(["T0 scripts/install-hooks.ts:70 createGithooks predates the diff reply", SPLIT_HINT]);
+    });
+
+    // #5488: workers read --list, not --help, and keyed every finding of a thread that one plain word answers.
+    test("the plain-word line prints once under a thread with choice lines, and under none else (#5488)", () => {
+      const two = run(["--list"], { threads: [shared(), { ...thread(), key: keyFor("solo") }, shared()] });
+      expect(two.out.split("\n").filter(l => l === PLAIN_WORD_HINT).length).toBe(2);
+      const lines = two.out.trim().split("\n");
+      // It sits right under the last choice line of each shared thread, before the next thread's line.
+      expect(lines[lines.indexOf(PLAIN_WORD_HINT) - 1]).toBe(`  4: ${findingId(keyFor(SUMMARIES[3]!))} ${SUMMARIES[3]}`);
+      const one = run(["--list"], { threads: [thread()] });
+      expect(one.out).not.toContain(PLAIN_WORD_HINT);
+      const oneAll = run(["--list", "--all"], { threads: [thread()] });
+      expect(oneAll.out).not.toContain(PLAIN_WORD_HINT);
+    });
+
+    test("--list --all prints the plain-word line under a thread with choice lines too (#5488)", () => {
+      const r = run(["--list", "--all"], { threads: [shared()] });
+      expect(r.out.split("\n").filter(l => l === PLAIN_WORD_HINT).length).toBe(1);
+    });
+
+    test("a thread whose choices are UNMEASURED gets no plain-word line, since no choice line printed (#5488)", () => {
+      const empty = checkout("o/r", null);
+      const r = run(["--list"], { threads: [{ ...thread([{ body: "Raised again", login: "github-actions" }]), key: keyFor("solo") }], cwd: empty });
+      expect(r.out).toMatch(/^ {2}choices UNMEASURED: /m);
+      expect(r.out).not.toContain(PLAIN_WORD_HINT);
     });
 
     test("--list --all with a repeat key lists five choices; a one-key thread under --all prints no choice lines", () => {
@@ -1767,6 +1797,7 @@ describe("ai-review-reply --split (#4305)", () => {
           "T1 scripts/install-hooks.ts:70 info two reply",
           `  1: ${findingId(keyFor("info two"))} info two`,
           `  2: ${findingId(keyFor("info three"))} info three`,
+          PLAIN_WORD_HINT,
           "T2 scripts/install-hooks.ts:70 low four reply",
           "ai-review-reply: 3 thread(s) owe a reply, 0 more open to resolve; 4 finding(s) across the listed threads.",
           SPLIT_HINT,
