@@ -178,8 +178,10 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
     expect(found, `rungate references in the generated consumer files:\n${found.join("\n")}`).toEqual([]);
     expect(FRESHNESS_NOTICE).not.toContain("22 of 50");
     // Control: the same scan over the hooks render with `(#67)` planted back finds exactly one line.
-    const planted = renders[1].content.replace("Hands a full suite its concurrency slot back when it finishes", "Hands a full suite its concurrency slot back when it finishes (#67)");
-    expect(planted).not.toBe(renders[1].content);
+    const hooks = renders.find(r => r.filename === "hooks.json")?.content ?? "";
+    expect(hooks, "the hooks render is in the case's list").not.toBe("");
+    const planted = hooks.replace("Hands a full suite its concurrency slot back when it finishes", "Hands a full suite its concurrency slot back when it finishes (#67)");
+    expect(planted).not.toBe(hooks);
     expect(scanRules([{ filename: "hooks.json", content: planted }])).toHaveLength(1);
   });
 
