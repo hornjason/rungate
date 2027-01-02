@@ -190,7 +190,7 @@ Use these exact patterns for auto-testable SCs:
 - Use absolute paths (`~/`, `/Users/`) — use relative paths
 - Write SCs that require human judgment
 
-**Pattern not available?** Complex criteria need custom test code in phase test files (see `test/phase-*.test.ts`).
+**Pattern not available?** Complex criteria need custom test code in your own project's test files.
 
 ---
 

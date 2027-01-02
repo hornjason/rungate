@@ -102,7 +102,7 @@ const FORBIDDEN: { name: string; re: RegExp }[] = [
 const FRONTMATTER_OK = new Set(["a calendar date", "an issue number", "an ADR number", "a success-criterion id"]);
 
 /** A file path that exists only in one project: `scripts/…`, `lib/…`, `bin/…`, or a workflow the scaffold does not write. */
-const PROJECT_PATH = /(?<![\w-])(?:(?:scripts|lib|bin)\/[\w.*{}-]+(?:\/[\w.*{}-]+)*|(?:\.github\/workflows\/)?[\w*-]+\.ya?ml)(?![\w-])/g;
+const PROJECT_PATH = /(?<![\w-])(?:(?:scripts|lib|bin)\/[\w.*{}-]+(?:\/[\w.*{}-]+)*|test\/[\w*{}-]+\.[\w.*{}-]*[\w*}]|(?:\.github\/workflows\/)?[\w*-]+\.ya?ml)(?![\w-])/g;
 const OWNED_PATHS = new Set(OWNED_FILES.map(o => o.path));
 function isConsumerPath(p: string): boolean {
   if (/^(?:scripts|lib|bin)\//.test(p)) return false;
@@ -345,6 +345,9 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
     writeFileSync(join(consumer, ".git", "info", "exclude"), "planted-ignored.txt\n", { flag: "a" });
     expect(view(), "the view lost an ignored file").toContain("planted-ignored.txt");
     rmSync(join(consumer, "planted-ignored.txt"));
+    // Control: a `test/` path the consumer lacks is found (the old template line 193 named `test/phase-*.test.ts`), and one it has is not.
+    expect(scanRules([{ filename: "planted.md", content: "(see `test/phase-*.test.ts`).\n" }]).length, "a test path the consumer lacks went unread").toBe(1);
+    expect(scanRules([{ filename: "planted.md", content: "see `test/scaffold-conformity.test.ts`.\n" }])).toEqual([]);
     // Control: the same scan reads a planted rungate path in the written template.
     const template = files.find(f => f.filename === "specs/SPEC-TEMPLATE.md")!;
     expect(scanRules([{ filename: template.filename, content: template.content + "\nsee lib/conformity.ts\n" }]).length).toBe(found.filter(f => f.startsWith("specs/SPEC-TEMPLATE.md")).length + 1);
