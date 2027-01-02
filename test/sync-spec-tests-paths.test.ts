@@ -21,7 +21,7 @@
  * it was pointed somewhere else.
  */
 import { describe, expect, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 import { resolveSyncPaths, syncRoot } from "../scripts/sync-spec-tests";
@@ -285,9 +285,12 @@ describe("#5496: `rungate sync-spec-tests` run from a consumer works on the cons
 
   test("reads the consumer's specs, writes no file where there is no case, leaves this checkout alone", () => {
     const dir = consumer();
-    const original = readFileSync(target, "utf-8");
-    const sentinel = `${original}// sentinel: survives only if the dispatched run wrote elsewhere\n`;
-    writeFileSync(target, sentinel);
+    // Compare the tracked file before and after; plant nothing in it (a
+    // sentinel would leave it wrong for any suite reading it meanwhile, or
+    // after a killed run). The mtime catches a rewrite to identical bytes,
+    // which is what the run does when it is rooted in this checkout.
+    const before = readFileSync(target, "utf-8");
+    const mtimeBefore = statSync(target).mtimeMs;
     try {
       const proc = dispatch(dir);
       const out = proc.stdout.toString();
@@ -295,9 +298,9 @@ describe("#5496: `rungate sync-spec-tests` run from a consumer works on the cons
       expect(out).toContain("A-SPEC.md");
       expect(out).toContain("Nothing written");
       expect(existsSync(join(dir, "test", "spec-compliance-auto.test.ts"))).toBe(false);
-      expect(readFileSync(target, "utf-8")).toBe(sentinel);
+      expect(readFileSync(target, "utf-8")).toBe(before);
+      expect(statSync(target).mtimeMs).toBe(mtimeBefore);
     } finally {
-      writeFileSync(target, original);
       rmSync(dir, { recursive: true, force: true });
     }
   });
