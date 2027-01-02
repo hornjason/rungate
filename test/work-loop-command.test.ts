@@ -639,3 +639,52 @@ describe("#4179: step 7 squashes an ordinary pull request and merges a release P
     check(step7(readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8")));
   });
 });
+
+// Once a pull request is open, a merge of main into its branch is a push: it starts another Full
+// suite and waits for CI again. Step 7 says nobody does it before the merge turn's update-branch,
+// bar two cases, and the rule binds whoever updates the branch.
+describe("step 7: no merge of main into an open pull request's branch before the merge turn", () => {
+  const step7 = (command: string) => structuralCut(command, "7. **Merge pinned:**", { endAnchor: "\n8. " }).replace(/\s+/g, " ");
+  const check = (s: string) => {
+    expect(s, "the rule: nobody merges main into an open PR's branch").toMatch(/nobody merges (the base branch|main|origin\/main) into/i);
+    expect(s, "until the merge turn's update-branch").toMatch(/until the merge turn's update-branch/);
+    expect(s, "exception one: a conflict, read by merge-tree").toMatch(/git merge-tree --write-tree HEAD origin\/main/);
+    expect(s, "merge-tree exit 1 is a conflict").toMatch(/merge-tree --write-tree HEAD origin\/main` exits 1/);
+    expect(s, "exception one: or GitHub reads the PR as DIRTY").toMatch(/GitHub reads the PR as DIRTY/);
+    expect(s, "exception two: a red required check that main fixes").toMatch(/required check on the head is red, and main carries its fix/);
+    expect(s, "it binds whoever updates the branch, the owner's account included").toMatch(/whoever updates the branch, the owner's account included/);
+    expect(s, "the scan of consumer templates stays green: no rungate number").not.toMatch(/#\d{2,}|ADR-\d+/);
+  };
+
+  test("the consumer's rendered step 7 carries the rule and both exceptions", () => {
+    const { root, command } = scaffoldConsumer({});
+    try {
+      check(step7(command));
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  test("this repository's installed copy carries the same rule", () => {
+    check(step7(readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8")));
+  });
+
+  // Step 8's `blocked` reading names a branch behind its base; with step 7's rule the one allowed
+  // route is the merge turn's update-branch, so step 8 has to say so.
+  const step8Remedy = (command: string) => {
+    const s = structuralCut(command, "8. **Wait for it:**", { endAnchor: "\n9. " }).replace(/\s+/g, " ");
+    expect(s, "a branch behind its base gets a remedy: disarm, update-branch, pin again").toMatch(
+      /a branch behind its base \(disarm the merge, run `gh pr update-branch <PR>`, and pin again from step 7\)/,
+    );
+  };
+
+  test("step 8's behind-base reading names the remedy, in the consumer copy and this repository's", () => {
+    const { root, command } = scaffoldConsumer({});
+    try {
+      step8Remedy(command);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+    step8Remedy(readFileSync(join(ROOT, WORK_LOOP_COMMAND_PATH), "utf-8"));
+  });
+});
