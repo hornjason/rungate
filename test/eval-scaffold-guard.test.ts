@@ -61,6 +61,16 @@ function scaffold(path: string, cwd: string, env: Record<string, string> = {}) {
   return { code: r.exitCode, err: new TextDecoder().decode(r.stderr) };
 }
 
+/**
+ * What `claude plugin eval --scaffold` leaves in the repository it makes
+ * (measured 2027-01-02, claude 2.1.337, #5485): the repository is the harness's
+ * `home/`, which holds an untracked `.gitconfig` with an identity, and the case
+ * runs in `home/cwd`. Run 53250002328 refused on exactly this file.
+ */
+function harnessHome(root: string) {
+  writeFileSync(join(root, ".gitconfig"), "[user]\n\tname = Plugin Eval\n\temail = eval@example.invalid\n");
+}
+
 /** A fresh scratch root, and the directory inside it that the scaffold runs in. */
 interface Row {
   name: string;
@@ -78,7 +88,7 @@ interface Row {
 const ROWS: Row[] = [
   {
     name: "the harness's shape: an empty directory inside a repository with no commits and no refs",
-    setup: (root) => { git(root, "init", "-q"); mkdirSync(join(root, "cwd")); return join(root, "cwd"); },
+    setup: (root) => { git(root, "init", "-q"); harnessHome(root); mkdirSync(join(root, "cwd")); return join(root, "cwd"); },
     writes: true,
     after: (root) => {
       const cfg = Bun.spawnSync(["git", "config", "--local", "--get", "user.email"], { cwd: root, stdout: "pipe" });
@@ -152,6 +162,32 @@ exec "$REAL_GIT" "$@"
       return join(root, "tmp");
     },
     writes: false,
+  },
+  {
+    // #5485: the harness's own .gitconfig is the one file let through; any other
+    // untracked file beside it is somebody's work.
+    name: "the harness's shape, with another untracked file beside its .gitconfig",
+    setup: (root) => { git(root, "init", "-q"); harnessHome(root); writeFileSync(join(root, "mine.txt"), "mine"); mkdirSync(join(root, "cwd")); return join(root, "cwd"); },
+    writes: false,
+    message: "staged or untracked files",
+  },
+  {
+    name: "the harness's shape, with its .gitconfig staged",
+    setup: (root) => { git(root, "init", "-q"); harnessHome(root); git(root, "add", ".gitconfig"); mkdirSync(join(root, "cwd")); return join(root, "cwd"); },
+    writes: false,
+    message: "staged or untracked files",
+  },
+  {
+    name: "the harness's shape, with a commit behind it",
+    setup: (root) => { git(root, "init", "-q"); git(root, "commit", "-q", "--allow-empty", "-m", "history"); harnessHome(root); mkdirSync(join(root, "cwd")); return join(root, "cwd"); },
+    writes: false,
+    message: "staged or untracked files",
+  },
+  {
+    name: "a .gitconfig at the top of a repository whose working directory is two levels down",
+    setup: (root) => { git(root, "init", "-q"); harnessHome(root); mkdirSync(join(root, "a", "cwd"), { recursive: true }); return join(root, "a", "cwd"); },
+    writes: false,
+    message: "staged or untracked files",
   },
   {
     name: "a directory that already holds a file",
