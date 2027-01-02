@@ -124,6 +124,10 @@ import { citedTextReader, jsonValues, readHead, readHeadReviewState, readThreads
 export const SPLIT_HINT =
   'a finding a Decisions ruling split into its own open issue: ai-review-reply --thread <id> --word Intentional --split <N> [--key <position|digest> on a thread that lists choices; the ai-review gate\x27s `finding N` number is not a position, copy its `(digest <hex>)`] --reason "<why>" (<id> is a thread node id PRRT_… or the numeric id of any comment on the thread)';
 
+/** #5488: the line `--list` prints under a thread that lists choice lines. */
+export const PLAIN_WORD_HINT =
+  "  a plain --word Fixed|Wrong|Unimportant|Noted answers every finding here; --key is for --split or a per-finding answer";
+
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
 
@@ -825,13 +829,17 @@ function choiceLines(
   const found = findingChoices(unknownRepeats ? { ...thread, replies: [] } : thread, account ?? "");
   // A thread whose own key does not reproduce is refused by `--split` whatever `--key` says: it offers no choice to list.
   if ("reason" in found) return unknownRepeats ? [`  choices UNMEASURED: ${noAccount}`] : [];
+  // #5488: workers read this list, not --help, and keyed every finding of a thread one plain word answers.
   const rows =
     found.choices.length < 2
       ? []
-      : found.choices.map((k, i) => {
-          const words = found.targets[i]!.finding.summary.split(/\s+/).filter(Boolean).slice(0, 8).join(" ");
-          return `  ${i + 1}: ${findingId(k)}${words === "" ? "" : ` ${words}`}`;
-        });
+      : [
+          ...found.choices.map((k, i) => {
+            const words = found.targets[i]!.finding.summary.split(/\s+/).filter(Boolean).slice(0, 8).join(" ");
+            return `  ${i + 1}: ${findingId(k)}${words === "" ? "" : ` ${words}`}`;
+          }),
+          PLAIN_WORD_HINT,
+        ];
   return unknownRepeats ? [...rows, `  choices UNMEASURED: ${noAccount}`] : rows;
 }
 
