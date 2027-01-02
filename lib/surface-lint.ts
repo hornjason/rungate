@@ -480,7 +480,26 @@ function qualifiedAfter(ln: string, end: number): boolean {
       break;
     }
   }
+  // "... and, when present, read `b.md`": the wording that leads into the next read describes
+  // that read, not this target, so the stretch ends at its first clause boundary (#5479 review).
+  if (rest.length < ln.length - end && READ_VERB.test(rest)) rest = rest.split(/,|;|\band\b|\bthen\b/i)[0];
   return ABSENCE_QUALIFIER.test(rest);
+}
+
+/**
+ * Whether the clause that leads into a target, right before its read verb
+ * ("... and, when present, read `b.md`"), carries the absence qualifier: it
+ * describes that target, so the optional file is the one excused (#5479 review).
+ */
+function leadInQualified(ln: string, start: number): boolean {
+  const before = ln.slice(0, start);
+  if (!READ_VERB.test(before)) return false;
+  const clauses = before.split(/,|;|\band\b|\bthen\b/i);
+  return clauses.length >= 3 && ABSENCE_QUALIFIER.test(clauses[clauses.length - 2]);
+}
+
+function qualifiedFor(ln: string, start: number, end: number): boolean {
+  return qualifiedAfter(ln, end) || leadInQualified(ln, start);
 }
 
 /** Every read instruction in the surface, with the target it names. */
@@ -498,7 +517,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         re.lastIndex = 0;
         for (const m of ln.matchAll(re)) {
           const [table, target] = re === TABLE_IN ? [m[1], m[2]] : [m[2], m[1]];
-          out.push({ file, line: i + 1, target, table, qualified: qualifiedAfter(ln, (m.index ?? 0) + m[0].length) });
+          out.push({ file, line: i + 1, target, table, qualified: qualifiedFor(ln, m.index ?? 0, (m.index ?? 0) + m[0].length) });
           seen.add(target);
         }
       }
@@ -510,7 +529,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         if (seen.has(target) || !PATHISH.test(target)) continue;
         if (!READ_VERB.test(ln.slice(0, m.index))) continue;
         seen.add(target);
-        out.push({ file, line: i + 1, target, table: null, qualified: qualifiedAfter(ln, (m.index ?? 0) + m[0].length) });
+        out.push({ file, line: i + 1, target, table: null, qualified: qualifiedFor(ln, m.index ?? 0, (m.index ?? 0) + m[0].length) });
       }
     });
   }
@@ -594,6 +613,8 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
           if (t.qualified && t.target.endsWith("rules/specs-routing.md")) {
             try {
               hasSpecs = scanSpecs(surface.root).length > 0;
+              // A `specs/` that is a dangling link reads as none to `scanSpecs`, yet is there: not shown absent.
+              if (!hasSpecs) hasSpecs = surface.presence(join(surface.root, "specs"), "either").on({ present: () => false, unread: () => true, absent: () => false });
             } catch (e) {
               // An unreadable `specs/` or spec: name it, and do not excuse the rule, since it cannot be shown that there are none (#2849).
               findings.push({ file: t.file, message: `line ${t.line}: specs/ could not be read (${codeOf(e)}), so the absent ${t.target} is not excused` });

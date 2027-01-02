@@ -40,7 +40,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -300,10 +300,20 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
   test("#5479 review: a qualifier placed before the next file, after the missing one, excuses the missing one", () => {
     const line = "Read `docs/missing-one.md` and, when present, read `docs/missing-two.md`.";
     const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line);
-    expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message)).toEqual([expect.stringContaining("docs/missing-two.md")]);
+    expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
   });
 
-  test("#5479 review: an unreadable spec or specs/ is named, not thrown, and does not excuse the absent specs rule", () => {
+  test("#5479 review: a dangling specs/ link is not shown absent, so the missing specs rule is still a finding", () => {
+    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
+    rmSync(join(root, "specs"), { recursive: true, force: true });
+    symlinkSync(join(root, "no-such-dir"), join(root, "specs"));
+    rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+    // Named as unread, so the run is refused (UNMEASURED) instead of passing clean.
+    expect(() => lintRenderedTree(root, [danglingReadTargets()])).toThrow(/specs \(ENOENT\)/);
+  });
+
+  // Root reads a mode-000 path anyway, so there is nothing to name (as in prompt-audit-command.test.ts).
+  test.skipIf(process.getuid?.() === 0)("#5479 review: an unreadable spec or specs/ is named, not thrown, and does not excuse the absent specs rule", () => {
     for (const target of ["specs", "specs/*"]) {
       const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
       rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
