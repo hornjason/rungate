@@ -19,7 +19,9 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
-import { DEFAULT_TEST_COMMAND, agentTestCommand, testCommandDecision } from "../lib/test-command";
+import {
+  DEFAULT_TEST_COMMAND, agentTestCommand, committedTestCommandDecision, testCommandDecision,
+} from "../lib/test-command";
 import { createCiWorkflows, generateAgentsMdContent, injectEnvironmentSection } from "../lib/scaffold/steps";
 import { testCommandsNamedByCiWorkflow } from "../lib/test-command-positions";
 import { readFileSync } from "fs";
@@ -101,6 +103,39 @@ describe("#488: one binding decides the test command", () => {
     // And config beats the script, or the ladder is in the wrong order.
     const both = project({ testCmd: "bun test --bail", script: "vitest run" });
     expect(testCommandDecision(both).command).toBe("bun test --bail");
+  });
+
+  test("#5475: npm init's placeholder test script reads as no test script", () => {
+    const placeholder = 'echo "Error: no test specified" && exit 1';
+    const root = project({ script: placeholder });
+    expect(testCommandDecision(root)).toMatchObject({ command: "bun test", source: "default" });
+    expect(testCommandDecision(root).reason).toContain("placeholder");
+    expect(ciTestStep(root)).toBe("bun test");
+    const yml = readFileSync(join(root, ".github", "workflows", "ci.yml"), "utf-8");
+    expect(() => Bun.YAML.parse(yml), "the generated workflow must parse").not.toThrow();
+
+    // The committed-files form reads the same manifest and must agree.
+    const manifest = readFileSync(join(root, "package.json"), "utf-8");
+    const committed = committedTestCommandDecision({
+      ref: "test", readable: true,
+      show: (rel) => (rel === "package.json" ? manifest : null),
+    });
+    expect(committed).toMatchObject({ status: "decided", decision: { command: "bun test", source: "default" } });
+
+    // The manifest keeps the placeholder byte for byte: rungate never edits it.
+    expect(JSON.parse(manifest).scripts.test).toBe(placeholder);
+
+    // A trailing space is the same string (the check trims).
+    expect(testCommandDecision(project({ script: `${placeholder} ` })).source).toBe("default");
+
+    // Controls: a look-alike that exits 0, and any other script, stay verbatim.
+    const lookAlike = 'echo "Error: no test specified" && exit 0';
+    expect(testCommandDecision(project({ script: lookAlike }))).toMatchObject({
+      command: lookAlike, source: "package-script",
+    });
+    expect(testCommandDecision(project({ script: "vitest run" }))).toMatchObject({
+      command: "vitest run", source: "package-script",
+    });
   });
 
   test("SC-1906: the CI step and the AGENTS.md row move together", () => {
