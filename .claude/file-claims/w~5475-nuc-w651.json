@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5475-nuc-w651",
+      "paths": [
+        "lib/test-command.ts",
+        "test/test-command-binding.test.ts"
+      ],
+      "issue": 5475
+    }
+  ]
+}
