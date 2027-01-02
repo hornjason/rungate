@@ -256,6 +256,44 @@ export function soakMerges(git: Git, candidateTag: string, mainRef: string): num
   return soakMergeShas(git, candidateTag, mainRef).length;
 }
 
+/** What the clock window reads for a candidate: hours since its tag, and the first commit that changed the workflows. */
+export interface SoakWindow {
+  passed: boolean;
+  elapsedHours: number;
+  /** The first commit after the tag, on any path into `mainRef`, that touched `.github/workflows/`; null when none did. */
+  workflowChange: string | null;
+  /** Why the clock reads nothing (a tag dated in the future or before its own commit); null when it reads. */
+  clockFault: string | null;
+}
+
+/**
+ * The window rule (ADR-036 amendment 2027-01-02, #5468): `SOAK_WINDOW_HOURS` have passed since the
+ * candidate's tag AND no commit in `tag..mainRef` touched `.github/workflows/`. The path history, not
+ * a tree compare, so a change put back inside the window still ends it. The tag's time is git's
+ * (`creatordate`: the tag object's, or the commit's for a lightweight tag); `nowSeconds` is the
+ * caller's clock, never a value a worker types. A time git cannot give throws: the caller refuses.
+ */
+export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowSeconds: number): SoakWindow {
+  const tagSeconds = Number(git(["for-each-ref", "--format=%(creatordate:unix)", `refs/tags/${candidateTag}`]).toString("utf-8").trim());
+  const commitSeconds = Number(git(["log", "-1", "--format=%ct", `${candidateTag}^{commit}`]).toString("utf-8").trim());
+  if (!Number.isFinite(tagSeconds) || tagSeconds <= 0 || !Number.isFinite(commitSeconds)) {
+    throw new Error(`could not read the time of ${candidateTag}`);
+  }
+  const elapsedHours = (nowSeconds - tagSeconds) / 3600;
+  const changed = git(["log", "--format=%h %s", `${candidateTag}..${mainRef}`, "--", WORKFLOWS_DIR]).toString("utf-8").split("\n").filter(Boolean);
+  const workflowChange = changed.length > 0 ? changed[changed.length - 1] : null;
+  const clockFault =
+    elapsedHours < 0 ? `${candidateTag} is dated in the future of this clock` :
+    tagSeconds < commitSeconds ? `${candidateTag} is dated before its own commit` :
+    null;
+  return {
+    passed: clockFault === null && workflowChange === null && elapsedHours >= SOAK_WINDOW_HOURS,
+    elapsedHours,
+    workflowChange,
+    clockFault,
+  };
+}
+
 /**
  * The refusal for a final release, or null. A prerelease is never refused here:
  * it is the candidate. Anything git cannot answer throws, and the caller turns
@@ -268,6 +306,8 @@ export function soakRefusal(
   finalRef: string,
   mainRef: string,
   kind: SoakKind = { kind: "normal", why: "" },
+  nowSeconds?: number,
+  onPass?: (line: string) => void,
 ): string | null {
   if (distTagFor(finalVersion) === "next") return null;
   const required = kind.kind === "fast" ? SOAK_MERGES_FAST : SOAK_MERGES_REQUIRED;
@@ -301,13 +341,23 @@ export function soakRefusal(
     return `${candidateTag} is not on ${mainRef}, so no merge can be counted against it as a soak.`;
   }
   const merges = soakMerges(git, candidateTag, mainRef);
-  if (merges < required) {
-    return (
-      `${candidateTag} has soaked ${merges} of ${required} pull requests merged into ${mainRef} ` +
-      `while ${mainRef}'s workflows were its own (ADR-036 decision 4). Merge more, then promote.`
-    );
+  if (merges >= required) return null;
+  const short =
+    `${candidateTag} has soaked ${merges} of ${required} pull requests merged into ${mainRef} ` +
+    `while ${mainRef}'s workflows were its own (ADR-036 decision 4). Merge more, then promote.`;
+  // The clock window is the normal kind's second way through (ADR-036 amendment 2027-01-02, #5468).
+  // The fast kind keeps its own evidence rule; no clock from the caller is no window.
+  if (kind.kind !== "normal" || nowSeconds === undefined) return short;
+  const window = soakWindow(git, candidateTag, mainRef, nowSeconds);
+  if (window.passed) {
+    onPass?.(`soak: passed by the window (${window.elapsedHours.toFixed(1)} h of ${SOAK_WINDOW_HOURS} h since ${candidateTag}, ${mainRef}'s workflows unchanged; ${merges} of ${required} merges)`);
+    return null;
   }
-  return null;
+  const why =
+    window.clockFault !== null ? window.clockFault :
+    window.workflowChange !== null ? `${mainRef} changed .github/workflows/ after the tag (${window.workflowChange}), which ends the window` :
+    `${window.elapsedHours.toFixed(1)} of ${SOAK_WINDOW_HOURS} h have passed`;
+  return `${short} Or wait for the ${SOAK_WINDOW_HOURS} h window: ${why}.`;
 }
 
 /** The kind of soak a final is held to (ADR-036 amendment, #5256): `normal` carries why it is not fast. */
