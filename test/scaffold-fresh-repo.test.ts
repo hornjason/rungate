@@ -1124,6 +1124,16 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     const broken = bare();
     writeFileSync(join(broken, "package.json"), "{ not json");
     expect(lines(broken)).toEqual([]);
+
+    // A manifest that pins rungate, has no scripts.test and cannot be written: one "could not be written" line, not one per phase.
+    const locked = bare();
+    const lockedPkg = join(locked, "package.json");
+    writeFileSync(lockedPkg, JSON.stringify({ name: "locked", type: "module", devDependencies: { rungate: "^0.8.55" } }, null, 2) + "\n");
+    commit(locked);
+    chmodSync(lockedPkg, 0o444);
+    try {
+      expect(lines(locked).filter(l => l.includes("could not be written"))).toHaveLength(1);
+    } finally { chmodSync(lockedPkg, 0o644); }
   }, 180_000);
 
   // The scaffold (addPaiHarnessDevDep) tops an existing manifest up with the rungate devDependency and a test script (as it does for a code tree); it never replaces the project's own fields, and it never reports one as CREATED.

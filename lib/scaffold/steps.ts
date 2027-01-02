@@ -6738,7 +6738,7 @@ export function ensurePackageTestScript(projectPath: string, actions: string[], 
   try {
     writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
   } catch (e) {
-    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be written (${(e as Error).message}); add "scripts": { "test": "bun test" }`);
+    pushOnce(actions, `UNMEASURED: package.json scripts.test (OWED) — package.json could not be written (${(e as Error).message}); add "scripts": { "test": "bun test" }`);
     return;
   }
   actions.push("UPDATED: package.json (scripts.test)");
