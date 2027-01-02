@@ -47,6 +47,68 @@ describe("extract-constraints: signal phrase extraction", () => {
   });
 });
 
+describe("extract-constraints: a doc rule is cited at the line it starts on (#5497)", () => {
+  let tmpDir: string;
+
+  afterEach(() => {
+    if (tmpDir && existsSync(tmpDir)) rmSync(tmpDir, { recursive: true });
+  });
+
+  async function mine(rel: string, body: string) {
+    tmpDir = createTempDir();
+    mkdirSync(join(tmpDir, "docs"), { recursive: true });
+    writeFileSync(join(tmpDir, rel), body);
+    return (await extractConstraints(tmpDir)).candidates;
+  }
+
+  test("a rule opening a paragraph after a blank line is cited at its own line", async () => {
+    const all = await mine(
+      "CONTRIBUTING.md",
+      "# Contributing\n\nOpen a pull request against `main`. Every change needs a test.\n\nNever commit generated files under `dist/`.\n",
+    );
+    const rule = "Never commit generated files under `dist/`";
+    const hits = all.filter((c) => c.rule.startsWith("Never commit generated files"));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].rule).toBe(rule);
+    expect(hits[0].hash).toBe(contentHash(rule));
+    expect(hits[0].source).toBe("CONTRIBUTING.md:5");
+    expect(hits[0].context).toContain("Never commit generated files");
+  });
+
+  test("a rule on the line right after a full stop is cited at its own line", async () => {
+    const all = await mine(
+      "docs/deploy.md",
+      "# Deploy\n\nDeploys run from the release job.\nNever deploy from a laptop.\n",
+    );
+    const hits = all.filter((c) => c.rule.startsWith("Never deploy from a laptop"));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].hash).toBe(contentHash(hits[0].rule));
+    expect(hits[0].source).toBe("docs/deploy.md:4");
+    expect(hits[0].context).toContain("Never deploy from a laptop");
+  });
+
+  test("a rule after a semicolon on the same line keeps its line", async () => {
+    const all = await mine(
+      "docs/deploy.md",
+      "# Deploy\n\nDeploys run from the release job.\nNever deploy from a laptop.\n\nRoutes are static; always register them at startup.\n",
+    );
+    const hits = all.filter((c) => /always register them at startup/.test(c.rule));
+    expect(hits).toHaveLength(1);
+    expect(hits[0].source).toBe("docs/deploy.md:6");
+  });
+
+  test("a bullet rule keeps its line, and the candidate count is what the patterns mine", async () => {
+    const all = await mine(
+      "docs/deploy.md",
+      "# Deploy\n\nDeploys run from the release job.\n- Never deploy from a laptop.\n\nNever skip the smoke test.\n",
+    );
+    const bullet = all.filter((c) => /deploy from a laptop/.test(c.rule));
+    expect(bullet).toHaveLength(1);
+    expect(bullet[0].source).toBe("docs/deploy.md:4");
+    expect(all.filter((c) => c.source.startsWith("docs/deploy.md"))).toHaveLength(2);
+  });
+});
+
 describe("extract-constraints: deduplication", () => {
   let tmpDir: string;
 

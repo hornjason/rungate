@@ -177,7 +177,11 @@ function extractSignalPhrases(rawContent: string, filePath: string, projectPath:
       if (seen.has(hash)) continue;
       seen.add(hash);
 
-      const matchOffset = m.index ?? 0;
+      // A match may open on the `.` or `;` that ends the sentence before the
+      // rule, and `\s*` runs across line breaks: cite the rule's first
+      // character, not the break it was found after (#5497).
+      const lead = m[0].match(/^[.;\s]*/)?.[0].length ?? 0;
+      const matchOffset = (m.index ?? 0) + lead;
       const lineIdx = content.slice(0, matchOffset).split("\n").length - 1;
       const lineNum = lineIdx + 1;
 
