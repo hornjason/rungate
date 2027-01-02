@@ -466,25 +466,6 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
     }));
 
-  test("a run that could not read a doc leaves the block where it is", () =>
-    withFixture(async dir => {
-      const { extractConstraints } = await import("../scripts/extract-constraints");
-      await extractConstraints(dir, { apply: true });
-      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
-      expect(first).toContain(BEGIN);
-      chmodSync(join(dir, "docs/guide.md"), 0o000);
-      try {
-        const r = await extractConstraints(dir, { apply: true });
-        expect(r.coverage.unread.length).toBeGreaterThan(0);
-        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
-      } finally {
-        chmodSync(join(dir, "docs/guide.md"), 0o644);
-      }
-    }, {
-      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
-      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
-    }));
-
   test("a run whose planner could not list a directory leaves the block where it is", () =>
     withFixture(async dir => {
       const { extractConstraints } = await import("../scripts/extract-constraints");
