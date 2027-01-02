@@ -111,6 +111,10 @@ describe("#141: the generator resolves to the repo it lives in", () => {
     // guesses. Hand it nothing and it throws; a plain `resolve()` in its place
     // would hand back the cwd and the write would land somewhere nobody named.
     expect(() => syncRoot(["bun", "sync-spec-tests.ts", "   "])).toThrow(/empty root/);
+    // An empty positional is a typed root too: refused, never the checkout, and
+    // it beats the dispatcher's appended cwd flag.
+    expect(() => syncRoot(["bun", "sync-spec-tests.ts", ""])).toThrow(/empty root/);
+    expect(() => syncRoot(["bun", "sync-spec-tests.ts", "", "--project-root", "/cwd"])).toThrow(/empty root/);
   });
 
   test("the directories it resolves to are real", () => {

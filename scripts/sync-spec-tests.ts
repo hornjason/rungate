@@ -101,7 +101,9 @@ export function syncRoot(argv: string[] = process.argv): string {
   const arg = positional ?? flagged;
   // `join(dir, "..")` because this file sits in `scripts/`; `harnessRootFor`
   // resolves and validates the path it is handed, it does not search upward.
-  return arg ? harnessRootFor(arg) : harnessRootFor(join(import.meta.dir, ".."));
+  // `!== undefined`, not truthiness: a typed `""` must reach `harnessRootFor`,
+  // which refuses it, rather than fall through to the checkout.
+  return arg !== undefined ? harnessRootFor(arg) :harnessRootFor(join(import.meta.dir, ".."));
 }
 
 function parseTestable(content: string): boolean | null {
