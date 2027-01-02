@@ -29,7 +29,7 @@ none, say so and stop.
 
 ## Steps
 
-0. Check the checkout is current before measuring anything (#2016), in this
+0. Check the checkout is current before measuring anything, in this
    order, against the primary checkout step 2 runs from, passed by path and
    never reached with `cd`:
    - Resolve `<checkout>` first, from wherever the session is: run

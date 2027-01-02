@@ -68,7 +68,7 @@ the whole plan if any row breaks a rule, so check each one:
 - **Files**: the paths the issue will change, comma-separated. At least one,
   and at most 9 files: an issue that names more is two issues.
 - **Milestone**: `—`. When the merge lands, `adr-accepted.yml` runs
-  `plan-issues --place` (#2895): an issue whose criterion is in an opted-in
+  `plan-issues --place`: an issue whose criterion is in an opted-in
   spec is moved to that criterion's phase, whatever title you wrote, and any
   other stays where it was filed. A title is therefore only the starting
   point for a criterion no opted-in spec holds.
