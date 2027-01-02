@@ -547,6 +547,11 @@ function hasTableNamed(text: string, name: string): boolean {
  * #2565 is the case it exists for: the discovery brief sent its agent to "the
  * AGENTS.md Specs table", the rendered AGENTS.md has no such table, and the
  * brief omits CLAUDE.md, so the agent had no second way to find the spec.
+ *
+ * One exception (#5477): a file that is not there, named on a line carrying
+ * `ABSENCE_QUALIFIER`, is a sentence about its absence and not a finding. The
+ * wording is read per line, so it excuses a missing file only, never a missing
+ * table in a file that is there.
  */
 export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): SurfaceLint {
   return {
