@@ -41,6 +41,8 @@
  *    is a collapse rather than a new judgement — and `bun run test` would
  *    fire `pretest`/`posttest`, which on this repo means CI running
  *    `sync-sc-status.ts --dry-run`, minutes of work that writes nothing (#4619).
+ *    One exception: npm's own placeholder (what `npm init -y` writes, a
+ *    failing `echo`) declares nothing and falls through to rung 3 (#5475).
  * 3. **`bun test`.** Unchanged for every consumer that declares neither.
  *
  * ## What this does NOT cover
@@ -65,6 +67,13 @@ export interface TestCommandDecision {
 }
 
 export const DEFAULT_TEST_COMMAND = "bun test";
+
+/**
+ * The `scripts.test` that `npm init -y` writes (npm 11.16.0): a script whose only job is to fail,
+ * so it is no declaration of a test command (#5475). One exact string, compared trimmed; any
+ * other script, a look-alike that exits 0 included, is taken verbatim.
+ */
+const NPM_PLACEHOLDER_TEST_SCRIPT = 'echo "Error: no test specified" && exit 1';
 
 export function testCommandDecision(root: string): TestCommandDecision {
   // Through the loader, never a constructed path to `.claude/rungate*`
@@ -138,6 +147,13 @@ function manifestTestCommand(manifest: string | null): TestCommandDecision {
     try {
       const pkg = JSON.parse(manifest);
       const script = pkg?.scripts?.test;
+      if (typeof script === "string" && script.trim() === NPM_PLACEHOLDER_TEST_SCRIPT) {
+        return {
+          command: DEFAULT_TEST_COMMAND,
+          source: "default",
+          reason: "the project's `test` script is npm's placeholder (what `npm init` writes), which declares no test command",
+        };
+      }
       if (typeof script === "string" && script.trim() !== "") {
         return {
           command: script,
