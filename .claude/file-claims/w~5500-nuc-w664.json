@@ -1,0 +1,15 @@
+{
+  "claims": [
+    {
+      "owner": "w/5500-nuc-w664",
+      "paths": [
+        "config/matcher-registry.json",
+        "specs/SPEC-TEMPLATE.md",
+        "scripts/generate-code-map.ts",
+        "test/gen-code-map.test.ts",
+        "test/baseline-rule-identifiers.test.ts"
+      ],
+      "issue": 5500
+    }
+  ]
+}

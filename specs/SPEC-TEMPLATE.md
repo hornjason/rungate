@@ -28,7 +28,7 @@ testable: false
 
 ## Success Criteria
 
-Each SC must be parseable by the conformity test generator (`lib/conformity.ts` → `matchPattern()`). SCs that don't match a pattern generate a warning but don't fail tests.
+Each SC must be parseable by the conformity test generator (run `bunx rungate create-sc --list` to see every registered pattern). SCs that don't match a pattern generate a warning but don't fail tests.
 
 ### Recognized Patterns
 
@@ -84,6 +84,13 @@ Use these exact patterns for auto-testable SCs:
 
 **Notes:** Checks that a conformity or canary test file exists in the test/ directory.
 
+#### content-contains-compound
+**Syntax:** `{file} contains [{items}] and [{file2}] [not] contains [{items2}]`
+
+**Example:** `- [ ] SC-N: AGENTS.md contains [Commands] and not contains [deprecated-section]`
+
+**Notes:** MUST precede content-contains. A compound statement is asserted clause by clause; without this entry content-contains binds first, asserts only the leading bracket list, and discards every later clause with no signal. A second clause may name its own file and may be positive. Absence clauses on .ts/.js targets are evaluated with comments stripped, because an absence claim is about code.
+
 #### content-contains
 **Syntax:** `{file} contains [{item1}, {item2}, ...]`
 
@@ -92,11 +99,11 @@ Use these exact patterns for auto-testable SCs:
 **Notes:** Checks that a file contains all listed items. Items are comma-separated inside brackets.
 
 #### content-not-contains
-**Syntax:** `{file} must NOT contain [{item1}, {item2}, ...]`
+**Syntax:** `{file} [must NOT contain|not contains|does not contain|has no] [{item1}, {item2}, ...]`
 
 **Example:** `- [ ] SC-N: AGENTS.md must NOT contain [deprecated-section]`
 
-**Notes:** Checks that a file does NOT contain any of the listed items. Supports both 'must NOT contain' and 'has no' syntax.
+**Notes:** Checks that a file does NOT contain any of the listed items. Accepts 'not contains' and 'does not contain' as well as 'must NOT contain' and 'has no', so the single-clause form of the grammar matches the second clause content-contains-compound writes.
 
 #### count-threshold
 **Syntax:** `{file} is under [{N}] lines|words`
@@ -108,7 +115,7 @@ Use these exact patterns for auto-testable SCs:
 #### json-field-equals
 **Syntax:** `{file} {field} field equals [{value}]`
 
-**Example:** `- [ ] SC-N: package.json name field equals [rungate]`
+**Example:** `- [ ] SC-N: package.json type field equals [module]`
 
 **Notes:** Checks that a JSON file's field has the expected value. Supports nested fields with dot notation (e.g., config.name).
 
@@ -129,7 +136,7 @@ Use these exact patterns for auto-testable SCs:
 #### source-contains
 **Syntax:** `harness {file} contains [{keywords}]`
 
-**Example:** `- [ ] SC-N: harness lib/conformity.ts contains [matchPattern, runScaffoldConformity]`
+**Example:** `- [ ] SC-N: harness test/scaffold-conformity.test.ts contains [runScaffoldConformity]`
 
 **Notes:** Checks that a harness source file (lib/, scripts/, hooks/, gates/) contains listed keywords. Requires 'harness' prefix or source path prefix.
 
@@ -150,9 +157,9 @@ Use these exact patterns for auto-testable SCs:
 #### frontmatter-field
 **Syntax:** `{file} frontmatter has {field} [= {value}]`
 
-**Example:** `- [ ] SC-N: specs/CONFIG-DRIVEN-TESTING-SPEC.md frontmatter has testable = true`
+**Example:** `- [ ] SC-N: AGENTS.md frontmatter has status = active`
 
-**Notes:** Checks YAML frontmatter in a file. Verifies field exists, optionally checks its value. Used for spec and agent file metadata.
+**Notes:** Checks YAML frontmatter in a file. Verifies field exists, optionally checks its value. Used for spec and agent file metadata. The value stops at an em-dash separator so an SC can carry its rationale without that prose becoming part of the compared value. A field whose value is a nested YAML block counts as present.
 
 #### file-line-range
 **Syntax:** `{file} is between [{min}] and [{max}] lines`
@@ -183,7 +190,7 @@ Use these exact patterns for auto-testable SCs:
 - Use absolute paths (`~/`, `/Users/`) — use relative paths
 - Write SCs that require human judgment
 
-**Pattern not available?** Complex criteria need custom test code in phase test files (see `test/phase-*.test.ts`).
+**Pattern not available?** Complex criteria need custom test code in your own project's test files.
 
 ---
 
