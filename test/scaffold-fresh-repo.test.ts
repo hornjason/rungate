@@ -1098,6 +1098,34 @@ describe("a fresh repository with no package manifest (#5271, SC-73)", () => {
     expect(git(root, "status", "--porcelain").stdout.split("\n").filter(l => !l.includes("node_modules")).join("\n").trim()).toBe("");
   }, 120_000);
 
+  // #5470 (SC-73), Ops CHANGES on eb48df1b: one fact, one line per run. Phase 0 and Phase 3 both reach `scripts.test`; a broken manifest must not be reported by both, and a symlink or malformed file gets no `scripts.test` line it did not get before the move.
+  test("a broken manifest gets its scripts.test line once, or none where it had none (#5470, SC-73)", () => {
+    const lines = (root: string) => {
+      const r = spawnSync("bun", [scaffoldScript, root, "--type", "code", "--fix"], { cwd: ROOT, encoding: "utf-8", timeout: 45_000, env });
+      return `${r.stdout}\n${r.stderr}`.split("\n").filter(l => l.includes("scripts.test"));
+    };
+    const odd = bare();
+    writeFileSync(join(odd, "package.json"), JSON.stringify({ name: "odd", type: "module", scripts: "x" }, null, 2) + "\n");
+    commit(odd);
+    expect(lines(odd)).toHaveLength(1);
+
+    const pinned = bare();
+    writeFileSync(join(pinned, "package.json"), JSON.stringify({ name: "pinned", type: "module", scripts: "x", devDependencies: { rungate: "^0.8.55" } }, null, 2) + "\n");
+    commit(pinned);
+    expect(lines(pinned)).toHaveLength(1);
+
+    const linked = bare();
+    const target = join(dirname(linked), "linked-target.json");
+    writeFileSync(target, '{"name":"t"}');
+    symlinkSync(target, join(linked, "package.json"));
+    expect(lines(linked)).toEqual([]);
+    expect(readFileSync(target, "utf-8")).toBe('{"name":"t"}');
+
+    const broken = bare();
+    writeFileSync(join(broken, "package.json"), "{ not json");
+    expect(lines(broken)).toEqual([]);
+  }, 180_000);
+
   // The scaffold (addPaiHarnessDevDep) tops an existing manifest up with the rungate devDependency and a test script (as it does for a code tree); it never replaces the project's own fields, and it never reports one as CREATED.
   test("a docs tree whose package.json is the project's own keeps its fields and is not reported as created (#5414, SC-97)", () => {
     const root = bare();

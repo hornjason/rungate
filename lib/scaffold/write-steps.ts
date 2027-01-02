@@ -209,7 +209,7 @@ export function runScaffoldWriteSteps(
   ensureModuleType(projectPath, actions, { guardJs: true });
 
   // Same reason, #5470 (SC-73): AGENTS.md names Bun from `scripts.test`, and a manifest `bun init` wrote has no `scripts`, so `addPaiHarnessDevDep` (Phase 3) added the field after AGENTS.md and run 2 rewrote the Tech line. One rule (#3816): a set `scripts.test` is never touched.
-  ensurePackageTestScript(projectPath, actions);
+  ensurePackageTestScript(projectPath, actions, { early: true });
 
   // Phase 0.5: Generate AGENTS.md
   const generatedAgentsMd = generateAgentsMdContent(projectPath, projectType, actions, profile, today);
