@@ -299,3 +299,53 @@ describe("#5476: --apply and the printout read ownership as the scaffold does", 
       expect(out.candidates.length).toBe(2);
     }, mixed));
 });
+
+describe("#5483: a second --apply does not read the block an earlier one wrote as the project's", () => {
+  const GENERATED = "Never fake results or hide failures";
+  const BEGIN = "<!-- BEGIN AUTO-EXTRACTED -->";
+  const END = "<!-- END AUTO-EXTRACTED -->";
+  const rules = `## Rules\n\n- ${GENERATED} — if it fails, report it honestly\n`;
+
+  test("a block holding only a generated line leaves, and the heading stays", () => {
+    // Mutants that turn this red: extractSignalPhrases reads the block's lines again; the
+    // empty-project branch skips the write again.
+    const agents =
+      `# P\n\n## Hard Constraints\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`;
+    return withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(`# P\n\n## Hard Constraints\n\n${rules}`);
+    }, { "AGENTS.md": agents });
+  });
+
+  test("a project rule mined from a doc is written once on a second --apply, with its doc citation", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(first).toContain(`- **${RULE}** (docs/guide.md:3)`);
+      await extractConstraints(dir, { apply: true });
+      const second = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(second.split(RULE).length - 1).toBe(1);
+      expect(second).toContain("(docs/guide.md:3)");
+      expect(second).not.toContain("(AGENTS.md:");
+      expect(second).toBe(first);
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": `# Guide\n\n- ${RULE}.\n`,
+    }));
+
+  test("a project rule written in Hard Constraints outside the block stays where it is", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const after = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(after).toContain("- Keep main.go free of network calls.\n");
+      expect(after.split("Keep main.go free").length - 1).toBe(1);
+      expect(after).not.toContain(BEGIN);
+    }, {
+      "AGENTS.md":
+        `# P\n\n## Hard Constraints\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n` +
+        `- Keep main.go free of network calls.\n\n${rules}`,
+    }));
+});
