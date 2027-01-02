@@ -150,6 +150,7 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
       "See `specs/*.md`.", // a pattern
       "```\nsee `specs/RETIRED-SPEC.md`\n```", // fenced
       "See `node_modules/rungate/AGENTS.md`.", // the package, not the project
+      "See `specs/RETIRED-SPEC.md` (absent: the project has none).", // the line says it may be missing (#5477)
     ]) {
       expect(of(promptAudit(planted(["CLAUDE.md", quiet])), "dangling-path"), quiet).toEqual([]);
     }

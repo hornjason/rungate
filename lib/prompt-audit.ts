@@ -81,6 +81,7 @@ import {
   PACKAGE_ROOT,
   SURFACE_LINTS,
   USER_SURFACE,
+  ABSENCE_MARKER,
   userLoadsEverySession,
   type PresenceCheck,
   lintRenderedTree,
@@ -397,7 +398,10 @@ function danglingPathFindings(
     const { roles } = readFences(lines);
     lines.forEach((ln, i) => {
       if (roles[i] !== "prose") return;
-      for (const [, token] of ln.matchAll(BACKTICKED)) {
+      for (const tm of ln.matchAll(BACKTICKED)) {
+        const token = tm[1];
+        // A path the line itself says may be missing is not a dangling one (#5477): the same marker `dangling-read-target` reads.
+        if (ABSENCE_MARKER.test(ln.slice((tm.index ?? 0) + tm[0].length))) continue;
         const at = places(file, token);
         if (at === null) continue;
         // A finding needs one place whose directory is there, and every place

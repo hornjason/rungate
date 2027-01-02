@@ -8,7 +8,8 @@
         "test/prompt-audit-command.test.ts",
         "test/brief-table-references.test.ts",
         "templates/agent-briefs/discovery.md",
-        ".claude/agents/discovery.md"
+        ".claude/agents/discovery.md",
+        "lib/prompt-audit.ts"
       ],
       "issue": 5477
     }
