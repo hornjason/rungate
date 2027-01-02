@@ -1,0 +1,14 @@
+{
+  "claims": [
+    {
+      "owner": "w/5502-nuc-w665",
+      "paths": [
+        "lib/scaffold/steps.ts",
+        "test/scaffold-ci-preservation.test.ts",
+        "test/scaffold-ci-preservation-mutation.test.ts",
+        "test/scaffold-idempotent.test.ts"
+      ],
+      "issue": 5502
+    }
+  ]
+}
