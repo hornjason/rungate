@@ -23,6 +23,7 @@ import { dirname, isAbsolute, join, relative, resolve, sep } from "path";
 import { ConfigUnreadable, resolveConfig } from "./config-loader";
 import { codeOf, Presence, type Expect } from "./path-probe";
 import { readFences } from "./markdown-fence";
+import { scanSpecs } from "./scanner";
 import { isPathScoped } from "../scripts/check-instruction-surface";
 
 export type { Expect } from "./path-probe";
@@ -460,6 +461,22 @@ const FILE_TABLE = /`?([\w./@-]+\.md)`?\s+([A-Z][\w-]*)\s+table\b/g;
  */
 export const ABSENCE_QUALIFIER = /\babsent\b|\bif it exists\b|\bwhen present\b/i;
 
+/**
+ * Whether the wording that follows a target, up to the next path-like span on the
+ * line, carries the absence qualifier. Read per target, so a qualifier that
+ * describes one file never excuses another named earlier on the line (#5479 review).
+ */
+function qualifiedAfter(ln: string, end: number): boolean {
+  let rest = ln.slice(end);
+  for (const m of rest.matchAll(/`([^`\s]+)`/g)) {
+    if (PATHISH.test(m[1])) {
+      rest = rest.slice(0, m.index);
+      break;
+    }
+  }
+  return ABSENCE_QUALIFIER.test(rest);
+}
+
 /** Every read instruction in the surface, with the target it names. */
 export function readTargets(surface: RenderedSurface): ReadTarget[] {
   const out: ReadTarget[] = [];
@@ -475,7 +492,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         re.lastIndex = 0;
         for (const m of ln.matchAll(re)) {
           const [table, target] = re === TABLE_IN ? [m[1], m[2]] : [m[2], m[1]];
-          out.push({ file, line: i + 1, target, table, qualified: ABSENCE_QUALIFIER.test(ln) });
+          out.push({ file, line: i + 1, target, table, qualified: qualifiedAfter(ln, (m.index ?? 0) + m[0].length) });
           seen.add(target);
         }
       }
@@ -487,7 +504,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         if (seen.has(target) || !PATHISH.test(target)) continue;
         if (!READ_VERB.test(ln.slice(0, m.index))) continue;
         seen.add(target);
-        out.push({ file, line: i + 1, target, table: null, qualified: ABSENCE_QUALIFIER.test(ln) });
+        out.push({ file, line: i + 1, target, table: null, qualified: qualifiedAfter(ln, (m.index ?? 0) + m[0].length) });
       }
     });
   }
@@ -550,8 +567,9 @@ function hasTableNamed(text: string, name: string): boolean {
  *
  * One exception (#5477): a file that is not there, named on a line carrying
  * `ABSENCE_QUALIFIER`, is a sentence about its absence and not a finding. The
- * wording is read per line, so it excuses a missing file only, never a missing
- * table in a file that is there.
+ * wording is read per target (the text after it, up to the next path on the line),
+ * and it excuses a missing file only, never a missing table in a file that is
+ * there; nor the specs rule in a tree `scanSpecs` finds specs in.
  */
 export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): SurfaceLint {
   return {
@@ -563,7 +581,11 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
         if (at === "unread") continue;
         if (at === null) {
           // A missing file named on a line that says what its absence means is a sentence, not a broken read.
-          if (t.qualified) continue;
+          // The specs rule is written only once `specs/` holds a spec, so where a
+          // project has specs its absence is a real defect, qualified or not.
+          // `scanSpecs` is the generator's own decider for writing that rule.
+          const hasSpecs = t.qualified && t.target.endsWith("rules/specs-routing.md") && scanSpecs(surface.root).length > 0;
+          if (t.qualified && !hasSpecs) continue;
           findings.push({ file: t.file, message: `line ${t.line} tells the agent to read ${t.target}, which is not in the rendered tree` });
           continue;
         }

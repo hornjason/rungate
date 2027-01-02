@@ -285,6 +285,21 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
     expect(findings[0].message).toContain("Specs table in AGENTS.md");
   });
 
+  test("#5477 review: the wording is read per target, so one file's qualifier never excuses another named earlier on the line", () => {
+    const line = "Read `docs/missing-one.md` and `docs/missing-two.md` (absent: the project has none).";
+    const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
+    expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5477 review: where the project has specs, a missing specs rule is a finding even on a qualified line", () => {
+    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
+    expect(existsSync(join(root, "specs"))).toBe(true);
+    rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+    const findings = lintRenderedTree(root, [danglingReadTargets()]);
+    expect(findings.length).toBeGreaterThan(0);
+    expect(findings.every(f => f.message.includes("specs-routing.md"))).toBe(true);
+  });
+
   test("a mention that is not an instruction to read, or sits in a fenced example, is not a finding", () => {
     const text = "Name a path with its directory (`lib/scaffold/emit.ts`), not its bare name.\n\n```\nRead `docs/example-only.md`\n```";
     const root = plantedCopy(rendered[0].root, ".claude/rules/agent-principles.md", text);
