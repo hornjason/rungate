@@ -614,7 +614,7 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
             try {
               hasSpecs = scanSpecs(surface.root).length > 0;
               // A `specs/` that is a dangling link reads as none to `scanSpecs`, yet is there: not shown absent.
-              if (!hasSpecs) hasSpecs = surface.presence(join(surface.root, "specs"), "either").on({ present: () => false, unread: () => true, absent: () => false });
+              if (!hasSpecs) hasSpecs = resolveTarget(surface, "specs", packageRoot) === "unread";
             } catch (e) {
               // An unreadable `specs/` or spec: name it, and do not excuse the rule, since it cannot be shown that there are none (#2849).
               findings.push({ file: t.file, message: `line ${t.line}: specs/ could not be read (${codeOf(e)}), so the absent ${t.target} is not excused` });
