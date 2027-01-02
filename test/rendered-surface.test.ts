@@ -257,6 +257,34 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
     }
   });
 
+  // #5477: a consumer with no spec has no specs-routing.md until `create-spec`
+  // writes it, and the discovery brief says so on the line that names it. That
+  // is a sentence about the file's absence, not a broken read.
+  test("a fresh consumer with no spec renders clean: the brief's qualified read of the absent specs rule is not a finding", () => {
+    const noSpecs = render({ name: "golden-project, no specs", layout: "directory", seed: dest => rmSync(join(dest, "specs"), { recursive: true, force: true }) }, 2);
+    expect(noSpecs.exit, noSpecs.stderr).toBe(0);
+    expect(existsSync(join(noSpecs.root, ".claude", "rules", "specs-routing.md"))).toBe(false);
+    const brief = readFileSync(join(noSpecs.root, ".claude", "agents", "discovery.md"), "utf-8");
+    expect(brief, "the render under test must still name the absent rule").toContain(".claude/rules/specs-routing.md");
+    expect(lintRenderedTree(noSpecs.root, [danglingReadTargets()])).toEqual([]);
+    expect(lintRenderedTree(noSpecs.root, SURFACE_LINTS)).toEqual([]);
+  }, 180_000);
+
+  test("#5477: the absence wording excuses only a missing target; a plain line, or a present file's missing table, is still a finding", () => {
+    const missing = "Read `docs/missing-guide.md` first.";
+    const plain = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", missing), [danglingReadTargets()]);
+    expect(plain.map(f => f.message)).toEqual([expect.stringContaining("not in the rendered tree")]);
+    for (const q of ["(absent: the project has none)", "if it exists", "when present"]) {
+      const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `${missing} ${q}`);
+      expect(lintRenderedTree(root, [danglingReadTargets()]), q).toEqual([]);
+    }
+    // The qualifier covers a file that is not there, never a table a present file lacks.
+    const table = plantedCopy(rendered[0].root, ".claude/agents/discovery.md", "Look up the governing spec in the AGENTS.md Specs table (absent: no specs).");
+    const findings = lintRenderedTree(table, [danglingReadTargets()]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("Specs table in AGENTS.md");
+  });
+
   test("a mention that is not an instruction to read, or sits in a fenced example, is not a finding", () => {
     const text = "Name a path with its directory (`lib/scaffold/emit.ts`), not its bare name.\n\n```\nRead `docs/example-only.md`\n```";
     const root = plantedCopy(rendered[0].root, ".claude/rules/agent-principles.md", text);
