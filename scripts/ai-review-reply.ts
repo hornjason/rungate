@@ -126,7 +126,7 @@ export const SPLIT_HINT =
 
 /** #5488: the line `--list` prints under a thread that lists choice lines. */
 export const PLAIN_WORD_HINT =
-  "  a plain --word Fixed|Wrong|Unimportant|Noted answers every finding here; --key is for --split or a per-finding answer";
+  "  a plain --word Fixed|Wrong|Unimportant|Noted answers the findings listed above; --key is for --split, a finding re-raised under another key, or a per-finding answer";
 
 /** The one exit code for every refusal. */
 export const REPLY_REFUSED = 1;
