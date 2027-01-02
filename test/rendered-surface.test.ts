@@ -292,6 +292,18 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
     expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
   });
 
+  test("#5477 review: a path named twice is read each time, so an unmarked second read of a marked path is a finding", () => {
+    const line = "Read `docs/missing-one.md` (absent: none), then read `docs/missing-one.md`.";
+    const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
+    expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5477 review: the `f.md Specs table` form has its words after the path, so a marker after them excuses nothing", () => {
+    const line = "Look in `docs/missing-one.md` Specs table (absent: none).";
+    const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
+    expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
   test("#5477: the marker covers a file that is not there, never a table a present file lacks", () => {
     const table = plantedCopy(rendered[0].root, ".claude/agents/discovery.md", "Look up the governing spec in the Specs table in `AGENTS.md` (absent: no specs).");
     const findings = lintRenderedTree(table, [danglingReadTargets()]);

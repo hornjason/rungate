@@ -476,13 +476,15 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
     const { roles } = readFences(lines);
     lines.forEach((ln, i) => {
       if (roles[i] !== "prose") return;
-      const seen = new Set<string>();
+      const covered: Array<[number, number]> = [];
       for (const re of [TABLE_IN, FILE_TABLE]) {
         re.lastIndex = 0;
         for (const m of ln.matchAll(re)) {
           const [table, target] = re === TABLE_IN ? [m[1], m[2]] : [m[2], m[1]];
-          out.push({ file, line: i + 1, target, table, qualified: qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
-          seen.add(target);
+          // Only `TABLE_IN` ends at its path; in `FILE_TABLE` the words "Specs table" come after it, so no marker is directly after the path.
+          const at = (m.index ?? 0) + m[0].indexOf(target);
+          covered.push([at, at + target.length]);
+          out.push({ file, line: i + 1, target, table, qualified: re === TABLE_IN && qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
         }
       }
       // Backticked, or bare: "Check .claude/rungate/config.json `pages` field"
@@ -490,9 +492,10 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
       // token must hold a slash, so a word ending in ".md" in prose is not one.
       for (const m of ln.matchAll(/`([^`\s]+)`|(?<![`\w/.])(\.?[\w@-]+(?:\/[\w.@-]+)+\.(?:md|json|ya?ml|ts|js|txt))(?![`\w/])/g)) {
         const target = m[1] ?? m[2];
-        if (seen.has(target) || !PATHISH.test(target)) continue;
+        const from = m.index ?? 0;
+        // A path a table form already read is not read again; a second mention of the same path is its own read.
+        if (covered.some(([s, e]) => from < e && from + m[0].length > s) || !PATHISH.test(target)) continue;
         if (!READ_VERB.test(ln.slice(0, m.index))) continue;
-        seen.add(target);
         out.push({ file, line: i + 1, target, table: null, qualified: qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
       }
     });
