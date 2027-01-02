@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5503-nuc-w666",
+      "paths": [
+        "templates/agent-briefs/marcus.md",
+        "lib/generators/agent-briefs.ts",
+        ".claude/agents/marcus.md",
+        "test/gen-agent-briefs.test.ts",
+        "test/directive-extractor.test.ts",
+        "test/test-brief-roles.test.ts",
+        "test/fixtures/transcripts/agent-marcus-impl1.jsonl"
+      ],
+      "issue": 5503
+    }
+  ]
+}
