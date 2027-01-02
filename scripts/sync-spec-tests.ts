@@ -80,7 +80,14 @@ export function resolveSyncPaths(root: string): SyncPaths {
  * have nothing to do with where generated tests belong.
  */
 export function syncRoot(argv: string[] = process.argv): string {
-  const arg = argv[2];
+  // #5496: `rungate sync-spec-tests` hands the caller's folder as
+  // `--project-root <dir>` (or `=<dir>`); without it a consumer's run rooted
+  // itself in `node_modules/rungate`. The flag wins over a positional root.
+  const args = argv.slice(2);
+  const at = args.indexOf("--project-root");
+  const eq = args.find((a) => a.startsWith("--project-root="));
+  const flagged = at >= 0 ? args[at + 1] : eq?.slice("--project-root=".length);
+  const arg = flagged || args.find((a) => !a.startsWith("--"));
   // `join(dir, "..")` because this file sits in `scripts/`; `harnessRootFor`
   // resolves and validates the path it is handed, it does not search upward.
   return arg ? harnessRootFor(arg) : harnessRootFor(join(import.meta.dir, ".."));
@@ -282,6 +289,17 @@ export function main(root: string) {
     const claims = extractClaims(content);
     allClaims = allClaims.concat(claims);
     console.log(`  ${spec.name}: ${claims.length} claims`);
+  }
+
+  // #5496: `extractClaims` returns nothing on purpose (#343), so where there is
+  // no file yet the only thing to create is the no-claims header, whose
+  // comments point at files a consumer does not have. Rewrite an existing file
+  // (this repository's) as always; create none.
+  if (allClaims.length === 0 && !existsSync(OUTPUT_PATH)) {
+    console.log(
+      `\nNothing written: 0 claims from ${testableSpecs.length} testable spec(s), and ${OUTPUT_PATH} does not exist, so there is no case to put in it.`,
+    );
+    return;
   }
 
   writeFileSync(OUTPUT_PATH, generateTest(allClaims));

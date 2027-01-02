@@ -555,7 +555,8 @@ export const CLI_COMMANDS: Record<string, CliCommand> = {
   "sync-spec-tests": {
     script: "scripts/sync-spec-tests.ts",
     summary: "Regenerate the conformity suite from specs",
-    usage: "rungate sync-spec-tests",
+    usage: "rungate sync-spec-tests [--project-root <dir>]",
+    projectRootFlag: true,
   },
   "generate-code-map": {
     script: "scripts/generate-code-map.ts",
