@@ -429,8 +429,12 @@ export function planDocScan(projectPath: string): DocScanPlan {
     let present: boolean;
     try {
       present = statSync(abs).isDirectory();
-    } catch {
+    } catch (e) {
       present = false;
+      // Only "not there" is absence: a stat that failed any other way (EACCES on a parent) leaves
+      // the directory unread, which `readsAll` must see (#5483).
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") st.unreadDirs.push(abs);
     }
     if (present && declaredReal === null) {
       // A routed root that leaves the project is neither walked nor silently

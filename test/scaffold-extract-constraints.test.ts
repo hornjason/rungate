@@ -408,6 +408,30 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
     }));
 
+  test("a routed directory that cannot be stat'd is unread, not missing: readsAll is false and the block stays", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      mkdirSync(join(dir, "locked/inner"), { recursive: true });
+      mkdirSync(join(dir, ".claude/rules"), { recursive: true });
+      writeFileSync(join(dir, ".claude/rules/docs-routing.md"), "## Documentation Routing\n\n| I need... | Read |\n|---|---|\n| Inner | `locked/inner/` |\n");
+      chmodSync(join(dir, "locked"), 0o000);
+      try {
+        const plan = planDocScan(dir);
+        if (plan.roots.includes("locked/inner")) return; // running as root: the stat succeeded, nothing to prove
+        expect(plan.readsAll).toBe(false);
+        rmSync(join(dir, "docs/guide.md"));
+        await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, "locked"), 0o755);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
   test("a run that could not read a doc leaves the block where it is", () =>
     withFixture(async dir => {
       const { extractConstraints } = await import("../scripts/extract-constraints");
