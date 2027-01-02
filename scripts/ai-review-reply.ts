@@ -544,7 +544,7 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
       const t = e.thread;
       const where = t.path ? `${t.path}${t.line ? `:${t.line}` : ""}` : "(no path)";
       console.log(`${e.index} ${t.id ?? "(no id)"} ${where} ${e.state}`);
-      for (const line of choices(t.id ?? null)) console.log(line);
+      for (const line of choices(t.id ?? null, e.state === "owes")) console.log(line);
     }
     return uncovered === null ? 0 : refuse(uncovered);
   }
@@ -558,7 +558,7 @@ function listMode(args: Extract<Args, { mode: "list" }>): number {
     console.log(e.line);
     // #5007: an answered thread that is still open blocks the merge until resolved: print the command that does it.
     if (e.state === "resolve" && e.thread.id) console.log(resolveCommand(args, e.thread.id));
-    for (const line of choices(e.thread.id ?? null)) console.log(line);
+    for (const line of choices(e.thread.id ?? null, e.state === "owes")) console.log(line);
   }
   // #4792: the count says how many threads owe a reply, the number `ai-review-answered` gives, and how many
   // findings the listed threads' bodies hold (a repeat-finding key recorded in a reply is a choice row, not
@@ -602,12 +602,12 @@ function pipelineAccountOf(repo: string): { account: string | null; config: stri
 }
 
 /** #4625: the `--key` choice lines for a thread id; the replies are read on the first call and only then. */
-function choicesReader(args: { repo: string; pr: number }): (threadId: string | null) => string[] {
+function choicesReader(args: { repo: string; pr: number }): (threadId: string | null, owes: boolean) => string[] {
   let split: { threads: SplitReadThread[] } | { reason: string } | undefined;
   const read = pipelineAccountOf(args.repo);
-  return threadId => {
+  return (threadId, owes) => {
     split ??= readSplitThreads(args.repo, args.pr);
-    return "refusal" in read ? choiceLines(threadId, split, null, read.refusal) : choiceLines(threadId, split, read.account);
+    return "refusal" in read ? choiceLines(threadId, split, null, owes, read.refusal) : choiceLines(threadId, split, read.account, owes);
   };
 }
 
@@ -815,6 +815,8 @@ function choiceLines(
   threadId: string | null,
   split: { threads: SplitReadThread[] } | { reason: string },
   account: string | null,
+  /** #5488: the plain-word hint is true only on a thread that owes a reply; elsewhere a plain `--word` is refused. */
+  owes: boolean,
   /** Why there is no account, when the directory was not a checkout of the repository (#4768). */
   noAccount = "board.pipelineAccount is not configured, so the repeat-finding replies cannot be told apart",
 ): string[] {
@@ -838,7 +840,7 @@ function choiceLines(
             const words = found.targets[i]!.finding.summary.split(/\s+/).filter(Boolean).slice(0, 8).join(" ");
             return `  ${i + 1}: ${findingId(k)}${words === "" ? "" : ` ${words}`}`;
           }),
-          PLAIN_WORD_HINT,
+          ...(owes ? [PLAIN_WORD_HINT] : []),
         ];
   return unknownRepeats ? [...rows, `  choices UNMEASURED: ${noAccount}`] : rows;
 }

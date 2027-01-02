@@ -1696,14 +1696,32 @@ describe("ai-review-reply --split (#4305)", () => {
       expect(r.out.split("\n").filter(l => l === PLAIN_WORD_HINT).length).toBe(1);
     });
 
-    test("a shared thread whose repeat keys are UNMEASURED prints its choices, then the plain-word line, then UNMEASURED (#5488)", () => {
+    // Ops CHANGES d661851a: a plain --word is refused on a resolve-state or resolved thread, so the line is false there.
+    test("a resolve-state thread lists its choices and the resolve command, but no plain-word line (#5488)", () => {
+      const r = run(["--list"], { threads: [shared([{ body: "Intentional: x" }])] });
+      expect(r.out).toContain("--resolve T0");
+      expect(choiceLines(r.out).length).toBe(4);
+      expect(r.out).not.toContain(PLAIN_WORD_HINT);
+    });
+
+    test("under --all, a resolve-state and a resolved thread print no plain-word line; an owing one does (#5488)", () => {
+      const r = run(["--list", "--all"], {
+        threads: [{ ...shared([{ body: "Intentional: x" }]), resolved: true }, shared([{ body: "Intentional: x" }]), shared()],
+      });
+      expect(r.out).toMatch(/^1 T0 .* resolved$/m);
+      expect(r.out).toMatch(/^2 T1 .* resolve$/m);
+      expect(r.out.split("\n").filter(l => l === PLAIN_WORD_HINT).length).toBe(1);
+    });
+
+    test("a shared thread whose repeat keys are UNMEASURED prints its choices, then UNMEASURED, and no plain-word line on an answered thread (#5488)", () => {
       const empty = checkout("o/r", null);
-      const r = run(["--list"], { threads: [shared([{ body: "Raised again", login: "github-actions" }])], cwd: empty });
+      const r = run(["--list"], { threads: [shared([marker([reworded])])], cwd: empty });
       const lines = r.out.split("\n");
-      const at = lines.indexOf(PLAIN_WORD_HINT);
-      expect(at).toBeGreaterThan(0);
+      // With no account any reply makes the thread answered (state resolve), so the plain-word line is not printed.
+      expect(lines).not.toContain(PLAIN_WORD_HINT);
+      const at = lines.findIndex(l => /^ {2}choices UNMEASURED: /.test(l));
       expect(lines[at - 1]).toMatch(/^ {2}4: [0-9a-f]{12}/);
-      expect(lines[at + 1]).toMatch(/^ {2}choices UNMEASURED: /);
+      expect(lines[at]).toMatch(/^ {2}choices UNMEASURED: /);
     });
 
     test("a single-key thread whose choices are UNMEASURED gets no plain-word line (#5488)", () => {
