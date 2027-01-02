@@ -593,9 +593,9 @@ describe("#5502: a job the project wrote under a generated job's name is refused
     writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI.replace("  test:", "  app-test:"));
     createCiWorkflows(ROOT, []);
     const written = readCi();
-    const timeout = written.match(/^\s+timeout-minutes: \d+.*$/m);
-    expect(timeout, "fixture broken: the generated job has no timeout-minutes line").not.toBeNull();
-    const edited = written.replace(timeout![0], timeout![0].replace(/\d+/, "99"));
+    const timeout = written.split("\n").find(l => l.trim().startsWith("timeout-minutes: "));
+    expect(timeout, "fixture broken: the generated job has no timeout-minutes line").toBeDefined();
+    const edited = written.replace(timeout!, timeout!.replace("timeout-minutes: ", "timeout-minutes: 99"));
     expect(edited).not.toBe(written);
     writeFileSync(join(ROOT, CI_REL), edited);
     const actions: string[] = [];
