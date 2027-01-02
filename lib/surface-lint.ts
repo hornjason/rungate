@@ -435,6 +435,8 @@ export interface ReadTarget {
   target: string;
   /** Set when the instruction names a table in that file, e.g. "the Specs table". */
   table: string | null;
+  /** The line carries the absence wording, so it says what a missing target means (#5477). */
+  qualified: boolean;
 }
 
 /**
@@ -449,6 +451,14 @@ const PATHISH = /^(?![a-z]+:\/\/)[\w.@-]+(?:\/[\w.@-]+)*(?:\.(?:md|json|ya?ml|ts
 /** "the Specs table in `f`" / "the Specs table in f.md" / "f.md Specs table". */
 const TABLE_IN = /\b([A-Z][\w-]*)\s+table\s+in\s+`?([\w./@-]+\.md)`?/g;
 const FILE_TABLE = /`?([\w./@-]+\.md)`?\s+([A-Z][\w-]*)\s+table\b/g;
+
+/**
+ * Words that say, on the line that names a file, what its absence means: "absent",
+ * "if it exists", "when present". A line carrying one tells the agent the file may
+ * be missing; it does not claim the file is there. The brief test reads this same
+ * constant (#5477), so the lint and the test cannot drift apart again.
+ */
+export const ABSENCE_QUALIFIER = /\babsent\b|\bif it exists\b|\bwhen present\b/i;
 
 /** Every read instruction in the surface, with the target it names. */
 export function readTargets(surface: RenderedSurface): ReadTarget[] {
@@ -465,7 +475,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         re.lastIndex = 0;
         for (const m of ln.matchAll(re)) {
           const [table, target] = re === TABLE_IN ? [m[1], m[2]] : [m[2], m[1]];
-          out.push({ file, line: i + 1, target, table });
+          out.push({ file, line: i + 1, target, table, qualified: ABSENCE_QUALIFIER.test(ln) });
           seen.add(target);
         }
       }
@@ -477,7 +487,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         if (seen.has(target) || !PATHISH.test(target)) continue;
         if (!READ_VERB.test(ln.slice(0, m.index))) continue;
         seen.add(target);
-        out.push({ file, line: i + 1, target, table: null });
+        out.push({ file, line: i + 1, target, table: null, qualified: ABSENCE_QUALIFIER.test(ln) });
       }
     });
   }
@@ -547,6 +557,8 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
         const at = resolveTarget(surface, t.target, packageRoot);
         if (at === "unread") continue;
         if (at === null) {
+          // A missing file named on a line that says what its absence means is a sentence, not a broken read.
+          if (t.qualified) continue;
           findings.push({ file: t.file, message: `line ${t.line} tells the agent to read ${t.target}, which is not in the rendered tree` });
           continue;
         }
