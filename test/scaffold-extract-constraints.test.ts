@@ -9,7 +9,7 @@
  * and the scan's own result never fails scaffold.
  */
 import { describe, expect, test } from "bun:test";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join, resolve } from "path";
 import { spawnSync } from "child_process";
@@ -298,4 +298,223 @@ describe("#5476: --apply and the printout read ownership as the scaffold does", 
       expect(out.generated.length).toBe(2);
       expect(out.candidates.length).toBe(2);
     }, mixed));
+});
+
+describe("#5483: a second --apply does not read the block an earlier one wrote as the project's", () => {
+  const GENERATED = "Never fake results or hide failures";
+  const BEGIN = "<!-- BEGIN AUTO-EXTRACTED -->";
+  const END = "<!-- END AUTO-EXTRACTED -->";
+  const rules = `## Rules\n\n- ${GENERATED} — if it fails, report it honestly\n`;
+
+  test("a block holding only a generated line leaves, and the heading stays", () => {
+    // Mutants that turn this red: extractSignalPhrases reads the block's lines again; the
+    // empty-project branch skips the write again.
+    const agents =
+      `# P\n\n## Hard Constraints\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`;
+    return withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(`# P\n\n## Hard Constraints\n\n${rules}`);
+    }, { "AGENTS.md": agents });
+  });
+
+  test("a project rule mined from a doc is written once on a second --apply, with its doc citation", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(first).toContain(`- **${RULE}** (docs/guide.md:3)`);
+      await extractConstraints(dir, { apply: true });
+      const second = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(second.split(RULE).length - 1).toBe(1);
+      expect(second).toContain("(docs/guide.md:3)");
+      expect(second).not.toContain("(AGENTS.md:");
+      expect(second).toBe(first);
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": `# Guide\n\n- ${RULE}.\n`,
+    }));
+
+  test("a doc rule containing an asterisk, written into the block, is not deduped against the block on the next run", () =>
+    withFixture(async dir => {
+      // The bold-prefix strip in loadExistingConstraints stops at a `*`, so this line stays whole
+      // in the parsed section: the mutant that reads the block as "already written down" drops it.
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      await extractConstraints(dir, { apply: true });
+      const second = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(second).toContain(BEGIN);
+      expect(second.split("a * glob").length - 1).toBe(1);
+      expect(second).toContain("(docs/guide.md:3)");
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never run rm with a * glob in scripts.\n",
+    }));
+
+  test("a project rule written in Hard Constraints outside the block stays where it is", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const after = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(after).toContain("- Keep main.go free of network calls.\n");
+      expect(after.split("Keep main.go free").length - 1).toBe(1);
+      expect(after).not.toContain(BEGIN);
+    }, {
+      "AGENTS.md":
+        `# P\n\n## Hard Constraints\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n` +
+        `- Keep main.go free of network calls.\n\n${rules}`,
+    }));
+
+  test("a second --apply writes a rule holding $$ as written", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toContain("Never print $$ values in logs");
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never print $$ values in logs.\n",
+    }));
+
+  test("a routed directory missing from disk does not stop the write: the block is inserted, and removed", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      mkdirSync(join(dir, ".claude/rules"), { recursive: true });
+      writeFileSync(join(dir, ".claude/rules/docs-routing.md"), "## Documentation Routing\n\n| I need... | Read |\n|---|---|\n| Council | `docs/council/` |\n");
+      expect(planDocScan(dir).complete).toBe(false);
+      expect(planDocScan(dir).readsAll).toBe(true);
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toContain(BEGIN);
+      rmSync(join(dir, "docs/guide.md"));
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).not.toContain(BEGIN);
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
+  test("a doc the plan names but the run cannot read leaves the block where it is (unread branch, any platform)", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      const plan = planDocScan(dir);
+      rmSync(join(dir, "docs/guide.md"));
+      const r = await extractConstraints(dir, { apply: true, plan });
+      expect(r.coverage.unread.length).toBeGreaterThan(0);
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
+  test("a routed directory that cannot be stat'd is unread, not missing: readsAll is false and the block stays", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      mkdirSync(join(dir, "locked/inner"), { recursive: true });
+      mkdirSync(join(dir, ".claude/rules"), { recursive: true });
+      writeFileSync(join(dir, ".claude/rules/docs-routing.md"), "## Documentation Routing\n\n| I need... | Read |\n|---|---|\n| Inner | `locked/inner/` |\n");
+      chmodSync(join(dir, "locked"), 0o000);
+      try {
+        const plan = planDocScan(dir);
+        if (plan.roots.includes("locked/inner")) return; // running as root: the stat succeeded, nothing to prove
+        expect(plan.readsAll).toBe(false);
+        rmSync(join(dir, "docs/guide.md"));
+        await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, "locked"), 0o755);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
+  test("a stray BEGIN marker with no END of its own does not pull a later block's span or the text between", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const after = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(after).toContain("- Keep main.go free of network calls.");
+      expect(after).not.toContain("(AGENTS.md:9)");
+    }, {
+      "AGENTS.md":
+        `# P\n\n## Hard Constraints\n\n${BEGIN}\n\n- Keep main.go free of network calls.\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`,
+    }));
+
+  test("a .github/workflows directory that cannot be listed is unread: readsAll is false and the block stays", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      mkdirSync(join(dir, ".github/workflows"), { recursive: true });
+      chmodSync(join(dir, ".github/workflows"), 0o000);
+      try {
+        const plan = planDocScan(dir);
+        if (process.getuid?.() === 0) return; // root lists it anyway: nothing to prove
+        expect(plan.readsAll).toBe(false);
+        rmSync(join(dir, "docs/guide.md"));
+        await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, ".github/workflows"), 0o755);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
+  test("a run whose planner could not list a directory leaves the block where it is", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(first).toContain(BEGIN);
+      rmSync(join(dir, "docs/guide.md"));
+      mkdirSync(join(dir, "docs/archive2"));
+      chmodSync(join(dir, "docs/archive2"), 0o000);
+      try {
+        const r = await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+        expect(r.coverage.planned).toBeGreaterThanOrEqual(0);
+      } finally {
+        chmodSync(join(dir, "docs/archive2"), 0o755);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
+  test("marker text quoted in prose is not a block: a hand-written rule between it and the real block stays", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const after = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(after).toContain("- Keep main.go free of network calls.");
+      expect(after).toContain("quotes `" + BEGIN + "` in prose");
+      expect(after).not.toContain("(AGENTS.md:");
+    }, {
+      "AGENTS.md":
+        `# P\n\n## Hard Constraints\n\nThe extractor quotes \`${BEGIN}\` in prose.\n\n- Keep main.go free of network calls.\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`,
+    }));
+
+  test("a run that could not read a doc does not rewrite the block from the docs it could read", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      writeFileSync(join(dir, "docs/other.md"), "# Other\n\n- Always pin the toolchain version in CI.\n");
+      chmodSync(join(dir, "docs/guide.md"), 0o000);
+      try {
+        await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, "docs/guide.md"), 0o644);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
 });

@@ -151,6 +151,12 @@ export interface DocScanPlan {
    */
   complete: boolean;
   /**
+   * True when nothing that could hold a doc was left unread: `complete` without the
+   * `unmeasured` condition, since a routed directory missing from disk holds no doc
+   * (#5483). A writer that would remove a rule it cannot re-find gates on this.
+   */
+  readsAll?: boolean;
+  /**
    * How many directories the walk entered.
    *
    * On the plan so that the file cap stopping the WALK is checkable rather
@@ -423,8 +429,12 @@ export function planDocScan(projectPath: string): DocScanPlan {
     let present: boolean;
     try {
       present = statSync(abs).isDirectory();
-    } catch {
+    } catch (e) {
       present = false;
+      // Only "not there" is absence: a stat that failed any other way (EACCES on a parent) leaves
+      // the directory unread, which `readsAll` must see (#5483).
+      const code = (e as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") st.unreadDirs.push(abs);
     }
     if (present && declaredReal === null) {
       // A routed root that leaves the project is neither walked nor silently
@@ -469,6 +479,8 @@ export function planDocScan(projectPath: string): DocScanPlan {
       st.files.push(anchored(projectPath, st.rootReal, real));
     }
   } catch {
+    // A root that cannot be listed leaves its flat documents unread (#5483): `readsAll` sees it.
+    st.unreadDirs.push(projectPath);
     // An unreadable project root is the caller's problem, not a silent empty
     // scan — it will show as zero files against a reason that says otherwise.
   }
@@ -489,19 +501,19 @@ export function planDocScan(projectPath: string): DocScanPlan {
 
   st.files.sort();
   st.refused.sort();
-  const complete =
+  const readsAll =
     truncated === 0 &&
     st.depthCut === 0 &&
     st.truncatedFiles === 0 &&
     st.unreadDirs.length === 0 &&
-    st.refused.length === st.excludedCount &&
-    unmeasured.length === 0;
+    st.refused.length === st.excludedCount;
+  const complete = readsAll && unmeasured.length === 0;
   return {
     source, reason, roots, unmeasured,
     files: st.files, configSources: config.files, configLabels: config.labels,
     refused: st.refused, walked: st.walked,
     unreadDirs: st.unreadDirs.sort(),
-    complete,
+    complete, readsAll,
   };
 }
 
@@ -552,9 +564,12 @@ export function planConfigSources(
 
   const consider = (path: string): void => {
     let st: ReturnType<typeof statSync>;
-    try { st = statSync(path); } catch {
+    try { st = statSync(path); } catch (statErr) {
       // A dangling symlink is present but unreadable: report it, never read it as absent.
       try { if (lstatSync(path).isSymbolicLink()) refuse(path); } catch { /* absent: ordinary */ }
+      // A stat that failed for any reason but absence leaves the file unread (#5483).
+      const code = (statErr as NodeJS.ErrnoException).code;
+      if (code !== "ENOENT" && code !== "ENOTDIR") refuse(path);
       return;
     }
     if (!st.isFile()) return;
@@ -582,7 +597,11 @@ export function planConfigSources(
 
   const workflows = join(projectPath, ".github", "workflows");
   let entries: string[] = [];
-  try { entries = readdirSync(workflows); } catch { /* no workflows directory: ordinary */ }
+  try { entries = readdirSync(workflows); } catch (e) {
+    // Absent is ordinary; a directory that exists and cannot be listed holds workflows never read (#5483).
+    const code = (e as NodeJS.ErrnoException).code;
+    if (code !== "ENOENT" && code !== "ENOTDIR") refuse(workflows);
+  }
   for (const entry of entries.sort()) {
     if (!/\.ya?ml$/i.test(entry)) continue;
     consider(join(workflows, entry));
