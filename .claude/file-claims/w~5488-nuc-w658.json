@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5488-nuc-w658",
+      "paths": [
+        "scripts/ai-review-reply.ts",
+        "test/ai-review-reply.test.ts"
+      ],
+      "issue": 5488
+    }
+  ]
+}
