@@ -376,6 +376,38 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "docs/guide.md": "# Guide\n\n- Never print $$ values in logs.\n",
     }));
 
+  test("a routed directory missing from disk does not stop the write: the block is inserted, and removed", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      mkdirSync(join(dir, ".claude/rules"), { recursive: true });
+      writeFileSync(join(dir, ".claude/rules/docs-routing.md"), "## Documentation Routing\n\n| I need... | Read |\n|---|---|\n| Council | `docs/council/` |\n");
+      expect(planDocScan(dir).complete).toBe(false);
+      expect(planDocScan(dir).readsAll).toBe(true);
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toContain(BEGIN);
+      rmSync(join(dir, "docs/guide.md"));
+      await extractConstraints(dir, { apply: true });
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).not.toContain(BEGIN);
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
+  test("a doc the plan names but the run cannot read leaves the block where it is (unread branch, any platform)", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      const plan = planDocScan(dir);
+      rmSync(join(dir, "docs/guide.md"));
+      const r = await extractConstraints(dir, { apply: true, plan });
+      expect(r.coverage.unread.length).toBeGreaterThan(0);
+      expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
+
   test("a run that could not read a doc leaves the block where it is", () =>
     withFixture(async dir => {
       const { extractConstraints } = await import("../scripts/extract-constraints");

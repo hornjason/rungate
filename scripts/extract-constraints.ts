@@ -621,7 +621,7 @@ export async function extractConstraints(
   const { project, generated } = await splitByOwner(projectPath, keptDocCandidates);
   // A run that could not read a document has not seen every rule: it writes nothing rather than
   // remove a block whose rules it could not re-find, whether a read failed or the planner could not list a directory (#5483).
-  if (options?.apply && unread.length === 0 && scan.complete) applyToAgentsMd(projectPath, project);
+  if (options?.apply && unread.length === 0 && (scan.readsAll ?? scan.complete)) applyToAgentsMd(projectPath, project);
 
   return {
     // The backlog HYGIENE-6 counts is the surviving population, for the same

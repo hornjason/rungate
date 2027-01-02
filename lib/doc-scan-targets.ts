@@ -151,6 +151,12 @@ export interface DocScanPlan {
    */
   complete: boolean;
   /**
+   * True when nothing that could hold a doc was left unread: `complete` without the
+   * `unmeasured` condition, since a routed directory missing from disk holds no doc
+   * (#5483). A writer that would remove a rule it cannot re-find gates on this.
+   */
+  readsAll?: boolean;
+  /**
    * How many directories the walk entered.
    *
    * On the plan so that the file cap stopping the WALK is checkable rather
@@ -489,19 +495,19 @@ export function planDocScan(projectPath: string): DocScanPlan {
 
   st.files.sort();
   st.refused.sort();
-  const complete =
+  const readsAll =
     truncated === 0 &&
     st.depthCut === 0 &&
     st.truncatedFiles === 0 &&
     st.unreadDirs.length === 0 &&
-    st.refused.length === st.excludedCount &&
-    unmeasured.length === 0;
+    st.refused.length === st.excludedCount;
+  const complete = readsAll && unmeasured.length === 0;
   return {
     source, reason, roots, unmeasured,
     files: st.files, configSources: config.files, configLabels: config.labels,
     refused: st.refused, walked: st.walked,
     unreadDirs: st.unreadDirs.sort(),
-    complete,
+    complete, readsAll,
   };
 }
 
