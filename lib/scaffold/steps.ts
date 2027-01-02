@@ -6766,6 +6766,13 @@ function listJsFiles(projectPath: string, glob = "*.js"): { files: string[] } | 
   return { files: (r.stdout?.toString() ?? "").split("\0").filter(Boolean) };
 }
 
+/** `listJsFiles`, plus the first three files as one phrase (`shown`): the one reading of the tree both `type` branches of `ensureModuleType` quote. */
+function jsListing(projectPath: string): { files: string[]; shown: string } | { unreadable: string } {
+  const listed = listJsFiles(projectPath);
+  if ("unreadable" in listed) return listed;
+  return { files: listed.files, shown: listed.files.slice(0, 3).join(", ") + (listed.files.length > 3 ? `, and ${listed.files.length - 3} more` : "") };
+}
+
 const ES_MODULE_FORMS = new Set(["es6", "es2015", "es2016", "es2017", "es2018", "es2019", "es2020", "es2021", "es2022", "es2023", "es2024", "esnext", "preserve"]);
 
 /**
@@ -6811,6 +6818,8 @@ function emitsCommonJs(projectPath: string, pkg: Record<string, unknown>): strin
  * #5105: the generated suite's PKG-2 needs `"type": "module"`. A workflow repository is
  * fresh (nothing in it is CommonJS yet), so the scaffold adds the field when `package.json`
  * has none, and never changes one that is there.
+ * #5492: a present `type` other than `"module"` (npm 11's `npm init -y` writes `"commonjs"`) is
+ * left byte for byte and gets one OWED line naming the value, PKG-2 and the `.js` files git lists.
  * #5188: a code repository gets the same field only when nothing in the tree would change
  * meaning, which is when git lists no `.js` file (`guardJs`): the field decides how a `.js`
  * file loads and no other (`.mjs`, `.cjs` and `.ts` load as they did). With a `.js` file there,
@@ -6837,16 +6846,26 @@ export function ensureModuleType(projectPath: string, actions: string[], opts: {
     actions.push(`UNMEASURED: package.json "type" (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "type": "module"`);
     return;
   }
-  if (pkg.type !== undefined) return;
+  if (pkg.type === "module") return;
+  if (pkg.type !== undefined) {
+    // #5492: a value that is there is never changed (SC-73), and PKG-2 reads "module": say so at scaffold time, not at the first push.
+    const present = `package.json sets "type": ${JSON.stringify(pkg.type)}, and the scaffold never changes a type that is there; PKG-2 fails until it reads "module"`;
+    const listed = opts.guardJs ? jsListing(projectPath) : undefined;
+    const reading = listed === undefined ? ""
+      : "unreadable" in listed ? ` (git could not list the tree (${listed.unreadable}), so which .js files "module" would change is unknown)`
+      : listed.files.length === 0 ? ' (git lists no .js file, so "module" changes how no file here loads)'
+      : ` (git lists ${listed.shown}, which "module" would load as modules)`;
+    actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${present}${reading}`);
+    return;
+  }
   if (opts.guardJs) {
-    const listed = listJsFiles(projectPath);
+    const listed = jsListing(projectPath);
     if ("unreadable" in listed) {
       actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — git could not list the tree (${listed.unreadable}), so whether a .js file would change meaning is unknown and nothing was written; add "type": "module" by hand if the tree has no CommonJS .js file`);
       return;
     }
     if (listed.files.length > 0) {
-      const shown = listed.files.slice(0, 3).join(", ") + (listed.files.length > 3 ? `, and ${listed.files.length - 3} more` : "");
-      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
+      actions.push(`UNMEASURED: PKG-2 package.json "type" (OWED) — ${listed.shown} would load as a module under "type": "module", so nothing was written; add the field by hand once those files are modules`);
       return;
     }
     const emits = emitsCommonJs(projectPath, pkg);

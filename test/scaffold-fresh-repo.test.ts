@@ -530,11 +530,62 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     expect(owed[0]).toContain("git could not list the tree");
   }, 60_000);
 
-  test('an existing "type": "commonjs" is left as it is, with no OWED line for it', () => {
-    const root = fresh({ type: "commonjs" });
+  // #5492: a present type other than "module" is never changed (SC-73: never overwrites existing), and the run now says PKG-2 fails on it.
+  test('an existing "type": "commonjs" is left as it is, and one OWED line names the value and "module"', () => {
+    // The other fields the scaffold fills in are already there, so the whole file is comparable byte for byte.
+    const root = fresh({ type: "commonjs", scripts: { test: "bun test" }, devDependencies: { rungate: "^7.7.73" } });
+    const before = readFileSync(join(root, "package.json"), "utf-8");
     const out = scaffold(root);
     expect(read(root).type).toBe("commonjs");
-    expect(owedPkg2(out)).toEqual([]);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(before);
+    const owed = owedPkg2(out);
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain('"commonjs"');
+    expect(owed[0]).toContain('"module"');
+  }, 60_000);
+
+  test("an npm 11 starter manifest (type commonjs, no .js file): one OWED line says no .js file is listed, the type is kept", () => {
+    const root = fresh({
+      description: "", main: "index.js", scripts: { test: 'echo "Error: no test specified" && exit 1' },
+      keywords: [], author: "", license: "ISC", type: "commonjs",
+    });
+    const out = scaffold(root);
+    // The placeholder test script and the missing rungate pin are other steps' to fill (#5475); this one never touches the type.
+    expect(read(root).type).toBe("commonjs");
+    const owed = owedPkg2(out);
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("no .js file");
+    expect(owed[0]).toContain("changes how no file here loads");
+  }, 60_000);
+
+  test("the same manifest with a tracked legacy.js: the OWED line names legacy.js", () => {
+    const root = fresh({ type: "commonjs", main: "legacy.js", scripts: { test: "bun test" }, devDependencies: { rungate: "^7.7.73" } }, { "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
+    const before = readFileSync(join(root, "package.json"), "utf-8");
+    const out = scaffold(root);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(before);
+    const owed = owedPkg2(out);
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("legacy.js");
+  }, 60_000);
+
+  test("a type that is not a string is named too, and git that cannot list the tree says why", () => {
+    const odd = fresh({ type: 5 });
+    const oddOwed = owedPkg2(scaffold(odd));
+    expect(oddOwed.length).toBe(1);
+    expect(oddOwed[0]).toContain('"type": 5');
+    expect(read(odd).type).toBe(5);
+
+    const root = repoWith(JSON.stringify({ name: "no-git", version: "1.0.0", type: "commonjs" }));
+    const owed = owedPkg2(scaffold(root));
+    expect(owed.length).toBe(1);
+    expect(owed[0]).toContain("git could not list the tree");
+    expect(read(root).type).toBe("commonjs");
+  }, 60_000);
+
+  test('"type": "module" prints no PKG-2 OWED line', () => {
+    const root = fresh({ type: "module" });
+    expect(owedPkg2(scaffold(root))).toEqual([]);
+    expect(read(root).type).toBe("module");
   }, 60_000);
 });
 
