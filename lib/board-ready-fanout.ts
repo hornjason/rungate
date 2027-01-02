@@ -35,9 +35,10 @@
  * mutation of either would leave the other holding the case up. `BR-7`
  * asserts the agreement across a 48-row grid rather than trusting the import.
  *
- * **It does not add anything to the board.** Membership is `board-mirror`'s.
- * An Action that added items would make the board's contents depend on which
- * issues happened to close.
+ * **It does not add anything to the board.** Membership is board-intake's,
+ * which adds an issue when it opens, and `board-init --write`'s, which adds
+ * every open issue the board lacks (#2941). An Action that added items here
+ * would make the board's contents depend on which issues happened to close.
  */
 import { isReady } from "./board-mirror";
 import { laneFor } from "./board-flow";
@@ -83,7 +84,7 @@ export interface Dependent {
    * of #1747, round 7.
    */
   readonly assignees: number | null;
-  /** Is this issue on the board at all? Membership is `board-mirror`'s. */
+  /** Is this issue on the board at all? `board-init --write` adds an open one that is not. */
   readonly onBoard: boolean;
   /**
    * The board column, or `null` when the item has no Status VALUE.
@@ -93,7 +94,7 @@ export interface Dependent {
    * `ProjectV2ItemFieldSingleSelectValue` node only for a field that already
    * has a value, so an item added to the project and never given a Status
    * returns no node — producing the same `null` as an issue that is not on
-   * the board. One of those means "board-mirror owns this, leave it"; the
+   * the board. One of those means "board-init adds this, leave it"; the
    * other means "it is here and I cannot see where".
    */
   readonly boardStatus: string | null;
@@ -323,7 +324,12 @@ export function fanoutDecisions(
 ): FanoutDecision[] {
   return dependents.map((d): FanoutDecision => {
     if (!d.onBoard) {
-      return { number: d.number, move: false, why: "not on the board — board-mirror owns membership" };
+      // #2941: board-intake adds an issue when it opens, and board-init --write
+      // adds every open issue the board lacks, so a re-run is the remedy for
+      // an OPEN one. A closed one it never adds, so its state is the reason,
+      // in whyNotReady's words.
+      if (d.state !== "OPEN") return { number: d.number, move: false, why: whyNotReady(d) };
+      return { number: d.number, move: false, why: "not on the board — run `rungate board-init --write`, which adds every open issue the board lacks" };
     }
     // On the board, and no Status value. Distinct from the line above on
     // purpose: the caller resolves the Status FIELD ID from the item's own
