@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5496-nuc-w662",
+      "paths": [
+        "lib/cli-commands.ts",
+        "scripts/sync-spec-tests.ts",
+        "test/sync-spec-tests-paths.test.ts"
+      ],
+      "issue": 5496
+    }
+  ]
+}
