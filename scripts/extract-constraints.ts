@@ -410,6 +410,26 @@ function computeStaleness(projectPath: string, files: string[]): StalenessEntry[
   return stale;
 }
 
+/**
+ * Whose candidates are whose, read as the scaffold's DOC-RULES line and HYGIENE-6 read it
+ * (#5476): `textOwner` with the generated-lines map. A line it cannot place is the
+ * project's, so the split never hides a project rule.
+ */
+export async function splitByOwner(
+  projectPath: string,
+  candidates: Candidate[],
+): Promise<{ project: Candidate[]; generated: Candidate[] }> {
+  const { textOwner } = await import("../lib/scaffold/text-owner");
+  const { GENERATED_AGENTS_MD_LINES } = await import("../lib/scaffold/baseline-rules");
+  const generatedLines = new Map([["AGENTS.md", GENERATED_AGENTS_MD_LINES]]);
+  const project: Candidate[] = [];
+  const generated: Candidate[] = [];
+  for (const c of candidates) {
+    (textOwner(projectPath, c.source, { generatedLines }) === "project" ? project : generated).push(c);
+  }
+  return { project, generated };
+}
+
 function applyToAgentsMd(projectPath: string, candidates: Candidate[]): void {
   const agentsPath = join(projectPath, "AGENTS.md");
   if (!existsSync(agentsPath)) return;
@@ -567,8 +587,11 @@ export async function extractConstraints(
   // twin.
   const keptDocCandidates = survivingSubset(allCandidates, retirement);
 
+  // Only the project's lines are written under ## Hard Constraints (#5476): text rungate
+  // generates is not the project's rule, and the section survives regeneration.
   if (options?.apply && keptDocCandidates.length > 0) {
-    applyToAgentsMd(projectPath, keptDocCandidates);
+    const { project } = await splitByOwner(projectPath, keptDocCandidates);
+    if (project.length > 0) applyToAgentsMd(projectPath, project);
   }
 
   return {
@@ -609,5 +632,8 @@ if (import.meta.main) {
   }
 
   const result = await extractConstraints(projectPath, { apply });
-  console.log(JSON.stringify(result, null, 2));
+  // `candidates` is what a person reviews: the project's. The lines rungate generates are
+  // named `generated`, the split the scaffold's DOC-RULES line counts (#5476).
+  const { project, generated } = await splitByOwner(projectPath, result.candidates);
+  console.log(JSON.stringify({ ...result, candidates: project, generated }, null, 2));
 }
