@@ -16,7 +16,8 @@
  *   - a success-criterion id (`SC-640`) — a spec id names one project's spec
  *   - a path into one project's own spec folder (`specs/bootstrap-data-flow/`)
  *   - a file path that exists only in one project: a `scripts/…`, `lib/…`, `bin/…`
- *     path, or a workflow file the scaffold does not write into a consumer
+ *     path, a `test/<file>.<ext>` path (a consumer's `src/test/x.ts` is its own),
+ *     or a workflow file the scaffold does not write into a consumer
  *     (`scripts/agent-test.ts`, `issue-audit.yml`). A path the scaffold owns
  *     (OWNED_FILES) is a consumer's file too, so it is allowed.
  *
@@ -101,8 +102,8 @@ const FORBIDDEN: { name: string; re: RegExp }[] = [
 /** Identifier forms read in the frontmatter too; a `paths:` glob there is a consumer's own. */
 const FRONTMATTER_OK = new Set(["a calendar date", "an issue number", "an ADR number", "a success-criterion id"]);
 
-/** A file path that exists only in one project: `scripts/…`, `lib/…`, `bin/…`, or a workflow the scaffold does not write. */
-const PROJECT_PATH = /(?<![\w-])(?:(?:scripts|lib|bin)\/[\w.*{}-]+(?:\/[\w.*{}-]+)*|test\/[\w*{}-]+\.[\w.*{}-]*[\w*}]|(?:\.github\/workflows\/)?[\w*-]+\.ya?ml)(?![\w-])/g;
+/** A file path that exists only in one project: `scripts/…`, `lib/…`, `bin/…`, a `test/<file>.<ext>` (not under another folder, so `src/test/x.ts` passes), or a workflow the scaffold does not write. */
+const PROJECT_PATH = /(?<![\w-])(?:(?:scripts|lib|bin)\/[\w.*{}-]+(?:\/[\w.*{}-]+)*|(?<!\/)test\/[\w*{}-]+\.[\w.*{}-]*[\w*}]|(?:\.github\/workflows\/)?[\w*-]+\.ya?ml)(?![\w-])/g;
 const OWNED_PATHS = new Set(OWNED_FILES.map(o => o.path));
 function isConsumerPath(p: string): boolean {
   if (/^(?:scripts|lib|bin)\//.test(p)) return false;
@@ -226,7 +227,7 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
       expect(found[0]).toContain("a path only one project has");
     }
     // A file the scaffold writes into every consumer is the consumer's own.
-    for (const path of [".github/workflows/ci.yml", ".github/workflows/adr-accepted.yml", "adr-accepted.yml", "docs/adr/TEMPLATE.md", ".claude/rungate/config.json", "test/scaffold-conformity.test.ts"]) {
+    for (const path of [".github/workflows/ci.yml", ".github/workflows/adr-accepted.yml", "adr-accepted.yml", "docs/adr/TEMPLATE.md", ".claude/rungate/config.json", "test/scaffold-conformity.test.ts", "src/test/x.ts"]) {
       expect(scanRules([{ filename: "planted.md", content: `see \`${path}\`\n` }]), `${path} is a consumer's file`).toEqual([]);
     }
   });
