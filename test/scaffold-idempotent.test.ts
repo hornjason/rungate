@@ -118,6 +118,10 @@ governs: Test spec
     }, null, 2) + "\n");
     writeFileSync(join(fixtureRoot, "src", "index.ts"), "export const hello = 'world';\n");
     writeFileSync(join(fixtureRoot, ".github", "workflows", "ci.yml"), [
+      // #5502: the story is a consumer adding a deploy job to a file rungate
+      // wrote, so the file opens on the managed banner. Without it the file is
+      // the project's own and its `test` job is refused, not regenerated.
+      "# Managed by rungate — do not edit. Customize the ci section of .claude/rungate/config.json.",
       "name: CI",
       "",
       "on:",

@@ -503,6 +503,9 @@ describe("AC-5: action verbs are derived from the measured before/after", () => 
     const shrink = resolveManagedWrite(
       "jobs:\n  test:\n    runs-on: x\n    env: y\n",
       "jobs:\n  test:\n    runs-on: x\n",
+      [], "UNPROVEN", new Map(),
+      // #5502: stands for a file rungate wrote, whose `test` job is its own to shrink.
+      true,
     );
     expect(shrink.verb).toBe("REPLACED");
     expect(shrink.lineDelta).toBe(-1);
@@ -599,6 +602,20 @@ describe("#5502: a job the project wrote under a generated job's name is refused
     createCiWorkflows(ROOT, actions);
     expect(ciLine(actions)).toContain("overwrote 1 edited line(s)");
     expect(ciLine(actions).startsWith("REFUSED:")).toBe(false);
+  });
+
+  test("control: a marked file whose project added a generated-name job later keeps today's behaviour", () => {
+    // Pins `marked` from the other side: the marker says rungate wrote the file
+    // before, so a job of a generated name added afterwards is harness-owned.
+    writeFileSync(join(ROOT, CI_REL), OWN_TEST_JOB_CI.replace("  test:", "  app-test:"));
+    createCiWorkflows(ROOT, []);
+    const marked = readCi();
+    const withOwnGates = marked.replace(/\n$/, "") + "\n  test-no-network:\n    runs-on: ubuntu-latest\n    steps:\n      - run: echo mine\n";
+    writeFileSync(join(ROOT, CI_REL), withOwnGates);
+    const actions: string[] = [];
+    createCiWorkflows(ROOT, actions);
+    expect(ciLine(actions).startsWith("REFUSED:"), ciLine(actions)).toBe(false);
+    expect(ciLine(actions)).not.toContain("no rungate marker");
   });
 
   test("--force still replaces the file and says so", () => {
