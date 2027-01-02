@@ -151,7 +151,7 @@ function surroundingContext(lines: string[], lineIdx: number): string {
 // own output, not something the project stated, so mining and dedup both leave them out.
 const AUTO_BLOCK_START = "<!-- BEGIN AUTO-EXTRACTED -->";
 const AUTO_BLOCK_END = "<!-- END AUTO-EXTRACTED -->";
-const AUTO_BLOCK = new RegExp(`${AUTO_BLOCK_START}[\\s\\S]*?${AUTO_BLOCK_END}`, "g");
+const AUTO_BLOCK = new RegExp(`^${AUTO_BLOCK_START}[\\s\\S]*?^${AUTO_BLOCK_END}`, "gm");
 
 /** `text` with the block's characters blanked and its newlines kept, so every other line keeps its number. */
 function blankAutoBlock(text: string): string {
@@ -447,6 +447,11 @@ export async function splitByOwner(
   return { project, generated };
 }
 
+/** A real block: both markers alone at a line start, as this command writes them. Marker text quoted in prose is not one. */
+function hasBlock(text: string): boolean {
+  return new RegExp(`^${AUTO_BLOCK_START}[\\s\\S]*?^${AUTO_BLOCK_END}`, "m").test(text);
+}
+
 function applyToAgentsMd(projectPath: string, candidates: Candidate[]): void {
   const agentsPath = join(projectPath, "AGENTS.md");
   if (!existsSync(agentsPath)) return;
@@ -465,11 +470,11 @@ function applyToAgentsMd(projectPath: string, candidates: Candidate[]): void {
   if (candidates.length === 0) {
     // Nothing of the project's to write (#5483): a block an earlier run wrote leaves, and the
     // heading stays. With no block there is nothing to do, and the file is not touched.
-    if (!content.includes(markerStart)) return;
-    content = content.replace(new RegExp(`${markerStart}[\\s\\S]*?${markerEnd}(?:\\n\\n|\\n)?`, "g"), "");
-  } else if (content.includes(markerStart)) {
+    if (!hasBlock(content)) return;
+    content = content.replace(new RegExp(`^${markerStart}[\\s\\S]*?^${markerEnd}(?:\\n\\n|\\n)?`, "gm"), "");
+  } else if (hasBlock(content)) {
     content = content.replace(
-      new RegExp(`${markerStart}[\\s\\S]*?${markerEnd}`),
+      new RegExp(`^${markerStart}[\\s\\S]*?^${markerEnd}`, "m"),
       () => `${markerStart}\n${formatted}\n${markerEnd}`
     );
   } else {
@@ -616,7 +621,7 @@ export async function extractConstraints(
   const { project, generated } = await splitByOwner(projectPath, keptDocCandidates);
   // A run that could not read a document has not seen every rule: it writes nothing rather than
   // remove a block whose rules it could not re-find, whether a read failed or the planner could not list a directory (#5483).
-  if (options?.apply && (project.length > 0 || (unread.length === 0 && scan.complete))) applyToAgentsMd(projectPath, project);
+  if (options?.apply && unread.length === 0 && scan.complete) applyToAgentsMd(projectPath, project);
 
   return {
     // The backlog HYGIENE-6 counts is the surviving population, for the same

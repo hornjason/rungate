@@ -415,4 +415,35 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
       "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
     }));
+
+  test("marker text quoted in prose is not a block: a hand-written rule between it and the real block stays", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const after = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(after).toContain("- Keep main.go free of network calls.");
+      expect(after).toContain("quotes `" + BEGIN + "` in prose");
+      expect(after).not.toContain("(AGENTS.md:");
+    }, {
+      "AGENTS.md":
+        `# P\n\n## Hard Constraints\n\nThe extractor quotes \`${BEGIN}\` in prose.\n\n- Keep main.go free of network calls.\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`,
+    }));
+
+  test("a run that could not read a doc does not rewrite the block from the docs it could read", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const first = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      writeFileSync(join(dir, "docs/other.md"), "# Other\n\n- Always pin the toolchain version in CI.\n");
+      chmodSync(join(dir, "docs/guide.md"), 0o000);
+      try {
+        await extractConstraints(dir, { apply: true });
+        expect(readFileSync(join(dir, "AGENTS.md"), "utf-8")).toBe(first);
+      } finally {
+        chmodSync(join(dir, "docs/guide.md"), 0o644);
+      }
+    }, {
+      "AGENTS.md": "# P\n\n## Hard Constraints\n\n## Other\n\nText.\n",
+      "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
+    }));
 });
