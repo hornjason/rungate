@@ -70,8 +70,10 @@ export function resolveSyncPaths(root: string): SyncPaths {
  *
  * Resolution order:
  *
- *   1. `argv[2]`, when a caller names the tree it means.
- *   2. Otherwise the checkout this script file lives in.
+ *   1. A positional root the caller typed (the first argument that is not a flag).
+ *   2. Otherwise `--project-root <dir>` or `--project-root=<dir>` (the cwd the
+ *      dispatcher appends when the caller gave none).
+ *   3. Otherwise the checkout this script file lives in.
  *
  * `bun <checkout>/scripts/sync-spec-tests.ts` therefore writes into
  * `<checkout>`, whatever the cwd and whatever the environment says. Deliberately
@@ -282,7 +284,7 @@ export function main(root: string) {
   if (!existsSync(SPECS_DIR)) {
     console.error(
       `sync-spec-tests: no spec directory at ${SPECS_DIR}\n` +
-        `  (harness root given as ${root} — pass the root as argv[2] if that is wrong)`,
+        `  (harness root given as ${root} — pass the root as a positional argument or --project-root <dir> if that is wrong)`,
     );
     process.exit(1);
   }
