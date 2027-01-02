@@ -1,0 +1,12 @@
+{
+  "claims": [
+    {
+      "owner": "w/5497-nuc-w663",
+      "paths": [
+        "scripts/extract-constraints.ts",
+        "test/unit/extract-constraints.test.ts"
+      ],
+      "issue": 5497
+    }
+  ]
+}
