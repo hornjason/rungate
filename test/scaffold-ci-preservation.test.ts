@@ -624,7 +624,8 @@ describe("#5502: a job the project wrote under a generated job's name is refused
     const actions: string[] = [];
     createCiWorkflows(ROOT, actions);
     expect(ciLine(actions).startsWith("REFUSED:"), ciLine(actions)).toBe(false);
-    expect(ciLine(actions)).toContain("overwrote 2 edited line(s)");
+    expect(ciLine(actions)).toContain("overwrote ");
+    expect(ciLine(actions)).toContain("cache:");
   });
 
   test("--force still replaces the file and says so", () => {

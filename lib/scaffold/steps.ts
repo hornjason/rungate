@@ -2899,7 +2899,7 @@ export function resolveManagedWrite(existing: string | null, generated: string, 
     .filter(j => j.lost.length > 0);
   if (ownJobs.length > 0) {
     const first = ownJobs[0];
-    const ownCount = ownJobs.reduce((n, j) => n + j.lost.length, 0);
+    const ownCount = new Set(ownJobs.flatMap(j => j.lost)).size;
     const others = lostLines.length - ownCount;
     return {
       ...unchanged, preservedJobs, droppedJobs, overwrittenLines: [], movedKeys: [], lineDelta,
