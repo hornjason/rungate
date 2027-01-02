@@ -34,6 +34,14 @@ export type Git = (args: string[], okCodes?: number[]) => Buffer;
 export const SOAK_MERGES_REQUIRED = 3;
 
 /**
+ * ADR-036 amendment 2027-01-02 (#5468): a normal-kind final also passes when this many hours
+ * have passed since the candidate's own merge into `main` (the tag-to-merge gap is not counted) with
+ * `main`'s `.github/workflows/` untouched since.
+ * Twelve: a busy soak finishes in 3-17 h. A daily cron on main lands inside a 12 h window about half the time; the rest rests on step 4b's required rehearsal run.
+ */
+export const SOAK_WINDOW_HOURS = 12;
+
+/**
  * ADR-036 amendment (#5256): the count a release needs when every path it changed is review
  * tooling and the evidence proves that merge ran the candidate's reviewer. One merge that
  * exercised the new reviewer, proven, is read as stronger than three that merely landed.
@@ -249,6 +257,68 @@ export function soakMerges(git: Git, candidateTag: string, mainRef: string): num
   return soakMergeShas(git, candidateTag, mainRef).length;
 }
 
+/** What the clock window reads for a candidate: hours since it reached main, and the first commit that changed the workflows. */
+export interface SoakWindow {
+  passed: boolean;
+  elapsedHours: number;
+  /** The first first-parent commit of `mainRef`, from the candidate's arrival, whose `.github/workflows/` tree differs from the tag's; null when none does. */
+  workflowChange: string | null;
+  /** Why the clock reads nothing (a tag dated in the future or before its own commit); null when it reads. */
+  clockFault: string | null;
+}
+
+/**
+ * The window rule (ADR-036 amendment 2027-01-02, #5468): `SOAK_WINDOW_HOURS` have passed since the
+ * candidate reached `mainRef` (its own merge into it, or the tag commit when the tag is on `mainRef`'s first-parent line) AND, from that arrival, no first-parent commit changed
+ * `.github/workflows/` from the tag's tree. A tree compare on the line `soakMergeShas` counts, so a change put
+ * back inside the window still ends it, a merge cannot hide one, and the candidate's own merge does not end its
+ * own window. The start is a committer time (`%ct`), never the tag's `creatordate`, which is read only to refuse a
+ * tag dated in the future or before its own commit; `nowSeconds` is the
+ * caller's clock, never a value a worker types. A time git cannot give throws: the caller refuses.
+ */
+export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowSeconds: number): SoakWindow {
+  const tagSeconds = Number(git(["for-each-ref", "--format=%(creatordate:unix)", `refs/tags/${candidateTag}`]).toString("utf-8").trim());
+  const commitSeconds = Number(git(["log", "-1", "--format=%ct", `${candidateTag}^{commit}`]).toString("utf-8").trim());
+  if (!Number.isFinite(tagSeconds) || tagSeconds <= 0 || !Number.isFinite(commitSeconds) || commitSeconds <= 0) {
+    throw new Error(`could not read the time of ${candidateTag}`);
+  }
+  // A tree compare, the way the merge count reads: the window starts at the oldest first-parent commit of
+  // `mainRef` that has the tag in its ancestry (the candidate's own merge into main, or the first commit after a
+  // tag on main's line), and every commit from there on must keep the tag's `.github/workflows/` tree. A path
+  // log would list the candidate's own merge, which changes the pins against its first parent, and git's
+  // pathspec simplification would hide or show it by accident.
+  const wfTree = (ref: string) => git(["rev-parse", `${ref}:${WORKFLOWS_DIR}`]).toString("utf-8").trim();
+  const want = wfTree(candidateTag);
+  const descended = new Set(git(["rev-list", "--ancestry-path", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean));
+  const line = git(["rev-list", "--first-parent", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean).reverse();
+  const arrived = line.filter((s) => descended.has(s));
+  // The clock starts when the candidate arrives on main: its own merge's committer time (GitHub's clock), or the
+  // tag's commit when the tag is on main's line, however much follows it. Never the tag's creatordate, which the
+  // tagging machine sets and which leaves the tag-to-merge gap uncounted.
+  // A tag on main's own line starts at the tag commit: the first commit after it is later work, not the arrival.
+  const onMainsLine = arrived.length > 0 && git(["rev-parse", `${arrived[0]}^`]).toString("utf-8").trim() === git(["rev-parse", `${candidateTag}^{commit}`]).toString("utf-8").trim();
+  const startSeconds = arrived.length > 0 && !onMainsLine ? Number(git(["log", "-1", "--format=%ct", arrived[0]]).toString("utf-8").trim()) : commitSeconds;
+  if (!Number.isFinite(startSeconds) || startSeconds <= 0) throw new Error(`could not read the time ${candidateTag} reached ${mainRef}`);
+  const elapsedHours = (nowSeconds - startSeconds) / 3600;
+  let workflowChange: string | null = null;
+  for (const sha of arrived) {
+    if (wfTree(sha) !== want) {
+      workflowChange = git(["log", "-1", "--format=%h %s", sha]).toString("utf-8").trim();
+      break;
+    }
+  }
+  const clockFault =
+    elapsedHours < 0 || nowSeconds < tagSeconds ? `${candidateTag} is dated in the future of this clock` :
+    tagSeconds < commitSeconds ? `${candidateTag} is dated before its own commit` :
+    null;
+  return {
+    passed: clockFault === null && workflowChange === null && elapsedHours >= SOAK_WINDOW_HOURS,
+    elapsedHours,
+    workflowChange,
+    clockFault,
+  };
+}
+
 /**
  * The refusal for a final release, or null. A prerelease is never refused here:
  * it is the candidate. Anything git cannot answer throws, and the caller turns
@@ -261,6 +331,8 @@ export function soakRefusal(
   finalRef: string,
   mainRef: string,
   kind: SoakKind = { kind: "normal", why: "" },
+  nowSeconds?: number,
+  onPass?: (line: string) => void,
 ): string | null {
   if (distTagFor(finalVersion) === "next") return null;
   const required = kind.kind === "fast" ? SOAK_MERGES_FAST : SOAK_MERGES_REQUIRED;
@@ -294,13 +366,23 @@ export function soakRefusal(
     return `${candidateTag} is not on ${mainRef}, so no merge can be counted against it as a soak.`;
   }
   const merges = soakMerges(git, candidateTag, mainRef);
-  if (merges < required) {
-    return (
-      `${candidateTag} has soaked ${merges} of ${required} pull requests merged into ${mainRef} ` +
-      `while ${mainRef}'s workflows were its own (ADR-036 decision 4). Merge more, then promote.`
-    );
+  if (merges >= required) return null;
+  const short =
+    `${candidateTag} has soaked ${merges} of ${required} pull requests merged into ${mainRef} ` +
+    `while ${mainRef}'s workflows were its own (ADR-036 decision 4). Merge more, then promote.`;
+  // The clock window is the normal kind's second way through (ADR-036 amendment 2027-01-02, #5468).
+  // The fast kind keeps its own evidence rule; no clock from the caller is no window.
+  if (kind.kind !== "normal" || nowSeconds === undefined) return short;
+  const window = soakWindow(git, candidateTag, mainRef, nowSeconds);
+  if (window.passed) {
+    onPass?.(`soak: passed by the window (${window.elapsedHours.toFixed(1)} h of ${SOAK_WINDOW_HOURS} h since ${candidateTag}, ${mainRef}'s workflows unchanged; ${merges} of ${required} merges)`);
+    return null;
   }
-  return null;
+  const why =
+    window.clockFault !== null ? window.clockFault :
+    window.workflowChange !== null ? `${mainRef} changed .github/workflows/ after the tag (${window.workflowChange}), which ends the window` :
+    `${window.elapsedHours.toFixed(1)} of ${SOAK_WINDOW_HOURS} h have passed`;
+  return `${short} Or wait for the ${SOAK_WINDOW_HOURS} h window: ${why}.`;
 }
 
 /** The kind of soak a final is held to (ADR-036 amendment, #5256): `normal` carries why it is not fast. */

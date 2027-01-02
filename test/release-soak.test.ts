@@ -22,6 +22,7 @@ import {
   lastCandidate,
   SOAK_MERGES_FAST,
   SOAK_MERGES_REQUIRED,
+  SOAK_WINDOW_HOURS,
   soakKind,
   soakLine,
   soakMergeShas,
@@ -680,4 +681,178 @@ describe("reviewToolingPath: the closed list", () => {
     "lib/ai-review/x.ts", "lib/x/ai-review-a.ts", "docs/ai-review-notes.md", "evals/other/ai-review-control.ts",
     "test/release-soak.test.ts", "lib/ai-review-rounds.ts.bak",
   ])("%s is not", (p) => expect(isReviewToolingPath(p)).toBe(false));
+});
+
+// ADR-036 amendment 2027-01-02 (#5468): a normal-kind final also passes the soak on a clock window
+// since the candidate's tag, so a pause in merging cannot hold a release. Not a criterion: a release-process rule.
+describe("soakRefusal: the clock window (ADR-036 amendment, #5468)", () => {
+  const HOUR = 3600;
+  const tagTime = (r: Repo) => Number(r.git(["for-each-ref", "--format=%(creatordate:unix)", "refs/tags/v0.9.0-rc.1"]).toString().trim());
+  const WINDOW = SOAK_WINDOW_HOURS * HOUR;
+
+  test("a candidate with 0 merges and the window past, under unchanged workflows, passes", () => {
+    const r = soakedRepo(0);
+    const how: string[] = [];
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + WINDOW + 1, (h) => how.push(h))).toBeNull();
+    expect(how).toHaveLength(1);
+    expect(how[0]).toContain("window");
+  });
+
+  test("the window is a clock constant of twelve hours, and its edge is inclusive", () => {
+    expect(SOAK_WINDOW_HOURS).toBe(12);
+    const r = soakedRepo(0);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + WINDOW)).toBeNull();
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + WINDOW - 1)).toContain("soaked 0 of 3");
+  });
+
+  test("control: a window not yet past, with 0 merges, is refused and says how long is left", () => {
+    const r = soakedRepo(0);
+    const no = soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 11 * HOUR);
+    expect(no).toContain("soaked 0 of 3");
+    expect(no).toContain("11.0 of 12 h");
+  });
+
+  test("control: a workflow change on main after the tag ends the window, whatever the clock says", () => {
+    const r = soakedRepo(0);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows");
+    const no = soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR);
+    expect(no).toContain("soaked 1 of 3");
+    expect(no).toContain("changed .github/workflows/");
+  });
+
+  test("control: a workflow change reverted inside the window still ends it", () => {
+    const r = soakedRepo(0);
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows");
+    r.commit({ ".github/workflows/ci.yml": wf("0.9.0-rc.1") }, "put them back");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
+  });
+
+  test("control: a merge taking its workflows from a side branch cannot hide a change on main's line", () => {
+    const r = soakedRepo(0);
+    r.git(["checkout", "-q", "-b", "side", "v0.9.0-rc.1"]);
+    r.commit({ "lib/side.ts": "export const s = 1;\n" }, "side work");
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows");
+    // The merge's workflows are the tag's again: git's default log follows the side parent and drops the change above.
+    r.git([...IDENT, "merge", "--no-commit", "--no-ff", "side"]);
+    r.git(["checkout", "v0.9.0-rc.1", "--", ".github/workflows/ci.yml"]);
+    r.git([...IDENT, "commit", "-q", "-m", "merge side (#9)"]);
+    expect(r.git(["rev-parse", "main^{tree}:.github/workflows"]).toString()).toBe(r.git(["rev-parse", "v0.9.0-rc.1:.github/workflows"]).toString());
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
+  });
+
+  // The real flow: the candidate is tagged on a branch whose workflows carry the new pins, a commit follows
+  // the tag on that branch, and the branch merges --no-ff into a main with older pins. The merge changes the
+  // workflows against its first parent, and it is the candidate arriving, not a change after it.
+  function branchMergedRepo(mergeDate?: string): Repo {
+    const r = newRepo();
+    r.commit({ ...base("0.8.9") }, "base");
+    r.git(["checkout", "-q", "-b", "cand"]);
+    r.commit({ ...base("0.9.0-rc.1") }, "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.commit({ "lib/after-tag.ts": "export const t = 1;\n" }, "post-tag commit on the branch");
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ "lib/other.ts": "export const o = 1;\n" }, "other main work (#1)");
+    const merged = spawnSync("git", ["-C", r.dir, ...IDENT, "merge", "--no-ff", "-q", "-m", "Merge pull request #2 (the candidate)", "cand"], {
+      env: mergeDate === undefined ? process.env : { ...process.env, GIT_COMMITTER_DATE: mergeDate },
+    });
+    expect(merged.status, merged.stderr?.toString()).toBe(0);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0") }, "final");
+    return r;
+  }
+
+  test("the candidate's own --no-ff merge into main does not end its window", () => {
+    const r = branchMergedRepo();
+    const how: string[] = [];
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + WINDOW + 600, (h) => how.push(h))).toBeNull();
+    expect(how).toHaveLength(1);
+  });
+
+  test("the clock starts at the candidate's own merge, not at the tag: a late merge does not pass at tag+12 h", () => {
+    const mergeAt = Math.floor(Date.now() / 1000) + 11 * HOUR;
+    const r = branchMergedRepo(new Date(mergeAt * 1000).toISOString());
+    const mode = { kind: "normal", why: "" } as const;
+    // The tag's own clock would pass here; the merge landed 11 h after it, so only an hour of the window has run.
+    const early = soakRefusal(r.git, "0.9.0", "final", "main", mode, tagTime(r) + WINDOW + 60);
+    expect(early).toContain("soaked 0 of 3");
+    expect(early).toMatch(/\d+\.\d of 12 h have passed/);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, mergeAt + WINDOW - 1)).toContain("of 12 h have passed");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, mergeAt + WINDOW)).toBeNull();
+  });
+
+  test("a tag on main's own line starts the clock at the tag commit, whatever merges after it", () => {
+    const r = soakedRepo(0);
+    const tagCommit = Number(r.git(["log", "-1", "--format=%ct", "v0.9.0-rc.1^{commit}"]).toString().trim());
+    r.git(["checkout", "-q", "main"]);
+    writeFileSync(join(r.dir, "lib/late.ts"), "export const l = 1;\n");
+    r.git(["add", "-A"]);
+    const late = spawnSync("git", ["-C", r.dir, ...IDENT, "commit", "-q", "-m", "late work (#7)"], {
+      env: { ...process.env, GIT_COMMITTER_DATE: new Date((tagCommit + 11 * HOUR) * 1000).toISOString() },
+    });
+    expect(late.status, late.stderr?.toString()).toBe(0);
+    const mode = { kind: "normal", why: "" } as const;
+    // The first commit after the tag is 11 h later work, not the arrival: the 12 h run from the tag commit.
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, tagCommit + WINDOW)).toBeNull();
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", mode, tagCommit + WINDOW - 1)).toContain("of 12 h have passed");
+  });
+
+  test("control: a workflow change after the candidate's own merge still ends the window", () => {
+    const r = branchMergedRepo();
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows after the merge");
+    const no = soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR);
+    expect(no).toContain("changed .github/workflows/");
+    expect(no).toContain("change the workflows after the merge");
+  });
+
+  test("control: a merge that never brings the tag's workflows onto main is not a window", () => {
+    const r = branchMergedRepo();
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows after the merge");
+    r.commit({ ".github/workflows/ci.yml": wf("0.9.0-rc.1") }, "put them back");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
+  });
+
+  test("control: an annotated tag dated before its own commit is not a window, whatever the clock says", () => {
+    const r = soakedRepo(0);
+    const tagged = spawnSync("git", ["-C", r.dir, ...IDENT, "tag", "-a", "-f", "-m", "backdated", "v0.9.0-rc.1", "v0.9.0-rc.1^{commit}"], {
+      env: { ...process.env, GIT_COMMITTER_DATE: "2000-01-01T00:00:00Z" },
+    });
+    expect(tagged.status, tagged.stderr?.toString()).toBe(0);
+    expect(tagTime(r)).toBeLessThan(1_000_000_000);
+    const no = soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, Math.floor(Date.now() / 1000) + 100 * HOUR);
+    expect(no).toContain("dated before its own commit");
+  });
+
+  test("control: a tag time in the future, or one git cannot read, is refused or throws, never passed", () => {
+    const r = soakedRepo(0);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) - HOUR)).toContain("dated in the future");
+    const blind: Git = (args, ok) => {
+      if (args[0] === "for-each-ref") throw new Error("no refs");
+      return r.git(args, ok);
+    };
+    expect(() => soakRefusal(blind, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toThrow();
+  });
+
+  test("three merges still pass with no clock, and the window is not asked when they do", () => {
+    const r = soakedRepo(3);
+    const how: string[] = [];
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, undefined, (h) => how.push(h))).toBeNull();
+    expect(how).toEqual([]);
+    expect(soakRefusal(soakedRepo(0).git, "0.9.0", "final", "main")).toContain("soaked 0 of 3");
+  });
+
+  test("the fast path takes no window: 0 merges is refused however long ago the tag was", () => {
+    const r = soakedRepo(0);
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "fast" }, tagTime(r) + 100 * HOUR)).toContain("soaked 0 of 1");
+  });
+
+  test("the window does not excuse a final that is not the candidate's tree", () => {
+    const r = soakedRepo(0);
+    r.commit({ "lib/extra.ts": "export const x = 1;\n" }, "slipped in");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("lib/extra.ts");
+  });
 });

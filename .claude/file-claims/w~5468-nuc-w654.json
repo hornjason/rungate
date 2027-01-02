@@ -1,0 +1,16 @@
+{
+  "claims": [
+    {
+      "owner": "w/5468-nuc-w654",
+      "paths": [
+        "lib/release-soak.ts",
+        "scripts/release-guard.ts",
+        "docs/guides/RELEASING.md",
+        "docs/adr/ADR-036-a-release-reaches-latest-after-this-repository-runs-it.md",
+        "test/release-soak.test.ts",
+        "test/crc-f2-release-candidate-cycle.test.ts"
+      ],
+      "issue": 5468
+    }
+  ]
+}

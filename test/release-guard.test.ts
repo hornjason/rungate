@@ -651,11 +651,14 @@ function fakeRoot(version: unknown): string {
  */
 const WORKFLOW_REL = ".github/workflows/ci.yml";
 
-function soakedRoot(version: string, merges: number): string {
+function soakedRoot(version: string, merges: number, ageHours = 0): string {
   const dir = mkdtempSync(join(tmpdir(), "rungate-relsoak-"));
   scratch.push(dir);
+  // ADR-036 amendment 2027-01-02 (#5468): every commit and tag of the fixture is dated `ageHours` ago, so the guard's own clock can read a window.
+  const when = new Date(Date.now() - ageHours * 3600_000).toISOString();
+  const env = { ...process.env, GIT_COMMITTER_DATE: when, GIT_AUTHOR_DATE: when };
   const git = (...args: string[]) => {
-    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf-8" });
+    const r = spawnSync("git", ["-C", dir, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...args], { encoding: "utf-8", env });
     if (r.status !== 0) throw new Error(`git ${args.join(" ")}: ${r.stderr}`);
   };
   const tree = (v: string, extra = "") => {
@@ -869,6 +872,22 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
     const mutant = run(mutantScript(), args);
     expect(mutant.code, mutant.out).toBe(0);
     expect(mutant.out).toContain("soaked 2 of 3");
+  }, 180_000);
+
+  // ADR-036 amendment 2027-01-02 (#5468): the guard reads its own clock against the tag's git date.
+  test("#5468: a candidate with 0 merges soaks on the window, and the guard says which rule passed", () => {
+    const args = (root: string) => [
+      "--phase", "preflight", "--root", root, "--main-ref", "main",
+      "--registry", fakeRegistry({ versions: { "0.2.1": {} }, "dist-tags": { latest: "0.2.1" } }),
+    ];
+    const old = run(SCRIPT, args(soakedRoot("0.3.0", 0, 13)));
+    expect(old.code, old.out).toBe(0);
+    expect(old.out).toContain("soak: passed by the window");
+    expect(old.out).not.toContain("soak: normal"); // no "3 of 3" line for merges that did not happen
+    const fresh = run(SCRIPT, args(soakedRoot("0.3.0", 0, 5)));
+    expect(fresh.code, fresh.out).toBe(1);
+    expect(fresh.out).toContain("soaked 0 of 3");
+    expect(fresh.out).toContain("of 12 h have passed");
   }, 180_000);
 
   test("ADR-036 row 4: a final whose tree is not the candidate's refuses", () => {
