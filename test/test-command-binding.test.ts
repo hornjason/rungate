@@ -108,6 +108,7 @@ describe("#488: one binding decides the test command", () => {
   test("#5475: npm init's placeholder test script reads as no test script", () => {
     const placeholder = 'echo "Error: no test specified" && exit 1';
     const root = project({ script: placeholder });
+    const manifestBefore = readFileSync(join(root, "package.json"), "utf-8");
     expect(testCommandDecision(root)).toMatchObject({ command: "bun test", source: "default" });
     expect(testCommandDecision(root).reason).toContain("placeholder");
     expect(ciTestStep(root)).toBe("bun test");
@@ -122,7 +123,12 @@ describe("#488: one binding decides the test command", () => {
     });
     expect(committed).toMatchObject({ status: "decided", decision: { command: "bun test", source: "default" } });
 
-    // The manifest keeps the placeholder byte for byte: rungate never edits it.
+    // Criterion 4: after the generators ran, the manifest is byte for byte what npm wrote, so a later
+    // "fix" that rewrites package.json turns this red. The same text feeds the committed form above.
+    writeFileSync(join(root, "AGENTS.md"), "# t\n\n## Workflow\n- x\n");
+    injectEnvironmentSection(root, []);
+    expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(manifestBefore);
+    expect(manifest).toBe(manifestBefore);
     expect(JSON.parse(manifest).scripts.test).toBe(placeholder);
 
     // A trailing space is the same string (the check trims).
