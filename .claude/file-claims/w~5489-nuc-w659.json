@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5489-nuc-w659",
+      "paths": [
+        "lib/scaffold/owned-files.ts",
+        "lib/scaffold/write-steps.ts",
+        "test/agents-md-sections.test.ts"
+      ],
+      "issue": 5489
+    }
+  ]
+}

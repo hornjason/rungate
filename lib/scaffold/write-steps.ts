@@ -63,7 +63,7 @@ import { ensureConfigTrackable, reportIgnoredOwnedFiles } from "../config-tracka
 import type { ProjectType } from "../generators/types";
 import { DEFAULT_PROFILE, isStepIncluded, PROFILE_RECORD_PATH, profileRecord, type ScaffoldProfile } from "./profiles";
 import { deferUndeclaredSpecs } from "./spec-scope";
-import { OWNED_FILES } from "./owned-files";
+import { AGENTS_MD_KEPT_PATH, OWNED_FILES, decideAgentsMdKeep } from "./owned-files";
 
 export interface WriteStepOptions {
   force?: boolean;
@@ -163,6 +163,73 @@ export function assertScaffoldConfigReadable(projectPath: string): void {
   }
 }
 
+/**
+ * Keep a hand-written AGENTS.md's bytes before the regenerate drops them (#5489).
+ * Returns whether AGENTS.md may be written now: false only when the old bytes
+ * needed keeping and are not on disk, which a `PRESERVED:` line then says. A
+ * link or a non-file at AGENTS.md is left to `regenerateOwned`'s own refusal,
+ * and nothing is read through it.
+ */
+function keepHandWrittenAgentsMd(projectPath: string, generated: string, actions: string[]): boolean {
+  const source = join(projectPath, "AGENTS.md");
+  let existing: string | null = null;
+  try {
+    if (lstatSync(source).isFile()) {
+      const raw = readFileSync(source);
+      existing = raw.toString("utf-8");
+      // A file that is not valid UTF-8 cannot be kept byte for byte through a string write, so it is
+      // withheld, not mangled: the decoded copy would replace bytes the regenerate then overwrites.
+      if (!Buffer.from(existing, "utf-8").equals(raw)) {
+        // Gated on the file being hand-written (no generated heading), never on what it would drop:
+        // an invalid byte on a retained line (inside Hard Constraints) is also rewritten as U+FFFD.
+        if (!/^## Project Identity\s*$/m.test(existing)) {
+          actions.push(
+            `PRESERVED: AGENTS.md left as it is — it is not valid UTF-8, so it cannot be kept byte for byte in ` +
+              `${AGENTS_MD_KEPT_PATH}. Re-save it as UTF-8 and re-run.`,
+          );
+          return false;
+        }
+        return true;
+      }
+    }
+  } catch {
+    existing = null;
+  }
+  const keep = decideAgentsMdKeep(existing, generated);
+  if (!keep.keep || existing === null) return true;
+
+  const target = join(projectPath, AGENTS_MD_KEPT_PATH);
+  let onDisk: "absent" | "same" | "other" = "absent";
+  try {
+    const st = lstatSync(target);
+    onDisk = st.isFile() && readFileSync(target, "utf-8") === existing ? "same" : "other";
+  } catch {
+    onDisk = "absent";
+  }
+  if (onDisk === "other") {
+    actions.push(
+      `PRESERVED: AGENTS.md left as it is — ${AGENTS_MD_KEPT_PATH} already holds other bytes or is not a plain file, ` +
+        `so the old AGENTS.md has nowhere to be kept. Move or delete ${AGENTS_MD_KEPT_PATH} and re-run.`,
+    );
+    return false;
+  }
+  if (onDisk === "absent") {
+    safeWrite(target, existing, AGENTS_MD_KEPT_PATH, actions);
+    try {
+      if (readFileSync(target, "utf-8") !== existing) throw new Error("not written");
+    } catch {
+      actions.push(`PRESERVED: AGENTS.md left as it is — ${AGENTS_MD_KEPT_PATH} could not be written, so the old AGENTS.md has nowhere to be kept.`);
+      return false;
+    }
+  }
+  actions.push(
+    `KEPT: AGENTS.md as it was, in ${AGENTS_MD_KEPT_PATH} — ${keep.dropped} line(s) of it are not in the generated file; ` +
+      `move the rules you want agents to follow under ## Hard Constraints (every scaffold keeps that section), ` +
+      `or run \`rungate extract-constraints .\` to list the ones it can read`,
+  );
+  return true;
+}
+
 export function runScaffoldWriteSteps(
   projectPath: string,
   projectType: ProjectType,
@@ -224,7 +291,12 @@ export function runScaffoldWriteSteps(
   // section the spec guarantees survives regeneration, and the symlink
   // refusal every other owned file has had since #507 — a raw write FOLLOWS
   // a link, so an `AGENTS.md ->` anywhere was a write outside the project.
-  regenerateOwned(join(projectPath, "AGENTS.md"), agentsMd, "AGENTS.md", actions, "section-preserving");
+  // #5489: a hand-written AGENTS.md (no `## Project Identity`) loses every line outside Hard Constraints
+  // here, so its bytes go to AGENTS_MD_KEPT_PATH first, and AGENTS.md is written only once they are on disk.
+  const agentsMdWritable = keepHandWrittenAgentsMd(projectPath, agentsMd, actions);
+  if (agentsMdWritable) {
+    regenerateOwned(join(projectPath, "AGENTS.md"), agentsMd, "AGENTS.md", actions, "section-preserving");
+  }
   refreshAgentsMd(projectPath, projectType, actions);
 
   // Phase 0.6: Create copilot instructions
@@ -292,7 +364,8 @@ What does this workflow produce?
   if (isStepIncluded("generateOrAuditProjectHarness", profile)) {
     generateOrAuditProjectHarness(projectPath, actions, { pruneConsumers });
   }
-  injectEnvironmentSection(projectPath, actions);
+  // A withheld AGENTS.md (#5489) stays byte-identical: this step appends to one that lacks the section.
+  if (agentsMdWritable) injectEnvironmentSection(projectPath, actions);
   if (isStepIncluded("generateAgentBriefsStep", profile)) {
     generateAgentBriefsStep(projectPath, actions);
   }

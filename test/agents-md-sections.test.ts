@@ -18,6 +18,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -222,6 +223,115 @@ describe("#568: the one section the spec guarantees survives regeneration", () =
     expect(anchored.content.indexOf("## Hard Constraints")).toBeLessThan(anchored.content.indexOf("## Rules"));
     expect(anchored.lost).toEqual([]);
   });
+});
+
+/**
+ * #5489: the first scaffold over a hand-written AGENTS.md (no `## Project
+ * Identity`, which every generated one carries) keeps the old bytes in
+ * `AGENTS.before-rungate.md`, since regeneration drops every line outside
+ * Hard Constraints. Regeneration itself is unchanged (SC-11, SC-1950).
+ */
+describe("#5489: a hand-written AGENTS.md is kept beside the regenerated one", () => {
+  const KEPT_FILE = "AGENTS.before-rungate.md";
+  const HAND_WRITTEN =
+    "# AGENTS.md\n\nHow this repo is run.\n\n## Deploy\n\n" +
+    "- Never run `make deploy` from a laptop; only the release job deploys.\n" +
+    "- Port 9443 is the admin socket. Do not bind anything else to it.\n\n" +
+    "## Style\n\n- Tabs, not spaces.\n";
+  const keptLines = (out: string): string[] => out.split("\n").map(l => l.trim()).filter(l => l.startsWith("KEPT:"));
+  const keptOf = (root: string): string => readFileSync(join(root, KEPT_FILE), "utf-8");
+
+  test("a hand-written file is kept byte for byte, AGENTS.md is regenerated as before, and a second run keeps nothing new", () => {
+    const seeded = `${HAND_WRITTEN}\n${CONSTRAINTS}\n`;
+    const root = project(seeded);
+    const out = scaffold(root);
+
+    expect(existsSync(join(root, KEPT_FILE)), "the old AGENTS.md was not kept").toBe(true);
+    expect(keptOf(root)).toBe(seeded);
+    const after = agentsMdOf(root);
+    expect(after, "AGENTS.md was not regenerated").toContain("## Commands");
+    for (const line of CONSTRAINTS.split("\n")) expect(after).toContain(line);
+    expect(after).not.toContain("Port 9443");
+    expect(out).toContain(`CREATED: ${KEPT_FILE}`);
+    expect(keptLines(out)).toHaveLength(1);
+    expect(keptLines(out)[0]).toContain(KEPT_FILE);
+
+    const second = scaffold(root);
+    expect(keptLines(second), "a second run reported a keep").toEqual([]);
+    expect(agentsMdOf(root)).toBe(after);
+    expect(keptOf(root)).toBe(seeded);
+  }, 240_000);
+
+  test("controls: a generated file, no file, and a Hard-Constraints-only file keep nothing", () => {
+    for (const seed of [
+      `# consumer\n\n## Project Identity\n\nA consumer.\n\n${CONSTRAINTS}\n\n## Workflow\n\n- **Test:** \`bun test\`\n`,
+      null,
+      `${CONSTRAINTS}\n`,
+    ]) {
+      const root = project(seed);
+      const out = scaffold(root);
+      expect(existsSync(join(root, KEPT_FILE)), `a kept file appeared for ${JSON.stringify(seed?.slice(0, 20))}`).toBe(false);
+      expect(keptLines(out)).toEqual([]);
+      expect(agentsMdOf(root)).toContain("## Commands");
+    }
+  }, 240_000);
+
+  test("a kept path that holds other bytes, or a link, leaves AGENTS.md as it is and names both files", () => {
+    const seeded = `${HAND_WRITTEN}\n${CONSTRAINTS}\n`;
+
+    const taken = project(seeded);
+    writeFileSync(join(taken, KEPT_FILE), "someone else's notes\n");
+    const out = scaffold(taken);
+    expect(agentsMdOf(taken), "AGENTS.md was overwritten with the copy not on disk").toBe(seeded);
+    expect(keptOf(taken)).toBe("someone else's notes\n");
+    const refusal = out.split("\n").map(l => l.trim()).find(l => l.startsWith("PRESERVED: AGENTS.md"));
+    expect(refusal, "no PRESERVED line").toBeDefined();
+    expect(refusal).toContain(KEPT_FILE);
+    expect(keptLines(out)).toEqual([]);
+
+    const linked = project(seeded);
+    const elsewhere = join(linked, "elsewhere.md");
+    writeFileSync(elsewhere, "target\n");
+    symlinkSync(elsewhere, join(linked, KEPT_FILE));
+    const linkedOut = scaffold(linked);
+    expect(agentsMdOf(linked)).toBe(seeded);
+    expect(readFileSync(elsewhere, "utf-8")).toBe("target\n");
+    expect(linkedOut).toMatch(/PRESERVED: AGENTS\.md.*AGENTS\.before-rungate\.md/);
+
+    const dir = project(seeded);
+    mkdirSync(join(dir, KEPT_FILE));
+    const dirOut = scaffold(dir);
+    expect(agentsMdOf(dir)).toBe(seeded);
+    expect(dirOut).toMatch(/PRESERVED: AGENTS\.md.*AGENTS\.before-rungate\.md/);
+  }, 240_000);
+
+  test("a link at AGENTS.md is never read through, and bytes that are not UTF-8 are withheld rather than mangled", () => {
+    const linkRoot = project(null);
+    const target = join(linkRoot, "elsewhere.md");
+    writeFileSync(target, HAND_WRITTEN);
+    symlinkSync(target, join(linkRoot, "AGENTS.md"));
+    const out = scaffold(linkRoot);
+    expect(existsSync(join(linkRoot, KEPT_FILE)), "a link's target was read into a kept file").toBe(false);
+    expect(keptLines(out)).toEqual([]);
+    // The target is not asserted unchanged: a later step, injectEnvironmentSection, writes through a link (not this card).
+    expect(lstatSync(join(linkRoot, "AGENTS.md")).isSymbolicLink()).toBe(true);
+
+    const latin1 = Buffer.concat([Buffer.from(HAND_WRITTEN.replace("Tabs", "T")), Buffer.from([0xe9, 0x0a])]);
+    const bad = project(null);
+    writeFileSync(join(bad, "AGENTS.md"), latin1);
+    const badOut = scaffold(bad);
+    expect(readFileSync(join(bad, "AGENTS.md")).equals(latin1), "AGENTS.md was overwritten").toBe(true);
+    expect(existsSync(join(bad, KEPT_FILE))).toBe(false);
+    expect(badOut).toMatch(/PRESERVED: AGENTS\.md.*not valid UTF-8/);
+
+    // An invalid byte on a line the regenerate retains (inside Hard Constraints) drops nothing, and is still withheld.
+    const inHc = Buffer.concat([Buffer.from("## Hard Constraints\n\n- Caf"), Buffer.from([0xe9]), Buffer.from(" only\n")]);
+    const hc = project(null);
+    writeFileSync(join(hc, "AGENTS.md"), inHc);
+    const hcOut = scaffold(hc);
+    expect(readFileSync(join(hc, "AGENTS.md")).equals(inHc), "AGENTS.md was rewritten with U+FFFD").toBe(true);
+    expect(hcOut).toMatch(/PRESERVED: AGENTS\.md.*not valid UTF-8/);
+  }, 240_000);
 });
 
 /**
