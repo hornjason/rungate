@@ -4,7 +4,7 @@ description: Work one issue from the Ready lane to a merged pull request — cla
 doc-type: reference
 status: active
 updated: 2026-11-30
-generated-sha: 4a9a1ec1b27a0aec
+generated-sha: 4e45d6295aac8e3b
 ---
 
 Work one issue to a merged pull request. With an argument, work issue
@@ -73,7 +73,7 @@ remote.
    prints the head to pin. Arm the merge with that head:
    `gh pr merge <PR> --squash --auto --match-head-commit <sha>`.
    Before any push to a pull request whose merge is armed, disarm it: `gh pr merge <PR> --disable-auto`. GitHub keeps auto-merge armed across a push, and `--match-head-commit` is read only when the merge is armed, so the old arming could merge a new head that `verify-merge-ref` never checked. After the push, pin again from the top of this step: `bun bin/rungate.ts verify-merge-ref --pr <PR>` on the new head, then arm with that head.
-   Once a pull request is open, nobody merges main into its branch until the merge turn's update-branch (the one `gh pr update-branch <PR>` that brings a branch GitHub reads as BEHIND up to date just before the final pin), whoever updates the branch, the owner's account included: each such merge is a push, so CI runs again and waits again. There are two exceptions: (1) `git merge-tree --write-tree HEAD origin/main` exits 1, or GitHub reads the PR as DIRTY (a conflict); (2) a required check on the head is red, and main carries its fix. The merge turn's own update-branch, and the Full suite on that final head, stay as they are.
+   Once a pull request is open, nobody merges main into its branch until the merge turn's update-branch (when GitHub reads the branch as BEHIND its base just before the final pin, run `gh pr update-branch <PR>` once, then pin the new head from the top of this step), whoever updates the branch, the owner's account included: each such merge is a push, so CI runs again and waits again. There are two exceptions: (1) `git merge-tree --write-tree HEAD origin/main` exits 1, or GitHub reads the PR as DIRTY (a conflict); (2) a required check on the head is red, and main carries its fix. The merge turn's own update-branch, and the Full suite on that final head, stay as they are.
    A release PR (the guide puts `ai-review-override` on it) merges by hand and never with `--auto`: pin it with `bun bin/rungate.ts verify-merge-ref --pr <PR> --by-hand`, then merge in the mode the repository's release guide names for it. When the tag sits on the release branch's commit that is `gh pr merge <PR> --merge --match-head-commit <sha>`, because a squash leaves that commit off main and the release cannot be published from it; where the guide says `--squash`, as for a final, it is that.
    A finding is blocking when its thread is tagged `Important` and advisory when it is tagged `Nit`; a red
    `ai-review` check with no `Important` thread is carried replies, not a finding: reply to each thread, then `gh run rerun`
