@@ -175,7 +175,13 @@ describe("SC-364: re-scaffold produces identical output", () => {
 
     scaffold(project);
     const restored = snapshot(project);
-    expect(diffKeys(before, restored), "re-scaffold did not reproduce the original bytes").toEqual([]);
+    // #5489: the corrupted AGENTS.md has no `## Project Identity`, so it reads as hand-written and its
+    // bytes are kept beside the regenerated one. That file is the only difference, and it holds the corruption.
+    expect(diffKeys(before, restored), "re-scaffold did not reproduce the original bytes").toEqual([
+      "AGENTS.before-rungate.md (added)",
+    ]);
+    expect(readFileSync(join(project, "AGENTS.before-rungate.md"), "utf-8")).toBe("CORRUPTED BY TEST\n");
+    rmSync(join(project, "AGENTS.before-rungate.md"));
   }, 300_000);
 
   test("an edited rule file is preserved instead, and the run says so", () => {
