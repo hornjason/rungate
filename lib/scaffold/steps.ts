@@ -6684,19 +6684,32 @@ function applyTestScript(pkg: Record<string, any>): "added" | "present" | "unusa
   return "added";
 }
 
+/** #5470: the one line for a non-object `scripts`, said by whichever of the Phase 0 and Phase 3 calls reaches it first. */
+const SCRIPTS_NOT_OBJECT_LINE = "UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so no test script was added; add a \"test\" script";
+
+function pushOnce(actions: string[], line: string): void {
+  if (!actions.includes(line)) actions.push(line);
+}
+
 /**
  * #3816, SC-73: the generated suite's PKG-2 needs `scripts.test`. `addPaiHarnessDevDep` writes it
  * on its add/migrate paths and calls this on its skip path, so a package.json that already pins
  * rungate still gets it. It adds `bun test` (the default `scanProject` uses) when `scripts.test`
  * is missing and never overwrites one. A package.json it cannot read as an object, a symbolic
- * link, or a non-object `scripts` is reported and left untouched. (A malformed file never gets
- * this far: `addPaiHarnessDevDep` parses it first and throws, as it did before.)
+ * link, or a non-object `scripts` is reported and left untouched.
+ * #5470: `runScaffoldWriteSteps` also calls it in Phase 0 (`early`), before AGENTS.md is generated,
+ * because the Tech line reads `scripts.test`; the Phase 3 calls then find the field present. One
+ * fact gets one line per run: an `early` call says nothing about a symbolic link or a malformed
+ * file (`addPaiHarnessDevDep` reports or throws on those, as before), and the non-object `scripts`
+ * line is pushed once whichever call reaches it first.
  */
-export function ensurePackageTestScript(projectPath: string, actions: string[]): void {
+export function ensurePackageTestScript(projectPath: string, actions: string[], opts: { early?: boolean } = {}): void {
   const pkgPath = join(projectPath, "package.json");
   if (!existsSync(pkgPath)) return;
   // A write would follow a link out of the project, as `safeWrite` refuses to.
   if (lstatSync(pkgPath).isSymbolicLink()) {
+    // Phase 0 (`early`) stays silent on what `addPaiHarnessDevDep` reports itself (its own REFUSED line), so one fact gets one line.
+    if (opts.early) return;
     actions.push("REFUSED: package.json scripts.test (a symbolic link; the scaffold does not write through one, and the target may be outside this project)");
     return;
   }
@@ -6707,12 +6720,14 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
     pkg = JSON.parse(raw);
     if (pkg === null || typeof pkg !== "object" || Array.isArray(pkg)) throw new Error("not a JSON object");
   } catch (e) {
+    // `addPaiHarnessDevDep` throws on a malformed file, as it did before: the early call adds no line of its own.
+    if (opts.early) return;
     actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be read (${(e as Error).message}), so nothing was written; add "scripts": { "test": "bun test" }`);
     return;
   }
   const outcome = applyTestScript(pkg);
   if (outcome === "unusable") {
-    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so nothing was written; add a \"test\" script");
+    pushOnce(actions, SCRIPTS_NOT_OBJECT_LINE);
     return;
   }
   if (outcome === "present") return;
@@ -6723,7 +6738,7 @@ export function ensurePackageTestScript(projectPath: string, actions: string[]):
   try {
     writeFileSync(pkgPath, eol === "\n" ? body : body.replace(/\n/g, eol));
   } catch (e) {
-    actions.push(`UNMEASURED: package.json scripts.test (OWED) — package.json could not be written (${(e as Error).message}); add "scripts": { "test": "bun test" }`);
+    pushOnce(actions, `UNMEASURED: package.json scripts.test (OWED) — package.json could not be written (${(e as Error).message}); add "scripts": { "test": "bun test" }`);
     return;
   }
   actions.push("UPDATED: package.json (scripts.test)");
@@ -6989,7 +7004,7 @@ export function addPaiHarnessDevDep(root: string, actions: string[], version?: s
   // The same rule as the skip path (#3816): add `scripts.test` when missing, never replace one
   // (an empty string included), and leave a non-object `scripts` for the consumer.
   if (applyTestScript(pkg) === "unusable") {
-    actions.push("UNMEASURED: package.json scripts.test (OWED) — \"scripts\" is not an object, so no test script was added; add a \"test\" script");
+    pushOnce(actions, SCRIPTS_NOT_OBJECT_LINE);
   }
 
   writeFileSync(pkgPath, JSON.stringify(pkg, null, 2) + "\n");

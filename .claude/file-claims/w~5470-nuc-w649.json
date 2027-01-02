@@ -1,0 +1,13 @@
+{
+  "claims": [
+    {
+      "owner": "w/5470-nuc-w649",
+      "paths": [
+        "lib/scaffold/write-steps.ts",
+        "test/scaffold-fresh-repo.test.ts",
+        "lib/scaffold/steps.ts"
+      ],
+      "issue": 5470
+    }
+  ]
+}
