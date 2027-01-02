@@ -559,7 +559,7 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
   }, 60_000);
 
   test("the same manifest with a tracked legacy.js: the OWED line names legacy.js", () => {
-    const root = fresh({ type: "commonjs", main: "legacy.js", scripts: { test: "bun test" }, devDependencies: { rungate: "^7.7.73" } },{ "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
+    const root = fresh({ type: "commonjs", main: "legacy.js", scripts: { test: "bun test" }, devDependencies: { rungate: "^7.7.73" } }, { "legacy.js": "module.exports = 1;\n" }, ["legacy.js"]);
     const before = readFileSync(join(root, "package.json"), "utf-8");
     const out = scaffold(root);
     expect(readFileSync(join(root, "package.json"), "utf-8")).toBe(before);
@@ -572,7 +572,7 @@ describe("a fresh code repository's package type (#5188, SC-73)", () => {
     const odd = fresh({ type: 5 });
     const oddOwed = owedPkg2(scaffold(odd));
     expect(oddOwed.length).toBe(1);
-    expect(oddOwed[0]).toContain("5");
+    expect(oddOwed[0]).toContain('"type": 5');
     expect(read(odd).type).toBe(5);
 
     const root = repoWith(JSON.stringify({ name: "no-git", version: "1.0.0", type: "commonjs" }));
