@@ -270,37 +270,33 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
     expect(lintRenderedTree(noSpecs.root, SURFACE_LINTS)).toEqual([]);
   }, 180_000);
 
-  test("#5477: the absence wording excuses only a missing target; a plain line, or a present file's missing table, is still a finding", () => {
-    const missing = "Read `docs/missing-guide.md` first.";
-    const plain = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", missing), [danglingReadTargets()]);
+  // #5477 (ruling coord-decisions-141): no English is read; only `(absent: <reason>)` straight after the path excuses.
+  test("#5477: the marker straight after the path excuses a missing target; a plain line is a finding", () => {
+    const missing = "Read `docs/missing-guide.md`";
+    const plain = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `${missing} first.`), [danglingReadTargets()]);
     expect(plain.map(f => f.message)).toEqual([expect.stringContaining("not in the rendered tree")]);
-    for (const q of ["(absent: the project has none)", "if it exists", "when present"]) {
-      const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `${missing} ${q}`);
-      expect(lintRenderedTree(root, [danglingReadTargets()]), q).toEqual([]);
-    }
-    // The qualifier covers a file that is not there, never a table a present file lacks.
-    const table = plantedCopy(rendered[0].root, ".claude/agents/discovery.md", "Look up the governing spec in the AGENTS.md Specs table (absent: no specs).");
-    const findings = lintRenderedTree(table, [danglingReadTargets()]);
-    expect(findings).toHaveLength(1);
-    expect(findings[0].message).toContain("Specs table in AGENTS.md");
+    const marked = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `${missing} (absent: the project has none) first.`);
+    expect(lintRenderedTree(marked, [danglingReadTargets()])).toEqual([]);
   });
 
-  test("#5477 review: the wording is read per target, so one file's qualifier never excuses another named earlier on the line", () => {
+  test("#5477: wording is not a marker: 'if it exists', 'when present', 'absent' elsewhere, a marker after other text, an empty reason", () => {
+    for (const tail of ["if it exists.", "when present.", "first; the file may be absent.", "first, then (absent: none).", "(absent:)", "(absent: )"]) {
+      const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", `Read \`docs/missing-guide.md\` ${tail}`);
+      expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message), tail).toEqual([expect.stringContaining("docs/missing-guide.md")]);
+    }
+  });
+
+  test("#5477: with two paths and one marker, only the marked path is excused", () => {
     const line = "Read `docs/missing-one.md` and `docs/missing-two.md` (absent: the project has none).";
     const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
     expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
   });
 
-  test("#5479 review: a bare present path ends the earlier target's wording, so the missing file before it is still a finding", () => {
-    const line = "Read `docs/missing-one.md` then docs/guides/present.md (absent: the project has none).";
-    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line);
-    expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
-  });
-
-  test("#5479 review: a qualifier placed before the next file, after the missing one, excuses the missing one", () => {
-    const line = "Read `docs/missing-one.md` and, when present, read `docs/missing-two.md`.";
-    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line);
-    expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  test("#5477: the marker covers a file that is not there, never a table a present file lacks", () => {
+    const table = plantedCopy(rendered[0].root, ".claude/agents/discovery.md", "Look up the governing spec in the Specs table in `AGENTS.md` (absent: no specs).");
+    const findings = lintRenderedTree(table, [danglingReadTargets()]);
+    expect(findings).toHaveLength(1);
+    expect(findings[0].message).toContain("Specs table in AGENTS.md");
   });
 
   test("#5479 review: a dangling specs/ link is not shown absent, so the missing specs rule is still a finding", () => {

@@ -6,7 +6,9 @@
         "lib/surface-lint.ts",
         "test/rendered-surface.test.ts",
         "test/prompt-audit-command.test.ts",
-        "test/brief-table-references.test.ts"
+        "test/brief-table-references.test.ts",
+        "templates/agent-briefs/discovery.md",
+        ".claude/agents/discovery.md"
       ],
       "issue": 5477
     }

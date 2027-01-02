@@ -436,7 +436,7 @@ export interface ReadTarget {
   target: string;
   /** Set when the instruction names a table in that file, e.g. "the Specs table". */
   table: string | null;
-  /** The text after this target, up to the next path on the line, carries the absence wording, so it says what a missing target means (#5477). */
+  /** The text right after this target is the `ABSENCE_MARKER`, so the target is said to be optional (#5477). */
   qualified: boolean;
 }
 
@@ -454,52 +454,16 @@ const TABLE_IN = /\b([A-Z][\w-]*)\s+table\s+in\s+`?([\w./@-]+\.md)`?/g;
 const FILE_TABLE = /`?([\w./@-]+\.md)`?\s+([A-Z][\w-]*)\s+table\b/g;
 
 /**
- * Words that say, on the line that names a file, what its absence means: "absent",
- * "if it exists", "when present". A line carrying one tells the agent the file may
- * be missing; it does not claim the file is there. The brief test reads this same
- * constant (#5477), so the lint and the test cannot drift apart again.
+ * The marker that says a file may be missing: `(absent: <reason>)` straight after
+ * the path, only spaces between. Tested against the text that follows a target.
+ * Nothing else excuses a missing target: no English is read (#5477). The brief
+ * test reads this same constant, so the lint and the test cannot drift apart.
  */
-export const ABSENCE_QUALIFIER = /\babsent\b|\bif it exists\b|\bwhen present\b/i;
+export const ABSENCE_MARKER = /^ *\(absent:\s*[^)\s][^)]*\)/;
 
-/** A backticked token, or a bare path holding a slash: the spans `readTargets` reads a target from. */
-const PATH_SPAN = /`([^`\s]+)`|(?<![`\w/.])(\.?[\w@-]+(?:\/[\w.@-]+)+\.(?:md|json|ya?ml|ts|js|txt))(?![`\w/])/g;
-
-/**
- * Whether the wording that follows a target, up to the next path-like span on the
- * line (backticked or bare), carries the absence qualifier. Read per target, so a
- * qualifier that follows another path never excuses this one. The wording may sit
- * anywhere in that stretch, so one placed before the next file ("Read `a.md` and,
- * when present, `b.md`") still excuses `a.md`: the card allows the qualifier
- * anywhere on the target's own stretch of the line (#5479 review).
- */
-function qualifiedAfter(ln: string, end: number): boolean {
-  let rest = ln.slice(end);
-  for (const m of rest.matchAll(PATH_SPAN)) {
-    if (PATHISH.test(m[1] ?? m[2])) {
-      rest = rest.slice(0, m.index);
-      break;
-    }
-  }
-  // "... and, when present, read `b.md`": the wording that leads into the next read describes
-  // that read, not this target, so the stretch ends at its first clause boundary (#5479 review).
-  if (rest.length < ln.length - end && READ_VERB.test(rest)) rest = rest.split(/,|;|\band\b|\bthen\b/i)[0];
-  return ABSENCE_QUALIFIER.test(rest);
-}
-
-/**
- * Whether the clause that leads into a target, right before its read verb
- * ("... and, when present, read `b.md`"), carries the absence qualifier: it
- * describes that target, so the optional file is the one excused (#5479 review).
- */
-function leadInQualified(ln: string, start: number): boolean {
-  const before = ln.slice(0, start);
-  if (!READ_VERB.test(before)) return false;
-  const clauses = before.split(/,|;|\band\b|\bthen\b/i);
-  return clauses.length >= 3 && ABSENCE_QUALIFIER.test(clauses[clauses.length - 2]);
-}
-
-function qualifiedFor(ln: string, start: number, end: number): boolean {
-  return qualifiedAfter(ln, end) || leadInQualified(ln, start);
+/** Whether the text after a target's end starts with `ABSENCE_MARKER`. */
+function qualifiedAt(ln: string, end: number): boolean {
+  return ABSENCE_MARKER.test(ln.slice(end));
 }
 
 /** Every read instruction in the surface, with the target it names. */
@@ -517,7 +481,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         re.lastIndex = 0;
         for (const m of ln.matchAll(re)) {
           const [table, target] = re === TABLE_IN ? [m[1], m[2]] : [m[2], m[1]];
-          out.push({ file, line: i + 1, target, table, qualified: qualifiedFor(ln, m.index ?? 0, (m.index ?? 0) + m[0].length) });
+          out.push({ file, line: i + 1, target, table, qualified: qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
           seen.add(target);
         }
       }
@@ -529,7 +493,7 @@ export function readTargets(surface: RenderedSurface): ReadTarget[] {
         if (seen.has(target) || !PATHISH.test(target)) continue;
         if (!READ_VERB.test(ln.slice(0, m.index))) continue;
         seen.add(target);
-        out.push({ file, line: i + 1, target, table: null, qualified: qualifiedFor(ln, m.index ?? 0, (m.index ?? 0) + m[0].length) });
+        out.push({ file, line: i + 1, target, table: null, qualified: qualifiedAt(ln, (m.index ?? 0) + m[0].length) });
       }
     });
   }
@@ -590,10 +554,8 @@ function hasTableNamed(text: string, name: string): boolean {
  * AGENTS.md Specs table", the rendered AGENTS.md has no such table, and the
  * brief omits CLAUDE.md, so the agent had no second way to find the spec.
  *
- * One exception (#5477): a file that is not there, named on a line carrying
- * `ABSENCE_QUALIFIER`, is a sentence about its absence and not a finding. The
- * wording is read per target (the text after it, up to the next path on the line),
- * and it excuses a missing file only, never a missing table in a file that is
+ * One exception (#5477): a file that is not there, followed directly by
+ * `ABSENCE_MARKER`, is said to be optional and is not a finding. It excuses a missing file only, never a missing table in a file that is
  * there; nor the specs rule in a tree `scanSpecs` finds specs in.
  */
 export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): SurfaceLint {
@@ -605,7 +567,7 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
         const at = resolveTarget(surface, t.target, packageRoot);
         if (at === "unread") continue;
         if (at === null) {
-          // A missing file named on a line that says what its absence means is a sentence, not a broken read.
+          // A missing file followed by the absence marker is said to be optional, not a broken read.
           // The specs rule is written only once `specs/` holds a spec, so where a
           // project has specs its absence is a real defect, qualified or not.
           // `scanSpecs` is the generator's own decider for writing that rule.

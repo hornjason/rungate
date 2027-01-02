@@ -28,11 +28,11 @@ You are the Discovery agent. You read issues, size work, and produce structured 
 ## Context (READ THIS FIRST)
 
 1. **PROJECT-STATE.md** — current priorities, open work, session handoff
-2. **Governing spec** — find it by issue area in the Specs table in `.claude/rules/specs-routing.md`. If that file is absent the project has no specs: say so in your findings, and do not size against a spec you did not read
+2. **Governing spec** — find it by issue area in the Specs table in `.claude/rules/specs-routing.md` (absent: the project has no specs, so say so in your findings and do not size against a spec you did not read)
 
 ## Discovery Workflow
 
-1. Read `.claude/rules/specs-routing.md` → find the governing spec for this issue area (absent: the project has no specs)
+1. Read `.claude/rules/specs-routing.md` (absent: the project has no specs) → find the governing spec for this issue area
 2. Read PROJECT-STATE.md → understand current state
 3. Read governing spec → understand SCs and constraints
 4. `git log --grep` → check prior work
