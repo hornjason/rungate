@@ -743,6 +743,48 @@ describe("soakRefusal: the clock window (ADR-036 amendment, #5468)", () => {
     expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
   });
 
+  // The real flow: the candidate is tagged on a branch whose workflows carry the new pins, a commit follows
+  // the tag on that branch, and the branch merges --no-ff into a main with older pins. The merge changes the
+  // workflows against its first parent, and it is the candidate arriving, not a change after it.
+  function branchMergedRepo(): Repo {
+    const r = newRepo();
+    r.commit({ ...base("0.8.9") }, "base");
+    r.git(["checkout", "-q", "-b", "cand"]);
+    r.commit({ ...base("0.9.0-rc.1") }, "release candidate");
+    r.git(["tag", "v0.9.0-rc.1"]);
+    r.commit({ "lib/after-tag.ts": "export const t = 1;\n" }, "post-tag commit on the branch");
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ "lib/other.ts": "export const o = 1;\n" }, "other main work (#1)");
+    r.git([...IDENT, "merge", "--no-ff", "-q", "-m", "Merge pull request #2 (the candidate)", "cand"]);
+    r.git(["checkout", "-q", "-b", "final", "v0.9.0-rc.1"]);
+    r.commit({ ...base("0.9.0"), "SUCCESS.md": standing("0.9.0") }, "final");
+    return r;
+  }
+
+  test("the candidate's own --no-ff merge into main does not end its window", () => {
+    const r = branchMergedRepo();
+    const how: string[] = [];
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + WINDOW + 1, (h) => how.push(h))).toBeNull();
+    expect(how).toHaveLength(1);
+  });
+
+  test("control: a workflow change after the candidate's own merge still ends the window", () => {
+    const r = branchMergedRepo();
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows after the merge");
+    const no = soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR);
+    expect(no).toContain("changed .github/workflows/");
+    expect(no).toContain("change the workflows after the merge");
+  });
+
+  test("control: a merge that never brings the tag's workflows onto main is not a window", () => {
+    const r = branchMergedRepo();
+    r.git(["checkout", "-q", "main"]);
+    r.commit({ ".github/workflows/ci.yml": wf("other") }, "change the workflows after the merge");
+    r.commit({ ".github/workflows/ci.yml": wf("0.9.0-rc.1") }, "put them back");
+    expect(soakRefusal(r.git, "0.9.0", "final", "main", { kind: "normal", why: "" }, tagTime(r) + 100 * HOUR)).toContain("changed .github/workflows/");
+  });
+
   test("control: an annotated tag dated before its own commit is not a window, whatever the clock says", () => {
     const r = soakedRepo(0);
     const tagged = spawnSync("git", ["-C", r.dir, ...IDENT, "tag", "-a", "-f", "-m", "backdated", "v0.9.0-rc.1", "v0.9.0-rc.1^{commit}"], {

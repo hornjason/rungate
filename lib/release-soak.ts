@@ -260,7 +260,7 @@ export function soakMerges(git: Git, candidateTag: string, mainRef: string): num
 export interface SoakWindow {
   passed: boolean;
   elapsedHours: number;
-  /** The first first-parent commit of `mainRef` after the tag whose diff touched `.github/workflows/`; null when none did. */
+  /** The first first-parent commit of `mainRef`, from the candidate's arrival, whose `.github/workflows/` tree differs from the tag's; null when none does. */
   workflowChange: string | null;
   /** Why the clock reads nothing (a tag dated in the future or before its own commit); null when it reads. */
   clockFault: string | null;
@@ -268,9 +268,10 @@ export interface SoakWindow {
 
 /**
  * The window rule (ADR-036 amendment 2027-01-02, #5468): `SOAK_WINDOW_HOURS` have passed since the
- * candidate's tag AND no first-parent commit of `mainRef` after the tag touched `.github/workflows/`. The first-parent
- * path history (the line `soakMergeShas` counts), not a tree compare and not git's default simplified log, so a
- * change put back inside the window still ends it and a merge cannot hide one. The tag's time is git's
+ * candidate's tag AND, from the candidate's own arrival on `mainRef`, no first-parent commit changed
+ * `.github/workflows/` from the tag's tree. A tree compare on the line `soakMergeShas` counts, so a change put
+ * back inside the window still ends it, a merge cannot hide one, and the candidate's own merge does not end its
+ * own window. The tag's time is git's
  * (`creatordate`: the tag object's, or the commit's for a lightweight tag); `nowSeconds` is the
  * caller's clock, never a value a worker types. A time git cannot give throws: the caller refuses.
  */
@@ -281,8 +282,22 @@ export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowS
     throw new Error(`could not read the time of ${candidateTag}`);
   }
   const elapsedHours = (nowSeconds - tagSeconds) / 3600;
-  const changed = git(["log", "--first-parent", "--format=%h %s", `${candidateTag}..${mainRef}`, "--", WORKFLOWS_DIR]).toString("utf-8").split("\n").filter(Boolean);
-  const workflowChange = changed.length > 0 ? changed[changed.length - 1] : null;
+  // A tree compare, the way the merge count reads: the window starts at the oldest first-parent commit of
+  // `mainRef` that has the tag in its ancestry (the candidate's own merge into main, or the first commit after a
+  // tag on main's line), and every commit from there on must keep the tag's `.github/workflows/` tree. A path
+  // log would list the candidate's own merge, which changes the pins against its first parent, and git's
+  // pathspec simplification would hide or show it by accident.
+  const wfTree = (ref: string) => git(["rev-parse", `${ref}:${WORKFLOWS_DIR}`]).toString("utf-8").trim();
+  const want = wfTree(candidateTag);
+  const descended = new Set(git(["rev-list", "--ancestry-path", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean));
+  const line = git(["rev-list", "--first-parent", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean).reverse();
+  let workflowChange: string | null = null;
+  for (const sha of line.filter((s) => descended.has(s))) {
+    if (wfTree(sha) !== want) {
+      workflowChange = git(["log", "-1", "--format=%h %s", sha]).toString("utf-8").trim();
+      break;
+    }
+  }
   const clockFault =
     elapsedHours < 0 ? `${candidateTag} is dated in the future of this clock` :
     tagSeconds < commitSeconds ? `${candidateTag} is dated before its own commit` :
