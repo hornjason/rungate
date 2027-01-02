@@ -158,8 +158,13 @@ async function main(): Promise<void> {
     try {
       const kind = await soakKind(git, treeVersion!, mainRef, evidence);
       // ADR-036 amendment 2027-01-02 (#5468): the guard's own clock, never an argument a worker types.
-      soak = soakRefusal(git, treeVersion!, "HEAD", mainRef, kind, Math.floor(Date.now() / 1000), console.log);
-      if (distTagFor(treeVersion!) !== "next") console.log(soakLine(kind));
+      // A window pass prints its own line; soakLine would add "3 of 3" for merges that did not happen.
+      let byWindow = false;
+      soak = soakRefusal(git, treeVersion!, "HEAD", mainRef, kind, Math.floor(Date.now() / 1000), (line) => {
+        byWindow = true;
+        console.log(line);
+      });
+      if (distTagFor(treeVersion!) !== "next" && !byWindow) console.log(soakLine(kind));
     } catch (e) {
       refuse(`could not read the git history to check the soak: ${(e as Error).message}`);
     }

@@ -883,6 +883,7 @@ describe("#364 SC-831: every refusal travels through one exit code", () => {
     const old = run(SCRIPT, args(soakedRoot("0.3.0", 0, 13)));
     expect(old.code, old.out).toBe(0);
     expect(old.out).toContain("soak: passed by the window");
+    expect(old.out).not.toContain("soak: normal"); // no "3 of 3" line for merges that did not happen
     const fresh = run(SCRIPT, args(soakedRoot("0.3.0", 0, 5)));
     expect(fresh.code, fresh.out).toBe(1);
     expect(fresh.out).toContain("soaked 0 of 3");
