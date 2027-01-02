@@ -37,7 +37,8 @@
  * body, or restore one of the removed incident sentences.
  */
 import { describe, test, expect, beforeAll, afterAll } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "fs";
+import { spawnSync } from "child_process";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { basename, join } from "path";
 
@@ -46,6 +47,7 @@ import { generateScopedRules } from "../lib/generators/agents-md";
 import { FRESHNESS_NOTICE, generateCodeMap } from "../lib/generators/code-map";
 import { buildDefaultHooks } from "../lib/scaffold/defaults";
 import { renovateConfigJson } from "../lib/scaffold/renovate-config";
+import { matchPattern } from "../lib/conformity";
 import { scanProject } from "../lib/scanner";
 import {
   ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, CARD_TEMPLATE_PATH, DRY_RUN_COMMAND_PATH, WORK_LOOP_COMMAND_PATH, processFiles,
@@ -56,6 +58,9 @@ const EXAMPLE_IDS: Record<string, ReadonlySet<string>> = {
   "claiming-sc-coverage.md": new Set(["#81", "SC-9012", "SC-9013"]),
   "reporting-upstream.md": new Set(["#81"]),
   "work-loop.md": new Set(["SC-9012", "SC-9013"]),
+  // The spec template's placeholder criteria, and an agent brief's "your #1 rule": a rank, not a reference.
+  "SPEC-TEMPLATE.md": new Set(["SC-1", "SC-2"]),
+  "marcus.md": new Set(["#1"]),
 };
 
 /** Rules the bare-project baseline must contain, so an empty or shrunken render cannot pass. */
@@ -113,7 +118,7 @@ function scanRules(rules: { filename: string; content: string }[]): string[] {
       for (const { name, re } of FORBIDDEN) {
         if (fm && !FRONTMATTER_OK.has(name)) continue;
         for (const m of text.matchAll(re)) {
-          if (EXAMPLE_IDS[rule.filename]?.has(m[0])) continue;
+          if (EXAMPLE_IDS[basename(rule.filename)]?.has(m[0])) continue;
           found.push(`${rule.filename}:${at} ${name} ${m[0]}: ${text.trim().slice(0, 90)}`);
         }
       }
@@ -259,5 +264,85 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
     expect(dated.some(f => f.includes("a calendar date 2026-10-06"))).toBe(true);
     expect(dated.some(f => f.includes("an issue number #70"))).toBe(true);
     expect(scanRules([{ filename: "planted.md", content: "---\npaths:\n  - \"lib/cli-commands.ts\"\n---\nclean\n" }])).toEqual([]);
+  });
+});
+
+// #5500: the files the scaffold copies rather than renders are read from the tree the run wrote.
+describe("every file a bare consumer's first scaffold writes names no rungate issue, ADR, path or command (#5500)", () => {
+  const REPO = join(import.meta.dir, "..");
+  // Under a git hook GIT_DIR and friends are set; without this the temp repo's git would act on the real one.
+  const env = { ...process.env };
+  for (const k of Object.keys(env)) if (k.startsWith("GIT_")) delete env[k];
+  const git = (cwd: string, ...args: string[]) =>
+    spawnSync("git", ["-c", "user.email=t@t.t", "-c", "user.name=t", "-c", "commit.gpgsign=false", "-c", "core.hooksPath=/dev/null", ...args], { cwd, env, encoding: "utf-8" });
+
+  /** The conformity suite's two lines the generator at `lib/scaffold/steps.ts` still renders; the change that drops them empties this list. */
+  const OWED = [
+    "test/scaffold-conformity.test.ts an issue number #3977",
+    "test/scaffold-conformity.test.ts an issue number #4032",
+  ];
+
+  let consumer = "";
+  let written: string[] = [];
+  beforeAll(() => {
+    consumer = mkdtempSync(join(tmpdir(), "baseline-consumer-"));
+    writeFileSync(join(consumer, "package.json"), JSON.stringify({ name: "bare-project" }));
+    git(consumer, "init", "-q");
+    git(consumer, "add", "-A");
+    git(consumer, "commit", "-q", "-m", "init");
+    const run = spawnSync("bun", [join(REPO, "scripts/scaffold-project.ts"), consumer, "--fix"], { cwd: REPO, encoding: "utf-8", timeout: 90_000, env });
+    expect(run.status, `${run.stdout}\n${run.stderr}`).toBe(0);
+    // The tree decides what the run wrote: a file the scaffold starts writing is read with no edit here.
+    written = git(consumer, "status", "--porcelain", "-uall").stdout.split("\n").filter(Boolean).map(l => l.slice(3));
+  }, 120_000);
+  afterAll(() => rmSync(consumer, { recursive: true, force: true }));
+
+  test("the scan reads the tree, finds only the owed pair, and no command runs a `bun <file>.ts` the tree lacks", () => {
+    // The view itself: a scan that read a shrunken list would pass with nothing to say.
+    expect(written.length, "the scaffold wrote fewer files than the view expects, so it was not read").toBeGreaterThan(40);
+    for (const expected of ["specs/SPEC-TEMPLATE.md", "CODE-MAP.md", "test/scaffold-conformity.test.ts", "AGENTS.md"]) {
+      expect(written, `the written tree lost ${expected}, so it was not read`).toContain(expected);
+    }
+    // `.github/workflows/` is a separate card. The doc date every generated doc carries is not an identifier,
+    // and a `"rungate/…"` import is how a consumer reaches the package, so it reads as the package name.
+    const files = written.filter(p => !p.startsWith(".github/workflows/")).map(p => ({
+      filename: p,
+      content: readFileSync(join(consumer, p), "utf-8").replace(/^updated: .*$/m, "updated:").replace(/(["'])rungate\/[\w./-]+/g, "$1rungate"),
+    }));
+    const found = scanRules(files);
+    const key = (f: string) => f.replace(/^(\S+?):\S+ /, "$1 ").replace(/: .*$/, "");
+    expect(found.map(key).sort(), `rungate references in the files the scaffold wrote:\n${found.join("\n")}`).toEqual(OWED);
+    // A command the consumer cannot run: `bun <file>.ts` where the tree lacks the file.
+    const missing: string[] = [];
+    for (const f of files) {
+      f.content.split("\n").forEach((line, i) => {
+        for (const m of line.matchAll(/\bbun (?:run )?(\.?\/?[\w./-]+\.ts)\b/g)) {
+          if (!existsSync(join(consumer, m[1]))) missing.push(`${f.filename}:${i + 1} bun ${m[1]}`);
+        }
+      });
+    }
+    expect(missing, `commands naming a file the consumer lacks:\n${missing.join("\n")}`).toEqual([]);
+    // Control: the same scan reads a planted rungate path in the written template.
+    const template = files.find(f => f.filename === "specs/SPEC-TEMPLATE.md")!;
+    expect(scanRules([{ filename: template.filename, content: template.content + "\nsee lib/conformity.ts\n" }]).length).toBe(found.filter(f => f.startsWith("specs/SPEC-TEMPLATE.md")).length + 1);
+  });
+
+  test("the template's examples are the registry's, in order, and each holds on the consumer (#5500)", () => {
+    const registry = JSON.parse(readFileSync(join(REPO, "config/matcher-registry.json"), "utf-8")) as { name: string; example: string }[];
+    const template = readFileSync(join(consumer, "specs/SPEC-TEMPLATE.md"), "utf-8");
+    const examples = [...template.matchAll(/^\*\*Example:\*\* `- \[ \] SC-N: (.*)`$/gm)].map(m => m[1]);
+    expect(registry.length, "the registry was not read").toBeGreaterThan(19);
+    expect(examples).toEqual(registry.map(r => r.example));
+    const failing: string[] = [];
+    for (const statement of examples) {
+      const assertion = matchPattern({ id: "SC-9500", statement, checked: true, specFile: "FIXTURE-SPEC.md" }, consumer);
+      if (!assertion) { failing.push(`${statement}: matches no handler`); continue; }
+      try { assertion(consumer); } catch (e) { failing.push(`${statement}: ${(e as Error).message.split("\n")[0]}`); }
+    }
+    expect(failing, `template examples that do not hold on a bare consumer:\n${failing.join("\n")}`).toEqual([]);
+    // Control: an example about rungate's own package fails on the consumer.
+    const control = matchPattern({ id: "SC-9500", statement: "package.json name field equals [rungate]", checked: true, specFile: "FIXTURE-SPEC.md" }, consumer);
+    expect(control, "the control statement matched no handler").not.toBeNull();
+    expect(() => control!(consumer)).toThrow();
   });
 });
