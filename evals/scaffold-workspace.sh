@@ -11,9 +11,10 @@
 #
 # Under `claude plugin eval --scaffold` the harness runs the scaffold in an
 # empty directory inside a repository it has just made, with no commits, no
-# refs and nothing staged (measured 2026-11-24, claude 2.1.331, in #2751), and
-# that repository is used as it is. Anywhere else the guard refuses and writes
-# nothing, so no fixture file lands in somebody's working tree: a repository
+# refs and nothing staged but the untracked `.gitconfig` of its own identity
+# (measured 2026-11-24, claude 2.1.331, in #2751; the `.gitconfig` on
+# 2027-01-02, claude 2.1.337, in #5485), and that
+# repository is used as it is. Anywhere else the guard refuses and writes nothing, so no fixture file lands in somebody's working tree: a repository
 # with history, a ref, a staged or untracked file anywhere in it is refused.
 set -euo pipefail
 
@@ -22,7 +23,7 @@ SCAFFOLD_MADE_REPO=0
 SCAFFOLD_DIR="$(pwd)"
 
 scaffold_guard() {
-  local listing out refs staged top
+  local listing out refs staged top refused
   # A directory that holds anything, a .git included, is somebody's work, and a
   # listing that fails is not an empty directory.
   if ! listing="$(ls -A . 2>&1)"; then
@@ -43,8 +44,25 @@ scaffold_guard() {
   if out="$(LC_ALL=C git rev-parse --git-dir 2>&1)"; then
     # ls-files lists only the current directory's part of the index, and this
     # directory is empty, so it is asked from the top of the working tree.
+    refused=0
     if ! refs="$(git for-each-ref --count=1 2>&1)" || [ -n "$refs" ] || git rev-parse --verify -q HEAD >/dev/null \
-      || ! top="$(git rev-parse --show-toplevel 2>&1)" || ! staged="$(git -C "$top" ls-files --cached --others 2>&1)" || [ -n "$staged" ]; then
+      || ! top="$(git rev-parse --show-toplevel 2>&1)" || ! staged="$(git -C "$top" ls-files --cached --others 2>&1)"; then
+      refused=1
+    elif [ -n "$staged" ]; then
+      # The harness's repository holds one untracked file of its own: the
+      # `.gitconfig` carrying its eval identity, at the top of the working tree
+      # with this directory directly under it (measured 2027-01-02, claude
+      # 2.1.337, #5485). That file alone, untracked and in that place, is let
+      # through. A staged one, another file beside it, or a deeper directory
+      # is somebody's work.
+      if [ "$staged" = ".gitconfig" ] && [ -z "$(git -C "$top" ls-files --cached 2>&1)" ] \
+        && [ "$(cd .. && pwd -P)" = "$(cd "$top" && pwd -P)" ]; then
+        :
+      else
+        refused=1
+      fi
+    fi
+    if [ "$refused" = 1 ]; then
       echo "scaffold.sh: refusing to write inside a git repository that has history, staged or untracked files, or that has no working tree: $PWD" >&2
       exit 1
     fi

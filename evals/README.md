@@ -57,7 +57,7 @@ case before it can lose a line. Adding lines costs nothing: only a deleted or
 reworded line counts. The check is not required and does not run on a fork's
 pull request. Every case's scaffold runs the one shared guard in
 `evals/scaffold-workspace.sh` (#3361), which accepts the empty repository
-`--scaffold` hands the case and refuses any repository with history or staged
+`--scaffold` hands the case (its only file an untracked `.gitconfig`, #5485) and refuses any repository with history or staged
 work. The ten marcus, quinn, rook and serena cases carry byte-identical copies
 of that file as `scaffold.sh`; aditi and discovery source it.
 
