@@ -320,15 +320,22 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
     const key = (f: string) => f.replace(/^(\S+?):\S+ /, "$1 ").replace(/: .*$/, "");
     expect(found.map(key).sort(), `rungate references in the files the scaffold wrote:\n${found.join("\n")}`).toEqual(OWED);
     // A command the consumer cannot run: `bun <file>.ts` where the tree lacks the file.
-    const missing: string[] = [];
-    for (const f of files) {
-      f.content.split("\n").forEach((line, i) => {
-        for (const m of line.matchAll(/\bbun (?:run )?(\.?\/?[\w./-]+\.ts)\b/g)) {
-          if (!existsSync(join(consumer, m[1]))) missing.push(`${f.filename}:${i + 1} bun ${m[1]}`);
-        }
-      });
-    }
+    const missingScripts = (fs: { filename: string; content: string }[]): string[] => {
+      const missing: string[] = [];
+      for (const f of fs) {
+        f.content.split("\n").forEach((line, i) => {
+          for (const m of line.matchAll(/\bbun (?:run )?(\.?\/?[\w./-]+\.ts)\b/g)) {
+            if (!existsSync(join(consumer, m[1]))) missing.push(`${f.filename}:${i + 1} bun ${m[1]}`);
+          }
+        });
+      }
+      return missing;
+    };
+    const missing = missingScripts(files);
     expect(missing, `commands naming a file the consumer lacks:\n${missing.join("\n")}`).toEqual([]);
+    // Control: the detector reads the spelling the code map used to carry, and lets a file the tree has through.
+    expect(missingScripts([{ filename: "planted.md", content: "Re-run `bun generate-code-map.ts .` to refresh.\n" }])).toEqual(["planted.md:1 bun generate-code-map.ts"]);
+    expect(missingScripts([{ filename: "planted.md", content: "run `bun test/scaffold-conformity.test.ts`\n" }])).toEqual([]);
     // Control: the same scan reads a planted rungate path in the written template.
     const template = files.find(f => f.filename === "specs/SPEC-TEMPLATE.md")!;
     expect(scanRules([{ filename: template.filename, content: template.content + "\nsee lib/conformity.ts\n" }]).length).toBe(found.filter(f => f.startsWith("specs/SPEC-TEMPLATE.md")).length + 1);
@@ -351,5 +358,11 @@ describe("every file a bare consumer's first scaffold writes names no rungate is
     const control = matchPattern({ id: "SC-9500", statement: "package.json name field equals [rungate]", checked: true, specFile: "FIXTURE-SPEC.md" }, consumer);
     expect(control, "the control statement matched no handler").not.toBeNull();
     expect(() => control!(consumer)).toThrow();
+    // Controls: the handlers behind the other examples throw on a false statement too, so "does not throw" is a real reading of "holds".
+    for (const statement of ["AGENTS.md contains [no-such-heading-anywhere]", "AGENTS.md frontmatter has status = archived"]) {
+      const failing = matchPattern({ id: "SC-9500", statement, checked: true, specFile: "FIXTURE-SPEC.md" }, consumer);
+      expect(failing, `the control statement matched no handler: ${statement}`).not.toBeNull();
+      expect(() => failing!(consumer), statement).toThrow();
+    }
   });
 });
