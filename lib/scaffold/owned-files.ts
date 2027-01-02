@@ -695,3 +695,35 @@ export function decideOwnedWrite(
   }
   return { action: "changed", reason: "regenerated output differs", content: generated };
 }
+
+/**
+ * Where the first scaffold keeps a hand-written AGENTS.md before it
+ * regenerates it (#5489). At the root and `.md`, so the doc-rule scan's flat
+ * root pass reads it; no agent loads it at launch.
+ */
+export const AGENTS_MD_KEPT_PATH = "AGENTS.before-rungate.md";
+
+/**
+ * Is this AGENTS.md rungate's, and what would the regenerate drop (#5489)?
+ *
+ * Every AGENTS.md the generator has written carries `## Project Identity`,
+ * so one without it is a file a person wrote, and regeneration keeps only its
+ * `## Hard Constraints` (#568). `dropped` counts the non-blank lines of it
+ * that the file the regenerate would write does not contain, read through the
+ * same section-preserving decision the write uses. Nothing dropped, nothing kept.
+ * A refused decision writes nothing, so it keeps nothing either.
+ */
+export function decideAgentsMdKeep(
+  existing: string | null,
+  generated: string,
+): { keep: false } | { keep: true; dropped: number } {
+  if (existing === null || /^## Project Identity\s*$/m.test(existing)) return { keep: false };
+  const decision = decideOwnedWrite("section-preserving", existing, generated);
+  if (decision.action !== "changed") return { keep: false };
+  const written = new Set((decision.content ?? "").split("\n").map(l => l.trim()));
+  const dropped = existing
+    .split("\n")
+    .map(l => l.trim())
+    .filter(l => l !== "" && !written.has(l)).length;
+  return dropped > 0 ? { keep: true, dropped } : { keep: false };
+}

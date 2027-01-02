@@ -237,7 +237,7 @@ describe("#5489: a hand-written AGENTS.md is kept beside the regenerated one", (
     "- Never run `make deploy` from a laptop; only the release job deploys.\n" +
     "- Port 9443 is the admin socket. Do not bind anything else to it.\n\n" +
     "## Style\n\n- Tabs, not spaces.\n";
-  const keptLines = (out: string): string[] => out.split("\n").filter(l => l.startsWith("KEPT:"));
+  const keptLines = (out: string): string[] => out.split("\n").map(l => l.trim()).filter(l => l.startsWith("KEPT:"));
   const keptOf = (root: string): string => readFileSync(join(root, KEPT_FILE), "utf-8");
 
   test("a hand-written file is kept byte for byte, AGENTS.md is regenerated as before, and a second run keeps nothing new", () => {
@@ -283,7 +283,7 @@ describe("#5489: a hand-written AGENTS.md is kept beside the regenerated one", (
     const out = scaffold(taken);
     expect(agentsMdOf(taken), "AGENTS.md was overwritten with the copy not on disk").toBe(seeded);
     expect(keptOf(taken)).toBe("someone else's notes\n");
-    const refusal = out.split("\n").find(l => l.startsWith("PRESERVED:") && l.includes("AGENTS.md"));
+    const refusal = out.split("\n").map(l => l.trim()).find(l => l.startsWith("PRESERVED: AGENTS.md"));
     expect(refusal, "no PRESERVED line").toBeDefined();
     expect(refusal).toContain(KEPT_FILE);
     expect(keptLines(out)).toEqual([]);
