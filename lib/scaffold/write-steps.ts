@@ -180,7 +180,9 @@ function keepHandWrittenAgentsMd(projectPath: string, generated: string, actions
       // A file that is not valid UTF-8 cannot be kept byte for byte through a string write, so it is
       // withheld, not mangled: the decoded copy would replace bytes the regenerate then overwrites.
       if (!Buffer.from(existing, "utf-8").equals(raw)) {
-        if (decideAgentsMdKeep(existing, generated).keep) {
+        // Gated on the file being hand-written (no generated heading), never on what it would drop:
+        // an invalid byte on a retained line (inside Hard Constraints) is also rewritten as U+FFFD.
+        if (!/^## Project Identity\s*$/m.test(existing)) {
           actions.push(
             `PRESERVED: AGENTS.md left as it is — it is not valid UTF-8, so it cannot be kept byte for byte in ` +
               `${AGENTS_MD_KEPT_PATH}. Re-save it as UTF-8 and re-run.`,

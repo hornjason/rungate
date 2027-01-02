@@ -323,6 +323,14 @@ describe("#5489: a hand-written AGENTS.md is kept beside the regenerated one", (
     expect(readFileSync(join(bad, "AGENTS.md")).equals(latin1), "AGENTS.md was overwritten").toBe(true);
     expect(existsSync(join(bad, KEPT_FILE))).toBe(false);
     expect(badOut).toMatch(/PRESERVED: AGENTS\.md.*not valid UTF-8/);
+
+    // An invalid byte on a line the regenerate retains (inside Hard Constraints) drops nothing, and is still withheld.
+    const inHc = Buffer.concat([Buffer.from("## Hard Constraints\n\n- Caf"), Buffer.from([0xe9]), Buffer.from(" only\n")]);
+    const hc = project(null);
+    writeFileSync(join(hc, "AGENTS.md"), inHc);
+    const hcOut = scaffold(hc);
+    expect(readFileSync(join(hc, "AGENTS.md")).equals(inHc), "AGENTS.md was rewritten with U+FFFD").toBe(true);
+    expect(hcOut).toMatch(/PRESERVED: AGENTS\.md.*not valid UTF-8/);
   }, 240_000);
 });
 
