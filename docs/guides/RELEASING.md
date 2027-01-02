@@ -43,10 +43,10 @@ still ends UNMEASURED; never re-tag or re-run a publish that landed.
 
 **The soak.** A candidate has soaked when three pull requests merged into `main`
 while `main`'s workflows were the candidate's own, or when `SOAK_WINDOW_HOURS`
-(12) have passed since its tag and no commit on `main`'s first-parent line, from the
-candidate's own merge into `main`, has changed `.github/workflows/` from the tag's
+(12) have passed since the candidate's own merge into `main` (the tag-to-merge gap is not counted) and no commit on `main`'s first-parent line, from that
+merge, has changed `.github/workflows/` from the tag's
 tree (ADR-036, amendment 2027-01-02). The window is for a pause in merging:
-the tag's time is git's, the clock is the guard's own, the candidate's own merge
+the clock starts at that merge's committer time, "now" is the guard's own, the candidate's own merge
 does not end it, and a change put back inside the window still ends it. It holds for a normal soak only: the
 review-tooling fast path below keeps its one proven merge. When the window
 passes the guard prints `soak: passed by the window (…)`; when it does not, the

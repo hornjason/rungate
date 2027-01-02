@@ -35,8 +35,9 @@ export const SOAK_MERGES_REQUIRED = 3;
 
 /**
  * ADR-036 amendment 2027-01-02 (#5468): a normal-kind final also passes when this many hours
- * have passed since the candidate's tag with `main`'s `.github/workflows/` untouched since.
- * Twelve: a busy soak finishes in 3-17 h. A daily 06:17Z cron on main lands inside a 12 h window about half the time; the rest rests on step 4b's required rehearsal run.
+ * have passed since the candidate's own merge into `main` (the tag-to-merge gap is not counted) with
+ * `main`'s `.github/workflows/` untouched since.
+ * Twelve: a busy soak finishes in 3-17 h. A daily cron on main lands inside a 12 h window about half the time; the rest rests on step 4b's required rehearsal run.
  */
 export const SOAK_WINDOW_HOURS = 12;
 
@@ -281,7 +282,6 @@ export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowS
   if (!Number.isFinite(tagSeconds) || tagSeconds <= 0 || !Number.isFinite(commitSeconds) || commitSeconds <= 0) {
     throw new Error(`could not read the time of ${candidateTag}`);
   }
-  const elapsedHours = (nowSeconds - tagSeconds) / 3600;
   // A tree compare, the way the merge count reads: the window starts at the oldest first-parent commit of
   // `mainRef` that has the tag in its ancestry (the candidate's own merge into main, or the first commit after a
   // tag on main's line), and every commit from there on must keep the tag's `.github/workflows/` tree. A path
@@ -291,15 +291,22 @@ export function soakWindow(git: Git, candidateTag: string, mainRef: string, nowS
   const want = wfTree(candidateTag);
   const descended = new Set(git(["rev-list", "--ancestry-path", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean));
   const line = git(["rev-list", "--first-parent", `${candidateTag}..${mainRef}`]).toString("utf-8").split("\n").filter(Boolean).reverse();
+  const arrived = line.filter((s) => descended.has(s));
+  // The clock starts when the candidate arrives on main: its own merge's committer time (GitHub's clock), or the
+  // tag's commit when the tag is on main's line with nothing after it. Never the tag's creatordate, which the
+  // tagging machine sets and which leaves the tag-to-merge gap uncounted.
+  const startSeconds = arrived.length > 0 ? Number(git(["log", "-1", "--format=%ct", arrived[0]]).toString("utf-8").trim()) : commitSeconds;
+  if (!Number.isFinite(startSeconds) || startSeconds <= 0) throw new Error(`could not read the time ${candidateTag} reached ${mainRef}`);
+  const elapsedHours = (nowSeconds - startSeconds) / 3600;
   let workflowChange: string | null = null;
-  for (const sha of line.filter((s) => descended.has(s))) {
+  for (const sha of arrived) {
     if (wfTree(sha) !== want) {
       workflowChange = git(["log", "-1", "--format=%h %s", sha]).toString("utf-8").trim();
       break;
     }
   }
   const clockFault =
-    elapsedHours < 0 ? `${candidateTag} is dated in the future of this clock` :
+    elapsedHours < 0 || nowSeconds < tagSeconds ? `${candidateTag} is dated in the future of this clock` :
     tagSeconds < commitSeconds ? `${candidateTag} is dated before its own commit` :
     null;
   return {
