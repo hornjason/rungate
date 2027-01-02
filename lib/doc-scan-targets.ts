@@ -479,6 +479,8 @@ export function planDocScan(projectPath: string): DocScanPlan {
       st.files.push(anchored(projectPath, st.rootReal, real));
     }
   } catch {
+    // A root that cannot be listed leaves its flat documents unread (#5483): `readsAll` sees it.
+    st.unreadDirs.push(projectPath);
     // An unreadable project root is the caller's problem, not a silent empty
     // scan — it will show as zero files against a reason that says otherwise.
   }

@@ -151,7 +151,10 @@ function surroundingContext(lines: string[], lineIdx: number): string {
 // own output, not something the project stated, so mining and dedup both leave them out.
 const AUTO_BLOCK_START = "<!-- BEGIN AUTO-EXTRACTED -->";
 const AUTO_BLOCK_END = "<!-- END AUTO-EXTRACTED -->";
-const AUTO_BLOCK = new RegExp(`^${AUTO_BLOCK_START}[\\s\\S]*?^${AUTO_BLOCK_END}`, "gm");
+// A block is a BEGIN line, then lines holding no other BEGIN, then END: a stray BEGIN marker
+// with no END of its own is not the start of a span that reaches a later block (#5483).
+const AUTO_BLOCK_BODY = `^${AUTO_BLOCK_START}(?:(?!^${AUTO_BLOCK_START})[\\s\\S])*?^${AUTO_BLOCK_END}`;
+const AUTO_BLOCK = new RegExp(AUTO_BLOCK_BODY, "gm");
 
 /** `text` with the block's characters blanked and its newlines kept, so every other line keeps its number. */
 function blankAutoBlock(text: string): string {
@@ -449,7 +452,7 @@ export async function splitByOwner(
 
 /** A real block: both markers alone at a line start, as this command writes them. Marker text quoted in prose is not one. */
 function hasBlock(text: string): boolean {
-  return new RegExp(`^${AUTO_BLOCK_START}[\\s\\S]*?^${AUTO_BLOCK_END}`, "m").test(text);
+  return new RegExp(AUTO_BLOCK_BODY, "m").test(text);
 }
 
 function applyToAgentsMd(projectPath: string, candidates: Candidate[]): void {
@@ -471,10 +474,10 @@ function applyToAgentsMd(projectPath: string, candidates: Candidate[]): void {
     // Nothing of the project's to write (#5483): a block an earlier run wrote leaves, and the
     // heading stays. With no block there is nothing to do, and the file is not touched.
     if (!hasBlock(content)) return;
-    content = content.replace(new RegExp(`^${markerStart}[\\s\\S]*?^${markerEnd}(?:\\n\\n|\\n)?`, "gm"), "");
+    content = content.replace(new RegExp(`${AUTO_BLOCK_BODY}(?:\\n\\n|\\n)?`, "gm"), "");
   } else if (hasBlock(content)) {
     content = content.replace(
-      new RegExp(`^${markerStart}[\\s\\S]*?^${markerEnd}`, "m"),
+      new RegExp(AUTO_BLOCK_BODY, "m"),
       () => `${markerStart}\n${formatted}\n${markerEnd}`
     );
   } else {

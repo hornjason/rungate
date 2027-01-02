@@ -432,6 +432,18 @@ describe("#5483: a second --apply does not read the block an earlier one wrote a
       "docs/guide.md": "# Guide\n\n- Never commit secrets to the repository.\n",
     }));
 
+  test("a stray BEGIN marker with no END of its own does not pull a later block's span or the text between", () =>
+    withFixture(async dir => {
+      const { extractConstraints } = await import("../scripts/extract-constraints");
+      await extractConstraints(dir, { apply: true });
+      const after = readFileSync(join(dir, "AGENTS.md"), "utf-8");
+      expect(after).toContain("- Keep main.go free of network calls.");
+      expect(after).not.toContain("(AGENTS.md:9)");
+    }, {
+      "AGENTS.md":
+        `# P\n\n## Hard Constraints\n\n${BEGIN}\n\n- Keep main.go free of network calls.\n\n${BEGIN}\n- **${GENERATED}** (AGENTS.md:9)\n${END}\n\n${rules}`,
+    }));
+
   test("a run that could not read a doc leaves the block where it is", () =>
     withFixture(async dir => {
       const { extractConstraints } = await import("../scripts/extract-constraints");
