@@ -174,7 +174,22 @@ function keepHandWrittenAgentsMd(projectPath: string, generated: string, actions
   const source = join(projectPath, "AGENTS.md");
   let existing: string | null = null;
   try {
-    if (lstatSync(source).isFile()) existing = readFileSync(source, "utf-8");
+    if (lstatSync(source).isFile()) {
+      const raw = readFileSync(source);
+      existing = raw.toString("utf-8");
+      // A file that is not valid UTF-8 cannot be kept byte for byte through a string write, so it is
+      // withheld, not mangled: the decoded copy would replace bytes the regenerate then overwrites.
+      if (!Buffer.from(existing, "utf-8").equals(raw)) {
+        if (decideAgentsMdKeep(existing, generated).keep) {
+          actions.push(
+            `PRESERVED: AGENTS.md left as it is — it is not valid UTF-8, so it cannot be kept byte for byte in ` +
+              `${AGENTS_MD_KEPT_PATH}. Re-save it as UTF-8 and re-run.`,
+          );
+          return false;
+        }
+        return true;
+      }
+    }
   } catch {
     existing = null;
   }
@@ -191,7 +206,7 @@ function keepHandWrittenAgentsMd(projectPath: string, generated: string, actions
   }
   if (onDisk === "other") {
     actions.push(
-      `PRESERVED: AGENTS.md left as it is — ${AGENTS_MD_KEPT_PATH} already holds other bytes or is a link, ` +
+      `PRESERVED: AGENTS.md left as it is — ${AGENTS_MD_KEPT_PATH} already holds other bytes or is not a plain file, ` +
         `so the old AGENTS.md has nowhere to be kept. Move or delete ${AGENTS_MD_KEPT_PATH} and re-run.`,
     );
     return false;

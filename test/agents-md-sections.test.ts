@@ -18,6 +18,7 @@ import { afterAll, describe, expect, test } from "bun:test";
 import { execFileSync } from "child_process";
 import {
   existsSync,
+  lstatSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -296,6 +297,32 @@ describe("#5489: a hand-written AGENTS.md is kept beside the regenerated one", (
     expect(agentsMdOf(linked)).toBe(seeded);
     expect(readFileSync(elsewhere, "utf-8")).toBe("target\n");
     expect(linkedOut).toMatch(/PRESERVED: AGENTS\.md.*AGENTS\.before-rungate\.md/);
+
+    const dir = project(seeded);
+    mkdirSync(join(dir, KEPT_FILE));
+    const dirOut = scaffold(dir);
+    expect(agentsMdOf(dir)).toBe(seeded);
+    expect(dirOut).toMatch(/PRESERVED: AGENTS\.md.*AGENTS\.before-rungate\.md/);
+  }, 240_000);
+
+  test("a link at AGENTS.md is never read through, and bytes that are not UTF-8 are withheld rather than mangled", () => {
+    const linkRoot = project(null);
+    const target = join(linkRoot, "elsewhere.md");
+    writeFileSync(target, HAND_WRITTEN);
+    symlinkSync(target, join(linkRoot, "AGENTS.md"));
+    const out = scaffold(linkRoot);
+    expect(existsSync(join(linkRoot, KEPT_FILE)), "a link's target was read into a kept file").toBe(false);
+    expect(keptLines(out)).toEqual([]);
+    // The target is not asserted unchanged: a later step, injectEnvironmentSection, writes through a link (not this card).
+    expect(lstatSync(join(linkRoot, "AGENTS.md")).isSymbolicLink()).toBe(true);
+
+    const latin1 = Buffer.concat([Buffer.from(HAND_WRITTEN.replace("Tabs", "T")), Buffer.from([0xe9, 0x0a])]);
+    const bad = project(null);
+    writeFileSync(join(bad, "AGENTS.md"), latin1);
+    const badOut = scaffold(bad);
+    expect(readFileSync(join(bad, "AGENTS.md")).equals(latin1), "AGENTS.md was overwritten").toBe(true);
+    expect(existsSync(join(bad, KEPT_FILE))).toBe(false);
+    expect(badOut).toMatch(/PRESERVED: AGENTS\.md.*not valid UTF-8/);
   }, 240_000);
 });
 
