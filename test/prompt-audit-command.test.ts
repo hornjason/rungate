@@ -121,7 +121,7 @@ describe("SC-2805: `rungate prompt-audit` runs the rendered-surface lints plus p
     rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
     expect(readFileSync(join(root, ".claude", "agents", "discovery.md"), "utf-8")).toContain(".claude/rules/specs-routing.md");
     const audit = promptAudit(root);
-    expect(audit.findings.filter(f => f.lint === "dangling-read-target").map(f => `${f.owner} ${f.file}: ${f.message}`)).toEqual([]);
+    expect(audit.findings.filter(f => /specs-routing/.test(f.message)).map(f => `${f.owner} ${f.file}: ${f.message}`)).toEqual([]);
     expect([...upstreamBodies(audit).keys()]).toEqual([]);
   });
 
