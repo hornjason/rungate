@@ -40,7 +40,7 @@
 
 import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "child_process";
-import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "fs";
+import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { join } from "path";
 
@@ -289,6 +289,33 @@ describe("SC-2800: every file, heading or table a rendered brief or rule tells i
     const line = "Read `docs/missing-one.md` and `docs/missing-two.md` (absent: the project has none).";
     const findings = lintRenderedTree(plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line), [danglingReadTargets()]);
     expect(findings.map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5479 review: a bare present path ends the earlier target's wording, so the missing file before it is still a finding", () => {
+    const line = "Read `docs/missing-one.md` then docs/guides/present.md (absent: the project has none).";
+    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line);
+    expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message)).toEqual([expect.stringContaining("docs/missing-one.md")]);
+  });
+
+  test("#5479 review: a qualifier placed before the next file, after the missing one, excuses the missing one", () => {
+    const line = "Read `docs/missing-one.md` and, when present, read `docs/missing-two.md`.";
+    const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", line);
+    expect(lintRenderedTree(root, [danglingReadTargets()]).map(f => f.message)).toEqual([expect.stringContaining("docs/missing-two.md")]);
+  });
+
+  test("#5479 review: an unreadable spec or specs/ is named, not thrown, and does not excuse the absent specs rule", () => {
+    for (const target of ["specs", "specs/*"]) {
+      const root = plantedCopy(rendered[0].root, ".claude/agents/aditi.md", "");
+      rmSync(join(root, ".claude", "rules", "specs-routing.md"), { force: true });
+      const victim = target === "specs" ? join(root, "specs") : join(root, "specs", readdirSync(join(root, "specs")).find(f => f.endsWith(".md") && f !== "SPEC-TEMPLATE.md")!);
+      chmodSync(victim, 0o000);
+      try {
+        const findings = lintRenderedTree(root, [danglingReadTargets()]);
+        expect(findings.map(f => f.message).join("\n"), target).toContain("could not be read");
+      } finally {
+        chmodSync(victim, target === "specs" ? 0o755 : 0o644);
+      }
+    }
   });
 
   test("#5477 review: where the project has specs, a missing specs rule is a finding even on a qualified line", () => {

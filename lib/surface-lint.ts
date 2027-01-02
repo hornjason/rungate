@@ -436,7 +436,7 @@ export interface ReadTarget {
   target: string;
   /** Set when the instruction names a table in that file, e.g. "the Specs table". */
   table: string | null;
-  /** The line carries the absence wording, so it says what a missing target means (#5477). */
+  /** The text after this target, up to the next path on the line, carries the absence wording, so it says what a missing target means (#5477). */
   qualified: boolean;
 }
 
@@ -461,15 +461,21 @@ const FILE_TABLE = /`?([\w./@-]+\.md)`?\s+([A-Z][\w-]*)\s+table\b/g;
  */
 export const ABSENCE_QUALIFIER = /\babsent\b|\bif it exists\b|\bwhen present\b/i;
 
+/** A backticked token, or a bare path holding a slash: the spans `readTargets` reads a target from. */
+const PATH_SPAN = /`([^`\s]+)`|(?<![`\w/.])(\.?[\w@-]+(?:\/[\w.@-]+)+\.(?:md|json|ya?ml|ts|js|txt))(?![`\w/])/g;
+
 /**
  * Whether the wording that follows a target, up to the next path-like span on the
- * line, carries the absence qualifier. Read per target, so a qualifier that
- * describes one file never excuses another named earlier on the line (#5479 review).
+ * line (backticked or bare), carries the absence qualifier. Read per target, so a
+ * qualifier that follows another path never excuses this one. The wording may sit
+ * anywhere in that stretch, so one placed before the next file ("Read `a.md` and,
+ * when present, `b.md`") still excuses `a.md`: the card allows the qualifier
+ * anywhere on the target's own stretch of the line (#5479 review).
  */
 function qualifiedAfter(ln: string, end: number): boolean {
   let rest = ln.slice(end);
-  for (const m of rest.matchAll(/`([^`\s]+)`/g)) {
-    if (PATHISH.test(m[1])) {
+  for (const m of rest.matchAll(PATH_SPAN)) {
+    if (PATHISH.test(m[1] ?? m[2])) {
       rest = rest.slice(0, m.index);
       break;
     }
@@ -584,7 +590,16 @@ export function danglingReadTargets(packageRoot: string = PACKAGE_ROOT): Surface
           // The specs rule is written only once `specs/` holds a spec, so where a
           // project has specs its absence is a real defect, qualified or not.
           // `scanSpecs` is the generator's own decider for writing that rule.
-          const hasSpecs = t.qualified && t.target.endsWith("rules/specs-routing.md") && scanSpecs(surface.root).length > 0;
+          let hasSpecs = false;
+          if (t.qualified && t.target.endsWith("rules/specs-routing.md")) {
+            try {
+              hasSpecs = scanSpecs(surface.root).length > 0;
+            } catch (e) {
+              // An unreadable `specs/` or spec: name it, and do not excuse the rule, since it cannot be shown that there are none (#2849).
+              findings.push({ file: t.file, message: `line ${t.line}: specs/ could not be read (${codeOf(e)}), so the absent ${t.target} is not excused` });
+              hasSpecs = true;
+            }
+          }
           if (t.qualified && !hasSpecs) continue;
           findings.push({ file: t.file, message: `line ${t.line} tells the agent to read ${t.target}, which is not in the rendered tree` });
           continue;
