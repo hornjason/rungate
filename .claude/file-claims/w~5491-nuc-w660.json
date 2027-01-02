@@ -1,0 +1,17 @@
+{
+  "claims": [
+    {
+      "owner": "w/5491-nuc-w660",
+      "paths": [
+        "lib/scaffold/renovate-config.ts",
+        ".github/renovate.json",
+        "test/scaffold-renovate-config.test.ts",
+        "lib/scaffold/defaults.ts",
+        "lib/generators/code-map.ts",
+        "test/gen-code-map.test.ts",
+        "test/baseline-rule-identifiers.test.ts"
+      ],
+      "issue": 5491
+    }
+  ]
+}

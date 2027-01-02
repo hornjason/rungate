@@ -43,6 +43,9 @@ import { basename, join } from "path";
 
 import { OWNED_FILES, ownedFilesTable } from "../lib/scaffold/owned-files";
 import { generateScopedRules } from "../lib/generators/agents-md";
+import { FRESHNESS_NOTICE, generateCodeMap } from "../lib/generators/code-map";
+import { buildDefaultHooks } from "../lib/scaffold/defaults";
+import { renovateConfigJson } from "../lib/scaffold/renovate-config";
 import { scanProject } from "../lib/scanner";
 import {
   ADR_TEMPLATE_PATH, BOARD_COMMAND_PATH, CARD_TEMPLATE_PATH, DRY_RUN_COMMAND_PATH, WORK_LOOP_COMMAND_PATH, processFiles,
@@ -158,6 +161,28 @@ describe("baseline rule bodies carry no repo-specific identifier", () => {
     expect(found, `repo-specific identifiers in consumer process file bodies:\n${found.join("\n")}`).toEqual([]);
     // Control: a planted body with no identifier reads clean through the same scan.
     expect(scanRules([{ filename: "planted.md", content: "run the suite\n" }])).toEqual([]);
+  });
+
+  test("the renovate config, hooks registry and code map the scaffold writes name no rungate issue, ADR or path (#5491)", () => {
+    // Rendered from the generators the scaffold writes them with, as the writer serializes them.
+    const renders = [
+      { filename: "renovate.json", content: renovateConfigJson() },
+      { filename: "hooks.json", content: JSON.stringify(buildDefaultHooks(), null, 2) + "\n" },
+      // Body only: the code map's frontmatter `updated:` is the doc date every generated file carries.
+      { filename: "CODE-MAP.md", content: body(generateCodeMap(scanProject(root))) },
+    ];
+    for (const r of renders) {
+      expect(r.content.trim().length, `${r.filename} rendered no content, so it was not read`).toBeGreaterThan(0);
+    }
+    const found = scanRules(renders);
+    expect(found, `rungate references in the generated consumer files:\n${found.join("\n")}`).toEqual([]);
+    expect(FRESHNESS_NOTICE).not.toContain("22 of 50");
+    // Control: the same scan over the hooks render with `(#67)` planted back finds exactly one line.
+    const hooks = renders.find(r => r.filename === "hooks.json")?.content ?? "";
+    expect(hooks, "the hooks render is in the case's list").not.toBe("");
+    const planted = hooks.replace("Hands a full suite its concurrency slot back when it finishes", "Hands a full suite its concurrency slot back when it finishes (#67)");
+    expect(planted).not.toBe(hooks);
+    expect(scanRules([{ filename: "hooks.json", content: planted }])).toHaveLength(1);
   });
 
   test("the scan can fail: a planted incident is found in every form, and a clean rule is not", () => {

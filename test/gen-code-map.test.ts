@@ -194,7 +194,7 @@ describe("#1163: CODE-MAP carries no per-directory census", () => {
     // Not a decorative sentence: it has to name the thing that cannot be
     // fixed, or it is reassurance rather than a disclaimer.
     expect(FRESHNESS_NOTICE).toContain("scanned-at-sha");
-    expect(FRESHNESS_NOTICE).toContain("#1163");
+    expect(FRESHNESS_NOTICE).toContain("no drift gate can close that");
   });
 });
 

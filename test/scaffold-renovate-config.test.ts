@@ -115,7 +115,7 @@ describe("#3115, Renovate config (its OSV clause is #3521's): `rungate scaffold`
   test("the Dependency Dashboard is on, and its footer says the issue serves no criterion", () => {
     expect(config.dependencyDashboard).toBe(true);
     expect(config.dependencyDashboardFooter).toContain("serves no criterion");
-    expect(config.dependencyDashboardFooter).toContain("ADR-031");
+    expect(config.dependencyDashboardFooter).toContain("it is Renovate's view of its own work");
   });
 
   test("a patch or minor update opens weekly, in one group, and merges itself", () => {
